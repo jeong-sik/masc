@@ -72,7 +72,10 @@ let verify_source ~(expected : Keeper_event_queue.stimulus) durable =
     | State.Full_source source ->
       source.post_id, source.urgency, source.arrived_at, Keeper_event_queue_time.exact source, "full"
     | State.Compact_source witness ->
-      let matches source = String.equal (State.source_snapshot_ref source) witness.source_ref in
+      let matches source =
+        Keeper_event_queue_time.finite source
+        && String.equal (State.source_snapshot_ref source) witness.source_ref
+      in
       witness.post_id, witness.urgency, witness.arrived_at, matches, "compact"
   in
   let restored =

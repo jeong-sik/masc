@@ -13,7 +13,8 @@ let forwarded (row : State.schedule_occurrence) =
 let matches (source : Queue.stimulus) = function
   | State.Full_source other -> Keeper_event_queue_time.exact {source with urgency = other.urgency} other
   | State.Compact_source ref_ ->
-    String.equal source.post_id ref_.post_id
+    Keeper_event_queue_time.finite source
+    && String.equal source.post_id ref_.post_id
     && Keeper_event_queue_time.same_clock source.arrived_at ref_.arrived_at
     && String.equal ref_.source_ref (State.source_snapshot_ref {source with urgency = ref_.urgency})
 

@@ -459,9 +459,14 @@ let test_damaged_sibling_replay () =
         (List.length (String.split_on_char '\n' journal) - 1);
       (* The rename may not have survived. Only the pre-state and WAL remain. *)
       let rec change = function
-        | `Float t when not (Float.is_finite t) -> `Float 0.
         | `List entries -> `List (List.map change entries)
-        | `Assoc fields -> `Assoc (List.map (fun (k,v) -> k,change v) fields)
+        | `Assoc fields ->
+          `Assoc (List.map (function
+            | ("arrived_at_unix" as key), `Float t when Float.equal t 0. ->
+              key, `Float (-.t)
+            | ("arrived_at_unix" as key), `Float t when not (Float.is_finite t) ->
+              key, `Float 0.
+            | k,v -> k,change v) fields)
         | value -> value in
       let altered = change (Yojson.Safe.from_string original) |> Yojson.Safe.to_string in
       ok (Fs_compat.save_file_atomic file altered);
@@ -476,10 +481,11 @@ let test_damaged_sibling_replay () =
       check Verdict_settled (send base_path live);
       match pending base_path with
       | [row] ->
-        Alcotest.(check bool) "only the exact damaged sibling survives" true
-          (Stdlib.compare initial row = 0 && Float.equal row.source.arrived_at arrived_at)
+        Alcotest.(check bool) "only the exact sibling survives" true
+          (Stdlib.compare initial row = 0
+           && Keeper_event_queue_time.same_clock row.source.arrived_at arrived_at)
       | _ -> Alcotest.fail "the sibling was lost or the completed source returned"))
-    [Float.infinity; Float.neg_infinity; Float.nan]
+    [0.; -0.; Float.infinity; Float.neg_infinity; Float.nan]
 
 let damage_recorded_arrival base_path =
   let file = Filename.concat (directory base_path) P.snapshot_filename in

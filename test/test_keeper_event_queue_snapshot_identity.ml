@@ -154,6 +154,50 @@ let malformed_previous () =
   check bool "a damaged transfer or cancellation cannot authenticate a witness" false
     (Keeper_event_queue_operation_owner.matches_witness witness receipt)
 
+let compact (source : Q.stimulus) : S.schedule_occurrence_source =
+  Compact_source {post_id=source.post_id; urgency=source.urgency; arrived_at=source.arrived_at
+                 ; source_ref=S.source_snapshot_ref source}
+
+let schedule_identity () =
+  let verify = Masc.Keeper_schedule_input.verify_source in
+  let check_both source =
+    List.iter (fun evidence ->
+      refuses "invalid due time" (verify ~expected:source evidence))
+      [S.Full_source source; compact source]
+  in
+  List.iter (fun time -> check_both (wake time)) [infinity; neg_infinity; nan];
+  let source = wake (-0.) in
+  let expected = {source with arrived_at=infinity; urgency=Low} in
+  List.iter (fun evidence ->
+    let restored = ok (verify ~expected evidence) in
+    check bool "queue owns arrival and priority" true (Keeper_event_queue_time.exact source restored))
+    [S.Full_source source; compact source]
+
+let schedule_roundtrip () =
+  let resolve source =
+    (* Restore an existing target binding. Only the compact addresses
+       remain for the forward and return at this Keeper. *)
+    let transfer : S.accepted_transfer =
+      {source; source_incarnation=2L; operator_operation_id="return"
+      ; from_keeper="sender"; to_keeper="receiver"
+      ; target_trace_id=ok (Keeper_id.Trace_id.of_string "receiver-trace")} in
+    let receipt : S.transition_receipt =
+      {transition_id="pending-transfer:return"; event_id="keeper-event-queue-transition:pending-transfer:return"
+      ; applied_at=5.; transition=Transfer_accepted transfer} in
+    let wire = S.transition_receipt_to_yojson receipt |> Yojson.Safe.Util.member "transition" in
+    let fields = S.to_yojson S.empty |> Yojson.Safe.Util.to_assoc in
+    let key = "accepted_transfer_projections" in
+    let state = ok (S.of_yojson (`Assoc ((key, `List [wire]) :: List.remove_assoc key fields))) in
+    let row occurrence_incarnation occurrence_state : S.schedule_occurrence =
+      {occurrence_id=source.post_id; occurrence_incarnation; occurrence_state
+      ; occurrence_source=compact source} in
+    let forward = row 1L (Occurrence_transferred_to "sender") in
+    let terminal = row 3L (Occurrence_completed Terminal_evidence_recorded) in
+    Keeper_schedule_generation.resolve ~state [forward; terminal] None
+  in
+  check bool "finite return remains attributable" true (Option.is_some (ok (resolve (wake 1.))));
+  refuses "a damaged return cannot authorize the generation change" (resolve (wake infinity))
+
 let () =
   run "event queue snapshot identity"
     [ "replay",
@@ -165,4 +209,6 @@ let () =
       [ test_case "WAL source, outbox and projection" `Quick crossed_wal
       ; test_case "target transfer and schedule wake" `Quick destination
       ; test_case "damaged entry retention and transfer" `Quick nonfinite
-      ; test_case "bad due time before compaction" `Quick malformed_previous ] ]
+      ; test_case "bad due time before compaction" `Quick malformed_previous
+      ; test_case "scheduled source in full and compact forms" `Quick schedule_identity
+      ; test_case "schedule after a return transfer" `Quick schedule_roundtrip ] ]

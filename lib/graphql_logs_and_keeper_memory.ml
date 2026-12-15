@@ -1101,156 +1101,88 @@ let journal_projection_identity ~keeper_id line_offset =
     line_offset
 
 let read_memory_journal_entries_inline ~keepers_dir ~keeper_id ~limit =
-  if limit <= 0 then Ok []
-  else
-    let log_path =
-      Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id
-    in
-    let tail_q :
-        (int * (Librarian_log.commit, Librarian_log_store.undecodable) result)
-        Queue.t =
-      Queue.create ()
-    in
-    let pre_tail_count = ref 0 in
-    let push_row row =
-      Queue.add row tail_q;
-      if Queue.length tail_q > limit then
-        match Queue.take tail_q with
-        | _, Error _ -> ()
-        | _, Ok (evicted : Librarian_log.commit) ->
-            let added_n = List.length evicted.effects.added in
-            let removed_n = List.length evicted.effects.removed in
-            let retained = max 0 (!pre_tail_count - removed_n) in
-            pre_tail_count := max 0 (retained + added_n)
-    in
-    match
-      Librarian_log_store.fold log_path ~init:()
-        ~f:(fun () ({ at; line } : Librarian_log_store.scanned) ->
-          match line with
-          | Ok (Librarian_log.Started _) -> ()
-          | Ok (Librarian_log.Committed commit) ->
-              let effects = Librarian_effects.ordinary_projection commit.effects in
-              push_row (at, Ok { commit with effects })
-          | Error err -> push_row (at, Error err))
-    with
-    | Error err -> Error (Private_jsonl_scan.error_to_string err)
-    | Ok () ->
-        let tail_rows =
-          Queue.fold (fun acc item -> item :: acc) [] tail_q |> List.rev
-        in
-        let anchored =
-          match
-            Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir
-              ~keeper_id
-          with
-          | Ok (Some snap) ->
-              let rec walk_back running acc = function
-                | [] -> acc
-                | (at, Error err) :: older ->
-                    walk_back running ((at, Error err) :: acc) older
-                | (at, Ok (commit : Librarian_log.commit)) :: older ->
-                    let added_n = List.length commit.effects.added in
-                    let removed_n = List.length commit.effects.removed in
-                    let retained = max 0 (running - added_n) in
-                    let before = max 0 (running - added_n + removed_n) in
-                    walk_back before ((at, Ok (commit, retained)) :: acc) older
-              in
-              walk_back (List.length snap.facts) [] (List.rev tail_rows)
-          | Ok None | Error _ ->
-              let rec walk_forward running acc = function
-                | [] -> List.rev acc
-                | (at, Error err) :: newer ->
-                    walk_forward running ((at, Error err) :: acc) newer
-                | (at, Ok (commit : Librarian_log.commit)) :: newer ->
-                    let added_n = List.length commit.effects.added in
-                    let removed_n = List.length commit.effects.removed in
-                    let retained = max 0 (running - removed_n) in
-                    let after = max 0 (retained + added_n) in
-                    walk_forward after ((at, Ok (commit, retained)) :: acc) newer
-              in
-              walk_forward !pre_tail_count [] tail_rows
-        in
-        Ok
-          (List.map
-             (fun (line_offset, row) ->
-               let structural_id =
-                 journal_projection_identity ~keeper_id line_offset
-               in
-               match row with
-               | Error err ->
-                   Je_undecodable
-                     { jue_structural_id = structural_id
-                     ; jue_error = undecodable_log_line_to_string err
-                     }
-               | Ok ((commit : Librarian_log.commit), retained) ->
-                   let source = Librarian_log.memory_source commit.cause in
-                   let invalidated =
-                     List.filter_map
-                       (fun ((fact : Keeper_memory_os_types.fact), removal) ->
-                         match (removal, fact.basis) with
-                         | ( Librarian_effects.Support_lost { missing }
-                           , Keeper_memory_os_types.Derived _ ) ->
-                             let ids =
-                               List.filter Keeper_memory_os_types.is_memory_id
-                                 missing
-                               |> List.sort_uniq String.compare
-                             in
-                             if ids = [] then None
-                             else
-                               Some
-                                 { Keeper_memory_os_current.fact
-                                 ; missing_premise_ids = ids
-                                 }
-                         | ( Librarian_effects.Support_lost _
-                           , Keeper_memory_os_types.Observed _ )
-                         | ( ( Librarian_effects.Dropped _
-                             | Librarian_effects.Merged_into _
-                             | Librarian_effects.Revised_into _
-                             | Librarian_effects.Superseded_by _
-                             | Librarian_effects.Retracted _
-                             | Librarian_effects.Molted _ )
-                           , Keeper_memory_os_types.(Observed _ | Derived _) )
-                           ->
-                             None)
-                       commit.effects.removed
-                   in
-                   let dropped =
-                     List.filter_map
-                       (fun ((fact : Keeper_memory_os_types.fact), removal) ->
-                         match removal with
-                         | Librarian_effects.Dropped { reason }
-                         | Librarian_effects.Retracted { reason; _ }
-                         | Librarian_effects.Molted { reason } ->
-                             if String.equal (String.trim reason) "" then None
-                             else
-                               Some
-                                 { jdf_memory_id =
-                                     Keeper_memory_os_types.memory_id fact
-                                 ; jdf_reason = reason
-                                 }
-                         | Librarian_effects.Merged_into _
-                         | Librarian_effects.Revised_into _
-                         | Librarian_effects.Superseded_by _
-                         | Librarian_effects.Support_lost _ ->
-                             None)
-                       commit.effects.removed
-                   in
-                   let change : Keeper_memory_os_current.change =
-                     { added = commit.effects.added
-                     ; removed = List.map fst commit.effects.removed
-                     ; retained
-                     ; invalidated
-                     }
-                   in
-                   Je_committed
-                     { jce_structural_id = structural_id
-                     ; jce_recorded_at = commit.at
-                     ; jce_revision = commit.revision
-                     ; jce_source = source
-                     ; jce_change = change
-                     ; jce_dropped = dropped
-                     })
-             anchored)
+  let* anchored = Keeper_memory_journal_outcome.recent_inline ~keepers_dir ~keeper_id ~limit in
+  Ok
+    (List.map
+       (fun (line_offset, row) ->
+         let structural_id =
+           journal_projection_identity ~keeper_id line_offset
+         in
+         match row with
+         | Error err ->
+             Je_undecodable
+               { jue_structural_id = structural_id
+               ; jue_error = undecodable_log_line_to_string err
+               }
+         | Ok ((commit : Librarian_log.commit), retained) ->
+             let source = Librarian_log.memory_source commit.cause in
+             let invalidated =
+               List.filter_map
+                 (fun ((fact : Keeper_memory_os_types.fact), removal) ->
+                   match (removal, fact.basis) with
+                   | ( Librarian_effects.Support_lost { missing }
+                     , Keeper_memory_os_types.Derived _ ) ->
+                       let ids =
+                         List.filter Keeper_memory_os_types.is_memory_id
+                           missing
+                         |> List.sort_uniq String.compare
+                       in
+                       if ids = [] then None
+                       else
+                         Some
+                           { Keeper_memory_os_current.fact
+                           ; missing_premise_ids = ids
+                           }
+                   | ( Librarian_effects.Support_lost _
+                     , Keeper_memory_os_types.Observed _ )
+                   | ( ( Librarian_effects.Dropped _
+                       | Librarian_effects.Merged_into _
+                       | Librarian_effects.Revised_into _
+                       | Librarian_effects.Superseded_by _
+                       | Librarian_effects.Retracted _
+                       | Librarian_effects.Molted _ )
+                     , Keeper_memory_os_types.(Observed _ | Derived _) )
+                     ->
+                       None)
+                 commit.effects.removed
+             in
+             let dropped =
+               List.filter_map
+                 (fun ((fact : Keeper_memory_os_types.fact), removal) ->
+                   match removal with
+                   | Librarian_effects.Dropped { reason }
+                   | Librarian_effects.Retracted { reason; _ }
+                   | Librarian_effects.Molted { reason } ->
+                       if String.equal (String.trim reason) "" then None
+                       else
+                         Some
+                           { jdf_memory_id =
+                               Keeper_memory_os_types.memory_id fact
+                           ; jdf_reason = reason
+                           }
+                   | Librarian_effects.Merged_into _
+                   | Librarian_effects.Revised_into _
+                   | Librarian_effects.Superseded_by _
+                   | Librarian_effects.Support_lost _ ->
+                       None)
+                 commit.effects.removed
+             in
+             let change : Keeper_memory_os_current.change =
+               { added = commit.effects.added
+               ; removed = List.map fst commit.effects.removed
+               ; retained
+               ; invalidated
+               }
+             in
+             Je_committed
+               { jce_structural_id = structural_id
+               ; jce_recorded_at = commit.at
+               ; jce_revision = commit.revision
+               ; jce_source = source
+               ; jce_change = change
+               ; jce_dropped = dropped
+               })
+       anchored)
 
 let read_keeper_memory_journal ~(config : Workspace.config) ~keeper ~limit
     ~include_activity : journal_result_view =

@@ -21,3 +21,12 @@ val points
     confirmed by the available images. A conflicting rewrite timestamp
     suppresses its point. The change still affects adjacent counts.
     A failed walk from zero does not supply a closing count. *)
+
+val closing_count
+  :  Librarian_log.commit
+  -> snapshot:(unit -> (Keeper_memory_os_current_types.t * Agent_core.Checkpoint_objects.digest) option)
+  -> successor:(unit -> Librarian_log.commit option)
+  -> (int option, string) result
+(** Resolve the ordinary stock immediately after this commit, including
+    undated commits. [Ok None] means there is no usable image. An image
+    that contradicts the journal cannot supply a balance. *)

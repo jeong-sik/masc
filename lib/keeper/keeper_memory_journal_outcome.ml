@@ -84,7 +84,7 @@ let skipped_rows_message { count; first_offset; first_reason } =
 
 module Trend = Keeper_memory_journal_trend
 
-let counts ~keepers_dir ~keeper_id ~log_path trend =
+let with_evidence ~keepers_dir ~keeper_id ~log_path resolve =
   let snapshot () =
     let project snap bytes = snap, Agent_core.Checkpoint_objects.digest_of_bytes bytes in
     match Keeper_memory_snapshot_read.read ~keepers_dir ~keeper_id ~project with
@@ -96,7 +96,71 @@ let counts ~keepers_dir ~keeper_id ~log_path trend =
     | Ok (Written { last = Committed c; _ }) -> Some c
     | Ok (Written { last = Started _; _ } | Nothing_written) | Error _ -> None
   in
-  Trend.points trend ~snapshot ~successor
+  resolve ~snapshot ~successor
+;;
+
+let counts ~keepers_dir ~keeper_id ~log_path trend =
+  with_evidence ~keepers_dir ~keeper_id ~log_path (Trend.points trend)
+;;
+
+let recent_inline ~keepers_dir ~keeper_id ~limit =
+  if limit <= 0 then Ok []
+  else
+    let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    let tail = Queue.create () in
+    let before = ref 0 in
+    let latest = ref None in
+    let advance running (c : Librarian_log.commit) =
+      let retained = max 0 (running - List.length c.effects.removed) in
+      retained, retained + List.length c.effects.added
+    in
+    let push row =
+      Queue.add row tail;
+      if Queue.length tail > limit then
+        match Queue.take tail with
+        | _, Error _ -> ()
+        | _, Ok commit -> before := snd (advance !before commit)
+    in
+    let scan () ({ at; line } : Librarian_log_store.scanned) =
+      match line with
+      | Ok (Librarian_log.Started _) -> ()
+      | Ok (Librarian_log.Committed commit) ->
+        (* Replay needs the original commit. Keep only its ordinary effects in the page. *)
+        latest := Some commit;
+        let effects = Librarian_effects.ordinary_projection commit.effects in
+        push (at, Ok { commit with effects })
+      | Error err -> push (at, Error err)
+    in
+    match Librarian_log_store.fold log_path ~init:() ~f:scan with
+    | Error err -> Error (Private_jsonl_scan.error_to_string err)
+    | Ok () ->
+      let newest = Queue.fold (fun acc item -> item :: acc) [] tail in
+      let closing =
+        match !latest with
+        | Some commit when List.exists (fun (_, line) -> Result.is_ok line) newest ->
+          with_evidence ~keepers_dir ~keeper_id ~log_path (Trend.closing_count commit)
+        | Some _ | None -> Ok None
+      in
+      let walk step initial rows =
+        List.fold_left
+          (fun (running, acc) (offset, row) ->
+             match row with
+             | Error err -> running, (offset, Error err) :: acc
+             | Ok c ->
+               let retained, next = step running c in
+               next, (offset, Ok (c, retained)) :: acc)
+          (initial, []) rows
+        |> snd
+      in
+      match closing with
+      | Error _ as error -> error
+      | Ok None -> Ok (List.rev (walk advance !before (List.rev newest)))
+      | Ok (Some count) ->
+        let undo running (c : Librarian_log.commit) =
+          let retained = max 0 (running - List.length c.effects.added) in
+          retained, retained + List.length c.effects.removed
+        in
+        Ok (walk undo count newest)
 ;;
 
 type scan =

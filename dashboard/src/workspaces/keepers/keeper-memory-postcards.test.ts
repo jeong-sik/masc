@@ -5,6 +5,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { resetRouterForTests } from '../../routes/router'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isKeeperMemoryFactsGqlUrl, keeperMemoryFactsFromLegacy } from '../../test-support/keeper-memory-graphql'
 import { isKeeperPersonalMemoryGqlUrl, keeperPersonalMemoryFromLegacy } from '../../test-support/keeper-personal-memory-graphql'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
 import { memoryPostcardsPath } from './keeper-memory-postcards-api'
@@ -143,9 +144,9 @@ describe('memory postcards', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requests.push({ url, method: init?.method ?? 'GET' })
-      if (url.endsWith('/memory-facts')) return json({
-        keeper, ordinary: { present: true, revision: 1, facts: ordinary }, source_bound: { present: false },
-      })
+      if (isKeeperMemoryFactsGqlUrl(url)) return json(keeperMemoryFactsFromLegacy({
+        ordinary: { present: true, revision: 1, facts: ordinary }, source_bound: { present: false },
+      }, keeper))
       if (url.endsWith('/postcards')) {
         if (init?.method !== 'POST') return json(inventory())
         const body = JSON.parse(String(init.body))

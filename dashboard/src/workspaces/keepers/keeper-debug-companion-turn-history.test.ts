@@ -7,6 +7,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isKeeperMemoryInternalsGqlUrl, keeperMemoryInternalsFromLegacy } from '../../test-support/keeper-memory-graphql'
 import { KeeperDebugCompanion } from './keeper-debug-companion'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA } from './prompt-capture-wire'
 
@@ -130,7 +131,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.includes('/provider-input?turn_ref=trace-cmp%238')) return jsonResponse(makeProviderManifest(8))
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
-      if (url.includes('/memory-os-internals')) return jsonResponse({ compaction: { epoch_count: 1 } })
+      if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 
@@ -223,7 +224,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (piMatch) return jsonResponse(makeProviderManifest(Number(piMatch[1])))
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
-      if (url.includes('/memory-os-internals')) return jsonResponse({ compaction: { epoch_count: 1 } })
+      if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 
@@ -253,7 +254,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.includes('/provider-input?turn_ref=trace-cmp%238')) return jsonResponse({ error: 'internal error' }, 500)
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
-      if (url.includes('/memory-os-internals')) return jsonResponse({ compaction: { epoch_count: 1 } })
+      if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 

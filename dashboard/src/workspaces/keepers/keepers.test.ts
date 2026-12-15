@@ -13,6 +13,14 @@ import {
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
 import {
+  isKeeperMemoryFactsGqlUrl,
+  isKeeperMemoryInternalsGqlUrl,
+  isKeeperMemoryJournalGqlUrl,
+  keeperMemoryFactsFromLegacy,
+  keeperMemoryInternalsFromLegacy,
+  keeperMemoryJournalFromLegacy,
+} from '../../test-support/keeper-memory-graphql'
+import {
   isKeeperSandboxGqlUrl,
   keeperSandboxForbiddenGqlBody,
   keeperSandboxFoundGqlBody,
@@ -45,7 +53,6 @@ import {
   decodeChatSurface,
   decodeHistoryRow,
   decodeKeeperLinkedTasks,
-  decodeKeeperMemoryFacts,
   decodeKeeperRoster,
   decodeToolApprovalModes,
   enqueueKeeperChat,
@@ -63,8 +70,6 @@ import {
   loadKeeperRosterSource,
   readKeeperRosterSources,
   observeRosterContextPct,
-  parseOrdinaryMemoryBranch,
-  parseSourceBoundMemoryBranch,
   recordedToolOutcomeTone,
   reconstructJournalReply,
   recoverCutReplyFromJournal,
@@ -333,48 +338,6 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     ])).toEqual({
       text: 'partial continuation', finished: false, error: 'continuation failed', executionId: null,
     })
-  })
-
-  it('parses 3-way discriminated memory-facts (present:false / read_error / present:true)', () => {
-    expect(parseOrdinaryMemoryBranch({ present: false })).toEqual({ state: 'absent' })
-    expect(parseOrdinaryMemoryBranch({ read_error: 'corrupt jsonl' })).toEqual({
-      state: 'read_error',
-      read_error: 'corrupt jsonl',
-    })
-    const okOrd = parseOrdinaryMemoryBranch({
-      present: true,
-      revision: 7,
-      snapshot_sha256: 'abc',
-      updated_at: 100,
-      facts: [{ memory_id: 'm1', claim: 'Uses OKLCH', category: 'ui', first_seen: 1, last_seen: 2 }],
-      support_invalidations: [],
-    })
-    expect(okOrd.state).toBe('present')
-    if (okOrd.state === 'present') {
-      expect(okOrd.facts).toHaveLength(1)
-      expect(okOrd.revision).toBe(7)
-    }
-
-    expect(parseSourceBoundMemoryBranch({ present: false })).toEqual({ state: 'absent' })
-    expect(parseSourceBoundMemoryBranch({ read_error: 'io_err' })).toEqual({ state: 'read_error', read_error: 'io_err' })
-    const decoded = decodeKeeperMemoryFacts(
-      {
-        keeper: 'k1',
-        ordinary: { present: false },
-        source_bound: {
-          present: true,
-          revision: 3,
-          updated_at: 200,
-          facts: [{ claim: 'README states MIT', first_seen: 10, path: 'README.md', sha256: 'deadbeef' }],
-          invalidations: [{ source_path: 'OLD.md', invalidated_at: 15, reason: 'source_changed' }],
-        },
-        events_unreadable_lines: 0,
-        events_read_error: null,
-      },
-      'k1',
-    )
-    expect(decoded.ordinary.state).toBe('absent')
-    expect(decoded.source_bound.state).toBe('present')
   })
 
   it('computes the request cache bar and compares only adjacent compatible context readings', () => {
@@ -3377,26 +3340,24 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       const json = (data: unknown, status = 200) =>
         new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/memory-facts')) {
-        return json({
-          keeper: 'code-reviewer-sister',
+      if (isKeeperMemoryFactsGqlUrl(url)) {
+        return json(keeperMemoryFactsFromLegacy({
           ordinary: { read_error: 'corrupted ordinary snapshot' },
           source_bound: { present: false },
           events_unreadable_lines: 0,
           events_read_error: null,
-        })
+        }, 'code-reviewer-sister'))
       }
-      if (url.includes('/memory-os-internals')) {
-        return json({
-          keeper: 'code-reviewer-sister',
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({
           compaction: { present: true, epoch_count: 3, archived_turns_count: 45, anchor_bytes: 2048, latest_epoch_id: 3, observations_count: 12, archived_epochs_through: 2, covers_through_turn: 't45', read_error: null },
           canonical_turns: { present: true, turn_count: 60, latest_turn_id: 't60', compaction_watermark_seq: 45, compaction_watermark_epoch: 3, history_resets_count: 0, read_error: null },
           memory_digest: { present: true, revision: 9, digest_sha256: 'abc', bytes: 1024, fact_count: 12, derived_count: 2 },
           librarian_molt: { writer_kind: 'llm', writer_state: null, pending_molt: null, available_acts: ['resume'] },
-        })
+        }, 'code-reviewer-sister'))
       }
-      if (url.includes('/memory-journal')) {
-        return json({ keeper: 'code-reviewer-sister', returned: 0, undecodable_lines: 0, entries: [], activity: { events: [], notes: [] } })
+      if (isKeeperMemoryJournalGqlUrl(url)) {
+        return json(keeperMemoryJournalFromLegacy({ returned: 0, undecodable_lines: 0, entries: [], activity: { events: [], notes: [] } }, 'code-reviewer-sister'))
       }
       if (url.includes('/api/v1/config/schema')) {
         return json({
@@ -4502,6 +4463,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(urls.some((u) => isKeeperSandboxGqlUrl(u, 'alice-personal'))).toBe(true)
     })
     expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-calls') || p.includes('/operator-note'))).toBe(false)
+    expect(urls.some((u) => isKeeperMemoryFactsGqlUrl(u) || isKeeperMemoryJournalGqlUrl(u) || isKeeperMemoryInternalsGqlUrl(u))).toBe(false)
     work.unmount()
 
     // 6. Header -> Admin CAN trigger Emergency Shutdown on Person Keeper, CANNOT Boot/Pause/Delete
@@ -4634,13 +4596,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let reads = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/memory-journal')) return json({ keeper, returned: 0, entries: [] })
-      if (url.endsWith('/memory-facts')) {
+      if (isKeeperMemoryJournalGqlUrl(url)) return json(keeperMemoryJournalFromLegacy({ returned: 0, entries: [] }, keeper))
+      if (isKeeperMemoryFactsGqlUrl(url)) {
         reads += 1
-        return json({
-          keeper, ordinary: { present: true, revision, facts: revision < 5 ? [{ memory_id: 'fact-A', claim: 'Before recovery' }] : [] },
+        return json(keeperMemoryFactsFromLegacy({
+          ordinary: { present: true, revision, facts: revision < 5 ? [{ memory_id: 'fact-A', claim: 'Before recovery' }] : [] },
           source_bound: { present: false },
-        })
+        }, keeper))
       }
       if (url.endsWith('/memory/retractions')) {
         writes += 1
@@ -4652,8 +4614,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           effect_disposition: 'proven_post_effect', what_committed: 'diagnostic only',
         }, 503)
       }
-      return json({ keeper, compaction: absentCompaction, canonical_turns: { present: false },
-        memory_digest: { present: false }, librarian_molt: {} })
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({ compaction: absentCompaction, canonical_turns: { present: false },
+          memory_digest: { present: false }, librarian_molt: {} }, keeper))
+      }
+      return json({})
     }))
     const open = () => render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     let view = open()
@@ -4699,24 +4664,26 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const retractions: { plan_id: string; retractions: unknown }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/memory-journal')) {
+      if (isKeeperMemoryJournalGqlUrl(url)) {
         if (++journalReads === 1) return firstJournal
-        return json({ keeper, returned: 0, entries: [] })
+        return json(keeperMemoryJournalFromLegacy({ returned: 0, entries: [] }, keeper))
       }
-      if (url.endsWith('/memory-facts')) {
+      if (isKeeperMemoryFactsGqlUrl(url)) {
         ++factReads
-        return json({
-          keeper,
+        return json(keeperMemoryFactsFromLegacy({
           ordinary: { present: true, revision: 5, facts: [{ memory_id: 'fact-A', claim: 'Keeper fact body' }] },
           source_bound: { present: false },
-        })
+        }, keeper))
       }
       if (url.endsWith('/memory/retractions')) {
         retractions.push(JSON.parse(String(init?.body)))
         return retraction
       }
-      return json({ keeper, compaction: absentCompaction, canonical_turns: { present: false },
-        memory_digest: { present: false }, librarian_molt: {} })
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({ compaction: absentCompaction, canonical_turns: { present: false },
+          memory_digest: { present: false }, librarian_molt: {} }, keeper))
+      }
+      return json({})
     }))
     const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
@@ -5188,12 +5155,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       structural_id: `j-${i}`,
       ok: true,
       revision: i + 1,
-      source: { kind: 'commit' },
+      source: { kind: 'librarian' },
       change: {
-        added: [{ claim: 'a' }, { claim: 'b' }],
-        removed: [{ claim: 'old' }],
+        added: [{ memory_id: `sha256:${'a'.repeat(64)}`, category: 'lesson' }, { memory_id: `sha256:${'b'.repeat(64)}`, category: 'lesson' }],
+        removed: [{ memory_id: `sha256:${'c'.repeat(64)}`, category: 'lesson' }],
         retained: i,
-        invalidated: [{ support_id: 's1' }],
+        invalidated: [{ missing_premise_ids: [`sha256:${'d'.repeat(64)}`] }],
       },
     }))
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -5222,32 +5189,29 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         })
       }
       if (url.includes('/chat/operations')) return json({ operations: [] })
-      if (url.includes('/memory-facts')) {
-        return json({
-          keeper: 'code-reviewer-sister',
+      if (isKeeperMemoryFactsGqlUrl(url)) {
+        return json(keeperMemoryFactsFromLegacy({
           ordinary: { present: false },
           source_bound: { present: false },
           events_unreadable_lines: 3,
           events_read_error: 'permission denied on events.jsonl',
-        })
+        }, 'code-reviewer-sister'))
       }
-      if (url.includes('/memory-os-internals')) {
-        return json({
-          keeper: 'code-reviewer-sister',
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({
           compaction: { ...absentCompaction, read_error: 'compaction crc mismatch' },
           canonical_turns: { present: false, turn_count: 0, latest_turn_id: null, compaction_watermark_seq: null, compaction_watermark_epoch: null, history_resets_count: 0, read_error: 'canonical log truncated' },
           memory_digest: { present: true, revision: 4, digest_sha256: 'abc', bytes: 120, fact_count: 2, derived_count: 1 },
-          librarian_molt: { writer_kind: 'in_process', writer_state: { state: 'stopped', stop: 'snapshot_mismatch' }, pending_molt: { kind: 'compaction' }, available_acts: ['resume'] },
-        })
+          librarian_molt: { writer_kind: 'in_process', writer_state: 'stopped', pending_molt: { kind: 'compaction' }, available_acts: ['resume'] },
+        }, 'code-reviewer-sister'))
       }
-      if (url.includes('/memory-journal')) {
-        return json({
-          keeper: 'code-reviewer-sister',
+      if (isKeeperMemoryJournalGqlUrl(url)) {
+        return json(keeperMemoryJournalFromLegacy({
           returned: 15,
           undecodable_lines: 0,
           entries: journalEntries,
           activity: { events: [], notes: [] },
-        })
+        }, 'code-reviewer-sister'))
       }
       return json({})
     })
@@ -5290,7 +5254,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(mem.container.textContent).toContain('permission denied on events.jsonl')
       expect(mem.container.textContent).toContain('compaction crc mismatch')
       expect(mem.container.textContent).toContain('canonical log truncated')
-      expect(mem.container.textContent).toContain('snapshot_mismatch')
+      expect(mem.container.textContent).toContain('in_process · stopped')
       expect(mem.container.textContent).toContain('대기 molt: kind=compaction')
       expect(mem.container.textContent).toContain('상위 12건 표시 (전체 15건)')
       expect(mem.container.textContent).toContain('+2 / -1')

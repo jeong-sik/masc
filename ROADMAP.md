@@ -1,6 +1,6 @@
 # masc Roadmap
 
-> Updated: 2026-11-24
+> Updated: 2026-12-15
 
 A planning view, not a release promise. The operating model behind it
 (labels, priority, pull-request and release rules) is
@@ -25,6 +25,23 @@ The cut order for each train is: freeze, `release/v0.y.0`, version bump and
 changelog assembly, release candidate (`v0.y.0-rc*`), an independent release
 approval bound to the exact head SHA and completed full Release/Tag CI run,
 tag, and publish check.
+
+## Version train 0.84–0.87 (confirmed 2026-12-15)
+
+One minor per week. `0.y.0` opens one promise; `0.y.z` stabilizes it. The
+date holds; items that miss the gate move to the next tag and `main` keeps
+merging. Only the next band is fixed per version; later bands carry direction
+and end conditions only.
+
+| Version | Date | Promise | GitHub milestone |
+|---|---|---|---|
+| 0.84.0 | 2026-12-18 | A Keeper works through the Slack, Google, and Atlassian accounts it has connected, choosing the account per call (#59460, #59466, #59472, #59492) | 0.84.0 (#19) |
+| 0.85.0 | 2026-12-25 | A turn does not lose its tools or spin on provider refusal (#59455, #58306, #58097) | 0.85.0 (#20) |
+| 0.86.0 | 2027-01-01 | Shutdown and restart do not stall the Keeper (#49684, #57004, #59302, #57721) | 0.86.0 (#21) |
+| 0.87.0 | 2027-01-08 | Elicitation, Tasks polling, and lazy skill loading work from an external MCP client (#55793), and a Keeper that published a Skill can re-read its own body to fix it | 0.87.0 (#22) |
+
+Radio (#58769) and music (#55266, #55251) ride a train when ready; they do
+not delay a cut.
 
 ## Where the backlog comes from
 

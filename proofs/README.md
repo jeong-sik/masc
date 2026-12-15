@@ -73,7 +73,7 @@ module paths are excluded from the run.
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 173 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
-| `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 58 |
+| `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 59 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
@@ -1628,14 +1628,16 @@ the selected fact for execution receipts to `TurnFsmLaws.Finish`.
 For a successful serialized append of a parsed receipt to the end,
 a warm cell advances or a strict read is needed. A stale pending fill
 cannot replace the publication. An interrupted driver that has received
-the commit callback and later closes emits the link once, even in the
-presence of delayed attempts. The link names a runtime and day file.
+the commit callback and later closes gets one permit to emit the link,
+even in the presence of delayed attempts. Manifest persistence is best
+effort. The link names a runtime and day file.
 An insertion before a newer selected day invalidates the fact and
 preserves that newer selection on a successful reread. The interrupted
 turn still links its own day.
 
-The statements describe the instant after settlement, before pruning
-or another write. They assume the actual file order, a single live
+The statements concern a nonrotating store at callback entry, before
+pruning or another write. `premature_callback` shows the stale value
+exposed by waking an observer before settling a warm cell. They assume the actual file order, a single live
 driver and an honest projection of the path and runtime in the callback.
 A failed read is outside `read`. The `missed_hook` example shows why
 finding a row cannot stand in for delivery of its callback.

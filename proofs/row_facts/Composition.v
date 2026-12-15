@@ -35,28 +35,34 @@ Proof.
   unfold read. destruct (D.cell s) eqn:E; [reflexivity|]. now apply Good.
 Qed.
 
-(** The successful branch of the joint transition. An unconfirmed
-    attempt may have written bytes, but cannot call [Publish] on that
-    basis. Newer attempts or a duplicate close are allowed in [tail]. *)
-Definition committed (s : store) seen older x (active : option candidate)
+(** The value a successful read would get at callback entry is a
+    ghost observation. The hook itself performs no file reads. *)
+Definition callback (visible : store) x (active : option candidate)
     (tail : list (F.notice candidate reference)) :=
-  (cell_after s seen older x,
+  (read (D.rows visible) (D.cell visible),
    F.follow (Some (F.Driver active)) (F.Publish (link x) :: tail)).
+
+(** The serialized change has no other writers waiting for settlement.
+    The day's position supplies [disk]. The callback can run once the
+    settlement for this change is done. *)
+Definition committed (s : store) disk seen older x active tail :=
+  let landed := D.landed s disk (update older seen x) in
+  let next := D.moved landed (cell_after s seen older x) [] (D.readers s) in
+  (next, callback next x active tail).
 
 Theorem settled_before_notification disk (s : store) seen x active tail :
   D.reached D.latest select disk s -> D.pending s = [] -> seen <= D.epoch s ->
   In F.Close tail ->
-  let '(held, finish) := committed s seen false x active tail in
-  let after := D.landed s (D.rows s ++ [parsed x]) (D.Append seen (parsed x)) in
-  let next := D.moved after held [] (D.readers s) in
+  let '(next, (at_entry, finish)) :=
+    committed s (D.rows s ++ [parsed x]) seen false x active tail in
   D.reached D.latest select disk next /\
-  read (D.rows after) held = Some x /\
+  at_entry = Some x /\
   finish = (None, [F.Recorded (link x)]) /\
   (forall ticket rest, fst ticket <= D.epoch s ->
      D.finish_read next ticket rest = D.with_reads next rest).
 Proof.
-  intros Trace Quiet Before Close. cbv zeta.
-  set (after := D.landed s _ _).
+  intros Trace Quiet Before Close. unfold committed, callback. cbv zeta.
+  set (after := D.landed s (D.rows s ++ [parsed x]) _).
   assert (Landed : D.reached D.latest select disk after).
   { eapply D.Next; [exact Trace|]. apply D.Write. exact Before. }
   assert (Settled : D.reached D.latest select disk
@@ -67,6 +73,7 @@ Proof.
   split; [exact Settled|]. split.
   - pose proof (reader_agrees disk _ Settled eq_refl) as Read.
     change (read (D.rows after) (cell_after s seen false x) = D.latest (D.rows after)) in Read.
+    change (read (D.rows after) (cell_after s seen false x) = Some x).
     rewrite Read. apply D.selected_is_last with (tail := []); constructor.
   - split; [apply F.confirmed; assumption|].
     intros ticket rest Old. apply D.stale_fill_cannot_overwrite.
@@ -76,36 +83,37 @@ Qed.
 (** A cached selection from a newer day makes an older insertion an
     opaque disk change. The callback still has evidence for this turn.
     A successful reread must consult the files in day order. *)
-Theorem earlier_day disk (s : store) seen x active tail prefix newer later :
+Theorem earlier_day disk (s : store) seen x active tail prefix between newer later :
   D.reached D.latest select disk s -> D.pending s = [] ->
-  D.rows s = prefix ++ parsed newer :: later ->
+  D.rows s = (prefix ++ between) ++ parsed newer :: later ->
   Forall (fun r => forall y, r <> parsed y) later ->
   In F.Close tail ->
-  let '(held, finish) := committed s seen true x active tail in
-  let reordered := prefix ++ parsed x :: parsed newer :: later in
-  let changed := D.landed s reordered D.Invalidate in
-  D.reached D.latest select disk (D.moved changed held [] (D.readers s)) /\
-  held = D.Unfilled /\ read reordered held = read (D.rows s) (D.cell s) /\
-  read reordered held = Some newer /\ finish = (None, [F.Recorded (link x)]).
+  let reordered := (prefix ++ parsed x :: between) ++ parsed newer :: later in
+  let '(next, (at_entry, finish)) := committed s reordered seen true x active tail in
+  D.reached D.latest select disk next /\
+  D.cell next = D.Unfilled /\ at_entry = read (D.rows s) (D.cell s) /\
+  at_entry = Some newer /\ finish = (None, [F.Recorded (link x)]) /\
+  (forall ticket rest, fst ticket <= D.epoch s ->
+     D.finish_read next ticket rest = D.with_reads next rest).
 Proof.
-  intros Trace Quiet Order Last Close. cbv zeta. set (changed := D.landed s _ _).
+  intros Trace Quiet Order Last Close. unfold committed, callback. cbv zeta.
+  set (reordered := (prefix ++ parsed x :: between) ++ parsed newer :: later).
+  set (changed := D.landed s reordered _).
   assert (Changed : D.reached D.latest select disk changed).
   { eapply D.Next; [exact Trace|]. apply D.Change. }
   split.
   - eapply D.Next; [exact Changed|].
     apply (@D.Settle line (option entry) D.latest select changed D.Invalidate []).
     unfold changed. simpl. rewrite Quiet. constructor.
-  - assert (Newest : read (prefix ++ parsed x :: parsed newer :: later)
-                           (cell_after s seen true x) = Some newer).
-    { change (D.latest (prefix ++ parsed x :: parsed newer :: later) = Some newer).
-      replace (prefix ++ parsed x :: parsed newer :: later)
-        with ((prefix ++ [parsed x]) ++ parsed newer :: later)
-        by (rewrite <- app_assoc; reflexivity).
-      apply D.selected_is_last, Last. }
+  - assert (Newest : D.latest reordered = Some newer).
+    { apply D.selected_is_last, Last. }
     split; [reflexivity|]. split.
-    + rewrite Newest, (reader_agrees _ _ Trace Quiet), Order. symmetry.
+    + rewrite (reader_agrees _ _ Trace Quiet), Order.
+      change (D.latest reordered = D.latest ((prefix ++ between) ++ parsed newer :: later)). rewrite Newest. symmetry.
       apply D.selected_is_last, Last.
-    + split; [assumption|]. apply F.confirmed. assumption.
+    + split; [exact Newest|]. split; [apply F.confirmed; assumption|].
+      intros ticket rest Old. apply D.stale_fill_cannot_overwrite.
+      simpl. now apply Nat.lt_succ_r.
 Qed.
 
 Theorem warmed seen older x (s : store) v :
@@ -131,11 +139,23 @@ Definition store_today : @store bool :=
 Theorem crossover :
   let tail := [F.Attempt true; F.Close; F.Close] in
   let written := [first_day;second_day] in
-  let '(held, finish) := committed (fun x => x) store_today 1 true false None tail in
+  let '(_, (at_entry, finish)) := committed (fun x => x) store_today written 1 true false None tail in
   finish = (None, [F.Recorded false]) /\
-  read written held = Some true /\
+  at_entry = Some true /\
   read written (cell_after store_today 1 false false) = Some false.
 Proof. repeat split; reflexivity. Qed.
+
+(** Reversing the settle and callback keeps the same link but exposes a
+    stale selection to someone woken by the callback. *)
+Theorem premature_callback :
+  let rows := [second_day;first_day] in
+  let landed := D.landed store_today rows (D.Append 1 first_day) in
+  let tail := [@F.Close bool bool] in
+  let '(old, early) := callback (fun x => x) landed false None tail in
+  let '(_, (current, ordered)) :=
+    committed (fun x => x) store_today rows 1 false false None tail in
+  early = ordered /\ old <> current.
+Proof. split; [reflexivity|discriminate]. Qed.
 
 (** A row landing on disk does not supply a publication hook. The
     previous cached value can remain observable until settlement. *)

@@ -311,6 +311,20 @@ let interrupted_receipt_path config (receipt : Receipt.t) =
 let test_interrupt_committed () =
   let module Finish = Keeper_turn_finish in
   with_workspace @@ fun config ->
+  let selected = ref None and at_commit = ref None in
+  let observation =
+    Dated_jsonl.newest_selected ~name:"receipt_callback_order"
+      ~select:(fun ~base_dir:_ -> function
+        | Dated_jsonl.Parsed json ->
+          let ended = Json_util.assoc_string_opt "ended_at" json in
+          selected := ended;
+          ended
+        | Dated_jsonl.Malformed_json _ -> None) in
+  let store = store config in
+  Fs_compat.mkdir_p (Dated_jsonl.base_dir store);
+  (match Dated_jsonl.read_fact store observation with
+   | Fact_cell.Read_and_kept None -> ()
+   | _ -> fail "expected a warmed empty selection");
   check_both_readers config "keep an empty store" None;
   let receipt = receipt ~ended_at:first in
   let trace_id = receipt.trace_id and keeper_turn_id = 7 in
@@ -321,10 +335,12 @@ let test_interrupt_committed () =
      with_append_guard (fun append -> append (); raise cause) (fun () ->
        append_with_gap config
          ~on_committed:(fun receipt_path ->
+           at_commit := !selected;
            Finish.published state ~runtime_id:receipt.runtime_id ~receipt_path)
          ~on_appended:(fun () -> notified := true))) with
    | _ -> fail "operator interrupt swallowed"
    | exception exn -> check bool "same interrupt" true (exn == cause));
+  check (option string) "selection at callback entry" (Some first) !at_commit;
   check bool "notification was cut" false !notified;
   let path = interrupted_receipt_path config receipt in
   check (option string) "persisted row" (Some first)
@@ -337,10 +353,15 @@ let test_interrupted_backfill () =
   let module Finish = Keeper_turn_finish in
   with_workspace @@ fun config ->
   let midnight = Float.floor (Unix.gettimeofday () /. 86400.) *. 86400. in
-  Receipt.append_notifying_commit ~ts:(midnight +. 0.5) config
-    (receipt ~ended_at:second) ~on_committed:ignore;
+  let newer_day trace_id ended_at =
+    Receipt.append_notifying_commit ~ts:(midnight +. 0.5) config
+      { (receipt ~ended_at) with trace_id } ~on_committed:ignore in
+  newer_day "middle" first;
+  newer_day "latest" second;
   check_both_readers config "newer day retained" (Some second);
-  let earlier = { (receipt ~ended_at:first) with trace_id = "earlier"; runtime_id = "original" } in
+  (* File order wins even when the backfilled payload has a later clock. *)
+  let ended_at = "2026-11-19T00:00:03Z" in
+  let earlier = { (receipt ~ended_at) with trace_id = "earlier"; runtime_id = "original" } in
   let cause = Keeper_registry_types.Operator_interrupt in
   (match Finish.with_run ~config ~keeper_name ~trace_id:earlier.trace_id ~keeper_turn_id:7
      (fun state ->
@@ -353,7 +374,7 @@ let test_interrupted_backfill () =
    | _ -> fail "operator interrupt swallowed"
    | exception exn -> check bool "same interrupt" true (exn == cause));
   let path = interrupted_receipt_path config earlier in
-  check (option string) "this run linked its own day" (Some first)
+  check (option string) "this run linked its own day" (Some ended_at)
     (Json_util.assoc_string_opt "ended_at" (read_one path));
   check_both_readers config "older append cannot replace the newer day" (Some second)
 ;;

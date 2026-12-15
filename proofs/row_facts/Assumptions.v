@@ -59,3 +59,4 @@ Print Assumptions Composition.Receipt.earlier_day.
 Print Assumptions Composition.Receipt.warmed.
 Print Assumptions Composition.Receipt.crossover.
 Print Assumptions Composition.Receipt.missed_hook.
+Print Assumptions Composition.Receipt.premature_callback.

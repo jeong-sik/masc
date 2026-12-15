@@ -1089,15 +1089,17 @@ End Lane.
     Substituting the walk verdict for the lane verdict would also block
     a pair which can still use the first, softly resting account. *)
 Theorem singleton_mutant :
-  let account source (s : bool) := if s
-                      then Some (L.Build_scope_rest nat 7 source L.Scope_payment)
-                      else None in
+  let lane := [true; false] in
+  let passed := [(false, true)] in
+  let account source (s : bool) :=
+    if s then Some (L.Build_scope_rest nat 7 source L.Scope_payment) else None in
   let stamp := fun _ : bool => 1 in
   let cell := fun _ : bool => L.empty_cell nat unit in
   let stop source := after_walk (fun s => s) Bool.eqb (fun s => s) Nat.ltb stamp
-    (account source) cell (fun x => x) [true; false] [true] in
-  N.free_for_walk (fun s => s) [true; false] = [false] /\
-  E.all_resting (fun x => x) [true] = true /\
+    (account source) cell (@snd bool bool) lane passed in
+  N.free_for_walk (fun s => s) lane = [false] /\
+  map fst passed = filter (eligible (fun s => s) Bool.eqb (fun s => s) lane) lane /\
+  E.all_resting snd passed = true /\
   place Nat.ltb (fun _ => 0) stamp (account L.By_masc) cell true = E.Resting /\
   stop L.By_masc = false /\ stop L.By_provider = true.
 Proof. repeat split. Qed.

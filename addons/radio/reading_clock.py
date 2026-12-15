@@ -1,4 +1,4 @@
-"""Where the station resumes a reading (RFC #59600 §2.2).
+"""Where the station resumes a reading, and when a block makes way for a song (RFC #59600 §2.1-2.3).
 
 The bookmark is computed from what actually aired. Nothing here touches the
 database or the clock; the air engine passes the recorded plays in.
@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 import hashlib
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 if TYPE_CHECKING:
     from readings import Book, Piece
@@ -130,3 +130,83 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
             return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
     role, preface = (ReadingRole.INTRO, book.intro) if position == 0 else (ReadingRole.RESUME, book.resume)
     return ReadingCue(book, index, role, preface, ed, position, preface.seconds + body.seconds)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockBody:
+    """A body piece aired since the block opened, with the airtime it was given."""
+    play: ReadingPlay
+    seconds: float
+
+
+def block_closed(books: tuple[Book, ...], block: tuple[BlockBody, ...], limit: float) -> bool:
+    """A block ends once its finished bodies reach `limit` seconds, or with a book's last piece.
+
+    `block` is oldest first. Only bodies count; a piece cut off and read again
+    counts once, when it finishes.
+    """
+    read = [b for b in block if b.play.end in READ_ENDS]
+    if not read:
+        return False
+    if sum(b.seconds for b in read if b.play.end is ReadingEnd.FINISHED) >= limit:
+        return True
+    last = read[-1].play
+    book = next((b for b in books if b.id == last.book_id), None)
+    return book is not None and edition(book) == last.edition and last.position == len(book.pieces) - 1
+
+
+def song_words(artist: str, title: str) -> str:
+    """The station's one line before the song. It needs no particle chosen by the title's last sound."""
+    return f"책을 잠시 덮고 노래 한 곡 듣겠습니다. {artist}의 {title}."
+
+
+@dataclass(frozen=True, slots=True)
+class SongPick:
+    """The song that closes this block. Its introduction is being recorded off air."""
+    programme: str
+    # The block's closing piece and its end. A piece cut off and read again chooses afresh.
+    after: str
+    boundary: float
+    track_id: str
+    title: str
+    seconds: float
+    words: str
+    # Songs whose measured introduction left them no room before the next cut.
+    passed: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class SongReady:
+    pick: SongPick
+    audio_file: str
+    # The recorded introduction, measured.
+    seconds: float
+    segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
+
+
+@dataclass(frozen=True, slots=True)
+class SongMissing:
+    """No song closes this block: none fits, or its introduction could not be recorded."""
+    programme: str
+    after: str
+
+
+@dataclass(frozen=True, slots=True)
+class SongAnnounced:
+    """The introduction is on air. Its song follows only if the introduction finishes."""
+    pick: SongPick
+    segment_id: str
+
+
+type SongPlan = SongPick | SongReady | SongMissing | SongAnnounced
+
+
+def plan_origin(plan: SongPlan) -> tuple[str, str]:
+    """The programme and the closing piece the plan was made for."""
+    match plan:
+        case SongPick() | SongMissing():
+            return plan.programme, plan.after
+        case SongReady() | SongAnnounced():
+            return plan.pick.programme, plan.pick.after
+        case _:
+            assert_never(plan)

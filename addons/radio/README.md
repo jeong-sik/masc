@@ -504,6 +504,21 @@ listed recording has lost its playback copy, the piece waits and the worker
 reads the list again, which restores the copy from its master or refuses the
 book. The weekly audio cleanup keeps the playback copies of listed books.
 
+A block of pieces ends once the pieces that finished add up to
+`reading_block_seconds` (under `[station]`, default 900) or a book ends. Then
+the station plays one song: of the songs a presenter played to the end on that
+channel in the last seven days, the one aired least recently. A song a script
+has reserved, or one `one_play_per_day` has already used today, is left out.
+While the block's last piece airs, the station records one line, "책을 잠시 덮고
+노래 한 곡 듣겠습니다. <artist>의 <title>." The line and the song air only if
+both end before the programme and before the next hourly ad; a song the
+recorded line leaves no room for gives way to the next one that fits. Without
+a song that fits, or if the recording fails, the next block starts at once.
+Once the line has aired in full, its song follows; a line cut by a pause
+leads back to the book. After the song the book continues with its resume
+line. The choice is kept in memory, so after a restart the block counts from
+the programme's last song.
+
 In `radio_status`, the presenter's own `my_active_shift.pending_script` is
 the first outstanding host draft for the current programme, or null. It
 includes the revision, review state and recording ID. Only the author sees

@@ -1,8 +1,6 @@
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { apiGet, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { isRecord } from '../../lib/type-guards'
 import { keeperOwnershipKey } from './keeper-access'
 import type { KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
@@ -21,6 +19,14 @@ const changed: ApiError = {
   message: '조회 중 Keeper 목록이나 조회 범위가 달라졌습니다. 목록을 다시 불러오세요.',
 }
 
+export interface KeeperRosterPageSlice {
+  readonly listing: KeeperListing
+  readonly revision: unknown
+  readonly offset: unknown
+  readonly limit: unknown
+  readonly next: unknown
+}
+
 /** A failed continuation may retire the cached rows even for a transient
  * failure. Keep the draft hidden until a fresh roster confirms its owner. */
 export function rosterAwaitingConfirmation(error: ApiError): boolean {
@@ -31,21 +37,12 @@ export function rosterAwaitingConfirmation(error: ApiError): boolean {
 // A single logical listing has one read order. Never expose a prefix while
 // appending rows from an unconfirmed observer or ownership projection.
 export async function readKeeperRosterPages(
-  path: string, signal: AbortSignal, decode: (raw: unknown) => KeeperListing,
+  signal: AbortSignal,
+  readPage: (offset?: number) => Promise<Result<KeeperRosterPageSlice, ApiError>>,
   previous?: KeeperListing,
 ): Promise<Result<KeeperListing, ApiError>> {
   const epoch = currentSessionEpoch()
-  const read = (offset: number) => apiGet(offset ? path + '&offset=' + offset : path, {
-    signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-    decode: raw => {
-      const data = isRecord(raw) ? raw : {}
-      return {
-        listing: decode(raw), revision: data.roster_revision, offset: data.offset,
-        limit: data.limit, next: data.next_offset,
-      }
-    },
-  })
-  const response = await read(0)
+  const response = await readPage(undefined)
   if (!response.ok) return response
   const first = response.value
   const { listing, limit, revision } = first
@@ -87,7 +84,7 @@ export async function readKeeperRosterPages(
     if (end === total) return ok({ ...listing, rows, truncated: false, rosterRevision: revision })
     // A missing metadata row consumes a name position too. Never derive the
     // next offset from the number of readable rows.
-    const next = await read(end)
+    const next = await readPage(end)
     // Only a complete roster at the same revision can remain visible
     // during a transient failure.
     if (!next.ok) return previous?.rows.length === total && active() ? next : err({ ...next.error, retryable: false })

@@ -4,8 +4,9 @@
     {!Graphql_schema.Make} with {!t} as its [field_error]. Caller authorization
     denials return {!Forbidden}, which serializes with
     [extensions = { "code": "FORBIDDEN" }] while preserving the exact error
-    message text; every other resolver failure returns {!Failed}, which emits
-    no [extensions] object.
+    message text. A runtime failure reading the Keeper roster emits
+    [extensions.code = "KEEPER_ROSTER_UNAVAILABLE"]. Other resolver failures
+    return {!Failed}, which emits no [extensions] object.
 
     See [docs/rfc/RFC-graphql-denial-has-a-code.md]. *)
 
@@ -13,6 +14,9 @@ type t =
   | Forbidden of string
       (** The caller's role, capability set, principal class, or per-Keeper
           read/ownership check rejected the field. *)
+  | Keeper_roster_unavailable of string
+      (** [Query.keepers] could not read the Keeper census. Only the typed
+          runtime failure of the roster tool produces this code. *)
   | Failed of string
       (** Server misconfiguration, input validation, query budget, or backing
           store/I/O failure. *)

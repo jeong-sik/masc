@@ -26,6 +26,7 @@ import {
   type Variables,
 } from 'relay-runtime'
 import { err, ok, type Result } from '../lib/result'
+import { isRecord } from '../lib/type-guards'
 import {
   authSession,
   currentSessionEpoch,
@@ -190,6 +191,17 @@ function firstGraphqlErrorMessage(payload: unknown): string | null {
   return 'GraphQL 요청이 거절되었습니다.'
 }
 
+// A storage failure can leave the last complete roster visible. Input errors,
+// partial responses and mixed failures still retire the old result.
+function rosterUnavailable(payload: unknown): boolean {
+  if (!isRecord(payload) || payload.data !== null || !Array.isArray(payload.errors)
+    || payload.errors.length !== 1) return false
+  const failure: unknown = payload.errors[0]
+  return isRecord(failure) && typeof failure.message === 'string' && Array.isArray(failure.path)
+    && failure.path.length === 1 && failure.path[0] === 'keepers'
+    && isRecord(failure.extensions) && failure.extensions.code === 'KEEPER_ROSTER_UNAVAILABLE'
+}
+
 function validateGraphqlResponseEnvelope(payload: unknown): ApiError | null {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     return {
@@ -219,7 +231,7 @@ function validateGraphqlResponseEnvelope(payload: unknown): ApiError | null {
       status: 200,
       code: 'graphql_error',
       message: errMsg,
-      retryable: false,
+      retryable: rosterUnavailable(payload),
       body: payload,
     }
   }

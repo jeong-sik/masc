@@ -1,4 +1,9 @@
 // @vitest-environment happy-dom
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  parseKeepersGqlVariables,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { render, act, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -622,29 +627,30 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     let singleRowOwner = 'acc-owner'
     let singleRowPhase = 'running'
     const calledUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calledUrls.push(url)
-      if (url.includes('name=person-keeper')) {
-        return jsonResponse({
-          observer_instance_id: 'obs-1',
-          keepers: [
-            {
-              name: 'person-keeper',
-              ownership: { kind: 'person', owner_account_id: singleRowOwner },
-              phase: singleRowPhase,
-            },
-          ],
-        })
-      }
-      if (url.includes('/api/v1/gate/keepers')) {
-        return jsonResponse({
+      if (isKeepersRosterGqlUrl(url, init)) {
+        const vars = parseKeepersGqlVariables(url, init)
+        if (vars.name === 'person-keeper') {
+          return jsonResponse(makeKeepersRosterGqlEnvelope({
+            observer_instance_id: 'obs-1',
+            keepers: [
+              {
+                name: 'person-keeper',
+                ownership: { kind: 'person', owner_account_id: singleRowOwner },
+                phase: singleRowPhase,
+              },
+            ],
+          }))
+        }
+        return jsonResponse(makeKeepersRosterGqlEnvelope({
           observer_instance_id: 'obs-1',
           keepers: [
             { name: 'op-keeper', ownership: { kind: 'operator' }, phase: 'idle' },
             { name: 'person-keeper', ownership: { kind: 'person', owner_account_id: 'acc-owner' }, phase: 'idle' },
           ],
-        })
+        }))
       }
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
@@ -659,7 +665,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     // Single-row merge with identical ownership value preserves prevRow.ownership object identity
     resourceCache.invalidateTopic('keeper_row_changed')
     await loadKeeperRosterSource('listing', 'sse', 'person-keeper')
-    expect(calledUrls.some((u) => u.includes('name=person-keeper'))).toBe(true)
+    expect(calledUrls.some((u) => parseKeepersGqlVariables(u).name === 'person-keeper')).toBe(true)
     const merged = readKeeperRosterSources().roster
     expect(merged.kind).toBe('value')
     if (merged.kind !== 'value') return

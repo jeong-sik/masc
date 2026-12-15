@@ -3,6 +3,7 @@ import { Cloud, ExternalLink, KeyRound, Link2 } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { OAuthClientSetupGuide, setupShowsCallback } from '../../components/common/oauth-client'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import {
   apiGet,
   authSession,
@@ -183,21 +184,6 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
   return CLOUD_DRIVE_ORDER.map(id => byId.get(id)).filter((r): r is CloudOAuthRow => r !== undefined)
 }
 
-function decodeKeeperNames(raw: unknown): readonly string[] {
-  if (!isRecord(raw) || !Array.isArray(raw.keepers)) return []
-  const seen = new Set<string>()
-  const names: string[] = []
-  for (const item of raw.keepers) {
-    if (!isRecord(item)) continue
-    const name = asStr(item.name)
-    if (name && !seen.has(name)) {
-      seen.add(name)
-      names.push(name)
-    }
-  }
-  return names
-}
-
 function canEditApp(row: CloudOAuthRow): boolean {
   return !row.problem && (row.appState.kind === 'none' || row.appState.kind === 'on_file')
 }
@@ -245,7 +231,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const readSnapshot = useCallback(async (signal: AbortSignal, explicitKeeper?: string) => {
     const startEpoch = currentSessionEpoch()
     const [keepersRes, declRes] = await Promise.all([
-      apiGet<unknown>('/api/v1/gate/keepers', { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
+      fetchKeeperRosterNamesGql({ signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
       apiGet<unknown>('/api/v1/keepers/oauth/providers', { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
     ])
     if (signal.aborted || !isEpochCurrent(startEpoch)) return
@@ -260,7 +246,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
       return
     }
 
-    const nextKeepers = decodeKeeperNames(keepersRes.value)
+    const nextKeepers = keepersRes.value
     setKeepers(nextKeepers)
 
     const currentChoice = explicitKeeper ?? selectedKeeperRef.current

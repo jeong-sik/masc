@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
+import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import {
   parseGateConnectorNamesResponse,
   type GateConnectorNameMapping,
@@ -466,13 +467,10 @@ export async function fetchKeeperRosterNamesApi(signal: AbortSignal): Promise<re
     }
   }
 
-  const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>(
-    '/api/v1/gate/keepers',
-    { signal, cache: 'no-store' },
-  )
+  const gateRes = await fetchKeeperRosterNamesGql({ signal })
   if (signal.aborted) return []
-  if (gateRes.ok && Array.isArray(gateRes.value?.keepers)) {
-    for (const keeper of gateRes.value.keepers) addName(keeper?.name)
+  if (gateRes.ok) {
+    for (const name of gateRes.value) addName(name)
   }
 
   if (names.length === 0) {

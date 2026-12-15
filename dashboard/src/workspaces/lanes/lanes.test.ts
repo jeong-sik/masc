@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../lib/html'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
@@ -813,13 +819,13 @@ function relayGroup(id: string, members: readonly (readonly [string, 'IDLE' | 'B
 
 /** The turns read's answer: the named Keepers run a turn now, and the rest run none. */
 function turnsAnswer(running: readonly string[]): Response {
-  return jsonResponse({
+  return jsonResponse(makeKeepersTurnsGqlEnvelope({
     keepers: running.map((name) => ({
       keeper_name: name,
       status: 'ok',
-      turn: { lane: 'main', owner_key: `owner-${name}`, started_at_unix: Math.floor(Date.now() / 1000) - 60, preview: null },
+      turn: { lane: 'chat_operation', owner_key: `owner-${name}`, started_at_unix: Math.floor(Date.now() / 1000) - 60, preview: null },
     })),
-  })
+  }))
 }
 
 const NO_ADDONS = { configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] }
@@ -905,6 +911,14 @@ function stubServer(server: StubServer = {}): void {
     if (server.gatewayDown?.() === true) return new Response('Bad Gateway', { status: 502 })
     if (url.startsWith('/graphql')) {
       const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+      if (isKeepersRosterGqlUrl(url, init)) {
+        const status = server.keepersStatus?.()
+        if (status !== undefined) return new Response('roster unavailable', { status })
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: server.keepers?.() ?? [] }))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return server.turns?.() ?? jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+      }
       if (asked.includes('PatchbayRelayQuery')) return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
       if (asked.includes('TaskSourcesExecutionQuery')) {
         if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
@@ -913,12 +927,6 @@ function stubServer(server: StubServer = {}): void {
       return planningResponse(server.planning?.() ?? { __typename: 'PlanningSnapshot', goals: [] })
     }
     if (url === '/api/v1/lane-addons') return jsonResponse(server.addons?.() ?? NO_ADDONS)
-    if (url.startsWith('/api/v1/gate/keepers')) {
-      const status = server.keepersStatus?.()
-      if (status !== undefined) return new Response('roster unavailable', { status })
-      return jsonResponse({ keepers: server.keepers?.() ?? [] })
-    }
-    if (url.includes('/turns')) return server.turns?.() ?? jsonResponse({ keepers: [] })
     return jsonResponse({})
   })
 }
@@ -928,14 +936,6 @@ function graphqlReads(queryName: string): number {
   return vi.mocked(globalThis.fetch).mock.calls.filter(([input, init]) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     return url.startsWith('/graphql') && `${url} ${typeof init?.body === 'string' ? init.body : ''}`.includes(queryName)
-  }).length
-}
-
-/** How many requests the stubbed server got at an address that starts with `prefix`. */
-function restReads(prefix: string): number {
-  return vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    return url.startsWith(prefix)
   }).length
 }
 
@@ -1068,7 +1068,7 @@ describe('WorkflowsTab DOM integration', () => {
   })
 
   it('draws the same Keeper as idle once the turns are read and none runs', async () => {
-    const lamps = await mountKeeperWithTurns(() => jsonResponse({ keepers: [] }))
+    const lamps = await mountKeeperWithTurns(() => jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] })))
     expect(lamps.getAttribute('data-act')).toBe('dim')
   })
 
@@ -1076,13 +1076,13 @@ describe('WorkflowsTab DOM integration', () => {
     ['read_error', '기록 읽기 실패', '조회 오류 1'],
     ['event_queue_pending', '댓글 검토', '대기 1건'],
   ])('keeps %s visible next to a live turn’s latest words', async (source, what, label) => {
-    await mountKeeperWithTurns(() => jsonResponse({ keepers: [{
+    await mountKeeperWithTurns(() => jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [{
       keeper_name: 'researcher', status: 'ok', turn: runningTurn({ tail: '마지막 발화' }),
       waiting: {
         state: 'busy', waiting_count: 1, state_holding_count: 1, sources: { [source]: 1 },
         waiting_heads: [{ source, what, next_action: source === 'read_error' ? 'retry' : 'run_turn' }],
       },
-    }] }))
+    }] })))
     const card = q('lanes-spotlight-card-researcher')!
     expect(card.textContent).toContain('마지막 발화')
     expect(card.textContent).toContain(label)
@@ -1098,9 +1098,9 @@ describe('WorkflowsTab DOM integration', () => {
       turns: () => {
         if (turnsDown) return new Response('turns are down', { status: 500 })
         // The server could not read the queue: input may wait there for the Keeper.
-        return jsonResponse(queueUnread
+        return jsonResponse(makeKeepersTurnsGqlEnvelope(queueUnread
           ? { keepers: [{ keeper_name: 'idle-one', status: 'ok', turn: null }], waiting_errors: [{ what: '대기열 저장소' }] }
-          : { keepers: [] })
+          : { keepers: [] }))
       },
       tasksDown: () => tasksDown,
     })
@@ -1182,9 +1182,9 @@ describe('WorkflowsTab DOM integration', () => {
 
     // A Keeper's turn changes. The list reads the roster and the turns again in place of the reads still out,
     // and the load those reads belonged to ends with nothing answered. The pause gives that load time to end.
-    const turnReads = restReads('/api/v1/keepers/turns')
+    const turnReads = graphqlReads('KeepersApiTurnsQuery')
     await send('keeper_turn_changed', { keeper_name: 'idle-one' })
-    await waitFor(() => expect(restReads('/api/v1/keepers/turns')).toBeGreaterThan(turnReads), { timeout: 4000 })
+    await waitFor(() => expect(graphqlReads('KeepersApiTurnsQuery')).toBeGreaterThan(turnReads), { timeout: 4000 })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
     })
@@ -1548,9 +1548,9 @@ describe('WorkflowsTab DOM integration', () => {
     answer = (signal) => new Promise<Response>((_resolve, reject) => {
       signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
     })
-    const rosterReads = restReads('/api/v1/gate/keepers')
+    const rosterReads = graphqlReads('KeepersApiRosterQuery')
     await send('keeper_turn_changed', { keeper_name: 'k-solo' })
-    await waitFor(() => expect(restReads('/api/v1/gate/keepers')).toBeGreaterThan(rosterReads))
+    await waitFor(() => expect(graphqlReads('KeepersApiRosterQuery')).toBeGreaterThan(rosterReads))
     const patchReads = graphqlReads('PatchbayRelayQuery')
     await act(async () => {
       answerRefresh(handoff())
@@ -1585,11 +1585,11 @@ describe('WorkflowsTab DOM integration', () => {
     // the tab reads the whole page a moment later.
     markViewSnapshot()
     slow = true
-    const rosterReads = restReads('/api/v1/gate/keepers')
+    const rosterReads = graphqlReads('KeepersApiRosterQuery')
     await act(async () => {
       for (const listener of reconnects) listener()
     })
-    await waitFor(() => expect(restReads('/api/v1/gate/keepers')).toBeGreaterThan(rosterReads))
+    await waitFor(() => expect(graphqlReads('KeepersApiRosterQuery')).toBeGreaterThan(rosterReads))
     // The page's load has had time to end. One patch read runs, and it started before the tab asked.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)) })
     expect(pending).toHaveLength(1)
@@ -1626,11 +1626,11 @@ describe('WorkflowsTab DOM integration', () => {
         if (mode === 'incomplete_200') return jsonResponse({ data: {} })
         return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
       }
+      if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+      if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
       if (url.startsWith('/graphql')) return patchbayResponse([])
       if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
-      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
-      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})
     })
 
@@ -1719,11 +1719,11 @@ describe('WorkflowsTab DOM integration', () => {
         workflowsQueryCalls += 1
         return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot' } } })
       }
+      if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+      if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
       if (url.startsWith('/graphql')) return patchbayResponse([])
       if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
-      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
-      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})
     })
 
@@ -1761,6 +1761,8 @@ describe('WorkflowsTab DOM integration', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.startsWith('/graphql')) {
         const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+        if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [rosterRow('k-rack')] }))
+        if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
         if (asked.includes('PatchbayRelayQuery')) {
           return patchbayResponse([], {
             groups: [{
@@ -1784,8 +1786,6 @@ describe('WorkflowsTab DOM integration', () => {
         return planningAnswer()
       }
       if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
-      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [rosterRow('k-rack')] })
-      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})
     })
 

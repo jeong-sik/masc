@@ -5,9 +5,17 @@ import type {
   KeepersApiLinkedTasksQuery$data,
 } from '../../__generated__/KeepersApiLinkedTasksQuery.graphql'
 import type {
+  KeepersApiRosterQuery,
+  KeepersApiRosterQuery$data,
+} from '../../__generated__/KeepersApiRosterQuery.graphql'
+import type {
   KeepersApiToolApprovalModesQuery,
   KeepersApiToolApprovalModesQuery$data,
 } from '../../__generated__/KeepersApiToolApprovalModesQuery.graphql'
+import type {
+  KeepersApiTurnsQuery,
+  KeepersApiTurnsQuery$data,
+} from '../../__generated__/KeepersApiTurnsQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
@@ -29,7 +37,12 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
-import { listingScopeChanged, readKeeperRosterPages, sameKeeperListingScope } from './keeper-roster-pages'
+import {
+  listingScopeChanged,
+  readKeeperRosterPages,
+  sameKeeperListingScope,
+  type KeeperRosterPageSlice,
+} from './keeper-roster-pages'
 import {
   decodeKeeperReplyEvidence,
   decodeKeeperReplyEvidencePart,
@@ -64,7 +77,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../../core/auth'
-import { fetchRelayQuery } from '../../core/relay-environment'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
 import {
   apiGet,
   apiGetV2,
@@ -359,42 +372,1001 @@ function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
   }
 }
 
-function decodeTurnsList(raw: unknown): Map<string, TurnListItem> {
-  const map = new Map<string, TurnListItem>()
-  const list = isRecord(raw) && Array.isArray(raw.keepers)
-    ? raw.keepers
-    : Array.isArray(raw)
-      ? raw
-      : []
-  const waitingUnavailable = isRecord(raw) ? decodeWaitingUnavailable(raw.waiting_errors) : null
-  for (const row of list) {
-    if (!isRecord(row)) continue
-    const name = asStr(row.keeper_name) ?? asStr(row.name)
-    if (!name) continue
-    const turn = 'active_turn' in row ? row.active_turn : row.turn
-    const status = row.status === 'ok' && (turn === null || isRecord(turn)) ? 'ok' : 'unavailable'
-    const activeRaw = status === 'ok' && isRecord(turn) ? turn : null
-    const decodedPreview = activeRaw ? decodeTurnPreview(activeRaw.preview) : null
-    const active: KeeperActiveTurn | null = activeRaw
-      ? {
-          lane: asStr(activeRaw.lane) ?? 'chat',
-          turn_ref: asStr(activeRaw.turn_ref),
-          owner_key: asStr(activeRaw.owner_key),
-          preview_observed_through: asNum(activeRaw.preview_observed_through),
-          started_at_unix: asNum(activeRaw.started_at_unix) ?? asNum(activeRaw.started_at) ?? 0,
-          preview: decodedPreview,
+const keepersApiRosterQuery = graphql`
+  query KeepersApiRosterQuery($fresh: Boolean, $name: String, $offset: Int) {
+    keepers(fresh: $fresh, name: $name, offset: $offset) {
+      observerInstanceId
+      total
+      limit
+      truncated
+      offset
+      nextOffset
+      rosterRevision
+      candle {
+        __typename
+        ... on KeeperCandleReady {
+          status
         }
-      : null
-    const waiting = waitingUnavailable ?? decodeWaitingSummary(row.waiting)
-    map.set(name, {
-      keeper_name: name, status,
-      chat_control_token: status === 'ok' ? asStr(row.chat_control_token) : null,
-      active,
-      autonomous_interrupt_token: activeRaw?.lane === 'autonomous' ? asStr(activeRaw.interrupt_token) : null,
-      waiting,
+        ... on KeeperCandleOff {
+          status
+        }
+        ... on KeeperCandleDisabled {
+          status
+        }
+      }
+      keepers {
+        __typename
+        ... on KeeperRosterReady {
+          name
+          group
+          ownership {
+            kind
+            ownerAccountId
+          }
+          meta {
+            sandboxProfile
+          }
+          status
+          phase
+          health
+          paused
+          keepaliveRunning
+          activationMode
+          runtimeId
+          context {
+            contextRatio
+            contextTokens
+            contextMax
+            provenance
+            estimatedContextRatio
+            metricsUnavailableReason
+          }
+          attention {
+            state
+            summary
+          }
+          runtimeBlockerSummary
+          runtimeBlockerSignature
+          runtimePathRest {
+            status
+            runtimeId
+            releaseAt
+            releaseBasis
+          }
+          operatorDisposition
+          operatorDispositionReason
+          failingSince
+          nextAction
+          runtimeLaneObservationJson
+          lastFailure {
+            cause
+            atUnix
+          }
+          recentTurns {
+            knownSince
+            slots {
+              startsAt
+              ok
+              rested
+              failed
+              scheduled
+              reacted
+              chat
+              own
+              unknown
+            }
+          }
+          portrait {
+            __typename
+            ... on KeeperPortraitReady {
+              equipment {
+                face
+                neck
+                head
+                hand
+                base
+                back
+              }
+            }
+            ... on KeeperPortraitUnavailable {
+              reason
+            }
+          }
+          candleBalanceMilli
+          candleAccountRevision
+        }
+        ... on KeeperRosterDeclared {
+          name
+          group
+          ownership {
+            kind
+            ownerAccountId
+          }
+          status
+          phase
+          keepaliveRunning
+          attention {
+            state
+            summary
+          }
+          preparationRequirements
+          portrait {
+            __typename
+            ... on KeeperPortraitReady {
+              equipment {
+                face
+                neck
+                head
+                hand
+                base
+                back
+              }
+            }
+            ... on KeeperPortraitUnavailable {
+              reason
+            }
+          }
+          candleBalanceMilli
+          candleAccountRevision
+        }
+        ... on KeeperRosterUnreadable {
+          name
+          group
+          ownership {
+            kind
+            ownerAccountId
+          }
+          keepaliveRunning
+          effectiveMetaError {
+            message
+          }
+          persistedMeta {
+            sandboxProfile
+          }
+          persistedActivationMode
+          portrait {
+            __typename
+            ... on KeeperPortraitReady {
+              equipment {
+                face
+                neck
+                head
+                hand
+                base
+                back
+              }
+            }
+            ... on KeeperPortraitUnavailable {
+              reason
+            }
+          }
+          candleBalanceMilli
+          candleAccountRevision
+        }
+      }
+    }
+  }
+`
+
+const keepersApiTurnsQuery = graphql`
+  query KeepersApiTurnsQuery {
+    keeperTurns {
+      observerInstanceId
+      waitingErrors {
+        source
+        waitingOn
+        what
+        wakeProducer
+        nextAction
+      }
+      keepers {
+        __typename
+        ... on KeeperTurnReady {
+          keeperName
+          chatControlToken
+          turn {
+            lane
+            turnRef
+            startedAtUnix
+            interruptToken
+            ownerKey
+            previewObservedThrough
+            preview {
+              statusText
+              runtimeId
+              activity
+              openActivities {
+                __typename
+                ... on KeeperTurnOpenResponse {
+                  channel
+                  prefill {
+                    processedTokens
+                    totalTokens
+                  }
+                  startedAtUnix
+                  sinceUnix
+                }
+                ... on KeeperTurnOpenTool {
+                  toolUseId
+                  name
+                  stage
+                  startedAtUnix
+                  sinceUnix
+                  cohort {
+                    batchIndex
+                    batchSize
+                    concurrent
+                  }
+                  reach
+                }
+              }
+              textTail
+              lastTool
+              lastFailure
+              updatedAtUnix
+              revision
+              preparation {
+                phase
+                startedAtUnix
+                state
+              }
+              workContext {
+                taskId
+                startReasons
+              }
+            }
+          }
+          waiting {
+            state
+            waitingCount
+            stateHoldingCount
+            sources {
+              source
+              count
+            }
+            dueAt
+            waitingHeads {
+              source
+              what
+              dueAt
+              nextAction
+            }
+          }
+        }
+        ... on KeeperTurnUnavailable {
+          keeperName
+          detail
+          waiting {
+            state
+            waitingCount
+            stateHoldingCount
+            sources {
+              source
+              count
+            }
+            dueAt
+            waitingHeads {
+              source
+              what
+              dueAt
+              nextAction
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+function decodeError(code: string, message: string): ApiError {
+  return { kind: 'decode', status: 200, code, message, retryable: false }
+}
+
+function parseJsonStringOrNull(raw: string | null | undefined): unknown {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return null
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return null
+  }
+}
+
+function mapRelayOwnership(
+  raw: { readonly kind: 'OPERATOR' | 'PERSON' | 'UNKNOWN' | '%future added value'; readonly ownerAccountId: string | null | undefined },
+): Result<KeeperOwnership, ApiError> {
+  switch (raw.kind) {
+    case 'OPERATOR':
+      return ok(OPERATOR_OWNERSHIP)
+    case 'PERSON': {
+      const ownerAccountId = asStr(raw.ownerAccountId)
+      return ok(ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP)
+    }
+    case 'UNKNOWN':
+      return ok(UNKNOWN_OWNERSHIP)
+    default: {
+      const unknownKind: '%future added value' = raw.kind
+      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperOwnershipKind 값: ${String(unknownKind)}`))
+    }
+  }
+}
+
+function mapRelayAttention(
+  raw: { readonly state: 'CLEAR' | 'RETRYING' | 'BLOCKED' | '%future added value'; readonly summary: string | null | undefined },
+): Result<KeeperRosterItem['attention'], ApiError> {
+  switch (raw.state) {
+    case 'CLEAR':
+      return ok(decodeKeeperAttention({ state: 'clear', summary: raw.summary }))
+    case 'RETRYING':
+      return ok(decodeKeeperAttention({ state: 'retrying', summary: raw.summary }))
+    case 'BLOCKED':
+      return ok(decodeKeeperAttention({ state: 'blocked', summary: raw.summary }))
+    default: {
+      const unknownState: '%future added value' = raw.state
+      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`))
+    }
+  }
+}
+
+function mapRelayContextProvenance(
+  raw: 'MEASURED' | 'ESTIMATED' | 'UNAVAILABLE' | '%future added value',
+): Result<'measured' | 'estimated' | 'unavailable', ApiError> {
+  switch (raw) {
+    case 'MEASURED':
+      return ok('measured')
+    case 'ESTIMATED':
+      return ok('estimated')
+    case 'UNAVAILABLE':
+      return ok('unavailable')
+    default: {
+      const unknownProv: '%future added value' = raw
+      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`))
+    }
+  }
+}
+
+function mapRelayPathRestStatus(
+  raw: 'SERVING' | 'RESTING' | '%future added value',
+): Result<'serving' | 'resting', ApiError> {
+  switch (raw) {
+    case 'SERVING':
+      return ok('serving')
+    case 'RESTING':
+      return ok('resting')
+    default: {
+      const unknownStatus: '%future added value' = raw
+      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`))
+    }
+  }
+}
+
+function mapRelayPreparationRequirement(
+  raw: 'RUNTIME_CHECK_REQUIRED' | 'SANDBOX_CHECK_REQUIRED' | 'DECLARATION_INVALID' | '%future added value',
+): Result<KeeperPreparationRequirement, ApiError> {
+  switch (raw) {
+    case 'RUNTIME_CHECK_REQUIRED':
+      return ok('runtime_check_required')
+    case 'SANDBOX_CHECK_REQUIRED':
+      return ok('sandbox_check_required')
+    case 'DECLARATION_INVALID':
+      return ok('declaration_invalid')
+    default: {
+      const unknownReq: '%future added value' = raw
+      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperPreparationRequirement 값: ${String(unknownReq)}`))
+    }
+  }
+}
+
+function mapRelayPortrait(
+  portrait:
+    | { readonly __typename: 'KeeperPortraitReady'; readonly equipment: { readonly face: string; readonly neck: string; readonly head: string; readonly hand: string; readonly base: string; readonly back: string } }
+    | { readonly __typename: 'KeeperPortraitUnavailable'; readonly reason: string }
+    | { readonly __typename: '%other' },
+): Result<KeeperEquipment | null, ApiError> {
+  switch (portrait.__typename) {
+    case 'KeeperPortraitReady':
+      return ok(isKeeperEquipment(portrait.equipment) ? portrait.equipment : null)
+    case 'KeeperPortraitUnavailable':
+      return ok(null)
+    default: {
+      const unknownPortrait: '%other' = portrait.__typename
+      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperPortraitReading 분기: ${String(unknownPortrait)}`))
+    }
+  }
+}
+
+function mapRelayTurnLane(
+  raw: 'AUTONOMOUS' | 'CHAT_OPERATION' | 'MAINTENANCE' | '%future added value',
+): Result<'autonomous' | 'chat_operation' | 'maintenance', ApiError> {
+  switch (raw) {
+    case 'AUTONOMOUS':
+      return ok('autonomous')
+    case 'CHAT_OPERATION':
+      return ok('chat_operation')
+    case 'MAINTENANCE':
+      return ok('maintenance')
+    default: {
+      const unknownLane: '%future added value' = raw
+      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnLane 값: ${String(unknownLane)}`))
+    }
+  }
+}
+
+function mapRelayTurnActivity(
+  raw: 'PREPARING' | 'AWAITING_RESPONSE' | 'RECEIVING_RESPONSE' | 'TOOL_OBSERVED' | 'FAILED' | '%future added value',
+): Result<string, ApiError> {
+  switch (raw) {
+    case 'PREPARING':
+      return ok('preparing')
+    case 'AWAITING_RESPONSE':
+      return ok('awaiting_response')
+    case 'RECEIVING_RESPONSE':
+      return ok('receiving_response')
+    case 'TOOL_OBSERVED':
+      return ok('tool_observed')
+    case 'FAILED':
+      return ok('failed')
+    default: {
+      const unknownActivity: '%future added value' = raw
+      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnActivity 값: ${String(unknownActivity)}`))
+    }
+  }
+}
+
+function mapRelayPreparationPhase(
+  raw: 'TASK' | 'WORLD' | 'CONTEXT' | 'PROMPT' | 'TOOLS' | 'SKILLS' | 'LANE_INPUTS' | 'WORKSPACE_MEMORY' | 'WIKI' | '%future added value',
+): Result<string, ApiError> {
+  switch (raw) {
+    case 'TASK':
+      return ok('task')
+    case 'WORLD':
+      return ok('world')
+    case 'CONTEXT':
+      return ok('context')
+    case 'PROMPT':
+      return ok('prompt')
+    case 'TOOLS':
+      return ok('tools')
+    case 'SKILLS':
+      return ok('skills')
+    case 'LANE_INPUTS':
+      return ok('lane_inputs')
+    case 'WORKSPACE_MEMORY':
+      return ok('workspace_memory')
+    case 'WIKI':
+      return ok('wiki')
+    default: {
+      const unknownPhase: '%future added value' = raw
+      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnPreparationPhase 값: ${String(unknownPhase)}`))
+    }
+  }
+}
+
+function mapRelayPreparationState(
+  raw: 'ACTIVE' | 'PREPARED' | 'REJECTED' | 'RAISED' | 'CANCELLED' | '%future added value',
+): Result<'active' | 'prepared' | 'rejected' | 'raised' | 'cancelled', ApiError> {
+  switch (raw) {
+    case 'ACTIVE':
+      return ok('active')
+    case 'PREPARED':
+      return ok('prepared')
+    case 'REJECTED':
+      return ok('rejected')
+    case 'RAISED':
+      return ok('raised')
+    case 'CANCELLED':
+      return ok('cancelled')
+    default: {
+      const unknownState: '%future added value' = raw
+      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnPreparationState 값: ${String(unknownState)}`))
+    }
+  }
+}
+
+function mapRelayWaitingState(
+  raw: 'IDLE' | 'BUSY' | 'WAITING' | 'DEFERRED' | '%future added value',
+): Result<KeeperWaitingSummary['state'], ApiError> {
+  switch (raw) {
+    case 'IDLE':
+      return ok('idle')
+    case 'BUSY':
+      return ok('busy')
+    case 'WAITING':
+      return ok('waiting')
+    case 'DEFERRED':
+      return ok('deferred')
+    default: {
+      const unknownState: '%future added value' = raw
+      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnWaitingState 값: ${String(unknownState)}`))
+    }
+  }
+}
+
+type RelayTurnWaiting = NonNullable<
+  Extract<KeepersApiTurnsQuery$data['keeperTurns']['keepers'][number], { readonly __typename: 'KeeperTurnReady' }>['waiting']
+>
+
+function mapRelayTurnWaiting(raw: RelayTurnWaiting | null | undefined): Result<KeeperWaitingSummary | null, ApiError> {
+  if (!raw) return ok(null)
+  const stateRes = mapRelayWaitingState(raw.state)
+  if (!stateRes.ok) return stateRes
+  const sources: Record<string, number> = {}
+  for (const entry of raw.sources) {
+    sources[entry.source] = entry.count
+  }
+  return ok(decodeWaitingSummary({
+    state: stateRes.value,
+    waiting_count: raw.waitingCount,
+    state_holding_count: raw.stateHoldingCount,
+    sources,
+    due_at: raw.dueAt,
+    waiting_heads: raw.waitingHeads.map((head) => ({
+      source: head.source,
+      what: head.what,
+      next_action: head.nextAction,
+      due_at: head.dueAt,
+    })),
+  }))
+}
+
+type RelayTurnPreview = NonNullable<
+  NonNullable<
+    Extract<KeepersApiTurnsQuery$data['keeperTurns']['keepers'][number], { readonly __typename: 'KeeperTurnReady' }>['turn']
+  >['preview']
+>
+
+function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<KeeperActiveTurnPreview | null, ApiError> {
+  if (!raw) return ok(null)
+  const activityRes = mapRelayTurnActivity(raw.activity)
+  if (!activityRes.ok) return activityRes
+  const updatedAt = asNum(raw.updatedAtUnix)
+  if (typeof raw.statusText !== 'string' || updatedAt === null) return ok(null)
+
+  const openWire: Record<string, unknown>[] = []
+  for (const entry of raw.openActivities) {
+    switch (entry.__typename) {
+      case 'KeeperTurnOpenResponse': {
+        let channel: 'none' | 'thinking' | 'text'
+        let prefill: { readonly processed_tokens: number; readonly total_tokens: number } | undefined
+        switch (entry.channel) {
+          case 'NO_CONTENT':
+            channel = 'none'
+            break
+          case 'PREFILL':
+            channel = 'none'
+            prefill = entry.prefill
+              ? {
+                  processed_tokens: entry.prefill.processedTokens,
+                  total_tokens: entry.prefill.totalTokens,
+                }
+              : undefined
+            break
+          case 'THINKING':
+            channel = 'thinking'
+            break
+          case 'TEXT':
+            channel = 'text'
+            break
+          default: {
+            const unknownChannel: '%future added value' = entry.channel
+            return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnResponseChannel 값: ${String(unknownChannel)}`))
+          }
+        }
+        openWire.push({
+          kind: 'response',
+          channel,
+          ...(prefill !== undefined ? { prefill } : {}),
+          started_at_unix: entry.startedAtUnix,
+          since_unix: entry.sinceUnix,
+        })
+        break
+      }
+      case 'KeeperTurnOpenTool': {
+        let stage: 'requested' | 'executing'
+        switch (entry.stage) {
+          case 'REQUESTED':
+            stage = 'requested'
+            break
+          case 'EXECUTING':
+            stage = 'executing'
+            break
+          default: {
+            const unknownStage: '%future added value' = entry.stage
+            return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnToolStage 값: ${String(unknownStage)}`))
+          }
+        }
+        openWire.push({
+          kind: 'tool',
+          tool_use_id: entry.toolUseId,
+          name: entry.name,
+          stage,
+          started_at_unix: entry.startedAtUnix,
+          since_unix: entry.sinceUnix,
+          cohort: entry.cohort
+            ? {
+                batch_index: entry.cohort.batchIndex,
+                batch_size: entry.cohort.batchSize,
+                concurrent: entry.cohort.concurrent,
+              }
+            : null,
+          reach: entry.reach,
+        })
+        break
+      }
+      default: {
+        const unknownOpen: '%other' = entry.__typename
+        return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnOpenActivity 분기: ${String(unknownOpen)}`))
+      }
+    }
+  }
+
+  let preparation = null
+  if (raw.preparation) {
+    const phaseRes = mapRelayPreparationPhase(raw.preparation.phase)
+    if (!phaseRes.ok) return phaseRes
+    const stateRes = mapRelayPreparationState(raw.preparation.state)
+    if (!stateRes.ok) return stateRes
+    preparation = decodeTurnPreparation({
+      phase: phaseRes.value,
+      state: stateRes.value,
+      started_at_unix: raw.preparation.startedAtUnix,
     })
   }
-  return map
+
+  const workContext = raw.workContext
+    ? decodeTurnWorkContext({
+        task_id: raw.workContext.taskId,
+        start_reasons: raw.workContext.startReasons,
+      })
+    : null
+
+  const revision = asNum(raw.revision)
+  return ok({
+    status_text: raw.statusText,
+    activity: activityRes.value,
+    open_activities: decodeOpenActivities(openWire),
+    preparation,
+    work_context: workContext,
+    text_tail: typeof raw.textTail === 'string' ? raw.textTail : '',
+    last_tool: asStr(raw.lastTool),
+    last_failure: asStr(raw.lastFailure),
+    runtime_id: asStr(raw.runtimeId),
+    updated_at_unix: updatedAt,
+    revision: revision !== null && Number.isInteger(revision) && revision >= 1 ? revision : null,
+  })
+}
+
+export function mapRelayKeeperTurnsSnapshot(
+  snapshot: KeepersApiTurnsQuery$data['keeperTurns'] | null | undefined,
+  readOrder: number,
+): Result<KeeperTurns, ApiError> {
+  if (!snapshot || !Array.isArray(snapshot.keepers as unknown) || !Array.isArray(snapshot.waitingErrors as unknown)) {
+    return err(decodeError('invalid_keeper_turns', 'Query.keeperTurns 응답 형식이 잘못되었습니다.'))
+  }
+  const waitingUnavailable = decodeWaitingUnavailable(
+    snapshot.waitingErrors.map((entry) => ({
+      source: entry.source,
+      waiting_on: entry.waitingOn,
+      what: entry.what,
+      wake_producer: entry.wakeProducer,
+      next_action: entry.nextAction,
+    })),
+  )
+  const map = new Map<string, TurnListItem>()
+  for (const row of snapshot.keepers) {
+    if (!isRecord(row)) {
+      return err(decodeError('invalid_keeper_turns', 'Query.keeperTurns: Keeper 턴 행 형식이 잘못되었습니다.'))
+    }
+    switch (row.__typename) {
+      case 'KeeperTurnReady': {
+        const name = asStr(row.keeperName)
+        if (!name) continue
+        let active: KeeperActiveTurn | null = null
+        let autonomousInterruptToken: string | null = null
+        if (row.turn) {
+          const laneRes = mapRelayTurnLane(row.turn.lane)
+          if (!laneRes.ok) return laneRes
+          const previewRes = mapRelayTurnPreview(row.turn.preview)
+          if (!previewRes.ok) return previewRes
+          active = {
+            lane: laneRes.value,
+            turn_ref: asStr(row.turn.turnRef),
+            owner_key: asStr(row.turn.ownerKey),
+            preview_observed_through: asNum(row.turn.previewObservedThrough),
+            started_at_unix: asNum(row.turn.startedAtUnix) ?? 0,
+            preview: previewRes.value,
+          }
+          if (laneRes.value === 'autonomous') {
+            autonomousInterruptToken = asStr(row.turn.interruptToken)
+          }
+        }
+        const waitingRes = waitingUnavailable
+          ? ok(waitingUnavailable)
+          : mapRelayTurnWaiting(row.waiting)
+        if (!waitingRes.ok) return waitingRes
+        map.set(name, {
+          keeper_name: name,
+          status: 'ok',
+          chat_control_token: asStr(row.chatControlToken),
+          active,
+          autonomous_interrupt_token: autonomousInterruptToken,
+          waiting: waitingRes.value,
+        })
+        break
+      }
+      case 'KeeperTurnUnavailable': {
+        const name = asStr(row.keeperName)
+        if (!name) continue
+        const waitingRes = waitingUnavailable
+          ? ok(waitingUnavailable)
+          : mapRelayTurnWaiting(row.waiting)
+        if (!waitingRes.ok) return waitingRes
+        map.set(name, {
+          keeper_name: name,
+          status: 'unavailable',
+          chat_control_token: null,
+          active: null,
+          autonomous_interrupt_token: null,
+          waiting: waitingRes.value,
+        })
+        break
+      }
+      default: {
+        const unknownRow: '%other' = row.__typename
+        return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnEntry 분기: ${String(unknownRow)}`))
+      }
+    }
+  }
+  return ok({
+    observerInstance: asStr(snapshot.observerInstanceId),
+    rows: map,
+    readOrder,
+  })
+}
+
+export function mapRelayKeeperRosterPage(
+  page: KeepersApiRosterQuery$data['keepers'] | null | undefined,
+  readOrder: number,
+): Result<KeeperRosterPageSlice, ApiError> {
+  if (!page || !Array.isArray(page.keepers as unknown)) {
+    return err(decodeError('invalid_keeper_roster', 'Query.keepers 응답 형식이 잘못되었습니다.'))
+  }
+  let hasCandleProjection = false
+  if (page.candle !== null && page.candle !== undefined) {
+    switch (page.candle.__typename) {
+      case 'KeeperCandleReady':
+      case 'KeeperCandleOff':
+      case 'KeeperCandleDisabled':
+        hasCandleProjection = true
+        break
+      default: {
+        const unknownCandle: '%other' = page.candle.__typename
+        return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperCandleObservation 분기: ${String(unknownCandle)}`))
+      }
+    }
+  }
+
+  const rows: KeeperRosterItem[] = []
+  for (const row of page.keepers) {
+    if (!isRecord(row)) {
+      return err(decodeError('invalid_keeper_roster', 'Query.keepers: Keeper 행 형식이 잘못되었습니다.'))
+    }
+    switch (row.__typename) {
+      case 'KeeperRosterReady': {
+        const name = asStr(row.name)
+        if (!name) continue
+        const ownershipRes = mapRelayOwnership(row.ownership)
+        if (!ownershipRes.ok) return ownershipRes
+        const provRes = mapRelayContextProvenance(row.context.provenance)
+        if (!provRes.ok) return provRes
+        const attRes = mapRelayAttention(row.attention)
+        if (!attRes.ok) return attRes
+        const restStatusRes = mapRelayPathRestStatus(row.runtimePathRest.status)
+        if (!restStatusRes.ok) return restStatusRes
+        const portraitRes = mapRelayPortrait(row.portrait)
+        if (!portraitRes.ok) return portraitRes
+        const lf = row.lastFailure && asStr(row.lastFailure.cause)
+          ? { cause: asStr(row.lastFailure.cause)!, at_unix: asNum(row.lastFailure.atUnix) }
+          : null
+        const turnsBreakdown = row.recentTurns
+          ? decodeRecentTurns({
+              known_since: row.recentTurns.knownSince,
+              slots: row.recentTurns.slots.map((slot) => ({
+                starts_at: slot.startsAt,
+                ok: slot.ok,
+                rested: slot.rested,
+                failed: slot.failed,
+                scheduled: slot.scheduled,
+                reacted: slot.reacted,
+                chat: slot.chat,
+                own: slot.own,
+                unknown: slot.unknown,
+              })),
+            })
+          : null
+        const turns24h = turnsBreakdown === null
+          ? null
+          : turnsBreakdown.ok + turnsBreakdown.rested + turnsBreakdown.failed
+        const laneObs = parseJsonStringOrNull(row.runtimeLaneObservationJson)
+        rows.push({
+          name,
+          declaration: null,
+          ownership: ownershipRes.value,
+          status: asStr(row.status) ?? 'unknown',
+          phase: asStr(row.phase) ?? 'idle',
+          health: asStr(row.health) ?? 'unknown',
+          paused: row.paused === true,
+          keepalive_running: row.keepaliveRunning === true,
+          activation_mode: asStr(row.activationMode) ?? 'manual',
+          runtime_id: asStr(row.runtimeId) ?? 'unassigned',
+          sandbox_profile: asStr(row.meta.sandboxProfile),
+          group: keeperGroupName(row.group),
+          context_ratio: asNum(row.context.contextRatio),
+          context_tokens: asNum(row.context.contextTokens),
+          context_max: asNum(row.context.contextMax),
+          context_provenance: provRes.value,
+          estimated_context_ratio: asNum(row.context.estimatedContextRatio),
+          context_unavailable_reason: asStr(row.context.metricsUnavailableReason),
+          attention: attRes.value,
+          runtime_blocker_summary: asStr(row.runtimeBlockerSummary),
+          runtime_blocker_signature: asStr(row.runtimeBlockerSignature),
+          runtime_blocker_class: null,
+          runtime_path_rest: decodePathRest({
+            status: restStatusRes.value,
+            runtime_id: row.runtimePathRest.runtimeId,
+            release_at: row.runtimePathRest.releaseAt,
+            release_basis: row.runtimePathRest.releaseBasis,
+          }),
+          operator_disposition: asStr(row.operatorDisposition),
+          operator_disposition_reason: asStr(row.operatorDispositionReason),
+          failing_since: asNum(row.failingSince),
+          next_action: asStr(row.nextAction),
+          runtime_lane_failures: decodeLaneFailures(laneObs),
+          last_terminal_failure: decodeKeeperTerminalFailure(laneObs),
+          last_failure: lf,
+          directory_issue: null,
+          turns_24h: turns24h,
+          turns_24h_breakdown: turnsBreakdown,
+          candle_balance_milli: row.candleBalanceMilli ?? null,
+          candle_account_revision: readCandleAccountRevision(row.candleAccountRevision),
+          portrait_equipment: portraitRes.value,
+          chat_control_token: null,
+          waiting_summary: null,
+          active_turn: null,
+        })
+        break
+      }
+      case 'KeeperRosterDeclared': {
+        const name = asStr(row.name)
+        if (!name) continue
+        const ownershipRes = mapRelayOwnership(row.ownership)
+        if (!ownershipRes.ok) return ownershipRes
+        const attRes = mapRelayAttention(row.attention)
+        if (!attRes.ok) return attRes
+        const portraitRes = mapRelayPortrait(row.portrait)
+        if (!portraitRes.ok) return portraitRes
+        const requirements: KeeperPreparationRequirement[] = []
+        for (const req of row.preparationRequirements) {
+          const reqRes = mapRelayPreparationRequirement(req)
+          if (!reqRes.ok) return reqRes
+          requirements.push(reqRes.value)
+        }
+        rows.push({
+          name,
+          declaration: { requirements },
+          ownership: ownershipRes.value,
+          status: asStr(row.status) ?? 'unknown',
+          phase: asStr(row.phase) ?? 'idle',
+          health: 'unknown',
+          paused: false,
+          keepalive_running: row.keepaliveRunning === true,
+          activation_mode: 'manual',
+          runtime_id: 'unassigned',
+          sandbox_profile: null,
+          group: keeperGroupName(row.group),
+          context_ratio: null,
+          context_tokens: null,
+          context_max: null,
+          context_provenance: null,
+          estimated_context_ratio: null,
+          context_unavailable_reason: null,
+          attention: attRes.value,
+          runtime_blocker_summary: null,
+          runtime_blocker_signature: null,
+          runtime_blocker_class: null,
+          runtime_path_rest: null,
+          operator_disposition: null,
+          operator_disposition_reason: null,
+          failing_since: null,
+          next_action: null,
+          runtime_lane_failures: [],
+          last_terminal_failure: null,
+          last_failure: null,
+          directory_issue: null,
+          turns_24h: null,
+          turns_24h_breakdown: null,
+          candle_balance_milli: row.candleBalanceMilli ?? null,
+          candle_account_revision: readCandleAccountRevision(row.candleAccountRevision),
+          portrait_equipment: portraitRes.value,
+          chat_control_token: null,
+          waiting_summary: null,
+          active_turn: null,
+        })
+        break
+      }
+      case 'KeeperRosterUnreadable': {
+        const name = asStr(row.name)
+        if (!name) continue
+        const ownershipRes = mapRelayOwnership(row.ownership)
+        if (!ownershipRes.ok) return ownershipRes
+        const portraitRes = mapRelayPortrait(row.portrait)
+        if (!portraitRes.ok) return portraitRes
+        const issue = asStr(row.effectiveMetaError.message)
+        rows.push({
+          name,
+          declaration: null,
+          ownership: ownershipRes.value,
+          status: 'unknown',
+          phase: issue ? 'error' : 'idle',
+          health: issue ? 'failing' : 'unknown',
+          paused: false,
+          keepalive_running: row.keepaliveRunning === true,
+          activation_mode: asStr(row.persistedActivationMode) ?? 'manual',
+          runtime_id: 'unassigned',
+          sandbox_profile: row.persistedMeta ? asStr(row.persistedMeta.sandboxProfile) : null,
+          group: keeperGroupName(row.group),
+          context_ratio: null,
+          context_tokens: null,
+          context_max: null,
+          context_provenance: null,
+          estimated_context_ratio: null,
+          context_unavailable_reason: null,
+          attention: issue !== null ? { state: 'blocked', summary: issue } : { state: 'clear' },
+          runtime_blocker_summary: null,
+          runtime_blocker_signature: null,
+          runtime_blocker_class: null,
+          runtime_path_rest: null,
+          operator_disposition: null,
+          operator_disposition_reason: null,
+          failing_since: null,
+          next_action: null,
+          runtime_lane_failures: [],
+          last_terminal_failure: null,
+          last_failure: null,
+          directory_issue: issue,
+          turns_24h: null,
+          turns_24h_breakdown: null,
+          candle_balance_milli: row.candleBalanceMilli ?? null,
+          candle_account_revision: readCandleAccountRevision(row.candleAccountRevision),
+          portrait_equipment: portraitRes.value,
+          chat_control_token: null,
+          waiting_summary: null,
+          active_turn: null,
+        })
+        break
+      }
+      default: {
+        const unknownRow: '%other' = row.__typename
+        return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperRosterRow 분기: ${String(unknownRow)}`))
+      }
+    }
+  }
+
+  const total = asSafeInt(page.total)
+  const listing: KeeperListing = {
+    rows,
+    total: total !== null && total >= 0 ? total : undefined,
+    truncated: typeof page.truncated === 'boolean' ? page.truncated : undefined,
+    observerInstance: asStr(page.observerInstanceId),
+    hasCandleProjection,
+    readOrder,
+  }
+  return ok({
+    listing,
+    revision: page.rosterRevision ?? undefined,
+    offset: page.offset ?? undefined,
+    limit: page.limit,
+    next: page.nextOffset ?? undefined,
+  })
 }
 
 const OPERATOR_OWNERSHIP: KeeperOwnership = Object.freeze({ kind: 'operator' })
@@ -600,21 +1572,7 @@ export interface KeeperListing {
 
 let keeperReadOrder = 0
 
-function decodeKeeperListing(raw: unknown, readOrder: number): KeeperListing {
-  const total = isRecord(raw) ? asSafeInt(raw.total) : null
-  return {
-    rows: decodeKeeperRoster(raw),
-    total: total !== null && total >= 0 ? total : undefined,
-    truncated: isRecord(raw) && typeof raw.truncated === 'boolean' ? raw.truncated : undefined,
-    observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
-    hasCandleProjection: isRecord(raw) && Object.hasOwn(raw, 'candle'),
-    readOrder,
-  }
-}
-
 export { sameKeeperListingScope }
-
-const rosterPath = '/api/v1/gate/keepers?detailed=true'
 
 interface KeeperTurns {
   readonly observerInstance: string | null
@@ -645,15 +1603,14 @@ function loadKeeperTurns(reason: FetchReason, expected?: string) {
     keeperRosterSources.turns,
     async (signal) => {
       const readOrder = ++keeperReadOrder
-      const result = await apiGet('/api/v1/keepers/turns', {
-        signal,
-        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-        decode: raw => ({
-          observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
-          rows: decodeTurnsList(raw),
-          readOrder,
-        }),
-      })
+      const res = await fetchRelaySnapshot<KeepersApiTurnsQuery>(
+        keepersApiTurnsQuery,
+        {},
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      )
+      const result = res.ok
+        ? mapRelayKeeperTurnsSnapshot(res.value.keeperTurns, readOrder)
+        : res
       return withinKeeperInstance(result, expected)
     },
     { ttlMs: 10_000, topics: [keeperRosterSources.turns], reason },
@@ -720,21 +1677,26 @@ function fetchKeeperListing(
   const key = keeperRosterSources.listing
   const previous = resourceCache.peek<KeeperListing>(key)
   return resourceCache.fetch<KeeperListing>(key, async (signal) => {
-    const readListing = (path: string) => {
-      const readOrder = ++keeperReadOrder
-      return apiGet(path, {
-        signal,
-        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-        decode: raw => decodeKeeperListing(raw, readOrder),
-      })
+    const readRosterPage = async (
+      vars: { readonly fresh?: boolean; readonly name?: string; readonly offset?: number },
+      readOrder: number,
+    ): Promise<Result<KeeperRosterPageSlice, ApiError>> => {
+      const res = await fetchRelaySnapshot<KeepersApiRosterQuery>(
+        keepersApiRosterQuery,
+        vars,
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      )
+      if (!res.ok) return res
+      return mapRelayKeeperRosterPage(res.value.keepers, readOrder)
     }
     if (keeperName && previous?.kind === 'value' && previous.data.observerInstance && !previous.refreshError) {
       const index = previous.data.rows.findIndex(row => row.name === keeperName)
       if (index >= 0) {
-        const result = await readListing(rosterPath + '&name=' + encodeURIComponent(keeperName))
+        const readOrder = ++keeperReadOrder
+        const result = await readRosterPage({ name: keeperName }, readOrder)
         if (!result.ok && result.error.kind !== 'not_found') return result
         if (result.ok) {
-          const next = result.value
+          const next = result.value.listing
           if (!sameKeeperListingScope(previous.data, next)) {
             // A retryable full-read failure must not retain another workspace
             // or an earlier operator's Candle projection.
@@ -751,10 +1713,19 @@ function fetchKeeperListing(
     }
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
-    const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
+    const fresh = reason === 'sse' || reason === 'manual' ? true : undefined
     const readOrder = ++keeperReadOrder
-    const rawFull = await readKeeperRosterPages(path, signal, raw => decodeKeeperListing(raw, readOrder),
-      previous?.kind === 'value' ? previous.data : undefined)
+    const rawFull = await readKeeperRosterPages(
+      signal,
+      (offset) => readRosterPage(
+        {
+          ...(fresh !== undefined ? { fresh } : {}),
+          ...(offset !== undefined ? { offset } : {}),
+        },
+        readOrder,
+      ),
+      previous?.kind === 'value' ? previous.data : undefined,
+    )
     const full = rawFull.ok && previous?.kind === 'value'
       ? (() => {
           const prevByName = new Map(previous.data.rows.map((row) => [row.name, row]))

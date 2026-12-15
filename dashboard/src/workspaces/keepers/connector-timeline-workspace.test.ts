@@ -1,6 +1,13 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+  parseKeepersGqlVariables,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -73,15 +80,21 @@ function network(options: {
     }
     if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
     if (pathname === '/api/v1/keepers/oauth/attached-tools') return options.catalog?.(url) ?? Response.json({ providers: [] })
-    if (pathname === '/api/v1/gate/keepers') {
-      const name = url.searchParams.get('name')
+    const rawUrl = input instanceof Request ? input.url : String(input)
+    if (isKeepersRosterGqlUrl(rawUrl, init)) {
+      const vars = parseKeepersGqlVariables(rawUrl, init)
+      const name = typeof vars.name === 'string' ? vars.name : null
       const roster = options.roster ?? keepers
-      return Response.json({
-        keepers: name ? roster.filter(row => row.name === name) : roster, observer_instance_id: instance.id,
-        total: name ? 1 : roster.length + Number(!!options.truncated), truncated: !name && options.truncated === true,
-      })
+      return Response.json(makeKeepersRosterGqlEnvelope({
+        keepers: name ? roster.filter(row => row.name === name) : roster,
+        observer_instance_id: instance.id,
+        total: name ? 1 : roster.length + Number(!!options.truncated),
+        truncated: !name && options.truncated === true,
+      }))
     }
-    if (pathname === '/api/v1/keepers/turns') return Response.json({ rows: [], observer_instance_id: instance.id })
+    if (isKeepersTurnsGqlUrl(rawUrl, init)) {
+      return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [], observer_instance_id: instance.id }))
+    }
     const keeper = pathname.split('/').at(-2)
     if (pathname.endsWith('/tool-calls')) {
       calls.push(keeper ?? '')

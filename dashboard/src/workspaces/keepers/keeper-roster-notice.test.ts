@@ -8,6 +8,12 @@ import { html } from '../../lib/html'
 import { resetRouterForTests } from '../../routes/router'
 import { viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { KeepersWorkspace } from './index'
 import { KeeperRosterNotice } from './keeper-roster-notice'
 
@@ -43,12 +49,17 @@ describe('Keeper roster recovery in the visible pane', () => {
     const signals: AbortSignal[] = []
     let turns = 0
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      if (String(path).includes('/keepers/turns')) turns++
-      if (String(path).includes('/gate/keepers')) {
+      const url = String(path)
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        turns++
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+      }
+      if (isKeepersRosterGqlUrl(url, init)) {
         signals.push(init.signal!)
         if (signals.length === 1) return new Promise<Response>((_, reject) => {
           init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
         })
+        return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       }
       return Response.json({ keepers: [], rows: [], messages: [] })
     })
@@ -121,15 +132,16 @@ describe('Keeper roster recovery in the visible pane', () => {
     { ownership: { kind: 'person', owner_account_id: 'other' }, status: 'unavailable', retryable: true },
   ])('keeps an unread turn distinct from idle ($status, $ownership)', async ({ ownership, status, retryable }) => {
     authSession.value = makeSignedInSession({ role: 'admin', accountId: 'member' })
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      if (String(input).includes('/gate/keepers')) return Response.json({
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) return Response.json(makeKeepersRosterGqlEnvelope({
         observer_instance_id: 'room',
         keepers: [{ name: 'studio', ownership, phase: 'running', health: 'healthy', keepalive_running: true }],
-      })
-      if (String(input).includes('/keepers/turns')) return Response.json({
+      }))
+      if (isKeepersTurnsGqlUrl(url, init)) return Response.json(makeKeepersTurnsGqlEnvelope({
         observer_instance_id: 'room',
         keepers: status === 'unavailable' ? [{ keeper_name: 'studio', status, turn: null }] : [],
-      })
+      }))
       return Response.json({ rows: [], messages: [] })
     })
     const view = workspace('studio')
@@ -142,18 +154,19 @@ describe('Keeper roster recovery in the visible pane', () => {
   it('checks the turn census once after recovering a list with a new running Keeper', async () => {
     let listings = 0
     let turns = 0
-    vi.stubGlobal('fetch', async (path: string) => {
-      if (String(path).includes('/gate/keepers')) {
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const url = String(path)
+      if (isKeepersRosterGqlUrl(url, init)) {
         if (++listings === 1) return Response.json({ error: 'offline' }, { status: 503 })
-        return Response.json({ observer_instance_id: 'room', keepers: [
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: 'room', keepers: [
           { name: 'studio', ownership: { kind: 'operator' }, phase: 'running', health: 'healthy', keepalive_running: true },
-        ] })
+        ] }))
       }
-      if (String(path).includes('/keepers/turns')) {
+      if (isKeepersTurnsGqlUrl(url, init)) {
         turns++
-        return Response.json({ observer_instance_id: 'room',
+        return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'room',
           keepers: turns > 2 ? [{ keeper_name: 'studio', status: 'ok', turn: null }] : [],
-        })
+        }))
       }
       return Response.json({ rows: [], messages: [] })
     })
@@ -172,16 +185,17 @@ describe('Keeper roster recovery in the visible pane', () => {
   it.each(['studio', 'other', undefined])('keeps an unavailable turn separate from idle on %s', async name => {
     let turns = 0
     const names = ['studio', 'other']
-    vi.stubGlobal('fetch', async (path: string) => {
-      if (String(path).includes('/gate/keepers')) return Response.json({
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const url = String(path)
+      if (isKeepersRosterGqlUrl(url, init)) return Response.json(makeKeepersRosterGqlEnvelope({
         keepers: names.map(name => ({ name, phase: 'running', health: 'healthy', keepalive_running: true, ownership: { kind: 'operator' } })),
-      })
-      if (String(path).includes('/keepers/turns')) {
+      }))
+      if (isKeepersTurnsGqlUrl(url, init)) {
         turns++
-        return Response.json({ keepers: names.map(keeper_name => ({
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: names.map(keeper_name => ({
           keeper_name, status: keeper_name === 'studio' && turns === 1 ? 'unavailable' : 'ok', turn: null,
-          waiting: { state: 'waiting', waiting_count: 2, state_holding_count: 0, waiting_heads: [] },
-        })) })
+          waiting: { state: 'waiting', waiting_count: 2, state_holding_count: 0, sources: { schedule_waiting: 2 }, waiting_heads: [] },
+        })) }))
       }
       return Response.json({ rows: [], messages: [] })
     })
@@ -204,11 +218,18 @@ describe('Keeper roster recovery in the visible pane', () => {
     let listings = 0
     let turns = 0
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      if (String(path).includes('/gate/keepers')) listings++
-      if (String(path).includes('/keepers/turns') && ++turns === 1) {
-        return new Promise<Response>((_, reject) => {
-          init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-        })
+      const url = String(path)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        listings++
+        return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        if (++turns === 1) {
+          return new Promise<Response>((_, reject) => {
+            init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+          })
+        }
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       }
       return Response.json({ keepers: [], rows: [], messages: [] })
     })

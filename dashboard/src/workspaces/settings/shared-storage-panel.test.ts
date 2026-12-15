@@ -50,6 +50,9 @@ function serve(inventory: () => Response | Promise<Response>) {
   vi.stubGlobal('fetch', async (request: RequestInfo | URL) => {
     const url = new URL(String(request), 'http://localhost')
     if (url.pathname === '/graphql') {
+      if (url.searchParams.get('operationName') === 'KeeperRosterNamesQuery') {
+        return response({}, 503)
+      }
       reads.push(url.searchParams.get('query') ?? '')
       return inventory()
     }

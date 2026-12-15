@@ -45,6 +45,9 @@ function host(folder: SharedFolder = studio) {
       state.writes.push(body.variables)
       return state.change()
     }
+    if (url.searchParams.get('operationName') === 'KeeperRosterNamesQuery') {
+      return reply(null, 404)
+    }
     if (url.searchParams.get('operationName') === 'StorageGrantsCandidatesQuery') {
       state.candidateReads++
       return reply({ sharedStorageCandidates: state.candidates })

@@ -1,6 +1,9 @@
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readInlineData } from 'relay-runtime'
+import rosterQuery, {
+  type KeepersApiRosterQuery,
+} from '../__generated__/KeepersApiRosterQuery.graphql'
 import { readCacheMode } from '../api/core'
 import { fetchConfiguredKeeperGroups } from '../api/dashboard-shell-groups'
 import { GoalSourceUnavailableError } from '../api/dashboard-goals'
@@ -477,6 +480,31 @@ describe('Relay schema, artifacts, and transport contract', () => {
       expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(true)
       expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
     })
+  })
+
+  it('keeps only a single typed Keeper roster read failure retryable', async () => {
+    const failure = {
+      message: 'roster read failed', path: ['keepers'], extensions: { code: 'KEEPER_ROSTER_UNAVAILABLE' },
+    }
+    const rejected = { ...failure, extensions: { code: 'FORBIDDEN' } }
+    for (const [payload, kind, retryable] of [
+      [{ data: null, errors: [failure] }, 'server', true],
+      [{ data: null, errors: [{ ...failure, extensions: undefined }] }, 'server', false],
+      [{ data: null, errors: [{ ...failure, extensions: { code: 'OTHER' } }] }, 'server', false],
+      [{ data: null, errors: [{ ...failure, message: undefined }] }, 'server', false],
+      [{ errors: [failure] }, 'server', false],
+      [{ data: null, errors: [{ ...failure, path: ['keeperTurns'] }] }, 'server', false],
+      [{ data: null, errors: [{ ...failure, path: ['keepers', 'total'] }] }, 'server', false],
+      [{ data: { keepers: null }, errors: [failure] }, 'server', false],
+      [{ data: null, errors: [failure, failure] }, 'server', false],
+      [{ data: null, errors: [rejected] }, 'forbidden', false],
+      [{ data: null, errors: [failure, rejected] }, 'forbidden', false],
+    ] as const) {
+      const result = await fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, {}, {
+        fetchImpl: async () => jsonResponse(payload),
+      })
+      expect(result).toMatchObject({ ok: false, error: { kind, retryable } })
+    }
   })
 
   it('keeps GraphQL errors without FORBIDDEN code as graphql_error without calling whoami', async () => {

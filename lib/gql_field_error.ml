@@ -1,15 +1,17 @@
 type t =
   | Forbidden of string
+  | Keeper_roster_unavailable of string
   | Failed of string
 
 let forbidden msg = Forbidden msg
 let failed msg = Failed msg
 
 let message_of_field_error = function
-  | Forbidden msg | Failed msg -> msg
+  | Forbidden msg | Keeper_roster_unavailable msg | Failed msg -> msg
 
 let extensions_of_field_error = function
   | Forbidden _ -> Some [ ("code", `String "FORBIDDEN") ]
+  | Keeper_roster_unavailable _ -> Some [ ("code", `String "KEEPER_ROSTER_UNAVAILABLE") ]
   | Failed _ -> None
 
 module Schema =

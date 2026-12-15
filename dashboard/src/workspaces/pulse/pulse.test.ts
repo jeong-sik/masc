@@ -1,6 +1,10 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { render, act, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import {
@@ -615,13 +619,13 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.includes('/api/v1/gate/keepers')) {
-        return json({
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
           keepers: [
             { name: 'code-reviewer-sister', status: 'running', phase: 'idle', health: 'healthy', attention: { state: 'clear' }, paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.35 },
             { name: 'e-masc-the-leader', status: 'running', phase: 'idle', health: 'failing', attention: { state: 'retrying' }, paused: false, keepalive_running: true, runtime_id: 'codex', context_ratio: 0.78, runtime_blocker_summary: 'rate limited' },
           ],
-        })
+        }))
       }
       if (url.startsWith('/graphql') && url.includes('PulseDataKeeperCostsQuery')) {
         return json({
@@ -854,10 +858,10 @@ describe('PulseWorkspace DOM Integration', () => {
         headers: { 'Content-Type': 'application/json' },
       })
       const fail = () => json({ error: 'source temporarily unavailable' }, 503)
-      if (path.includes('/api/v1/gate/keepers')) {
-        return unavailable !== 'none' ? fail() : json({
+      if (isKeepersRosterGqlUrl(path)) {
+        return unavailable !== 'none' ? fail() : json(makeKeepersRosterGqlEnvelope({
           keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy', attention: { state: 'clear' } }],
-        })
+        }))
       }
       if (path.startsWith('/graphql') && path.includes('PulseDataBoardPostsQuery')) {
         return unavailable === 'all' ? fail() : json({
@@ -1136,8 +1140,8 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.includes('/api/v1/gate/keepers')) {
-        return json({
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
           keepers: [
             {
               name: 'code-reviewer-sister',
@@ -1151,7 +1155,7 @@ describe('PulseWorkspace DOM Integration', () => {
               runtime_blocker_summary: keeperHealth === 'failing' ? 'provider 429' : null,
             },
           ],
-        })
+        }))
       }
       if (
         isKeeperToolApprovalsRead(url)
@@ -1181,7 +1185,8 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(attn?.textContent).toContain('provider 429')
       expect(attn?.querySelector('[data-attention-unchecked="true"]')).not.toBeNull()
     })
-    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeepersQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataShellQuery'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataBoardPostsQuery'))).toBe(true)
@@ -1218,6 +1223,7 @@ describe('PulseWorkspace DOM Integration', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(pending) })
       if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
@@ -1317,6 +1323,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
+      if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(own.pending) })
       if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: own.asks ?? [] } } })
@@ -1706,7 +1713,7 @@ describe('PulseWorkspace DOM Integration', () => {
       if (
         (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery'))
         || url.includes('/api/v1/candle/ledger')
-        || url.includes('/api/v1/gate/keepers')
+        || isKeepersRosterGqlUrl(url)
       ) {
         return new Response(JSON.stringify({ error: 'backend timeout' }), {
           status: 503,

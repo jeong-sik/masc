@@ -18,15 +18,6 @@ type turn_phase =
   | Turn_finalizing
   | Turn_exhausted
 
-let to_tla_symbol = function
-  | Turn_idle -> "turn_idle"
-  | Turn_prompting -> "turn_prompting"
-  | Turn_routing -> "turn_routing"
-  | Turn_executing -> "turn_executing"
-  | Turn_finalizing -> "turn_finalizing"
-  | Turn_exhausted -> "turn_exhausted"
-;;
-
 module Laws = Keeper_turn_phase_laws
 
 let phase_to_laws = function
@@ -52,37 +43,9 @@ let is_idle phase = Laws.is_turn_idle (phase_to_laws phase)
 let is_active phase = Laws.is_turn_active (phase_to_laws phase)
 let is_terminal phase = Laws.is_turn_terminal (phase_to_laws phase)
 
-let all_symbols = List.map to_tla_symbol all_states
-
-let terminal_symbols =
-  List.filter_map
-    (fun phase -> if is_terminal phase then Some (to_tla_symbol phase) else None)
-    all_states
-;;
-
-let active_symbols =
-  List.filter_map
-    (fun phase -> if is_active phase then Some (to_tla_symbol phase) else None)
-    all_states
-;;
-
-let idle_symbols =
-  List.filter_map
-    (fun phase -> if is_idle phase then Some (to_tla_symbol phase) else None)
-    all_states
-;;
-
-(* Verify once at module load that [phase_to_laws] / [phase_of_laws] form a
-   two-way bijection and that [Keeper_turn_phase_laws] partitions every
-   [turn_phase] into exactly one idle/active/terminal class with distinct
-   symbols. *)
+(* Check the product adapters in both directions and the classification
+   of every value enumerated by the extracted laws. *)
 let () =
-  assert (List.length (List.sort_uniq String.compare all_symbols) = List.length all_states);
-  assert (
-    List.length idle_symbols
-    + List.length active_symbols
-    + List.length terminal_symbols
-    = List.length all_symbols);
   List.iter
     (fun phase ->
       assert (phase_of_laws (phase_to_laws phase) = phase);

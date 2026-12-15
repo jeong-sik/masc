@@ -237,12 +237,46 @@ let test_a_dot_file_is_not_the_stores () =
     check_both_readers config "the store's own receipt" (Some first))
 ;;
 
+let test_outcome_tags () =
+  let open Keeper_terminal_reason in
+  List.iter
+    (fun (outcome, tag, terminal_reason, runtime_outcome) ->
+      with_workspace @@ fun config ->
+      let row =
+        { (receipt ~ended_at:first) with outcome; terminal_reason; runtime_outcome }
+      in
+      let json = Receipt.to_json row in
+      check (option string) "persisted outcome tag" (Some tag)
+        (Json_util.assoc_string_opt "outcome" json);
+      Dated_jsonl.append (store config) json;
+      match Receipt.read_latest_receipt config keeper_name with
+      | Receipt.Latest_receipt latest ->
+          check bool tag true (latest.latest_outcome = outcome)
+      | Receipt.No_receipt | Receipt.Latest_receipt_undecodable _
+      | Receipt.Receipt_store_unreadable _ -> fail ("unreadable " ^ tag))
+    [ `Ok, "receipt_done", Completed, Receipt.Runtime_completed
+    ; `Skipped, "receipt_skipped", Registry_phase_missing, Receipt.Runtime_not_dispatched
+    ; `Cancelled, "receipt_cancelled", External_cancel, Receipt.Runtime_not_observed
+    ; `Error, "receipt_failed", Failed (Agent_core.Error.Internal "run failed"),
+      Receipt.Runtime_failed
+    ];
+  with_workspace @@ fun config ->
+  Dated_jsonl.append (store config) (`Assoc [
+    "outcome", `String "unknown";
+    "terminal_reason_code", `String "success";
+    "ended_at", `String first ]);
+  match Receipt.read_latest_receipt config keeper_name with
+  | Receipt.Latest_receipt_undecodable {field = "outcome"} -> ()
+  | _ -> fail "unknown outcome must not be interpreted from the terminal reason"
+;;
+
 let () =
   Fact_cell.keep_in_this_process ();
   run
     "keeper_execution_receipt_kept"
     [ ( "the newest receipt is the store's kept fact"
-      , [ test_case
+      , [ test_case "outcome tags survive storage and unknown tags fail" `Quick test_outcome_tags
+        ; test_case
             "a kept receipt is read without the files"
             `Quick
             test_a_kept_receipt_is_read_without_the_files

@@ -1,6 +1,6 @@
 (** Non-circular exhaustive tests for [Keeper_registry_types_turn_phase] and
     [Keeper_registry_types_decision], verifying all 36 [(from, target)]
-    transition pairs, TLA+ symbol/classification partitions, active decision
+    transition pairs, state classifications, active decision
     embedding, and exception formatting against independent literal oracles. *)
 
 open Alcotest
@@ -35,32 +35,10 @@ let expected_decision_stages : Dec.decision_stage list =
 ;;
 
 let test_turn_phase_enumerations_and_classification () =
-  let expected_symbols =
-    [ "turn_idle"
-    ; "turn_prompting"
-    ; "turn_routing"
-    ; "turn_executing"
-    ; "turn_finalizing"
-    ; "turn_exhausted"
-    ]
-  in
-  check
-    (list string)
-    "all_states exact elements and order"
-    expected_symbols
-    (List.map TP.to_tla_symbol TP.all_states);
   check bool "all_states structural equality" true (TP.all_states = expected_turn_phases);
-  check (list string) "all_symbols" expected_symbols TP.all_symbols;
-  check (list string) "idle_symbols" [ "turn_idle" ] TP.idle_symbols;
-  check
-    (list string)
-    "active_symbols"
-    [ "turn_prompting"; "turn_routing"; "turn_executing"; "turn_finalizing" ]
-    TP.active_symbols;
-  check (list string) "terminal_symbols" [ "turn_exhausted" ] TP.terminal_symbols;
-  List.iter
-    (fun phase ->
-      let sym = TP.to_tla_symbol phase in
+  List.iteri
+    (fun index (phase : TP.turn_phase) ->
+      let sym = Printf.sprintf "phase %d" index in
       let exp_idle, exp_active, exp_term =
         match phase with
         | TP.Turn_idle -> true, false, false
@@ -89,26 +67,10 @@ let test_turn_phase_enumerations_and_classification () =
 ;;
 
 let test_decision_stage_enumerations_and_active_embedding () =
-  let expected_symbols =
-    [ "decision_undecided"; "decision_guard_ok"; "decision_tool_policy_selected" ]
-  in
-  check
-    (list string)
-    "all_states exact elements and order"
-    expected_symbols
-    (List.map Dec.to_tla_symbol Dec.all_states);
   check bool "all_states structural equality" true (Dec.all_states = expected_decision_stages);
-  check (list string) "all_symbols" expected_symbols Dec.all_symbols;
-  check (list string) "idle_symbols" [ "decision_undecided" ] Dec.idle_symbols;
-  check
-    (list string)
-    "active_symbols"
-    [ "decision_guard_ok"; "decision_tool_policy_selected" ]
-    Dec.active_symbols;
-  check (list string) "terminal_symbols" [] Dec.terminal_symbols;
-  List.iter
-    (fun stage ->
-      let sym = Dec.to_tla_symbol stage in
+  List.iteri
+    (fun index (stage : Dec.decision_stage) ->
+      let sym = Printf.sprintf "stage %d" index in
       let exp_idle, exp_active =
         match stage with
         | Dec.Decision_undecided -> true, false
@@ -262,11 +224,11 @@ let () =
     "keeper_turn_phase"
     [ ( "enumerations"
       , [ test_case
-            "turn_phase enumerations, TLA symbols, and 3-way partition"
+            "turn phase enumeration and three-way partition"
             `Quick
             test_turn_phase_enumerations_and_classification
         ; test_case
-            "decision_stage enumerations, TLA symbols, and active embedding"
+            "decision stage enumeration and active embedding"
             `Quick
             test_decision_stage_enumerations_and_active_embedding
         ] )

@@ -6,17 +6,6 @@ type sandbox_profile = Keeper_sandbox_config.sandbox_profile =
     layer's type, so a profile places the keeper's playground bundle
     ({!Keeper_sandbox_config.host_root_rel_of_profile}) as it is. *)
 
-module Sandbox_profile_tla : sig
-  type t = sandbox_profile =
-    | Docker
-    | Micro_vm
-    | Remote_ssh
-
-  val to_tla_symbol : t -> string
-  val all_symbols : string list
-  val all_states : t list
-end
-
 type network_mode =
   | Network_none
   | Network_inherit
@@ -27,10 +16,6 @@ type network_mode =
           network boundary rather than an environment variable, because
           [HTTPS_PROXY] is advice and a subprocess carrying its own socket
           ignores advice. *)
-
-val to_tla_symbol : network_mode -> string
-val all_symbols : string list
-val all_states : network_mode list
 
 (** Which box the executor builds around a [tool_execute] the observation
     tables did not answer, before the judge is asked.

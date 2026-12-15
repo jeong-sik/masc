@@ -10,12 +10,7 @@ type turn_phase =
   | Turn_finalizing
   | Turn_exhausted
 
-val to_tla_symbol : turn_phase -> string
-val all_symbols : string list
 val all_states : turn_phase list
-val terminal_symbols : string list
-val active_symbols : string list
-val idle_symbols : string list
 val is_terminal : turn_phase -> bool
 val is_active : turn_phase -> bool
 val is_idle : turn_phase -> bool

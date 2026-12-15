@@ -10,12 +10,6 @@ type decision_stage =
   | Decision_guard_ok
   | Decision_tool_policy_selected
 
-let to_tla_symbol = function
-  | Decision_undecided -> "decision_undecided"
-  | Decision_guard_ok -> "decision_guard_ok"
-  | Decision_tool_policy_selected -> "decision_tool_policy_selected"
-;;
-
 module Laws = Keeper_turn_phase_laws
 
 let stage_to_laws = function
@@ -35,37 +29,9 @@ let is_idle stage = Laws.is_decision_idle (stage_to_laws stage)
 let is_active stage = Laws.is_decision_active (stage_to_laws stage)
 let is_terminal stage = Laws.is_decision_terminal (stage_to_laws stage)
 
-let all_symbols = List.map to_tla_symbol all_states
-
-let terminal_symbols =
-  List.filter_map
-    (fun stage -> if is_terminal stage then Some (to_tla_symbol stage) else None)
-    all_states
-;;
-
-let active_symbols =
-  List.filter_map
-    (fun stage -> if is_active stage then Some (to_tla_symbol stage) else None)
-    all_states
-;;
-
-let idle_symbols =
-  List.filter_map
-    (fun stage -> if is_idle stage then Some (to_tla_symbol stage) else None)
-    all_states
-;;
-
-(* Verify once at module load that [stage_to_laws] / [stage_of_laws] form a
-   two-way bijection and that [Keeper_turn_phase_laws] partitions every
-   [decision_stage] into exactly one idle/active/terminal class with distinct
-   symbols. *)
+(* Check the product adapters in both directions and the classification
+   of every value enumerated by the extracted laws. *)
 let () =
-  assert (List.length (List.sort_uniq String.compare all_symbols) = List.length all_states);
-  assert (
-    List.length idle_symbols
-    + List.length active_symbols
-    + List.length terminal_symbols
-    = List.length all_symbols);
   List.iter
     (fun stage ->
       assert (stage_of_laws (stage_to_laws stage) = stage);

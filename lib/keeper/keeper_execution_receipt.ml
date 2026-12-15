@@ -387,7 +387,7 @@ let to_json_with_operator_disposition
     ; ( "turn_count", Json_util.int_opt_to_json receipt.turn_count )
     ; ( "agent_core_turn_count", Json_util.int_opt_to_json receipt.agent_core_turn_count )
     ; ( "current_task_id", string_opt_json receipt.current_task_id )
-    ; "outcome", `String (outcome_kind_to_tla_receipt receipt.outcome)
+    ; "outcome", `String (outcome_kind_to_receipt_tag receipt.outcome)
     ; "terminal_reason_code", `String terminal_reason_code
     ; "operator_disposition", `String operator_disposition
     ; "operator_disposition_reason", `String operator_disposition_reason
@@ -475,7 +475,7 @@ let operator_broadcast_payload (receipt : t) ~disposition ~reason =
     ; ( "turn_count", Json_util.int_opt_to_json receipt.turn_count )
     ; "disposition", `String disposition_s
     ; "disposition_reason", `String reason_s
-    ; "outcome", `String (outcome_kind_to_tla_receipt receipt.outcome)
+    ; "outcome", `String (outcome_kind_to_receipt_tag receipt.outcome)
     ; "terminal_reason_code", `String terminal_reason_code
     ; ( "current_task_id", string_opt_json receipt.current_task_id )
     ; "response_text_present", `Bool receipt.response_text_present
@@ -750,7 +750,7 @@ let latest_receipt_reading_of_json json =
   match
     Option.bind
       (Json_util.assoc_string_opt "outcome" json)
-      Keeper_execution_receipt_outcome_kind.outcome_kind_of_tla_receipt
+      Keeper_execution_receipt_outcome_kind.outcome_kind_of_receipt_tag
   with
   | None -> Latest_receipt_undecodable { field = "outcome" }
   | Some latest_outcome ->

@@ -15,8 +15,8 @@ type outcome_kind = Keeper_execution_receipt_outcome_kind.outcome_kind
 
 let outcome_kind_to_string =
   Keeper_execution_receipt_outcome_kind.outcome_kind_to_string
-let outcome_kind_to_tla_receipt =
-  Keeper_execution_receipt_outcome_kind.outcome_kind_to_tla_receipt
+let outcome_kind_to_receipt_tag =
+  Keeper_execution_receipt_outcome_kind.outcome_kind_to_receipt_tag
 
 type error_kind = Error_kind of string
 

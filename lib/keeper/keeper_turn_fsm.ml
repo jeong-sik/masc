@@ -1,7 +1,7 @@
 (* Keeper-side shim over the pure Turn FSM ([Turn_fsm], library masc_turn).
 
    The pure state machine — states, reasons, the [classify_transition] matrix,
-   labels, TLA symbols — lives in [Turn_fsm] (lib/turn_fsm/), which has zero
+   labels and audit symbols — lives in [Turn_fsm] (lib/turn_fsm/), which has zero
    Keeper_* dependencies. This module [include]s it and adds the keeper-coupled
    tail:
      - [guard_transition] / [emit_transition]: telemetry
@@ -18,8 +18,8 @@ let guard_transition ?ctx ~keeper_name ~turn_id ~from_state ~to_state () =
   match assert_transition_allowed ?ctx ~from_state ~to_state () with
   | Ok action -> action
   | Error violation ->
-      let from_symbol = any_state_tla_symbol violation.from_state in
-      let to_symbol = any_state_tla_symbol violation.to_state in
+      let from_symbol = any_state_symbol violation.from_state in
+      let to_symbol = any_state_symbol violation.to_state in
       (* Log first: [wrap_unit] catches the raised exception only to
          bump the Otel_metric_store counter, then re-raises. Anything
          sequenced after [wrap_unit] would never run, so the

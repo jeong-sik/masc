@@ -330,6 +330,7 @@ class AirEngine:
         self.vault = vault
         self._incarnation = ContextVar("radio_controller", default=secrets.token_hex())
         self.clock = clock or time.time
+        self.installation = installation
         self.briefs = ProgrammeBriefs(self)
         self.scripts = ScriptDesk(self, installation)
         self.studio = StudioDesk(self, installation, THREAD_HISTORY_TURNS)
@@ -4688,6 +4689,7 @@ class AirEngine:
         share_for_review: bool = False,
         submit_for_review: bool = False,
         approval: Approval | None = None,
+        revalidate_invitation: Callable[[], None] | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -4862,6 +4864,8 @@ class AirEngine:
                 if self.store.mode() != PlaybackMode.LIVE:
                     raise ValueError("The station left live mode while rendering the panel reply")
                 self.store.check_prepared_sources(sources, post_ts)
+                if revalidate_invitation is not None:
+                    revalidate_invitation()
                 if not self.store.panel_reply_allowed(aid, question["id"], post_ts - st_post.panel_ask_timeout_seconds):
                     raise ValueError("Panel ask changed, expired or closed while synthesizing")
                 seg = self.store.enqueue_segment(

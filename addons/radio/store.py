@@ -30,6 +30,7 @@ import sqlite3
 import stat
 import time
 
+from protocol import webhook_event_id
 from reading_clock import BlockBody, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
 from models import (
@@ -2653,6 +2654,29 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
         return dict(row) if row else None
 
+    def panel_invitation(self, installation: str, event: str, guest: str) -> tuple[dict, str] | None:
+        """Resolve a host-attested delivery against the original wire, including a receipt in flight."""
+        binding = binding_id("panel", guest)
+        rows = self.db.execute(
+            """SELECT id, binding, return_binding, payload_json FROM signals
+               WHERE kind=? AND binding=? AND reserved=0 AND (receipt_id=? OR receipt_id IS NULL)""",
+            (SignalKind.PANEL_ASK, binding, event),
+        )
+        for row in rows:
+            wire = row["return_binding"] or row["binding"]
+            if webhook_event_id(installation, wire, row["id"]) != event:
+                continue
+            if wire not in (binding, binding_id("return", guest)):
+                return None
+            payload = json.loads(row["payload_json"])
+            ask = self.get_panel_ask(payload["ask_id"])
+            if (not ask or ask["guest"] != guest
+                    or row["id"] != self._signal_id(binding, SignalKind.PANEL_ASK, f"ask:{ask['id']}")
+                    or any(payload.get(k) != ask[k] for k in ("channel", "thread_id", "guest", "host"))):
+                return None
+            return ask, wire
+        return None
+
     def completed_panel_return(self, channel: str, ask_id: str, thread: str, now: float) -> bool:
         """Only the exact guest reply holding the floor can prompt an introduction."""
         ask = self.get_panel_ask(ask_id)
@@ -2737,15 +2761,16 @@ class RadioStore:
     """
 
     def inbox_panel_asks(
-        self, *, channel: str | None, guest: str | None, cutoff_ts: float,
+        self, *, channel: str | None, guest: str | None, cutoff_ts: float, ask_id: str | None = None,
     ) -> Iterator[dict]:
         """Offer live questions first. The guest can only page through eligible rows."""
         rows = self.db.execute(
             "SELECT a.* " + self._OPEN_PANEL_SQL + """
                AND (:channel IS NULL OR a.channel=:channel)
                AND (:guest IS NULL OR a.guest=:guest)
+               AND (:ask_id IS NULL OR a.id=:ask_id)
                ORDER BY q.status='queued', a.created_at, a.rowid""",
-            {"channel": channel, "guest": guest, "cutoff": cutoff_ts},
+            {"channel": channel, "guest": guest, "cutoff": cutoff_ts, "ask_id": ask_id},
         )
         for row in rows:
             yield dict(row)

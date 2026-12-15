@@ -1918,6 +1918,19 @@ unplayed questions in `radio_status.channel.prepared_panel_decisions`. Each
 entry has an invitation ID and `accept` or `decline`, even after the cue was
 delivered. For actual appearances use the playout log.
 
+For one private panel or return-line invitation, pass only `webhook_event_id`
+to `radio_inbox`. The host attests the recipient and the station checks the
+original output. This read isolates one invitation and its conversation.
+When the response carries `question_revision`, keep that revision, event ID
+and `ask_id` together in `radio_panel_reply`. Accepting still requires the
+guest's own words, explicit consent and any required editorial review.
+This mode cannot call another guest, add a backchannel or share the reply.
+
+If delivery is uncertain, read the same invitation. An open question with
+`reply_script` has a draft at the desk. An answered question with no
+`started_at` has no confirmed playout. A missing answer or failed read
+does not authorize a resend.
+
 During preparation, `radio_inbox(include_history=true)` includes the addressed
 guest's own accepted exchanges scheduled before this question in `thread_history`.
 A late reply scheduled after the question stays out of its history. Use the host's

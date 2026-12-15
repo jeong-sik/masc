@@ -7096,10 +7096,11 @@ frequency = "FM 98.7"
         self.assertFalse(self.air.listener_has_priority(ch, self.now))
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
 
-    async def test_only_script_and_studio_recipients_request_host_context(self):
+    async def test_only_addressed_tools_request_host_context(self):
         opted = [t["name"] for t in self.worker.tools
                  if t["inputSchema"].get("x-io.github.jeong-sik/masc.webhook-recipient") is True]
-        self.assertCountEqual(opted, ["radio_script_review", "radio_scripts", "radio_studio_cue",
+        self.assertCountEqual(opted, ["radio_inbox", "radio_panel_reply", "radio_script_review",
+                                     "radio_scripts", "radio_studio_cue",
                                      "radio_studio_turn", "radio_studio_review"])
 
     def author_signal(self, ref, kind):
@@ -7463,6 +7464,87 @@ frequency = "FM 98.7"
         self.assertEqual(ask["reply_review_required"], not ad_lib)
         self.assertEqual(ask["phase"], "preparing")
         return ask
+
+    def reserve_invitation(self, ask):
+        signal, = [s for s in self.store.due_signals(self.now, limit=50, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK and json.loads(s["payload_json"])["ask_id"] == ask["ask_id"]]
+        wire = signal["return_binding"] or signal["binding"]
+        self.assertTrue(self.store.begin_signal_delivery(signal))
+        return signal["id"], event_id("radio", wire, signal["id"])
+
+    async def test_fork_invitation_tracks_exact_return_and_receipt_before_ack(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+        ask = await self.review_invitation()
+        signal, grant = self.reserve_invitation(ask)
+        await self.call("guest-c", "radio_inbox", grant=event_id("radio", "panel-guest-c", signal), rejected=True)
+        await self.call("guest-c", "radio_inbox", grant=event_id("other", "return-guest-c", signal), rejected=True)
+        await self.call("guest-c", "radio_inbox", webhook_event_id=grant, rejected=True)
+        await self.call("host-b", "radio_inbox", grant=grant, rejected=True)
+        await self.call(EDITOR, "radio_inbox", grant=grant, rejected=True)
+        await self.call("guest-c", "radio_inbox", grant=grant, question_offset=0, rejected=True)
+        early = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertEqual(early["output"], "return-guest-c")
+        self.assertEqual(early["question"]["host_text"], ask["host_text"])
+        self.assertNotIn("standby_offers", early)
+        self.store.mark_signal_delivered(signal, grant, self.now)
+        self.assertEqual(await self.call("guest-c", "radio_inbox", grant=grant), early)
+        self.air.wired_outputs.remove("return-guest-c")
+        changed = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertNotIn("question", changed)
+
+    async def test_fork_answer_retains_consent_and_independent_review(self):
+        ask = await self.review_invitation()
+        signal, grant = self.reserve_invitation(ask)
+        self.store.mark_signal_delivered(signal, grant, self.now)
+        invitation = await self.call("guest-c", "radio_inbox", grant=grant)
+        answer = dict(ask_id=ask["ask_id"], decision="accept", consent=True, text="잠깐 쉬는 박자가 달라요.",
+                      submit_for_review=True, question_revision=invitation["question_revision"])
+        before = len(self.voice.calls)
+        for mutation in ({"consent": False}, {"submit_for_review": False},
+                         {"ask_id": "other"}, {"question_revision": "other"}, {"share_for_review": True}):
+            await self.call("guest-c", "radio_panel_reply", grant=grant, **(answer | mutation), rejected=True)
+        await self.call("guest-c", "radio_panel_reply", **answer, rejected=True)
+        submitted = await self.call("guest-c", "radio_panel_reply", grant=grant, **answer)
+        ref = {k: submitted[k] for k in ("script_id", "revision")}
+        self.assertEqual(submitted["state"], "in_review")
+        self.assertEqual(len(self.voice.calls), before)
+        current = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertEqual(current["state"], "open")
+        self.assertEqual(current["reply_script"], {**ref, "state": "in_review"})
+        self.assertNotIn("question_revision", current)
+        await self.call("guest-c", "radio_panel_reply", grant=grant, **answer, rejected=True)
+        await self.review(EDITOR, decision="approve", feedback="질문에서 말한 박자가 들립니다.", **ref)
+        recorded = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertEqual(recorded["state"], "answered")
+        self.assertIsNone(recorded["started_at"])
+        self.assertEqual(self.store.get_segment(recorded["reply_segment_id"])["text"], answer["text"])
+        await self.call("guest-c", "radio_panel_reply", grant=grant, **answer, rejected=True)
+        self.assertEqual(len(self.voice.calls), before + 1)
+
+    async def test_fork_rechecks_evidence_after_synthesis(self):
+        ask = await self.review_invitation(ad_lib=True)
+        _, grant = self.reserve_invitation(ask)
+        invitation = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.voice.on_before_finish = lambda: self.air.wired_outputs.remove("panel-guest-c")
+        await self.call("guest-c", "radio_panel_reply", grant=grant, ask_id=ask["ask_id"],
+                        decision="accept", consent=True, text="박자가 달라요.",
+                        question_revision=invitation["question_revision"], rejected=True)
+        self.assertIsNone(self.store.get_panel_ask(ask["ask_id"])["reply_segment_id"])
+        self.assertFalse(any(s["is_panel"] for s in self.store.queued_segments("main")))
+
+    async def test_fork_decline_is_terminal_even_after_worker_reopens(self):
+        ask = await self.review_invitation(ad_lib=True)
+        signal, grant = self.reserve_invitation(ask)
+        self.store.mark_signal_delivered(signal, grant, self.now)
+        invitation = await self.call("guest-c", "radio_inbox", grant=grant)
+        await self.call("guest-c", "radio_panel_reply", grant=grant, ask_id=ask["ask_id"],
+                        decision="decline", question_revision=invitation["question_revision"])
+        self.open_worker()
+        closed = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertEqual(closed["state"], "declined")
+        self.assertNotIn("question", closed)
+        self.assertNotIn("question_revision", closed)
 
     async def answer_draft(self, ask, text="피곤하니까요.", **extra):
         result = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",

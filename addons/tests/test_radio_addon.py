@@ -42,6 +42,7 @@ from models import (
     speech_label,
 )
 import radio_mcp
+from protocol import webhook_event_id
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
@@ -2297,6 +2298,45 @@ id = "cinema" """))
         frame = await radio_mcp.response(self.worker, raw, "radio", "test", limit=limit)
         self.assertLessEqual(len(radio_mcp.frame_bytes(frame)), limit)
         self.assertEqual(frame["result"]["structuredContent"], one)
+
+    async def test_fork_mcp_keeps_an_older_private_question_separate_from_a_live_one(self):
+        prepared = await self._question_during_music()
+        other = await self.air.speak(actor="host-b", channel="cinema", text="On air", consent=True,
+                                     ask_guest="guest-c", question="Other booth")
+        events = {}
+        for signal in self.store.due_signals(self.now, limit=50, prepare_panel=True):
+            if signal["kind"] == SignalKind.PANEL_ASK:
+                self.assertTrue(self.store.begin_signal_delivery(signal))
+                events[json.loads(signal["payload_json"])["ask_id"]] = webhook_event_id(
+                    "radio", signal["binding"], signal["id"])
+        first, second = (t["panel_ask"]["ask_id"] for t in (prepared, other))
+
+        async def addressed(ask_id):
+            args = {"tool": "radio_inbox", "arguments": {"webhook_event_id": events[ask_id]},
+                    "webhook_event_id": events[ask_id], "caller": {"kind": "keeper", "name": "guest-c"}}
+            request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "lane_call", "arguments": args}}
+            frame = await radio_mcp.response(self.worker, radio_mcp.frame_bytes(request), "radio", "test",
+                                             limit=self.worker.max_reply_bytes)
+            self.assertFalse(frame["result"]["isError"], frame)
+            return frame["result"]["structuredContent"]
+
+        private, live = await asyncio.gather(addressed(first), addressed(second))
+        self.assertEqual((private["ask_id"], private["question"]["phase"]), (first, "preparing"))
+        self.assertEqual((live["ask_id"], live["question"]["host_text"]), (second, "On air"))
+        self.assertNotIn("Other booth", json.dumps(private))
+        self.assertNotIn(private["question"]["host_text"], json.dumps(live, ensure_ascii=False))
+        reply = {"tool": "radio_panel_reply", "caller": {"kind": "keeper", "name": "guest-c"},
+                 "webhook_event_id": events[second],
+                 "arguments": {"webhook_event_id": events[second], "question_revision": live["question_revision"],
+                               "ask_id": first, "decision": "accept", "consent": True, "text": "I hear the bass."}}
+        self.assertTrue((await self.worker.call("lane_call", reply))["isError"])
+        reply["arguments"]["ask_id"] = second
+        sent = await self.worker.call("lane_call", reply)
+        self.assertFalse(sent["isError"], sent)
+        self.assertEqual((await addressed(second))["reply_segment_id"], sent["structuredContent"]["segment"]["id"])
+        self.assertEqual((await addressed(first))["state"], "open")
+        self.assertTrue((await self.worker.call("lane_call", reply))["isError"])
 
     async def test_inbox_keeps_live_questions_ahead_of_other_channels_preparations(self):
         self.air.prepare_panel = True

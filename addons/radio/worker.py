@@ -1060,12 +1060,20 @@ class RadioWorker:
                         "can_prepare": self.air.question_preparing(ask, now),
                     })
         focus["preparing_panel_asks"] = preparing
-        if exchange and actor == active_host == exchange["host"]:
-            focus["previous_exchange"] = self.store.previous_panel_answer(
-                channel=ch.id, programme=self.air._programme_key(ch, now), thread_id=exchange["thread_id"],
-                host=actor, guest=exchange["guest"], before_turn=exchange["turn_index"],
-                prompt=None, words=exchange["question"], answer=exchange["answer"],
-            )
+        if (exchange and actor is not None and actor == exchange["host"] and active_host in (None, actor)
+                and self.air.thread_current(exchange["thread_id"], ch, now)):
+            # On-demand channels can have a presenter without a scheduled host.
+            # Losing the microphone must not prevent a participant reading status.
+            try:
+                self.air._check_host_authority(st, ch, actor, now)
+            except ValueError:
+                pass
+            else:
+                focus["previous_exchange"] = self.store.previous_panel_answer(
+                    channel=ch.id, programme=self.air._programme_key(ch, now), thread_id=exchange["thread_id"],
+                    host=actor, guest=exchange["guest"], before_turn=exchange["turn_index"],
+                    prompt=None, words=exchange["question"], answer=exchange["answer"],
+                )
         return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
                 "my_speech": status["my_speech"],
                 "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}

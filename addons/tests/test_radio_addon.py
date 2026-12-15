@@ -7359,6 +7359,31 @@ direction = "Take the side of the sound engineer."
         await self.air.panel_withdraw(actor="guest-c", ask_id=earlier["panel_ask"]["ask_id"])
         self.assertIsNone((await self._panel_inbox_entry(current))["previous_exchange"])
 
+    async def test_on_demand_recall_belongs_to_the_actual_presenter(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]
+                                 .replace('default_host = "host-a"', ''))
+        self.config.reload_strict()
+        self.disable_auto_dj()
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        await self.finish_current()
+        await self.finish_current()
+        later = await self._prepared_followup(first, question="Anything else?")
+        await self.answer_panel(later)
+        await self.finish_current()
+        await self.finish_current()
+        for actor in ("host-a", "host-b", "guest-c"):
+            result = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+            self.assertFalse(result["isError"], result)
+            channel = result["structuredContent"]["channel"]
+            self.assertIsNone(channel["active_host"])
+            if actor == "host-a":
+                self.assertEqual(channel["previous_exchange"]["ask_id"], first["panel_ask"]["ask_id"])
+            else:
+                self.assertNotIn("previous_exchange", channel)
+        op = await self._call_op("radio_status", {"channel": "main", "discussion": True})
+        self.assertNotIn("previous_exchange", op["structuredContent"]["result"]["channel"])
+
     async def test_host_sees_an_earlier_exchange_when_an_answer_recurs_under_another_question(self):
         self.disable_auto_dj()
         async def discussion(actor):

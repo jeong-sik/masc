@@ -326,6 +326,58 @@ let test_other_bytes_carry_no_amendments () =
   Alcotest.(check bool) "with no amendments" true (Option.is_none recorded.amendments)
 ;;
 
+(* A turn whose System carries an observation (Active Goals and the like)
+   overrides the bytes on the next round with the issued System plus that
+   observation as a suffix ({!Keeper_context_assembly.system_prompt_override}).
+   The body is unchanged, so the amendments that name what changed since the
+   basis ride every round ({!Keeper_turn_system.t} / the
+   [Keeper_run_prompt] contract): the second round's assembly still carries
+   the [Constitution_amendments] block. Arbitrary replacement bytes still
+   carry none ([test_other_bytes_carry_no_amendments]). *)
+let test_amendments_ride_a_suffixed_system_on_later_rounds () =
+  let kept = article "open before you record" in
+  let written = article "cite the ledger row, not the frame" in
+  let (_ : System.t), held = issue ~lane:(agent_core System.No_previous_request) [ kept ] in
+  let issued, (_ : System.held) =
+    issue ~held ~lane:(agent_core System.Same_front) [ kept; written ]
+  in
+  (match issued.amendments with
+   | None -> Alcotest.fail "the issued System carries amendments"
+   | Some _ -> ());
+  let assemble system ~post_tool_round ~previous_assembly =
+    Keeper_run_prompt.assemble_request_context
+      ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~system ~post_tool_round ~previous_assembly
+      ~dynamic_context_partition:None
+      ~existing_extra_system_context:None
+      ~blocks:[]
+  in
+  let first =
+    Keeper_context_assembly.with_system_observations
+      ~base_text:issued.text
+      ~observations:[ Keeper_context_assembly.Active_goals "active goals fixture" ]
+      (assemble issued ~post_tool_round:false ~previous_assembly:None)
+  in
+  Alcotest.(check (option string)) "the first round carries the amendments block"
+    (Option.map (fun block -> Inference_utils.sanitize_text_utf8 block) issued.amendments)
+    (List.assoc_opt Prompt_block_id.Constitution_amendments first.blocks);
+  let override_text =
+    match Keeper_context_assembly.system_prompt_override ~previous:None first with
+    | Some text -> text
+    | None -> Alcotest.fail "a System observation makes the first round override the bytes"
+  in
+  Alcotest.(check bool) "the override is the issued bytes plus the observation suffix" true
+    (String.starts_with override_text ~prefix:issued.text
+     && not (String.equal override_text issued.text));
+  let later_system = System.with_bytes ~issued override_text in
+  let later = assemble later_system ~post_tool_round:true ~previous_assembly:(Some first) in
+  match List.assoc_opt Prompt_block_id.Constitution_amendments later.blocks with
+  | None -> Alcotest.fail "the amendments block rides the round after tool results"
+  | Some block ->
+    Alcotest.(check bool) "the later block still names the written article" true
+      (contains ~sub:(Types.Article_id.to_string written.id) block)
+;;
+
 (* With an isolated move in the ledger a delta would name a withheld article
    as taken back. A System rendered with the current articles already holds
    the complete set, so it is not sent a second time; a System kept from an
@@ -1047,6 +1099,8 @@ let () =
             test_a_basis_whose_ledger_bytes_changed_is_not_used
         ; Alcotest.test_case "other bytes carry no amendments" `Quick
             test_other_bytes_carry_no_amendments
+        ; Alcotest.test_case "amendments ride a suffixed System on later rounds" `Quick
+            test_amendments_ride_a_suffixed_system_on_later_rounds
         ; Alcotest.test_case "an isolated ledger sends the complete set only where the System lacks it" `Quick
             test_an_isolated_ledger_sends_the_complete_set_only_where_the_system_lacks_it
         ; Alcotest.test_case "a resent System names what changed since its seed" `Quick

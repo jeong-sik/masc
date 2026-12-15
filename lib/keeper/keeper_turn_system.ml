@@ -170,7 +170,11 @@ let with_bytes ~issued text =
   if String.equal issued.text text then issued
   else
     { text
-    ; amendments = None
+    ; amendments =
+        (if
+         String.length issued.text > 0 && String.starts_with text ~prefix:issued.text
+        then issued.amendments
+        else None)
     ; current_norms =
         (match issued.current_norms with
          | Not_carried -> Not_carried

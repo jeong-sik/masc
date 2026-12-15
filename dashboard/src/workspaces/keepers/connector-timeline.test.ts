@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { IdentityConnection } from './keeper-identity-connections'
 import type { KeeperToolCallEntry } from './types'
 import { connectorCalls, newestFirst, timelineSources, timelineOptions, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { timelineColumns } from './connector-timeline-columns'
 import { makeSignedInSession } from '../../test-support/auth-session'
 
 const filterCalls = (rows: TimelineCall[], filters: TimelineFilters) => timelineOptions(rows, filters).results
@@ -14,6 +15,27 @@ const call = (ts: number, extra: Partial<KeeperToolCallEntry> = {}): KeeperToolC
 })
 
 describe('Workspace connector activity', () => {
+  it('aligns parallel events at local clock boundaries and never guesses a runtime from a Keeper name', () => {
+    const at = new Date(2026, 10, 1, 11, 9, 0).getTime() / 1000
+    const dates = [at + 60, at + 59.9, at + 30, at + 30, at - 30, at - 86_400, 0]
+    const rows = connectorCalls(source, dates.map(ts => call(ts)))
+    const buckets = (scale: 'second' | 'minute' | 'ten_minutes' | 'hour') =>
+      timelineColumns(rows, 'keeper', scale).ticks.map(t => t.cells.get(2)?.length)
+    expect(buckets('second')).toEqual([1, 1, 2, 1, 1, 1])
+    expect(buckets('minute')).toEqual([1, 3, 1, 1, 1])
+    expect(buckets('ten_minutes')).toEqual([1, 4, 1, 1])
+    expect(buckets('hour')).toEqual([5, 1, 1])
+    const other = { ...source, name: 'team' }
+    const calls = [...rows, ...connectorCalls(other, [call(0, { keeper: other.name })])]
+    const accounts = { mine: 'Me', personal: new Map([['team', 'My Keeper']]), operators: new Set(['art']),
+      runtime: new Map([['art', { id: 'one', label: 'shared runtime' }]]) }
+    const runtime = timelineColumns(calls, 'runtime', 'minute', accounts)
+    expect(runtime.columns.map(c => c.id)).toEqual(['runtime:one', 'unknown'])
+    expect(runtime.ticks.at(-1)?.start).toBeNull()
+    expect(runtime.ticks.at(-1)?.cells.size).toBe(2)
+    expect(timelineColumns(calls, 'account', 'minute', accounts).columns.map(c => c.id)).toEqual(['operator', 'mine'])
+  })
+
   it('limits the source list to readable Keepers with a connection in this workspace', () => {
     const roster = [
       source, { name: 'empty', ownership: source.ownership }, { name: 'invalid' },

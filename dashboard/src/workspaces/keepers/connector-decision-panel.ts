@@ -1,4 +1,4 @@
-import { useId, useState, type ChangeEvent } from 'react'
+import { useId, type ChangeEvent } from 'react'
 import { Check, CheckCircle2, ChevronRight, Send, X } from 'lucide-react'
 import { html } from '../../lib/html'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -103,7 +103,6 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
 
 function Approval({ row, controls }: Props) {
   const { decision } = row
-  const [reason, setReason] = useState('')
   if (decision.kind === 'ask') return null
   if (decision.kind === 'resolved') {
     const { decision_source, actor, decision_reason, summary_status } = decision.item
@@ -116,6 +115,7 @@ function Approval({ row, controls }: Props) {
     </div>`
   }
   const gate = decision.kind === 'gate' ? decision.item : null
+  const reason = controls.gateReason(row)
   const tool = decision.kind === 'approval' ? decision.item : null
   const brief = gate?.summary_status.status === 'available' ? gate.summary_status.summary : null
   const input = decision.kind === 'gate' ? decision.inputSource : decision.item.args
@@ -129,7 +129,7 @@ function Approval({ row, controls }: Props) {
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>
       ${gate && html`<label>거절 사유
         <input type="text" placeholder="거절 시 필수" value=${reason}
-          onChange=${(e: ChangeEvent<HTMLInputElement>) => setReason(e.currentTarget.value)} /></label>`}
+          onChange=${(e: ChangeEvent<HTMLInputElement>) => controls.setGateReason(row, e.currentTarget.value)} /></label>`}
       <button type="button" data-action="deny" disabled=${!!gate && !reason.trim()}
         onClick=${() => void controls.submit(row, gate ? { kind: 'gate', decision: 'reject', reason: reason.trim() }
           : { kind: 'approval', decision: 'deny' })}><${X} size=${15} aria-hidden="true" />거절</button>

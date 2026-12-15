@@ -112,7 +112,7 @@ export type Submission =
   | { readonly kind: 'gate'; readonly decision: 'approve' }
   | { readonly kind: 'gate'; readonly decision: 'reject'; readonly reason: string }
 
-type Receipt = { readonly ok: boolean; readonly message: string }
+type Receipt = { readonly ok: boolean; readonly message: string; readonly gateResolved?: true }
 const unconfirmed: Receipt = { ok: false, message: '접수 여부를 확인할 수 없습니다. 최신 상태를 다시 확인해 주세요.' }
 
 async function send({ decision, keeper, requestId }: TimelineDecision, submission: Submission): Promise<Receipt> {
@@ -147,9 +147,8 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     const res = await resolveGateApproval(requestId, submission.decision === 'approve'
       ? { decision: 'approve', rememberRule: false } : { decision: 'reject', reason: submission.reason })
     const message = res.decision === 'approve' ? 'Gate 승인' : 'Gate 거절'
-    return res.audit_receipts.some(r => !r.recorded)
-      ? { ok: false, message: message + ' 처리됨 · 감사 기록 저장 실패' }
-      : { ok: true, message: message + ' 처리됨' }
+    const audited = res.audit_receipts.every(r => r.recorded)
+    return { ok: audited, gateResolved: true, message: message + (audited ? ' 처리됨' : ' 처리됨 · 감사 기록 저장 실패') }
   }
   return unconfirmed
 }
@@ -174,6 +173,23 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     else replies.delete(questionId)
     return new Map(previous).set(id, { at, replies })
   })
+  const [reasons, setReasons] = useState(() => new Map<string, string>())
+  const gateKey = (row: TimelineDecision) => row.decision.kind === 'gate'
+    ? JSON.stringify([row.id, row.decision.item.sequence, row.decision.item.input_hash]) : null
+  const gateReason = (row: TimelineDecision) => {
+    const key = gateKey(row)
+    return key === null ? '' : reasons.get(key) ?? ''
+  }
+  const setGateReason = (row: TimelineDecision, reason: string) => {
+    const key = gateKey(row)
+    if (key === null) return
+    setReasons(previous => {
+      const next = new Map(previous)
+      if (reason) next.set(key, reason)
+      else next.delete(key)
+      return next
+    })
+  }
   const locked = useRef(false)
   const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper)
     && (row.decision.kind === 'gate'
@@ -189,7 +205,8 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     const result = await send(row, submission).catch(() => unconfirmed)
     locked.current = false
     if (!isEpochCurrent(epoch)) return
-    if (result.ok) setDrafts(previous => {
+    if (result.gateResolved) setGateReason(row, '')
+    if (result.ok && submission.kind === 'ask') setDrafts(previous => {
       const next = new Map(previous)
       next.delete(row.id)
       return next
@@ -205,7 +222,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   }
   const reads = Object.values(sources)
   return {
-    rows, reads, submit, sending, canWrite, feedback, drafts, answer,
+    rows, reads, submit, sending, canWrite, feedback, drafts, answer, gateReason, setGateReason,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),
     incomplete: reads.some(r => r.page?.issue),

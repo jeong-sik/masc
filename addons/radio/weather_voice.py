@@ -23,8 +23,10 @@ def main():
     parser.add_argument("--ffmpeg", required=True)
     args = parser.parse_args()
     jobs = json.load(sys.stdin)
+    # Leave the other cores to the live clock and on-air voices. Sharing
+    # each short sentence between threads can stall on a busy station.
     tts = TTS(model_dir=str(args.model), auto_download=False,
-              intra_op_num_threads=2, inter_op_num_threads=1)
+              intra_op_num_threads=1, inter_op_num_threads=1)
     style = tts.get_voice_style("F1")
     for code, words in jobs.items():
         if not code.isascii() or not code.isdecimal():
@@ -55,6 +57,7 @@ def main():
             str(part),
         ], input=pcm, capture_output=True, check=True, timeout=20)
         part.replace(path)
+        print(code, flush=True)
 
 
 if __name__ == "__main__":

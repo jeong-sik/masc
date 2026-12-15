@@ -44,9 +44,11 @@ class Edition:
         # takes a listener's coordinates or invokes a synthesizer on demand.
         urls = {}
         variants = {}
+        prefix = hashlib.sha256(audio.prefix)
         for city, (_, suffix) in audio.endings.items():
-            digest = hashlib.sha256(audio.prefix + suffix).hexdigest()
-            name = f"weather-{digest}.mp3"
+            voice = prefix.copy()
+            voice.update(suffix)
+            name = f"weather-{voice.hexdigest()}.mp3"
             urls[city] = "/voice/" + name
             variants[name] = suffix
         return cls(report, audio, urls, variants)
@@ -130,7 +132,7 @@ class WeatherDesk:
             return None
         return clip
 
-    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=prepare):
+    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None):
         self.home = home
         now = air.clock()
         if self.previous and not self.previous.current(now):
@@ -152,17 +154,36 @@ class WeatherDesk:
         def eligible():
             self._reconcile()
             return (report.observed <= air.clock() < report.expires and air.store.mode() == PlaybackMode.LIVE
-                    and self.channels == requested)
+                    and self.channels == requested and air.breaks and not air.breaks.suspended
+                    and (self.latest is None or self.latest.report.observed <= report.observed))
+
+        def publish(audio):
+            if not audio or not eligible():
+                return
+            # More endings never advance the station clock or displace the
+            # previous hour's still-playing voice. Keep each published set
+            # immutable for receivers which already started the segment.
+            same = (self.latest and self.latest.report.observed == report.observed
+                    and self.latest.audio.clip.filename == audio.clip.filename)
+            if same and self.latest.audio.endings.keys() >= audio.endings.keys():
+                return
+            if not same:
+                self.previous = self.latest
+            self.latest = Edition.build(report, audio)
+            self.next_check = report.observed + 3600
+            for channel in self.channels:
+                if same:
+                    air.notify_change(channel, "weather")
+                else:
+                    air.report_ready(channel, "weather")
 
         if not eligible():
             return
-        audio = await render(air.voice, report, eligible)
-        if not eligible() or not audio:
-            return
-        self.previous, self.latest = self.latest, Edition.build(report, audio)
-        self.next_check = report.observed + 3600
-        for channel in self.channels:
-            air.report_ready(channel, "weather")
+        if render is None:
+            audio = await prepare(air.voice, report, eligible, publish=publish)
+        else:
+            audio = await render(air.voice, report, eligible)
+        publish(audio)
 
 
 async def weather_loop(air, home):

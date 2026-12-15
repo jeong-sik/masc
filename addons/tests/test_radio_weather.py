@@ -1,12 +1,15 @@
 """A station clocks the weather once, even if nobody opens the player."""
+import asyncio
+from dataclasses import replace
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
@@ -17,6 +20,7 @@ from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from voice_buffer import VoiceBuffer
+import weather_audio
 from weather_audio import ObservationAudio
 from weather_desk import enabled_channels
 from weather_kma import KST, VALID_FOR, parse_observations, temperature
@@ -130,6 +134,112 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
 
     async def update(self):
         await self.desk.refresh(self.air, self.home, fetch=self.fetch, render=self.render)
+
+    async def test_national_report_can_air_before_the_last_local_recording(self):
+        ready = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def phased(voice, report, eligible, *, publish):
+            audio = self.make_voice(voice, report, eligible)
+            publish(audio)
+            ready.set()
+            await finish.wait()
+            return replace(audio, endings={**audio.endings, "159": (report.readings[159].local(), b"seaside")})
+
+        with patch("weather_desk.prepare", phased):
+            task = asyncio.create_task(self.desk.refresh(self.air, self.home, fetch=self.fetch))
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=3)
+                await self.air.tick()
+                first = self.air.public_on_air("main")["playing"]
+                self.assertIn("108", first["weather"]["endings"])
+                self.assertNotIn("159", first["weather"]["endings"])
+            finally:
+                finish.set()
+                await task
+        second = self.air.public_on_air("main")["playing"]
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(first["ends_at"], second["ends_at"])
+        self.assertIn("159", second["weather"]["endings"])
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+        self.assertIsNone(self.desk.previous)
+
+    async def test_disabled_weather_cannot_reappear_when_a_late_region_finishes(self):
+        async def withdrawn(voice, report, eligible, *, publish):
+            audio = self.make_voice(voice, report, eligible)
+            publish(audio)
+            self.assertIsNotNone(self.desk.catalog("main", self.now))
+            (self.home / "weather.json").unlink()
+            publish(audio)
+            return audio
+
+        with patch("weather_desk.prepare", withdrawn):
+            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        self.assertIsNone(self.desk.catalog("main", self.now))
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+
+    async def test_local_recordings_publish_in_batches_without_mastering_the_intro_again(self):
+        report = parse_observations(table(), AT)
+        voice = Mock(synthesize=AsyncMock(return_value=("intro.mp3", 10)))
+        primary = self.make_voice(None, report, lambda: True)
+        child = Mock(returncode=0, wait=AsyncMock())
+        pages = []
+
+        async def spawn(*args, **kwargs):
+            folder = Path(args[-1])
+            jobs = iter(weather_audio._jobs(report))
+
+            async def next_line():
+                code = next(jobs, None)
+                if code is None:
+                    return b""
+                if code == 101:
+                    self.assertEqual(len(pages), 1)
+                    self.assertIn("108", pages[0].endings)
+                    self.assertNotIn("101", pages[0].endings)
+                (folder / f"{code}.mp3").write_bytes(bytes(86831))
+                return f"{code}\n".encode()
+            child.stdout.readline = next_line
+            return child
+
+        with (patch("weather_audio.asyncio.create_subprocess_exec", spawn),
+              patch("weather_audio._voices", return_value=primary) as master,
+              patch("weather_audio.time", wraps=time) as timer):
+            timer.time.return_value = AT + 20
+            final = await weather_audio.prepare(voice, report, lambda: True, publish=pages.append)
+        master.assert_called_once()
+        voice.synthesize.assert_awaited_once()
+        self.assertEqual(set(final.endings), set(map(str, report.readings)))
+        self.assertNotIn("101", pages[0].endings)
+        self.assertEqual(pages[0].clip, final.clip)
+
+    async def test_late_or_withdrawn_reading_never_starts_another_batch(self):
+        report = parse_observations(table(), AT)
+        voice = Mock(synthesize=AsyncMock(return_value=("intro.mp3", 10)))
+        child = Mock(returncode=None, wait=AsyncMock())
+        started = asyncio.Event()
+
+        async def waiting():
+            started.set()
+            await asyncio.Event().wait()
+
+        child.stdout.readline = waiting
+        with (patch("weather_audio.asyncio.create_subprocess_exec", return_value=child) as spawn,
+              patch("weather_audio.time", wraps=time) as timer):
+            timer.time.return_value = AT + 3601
+            closing = await weather_audio._endings(voice, report, lambda: True, AsyncMock())
+            self.assertEqual(closing, (b"", {}))
+            spawn.assert_not_awaited()
+            timer.time.return_value = AT + 20
+            task = asyncio.create_task(weather_audio.prepare(voice, report, lambda: True))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        child.kill.assert_called_once()
+        child.wait.assert_awaited_once()
 
     async def test_no_external_calls_without_opt_in_or_live_playout(self):
         self.db.set_mode(PlaybackMode.REHEARSAL, now=self.now)

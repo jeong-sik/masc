@@ -106,6 +106,9 @@ let validate receipt =
   then Error "paused-work disposition operation ID must not be empty"
   else if not (Float.is_finite receipt.requested_at)
   then Error "paused-work disposition request time must be finite"
+  else if not (Option.fold ~none:true ~some:Keeper_event_queue_time.finite
+                 (source_of_operation receipt.operation))
+  then Error "paused-work disposition source timestamps must be finite"
   else
     match receipt.operation with
     | Resume_owner -> Ok ()
@@ -138,18 +141,14 @@ let validate receipt =
         else Error "paused-work source-terminal receipt does not match source"
 ;;
 
-let sha256 value = Agent_core_sha256.(digest_string value |> to_hex)
-
 let keeper_dir config keeper_name =
-  let root = Workspace.masc_dir config in
-  Filename.concat
-    (Filename.concat root store_dirname)
-    ("keeper-" ^ sha256 keeper_name)
+  let root = Filename.concat (Workspace.masc_dir config) store_dirname in
+  Keeper_queue_receipt_store.paused_directory ~root ~keeper_name
 ;;
 
 let receipt_path config ~keeper_name ~operator_operation_id =
-  Filename.concat (keeper_dir config keeper_name)
-    ("operation-" ^ sha256 operator_operation_id ^ ".json")
+  Keeper_queue_receipt_store.paused_path
+    ~directory:(keeper_dir config keeper_name) ~operator_operation_id
 ;;
 
 let continuation_binding_to_yojson = function

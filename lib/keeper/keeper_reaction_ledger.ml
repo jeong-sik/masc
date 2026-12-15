@@ -109,52 +109,8 @@ let store_for_base_path ~base_path ~keeper_name =
    per-identity ledger cache and rescan the whole append-only ledger. The
    owner lock serializes writes; the hash is only a safe file name, while the
    decoded receipt still has to name the requested occurrence. *)
-let schedule_occurrence_receipt_path ~base_path ~keeper_name ~occurrence_id =
-  let masc_root = Common.masc_dir_from_base_path ~base_path in
-  let owner_dir =
-    Filename.concat
-      (Filename.concat masc_root Common.keepers_runtime_dirname)
-      keeper_name
-  in
-  let digest =
-    Agent_core_sha256.(digest_string occurrence_id |> to_hex)
-  in
-  Filename.concat
-    (Filename.concat owner_dir "consumed-schedule-occurrences-v1")
-    ("occurrence-" ^ digest ^ ".json")
-;;
-
-let schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id =
-  let path =
-    schedule_occurrence_receipt_path ~base_path ~keeper_name ~occurrence_id
-  in
-  let masc_root = Common.masc_dir_from_base_path ~base_path in
-  match Fs_compat.load_owned_regular_file ~ownership_root:masc_root path with
-  | Error error ->
-    Error
-      (Printf.sprintf "schedule occurrence receipt unreadable at %s: %s"
-         path (Fs_compat.owned_regular_file_read_error_to_string error))
-  | Ok None -> Ok None
-  | Ok (Some text) ->
-    let parsed =
-      try Ok (Yojson.Safe.from_string text) with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn -> Error (Printexc.to_string exn)
-    in
-    (match parsed with
-     | Error detail -> Error (Printf.sprintf "schedule occurrence receipt malformed at %s: %s" path detail)
-     | Ok json ->
-       (match Keeper_event_queue_state.durable_disposition_of_yojson json with
-        | Error detail -> Error (Printf.sprintf "schedule occurrence receipt invalid at %s: %s" path detail)
-        | Ok (Keeper_event_queue_state.Projected_witness witness)
-          when String.equal witness.post_id occurrence_id
-               && Keeper_event_queue_operation_owner.witness ~keeper_name witness
-               && witness.source_kind = Keeper_event_queue_state.Source_schedule_due ->
-          Ok (Some witness)
-        | Ok (Keeper_event_queue_state.Projected_witness _
-             | Keeper_event_queue_state.Current_receipt _) ->
-          Error (Printf.sprintf "schedule occurrence receipt identity mismatch at %s" path)))
-;;
+let schedule_occurrence_receipt_path = Keeper_queue_receipt_store.schedule_path
+let schedule_occurrence_receipt_result = Keeper_queue_receipt_store.schedule
 
 (* Only the writer confirms the directory chain. A prior attempt may have
    made the receipt visible without confirming its parent. Its directory

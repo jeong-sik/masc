@@ -189,27 +189,80 @@ The files are `.masc/traces/<trace>/history.jsonl` and
 `history.internal.jsonl`. The first refusal names the file and line. The pair
 is the trace's conversation history and the Librarian's named-turn input.
 
+### Keeper queue operations
+
+Run `validate-stores` with writers stopped before upgrading. The snapshot
+and transition journal retain their wire formats. The reader now checks
+the issuer of each operation and the original event more strictly.
+No conversion runs. Records that still satisfy the checks stay in place.
+
+Two operation IDs belong to the queue. The digest is 64 lowercase hex
+digits and the revision is a canonical nonnegative decimal int64.
+
+- `turn-attempt-terminal:<revision>:<source digest>` records a completed turn.
+- `schedule-cancel:<keeper>:<source digest>:<revision>` withdraws a scheduled wake for that Keeper.
+
+Use a distinct operation ID for a new operator action. A historical
+operator ID that occupies an automatic address can be refused. If the
+old request and the automatic action have identical evidence, the
+reader cannot recover who chose the ID. It treats the address as
+automatic and rejects an external retry.
+
+| Audit result | Files under `.masc/` | Consequence |
+| --- | --- | --- |
+| `keeper event queue` | `keepers/<keeper>/event-queue-v19.json` and `event-queue-transitions-v13.jsonl` in the same directory | A refusal blocks boot under the queue policy. A running Keeper cannot select from an unreadable queue. |
+| `paused-work disposition receipts` | `paused-work-dispositions-v9/keeper-<digest>/operation-<digest>.json` | Preflight checks the Keeper and operation against the path. An unreadable or mismatched file blocks that operation. |
+| `keeper reaction ledger` | The ledger below and `keepers/<keeper>/consumed-schedule-occurrences-v1/occurrence-<digest>.json` | The full audit counts the separate receipts too. An invalid receipt prevents confirmation of that scheduled occurrence. |
+
+The last two checks run in the full preflight. A successful boot alone
+does not cover them. The audit can validate only the rows it finds. It
+cannot recover missing receipts or check a compact cancellation's original
+reason. The HTTP retry supplies that reason and must match the recorded
+fingerprints. An incompatible request receives a conflict.
+
+Keep the refused files and the writer logs together for diagnosis. Recover
+a consistent backup or choose a fresh base path if abandoning that work is
+acceptable. Removing just a snapshot or journal can change what replays.
+Resetting an owner's queue loses its pending work, transfers and local
+replay history. Resetting paused receipts loses the accepted requests
+needed to confirm unfinished transitions. Losing the separate occurrence
+receipts can allow a consumed wake to be delivered again. Confirm both
+sides of outstanding transfers before retiring a workspace.
+
 ### Keeper reaction ledgers
 
 Files live under
 `.masc/keepers/<keeper>/reaction-ledger/<generation>/YYYY-MM/DD.jsonl`
 (`Keeper_reaction_ledger.store_dir`). A directory of another generation beside
-it is not read. The check reads each Keeper's whole ledger with the read the
-once-only wakes use. `refused` counts lines that are not JSON and rows the
-current decoder refuses. The first refusal names the Keeper's ledger
-directory, then the counts and first reason the server logs. An ACK row whose
-transition receipt holds a Board stimulus without `audience` (#47996) reports
-`first_reason=invalid_transition_receipt`.
+it is not read. The check scans existing directories and names found in
+persisted Keeper metadata. A file blocking a known Keeper's directory
+fails discovery. Other regular files beside these directories are left
+alone. Without metadata or a directory the audit cannot infer a Keeper
+from an arbitrary filename.
 
-The ledger records which once-only wakes were delivered. While a refused row is
-on disk, a wake the ledger does not show delivered is not queued. Connector
-attention and owned job completions read the whole ledger. Ask answers and
-composition completions read it from the UTC day of the answer or submission
-on. Choosing fresh state for a Keeper's ledger deletes that record as well. The
-next ask answer pass then queues again every answered ask the Keeper's ask
-store holds. A first refusal names one Keeper's ledger; run the check again
-after deleting it, since another Keeper's ledger may hold refused rows too. A
-separate fresh base path keeps the old workspace and its ledgers intact.
+The check reads each whole ledger with the reader the once-only wakes
+use. It also reads the separate schedule receipts described above.
+`rows` counts ledger lines and receipt files. `refused` counts malformed
+or incompatible entries in both. Follow the first refusal's path.
+
+- A path ending in `occurrence-<digest>.json` points to a consumed wake.
+  Check the file against that Keeper and occurrence. Preserve the ledger.
+- A ledger directory is followed by the counts and first reason logged
+  by the server. For example, an ACK row whose transition receipt holds
+  a Board stimulus without `audience` (#47996) reports
+  `first_reason=invalid_transition_receipt`.
+
+The ledger records which once-only wakes were delivered. While a refused
+ledger row is on disk, a wake the ledger does not show delivered is not
+queued. Connector attention and owned job completions read the whole
+ledger. Ask answers and composition completions read it from the UTC day
+of the answer or submission on. Choosing fresh state for a Keeper's ledger
+loses that record. The next ask answer pass can queue every answered ask
+the Keeper's ask store holds.
+
+Keep the original files. After restoring a consistent backup, run the full
+audit again to check for additional refusals. A separate fresh base path
+keeps the old workspace and its ledgers intact.
 
 ### Lane Add-on tool request owners
 

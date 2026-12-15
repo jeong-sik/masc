@@ -212,6 +212,38 @@ let memory_source_current_store =
   }
 ;;
 
+(* A missing store is empty. A directory that could not be examined
+   must fail the scan even if every other Keeper passed. *)
+let receipt_paths ~ownership_root ~optional dir ~prefix ~suffix =
+  match Unix.lstat dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) when optional -> Ok []
+  | exception Unix.Unix_error (code, _, _) -> Error (dir ^ ": " ^ Unix.error_message code)
+  | stat when stat.Unix.st_kind <> Unix.S_DIR -> Error (dir ^ ": not a directory")
+  | _ ->
+    let* names =
+      Fs_compat.read_owned_directory ~ownership_root dir
+      |> Result.map_error (fun e -> dir ^ ": " ^ Fs_compat.owned_regular_file_read_error_to_string e)
+    in
+    Ok (names
+        |> List.filter (fun name ->
+             String.starts_with ~prefix name && String.ends_with ~suffix name)
+        |> List.sort String.compare
+        |> List.map (Filename.concat dir))
+;;
+
+let check_disposition_receipt ~ownership_root ~root path =
+  let module Store = Keeper_queue_receipt_store in
+  let* stored = Fs_compat.load_owned_regular_file ~ownership_root path
+    |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
+  let* contents = Option.to_result ~none:"receipt disappeared" stored in
+  let* json = Safe_ops.parse_json_safe ~context:path contents in
+  let* receipt = Keeper_paused_work_disposition_receipt.of_yojson json in
+  let directory = Store.paused_directory ~root ~keeper_name:receipt.keeper_name in
+  let expected = Store.paused_path ~directory ~operator_operation_id:receipt.operator_operation_id in
+  if String.equal path expected then Ok ()
+  else Error "paused-work disposition receipt path identity does not match payload"
+;;
+
 let disposition_receipt_store =
   { store = "paused-work disposition receipts"
   ; on_refusal =
@@ -219,27 +251,16 @@ let disposition_receipt_store =
        because save_if_absent reads before it writes"
   ; scan =
       (fun ~base_path ->
-         let root =
-           Filename.concat
-             (Common.masc_dir_from_base_path ~base_path)
-             ("paused-work-dispositions-"
-              ^ Keeper_paused_work_disposition_receipt.store_version)
-         in
-         let receipts =
-           files_under root ~keep:(fun name ->
-             String.starts_with ~prefix:"keeper-" name)
-           |> List.concat_map (fun keeper_dir ->
-             files_under keeper_dir ~keep:(fun name ->
-               String.starts_with ~prefix:"operation-" name
-               && Filename.check_suffix name ".json"))
-         in
-         Ok
-           (scan_files ~paths:receipts ~decode:(fun ~path:_ contents ->
-              match Yojson.Safe.from_string contents with
-              | exception Yojson.Json_error detail -> Error detail
-              | json ->
-                Keeper_paused_work_disposition_receipt.of_yojson json
-                |> Result.map (fun _ -> ()))))
+         let ownership_root = Common.masc_dir_from_base_path ~base_path in
+         let root = Filename.concat ownership_root Keeper_paused_work_disposition_receipt.store_dirname in
+         let* keepers = receipt_paths ~ownership_root ~optional:true root ~prefix:"keeper-" ~suffix:"" in
+         List.fold_left (fun report dir ->
+           let* report = report in
+           let* paths = receipt_paths ~ownership_root ~optional:false dir ~prefix:"operation-" ~suffix:".json" in
+           Ok (List.fold_left (fun report path ->
+             count_row report (check_disposition_receipt ~ownership_root ~root path
+               |> Result.map_error (fun e -> path ^ ": " ^ e))) report paths))
+           (Ok empty_report) keepers)
   }
 ;;
 
@@ -481,7 +502,7 @@ let event_queue_store =
    counting rows and refusals. *)
 (* Journals and checkpoint locks live beside these directories. Their names
    do not make them stores; inspect the entry itself without following links. *)
-let store_directories root =
+let store_directories ?(include_metadata_owners = false) root =
   match Fs_compat.exact_path_kind ~follow:false root with
   | Fs_compat.Exact_missing -> Ok []
   | Fs_compat.Exact_kind Unix.S_DIR ->
@@ -494,12 +515,21 @@ let store_directories root =
          let path = Filename.concat root name in
          match Fs_compat.exact_path_kind ~follow:false path with
          | Fs_compat.Exact_kind Unix.S_DIR -> Ok (path :: paths)
+         | Fs_compat.Exact_kind Unix.S_REG when include_metadata_owners ->
+           (* Only a regular metadata file names an additional owner. A
+              directory whose name ends in .json is a directory in its
+              own right. A file at a known owner's path blocks lookup. *)
+           (match Keeper_runtime_root_entry.metadata_keeper_name name with
+            | Some owner when Keeper_config.validate_name owner ->
+              Ok (Filename.concat root owner :: paths)
+            | Some _ | None -> Ok paths)
          | Fs_compat.Exact_kind Unix.S_REG -> Ok paths
          | Fs_compat.Exact_missing | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR)
          | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
          | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error ("store entry cannot be inspected safely: " ^ path))
          (Ok [])
-       |> Result.map List.rev)
+       |> Result.map
+            (if include_metadata_owners then List.sort_uniq String.compare else List.rev))
   | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_REG) | Fs_compat.Exact_kind (Unix.S_CHR)
   | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
   | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) ->
@@ -840,6 +870,18 @@ let keeper_tool_outbox_store =
    keepers' ledgers held such rows, and their once-only wakes were refused.
    The read is the strict delivery evidence's own snapshot over the whole
    ledger, and its verdict is the one those wakes get. *)
+(* A scheduled wake may have left the queue and its full receipt slot.
+   The runtime also looks up that occurrence's independent receipt. *)
+let audit_schedule_occurrences ~base_path ~keeper_name report =
+  let module Store = Keeper_queue_receipt_store in
+  let ownership_root = Common.masc_dir_from_base_path ~base_path in
+  let dir = Store.schedule_directory ~base_path ~keeper_name in
+  let* paths = receipt_paths ~ownership_root ~optional:true dir ~prefix:"occurrence-" ~suffix:".json" in
+  Ok (List.fold_left (fun report path ->
+      count_row report (Store.check_schedule_file ~base_path ~keeper_name ~path))
+      report paths)
+;;
+
 let keeper_reaction_ledger_store =
   { store = "keeper reaction ledger"
   ; on_refusal =
@@ -847,15 +889,19 @@ let keeper_reaction_ledger_store =
        delivered is not queued, and its producer gets Stimulus_storage_error: \
        connector attention and owned job completions read the whole ledger, \
        ask answers and composition completions read it from the UTC day of \
-       the answer or submission on; the rows stay on disk as they are"
+       the answer or submission on. An unreadable schedule receipt blocks \
+       confirmation of that occurrence. The rows stay on disk as they are"
   ; scan =
       (fun ~base_path ->
          let module Ledger = Keeper_reaction_ledger in
-         let* directories = store_directories (runtime_keepers_dir ~base_path) in
+         let* directories =
+           store_directories ~include_metadata_owners:true (runtime_keepers_dir ~base_path)
+         in
          List.fold_left
            (fun report keeper_dir ->
               let* report = report in
               let keeper_name = Filename.basename keeper_dir in
+              let* report = audit_schedule_occurrences ~base_path ~keeper_name report in
               (* [0.] reads every day partition, as connector attention and
                  owned job completions do. *)
               let* snapshot =

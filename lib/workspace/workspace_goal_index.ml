@@ -495,6 +495,10 @@ let notify_task_mutation () =
       (Printexc.to_string exn)
 ;;
 
+let goal_task_links_lock_path config =
+  Filename.concat (tasks_dir config) ".goal-task-links"
+;;
+
 let write_goal_task_links_result_internal
       ?(rollback_on_recovery_failure = true)
       ?previous_links
@@ -562,22 +566,20 @@ let write_goal_task_links_result_internal
         Workspace_backlog.announce_committed config;
         notify_task_mutation ()
   in
-  protect_goal_link_settlement (fun () ->
+  let publish () =
     match write_primary () with
-    | Error _ as error ->
-      rollback ();
-      notify_after_settlement ~failed:true;
-      error
+    | Error _ as error -> rollback (); error
     | Ok () ->
-      let recovery_result = write_recovery () in
-      (match recovery_result with
-       | Ok () ->
-         notify_after_settlement ~failed:false;
-         Ok ()
-       | Error _ as error ->
-         if rollback_on_recovery_failure then rollback ();
-         notify_after_settlement ~failed:true;
-         error))
+      let result = write_recovery () in
+      if rollback_on_recovery_failure && Result.is_error result then rollback ();
+      result
+  in
+  protect_goal_link_settlement (fun () ->
+    match commit_under_held_lease config (goal_task_links_lock_path config) publish with
+    | Error refusal -> Error (lease_commit_refusal_to_string refusal)
+    | Ok result ->
+      notify_after_settlement ~failed:(Result.is_error result);
+      result)
 ;;
 
 let write_goal_task_links_result
@@ -598,10 +600,6 @@ let write_goal_task_links config links =
   match write_goal_task_links_result config links with
   | Ok () -> ()
   | Error msg -> Log.Misc.warn "%s" msg
-;;
-
-let goal_task_links_lock_path config =
-  Filename.concat (tasks_dir config) ".goal-task-links"
 ;;
 
 let goal_ids_for_task links ~task_id =

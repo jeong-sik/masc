@@ -920,10 +920,17 @@ the claim, submission and approval order for the Task and a separate
 proof and confirmation in the Goal's final criterion. The witness
 `revision_and_completion` runs both protocols. `stale_proof_control`
 excludes counting a prior proof and a later Task approval as a new proof.
+The Goal trace records applied actions. The adapter in `workspace_goals.ml`
+compares the criterion, request and verifier run, and handles results
+recorded during suspension. These identity checks are outside the trace.
 
 The model records successful link creations and state transitions
 in commit order. It assumes a unique live pair, authoritative reads,
 serialized membership writes and valid decoding by the adapters.
+For Eio filesystem assignments, `Task_goal_assignment.commit_link`
+rechecks the held Goal and backlog leases in order at publication.
+The index checks its own held lease around its primary and recovery
+writes. `test_goal_task_assignment.ml` exercises takeover of each lease.
 Repeated writes of the same link have no new link event. Deletion
 ends this history. It does not model all concurrent store operations.
 

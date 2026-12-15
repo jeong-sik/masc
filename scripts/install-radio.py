@@ -36,7 +36,8 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from models import StationConfig, binding_id, directory, load_spotify_toml, plain, read_private_file, slug, workspace_root
+from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load_spotify_toml, plain,
+                    read_private_file, slug, workspace_root)
 from patchbay_signal import signing_key
 from voice import DialogueModel
 
@@ -551,7 +552,6 @@ def _add_return_cables(installed: str, generated: str) -> str:
 
 def _render_outputs_and_cables(
     installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
-    studio_to: tuple[str, ...] = (),
 ) -> tuple[str, str, str, list[str]]:
     hosts, panelists = station.all_participants()
     standby_hosts = station.all_standby_hosts()
@@ -580,14 +580,6 @@ def _render_outputs_and_cables(
     # unpatched until the operator connects its jack in the rack.
     for port in station.studio.values():
         output(port.binding)
-    assigned = set()
-    for assignment in studio_to:
-        role, sep, target = assignment.partition("=")
-        if not sep or role not in station.studio or role in assigned:
-            raise ValueError("Use --studio-to ROLE=PATCHBAY_INPUT once per configured studio role")
-        port = station.studio[role]
-        cable(port.binding, port.binding, plain(target))
-        assigned.add(role)
 
     for index, target in enumerate(dict.fromkeys(review_to), 1):
         cable(f"review-route-{index}", "script_review", plain(target))
@@ -860,7 +852,6 @@ def install_radio(args) -> dict:
 
     extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(
         installation, station, tuple(getattr(args, "review_to", ())), steer=getattr(args, "steer", False),
-        studio_to=tuple(getattr(args, "studio_to", ())),
     )
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     manifest_text = _render_manifest(
@@ -966,6 +957,11 @@ def install_radio(args) -> dict:
                 else:
                     tomllib.loads(installed)
                     patch_toml = installed
+            # The next install must be able to read every file it inspects.
+            for kind, content in (("declaration", declaration_toml), ("manifest", manifest_text),
+                                  ("patch", patch_toml)):
+                if len(content.encode("utf-8")) > MAX_CONFIG_BYTES:
+                    raise ValueError(f"Radio {kind} exceeds the {MAX_CONFIG_BYTES} byte configuration limit")
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,
@@ -991,6 +987,8 @@ def install_radio(args) -> dict:
         "patch_preserved": preserve_patch,
         "channels": [ch.id for ch in station.channels],
         "webhooks": bindings,
+        "studio_outputs": {role: f"addon:{installation}/{installation}.out.{port.binding}"
+                           for role, port in station.studio.items()},
         "declaration_toml": declaration_toml,
         "patch_toml": patch_toml,
     }
@@ -1036,8 +1034,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
     parser.add_argument("--steer", action="store_true",
                         help="Route live mic handovers and panel calls to active turns (needs Patchbay steer)")
-    parser.add_argument("--studio-to", action="append", default=[], metavar="ROLE=PATCHBAY_INPUT",
-                        help="Seed a private studio role in a new patch. Rewire an existing patch in Patchbay.")
     parser.add_argument("--review-to", action="append", default=[], metavar="PATCHBAY_INPUT",
                         help="Initial script_review destination, e.g. group:editors.in.dispatch_one (repeatable)")
     parser.add_argument("--replace-patch", action="store_true",

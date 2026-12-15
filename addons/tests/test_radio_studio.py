@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import _load_script
-from models import StationConfig
+from models import MAX_CONFIG_BYTES, StationConfig
 
 
 STATION = """
@@ -51,8 +51,7 @@ class PortInstallation(unittest.TestCase):
             return installer.install_radio(options)
 
     def test_roles_are_ports_and_the_patch_owns_the_recipient(self):
-        route = ("--studio-to", "old-records=group:collectors.in.dispatch_one")
-        result = self.install(*route)
+        result = self.install()
         manifest = tomllib.loads(Path(result["manifest_path"]).read_text())
         declaration = tomllib.loads(Path(result["declaration_path"]).read_text())
         bindings = {b["id"]: b for b in declaration["webhooks"]}
@@ -62,23 +61,34 @@ class PortInstallation(unittest.TestCase):
             self.assertEqual(bindings[port]["identity"], {"kind": "installation"})
         patch_path = Path(result["patch_path"])
         cables = {c["from"]: c["to"] for c in tomllib.loads(patch_path.read_text())["cables"]}
-        self.assertEqual(cables["addon:evening/evening.out.studio-old-records"], "group:collectors.in.dispatch_one")
+        self.assertNotIn("addon:evening/evening.out.studio-old-records", cables)
         self.assertNotIn("addon:evening/evening.out.studio-window", cables)
         self.assertNotIn("addon:evening/evening.out.studio-fact-check", cables)
         self.assertEqual(cables["addon:evening/evening.out.mic-on-air"], "keeper:on-air.in.inbox")
-        rewired = patch_path.read_text().replace("group:collectors.in.dispatch_one", "keeper:alternate.in.inbox")
+        self.assertEqual(result["studio_outputs"]["old-records"], "addon:evening/evening.out.studio-old-records")
+        rewired = patch_path.read_text() + """
+[[cables]]
+id = "reader"
+from = "addon:evening/evening.out.studio-old-records"
+to = "group:collectors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+"""
         patch_path.write_text(rewired)
-        again = self.install(*route)
+        again = self.install()
         self.assertTrue(again["patch_preserved"])
         self.assertEqual(patch_path.read_text(), rewired)
         self.assertEqual(again["digest"], result["digest"])
 
-    def test_missing_role_or_ambiguous_routing_never_installs(self):
-        target = "keeper:artist.in.inbox"
-        for entries in [("missing="+target,), ("window",), ("window=",),
-                        ("window="+target, "window="+target)]:
-            with self.subTest(entries=entries), self.assertRaises(ValueError):
-                self.install(*(word for entry in entries for word in ("--studio-to", entry)))
+    def test_large_declaration_is_refused_before_it_can_block_reinstallation(self):
+        station = STATION + "".join(f'[studio.r{i}]\nlabel="x"\n' for i in range(4000))
+        self.assertLess(len(station.encode()), MAX_CONFIG_BYTES)
+        self.data.write_text(station)
+        with self.assertRaisesRegex(ValueError, "declaration"):
+            self.install("--dry-run")
+        self.data.write_text(STATION)
+        self.assertTrue(self.install()["changed"])
 
     def test_studio_seats_are_not_broadcast_participants(self):
         station = StationConfig.load(self.data)

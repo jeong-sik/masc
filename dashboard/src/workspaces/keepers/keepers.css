@@ -554,6 +554,17 @@
   min-width: 0;
 }
 
+/* The Keeper header has two columns: who the Keeper is, and what can be done to it. The pills wrap
+   inside the first column, so marks that arrive late grow the header downward and never push the
+   controls off the name's row. The Personal Keeper header keeps the wrapping row: its runtime picker
+   is wider than the lifecycle controls and would squeeze the name to nothing beside it. */
+.kp-hero-top.kp-hero-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2) var(--sp-3);
+}
+
 .kp-hero-id {
   display: flex;
   align-items: center;
@@ -657,6 +668,43 @@
   justify-content: center;
   text-align: center;
   overflow: hidden;
+}
+
+/* The header's state pills, the state menu and the marks share one height. Their words are Korean
+   sentences, which the monospace face spreads apart; digits keep fixed widths through
+   tabular-nums. The pills beside the lifecycle buttons take the same face. */
+.kp-hero {
+  --kp-hero-pill-h: 26px;
+}
+
+/* A pill stays a block so a long turn sentence still ends in an ellipsis; its line sets the height. */
+.kp-hero .kp-pill-row > .kp-pill,
+.kp-hero .kp-pill-row > .pm-wrap > .kp-meta-trigger,
+.kp-hero .kp-lifecycle-bar > .kp-pill {
+  padding-block: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  line-height: calc(var(--kp-hero-pill-h) - 2px);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+/* One container for the channels, the attached services and the Add-ons, drawn like the pills
+   beside it. The groups inside are parted by the hairlines their own sheets draw. */
+.kp-hero-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: var(--kp-hero-pill-h);
+  max-width: 100%;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+}
+
+.kp-hero-links:empty {
+  display: none;
 }
 
 .kp-notice {
@@ -813,12 +861,19 @@
   color: var(--warn-fg);
 }
 
-/* The stage clips its children. Keep the actions on the right even when
-   they wrap to a new line, and size both menus against the whole header. */
+/* The stage clips its children. Keep the actions on the name's row at the right, and size both menus
+   against the whole header. */
 .kp-hero-top > .kp-lifecycle-bar {
-  margin-inline-start: auto;
   justify-content: flex-end;
   min-width: 0;
+}
+
+/* Too narrow for both columns: the actions take their own row under the Keeper. They stay at the
+   right, where the more menu opens. */
+@container keeper-heading (max-width: 44rem) {
+  .kp-hero-top.kp-hero-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .kp-hero-top .pm-wrap {

@@ -400,9 +400,12 @@ In `"on_failure"` mode the open review of a non-request song exposes
 recording. Reviewing the choice cannot grant permission or guarantee a file.
 
 If short station excerpts use up a small catalog, optionally set
-`fallback_excerpt_cooldown_hours` in `[station]`. For example, with
+`fallback_excerpt_cooldown_hours` in `[station]`. Enable this only if all
+station breaks marked `original` are short excerpts. The clock uses the
+break category and does not infer it from playback duration. For example, with
 `song_cooldown_hours = 30` and `fallback_excerpt_cooldown_hours = 12`, try
-every playable master under the usual rule first. Only if none qualify can
+every playable master with time for its credit under the usual rule first.
+Only if none qualify can
 a listener receive an original last heard as an excerpt on a previous
 broadcast day, at least 12 hours after its first note. The current day is
 always protected, even with zero hours. Omitting this setting or choosing

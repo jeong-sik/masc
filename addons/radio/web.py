@@ -624,7 +624,8 @@ def build_app(
                 if issued[0] in expand(store, st, booked, set()).originals:
                     return slot
                 return replace(slot, fallback=ListenerFallback(issued=issued))
-            return replace(slot, fallback=ListenerFallback.for_song(store, st, air.breaks, channel, now, reserved))
+            fallback = ListenerFallback.for_song(store, st, air.breaks, channel, now, reserved)
+            return replace(slot, fallback=fallback, as_of=now)
         return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())
 
     def active_music():
@@ -712,7 +713,8 @@ def build_app(
             interval = await selected_interval(window, snapshot=True)
             # The slot or its authority can change during the disk read.
             payload, current = await snapshot(cid)
-            if current and (replacement := music_slot(cid, current)) != window:
+            if current and ((replacement := music_slot(cid, current)) != window
+                            or (interval and not replacement.fits_credit(interval.music_after))):
                 # A different receiver can already have pinned this song.
                 # Give the replacement its own check and readiness cue.
                 window = replacement
@@ -733,7 +735,8 @@ def build_app(
                     if live_slot.fallback is not None:
                         # Old players loop announced intervals. This mode needs
                         # a receiver that can stop at the first end of file.
-                        if live_slot != window or checks.checking(config.data_dir, live_slot):
+                        if (live_slot != window or checks.checking(config.data_dir, live_slot)
+                                or (interval and not live_slot.fits_credit(interval.music_after))):
                             current["station_fallback_pending"] = True
                         else:
                             current["station_fallback"] = interval.public() if interval else None
@@ -1023,7 +1026,7 @@ def build_app(
                     # Another listener may have pinned this master or the
                     # studio may have reserved a different recording mid-read.
                     if (window.fallback and slot.fallback and replace(slot, fallback=window.fallback) == window
-                            and slot.fallback.accepts(interval.original, interval.digest)):
+                            and slot.fallback.still_accepts(window.fallback, interval.original, interval.digest)):
                         return True
                 return False
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import tzinfo
 from functools import lru_cache
 import hashlib
@@ -97,6 +97,16 @@ class ListenerFallback:
             return self.issued == (original, digest)
         return original not in self.excluded
 
+    def still_accepts(self, previous: ListenerFallback, original: str, digest: str) -> bool:
+        if not self.accepts(original, digest):
+            return False
+        if self.issued or original not in self.after_excerpt:
+            return True
+        # An unrelated new booking cannot invalidate a read. Releasing one
+        # can make a first choice playable while a second choice is in flight.
+        return (original in previous.after_excerpt
+                and (previous.excluded | previous.after_excerpt) <= (self.excluded | self.after_excerpt))
+
 
 @dataclass(frozen=True)
 class MusicSlot:
@@ -107,6 +117,13 @@ class MusicSlot:
     tz: tzinfo
     rotation: int | None = None
     fallback: ListenerFallback | None = None
+    # A clock tick alone must not invalidate a pending catalog scan.
+    as_of: float | None = field(default=None, compare=False)
+
+    def fits_credit(self, after: float | None) -> bool:
+        if not self.fallback or self.fallback.issued or self.as_of is None:
+            return True
+        return after is not None and self.as_of + after < self.end
 
 
 @dataclass(frozen=True)
@@ -187,7 +204,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
                     continue
             original = None
             if slot.fallback:
-                if after is None or manual:
+                if after is None or manual or not slot.fits_credit(after):
                     continue
                 original = token(row["key"])
                 if not slot.fallback.accepts(original, digest):
@@ -253,7 +270,10 @@ class IntervalChecks:
 
     def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
         current = self._choices.get(slot.channel)
-        return current[2] if current and current[:2] == (folder, slot) else None
+        if current and current[:2] == (folder, slot) and (choice := current[2]):
+            if slot.fits_credit(choice.music_after):
+                return choice
+        return None
 
     @staticmethod
     def _is_older_slot(current: MusicSlot, candidate: MusicSlot) -> bool:
@@ -278,7 +298,9 @@ class IntervalChecks:
         # Repeating an expensive full scan on the ready cue could miss
         # every subsequent snapshot too. Validate just this choice first.
         choice = self._choice(folder, slot)
-        if choice is not None:
+        # Before the first GET an older excerpt is provisional. A previously
+        # missing preferred file may have returned under the same approval.
+        if choice is not None and not (slot.fallback and choice.original in slot.fallback.after_excerpt):
             if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
                 self._revalidated.add(asyncio.current_task())
                 return choice
@@ -307,7 +329,7 @@ class IntervalChecks:
         folder, slot = key
         item = task.result()
         existing = self._choices.get(slot.channel)
-        if existing is not None and existing[:2] == key and existing[2] is item:
+        if existing is not None and existing[:2] == key and existing[2] == item:
             return
         # Never let a finished revalidation or stale slot evict a newer active pin.
         if revalidated or (is_current is not None and not is_current()):

@@ -265,7 +265,6 @@ class IntervalChecks:
         self._pending = {}
         self._refresh = {}
         self._is_current = {}
-        self._revalidated = set()
         self._choices: dict[str, tuple[Path, MusicSlot, Interval | None]] = {}
 
     def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
@@ -290,17 +289,15 @@ class IntervalChecks:
         """Only the first, undecided scan can defer a provider."""
         key = folder, slot
         existing = self._choices.get(slot.channel)
-        return (folder, slot, False) in self._pending and (
+        return (folder, slot, self._choice(folder, slot)) in self._pending and (
             existing is None or existing[:2] != key or (slot.fallback is not None and existing[2] is not None)
         )
 
-    async def _scan(self, folder: Path, slot: MusicSlot, verify_priority: bool):
+    async def _scan(self, folder: Path, slot: MusicSlot, choice: Interval | None):
         # Repeating an expensive full scan on the ready cue could miss
         # every subsequent snapshot too. Validate just this choice first.
-        choice = None if verify_priority else self._choice(folder, slot)
         if choice is not None:
             if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
-                self._revalidated.add(asyncio.current_task())
                 return choice
             if self._choice(folder, slot) is choice:
                 # The current file lost approval. Stop using it even if the
@@ -320,17 +317,18 @@ class IntervalChecks:
             del self._pending[key]
         notify = self._refresh.pop(task, None)
         is_current = self._is_current.pop(task, None)
-        revalidated = task in self._revalidated
-        self._revalidated.discard(task)
         if task.cancelled() or task.exception() is not None:
             return
-        folder, slot, _ = key
+        folder, slot, checked = key
         item = task.result()
+        # A one-file fallback check can only withdraw its own pin in _scan.
+        # Its late success or failure must not replace a newer catalog result.
+        if checked is not None and (slot.fallback is not None or item is checked):
+            return
         existing = self._choices.get(slot.channel)
         if existing is not None and existing == (folder, slot, item):
             return
-        # Never let a finished revalidation or stale slot evict a newer active pin.
-        if revalidated or (is_current is not None and not is_current()):
+        if is_current is not None and not is_current():
             return
         # A stage cue may resume after a later-started song ends. Compare
         # slot order only when the caller cannot check the live schedule.
@@ -348,9 +346,11 @@ class IntervalChecks:
         # Keep the media request's full rescan separate from /on-air polls:
         # neither may borrow the other's work or block it on the catalog lock.
         choice = self._choice(folder, slot)
-        verify_priority = bool(refresh is None and choice and slot.fallback
-                               and choice.original in slot.fallback.after_excerpt)
-        key = folder, slot, verify_priority
+        if refresh is None and choice and slot.fallback and choice.original in slot.fallback.after_excerpt:
+            choice = None
+        # Share a file check only with readers of that exact approved file.
+        # None identifies a catalog scan, including priority checks on GET.
+        key = folder, slot, choice
         task = self._pending.get(key)
         if task is None or task.done():
             task = self._pending[key] = asyncio.create_task(self._scan(*key))
@@ -369,7 +369,7 @@ class IntervalChecks:
                 self._refresh.setdefault(task, refresh)
                 return None
         result = await asyncio.shield(task)
-        if pinned and refresh is not None and result is choice:
+        if pinned and refresh is not None:
             # A media request can have replaced this provisional URL while
             # the snapshot was still reading the first byte of the old file.
             return self._choice(folder, slot)
@@ -382,7 +382,6 @@ class IntervalChecks:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        self._revalidated.clear()
         self._choices.clear()
 
 

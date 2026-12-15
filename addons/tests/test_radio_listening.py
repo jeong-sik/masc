@@ -508,6 +508,12 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
 
     async def test_a_slow_snapshot_cannot_authorize_an_old_choice_or_restore_its_url(self):
+        await self.slow_second_choice_snapshot(readable=True)
+
+    async def test_a_failed_old_file_check_cannot_evict_a_recovered_choice(self):
+        await self.slow_second_choice_snapshot(readable=False)
+
+    async def slow_second_choice_snapshot(self, *, readable):
         import threading
         from listening import Interval
         fresh, file = self.two_fallbacks()
@@ -523,6 +529,8 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
                 loop.call_soon_threadsafe(entered.set)
                 if not release.wait(5):
                     raise TimeoutError("Snapshot did not resume")
+                if not readable:
+                    return None
             return read(item, start, end)
 
         with patch.object(Interval, "read_slice", delayed):
@@ -532,6 +540,12 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
                 file.write_bytes(source)
                 response = await asyncio.wait_for(self.client.get(alt["audio_url"]), timeout=2)
                 self.assertEqual(response.status, 404)
+                # The earlier snapshot still holds the old file. New callers
+                # must use the fresh choice without joining that read.
+                retry = await asyncio.wait_for(self.client.get(alt["audio_url"]), timeout=2)
+                self.assertEqual(retry.status, 404)
+                newer = await asyncio.wait_for(self.on_air(), timeout=2)
+                self.assertEqual(newer["station_fallback"]["title"], fresh["title"])
             finally:
                 release.set()
                 pending_result = await pending

@@ -28,6 +28,10 @@ import type {
   QuotasTabKeeperCostsQuery$data,
 } from '../../__generated__/QuotasTabKeeperCostsQuery.graphql'
 import type {
+  QuotasTabKeeperGatewaySpendQuery,
+  QuotasTabKeeperGatewaySpendQuery$data,
+} from '../../__generated__/QuotasTabKeeperGatewaySpendQuery.graphql'
+import type {
   QuotasTabRuntimeMetricsQuery,
   QuotasTabRuntimeMetricsQuery$data,
 } from '../../__generated__/QuotasTabRuntimeMetricsQuery.graphql'
@@ -85,6 +89,7 @@ import {
   RUNTIME_RESOLVED_TOPICS,
   RUNTIME_RESOLVED_TTL_MS,
   type KeeperCostsPayload,
+  type KeeperGatewaySpendPayload,
   type ProviderUsageHistoryResponse,
   type RuntimeAccountsPayload,
   type RuntimeResolvedPayload,
@@ -148,6 +153,54 @@ function mapQuotasKeeperCosts(
       cost_unreported_samples: k.costSamples.unreported,
       p50_latency_ms: null,
       p95_latency_ms: null,
+    })),
+  })
+}
+
+/** The days of the OpenCode Go table. The server refuses more days than the
+ *  ledger keeps (`maintenance.jsonl_retention_days`). */
+const GATEWAY_SPEND_WINDOW_DAYS = 7
+const QUOTAS_GATEWAY_SPEND_KEY = `runtime:quotas:gateway-spend:${GATEWAY_SPEND_WINDOW_DAYS}d`
+
+const quotasTabKeeperGatewaySpendQuery = graphql`
+  query QuotasTabKeeperGatewaySpendQuery($days: Int!) {
+    keeperGatewaySpend(days: $days) {
+      firstDay
+      lastDay
+      daysWithRows
+      rows {
+        keeperName
+        billingSource
+        requests
+        requestsWithAllowance
+        allowanceUsd
+      }
+    }
+  }
+`
+
+function mapQuotasKeeperGatewaySpend(
+  data: QuotasTabKeeperGatewaySpendQuery$data['keeperGatewaySpend'] | null | undefined,
+): Result<KeeperGatewaySpendPayload, ApiError> {
+  if (!data || !Array.isArray(data.rows)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_gateway_spend',
+      message: 'Query.keeperGatewaySpend: "rows" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    first_day: data.firstDay,
+    last_day: data.lastDay,
+    days_with_rows: data.daysWithRows,
+    rows: data.rows.map((row) => ({
+      keeper_name: row.keeperName,
+      billing_source: row.billingSource ?? null,
+      requests: row.requests,
+      requests_with_allowance: row.requestsWithAllowance,
+      allowance_usd: row.allowanceUsd,
     })),
   })
 }
@@ -415,6 +468,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const historyObs = readProviderUsageHistory(providerDays)
   const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>(QUOTAS_KEEPER_COSTS_KEY).value
+  const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const laneRunsObs = readRunningLaneRuns()
 
@@ -477,6 +531,24 @@ export function QuotasTab(props: WorkspaceViewProps) {
           {
             ttlMs: 20_000,
             topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'],
+            reason,
+            retainOnRetryableError: true,
+          },
+        ),
+        resourceCache.fetch<KeeperGatewaySpendPayload>(
+          QUOTAS_GATEWAY_SPEND_KEY,
+          async (signal) => {
+            const res = await fetchRelayQuery<QuotasTabKeeperGatewaySpendQuery>(
+              quotasTabKeeperGatewaySpendQuery,
+              { days: GATEWAY_SPEND_WINDOW_DAYS },
+              { signal },
+            )
+            if (!res.ok) return res
+            return mapQuotasKeeperGatewaySpend(res.value.keeperGatewaySpend)
+          },
+          {
+            ttlMs: 60_000,
+            topics: ['keeper_costs', 'keeper_turn_complete', 'cost'],
             reason,
             retainOnRetryableError: true,
           },
@@ -601,6 +673,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
     metrics: metricsRead(runtimeMetricsObs, canManageHost),
     keeperCosts: keeperCostsObs.kind === 'value' ? keeperCostsObs.data : null,
     keeperCostsError: keeperCostsObs.kind === 'failed' ? keeperCostsObs.error.message : null,
+    gatewaySpend: gatewaySpendObs.kind === 'value' ? gatewaySpendObs.data : null,
+    gatewaySpendError: gatewaySpendObs.kind === 'failed' ? gatewaySpendObs.error.message : null,
+    gatewaySpendDays: GATEWAY_SPEND_WINDOW_DAYS,
     nowUnix,
     onInspect: props.onInspect,
   }

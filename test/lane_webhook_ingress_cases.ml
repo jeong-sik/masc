@@ -236,15 +236,16 @@ sources=[]
      | rows -> fail (Printf.sprintf "expected one row for the cable's Keeper, got %d" (List.length rows)));
     (* The cable to [future_keeper] found no Keeper of that name, and its
        passage line says so. *)
-    let future_outcomes () =
+    let outcomes ~cable event =
       match Patchbay_passage_store.cable_lines ~masc_root:(Workspace.masc_dir config)
-              ~now:(Time_compat.now ()) ~patch_id:"inbound" ~cable_id:"future" ~limit:8 with
+              ~now:(Time_compat.now ()) ~patch_id:"inbound" ~cable_id:cable ~limit:8 with
       | Ok lines ->
           List.filter_map (fun (line : Patchbay_passage.t) ->
-              if String.equal line.Patchbay_passage.envelope.Patchbay_signal.event_id event_id
+              if String.equal line.Patchbay_passage.envelope.Patchbay_signal.event_id event
               then Some line.Patchbay_passage.outcome else None)
             lines.Patchbay_passage_store.newest
       | Error detail -> fail detail in
+    let future_outcomes () = outcomes ~cable:"future" event_id in
     await clock (fun () -> future_outcomes () <> []);
     check bool "the cable to a name no Keeper has delivers nothing" true
       (future_outcomes () = [Patchbay_passage.Not_delivered Patchbay_passage.Keeper_absent]);
@@ -252,7 +253,7 @@ sources=[]
        acknowledged: the store offers no row to route again. *)
     await clock (fun () ->
       Store.drain ~config ~accept:(fun (_ : Store.row) -> Error "routed again") = Ok ());
-    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.admin_user_id
       ~keeper_id:"registered-after-webhook" ~engine_name:future_keeper;
     Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None future_keeper;
     (* The host admits the cable's Keeper alone as this delivery's recipient,
@@ -369,4 +370,38 @@ sources=[]
     let fresh_id = response_field "event_id" ack in
     await clock (fun () -> queued future_keeper <> []);
     check (list string) "a Keeper registered after a delivery receives only later work" [fresh_id]
-      (List.map (fun (queued_id,_,_) -> queued_id) (queued future_keeper)))))
+      (List.map (fun (queued_id,_,_) -> queued_id) (queued future_keeper));
+    (* [target]'s owner is disabled. The cable still hands [target] the next
+       delivery: its grant names who [target] was when chosen, and its row is
+       queued. So the delivery behind it goes on to [future_keeper], whose
+       owner is active. [target] reads the body once its owner is enabled. *)
+    let account event =
+      let body = match Authz_principal_event.to_body event with
+        | Ok body -> body
+        | Error _ -> fail "the principal record did not encode" in
+      match Authz_zone.commit fx.zone
+              { Authz_zone.author = Authz_records.Author.Authenticated (Authz_types.Principal.Human fx.admin_user_id);
+                kind = Authz_record.Kind.Principal; body } with
+      | Ok (_ : Authz_zone.committed) -> ()
+      | Error error -> fail (Authz_zone.error_detail error) in
+    account (Authz_principal_event.Disabled { user_id = fx.worker_user_id });
+    let deliver name =
+      let status,ack = post ~key:rotated ~delivery:name (body_for protocol name payload) in
+      check int "signed work is accepted while a recipient's owner is disabled" 202 status;
+      response_field "event_id" ack in
+    let holds keeper event = List.exists (fun (queued_id,_,_) -> String.equal queued_id event) (queued keeper) in
+    let held = deliver "while-the-owner-is-disabled" in
+    await clock (fun () -> outcomes ~cable:"accepted" held <> []);
+    (match outcomes ~cable:"accepted" held with
+     | [Patchbay_passage.Delivered _] -> ()
+     | (_ : Patchbay_passage.outcome list) -> fail "the disabled owner's Keeper was not handed the delivery once");
+    check bool "the disabled owner's Keeper holds the row" true (holds target held);
+    let behind = deliver "behind-the-held-delivery" in
+    await clock (fun () -> holds future_keeper behind);
+    let read_body keeper event =
+      Store.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event |> ok Fun.id in
+    check bool "the Keeper does not read the body while its owner is disabled" true
+      (Option.is_none (read_body target held));
+    account (Authz_principal_event.Enabled { user_id = fx.worker_user_id });
+    check bool "the Keeper reads the body once its owner is enabled" true
+      (Option.is_some (read_body target held)))))

@@ -720,9 +720,12 @@ let settled_delivery_of_passage = function
 (* A webhook's body is read by the Keeper its connection belongs to, by the
    operator, and by a Keeper the delivery was routed to
    ([Lane_webhook_ingress_store.owned_body]). The third is written here,
-   before the row: a Keeper is not woken for a body it cannot read. The grant
-   names who the Keeper is now, so a Keeper that takes the name later does
-   not read with it. An event that is not a webhook delivery needs none. *)
+   before the row, so no row names a body its Keeper holds no grant for. The
+   grant names who the Keeper was when chosen, so a Keeper that takes the
+   name later does not read with it. A Keeper whose owner is disabled gets
+   the grant and the row, and reads the body once the owner is active again:
+   its wait does not hold up the rows behind this one. An event that is not
+   a webhook delivery needs none. *)
 let give_webhook_body ~config ~keeper_name
     (envelope : Patchbay_signal.trigger_envelope) : (unit, refusal) result =
   match Lane_webhook_ingress_store.source_event_ids envelope with
@@ -732,7 +735,7 @@ let give_webhook_body ~config ~keeper_name
       | `Principal principal -> (
           try
             Lane_webhook_ingress_store.grant_keeper ~config ~keeper:keeper_name
-              ~expected_principal:(Some principal) envelope
+              ~principal_at_selection:principal envelope
             |> Result.map_error (fun detail -> Keeper_retryable detail)
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn

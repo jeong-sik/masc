@@ -1552,7 +1552,7 @@ class RadioStore:
         if row["before_start"] is not None:
             return bool(row["before_start"])
         # A legacy clock kept three starts in actual order. Prefer a decisive
-        # entry there before reconstructing older history by timestamp.
+        # entry there before consulting older admissions.
         decisive = """ LEFT JOIN interludes i ON i.segment_id=s.id
                         WHERE s.channel=? AND s.started_at IS NOT NULL
                         AND (s.programme_key IS NOT ? OR (s.kind!='spot' AND s.ends_at>s.started_at)
@@ -1564,9 +1564,11 @@ class RadioStore:
             (f"playout_tail:{channel}", channel, programme_key),
         ).fetchone()
         if marker is None:
+            # A theme is inserted at its actual start with an empty queue.
+            # Reordering queued voices cannot move one across that boundary.
             marker = self.db.execute(
                 "SELECT s.programme_key, i.music_at < s.ends_at AS heard FROM segments s"
-                + decisive + "ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1",
+                + decisive + "ORDER BY s.rowid DESC LIMIT 1",
                 (channel, programme_key),
             ).fetchone()
         return bool(marker and marker["programme_key"] == programme_key and marker["heard"])

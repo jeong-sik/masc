@@ -4525,6 +4525,25 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual((await self._next_break())["title"], "Station notice")
         self.assertEqual((await self._next_break())["title"], "Station notice")
 
+    async def test_single_theme_upgrade_after_three_notices_survives_clock_rollback(self):
+        self._add_breaks()
+        await self.air.speak(actor="host-a", text="First item", consent=True)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.now += 2
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now -= 152
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        (self.store.audio_dir / "station-original.mp3").unlink()
+        for _ in range(2):
+            self.assertEqual((await self._next_break())["title"], "Station notice")
+        # The old three-start history now contains notices only.
+        self.store.db.execute("DELETE FROM meta WHERE key='break_music:main'")
+        self._single_theme()
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
     async def test_empty_opening_survives_automatic_recordings_until_one_dj_submission(self):
         self._add_breaks()
         await self.air.tick(self.now)

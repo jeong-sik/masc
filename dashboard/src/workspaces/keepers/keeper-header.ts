@@ -461,17 +461,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
-              <${KeeperChannelChips} channels=${channelsOf(channelBindings, keeper.name)} size="md" />
-              <${KeeperIdentityChips}
-                connections=${identityConnectionsOf(identityConnections, keeper.name)}
-                slots=${HEADER_IDENTITY_SLOTS}
-                size="md"
-              />
-              <${KeeperAddonChips}
-                addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDeclarations)}
-                slots=${HEADER_ADDON_SLOTS}
-                size="md"
-              />
               <${PopoverMenu}
                 key=${keeper.name}
                 triggerLabel=${metaTriggerLabel}
@@ -598,6 +587,19 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   </section>
                 </details>
               <//>
+              <span className="kp-hero-links">
+                <${KeeperChannelChips} channels=${channelsOf(channelBindings, keeper.name)} size="md" />
+                <${KeeperIdentityChips}
+                  connections=${identityConnectionsOf(identityConnections, keeper.name)}
+                  slots=${HEADER_IDENTITY_SLOTS}
+                  size="md"
+                />
+                <${KeeperAddonChips}
+                  addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDeclarations)}
+                  slots=${HEADER_ADDON_SLOTS}
+                  size="md"
+                />
+              </span>
             </div>
           </div>
         </div>

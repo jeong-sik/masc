@@ -316,8 +316,20 @@ export function webhookDefaults(protocol: WebhookProtocol, direction: 'inbound' 
   return { port, id: direction === 'inbound' ? info.inboundId : port.replaceAll('_', '-') }
 }
 
-export function webhookGuide(protocol: WebhookProtocol, direction: Direction): WebhookProtocolInfo {
+export function webhookGuide(protocol: WebhookProtocol, direction: Direction, customSender = false): WebhookProtocolInfo {
   const info = WEBHOOK_PROTOCOL_INFO[protocol]
+  if (direction === 'inbound' && info.keyMode === 'mixed' && customSender) {
+    const headerSpec = info.outboundSpec ?? info.headerSpec
+    return {
+      ...info, headerSpec, keyMode: 'shared', label: `${info.shortLabel} 직접 만든 발신기`,
+      summary: '발신기에 같은 키를 저장하고 원본 요청을 서명하세요.',
+      keyHint: '직접 만든 발신기와 이 연결에서만 사용할 키입니다.',
+      setupSteps: [
+        '직접 만든 발신기에 수신 URL과 이 연결의 공유 키를 저장하세요.',
+        `${headerSpec} 헤더를 사용해 이벤트를 보내고 수신 기록을 확인하세요.`,
+      ],
+    }
+  }
   if (direction === 'inbound' || !info.outboundSupported || !info.inboundSupported) return info
   const headerSpec = info.outboundSpec ?? info.headerSpec
   if (info.urlToken) {

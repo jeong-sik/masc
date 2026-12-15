@@ -497,7 +497,16 @@ let encode ~outbound ~now ~delivery_id ~payload =
       let* body = json_body (discord_outbound_payload ~delivery_id payload) in
       Ok {body; headers}
   | Config.Linear_v1 when valid_id delivery_id ->
-      let* body = json_body payload in
+      (* Linear signs the millisecond timestamp inside the JSON object. Keep
+         a sender-supplied timestamp so replay does not refresh its age. *)
+      let* value =
+        match payload with
+        | `Assoc fields when not (List.mem_assoc "webhookTimestamp" fields) ->
+            let* ms = unix_timestamp (now *. 1000.) in
+            Ok (`Assoc (("webhookTimestamp", `Intlit ms) :: fields))
+        | _ -> Ok payload
+      in
+      let* body = json_body value in
       let sig_hex = Binding.hex_mac outbound ~message:body in
       Ok {body; headers=["Linear-Signature", sig_hex; "Linear-Delivery", delivery_id] @ headers}
   | Config.Vercel_v1 -> Error "vercel_v1 is inbound-only"

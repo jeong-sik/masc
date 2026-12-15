@@ -2441,9 +2441,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   // ── Step 2: Single-Screen Minimal Setup ─────────────────────────────────────
   if (step === 2) {
-    const protoInfo = webhookGuide(protocol, direction)
+    const protoInfo = webhookGuide(protocol, direction, customSender)
     const needsDestination = direction === 'outbound'
-    const outboundGuide = needsDestination && selectedChoice.source === 'webhook'
+    const useProtocolGuide = selectedChoice.source === 'webhook' && !selectedChoice.example
     const needsIssuedKey = !needsDestination && needsWebhookKey(protoInfo.keyMode, customSender)
     const needsTolerance = direction === 'inbound' && protoInfo.toleranceMode !== 'forbidden'
     const endpoint = target.kind === 'keeper' ? `@${target.name}`
@@ -2479,8 +2479,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <${ArrowLeft} size=${14} aria-hidden="true" /> 다른 트리거 고르기
           </button>
           <div className="pb-wiz-picked-meta">
-            <strong>${outboundGuide ? protoInfo.label : selectedChoice.label}</strong>
-            <span>${outboundGuide ? protoInfo.summary : selectedChoice.summary}</span>
+            <strong>${useProtocolGuide ? protoInfo.label : selectedChoice.label}</strong>
+            <span>${useProtocolGuide ? protoInfo.summary : selectedChoice.summary}</span>
           </div>
         </div>
 
@@ -2808,11 +2808,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
         ${!isUrlTokenOutbound(direction, protocol) && html`
           <div className="pb-wiz-section">
-            ${protoInfo.keyMode === 'mixed' && selectedChoice.source === 'webhook' && html`
+            ${direction === 'inbound' && WEBHOOK_PROTOCOL_INFO[protocol].keyMode === 'mixed' && selectedChoice.source === 'webhook' && html`
               <label className="pb-wiz-hint">
                 <input type="checkbox" checked=${customSender} data-testid="pb-wiz-custom-sender"
                   disabled=${busyStage !== null}
-                  onChange=${editDraft(e => setCustomSender((e.currentTarget as HTMLInputElement).checked))}
+                  onChange=${editDraft(e => {
+                    setCustomSender((e.currentTarget as HTMLInputElement).checked)
+                    setShowSecret(false)
+                    generateSecret(protocol)
+                  })}
                 />
                 직접 만든 발신기에 MASC에서 생성한 공유 키 사용
               </label>
@@ -2860,7 +2864,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             ${direction === 'inbound' && selectedChoice.source === 'webhook' && html`<details className="pb-wiz-guide">
               <summary>서비스 설정과 요청 형식</summary>
               <code>${protoInfo.headerSpec}</code>
-              <ol>${selectedChoice.setupSteps.map((step, i) => html`<li key=${i}>${step}</li>`)}</ol>
+              <ol>${(useProtocolGuide ? protoInfo.setupSteps : selectedChoice.setupSteps).map((step, i) => html`<li key=${i}>${step}</li>`)}</ol>
             </details>`}
           </div>
         `}
@@ -3060,8 +3064,17 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     }
   })()
 
-  const completedGuide = completion.direction === 'outbound' && completion.choice.source === 'webhook'
-    ? webhookGuide(completion.protocol, completion.direction) : completion.choice
+  const completedGuide = completion.choice.source === 'webhook' && !completion.choice.example
+    ? webhookGuide(completion.protocol, completion.direction, customSender) : completion.choice
+  const endpointChanged = remoteReceipt !== null
+    && !remoteReceipt.endpointUrl.startsWith(`${registrationOrigin}/`)
+  const registrationActive = sameRegistration && remoteReceipt?.active === true && !endpointChanged
+  const nextSteps = remoteReceipt === null ? completedGuide.setupSteps
+    : !sameRegistration || endpointChanged
+      ? ['이전 등록과 현재 선택이 다릅니다. 대상과 이벤트를 확인한 뒤 기존 등록을 관리하세요.']
+      : registrationActive
+        ? ['등록한 이벤트를 한 번 발생시키고 수신 기록과 연결된 대상의 기록을 확인하세요.']
+        : ['서비스에서 기존 웹훅을 활성화한 뒤 이벤트를 보내고 수신 기록을 확인하세요.']
   return html`
     <div className="pb-wiz" data-testid="pb-trigger-wizard-done">
       ${renderStepper()}
@@ -3379,9 +3392,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         const providerName = completion.protocol === 'github_v1' ? 'GitHub' : 'Linear'
         const hasPublicHttps = registrationOrigin !== null
         const hasCreds = (remoteTargets?.credentials.length ?? 0) > 0
-        const endpointChanged = remoteReceipt !== null
-          && !remoteReceipt.endpointUrl.startsWith(`${registrationOrigin}/`)
-        const registrationActive = sameRegistration && remoteReceipt?.active === true && !endpointChanged
         return html`
           <div className="pb-wiz-box pb-wiz-remote-box" data-testid="pb-wiz-remote-register">
             <div className="pb-wiz-box-head">
@@ -3748,7 +3758,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       <div className="pb-wiz-box">
         <span className="pb-wiz-label">다음에 이렇게 쓰세요</span>
         <ol className="pb-wiz-checklist">
-          ${completedGuide.setupSteps.map((line, i) => html`<li key=${i}>${line}</li>`)}
+          ${nextSteps.map((line, i) => html`<li key=${i}>${line}</li>`)}
         </ol>
       </div>
 

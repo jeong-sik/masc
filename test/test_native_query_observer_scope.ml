@@ -24,7 +24,7 @@ let with_workspace f =
       Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
         let base_path = Masc_test_deps.setup_test_workspace () in
         Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) (fun () ->
-          Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:["connector-canary"] (fun fx ->
             Eio.Switch.run (fun sw ->
               let state = Mcp_server.For_testing.create_state ~base_path in
               Server_auth.publish_server_state state;
@@ -32,19 +32,24 @@ let with_workspace f =
                | Ok () -> () | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
               let clock = Eio.Stdenv.clock env in
               let router = Http_server_eio.Router.create ()
+                |> Server_connector_changes.add_routes ~sw ~clock
                 |> Server_model_metrics_stream.add_routes ~sw ~clock
                 |> Server_tool_metrics_series_stream.add_routes ~sw ~clock
                 |> Server_routes_http_routes_log_stream.add_routes ~sw ~clock in
               f ~state ~clock ~router ~fx))))))
 ;;
 
-let request router path headers =
+let request ?body router path headers =
   let output = Buffer.create 2048 in
   let connection = Httpun.Server_connection.create (fun reqd ->
     Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
   let fields = List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") headers
     |> String.concat "" in
-  let wire = "GET " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n" ^ fields ^ "\r\n" in
+  let method_name, payload = match body with
+    | None -> "GET", "\r\n"
+    | Some text -> "POST", Printf.sprintf "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+                            (String.length text) text in
+  let wire = method_name ^ " " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n" ^ fields ^ payload in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
   let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority | Error _ -> fail "invalid test request authority" in
@@ -136,7 +141,32 @@ let test_scope_owner_cannot_borrow_the_current_scope () = with_workspace (fun ~s
   Server_observer_scope.await_stream_replaced owner)
 ;;
 
-let () = run "native query original observer scope" ["authority", [
+let test_connector_scope () = with_workspace (fun ~state ~clock:_ ~router ~fx ->
+  let path = "/api/v1/connector-changes" in
+  let query = path ^ "?keeper=connector-canary&provider=github" in
+  let original = Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
+  let auth = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
+  let status, _, _ = request router query (Masc_test_rbac_fixture.worker_headers fx) in
+  check int "reading an account selection requires an administrator" 403 status;
+  let status, _, _ = request router (query ^ "&provider=slack") auth in
+  check int "ambiguous selection refused" 400 status;
+  let status, _, _ = request router query auth in
+  check int "an operator entry alone cannot create a Keeper" 404 status;
+  let post headers =
+    let status, _, _ = request ~body:"{}" router path (auth @ headers) in status in
+  check int "the selected instance is required" 400 (post []);
+  let pinned = [Sse_wire.instance_header, original] in
+  let status, _, _ = request router query (auth @ pinned @ pinned) in
+  check int "ambiguous picker scope refused" 400 status;
+  check int "valid scope still needs a selection" 400 (post pinned);
+  replace state;
+  let status, _, _ = request router query (auth @ pinned) in
+  check int "replacement retires the roster before listing accounts" 409 status;
+  check int "replace at the same path retires selection before parsing" 409 (post pinned))
+;;
+
+let () = run "native query original observer scope" [Server_connector_change_cases.cases; "authority", [
+  test_case "private catalog reader and workspace-bound POST" `Quick test_connector_scope;
   test_case "all three actual routes require original scope" `Quick test_all_routes_require_original_instance;
   test_case "admitted streams attest and retire" `Quick test_admitted_streams_attest_and_retire;
   test_case "captured owner survives no same-path replacement" `Quick test_scope_owner_cannot_borrow_the_current_scope]]

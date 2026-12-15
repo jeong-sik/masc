@@ -53,6 +53,10 @@ val private_mutation_subject : admission -> keeper:string -> string option
     Return the immutable Keeper principal from that same snapshot. A reader
     of a shared Keeper, a PAT or an expired browser session is insufficient. *)
 
+val manages_operator : admission -> keeper:string -> bool
+(** Judge the initiating request again against the current admin and
+    operator Keeper rules in a single published snapshot. *)
+
 val with_admission : admission -> (unit -> 'a) -> 'a
 (** Runs the function with [admission] bound to the current fiber and to the
     request's deferred callbacks, as [Server_request_authority.with_current]

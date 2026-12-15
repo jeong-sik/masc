@@ -64,6 +64,17 @@ let reads_keeper admission ~keeper =
   | Error (_ : Authz_id.error) -> false
 ;;
 
+let manages_operator { request } ~keeper =
+  judged_now ~missing:false (fun trusted now_ms ->
+    let access = Route_access.Private_token_permission Masc_domain.CanAdmin in
+    match authenticated_on ~trusted ~now_ms access request with
+    | None -> false
+    | Some caller ->
+      Server_auth_context.check_keeper_access
+        ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state ~caller
+        ~scope:Server_auth_context.Operator_admin ~keeper)
+;;
+
 let admission_key : admission Eio.Fiber.key = Eio.Fiber.create_key ()
 let with_admission admission f =
   let bind inner = Eio.Fiber.with_binding admission_key admission inner in

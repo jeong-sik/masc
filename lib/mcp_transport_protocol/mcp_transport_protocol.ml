@@ -272,6 +272,9 @@ let empty_subscription_filter =
 
 let subscription_acknowledged = "notifications/subscriptions/acknowledged"
 
+let max_subscription_uri_bytes = 512
+let max_subscriptions_per_session = 64
+
 let subscription_id_meta_key = "io.modelcontextprotocol/subscriptionId"
 
 (* Every notification on the stream carries the id of the listen request that

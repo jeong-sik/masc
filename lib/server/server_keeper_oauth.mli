@@ -287,6 +287,9 @@ val account_named : string option -> (Keeper_oauth_account.t, string) result
 (** The account a request names: absent is {!Keeper_oauth_account.default},
     present and malformed is an [Error] that says why. *)
 
+val provider_of_id : string -> (Keeper_oauth_provider.t, string) result
+(** Resolve a declared provider using the same registry as identity setup. *)
+
 val account_in_body : Yojson.Safe.t -> (Keeper_oauth_account.t, string) result
 (** {!account_named} for a JSON request body's ["account"] member. A member
     that is not a string is an [Error]. *)

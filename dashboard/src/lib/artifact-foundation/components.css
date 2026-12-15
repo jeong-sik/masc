@@ -14,8 +14,12 @@
 }
 
 /* The hero is the head of the page, not a card: no box, no gradient. A hairline
-   below it matches the rule between sections. */
+   below it matches the rule between sections. It still paints the page colour
+   behind its own text, so a document that sets its own page background keeps
+   foundation text on a foundation backdrop; on a themed page it is invisible. */
 .masc-hero {
+  background: var(--bg-0);
+  color: var(--fg-1);
   padding: 4px 0 24px;
   border-bottom: 1px solid var(--line-1);
   display: flex;

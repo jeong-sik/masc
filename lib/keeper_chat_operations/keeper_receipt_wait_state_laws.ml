@@ -356,4 +356,52 @@ module Admission =
   | Gate _ -> requeue_on_restart false false true false
   | Retry _ -> requeue_on_restart false true false false
   | Restart_input _ -> requeue_on_restart false false false true
+
+  (** val observe :
+      ('a1 -> 'a1 -> bool) -> (bool -> phase) -> 'a1 -> 'a1 -> 'a1 ->
+      phase * bool **)
+
+  let observe lt phase_of placed_at now deadline =
+    ((phase_of (lt now deadline)), (lt placed_at deadline))
+
+  type placement =
+  | Blocked
+  | In_place
+  | Join_tail
+
+  (** val place : awaiting -> phase -> bool -> placement **)
+
+  let place aw p scheduled =
+    if claimable aw p
+    then if scheduled then Join_tail else In_place
+    else Blocked
+
+  (** val move : placement -> placement -> bool **)
+
+  let move before after =
+    release_at_tail
+      (match before with
+       | Blocked -> false
+       | In_place -> true
+       | Join_tail -> false)
+      (match after with
+       | Blocked -> false
+       | In_place -> true
+       | Join_tail -> true)
+
+  type choice =
+  | Discard
+  | Prior
+  | Replacement
+
+  (** val witness :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> choice **)
+
+  let witness eqb old proposed = function
+  | Some x ->
+    let prior = if eqb x old then Prior else Discard in
+    (match proposed with
+     | Some y -> if eqb x y then Replacement else prior
+     | None -> prior)
+  | None -> Discard
  end

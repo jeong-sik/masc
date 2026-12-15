@@ -37,9 +37,20 @@ let with_store path f =
 (* Real SQLite admission/native/input transactions. Retained filesystem
    availability and the Owner's canonical-pending comparison are caller
    obligations, not evidence supplied by these opaque reference fixtures. *)
-let admit store =
+let admit ?(after_receipt=false) store =
   Store.submit store ~now:1. ~operation_id:original ~source:(`Assoc []) ~input |> ok |> ignore;
   let operation=match Store.claim_next store ~now:2. |> ok with Some operation -> operation | None -> fail "original not claimed" in
+  if after_receipt then (
+    let request_id = "arrived-before-input" in
+    let obligation = Semantic.receipt_obligation ~request_id ~state:Semantic.Pending |> value in
+    let saved = Semantic.Agent_core (checkpoint "prior receipt checkpoint") in
+    Store.defer_direct_checkpoint store ~now:2.1 ~operation_id:original
+      ~execution_digest:operation.execution_digest ~checkpoint:saved ~receipt_waits:[obligation]
+    |> ok |> ignore;
+    Store.resolve_receipt store ~now:2.2 ~request_id ~resolution:Semantic.Receipt_in_outbox
+    |> ok |> ignore;
+    ignore (Store.claim_next store ~now:2.3 |> ok |> Option.get);
+    Store.resume_direct_checkpoint store ~now:2.4 ~operation_id:original ~observed:saved |> ok);
   let call=Native.create ~call_id ~runtime_id:"native.primary" ~operation_digest:operation.execution_digest
     ~api:(Native.New_input {seed_message_count=1}) ~seed_checkpoint:seed ~locator |> value in
   Store.update_direct_native_call store ~now:3. ~operation_id:original ~execution_digest:operation.execution_digest
@@ -87,6 +98,24 @@ let test_wait_survives_restart_and_time () = with_path @@ fun path ->
     check bool "waiting checkpoint retained for original continuation" true
       (List.exists (fun (row:Keeper_checkpoint_ref.t) -> Keeper_checkpoint_ref.equal owned row) references);
     check bool "original digest/input persist after restart" true ((current store).input=Some input))
+
+let test_arrived_receipt_cannot_answer_input () = with_path @@ fun path ->
+  with_store path (fun store ->
+    let operation = admit ~after_receipt:true store in
+    retire store operation Agent.Retire;
+    defer store operation waiting |> ok |> ignore);
+  with_store path (fun store ->
+    let module Wait = Keeper_receipt_wait_state in
+    check_wait store;
+    check bool "receipt-only projection is ready" true
+      (Wait.task (current store).state (Wait.awaiting (semantic store).receipt_obligations)
+       = Wait.Ready);
+    check bool "input still required" false (Store.has_claimable_queued store ~now:7. |> ok);
+    Store.submit store ~now:8. ~operation_id:other ~source:(`Assoc [])
+      ~input:(`String "independent request") |> ok |> ignore;
+    let claimed = Store.claim_next store ~now:9. |> ok |> Option.get in
+    check bool "only independent work can run" true (Operation.Operation_id.equal claimed.operation_id other);
+    check_wait store)
 
 let test_only_retired_native_can_wait () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in
@@ -668,6 +697,7 @@ let () = run "durable original input wait"
     test_case "stale response wait digest and input refuse atomically" `Quick test_response_stale_wait_digest_and_input_refuse;
     test_case "response before-commit failure preserves wait and input" `Quick (test_response_commit_uncertainty false);
     test_case "uncertain committed response stays an error but survives reopen" `Quick (test_response_commit_uncertainty true);
+    test_case "arrived receipts cannot release a later input request" `Quick test_arrived_receipt_cannot_answer_input;
     test_case "original wait survives restart and elapsed time" `Quick test_wait_survives_restart_and_time;
     test_case "only retired native evidence can defer input" `Quick test_only_retired_native_can_wait;
     test_case "stale digest and input/native references refuse" `Quick test_stale_digest_and_checkpoint_refuse;

@@ -1423,18 +1423,101 @@ let gate_state = function
           | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _}
   | None -> None
 
-let blocked_queued_scopes db ~now =
-  let* executions = semantic_rows db ~active_only:true in
-  let blocked = List.filter_map (fun (execution : Semantic.t) ->
-    if Receipt_wait_state.claimable ~now execution then None else Some execution.id)
-    executions in
-  (* Keep complete semantic validation above. Only membership uses this local
-     index; it never selects queue order or survives the observation's [now]. *)
+let semantic_canonical execution = canonical_json "semantic execution" (Semantic.to_json execution)
+
+let update_semantic store ~expected next =
+  let db = store.db in
+  let* expected_bytes = semantic_canonical expected in
+  let* bytes = semantic_canonical next in
+  with_statement db ~operation:"CAS semantic execution"
+    "UPDATE semantic_executions SET revision = ?, phase = ?, record_json = ? WHERE scope_key = ? AND revision = ? AND record_json = ?"
+    (fun stmt ->
+      let* () = bind_int64 db stmt ~operation:"bind next revision" 1 next.revision in
+      let* () = bind_text db stmt ~operation:"bind next phase" 2 (Semantic.phase_name next.phase) in
+      let* () = bind_text db stmt ~operation:"bind next execution record" 3 bytes in
+      let* () = bind_text db stmt ~operation:"bind expected identity" 4 (Rows.scope_key expected.id) in
+      let* () = bind_int64 db stmt ~operation:"bind expected revision" 5 expected.revision in
+      let* () = bind_text db stmt ~operation:"bind expected exact record" 6 expected_bytes in
+      let* () = expect_done db stmt ~operation:"CAS semantic execution" in
+      if Sqlite3.changes db = 1 then (record_dropped store ~before:expected ~after:next; Ok ())
+      else Error (Integrity_error "semantic CAS did not update its exact record"))
+;;
+
+let semantic_error_to_store_error = function
+  | Semantic.Native_call_unsettled -> Native_call_unsettled
+  | (Semantic.Invalid_record _ | Semantic.Invalid_transition _ | Semantic.Revision_exhausted) as error ->
+    Integrity_error (Semantic.error_to_string error)
+;;
+
+(* A queued operation whose wait just ended becomes claimable now, so it
+   queues behind input that arrived while it waited. A repeated request that
+   leaves it in the same readiness keeps its position (#52408). *)
+let reorder_after_release_with_db db operation ~before ~after =
+  if Receipt_wait_state.release_at_tail ~before ~after
+  then
+    let* sequence = next_sequence db in
+    let* moved = Reducer.apply operation (Reducer.Move_queued {sequence})
+      |> Result.map_error (reducer_error operation.Operation.operation_id) in
+    let* () = with_statement db ~operation:"move released operation"
+      "UPDATE operations SET sequence = ? WHERE operation_id = ? AND state = 'queued'"
+      (fun statement ->
+        let* () = bind_int64 db statement ~operation:"bind released sequence" 1 sequence in
+        let* () = bind_text db statement ~operation:"bind released operation" 2 (Id.to_string operation.operation_id) in
+        let* () = expect_done db statement ~operation:"move released operation" in
+        if Sqlite3.changes db = 1 then Ok () else Error (Not_queued operation.operation_id)) in
+    Ok moved
+  else Ok operation
+;;
+
+let consume_wait store ~now expected =
+  let* next = Semantic.consume_due_wait ~now expected
+    |> Result.map_error semantic_error_to_store_error in
+  update_semantic store ~expected next
+;;
+
+(* The scope index is ordered by identity. Preserve the previous order
+   of simultaneous releases, and consume the timer and take its new
+   place in the same transaction as the claim or priority change. *)
+let place_due_waits store ~now ~moving_last due =
+  let* rows = List.fold_left (fun result (operation_id, execution) ->
+    let* rows = result in
+    let* operation = operation_or_unknown store.db operation_id in
+    match operation.state with
+    | Operation.Queued -> Ok ((operation, execution) :: rows)
+    | Running _ | Succeeded _ | Failed _ | Cancelled _ -> Ok rows) (Ok []) due in
+  let compare ((a : Operation.t), _) ((b : Operation.t), _) =
+    Int64.compare a.sequence b.sequence in
+  List.fold_left (fun result (operation, expected) ->
+    let* () = result in
+    let* () = match expected with
+      | None -> Ok () (* The revalidation already advanced the revision. *)
+      | Some previous -> consume_wait store ~now previous in
+    if Option.fold ~none:false ~some:(Id.equal operation.Operation.operation_id) moving_last
+    then Ok () (* The explicit move assigns this row its position. *)
+    else
+      let* _moved = reorder_after_release_with_db store.db operation
+          ~before:Receipt_wait_state.Join_tail ~after:Receipt_wait_state.In_place in
+      Ok ()) (Ok ()) (List.sort compare rows)
+;;
+
+let blocked_queued_scopes ?moving_last ?(released=Scope_set.empty) store ~now ~release_due =
+  let* executions = semantic_rows store.db ~active_only:true in
+  let blocked, due = List.fold_left (fun (blocked, due) (execution : Semantic.t) ->
+    match Receipt_wait_state.placement ~now execution with
+    | Blocked -> execution.id :: blocked, due
+    | In_place when not (Scope_set.mem execution.id released) -> blocked, due
+    | (In_place | Join_tail) as place ->
+      let pending = if place = Join_tail then Some execution else None in
+      match Keeper_execution_scope_id.direct_operation_id execution.id with
+      | None -> blocked, due
+      | Some id -> blocked, (id, pending) :: due) ([], []) executions in
+  let* () = if release_due then place_due_waits store ~now ~moving_last due else Ok () in
   Ok (Scope_set.of_list blocked)
 ;;
 
-let claimable_queued_with_db db ~now =
-  let* blocked = blocked_queued_scopes db ~now in
+let claimable_queued_with_db store ~now ~release_due =
+  let db = store.db in
+  let* blocked = blocked_queued_scopes store ~now ~release_due in
   with_statement db ~operation:"read claimable original operations"
     ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
     (fun statement ->
@@ -1451,7 +1534,7 @@ let claimable_queued_with_db db ~now =
 
 let has_claimable_queued store ~now =
   let* () = ensure_open store in
-  claimable_queued_with_db store.db ~now |> Result.map Option.is_some
+  claimable_queued_with_db store ~now ~release_due:false |> Result.map Option.is_some
 
 (* The wake scheduled at defer time rides the process's pool switch and dies
    with it, and the Owner never polls: after a restart, a persisted future
@@ -1580,7 +1663,7 @@ let claim_next ?batch store ~now =
       if Int64.compare running 0L > 0
       then Ok ()
       else
-        let* current = claimable_queued_with_db store.db ~now in
+        let* current = claimable_queued_with_db store ~now ~release_due:true in
         match current with
         | None -> Ok ()
         | Some current ->
@@ -1707,11 +1790,12 @@ let edit_queued store ~operation_id ~input =
          if Sqlite3.changes store.db = 1 then Ok () else Error (Not_queued operation_id)))
 ;;
 
-let move_queued_to_end store ~operation_id =
+let move_queued_to_end store ~now ~operation_id =
   let* () = ensure_open store in
   let expected = ref None in
   let transaction =
     with_transaction store (fun () ->
+      let* _ = blocked_queued_scopes ~moving_last:operation_id store ~now ~release_due:true in
       let* operation = operation_or_unknown store.db operation_id in
       let* () =
         match operation.state with
@@ -1770,7 +1854,7 @@ let move_queued_to_front store ~now ~operation_id =
       | Operation.Queued -> Ok ()
       | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _
       | Operation.Cancelled _ -> Error (Not_queued operation_id) in
-    let* blocked = blocked_queued_scopes store.db ~now in
+    let* blocked = blocked_queued_scopes store ~now ~release_due:true in
     let* () = if Scope_set.mem
         (Keeper_execution_scope_id.direct_operation operation_id) blocked then
       Error (Invalid_input "message is waiting for input, approval, reconciliation, or provider retry; priority cannot make it runnable")
@@ -1822,7 +1906,7 @@ let move_queued_priority_cohort_to_front store ~now ~operation_id ~predecessors 
       | Operation.Queued -> Ok ()
       | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _
       | Operation.Cancelled _ -> Error (Not_queued operation_id) in
-    let* blocked = blocked_queued_scopes store.db ~now in
+    let* blocked = blocked_queued_scopes store ~now ~release_due:true in
     let* () =
       if Scope_set.mem
            (Keeper_execution_scope_id.direct_operation operation_id)
@@ -1919,8 +2003,6 @@ let with_semantic_transaction store f =
   in_transaction store ~begin_operation:"begin semantic operation transaction"
     ~store_error:(fun error -> Semantic_store_error error) f
 ;;
-let semantic_canonical execution = canonical_json "semantic execution" (Semantic.to_json execution)
-
 let insert_semantic db execution =
   let* bytes = semantic_canonical execution in
   with_statement db ~operation:"persist semantic admission"
@@ -1934,23 +2016,6 @@ let insert_semantic db execution =
 ;;
 (* Every semantic write that can stop naming a reference is this CAS: an
    insert names only new references, and no row is deleted. *)
-let update_semantic store ~expected next =
-  let db = store.db in
-  let* expected_bytes = semantic_canonical expected in
-  let* bytes = semantic_canonical next in
-  with_statement db ~operation:"CAS semantic execution"
-    "UPDATE semantic_executions SET revision = ?, phase = ?, record_json = ? WHERE scope_key = ? AND revision = ? AND record_json = ?"
-    (fun stmt ->
-      let* () = bind_int64 db stmt ~operation:"bind next revision" 1 next.revision in
-      let* () = bind_text db stmt ~operation:"bind next phase" 2 (Semantic.phase_name next.phase) in
-      let* () = bind_text db stmt ~operation:"bind next execution record" 3 bytes in
-      let* () = bind_text db stmt ~operation:"bind expected identity" 4 (Rows.scope_key expected.id) in
-      let* () = bind_int64 db stmt ~operation:"bind expected revision" 5 expected.revision in
-      let* () = bind_text db stmt ~operation:"bind expected exact record" 6 expected_bytes in
-      let* () = expect_done db stmt ~operation:"CAS semantic execution" in
-      if Sqlite3.changes db = 1 then (record_dropped store ~before:expected ~after:next; Ok ())
-      else Error (Integrity_error "semantic CAS did not update its exact record"))
-;;
 let same_source (left : Semantic.source_member) (right : Semantic.source_member) =
   left.post_id = right.post_id && left.admitted_revision = right.admitted_revision
   && left.source_sha256 = right.source_sha256
@@ -2090,35 +2155,13 @@ let requeue_continuation_with_db db operation =
   Ok moved
 ;;
 
-(* A queued operation whose wait just ended becomes claimable now, so it
-   queues behind input that arrived while it waited. A repeated request that
-   leaves it in the same readiness keeps its position (#52408). *)
-let reorder_after_release_with_db db operation ~before ~after =
-  if Receipt_wait_state.release_at_tail ~before ~after
-  then
-    let* sequence = next_sequence db in
-    let* moved = Reducer.apply operation (Reducer.Move_queued {sequence})
-      |> Result.map_error (reducer_error operation.Operation.operation_id) in
-    let* () = with_statement db ~operation:"move released operation"
-      "UPDATE operations SET sequence = ? WHERE operation_id = ? AND state = 'queued'"
-      (fun statement ->
-        let* () = bind_int64 db statement ~operation:"bind released sequence" 1 sequence in
-        let* () = bind_text db statement ~operation:"bind released operation" 2 (Id.to_string operation.operation_id) in
-        let* () = expect_done db statement ~operation:"move released operation" in
-        if Sqlite3.changes db = 1 then Ok () else Error (Not_queued operation.operation_id)) in
-    Ok moved
-  else Ok operation
-;;
-
-let reorder_released_execution_with_db db ~now operation ~expected next =
-  reorder_after_release_with_db db operation
-    ~before:(Receipt_wait_state.claimable ~now expected) ~after:(Receipt_wait_state.claimable ~now next)
-;;
-
-let semantic_error_to_store_error = function
-  | Semantic.Native_call_unsettled -> Native_call_unsettled
-  | (Semantic.Invalid_record _ | Semantic.Invalid_transition _ | Semantic.Revision_exhausted) as error ->
-    Integrity_error (Semantic.error_to_string error)
+let reorder_released_execution_with_db store ~now operation ~expected next =
+  let before = Receipt_wait_state.placement ~now expected in
+  let after = Receipt_wait_state.placement ~now next in
+  let* () = match after with
+    | Join_tail -> consume_wait store ~now next
+    | Blocked | In_place -> Ok () in
+  reorder_after_release_with_db store.db operation ~before ~after
 ;;
 
 let semantic_transition ~now action execution =
@@ -2255,7 +2298,7 @@ let resolve_direct_input_wait store ~now ~operation_id ~execution_digest ~observ
         | Semantic.Canonical_input -> install_input_checkpoint_with_db store ~previous:(Some observed.checkpoint) checkpoint
         | Operation_input -> Ok () in
       let* () = update_semantic store ~expected next in
-      reorder_released_execution_with_db store.db ~now operation ~expected next
+      reorder_released_execution_with_db store ~now operation ~expected next
       |> Result.map (fun _operation -> ()))
 ;;
 
@@ -2303,22 +2346,41 @@ let defer_direct_runtime_retry store ~now ~operation_id ~execution_digest ~conti
       | Idempotency_conflict _ | Integrity_error _ | Native_call_unsettled) as error -> error
 ;;
 
-let update_direct_runtime_retry_wait store ~now ~operation_id ~observed ~replacement =
+(* Observe all witnesses at one cutoff. A sequence of independent
+   updates would place simultaneous releases in callback order and
+   could release a timer before its witness extends the wait. *)
+let update_direct_runtime_retry_waits store ~now updates =
   let* () = ensure_open store in
   with_transaction store (fun () ->
-    let* operation = operation_or_unknown store.db operation_id in
-    match operation.state with
-    | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Ok false
-    | Operation.Queued ->
-      let* execution = direct_execution_with_db store.db operation in
-      match execution, pending_retry execution with
-      | Some expected, Some retry when retry = observed ->
-        let* next = semantic_transition ~now
-          (Semantic.Update_runtime_retry_wait {observed; replacement}) expected in
-        let* () = update_semantic store ~expected next in
-        let* _operation = reorder_released_execution_with_db store.db ~now operation ~expected next in
-        Ok true
-      | Some _, Some _ | Some _, None | None, Some _ | None, None -> Ok false)
+    let* changed, released = List.fold_left (fun result (operation_id, observed, replacement) ->
+      let* changed, released = result in
+      let* operation = operation_or_unknown store.db operation_id in
+      match operation.state with
+      | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ ->
+        Ok (changed, released)
+      | Operation.Queued ->
+        let* execution = direct_execution_with_db store.db operation in
+        match execution, pending_retry execution with
+        | Some expected, Some retry when retry = observed ->
+          let* next = semantic_transition ~now
+            (Semantic.Update_runtime_retry_wait {observed; replacement}) expected in
+          let* () = update_semantic store ~expected next in
+          let released =
+            if Receipt_wait_state.release_at_tail
+                 ~before:(Receipt_wait_state.placement ~now expected)
+                 ~after:(Receipt_wait_state.placement ~now next)
+            then Scope_set.add expected.id released else released in
+          Ok (operation_id :: changed, released)
+        | Some _, Some _ | Some _, None | None, Some _ | None, None -> Ok (changed, released))
+      (Ok ([], Scope_set.empty)) updates in
+    let* () = if Scope_set.is_empty released then Ok ()
+      else blocked_queued_scopes ~released store ~now ~release_due:true |> Result.map ignore in
+    Ok (List.rev changed))
+;;
+
+let update_direct_runtime_retry_wait store ~now ~operation_id ~observed ~replacement =
+  update_direct_runtime_retry_waits store ~now [operation_id, observed, replacement]
+  |> Result.map (fun ids -> not (List.is_empty ids))
 ;;
 
 (* A chat turn that stalled before it saved any tool result has nothing to
@@ -2588,7 +2650,7 @@ let resolve_receipt store ~now ~request_id ~resolution =
                let* operation = operation_or_unknown store.db operation_id in
                (match operation.state with
                 | Operation.Queued ->
-                  reorder_released_execution_with_db store.db ~now operation ~expected next
+                  reorder_released_execution_with_db store ~now operation ~expected next
                   |> Result.map (fun _operation -> ())
                 | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Ok ()) in
            Ok Receipt_resolved))
@@ -2747,7 +2809,7 @@ let retry_direct_preparation store ~now ~operation_id ~expected_revision ~execut
           when Int64.equal revision expected_revision ->
         let* next = semantic_transition ~now (Semantic.Retry_preparation waiting) expected in
         let* () = update_semantic store ~expected next in
-        let* operation = reorder_released_execution_with_db store.db ~now operation ~expected next in
+        let* operation = reorder_released_execution_with_db store ~now operation ~expected next in
         expected_commit := Some (operation, next);
         Ok operation
       | Some {Semantic.phase=Semantic.Preparing | Semantic.Ready | Semantic.Running
@@ -3012,7 +3074,7 @@ let resolve_direct_gate store ~now ~operation_id ~resolution =
        | Some expected ->
          let* next = semantic_transition ~now (Semantic.Resolve_gate resolution) expected in
          let* () = if next == expected then Ok () else update_semantic store ~expected next in
-         let* operation = reorder_released_execution_with_db store.db ~now operation ~expected next in
+         let* operation = reorder_released_execution_with_db store ~now operation ~expected next in
          expected_commit := Some (next, operation);
          Ok operation)
     | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Not_queued operation_id)) in

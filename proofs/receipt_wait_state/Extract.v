@@ -21,5 +21,8 @@ Extraction "keeper_receipt_wait_state_laws.ml"
   resolve_matching
   Admission.claimable
   Admission.retain
-  Admission.release_at_tail
+  Admission.observe
+  Admission.place
+  Admission.move
+  Admission.witness
   step.

@@ -595,6 +595,26 @@ let update_native_call ~now ~expected ~replacement current =
     else if current.revision = Int64.max_int then Error Revision_exhausted
     else Ok {current with native_call=replacement; native_calls; revision=Int64.succ current.revision; updated_at=now}
 
+(* A queued timer is placed by the first committed revision at or
+   after the deadline. A move must not rewrite the live retry witness:
+   the Owner compares the entire retry before it can extend the wait. *)
+let consume_due_wait ~now current =
+  let deadline = match current.phase with
+    | Recovering {origin = Runtime_retry retry; _} -> retry.not_before
+    | Recovering {origin = Input_restart restart; _} -> Some restart.earliest_start
+    | Preparing | Ready | Running | Preparing_checkpoint _ | Preparation_wait _
+    | Resuming_runtime_retry _ | Resuming_gate _ | Suspended _ | Settled _
+    | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Checkpointed _
+        | Official_checkpointed _ | Interrupted_execution | Gate_wait _ | Gate_binding _
+        | Input_wait _); _} -> None in
+  if not (valid_time now) then Error (Invalid_transition "invalid release time")
+  else match deadline with
+    | Some at when current.updated_at < at && at <= now ->
+      if current.revision = Int64.max_int then Error Revision_exhausted
+      else Ok {current with revision=Int64.succ current.revision; updated_at=now}
+    | None | Some _ -> Error (Invalid_transition "no elapsed wait to consume")
+;;
+
 let apply ~now action current =
   if not (valid_time now) then Error (Invalid_transition "invalid transition time")
   else

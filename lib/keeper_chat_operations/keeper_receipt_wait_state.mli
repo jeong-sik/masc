@@ -26,12 +26,14 @@ val first_conflict :
   owner:(string -> Keeper_execution_scope_id.t option) ->
   scope:Keeper_execution_scope_id.t -> string list -> string option
 
-(** Full readiness of a queued row. Receipt arrival is necessary for an
-    owner with obligations. Input, approval and retry clocks still apply. *)
-val claimable : now:float -> Keeper_semantic_execution.t -> bool
+type placement = Blocked | In_place | Join_tail
 
-(** A transition from blocked to claimable joins the queue tail once. *)
-val release_at_tail : before:bool -> after:bool -> bool
+(** [Join_tail] is eligible with a timer that has not yet been consumed.
+    A pending receipt or closed phase still blocks a claim. *)
+val placement : now:float -> Keeper_semantic_execution.t -> placement
+
+(** A transition to an eligible place from a wait joins the queue tail once. *)
+val release_at_tail : before:placement -> after:placement -> bool
 
 (** Only for a running row after handling native calls and interrupted
     checkpoint preparation. Retaining a continuation does not claim it. *)

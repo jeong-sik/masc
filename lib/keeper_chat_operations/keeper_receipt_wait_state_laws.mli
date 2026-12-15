@@ -111,4 +111,25 @@ module Admission :
   val release_at_tail : bool -> bool -> bool
 
   val retain : phase -> bool
+
+  val observe :
+    ('a1 -> 'a1 -> bool) -> (bool -> phase) -> 'a1 -> 'a1 -> 'a1 ->
+    phase * bool
+
+  type placement =
+  | Blocked
+  | In_place
+  | Join_tail
+
+  val place : awaiting -> phase -> bool -> placement
+
+  val move : placement -> placement -> bool
+
+  type choice =
+  | Discard
+  | Prior
+  | Replacement
+
+  val witness :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> choice
  end

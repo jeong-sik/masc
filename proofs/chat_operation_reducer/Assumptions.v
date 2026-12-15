@@ -30,3 +30,8 @@ Print Assumptions Composition.Claim.checkpoint_reclaim.
 Print Assumptions Composition.Claim.terminal.
 Print Assumptions Composition.Claim.last_release.
 Print Assumptions Composition.Claim.queue_only_control.
+Print Assumptions Composition.Clock.clearing.
+Print Assumptions Composition.Clock.preserves_rows.
+Print Assumptions Composition.Clock.stable.
+Print Assumptions Composition.Clock.never_moves_twice.
+Print Assumptions Composition.Clock.late_scan.

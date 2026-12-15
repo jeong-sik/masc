@@ -1651,8 +1651,12 @@ class RadioStore:
                                 (reading_end.value, seg_id))
             if status in (SegmentStatus.SKIPPED, SegmentStatus.CANCELLED, SegmentStatus.FAILED):
                 self.db.execute(
-                    "UPDATE segments SET status = ?, ends_at = ? WHERE id = ?",
-                    (status.value, ts, seg_id),
+                    # A delayed skip or stop cannot make a withdrawn song audible.
+                    """UPDATE segments SET status = ?, ends_at = CASE
+                           WHEN ends_at < ? AND EXISTS (
+                               SELECT 1 FROM interludes i WHERE i.segment_id=segments.id AND i.music_at>=segments.ends_at
+                           ) THEN ends_at ELSE ? END WHERE id = ?""",
+                    (status.value, ts, ts, seg_id),
                 )
                 # A cancelled follow-up never gave its guest a chance to
                 # answer. Close the invitation before the timeout sweep.
@@ -2072,6 +2076,21 @@ class RadioStore:
             """INSERT INTO station_plays(segment_id, channel, category, slot, valid_until, original_sha256)
                VALUES (?,?,?,?,?,?)""",
             (seg["id"], seg["channel"], category, slot, expires, original_sha256),
+        )
+
+    def issued_music(self, segment_id: str) -> tuple[float, str | None] | None:
+        row = self.db.execute(
+            """SELECT i.music_at, p.original_sha256 FROM interludes i JOIN station_plays p USING(segment_id)
+               WHERE i.segment_id=? AND p.category='original'""", (segment_id,),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def cut_before_music(self, segment_id: str, now: float) -> None:
+        """Keep the first policy cut across polls and restarts. The clock still owns settlement."""
+        self.db.execute(
+            """UPDATE segments SET ends_at=? WHERE id=? AND status='playing' AND started_at<=? AND ends_at>?
+               AND EXISTS (SELECT 1 FROM interludes i WHERE i.segment_id=segments.id AND i.music_at>?)""",
+            (now, segment_id, now, now, now),
         )
 
     def music_offset(self, segment: dict) -> float | None:

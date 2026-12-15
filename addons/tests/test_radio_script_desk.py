@@ -763,6 +763,61 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
 
+    async def reject_during_the_last_tick_of_the_theme_credit(self):
+        await self.next_morning_before_theme()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.now += 5.9
+        self.extend_music_hold()
+        first = self.now
+        self.assertIsNone(self.air.public_on_air("main")["playing"])
+        self.now += .14
+        return intro, first
+
+    async def test_song_cooldown_does_not_resurrect_a_withdrawn_credit_between_ticks(self):
+        intro, stop = await self.reject_during_the_last_tick_of_the_theme_credit()
+        self.assertIsNone(self.air.public_on_air("main")["playing"])
+        self.assertNotIn(intro["id"], [s["id"] for s in self.store.playlist("main", now=self.now)])
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["id"], intro["id"])
+        self.assertEqual(self.store.get_segment(intro["id"])["ends_at"], stop)
+        self.assertEqual(self.store.station_music_since("main", stop - 10, stop + 10, self.now), [])
+
+    async def test_song_cooldown_keeps_the_original_cut_when_skip_arrives_late(self):
+        intro, stop = await self.reject_during_the_last_tick_of_the_theme_credit()
+        self.store.finish_segment(intro["id"], SegmentStatus.SKIPPED, self.now)
+        self.assertEqual(self.store.get_segment(intro["id"])["ends_at"], stop)
+        self.assertTrue(self.store.interlude_cut_before_music(intro["id"]))
+
+    def replace_theme_metadata(self, offset, digest):
+        self.air.breaks = StationBreaks(self.store.audio_dir, self.air.breaks.short + [
+            StationClip("Theme", "Intro", "station-theme.mp3", 37, offset, Rotation("original"), digest)
+        ])
+        self.extend_music_hold()
+
+    async def test_song_cooldown_uses_the_issued_music_time_and_master_when_the_reel_changes(self):
+        self.song_limit()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 86400
+        await self.air.tick()
+        self.daily_request_reel(continuous=True)
+        await self.air.tick()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.now += 4
+        self.replace_theme_metadata(2, "b" * 64)
+        await self.air.tick()
+        self.assertTrue(self.store.interlude_cut_before_music(intro["id"]))
+
+    async def test_song_cooldown_does_not_cut_the_music_if_the_new_edition_has_a_longer_intro(self):
+        await self.next_morning_before_theme()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.now += 7
+        self.replace_theme_metadata(9, "a" * 64)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
+
     async def test_song_cooldown_invalidates_the_previous_theme_hint_before_the_cut(self):
         await self.next_morning_before_theme()
         self.now += 1

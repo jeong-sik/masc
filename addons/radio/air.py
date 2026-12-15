@@ -1735,14 +1735,14 @@ class AirEngine:
         intro = self._station_intros.get(ch.id)
         if not intro or intro[0] != seg["id"] or intro[1] == st.revision:
             return True
-        clip = self.breaks.by_filename[seg["audio_file"]]
-        if st.limits_song_repeats and clip.music_after is not None:
-            onset = seg["started_at"] + clip.music_after
+        # The approved edition can change while an older introduction airs.
+        # Recheck only the original first note and master recorded on admission.
+        if st.limits_song_repeats and (issued := self.store.issued_music(seg["id"])):
+            onset, master = issued
             if now < onset:
-                # A reload during the introduction must not count this clip
-                # against itself. Leave music that has already begun alone.
                 history = used_in_rotation(self.store, st, self.breaks, ch.id, onset, heard_through=now)
-                if clip.filename in history.originals or clip.original_sha256 in history.originals:
+                if seg["audio_file"] in history.originals or master in history.originals:
+                    self.store.cut_before_music(seg["id"], now)
                     return False
         self._station_intros[ch.id] = seg["id"], st.revision
         return True
@@ -2281,10 +2281,12 @@ class AirEngine:
             ended_song = elapsed and cur["kind"] == SegmentKind.TRACK and cur["programme_key"] == key
             missing = cur["started_at"] is None or cur["ends_at"] is None or not self._audio_ready(cur)
             if elapsed or missing or not self._matches_programme(cur, ch, key, now):
-                ended = cur if elapsed and not missing else None
+                cut = (elapsed and cur["kind"] == SegmentKind.SPOT
+                       and self.store.interlude_cut_before_music(cur["id"]))
+                ended = cur if elapsed and not missing and not cut else None
                 buffer.at_boundary = True
                 status = (SegmentStatus.FAILED if missing else
-                          SegmentStatus.FINISHED if elapsed else SegmentStatus.SKIPPED)
+                          SegmentStatus.FINISHED if elapsed and not cut else SegmentStatus.SKIPPED)
                 self.store.finish_segment(cur["id"], status, now)
                 self._pre_break_sent.pop(ch.id, None)
                 self.notify_change(ch.id, "segment_end")

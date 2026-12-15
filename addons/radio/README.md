@@ -529,6 +529,17 @@ Set `station_music = false` separately to turn off listener substitutions
 during scheduled songs. The standalone receiver has its own emergency reel
 when the clock is unreachable.
 
+To space out ordinary IDs and promos, set `notice_repeat_seconds = 60` under
+`[station]`. The interval is measured between starts of the same file on one
+channel. A preview consumes no time. A skipped start still counts across
+restarts. The default is 0 and the maximum is 3,600 seconds.
+
+If every notice is resting, a ready presenter or guest can speak immediately.
+The station may be quiet while it waits. Start with an interval shorter than
+the combined length of currently eligible notices. The interval never grants
+permission to insert a song into a conversation. Timed campaigns, ads and
+the emergency receiver follow their own schedules.
+
 With voice buffering enabled, the clock also selects an eligible station
 recording during the last 20 seconds of a segment. This preview leaves the
 presenter's queue and rotation history untouched. At the boundary the clock

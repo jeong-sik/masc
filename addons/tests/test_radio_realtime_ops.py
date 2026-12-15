@@ -2463,6 +2463,26 @@ end_hour = 24"""
         self.assertEqual(current, "host-a")
         self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
 
+    async def test_notice_rest_preserves_the_final_presenter_handover(self):
+        self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false')
+                            .replace("[station]", "[station]\nnotice_repeat_seconds = 300", 1))
+        self.clock.now = datetime(2026, 12, 13, 19, 57, 8, tzinfo=self.config.station.tz()).timestamp()
+        self._editor_reel()
+        spoken = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "The next show starts at eight.", "consent": True,
+        })
+        self.assertFalse(spoken.get("isError"), spoken)
+        self.clock.advance(8)
+        for _ in range(15):
+            await self.air.tick()
+            self.assertFalse(self.store.open_standby_offers(channel="main"))
+            self.clock.advance(10)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse([row for row in self.store.due_signals(self.clock(), limit=50)
+                          if row["kind"] in (SignalKind.BREAK_DUE, SignalKind.STANDBY_OFFER)])
+        _, row, _, _ = self.air.effective_host(self.config.station.channel("main"), self.clock(), self.config.station.tz())
+        self.assertEqual(row["missed_breaks"], 0)
+
     async def _final_song_crossing_handover(self, seconds):
         self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
         self.clock.now = datetime(2026, 12, 13, 19, 55, 43, tzinfo=self.config.station.tz()).timestamp()

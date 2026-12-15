@@ -320,6 +320,7 @@ class AirEngine:
         self._programme_keys: dict[str, str] = {}
         self._observed_shifts: dict[str, tuple[str, str]] = {}
         self._idle_since: dict[str, float] = {}
+        self._notice_miss: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, str] = {}
@@ -378,6 +379,7 @@ class AirEngine:
     def _reset_host_wait(self, channel_id: str) -> None:
         """Forget deadlines and reminders from the previous turn at the microphone."""
         self._idle_since.pop(channel_id, None)
+        self._notice_miss.pop(channel_id, None)
         self._clear_host_deadlines(channel_id)
 
     def _clear_host_deadlines(self, channel_id: str) -> None:
@@ -713,8 +715,9 @@ class AirEngine:
             return False
         key = self._programme_key(ch, now)
         cur = self.store.current_segment(ch.id)
-        if (not key or key != payload.get("programme_key") or not cur
-                or not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)
+        if (not key or key != payload.get("programme_key")
+                or (not cur and not self._waiting_for_notice(ch, now))
+                or (cur and (not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)))
                 or self.store.next_queued(ch.id) or self._covered_handover(ch, shift, cur, now)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                 or (self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id))):
@@ -725,6 +728,8 @@ class AirEngine:
         notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
         if not notice or notice["binding"] != sig["binding"]:
             return False
+        if not cur:
+            return True if sig["binding"] == self._host_binding(host) else None
         # Only station material can intervene in the same call above. A
         # scheduled spot or an automatic song has its own clock and cues.
         if not cur["is_fill"] or (shift and cur["kind"] == SegmentKind.TRACK):
@@ -1035,9 +1040,11 @@ class AirEngine:
         return bool(ch.shows and row and row["status"] == ShiftStatus.ON_AIR
                     and row["last_checkin_at"] is not None
                     and row["slot_end"] - HANDOVER_SECONDS <= now < row["slot_end"]
-                    and current and self._idle_notice(current)
-                    and self.store.finished_host_line(row, current["programme_key"],
-                                                      since=row["slot_end"] - HANDOVER_SECONDS, now=now)
+                    and (self._idle_notice(current) if current else self._waiting_for_notice(ch, now))
+                    and self.store.finished_host_line(
+                        row, current["programme_key"] if current else self._programme_key(ch, now),
+                        since=row["slot_end"] - HANDOVER_SECONDS, now=now,
+                    )
                     and not self.store.count_pending_requests(ch.id)
                     and not self._has_live_question(ch.id, now))
 
@@ -2038,13 +2045,15 @@ class AirEngine:
         stopped = self.store.stopped_at(ch.id) if cur is None else None
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
+        notice_wait = False
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
             cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended)
             if cur:
                 buffer.clear()
             elif not has_open_panel:
                 idle_start = self._idle_since.setdefault(ch.id, now)
-                if now - idle_start >= st.idle_spot_delay_seconds:
+                notice_wait = self._notice_on_hold(ch, st, now, slot_end)
+                if not notice_wait and now - idle_start >= st.idle_spot_delay_seconds:
                     cur = buffer.station_id(st, now, until=slot_end if ch.shows else None,
                                             programme_key=key, panel_blocks=self._panel_blocks_programming)
             if cur:
@@ -2176,7 +2185,7 @@ class AirEngine:
                    and (cur["kind"] == SegmentKind.SPOT or not shift_row))
         previous_call = self._last_idle_call.get(ch.id)
         restored = False
-        if (in_fill and active_host and not previous_call and ch.id not in self._host_silent_since
+        if ((in_fill or notice_wait) and active_host and not previous_call and ch.id not in self._host_silent_since
                 and not has_queued and not has_open_panel and not panel_just_closed):
             saved = self._current_fill_call(ch.id, active_host, key)
             if saved:
@@ -2189,7 +2198,21 @@ class AirEngine:
         # Revisit delivery on a clip boundary, without resetting standby or
         # treating a Patchbay receipt as the presenter's return to the mic.
         call = None
-        if active_host and (cur is None or (in_fill and ch.id not in self._host_silent_since)):
+        # A pause in the same station break keeps the presenter's original
+        # receipt, reminder budget and standby clock, including across restarts.
+        previous_fill = (self.store.uncovered_fill_call(previous_call[1], ch.id, active_host, key)
+                         if notice_wait and previous_call and active_host else None)
+        if previous_fill and previous_fill["terminal_error"] != "superseded":
+            idle_start = self._idle_since[ch.id]
+            if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
+                self.store.record_shift_miss(ch.id, slot_start, now)
+                self._notice_miss[ch.id] = idle_start
+            reminder_key = f"fill-reminder:{previous_call[1]}"
+            if self._reminder_sent_key.get(ch.id) != reminder_key:
+                call = self.store.reconcile_fill_call(
+                    previous_call[1], ch.id, active_host, key, now=now, reminder_seconds=st.break_reminder_seconds,
+                )
+        elif active_host and (cur is None or (in_fill and ch.id not in self._host_silent_since)):
             call = SignalKind.BREAK_DUE, self._host_binding(active_host)
         elif in_fill and (started_fill or restored) and previous_call and active_host:
             call = self.store.reconcile_fill_call(
@@ -2200,14 +2223,17 @@ class AirEngine:
             call_kind, binding = call
             idle_start = self._idle_since.get(ch.id, now)
             if active_host and not has_open_panel and not panel_just_closed:
-                reason = "station_fill" if in_fill else "idle"
-                episode = cur["id"] if in_fill else int(now // 60)
-                ikey = f"{reason}:{ch.id}:{active_host}:{key}:{episode}"
                 reminder = call_kind == SignalKind.BREAK_REMINDER
+                clip = cur["id"] if in_fill else None
+                if notice_wait and reminder:
+                    clip = previous_fill["segment_id"]
+                reason = "station_fill" if clip else "idle"
+                episode = clip or int(now // 60)
+                ikey = f"{reason}:{ch.id}:{active_host}:{key}:{episode}"
                 if reminder or restored or not previous_call or previous_call[0] != ikey:
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
-                    if not in_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
+                    if not clip and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     signal_id = self.store.enqueue_signal(
                         binding=binding,
@@ -2215,17 +2241,19 @@ class AirEngine:
                         payload={
                             **break_context,
                             "reason": reason,
-                            **({"segment_id": cur["id"]} if in_fill else {}),
+                            **({"segment_id": clip} if clip else {}),
                             **({"fill_call_id": previous_call[1]} if reminder else {}),
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=(f"fill-reminder:{previous_call[1]}" if reminder
                                    else self.scripts.host_call_key(ch.id, active_host, ikey)),
-                        coalesce_key=None if in_fill else f"idle:{ch.id}:{active_host}",
+                        coalesce_key=None if clip else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
                     if not reminder:
                         self._last_idle_call[ch.id] = (ikey, signal_id)
+                    elif notice_wait:
+                        self._reminder_sent_key[ch.id] = reminder_key
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         silent_info = self._host_silent_since.get(ch.id)
@@ -2304,6 +2332,7 @@ class AirEngine:
         # Recheck the chosen file without scanning the entire library per tick.
         if (same_slot and plan.pending_request == pending and plan.timezone == st.timezone
                 and plan.repeat_break_music == st.repeat_break_music
+                and plan.notice_repeat_seconds == st.notice_repeat_seconds
                 and reel.available(plan.clip.filename)):
             return
         clip = self._select_station_break(
@@ -2315,10 +2344,36 @@ class AirEngine:
             return
         if same_slot and clip == plan.clip:
             reel.upcoming[ch.id] = replace(plan, pending_request=pending, timezone=st.timezone,
-                                           repeat_break_music=st.repeat_break_music)
+                                           repeat_break_music=st.repeat_break_music,
+                                           notice_repeat_seconds=st.notice_repeat_seconds)
             return
         reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending,
-                                             st.repeat_break_music)
+                                             st.repeat_break_music, st.notice_repeat_seconds)
+
+    def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
+        if st.notice_repeat_seconds:
+            return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
+        return None
+
+    def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int) -> bool:
+        # A working reel taking a deliberate pause is not an emergency.
+        # An unavailable reel must still be able to use the standby ID.
+        reel = self.breaks
+        return bool(st.notice_repeat_seconds and reel and not reel.suspended and reel.select(
+            ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(),
+        ))
+
+    def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool:
+        st = self.config.station
+        if not st.notice_repeat_seconds or ch.id not in self._idle_since or not self.breaks:
+            return False
+        stopped = self.store.stopped_at(ch.id)
+        if stopped is not None and now < stopped + st.idle_spot_delay_seconds:
+            return False
+        _, _, end = ch.current_show(now, st.tz())
+        return (self._notice_on_hold(ch, st, now, end)
+                and not self.breaks.select(ch.id, music=False, remaining=end - now if ch.shows else None,
+                                           now=now, tz=st.tz(), recent_notices=self._recent_notices(ch, st, now)))
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
@@ -2331,7 +2386,8 @@ class AirEngine:
                 or self.store.panel_pickup_pending(ch.id, programme)):
             if timed_only:
                 return None
-            return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred)
+            return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
+                               recent_notices=self._recent_notices(ch, st, now))
         if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
@@ -2361,9 +2417,13 @@ class AirEngine:
                         pending.add(turn.preparing_track)
                     held = expand(self.store, st, pending, set()).originals
                 clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
+                                   recent_notices=None if music else self._recent_notices(ch, st, now),
                                    played=played, held=held)
                 if clip:
                     return clip
+                if not music and self._notice_on_hold(ch, st, now, slot_end):
+                    # The interval alone cannot authorize a fallback song.
+                    return None
         return None
 
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
@@ -3820,6 +3880,7 @@ class AirEngine:
             plan = self.breaks.upcoming.get(ch.id) if self.breaks else None
             if (not plan or plan.after != current["id"] or plan.boundary != boundary
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
+                    or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
                     or (plan.clip.rotation.minute is not None and self.store.has_pending_listener_request(ch.id))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):

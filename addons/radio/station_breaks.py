@@ -138,6 +138,7 @@ class PreparedBreak:
     timezone: str
     pending_request: bool
     repeat_break_music: bool
+    notice_repeat_seconds: int = 0
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 
@@ -227,11 +228,14 @@ class StationBreaks:
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, timed: bool = False, last_slot: float | None = None,
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
+               recent_notices: set[str] | None = None,
                played: frozenset[str] | None = None, held: frozenset[str] | None = None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
             if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != timed:
+                continue
+            if not music and not timed and recent_notices and clip.filename in recent_notices:
                 continue
             # A live reservation outlasts midnight on a continuous programme.
             if music and held and clip.original_sha256 in held:

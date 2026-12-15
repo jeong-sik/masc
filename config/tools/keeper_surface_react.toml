@@ -1,8 +1,10 @@
-defer_loading = true
 name = "keeper_surface_react"
 description = """
 Add one emoji reaction to a Discord or Slack message. Use it to answer a \
-message without posting a new message; it does not end the turn. When a \
+message without posting a new message; it does not end the turn. A reaction \
+is a reply of its own: when a message wants only an acknowledgement, \
+agreement, thanks or a laugh, a reaction says it without a new message, and \
+it can also sit beside a written answer. When a \
 Keeper's queue takes a Discord or Slack message, MASC itself marks it with \
 👀 from the same bot account, so adding 👀 to that message shows nothing \
 new; pick another emoji there. Discord: a channel bound to this Keeper or a \

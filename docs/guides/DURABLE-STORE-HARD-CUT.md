@@ -247,6 +247,15 @@ or incompatible entries in both. Follow the first refusal's path.
 
 - A path ending in `occurrence-<digest>.json` points to a consumed wake.
   Check the file against that Keeper and occurrence. Preserve the ledger.
+  Queue reads and writes resolve the workspace path and its `.masc` alias
+  to one owner. An older writer could place a receipt under a second or
+  third `.masc` directory. Preflight reports those files even if there is
+  no canonical receipt. The queue holds that occurrence for repair.
+  With writers stopped, preserve both trees and compare the occurrence,
+  owner, source generation, transfer bindings and disposition with the
+  queue and ledger. Reconcile the evidence at the canonical path and
+  archive the misplaced copies outside the store before repeating the
+  check. A newer timestamp does not establish which disposition is valid.
 - A ledger directory is followed by the counts and first reason logged
   by the server. For example, an ACK row whose transition receipt holds
   a Board stimulus without `audience` (#47996) reports

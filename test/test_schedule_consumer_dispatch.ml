@@ -2611,7 +2611,7 @@ let test_ordinary_admission_respects_schedule_history () =
   let module Queue = Keeper_registry_event_queue in
   let module Consumer = Server_schedule_consumers in
   let require = function Ok x -> x | Error detail -> fail detail in
-  let run cancelled =
+  let run ~via_alias cancelled =
     with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
     let victim, sibling =
       match List.partition (fun (s : Keeper_event_queue_state.pending_selection) ->
@@ -2620,12 +2620,14 @@ let test_ordinary_admission_respects_schedule_history () =
       | _ -> fail "expected two independent occurrences"
     in
     let source = victim.source in
+    let alias = Common.masc_dir_from_base_path ~base_path in
+    let projection_base = if via_alias then alias else base_path in
     let state () =
       P.For_testing.reset_snapshot_cache_for_testing ();
       P.load_state_result ~base_path ~keeper_name |> require
     in
     let finish selection = complete_turn ~base_path ~keeper_name ~applied_at:204.0 selection in
-    let check_final () =
+    let check_final base_path =
       match Consumer.resolve_keeper_wake_occurrence ~base_path ~keeper_name
               ~stimulus_id:source.post_id with
       | Ok (Terminal_cancelled_at (owner, _, _, Terminal_evidence_recorded)) when cancelled ->
@@ -2635,7 +2637,7 @@ let test_ordinary_admission_respects_schedule_history () =
       | Error detail -> fail detail
       | Ok _ -> fail "lost the original disposition"
     in
-    let refused () =
+    let refused base_path =
       let before = state () in
       let published _ = fail "a rejected insertion was published" in
       (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name source with
@@ -2651,16 +2653,18 @@ let test_ordinary_admission_respects_schedule_history () =
         (Result.is_error (P.with_stimulus_admission ~base_path ~keeper_name
            ~after_commit:published (fun insert -> insert source) |> require));
       check bool "no queue mutation on refusal" true (before = state ());
-      check_final ()
+      check_final base_path
     in
     if cancelled then cancel_one_wake ~base_path ~keeper_name
     else check_turn_acked "complete the original" (finish victim);
-    refused ();
-    check_turn_acked "unrelated sibling still completes" (finish sibling);
+    refused base_path;
+    check_turn_acked "unrelated sibling still completes"
+      (complete_turn ~base_path:projection_base ~keeper_name ~applied_at:204.0 sibling);
     let archived = Keeper_reaction_ledger.schedule_occurrence_receipt_result
         ~base_path ~keeper_name ~occurrence_id:source.post_id |> require in
     check bool "the first receipt was displaced" true (Option.is_some archived);
-    refused ();
+    refused base_path;
+    refused alias;
     let later = batch_wake ~schedule_id:"cancelled-schedule" ~occurrence_id:"next-firing" in
     (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name later with
      | Queue.Stimulus_enqueued -> ()
@@ -2670,10 +2674,10 @@ let test_ordinary_admission_respects_schedule_history () =
     let current = state () in
     check int "no pending item" 0 (List.length (Keeper_event_queue_state.pending_selections current));
     check int "no blocked follow-up" 0 (List.length (Keeper_event_queue_state.transition_outbox current));
-    check_final ()
+    check_final base_path;
+    check_final alias
   in
-  run false;
-  run true
+  List.iter (fun via_alias -> run ~via_alias false; run ~via_alias true) [ false; true ]
 ;;
 
 let test_ordinary_admission_requires_a_fresh_occurrence () =

@@ -40,6 +40,8 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
+| `keeper_cycle`, `keeper_state_machine`, `turn_fsm`, `turn_phase` | [Service.balanced_provider_service](keeper_cycle/Composition.v) | A served provider turn with a balanced tool trace has an owner and an answer. [Service.provider_service](keeper_cycle/Composition.v) also covers a prefix with open calls. |
+| `event_queue_transition`, `keeper_cycle`, `queue_operation` | [Terminal.served_stays_closed](queue_operation/Composition.v) | Each scheduled member of a served batch has a receipt that blocks an ordinary repeat, across any number of archive and checkpoint attempts. [Terminal.serves_iff](queue_operation/Composition.v) distinguishes a fresh ACK from an exact replay. |
 | `keeper_cycle`, `keeper_heartbeat` | [mixed_turn_uses_admitted_duty](keeper_cycle/Composition.v) | A reaction can carry a scheduled duty. The heartbeat uses the admitted channel and the observed service result when advancing the idle clock. |
 | `keeper_scheduling`, `chat_operation_reducer`, `receipt_wait_state` | [Handoff.from_selection](keeper_scheduling/Composition.v) | The Owner permits a child to ask for work. The store checks the current queue again when claiming a row. |
 | `agent_lifecycle`, `chat_operation_reducer`, `receipt_wait_state` | [Answer.release_and_queue](chat_operation_reducer/Composition.v) | The input response must belong to the pending Agent request. The installed response and the original operation determine which row can resume. |

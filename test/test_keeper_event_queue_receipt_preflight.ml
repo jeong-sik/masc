@@ -76,6 +76,41 @@ let schedule base_path =
   check string "audit preserves refused data" bytes
     (In_channel.with_open_bin other In_channel.input_all)
 
+let schedule_aliases base_path =
+  let store = D.Id.Keeper_reaction_ledger in
+  let canonical = schedule_path base_path occurrence_id in
+  let runtime = Common.masc_dir_from_base_path ~base_path in
+  let nested = Common.masc_dir_from_base_path ~base_path:runtime in
+  let bases = [base_path; runtime; nested] in
+  let bytes = schedule_bytes () in
+  let read base_path = L.schedule_occurrence_receipt_result
+      ~base_path ~keeper_name ~occurrence_id in
+  List.iter (fun root ->
+    counted root store 0 0;
+    check bool "no copies" true (read root = Ok None)) bases;
+  check bool "no store created by a lookup" false (Sys.file_exists runtime);
+  let observe_conflict rows =
+    List.iter (fun root ->
+      counted root store rows 1;
+      check bool "misplaced evidence prevents reuse" true (Result.is_error (read root)))
+      bases
+  in
+  List.iter (fun root ->
+    let misplaced = schedule_path root occurrence_id in
+    write misplaced bytes;
+    observe_conflict 1;
+    write canonical bytes;
+    observe_conflict 2;
+    check string "preflight preserves misplaced evidence" bytes
+      (In_channel.with_open_bin misplaced In_channel.input_all);
+    Sys.remove misplaced;
+    List.iter (fun alias ->
+      counted alias store 1 0;
+      check bool "alias sees the canonical receipt" true (Option.is_some (ok (read alias))))
+      bases;
+    Sys.remove canonical)
+    [runtime; nested]
+
 let hash s = Agent_core_sha256.(digest_string s |> to_hex)
 
 let paused_path base_path name id =
@@ -196,6 +231,7 @@ let () =
   run "Queue receipt preflight"
     [ "readers",
       [ test_case "retired schedule receipts" `Quick (workspace schedule)
+      ; test_case "canonical and misplaced schedule receipts" `Quick (workspace schedule_aliases)
       ; test_case "paused operation and Keeper identity" `Quick (workspace paused)
       ; test_case "paused source clocks" `Quick (workspace paused_source_clocks) ]
     ; "discovery",

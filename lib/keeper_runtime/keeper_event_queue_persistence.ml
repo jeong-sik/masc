@@ -1539,10 +1539,11 @@ let confirm_pending_result ~after_commit ~refresh ~base_path ~keeper_name
    durable lock. A dispatch can have observed absence before another
    writer finished the same occurrence. Only the transfer projector
    can introduce a returning generation. *)
-let check_schedule_admissions ~base_path ~keeper_name state = function
+let check_schedule_admissions owner state = function
   | [] -> Ok ()
   | additions ->
     let open Result.Syntax in
+    let base_path = Owner_lock.base_path owner and keeper_name = keeper_name_of_owner owner in
     let module Posts = Set.Make (String) in
     let occupied = List.fold_left
         (fun posts (row : State.schedule_occurrence) -> Posts.add row.occurrence_id posts)
@@ -1579,8 +1580,7 @@ let update_checked_for_owner owner ~after_commit f =
     let* pending = f (State.pending state) in
     let* next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state in
     let* () = Keeper_fork_receipt.validate_replacement ~current:state ~next in
-    let+ () = check_schedule_admissions ~base_path:(Owner_lock.base_path owner)
-        ~keeper_name:(keeper_name_of_owner owner) state (added_schedules state next) in
+    let+ () = check_schedule_admissions owner state (added_schedules state next) in
     next, ())
 ;;
 
@@ -1658,11 +1658,10 @@ let recorded ~owner state source otherwise =
 ;;
 
 let insert_ordinary owner state stimulus insert =
-  let base_path = Owner_lock.base_path owner and keeper_name = keeper_name_of_owner owner in
   let open Result.Syntax in
   let* () =
     if is_scheduled_source stimulus then
-      check_schedule_admissions ~base_path ~keeper_name state [stimulus.post_id]
+      check_schedule_admissions owner state [stimulus.post_id]
     else Ok ()
   in
   let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in

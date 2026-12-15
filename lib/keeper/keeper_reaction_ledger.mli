@@ -152,7 +152,8 @@ val schedule_occurrence_receipt_result :
 (** Read the exact durable receipt for a consumed scheduled occurrence after
     its queue witness has been retired. [None] means the file is absent;
     unreadable, malformed, and mismatched receipts are errors. The lookup
-    reads only the occurrence's hashed file, not the append-only ledger. *)
+    checks the occurrence's hashed path under the canonical owner and
+    refuses misplaced files under obsolete nested runtime directories. *)
 
 type event_queue_reaction_evidence =
   { keeper_name : string

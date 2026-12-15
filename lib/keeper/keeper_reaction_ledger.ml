@@ -487,7 +487,13 @@ let project_event_queue_transition_outbox_result
       ~expected_transition_id
   =
   let open Result.Syntax in
-  Keeper_event_queue_persistence.project_transition_outbox_entry_result
+  let module Queue = Keeper_event_queue_persistence in
+  (* The checkpoint, receipt, directory sync and ledger append must all
+     describe the same queue even if the caller passed its .masc path. *)
+  let* owner = Queue.resolve_owner_identity ~base_path ~keeper_name
+    |> Result.map_error Queue.owner_identity_error_to_string in
+  let base_path = Queue.owner_identity_base_path owner in
+  Queue.project_transition_outbox_entry_result
     ~transition_id:expected_transition_id
     ~retain_previous:(Keeper_event_queue_operation_owner.keep ~keeper_name)
     ~append_before_retire:(fun

@@ -4,6 +4,10 @@
 val paused_directory : root:string -> keeper_name:string -> string
 val paused_path : directory:string -> operator_operation_id:string -> string
 
+val schedule_roots : base_path:string -> (string * string list, string) result
+(** The queue owner's base and obsolete nested locations. Any receipt
+    found in the latter must be reconciled before the occurrence can run. *)
+
 val schedule_directory : base_path:string -> keeper_name:string -> string
 val schedule_path :
   base_path:string -> keeper_name:string -> occurrence_id:string -> string

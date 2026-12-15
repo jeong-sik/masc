@@ -882,6 +882,31 @@ let audit_schedule_occurrences ~base_path ~keeper_name report =
       report paths)
 ;;
 
+(* A nested runtime used by a previous writer can have the only
+   copy of a displaced schedule receipt, even without a current
+   metadata directory. Count the files without adopting their contents. *)
+let misplaced_receipts ~ownership_root report base_path =
+  let* report = report in
+  let nested = Common.masc_dir_from_base_path ~base_path in
+  match Fs_compat.exact_path_kind ~follow:false nested with
+  | Fs_compat.Exact_missing -> Ok report
+  | Fs_compat.Exact_kind Unix.S_DIR ->
+    let* directories = store_directories (runtime_keepers_dir ~base_path) in
+    List.fold_left (fun report keeper_dir ->
+      let* report = report in
+      let keeper_name = Filename.basename keeper_dir in
+      let dir = Keeper_queue_receipt_store.schedule_directory ~base_path ~keeper_name in
+      let* paths = receipt_paths ~ownership_root ~optional:true dir
+          ~prefix:"occurrence-" ~suffix:".json" in
+      Ok (List.fold_left (fun report path ->
+        count_row report (Error ("misplaced schedule receipt at " ^ path))) report paths))
+      (Ok report) directories
+  | Fs_compat.Exact_unknown
+  | Fs_compat.Exact_kind (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
+                         | Unix.S_FIFO | Unix.S_SOCK) ->
+    Error ("cannot inspect nested schedule receipt directory: " ^ nested)
+;;
+
 let keeper_reaction_ledger_store =
   { store = "keeper reaction ledger"
   ; on_refusal =
@@ -894,6 +919,10 @@ let keeper_reaction_ledger_store =
   ; scan =
       (fun ~base_path ->
          let module Ledger = Keeper_reaction_ledger in
+         let* base_path, aliases = Keeper_queue_receipt_store.schedule_roots ~base_path in
+         let ownership_root = Common.masc_dir_from_base_path ~base_path in
+         let* report = List.fold_left (misplaced_receipts ~ownership_root)
+             (Ok empty_report) aliases in
          let* directories =
            store_directories ~include_metadata_owners:true (runtime_keepers_dir ~base_path)
          in
@@ -931,7 +960,7 @@ let keeper_reaction_ledger_store =
                             ^ Ledger.strict_delivery_evidence_error_to_string
                                 (Ledger.Evidence_incomplete incomplete)))
                   })
-           (Ok empty_report)
+           (Ok report)
            directories)
   }
 ;;

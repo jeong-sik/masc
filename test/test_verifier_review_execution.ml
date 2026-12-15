@@ -1091,7 +1091,7 @@ let test_reconcile_refuses_live_verdict_and_no_verdict_native_executions () =
       Eio.Switch.on_release sw (fun () ->
         Fs_compat.remove_tree base_path;
         Config_dir_resolver.reset ());
-      Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path) (fun () ->
+      Masc_test_deps.with_workspace base_path (fun () ->
         Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
           (Some (Filename.concat base_path ".masc/config")) (fun () ->
             Config_dir_resolver.reset ();

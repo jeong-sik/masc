@@ -4390,7 +4390,7 @@ let browser_operator_broadcast_provenance () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    Masc_test_deps.with_workspace t.base
     @@ fun () ->
     Eio.Switch.run (fun sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
@@ -4488,7 +4488,7 @@ let a_member_reads_what_the_workspace_shares () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    Masc_test_deps.with_workspace t.base
     @@ fun () ->
     Fun.protect ~finally:Masc.Board.reset_global_for_test
     @@ fun () ->
@@ -4841,7 +4841,7 @@ let a_member_keeper_receives_a_direct_post () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    Masc_test_deps.with_workspace t.base
     @@ fun () ->
     Fun.protect ~finally:Masc.Board.reset_global_for_test
     @@ fun () ->
@@ -5105,7 +5105,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    Masc_test_deps.with_workspace t.base
     @@ fun () ->
     Eio.Switch.run (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
@@ -5502,7 +5502,7 @@ let play_events_sse_binding_revocation_and_expiry () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    Masc_test_deps.with_workspace t.base
     @@ fun () ->
     Fun.protect ~finally:Masc.Board.reset_global_for_test
     @@ fun () ->
@@ -6094,7 +6094,7 @@ let hub_keeper_events_reach_only_their_readers () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    Masc_test_deps.with_workspace t.base
     @@ fun () ->
     (* The board binds one workspace per process, and every test here has its
        own installation: release a binding an earlier test left, as the play

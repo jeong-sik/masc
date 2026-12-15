@@ -271,7 +271,7 @@ let test_public_health_projection_and_rollup () =
     summary.operator_action_required;
   let base_path = Filename.temp_dir "aux-start-health-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some base_path) @@ fun () ->
+    Masc_test_deps.with_workspace base_path @@ fun () ->
     let authority =
       match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
       | Ok value -> value

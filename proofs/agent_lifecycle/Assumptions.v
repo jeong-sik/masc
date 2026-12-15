@@ -29,3 +29,15 @@ Print Assumptions Recovery.running.
 Print Assumptions Recovery.replay_enters_running.
 Print Assumptions Recovery.replay_outcomes.
 Print Assumptions Recovery.direct_completion_refused.
+Print Assumptions Invocation.scoped_history_independent.
+Print Assumptions Invocation.traced.
+Print Assumptions Invocation.untraced_isolated.
+Print Assumptions Invocation.direct_call.
+Print Assumptions Invocation.callback_only_full.
+Print Assumptions Invocation.single_silent.
+Print Assumptions Invocation.same_status.
+Print Assumptions Invocation.failure_keeps_error.
+Print Assumptions Invocation.running_outcome.
+Print Assumptions Invocation.continuation_iff.
+Print Assumptions Invocation.replay_settles.
+Print Assumptions Invocation.final_stays_final.

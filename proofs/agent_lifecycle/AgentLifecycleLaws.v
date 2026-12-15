@@ -235,3 +235,111 @@ End Status.
 Theorem direct_completion_refused : decide Accepted Completed = Invalid.
 Proof. reflexivity. Qed.
 End Recovery.
+
+Module Invocation.
+
+(** A scope without a worker trace is different from a direct pipeline call
+    outside a public invocation. Only the latter can consult the snapshot. *)
+Section Trace.
+Context {Id : Type}.
+
+Definition current_trace (scope : option (option Id)) (snapshot : unit -> option Id) :=
+  match scope with Some worker => worker | None => snapshot tt end.
+
+Definition event_id (worker : option Id) (fresh : unit -> Id) :=
+  match worker with Some id => id | None => fresh tt end.
+
+Theorem scoped_history_independent worker earlier later fresh :
+  event_id (current_trace (Some worker) earlier) fresh =
+  event_id (current_trace (Some worker) later) fresh.
+Proof. reflexivity. Qed.
+
+Theorem traced id snapshot fresh :
+  event_id (current_trace (Some (Some id)) snapshot) fresh = id.
+Proof. reflexivity. Qed.
+
+Theorem untraced_isolated previous snapshot fresh :
+  fresh tt <> previous ->
+  event_id (current_trace (Some None) snapshot) fresh <> previous.
+Proof. exact (fun H => H). Qed.
+
+Theorem direct_call snapshot fresh :
+  event_id (current_trace None snapshot) fresh = event_id (snapshot tt) fresh.
+Proof. reflexivity. Qed.
+End Trace.
+
+Inductive entry := Full | Single.
+
+Section Settle.
+Context {E : Type}.
+Inductive outcome :=
+| Answer | Terminal_tool | Yielded | Returned_error (error : E) | Raised (error : E).
+Inductive action := Finish | Continue | Fail (error : E).
+
+(** The callback sees the pre-terminal snapshot. A raised exception bypasses
+    it. A cooperative yield never asks for completion, even on a full run. *)
+Definition settle (mode : entry) (result : outcome) : action * option bool :=
+  let notify ok := match mode with Full => Some ok | Single => None end in
+  match result with
+  | Answer | Terminal_tool => (Finish, notify true)
+  | Yielded => (Continue, None)
+  | Returned_error err => (Fail err, notify false)
+  | Raised err => (Fail err, None)
+  end.
+
+Definition report (a : action) :=
+  match a with Finish => Completed | Continue => Ready | Fail _ => Failed end.
+
+Theorem callback_only_full mode result ok :
+  snd (settle mode result) = Some ok <->
+  mode = Full /\
+  ((ok = true /\ (result = Answer \/ result = Terminal_tool)) \/
+   (ok = false /\ exists err, result = Returned_error err)).
+Proof.
+  destruct mode, result, ok; simpl; split; try discriminate;
+    try solve [intros; intuition congruence | intros; eauto 8].
+  all: intros H; repeat destruct H as [H|H] || destruct H as [H K];
+    intuition (try congruence; firstorder discriminate).
+Qed.
+
+Theorem single_silent result : snd (settle Single result) = None.
+Proof. destruct result; reflexivity. Qed.
+
+Theorem same_status result : fst (settle Single result) = fst (settle Full result).
+Proof. destruct result; reflexivity. Qed.
+
+Theorem failure_keeps_error mode result err :
+  fst (settle mode result) = Fail err <->
+  result = Returned_error err \/ result = Raised err.
+Proof. destruct mode, result; cbv; intuition congruence. Qed.
+
+Theorem running_outcome mode result :
+  edge Running (report (fst (settle mode result))) /\
+  advance Running (report (fst (settle mode result))) = report (fst (settle mode result)).
+Proof. destruct mode, result; cbv; intuition congruence. Qed.
+
+Theorem continuation_iff mode result :
+  terminal (report (fst (settle mode result))) = false <-> result = Yielded.
+Proof. destruct mode, result; cbv; intuition congruence. Qed.
+
+Theorem replay_settles equal
+  (eq_spec : forall x y, equal x y = true <-> x = y)
+  s steps mode result :
+  Recovery.reports equal (Some s) = Some steps ->
+  run s (steps ++ [report (fst (settle mode result))]) =
+    report (fst (settle mode result)).
+Proof.
+  intro H. apply (Recovery.replay_enters_running equal eq_spec) in H as [_ K].
+  rewrite run_app, K. exact (proj2 (running_outcome mode result)).
+Qed.
+
+Theorem final_stays_final mode result rest :
+  result <> Yielded ->
+  run Running (report (fst (settle mode result)) :: rest) =
+    report (fst (settle mode result)).
+Proof.
+  intro H. simpl. rewrite (proj2 (running_outcome mode result)).
+  apply terminal_absorbs. destruct mode, result; try reflexivity; contradiction.
+Qed.
+End Settle.
+End Invocation.

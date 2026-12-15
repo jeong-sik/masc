@@ -727,7 +727,9 @@ val run_stream_blocks
   -> (Types.api_response, Error.t) result
 
 (** Stream one agent turn. Non-fatal exceptions raised by [on_event] are
-    logged and do not abort the turn. *)
+    logged and do not abort the turn. A response or terminal tool leaves
+    [Completed], ordinary tool work leaves [Ready] and a failure leaves
+    [Failed]. This call opens no raw trace and has no full-run callback. *)
 val run_turn_stream
   :  sw:Eio.Switch.t
   -> ?clock:_ Eio.Time.clock

@@ -1,7 +1,3 @@
-open Types
-open Agent_types
-open Agent_trace
-
 (** Turn pipeline: 6-stage decomposition of agent turn execution.
 
     Replaces the monolithic run_turn_core with named stages:
@@ -12,10 +8,7 @@ open Agent_trace
     5. Execute — exact-name tool execution on StopToolUse
     6. Output  — stop reason → turn_outcome *)
 
-open Types
 open Agent_types
-open Agent_trace
-open Result_syntax
 
 type api_strategy =
   | Sync
@@ -81,18 +74,14 @@ let transient_event_bus (agent:Agent_types.t) =
 
 let event_envelope agent : Event_bus.envelope =
   let session_id = Option.bind agent.options.raw_trace Raw_trace.session_id in
-  let worker_run_id =
-    Option.bind (lifecycle_snapshot agent) (fun s -> s.current_run_id)
-  in
+  let worker_run_id = Agent_invocation.trace_id agent in
   let correlation_id =
     match session_id with
     | Some s -> s
     | None -> Event_bus.fresh_id ()
   in
   let run_id =
-    match worker_run_id with
-    | Some r -> r
-    | None -> Event_bus.fresh_id ()
+    Agent_lifecycle_laws.Invocation.event_id worker_run_id Event_bus.fresh_id
   in
   Event_bus.mk_envelope ~correlation_id ~run_id ()
 ;;

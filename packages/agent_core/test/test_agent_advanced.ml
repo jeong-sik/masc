@@ -243,6 +243,155 @@ let test_advanced_run_emits_lifecycle_events () =
     lifecycle_event_kinds
 ;;
 
+let test_single_tool_yield () =
+  with_temp_trace @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let trace = Raw_trace.create ~path () |> Result.get_ok in
+  let transport, calls = sequence_transport [tool_use_response; text_response "done"] in
+  let effects = ref 0 and callbacks = ref 0 in
+  let agent = make_agent ~net:env#net ~transport ~raw_trace:trace
+      ~checkpoint_sink:(fun _ -> Ok ()) ~context_injector:None
+      ~on_run_complete:(Some (fun _ -> incr callbacks))
+      ~tool:(time_tool (fun () -> incr effects)) in
+  Agent.set_state agent {(Agent.state agent) with messages=[Types.user_msg "time"]};
+  let turn () = Agent.run_turn_stream ~sw ~on_event:ignore agent in
+  (match turn () with
+   | Ok `ToolsExecuted -> ()
+   | Error e -> Alcotest.fail (Error.to_string e)
+   | Ok _ -> Alcotest.fail "expected tool execution");
+  Alcotest.(check bool) "tool continuation remains ready" true
+    (match Agent.lifecycle_snapshot agent with
+     | Some {status=Ready; ready_at=Some _; finished_at=None; _} -> true
+     | _ -> false);
+  (match turn () with
+   | Ok (`Complete _) -> ()
+   | Error e -> Alcotest.fail (Error.to_string e)
+   | Ok _ -> Alcotest.fail "expected completion");
+  Alcotest.(check bool) "next turn completes" true
+    (match Agent.lifecycle_snapshot agent with
+     | Some {status=Completed; finished_at=Some _; _} -> true
+     | _ -> false);
+  Alcotest.(check int) "no full-run callback" 0 !callbacks;
+  Alcotest.(check int) "a single tool effect" 1 !effects;
+  Alcotest.(check int) "two model responses" 2 !calls;
+  Alcotest.(check bool) "no hidden trace" true (Option.is_none (Raw_trace.last_run trace))
+;;
+
+let test_nested_single_cancellation () =
+  with_temp_trace @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let trace = Raw_trace.create ~path () |> Result.get_ok in
+  let bus = Event_bus.create () in
+  let sub = Event_bus.subscribe
+      ~config:(Event_bus.subscription_config ~capacity:64 ~overflow:Event_bus.Drop_newest
+               |> Result.get_ok) bus in
+  let make transport on_run_complete =
+    make_agent_with_options ~event_bus:bus ~net:env#net ~transport ~raw_trace:trace
+      ~checkpoint_sink:(fun _ -> Ok ()) ~context_injector:None ~on_run_complete
+      ~tool:(time_tool ignore) () in
+  let current = Agent_lifecycle_events.current_invocation_id in
+  let inside = ref None and before = ref None and after = ref None in
+  let callbacks = ref [] in
+  let child_transport, _ =
+    sequence_transport ~on_call:(fun () ->
+      inside := current ();
+      raise (Eio.Cancel.Cancelled Exit)) [] in
+  let child = make child_transport (Some (fun _ -> callbacks := "child" :: !callbacks)) in
+  Agent.set_state child {(Agent.state child) with messages=[Types.user_msg "time"]};
+  let propagated = ref false in
+  let parent_transport, _ =
+    sequence_transport ~on_call:(fun () ->
+      before := current ();
+      (match Agent.run_turn_stream ~sw ~on_event:ignore child with
+       | exception Eio.Cancel.Cancelled Exit -> propagated := true
+       | Ok _ | Error _ -> ());
+      after := current ()) [text_response "response"] in
+  let parent = make parent_transport (Some (fun ok ->
+    callbacks := (if ok then "parent" else "error") :: !callbacks)) in
+  (match Agent.run ~sw parent "hello" with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Error.to_string error));
+  Alcotest.(check bool) "child preserves cancellation" true !propagated;
+  Alcotest.(check (list string)) "only parent callback" ["parent"] !callbacks;
+  Alcotest.(check bool) "distinct start identities" true
+    (Option.is_some !inside && Option.is_some !before && !inside <> !before);
+  Alcotest.(check (option string)) "parent restored" !before !after;
+  Alcotest.(check (option string)) "scope ended" None (current ());
+  Alcotest.(check bool) "child failure is final without a worker" true
+    (match Agent.lifecycle_snapshot child with
+     | Some {status=Failed; current_run_id=None; finished_at=Some _; last_error=Some _; _} -> true
+     | _ -> false);
+  let worker = match Agent.lifecycle_snapshot parent with
+    | Some {status=Completed; current_run_id=Some id; _} -> id
+    | _ -> Alcotest.fail "missing parent trace" in
+  let results = Event_bus.drain sub |> List.filter_map (fun (e : Event_bus.event) ->
+      match e.payload with
+      | AgentCancelled {reason=Exit; task_id; _} ->
+        Some (Some task_id, e.meta.caused_by, String.equal worker e.meta.run_id)
+      | AgentCompleted {task_id; _} ->
+        Some (Some task_id, e.meta.caused_by, String.equal worker e.meta.run_id)
+      | AgentCancelled _ | AgentFailed _ | AgentYielded _ | AgentInputRequired _ ->
+        Alcotest.fail "unexpected outcome"
+      | _ -> None) in
+  Alcotest.(check (list (triple (option string) (option string) bool)))
+    "only parent uses the worker trace"
+    [(!inside, !inside, false); (!before, !before, true)] results
+;;
+
+let test_trace_isolation ~single () =
+  with_temp_trace @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let trace = Raw_trace.create ~path () |> Result.get_ok in
+  let bus = Event_bus.create () in
+  let sub = Event_bus.subscribe
+      ~config:(Event_bus.subscription_config ~capacity:64 ~overflow:Event_bus.Drop_newest
+               |> Result.get_ok) bus in
+  let transport, calls = sequence_transport [text_response "one"; text_response "two"] in
+  let agent = make_agent_with_options ~event_bus:bus ~net:env#net ~transport ~raw_trace:trace
+      ~checkpoint_sink:(fun _ -> Ok ()) ~context_injector:None ~on_run_complete:None
+      ~tool:(time_tool ignore) () in
+  let find kind events =
+    match List.filter (fun (e : Event_bus.event) ->
+      String.equal (Event_bus.payload_kind e.payload) kind) events with
+    | [e] -> e
+    | _ -> Alcotest.failf "expected one %s" kind in
+  (match Agent.run ~sw agent "one" with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Error.to_string error));
+  let previous = match Agent.last_raw_trace_run agent with
+    | Some r -> r.worker_run_id
+    | None -> Alcotest.fail "first trace missing" in
+  let first = Event_bus.drain sub in
+  Alcotest.(check string) "the traced call keeps its worker ID" previous
+    (find "agent_completed" first).meta.run_id;
+  if single then (
+    match Agent.run_turn_stream ~sw ~on_event:ignore agent with
+    | Ok (`Complete _) -> ()
+    | Ok _ -> Alcotest.fail "unexpected turn outcome"
+    | Error error -> Alcotest.fail (Error.to_string error))
+  else (
+    match Agent.run ~sw ~on_yield:ignore agent "invalid pair" with
+    | Error (Error.Config (Error.InvalidConfig _)) -> ()
+    | _ -> Alcotest.fail "unpaired callbacks accepted");
+  let second = Event_bus.drain sub in
+  let started = find "agent_started" second in
+  let finished = find (if single then "agent_completed" else "agent_failed") second in
+  Alcotest.(check (option string)) "only the new start caused this result"
+    (Some started.meta.run_id) finished.meta.caused_by;
+  Alcotest.(check bool) "no outcome borrows the previous trace" false
+    (String.equal previous finished.meta.run_id);
+  List.iter (fun (e : Event_bus.event) ->
+    Alcotest.(check bool) "no event borrows the previous trace" false
+      (String.equal previous e.meta.run_id)) second;
+  Alcotest.(check bool) "no prior trace exposed as current" true
+    (Option.is_none (Agent.last_raw_trace_run agent));
+  Alcotest.(check int) "only authorized calls reached the model" (if single then 2 else 1) !calls;
+  Alcotest.(check bool) "historical trace remains queryable" true
+    (match Raw_trace.last_run trace with
+     | Some r -> String.equal previous r.worker_run_id
+     | None -> false)
+;;
+
 (* The caller's input metadata is stamped on the User message
    when AGENT_CORE creates it, on both entry points the keeper uses. *)
 let speaker_entry = Types.Input_speaker.entry (`Assoc [ "kind", `String "owner" ])
@@ -1307,6 +1456,7 @@ let test_terminal_stream_detail_preserves_canonical_response () =
   let transport, call_count =
     sequence_transport [ expected_response; text_response "must-not-run" ]
   in
+  let callbacks = ref 0 in
   let agent =
     make_agent
       ~net:env#net
@@ -1314,7 +1464,7 @@ let test_terminal_stream_detail_preserves_canonical_response () =
       ~raw_trace:trace
       ~checkpoint_sink:(fun _ -> Ok ())
       ~context_injector:None
-      ~on_run_complete:None
+      ~on_run_complete:(Some (fun _ -> incr callbacks))
       ~tool:
         (time_tool
            ~descriptor:(Tool.terminal_descriptor Tool_contract.Proven_post_effect)
@@ -1390,6 +1540,12 @@ let test_terminal_stream_detail_preserves_canonical_response () =
    | Ok `ToolsExecuted ->
      Alcotest.fail "terminal tool unexpectedly requested another turn"
    | Error error -> Alcotest.fail (Error.to_string error.error));
+  Alcotest.(check int) "single turn does not invoke the run callback" 0 !callbacks;
+  Alcotest.(check bool) "no new raw trace" true (Option.is_none (Raw_trace.last_run trace));
+  Alcotest.(check bool) "single terminal tool completes the lifecycle" true
+    (match Agent.lifecycle_snapshot agent with
+     | Some {status=Completed; current_run_id=None; finished_at=Some _; _} -> true
+     | _ -> false);
   Alcotest.(check int) "terminal detail used one provider call" 1 !call_count
 ;;
 
@@ -1500,6 +1656,13 @@ let () =
             "Advanced run emits lifecycle events"
             `Quick
             test_advanced_run_emits_lifecycle_events
+        ; Alcotest.test_case "single tool turn stays ready" `Quick test_single_tool_yield
+        ; Alcotest.test_case "nested single cancellation restores the traced parent" `Quick
+            test_nested_single_cancellation
+        ; Alcotest.test_case "validation failure owns no prior trace" `Quick
+            (test_trace_isolation ~single:false)
+        ; Alcotest.test_case "untraced single turn owns no prior trace" `Quick
+            (test_trace_isolation ~single:true)
         ; Alcotest.test_case
             "Advanced continuation does not append a user input"
             `Quick

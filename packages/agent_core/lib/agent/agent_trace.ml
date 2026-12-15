@@ -235,31 +235,9 @@ let with_raw_trace_run_classified_result
       user_prompt
       f
   =
-  (* Reset lifecycle so each run() starts fresh — allows agent reuse
-     after Completed/Failed without hitting invalid transition. *)
-  Eio.Mutex.use_rw ~protect:true agent.mu (fun () -> agent.lifecycle <- None);
-  let set_lifecycle_for_result result =
-    match result with
-    | Error err ->
-      set_lifecycle
-        agent
-        ~finished_at:(Unix.gettimeofday ())
-        ~last_error:(error_to_string err)
-        Failed
-    | Ok value ->
-      (match classify_success value with
-       | Run_completed _ ->
-         set_lifecycle agent ~finished_at:(Unix.gettimeofday ()) Completed
-       | Run_yielded _ -> set_lifecycle agent ~ready_at:(Unix.gettimeofday ()) Ready)
-  in
-  let invoke_completion_for_result result =
-    match result with
-    | Error _ -> invoke_on_run_complete agent ~ok:false
-    | Ok value ->
-      (match classify_success value with
-       | Run_completed _ -> invoke_on_run_complete agent ~ok:true
-       | Run_yielded _ -> ())
-  in
+  (* The public entry point has already retired the preceding invocation,
+     before validation or publication of the new start. *)
+  let module Law = Agent_lifecycle_laws.Invocation in
   let active_run =
     match agent.options.raw_trace with
     | None -> None
@@ -279,7 +257,9 @@ let with_raw_trace_run_classified_result
                 agent.state.config.reasoning_effort)
            ()
        with
-       | Ok active -> Some active
+       | Ok active ->
+         Agent_invocation.record_trace agent (Raw_trace.active_run_id active);
+         Some active
        | Error error ->
          report_missing_trace_record Run_start (Error error);
          None)
@@ -306,23 +286,27 @@ let with_raw_trace_run_classified_result
             :: fields))
   in
   let finalize result =
-    let final_text, stop_reason, error =
+    let final_text, stop_reason, error, outcome =
       match result with
       | Ok value ->
         (match classify_success value with
-         | Run_completed { final_text; stop_reason } -> final_text, stop_reason, None
-         | Run_yielded { stop_reason } -> None, Some stop_reason, None)
-      | Error err -> None, None, Some (error_to_string err)
+         | Run_completed { final_text; stop_reason } ->
+           final_text, stop_reason, None, Law.Answer
+         | Run_yielded { stop_reason } -> None, Some stop_reason, None, Law.Yielded)
+      | Error err ->
+        let message = error_to_string err in
+        None, None, Some message, Law.Returned_error message
     in
+    let action, notify = Law.settle Full outcome in
     (* Trace finalization precedes the completion callback. The callback sees
        the pre-terminal lifecycle; even a reserved callback/diagnostic exception
        cannot skip the lifecycle transition from the authoritative result. *)
     Fun.protect
-      ~finally:(fun () -> Eio.Cancel.protect (fun () -> set_lifecycle_for_result result))
+      ~finally:(fun () -> Agent_invocation.report agent action)
       (fun () ->
         finish_trace ~final_text ~stop_reason ~error
           ~message:"raw trace finalization failed after run result" ~fields:[];
-        invoke_completion_for_result result;
+        Option.iter (fun ok -> invoke_on_run_complete agent ~ok) notify;
         result)
   in
   match f active_run with
@@ -330,11 +314,9 @@ let with_raw_trace_run_classified_result
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     let error_msg = Error.to_string (Error.of_raised_exn exn) in
+    let action, _ = Law.settle Full (Raised error_msg) in
     Fun.protect
-      ~finally:(fun () ->
-        Eio.Cancel.protect (fun () ->
-          set_lifecycle agent ~finished_at:(Unix.gettimeofday ())
-            ~last_error:error_msg Failed))
+      ~finally:(fun () -> Agent_invocation.report agent action)
       (fun () ->
         Eio.Cancel.protect (fun () ->
           finish_trace ~final_text:None ~stop_reason:None ~error:(Some error_msg)

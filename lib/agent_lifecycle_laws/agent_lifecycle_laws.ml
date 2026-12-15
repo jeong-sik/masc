@@ -100,3 +100,50 @@ module Recovery =
               else Some (ready :: (running :: []))
   | None -> Some (ready :: (running :: []))
  end
+
+module Invocation =
+ struct
+  (** val current_trace :
+      'a1 option option -> (unit -> 'a1 option) -> 'a1 option **)
+
+  let current_trace scope snapshot =
+    match scope with
+    | Some worker -> worker
+    | None -> snapshot ()
+
+  (** val event_id : 'a1 option -> (unit -> 'a1) -> 'a1 **)
+
+  let event_id worker fresh =
+    match worker with
+    | Some id -> id
+    | None -> fresh ()
+
+  type entry =
+  | Full
+  | Single
+
+  type 'e outcome =
+  | Answer
+  | Terminal_tool
+  | Yielded
+  | Returned_error of 'e
+  | Raised of 'e
+
+  type 'e action =
+  | Finish
+  | Continue
+  | Fail of 'e
+
+  (** val settle : entry -> 'a1 outcome -> 'a1 action * bool option **)
+
+  let settle mode result =
+    let notify = fun ok -> match mode with
+                           | Full -> Some ok
+                           | Single -> None in
+    (match result with
+     | Answer -> (Finish, (notify true))
+     | Terminal_tool -> (Finish, (notify true))
+     | Yielded -> (Continue, None)
+     | Returned_error err -> ((Fail err), (notify false))
+     | Raised err -> ((Fail err), None))
+ end

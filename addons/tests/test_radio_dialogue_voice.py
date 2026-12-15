@@ -368,9 +368,12 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         # Two complete 24 kHz frames, respectively 64 and 80 kbps.
         pair = b"\xff\xf3\x84\xc0" + bytes(188) + b"\xff\xf3\x96\xc0" + bytes(237)
         path.write_bytes(pair * 160)
-        self.assertAlmostEqual(voice._probe_mp3_duration(None, path), 320 * 576 / 24000)
+        measured = voice._probe_mp3_duration(None, path)
+        self.assertAlmostEqual(measured, 320 * 576 / 24000)
         path.write_bytes(b"ID3")
-        self.assertGreater(voice._probe_mp3_duration(None, path), 0)
+        fallback = voice._probe_mp3_duration(None, path)
+        self.assertGreater(fallback, 0)
+        self.assertNotEqual(fallback, measured)
 
     async def test_short_reply_duration_uses_samples_on_render_and_cache_hit_without_ffprobe(self):
         synth = self.renderer(DialogueModel.FLASH)

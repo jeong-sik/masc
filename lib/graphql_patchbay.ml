@@ -409,6 +409,7 @@ type patch_view = {
   operator_authority : bool;
   toml : string;
   utilities : utility_view list;
+  walks : Patchbay_walks.walk list;
   cables : cable_view list;
   archetype : lane_archetype option;
   cover : string option;
@@ -1293,6 +1294,7 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
     operator_authority = doc.operator_authority;
     toml = Patchbay_toml.to_toml_string doc;
     utilities;
+    walks = doc.walks;
     cables;
     archetype = Option.map lane_archetype_of doc.archetype;
     cover = doc.cover;
@@ -2388,9 +2390,27 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype
 (* Mutation handlers                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-let toml_declares_operator_cable toml =
+(* A Keeper's draft that [Patchbay_toml.parse_toml] refuses for what only an
+   Operator declares answers as an authority refusal: read from the raw TOML,
+   any [[walks]] table or any cable into an operator port
+   ([Patchbay_toml.needs_operator_authority] on the parsed patch). *)
+let pairs_declare_walks pairs =
+  match List.assoc_opt "walks" pairs with
+  | Some (Otoml.TomlTableArray (_ :: _) | Otoml.TomlArray (_ :: _)) -> true
+  | Some
+      ( Otoml.TomlTableArray [] | Otoml.TomlArray [] | Otoml.TomlString _
+      | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+      | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlTable _
+      | Otoml.TomlInlineTable _ )
+  | None ->
+      false
+
+let toml_declares_operator_parts toml =
   match Otoml.Parser.from_string_result toml with
   | Ok (Otoml.TomlTable pairs) -> (
+      pairs_declare_walks pairs
+      ||
       match List.assoc_opt "cables" pairs with
       | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
           List.exists
@@ -2458,6 +2478,18 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
+(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
+   §3.10). The authorization records decide it, as for a running turn of that
+   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
+let is_operator_keeper keeper_name =
+  match Keeper_access.caller_of_keeper_turn keeper_name with
+  | Keeper_access.Operator_keeper_turn -> true
+  | Keeper_access.Caller (_ : Auth_gate.authenticated)
+  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Keeper_access.Unresolved_turn
+  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
+      false
+
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
     ~create_only ~id ~toml : save_patch_outcome =
@@ -2503,15 +2535,12 @@ let save_patch ~(config : Workspace_utils.config)
                     match Patchbay_toml.parse_toml ~id:valid_id toml with
                     | Error (Patchbay_toml.Invalid_schema _ as err) -> (
                         match caller with
-                        | Patchbay_toml.Keeper _ when toml_declares_operator_cable toml
+                        | Patchbay_toml.Keeper _ when toml_declares_operator_parts toml
                           ->
                             Error
                               (Save_patch_authority_denied
                                  (Patchbay_toml.auth_error_to_string
-                                    (Patchbay_toml.Operator_authority_required
-                                       "wiring in.act:<action_id> or \
-                                        in.deliberate cables requires Operator \
-                                        (CanAdmin)")))
+                                    Patchbay_toml.operator_parts_need_operator))
                         | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
                             Error
                               (Save_patch_validation_failure
@@ -2539,7 +2568,7 @@ let save_patch ~(config : Workspace_utils.config)
                                 ~existing
                                 ~group_members:
                                   (group_members_now ~config ~config_root)
-                                candidate)
+                                ~is_operator_keeper candidate)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_patch_validation_failure reason)
@@ -2549,6 +2578,12 @@ let save_patch ~(config : Workspace_utils.config)
                                      (errs
                                      |> List.map
                                           Patchbay_toml.unproduced_cable_to_string
+                                     |> String.concat "; "))
+                            | Error (Patchbay_toml.Save_walk_refused refusals) ->
+                                Error
+                                  (Save_patch_validation_failure
+                                     (refusals
+                                     |> List.map Patchbay_walks.refusal_to_string
                                      |> String.concat "; "))
                             | Error
                                 (Patchbay_toml.Save_storage_failed { step; detail })
@@ -3807,6 +3842,32 @@ let make_fields (type ctx)
                   None)
         ]
   in
+  (* A walk the patch declares. No walk runs yet (RFC
+     a-patch-cable-runs-a-named-keeper-walk §6 layer 1), so a walk has no
+     run state to read. *)
+  let walk_typ =
+    Schema.obj "PatchbayWalk"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) ->
+              Patchbay_first_class.slug_to_string w.id)
+        ; Schema.field "keeper"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) -> w.keeper)
+        ; Schema.field "tools"
+            ~typ:string_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) ->
+              List.map Patchbay_walks.walk_tool_name w.tools)
+        ; Schema.field "instructions"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) -> w.instructions)
+        ]
+  in
   let patch_typ =
     Schema.obj "PatchbayPatch"
       ~fields:
@@ -3838,6 +3899,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null utility_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.utilities)
+        ; Schema.field "walks"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null walk_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.walks)
         ; Schema.field "cables"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null cable_typ)))
             ~args:Arg.[]

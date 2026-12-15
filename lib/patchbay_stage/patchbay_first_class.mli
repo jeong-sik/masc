@@ -47,6 +47,11 @@ val parse_module_addr : string -> (module_addr, string) result
     marker precedes its dot-free port. Goal IDs follow {!Goal_id_rule} and
     Keeper names may contain dots, including the direction markers. *)
 
+val validate_keeper_name : string -> (string, string) result
+(** The rule a [keeper:<name>] address holds its name to: not blank, no
+    whitespace, no ['/'], and neither ["."] nor [".."]. The name is kept
+    verbatim. *)
+
 val equal_module_addr : module_addr -> module_addr -> bool
 
 val schedule_id_of_module_addr : module_addr -> string option

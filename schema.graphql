@@ -5329,6 +5329,7 @@ type PatchbayPatch {
   operatorAuthority: Boolean!
   toml: String!
   utilities: [PatchbayUtility!]!
+  walks: [PatchbayWalk!]!
   cables: [PatchbayCable!]!
   archetype: PatchbayLaneArchetype
   cover: String
@@ -5504,6 +5505,13 @@ enum PatchbayWakeMode {
   NOW
   AT_TICK
   CARRY
+}
+
+type PatchbayWalk {
+  id: String!
+  keeper: String!
+  tools: [String!]!
+  instructions: String!
 }
 
 enum PersonConnectMethod {

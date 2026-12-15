@@ -26,6 +26,10 @@ type patch_doc = {
       (** [[[bays]]]: stages pinned left to right, each with its modules top to
           bottom. A module a bay names needs no entry in [mounted]. *)
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
+  walks : Patchbay_walks.walk list;
+      (** [[[walks]]], in the order declared. A [walk:<id>] address in
+          [mounted], [bays] or a cable names one of these. A patch that
+          declares any walk is an Operator's ({!needs_operator_authority}). *)
   cables : Patchbay_signal.cable list;
 }
 
@@ -58,19 +62,22 @@ type parse_error =
 
 val parse_error_to_string : parse_error -> string
 
-val has_operator_authority_cable : patch_doc -> bool
-(** Return [true] when any cable in [doc.cables] targets a port for which
-    {!Patchbay_first_class.requires_operator_authority_in_port} holds:
-    [in.act:<action_id>] or [in.deliberate]. *)
+val needs_operator_authority : patch_doc -> bool
+(** Return [true] when [doc] declares what only an Operator declares: any
+    [[[walks]]] table, or any cable into a port for which
+    {!Patchbay_first_class.requires_operator_authority_in_port} holds
+    ([in.act:<action_id>], [in.deliberate] or [in.run]). *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
-    - only [[patch]], [[[utilities]]], [[[cables]]] and [[[bays]]] top-level keys;
+    - only [[patch]], [[[utilities]]], [[[walks]]], [[[cables]]] and
+      [[[bays]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
+    - each [[[walks]]] table as {!Patchbay_walks.parse_walk} reads it, and a
+      placed [walk:<id>] card only for a walk the patch declares;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
-    - any [in.act:<action_id>] or [in.deliberate] cable requires
-      [operator_authority = true];
+    - {!needs_operator_authority} requires [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}. *)
 
 val to_toml_string : patch_doc -> string
@@ -87,6 +94,10 @@ type auth_error =
 
 val auth_error_to_string : auth_error -> string
 
+val operator_parts_need_operator : auth_error
+(** The refusal of a [Keeper _] caller whose candidate
+    {!needs_operator_authority}. *)
+
 val authorize_write :
   caller:caller ->
   existing:patch_doc option ->
@@ -94,19 +105,19 @@ val authorize_write :
   (unit, auth_error) result
 (** Enforce 2-tier authority:
     - [Keeper _] cannot modify a patch whose [existing] version has
-      [operator_authority = true] or any [in.act:<action_id>] or
-      [in.deliberate] cable;
-    - [Keeper _] cannot set [operator_authority = true] or wire any
-      [in.act:<action_id>] or [in.deliberate] cable;
+      [operator_authority = true], Fusion seats, or
+      {!needs_operator_authority};
+    - [Keeper _] cannot set [operator_authority = true] or save a candidate
+      that {!needs_operator_authority} ({!operator_parts_need_operator});
     - any caller (including [Operator]) must set [operator_authority = true]
-      when {!has_operator_authority_cable} [candidate]. *)
+      when {!needs_operator_authority} [candidate]. *)
 
 val authorize_delete :
   caller:caller ->
   existing:patch_doc ->
   (unit, auth_error) result
-(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true]
-    or {!has_operator_authority_cable} [existing]. *)
+(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true],
+    [existing] has Fusion seats, or {!needs_operator_authority} [existing]. *)
 
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string
@@ -184,6 +195,10 @@ type save_error =
           a cross-patch cycle or a self-running loop. *)
   | Save_unproduced_cables of unproduced_cable list
       (** One or more cables start from an out jack that no producer rings. *)
+  | Save_walk_refused of Patchbay_walks.refusal list
+      (** The walk laws refuse one or more walks or cables of the patch
+          ({!Patchbay_walks.check}). Each refusal names a walk of this
+          patch. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -193,6 +208,7 @@ val save_atomic :
   caller:caller ->
   existing:patch_doc option ->
   group_members:(Patchbay_first_class.slug -> string list) ->
+  is_operator_keeper:(string -> bool) ->
   patch_doc ->
   (unit, save_error) result
 (** Validate patch id, 2-tier authority, static graph, source-jack runtime
@@ -213,4 +229,10 @@ val save_atomic :
     turns with no Keeper choosing a step ({!Patchbay_loop.loop_through}),
     read with the same enabled peers. [group_members group] is the names of
     the Keepers in [group] now: a cable into a group's jack counts as a
-    delivery to each. The error names the loop's cables in order. *)
+    delivery to each. The error names the loop's cables in order.
+
+    Last, an enabled patch is refused with [Save_walk_refused] when
+    {!Patchbay_walks.check}, run over the patch and the same enabled peers,
+    refuses a walk of the patch. [is_operator_keeper k] holds when [k] is a
+    registered Operator Keeper; a walk that borrows any other Keeper is
+    refused. *)

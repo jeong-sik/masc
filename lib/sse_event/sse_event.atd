@@ -188,6 +188,7 @@ type workspace_dataset_named = [
   | Account_emails <json name="account_emails">
   | Provider_usage <json name="provider_usage">
   | Provider_standing <json name="provider_standing">
+  | Runtime_alerts <json name="runtime_alerts">
   | Keeper_costs <json name="keeper_costs">
   | Runtime_probe <json name="runtime_probe">
   | Runtime_metrics <json name="runtime_metrics">

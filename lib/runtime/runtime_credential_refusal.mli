@@ -26,7 +26,9 @@
     - a Keeper attempt on a scope noted [Refused_without_reason] or
       [Every_request_refused] sends the smallest request before its own, and
       does not send its own while that one is refused. The Keeper lane order
-      does not read it.
+      does not read it;
+    - the operator alert reads {!held_for_person}, a second record kept
+      beside the last refusal under the same lock.
 
     An entry stays until a call on the same scope gets an answer; the moment
     it was noted is returned with it, so a reader sees how old the
@@ -71,6 +73,30 @@ val probe_answered : scope:Runtime_quota_window.scope -> refusal * float -> unit
 val probe_refused : scope:Runtime_quota_window.scope -> at:float -> refusal * float -> unit
 (** Promote that same observation to [Every_request_refused] only if it
     still holds when the probe finishes. *)
+
+(** A refusal only a person can clear (RFC
+    a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2 가). *)
+type for_person =
+  | Rejected_credential  (** a [Credential_rejected] was kept *)
+  | Refused_smallest_request
+      (** an [Every_request_refused] was kept, or the smallest request was
+          refused ({!probe_refused}) *)
+
+val held_for_person : scope:Runtime_quota_window.scope -> for_person option
+(** Whether [scope] needs a person. A [Credential_rejected] or
+    [Every_request_refused] noted after the scope's last answer, or a refused
+    smallest request, holds the scope; the latest of them holds it and names
+    the kind. A refusal noted before the last answer holds nothing. The hold
+    does not follow the last refusal: a 401 reported after a newer reasonless
+    refusal still holds, so the hold ends the same whatever order the reports
+    arrive in. An answer noted at or after the refusal that holds
+    ({!note_answered_at}, {!note_answered}) releases it, and so does a probe
+    answer ({!probe_answered}). A [Refused_without_reason] neither holds nor
+    releases: a 400 after a 401 leaves the scope held until an answer after
+    the 401, and a 400 alone does not hold it. The last refusal alone cannot
+    tell these apart once several changes are read at once, which is why the
+    hold is kept apart. It only feeds the operator alert: what a Keeper
+    attempt sends is decided by {!refused}. *)
 
 val refused_at : scope:Runtime_quota_window.scope -> float option
 (** When [scope] was last refused for a fact about the account

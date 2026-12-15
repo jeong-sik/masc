@@ -3237,6 +3237,7 @@
 (include stanzas/test_runtime_config_announce.inc)
 (include stanzas/test_candle_ledger_announce.inc)
 (include stanzas/test_provider_rest_announce.inc)
+(include stanzas/test_runtime_alerts.inc)
 
 (include stanzas/test_turn_preview_announce.inc)
 (include stanzas/test_verification_request_announce.inc)

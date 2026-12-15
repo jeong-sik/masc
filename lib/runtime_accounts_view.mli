@@ -22,6 +22,9 @@ type account =
         (** ["account:N"], numbered per read: two reads are two numberings. *)
   ; scope_id : string
         (** The opaque id Setup groups, Runtime and Usage history share. *)
+  ; scope : Runtime_quota_window.scope
+        (** The scope [scope_id] names, for a reader that looks the scope up
+            in a process table ({!Runtime_credential_refusal}). *)
   ; credential_source : Runtime_quota_window.source
         (** A reference to where the credential lives, never the secret. *)
   ; runtime_ids : string list

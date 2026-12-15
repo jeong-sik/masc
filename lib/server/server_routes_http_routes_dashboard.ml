@@ -452,6 +452,38 @@ let add_routes ~sw ~clock router =
              ~generated_at_iso:(Masc_domain.now_iso ())
          in
          Http.Response.json_value ~compress:true ~request:req json reqd)
+  (* What only a person can clear (RFC
+     a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2).
+     The list names account scopes, so it takes the accounts read's
+     permission. *)
+  |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/runtime/alerts" (fun state _agent_name req reqd ->
+         (* One workspace scope names the list and is the one it was read
+            under: a read crossing a workspace replacement is refused. *)
+         let expected_instances = Httpun.Headers.get_multi req.headers Sse_wire.instance_header in
+         match
+           Server_observer_scope.read_if_current ~state ~expected_instances
+             ~read:(fun config -> Server_runtime_alerts.current ~config ~now:(Time_compat.now ()))
+         with
+         | Ok (instance_id, Ok alerts) ->
+           Http.Response.json_value ~compress:true ~request:req
+             ~extra_headers:[ Sse_wire.instance_header, instance_id ]
+             (Server_runtime_alerts.to_json ~instance_id alerts) reqd
+         | Ok ((_ : string), Error Server_runtime_alerts.Authorization_unreadable) ->
+           Http.Response.json_value ~status:`Service_unavailable ~request:req
+             (`Assoc
+                [ "error", `String "the authorization zone cannot say which Keepers are the operator's" ])
+             reqd
+         | Error error ->
+           let status, code =
+             match error with
+             | Server_observer_scope.Ambiguous_instance ->
+               `Bad_request, Server_refusal.Code.(Observer Observer_instance_ambiguous)
+             | Instance_mismatch | Scope_changed ->
+               `Conflict, Server_refusal.Code.(Observer Observer_instance_changed)
+           in
+           Http.Response.json_value ~status ~request:req
+             (`Assoc [ Server_refusal.code_field code; "error", `String "observer generation unavailable" ])
+             reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client" (fun state _agent_name req reqd ->
            let keeper_name =
              Option.value

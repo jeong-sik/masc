@@ -8,6 +8,7 @@ type provider_ref =
 type account =
   { label : string
   ; scope_id : string
+  ; scope : Runtime_quota_window.scope
   ; credential_source : Runtime_quota_window.source
   ; runtime_ids : string list
   ; credential_state : Runtime_credential_state.t
@@ -135,6 +136,7 @@ let account_of ~now ~runtimes index (group : group) : account =
   let usage = Usage.state ~scope:group.scope in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
+  ; scope = group.scope
   ; credential_source = group.source
   ; runtime_ids = group.members
   ; credential_state = Runtime_credential_state.best group.states

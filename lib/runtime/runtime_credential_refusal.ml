@@ -7,7 +7,22 @@ type refusal =
   | Refused_without_reason
   | Every_request_refused
 
+type for_person =
+  | Rejected_credential
+  | Refused_smallest_request
+
 let refusals : (Runtime_quota_window.scope, refusal * float) Hashtbl.t = Hashtbl.create 4
+
+(* The scopes a refusal only a person can clear holds, beside [refusals] and
+   under the same lock, with the time of that refusal. A hold is the latest
+   such refusal noted after the last answer. It reads the answers as the table
+   does, but not the table's last refusal, which a newer reasonless refusal
+   may be: a 401 reported late, behind that refusal, still holds. So the hold
+   ends the same whatever order the reports arrive in. Its time is never later
+   than the last refusal's, so an answer that releases the last refusal
+   releases the hold; an answer between a 401 and a newer reasonless refusal
+   releases the hold alone. *)
+let held : (Runtime_quota_window.scope, for_person * float) Hashtbl.t = Hashtbl.create 4
 let mu = Stdlib.Mutex.create ()
 
 module Scope = struct
@@ -22,13 +37,24 @@ module Settled = Runtime_scope_answers.Make (Scope)
    so a note reports to the rest observer as the other standing stores do. *)
 let note_refused ~scope ~at refusal =
   Stdlib.Mutex.protect mu (fun () ->
-    match refusal, Hashtbl.find_opt refusals scope with
-    | _, _ when not (Answers.after_answer scope at && Settled.eligible scope at) -> ()
-    | _, Some (_, held_at) when Float.compare at held_at < 0 -> ()
-    | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
-    | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
-    | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
-      Hashtbl.replace refusals scope (refusal, at));
+    let admitted = Answers.after_answer scope at && Settled.eligible scope at in
+    (match refusal, Hashtbl.find_opt refusals scope with
+     | _, _ when not admitted -> ()
+     | _, Some (_, held_at) when Float.compare at held_at < 0 -> ()
+     | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
+     | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
+     | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
+       Hashtbl.replace refusals scope (refusal, at));
+    let hold cause =
+      match Hashtbl.find_opt held scope with
+      | Some (_, hold_at) when Float.compare at hold_at < 0 -> ()
+      | Some (_ : for_person * float) | None -> Hashtbl.replace held scope (cause, at)
+    in
+    match admitted, refusal with
+    | true, Credential_rejected -> hold Rejected_credential
+    | true, Every_request_refused -> hold Refused_smallest_request
+    | true, Refused_without_reason
+    | false, (Credential_rejected | Refused_without_reason | Every_request_refused) -> ());
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 (* Answers are frequent; only one that removed a refusal reports. *)
@@ -37,11 +63,16 @@ let note_answered_at ~answered_at ~scope =
     Stdlib.Mutex.protect mu (fun () ->
       Answers.remember scope answered_at;
       if Float.equal answered_at Float.infinity then Settled.forget scope;
-      match Hashtbl.find_opt refusals scope with
-      | Some (_, at) when Float.compare at answered_at <= 0 ->
-        Hashtbl.remove refusals scope;
-        true
-      | Some _ | None -> false)
+      let release table =
+        match Hashtbl.find_opt table scope with
+        | Some (_, at) when Float.compare at answered_at <= 0 ->
+          Hashtbl.remove table scope;
+          true
+        | Some _ | None -> false
+      in
+      let refusal_removed = release refusals in
+      let hold_removed = release held in
+      refusal_removed || hold_removed)
   in
   if removed then Runtime_candidate_backpressure.notify_rest_recorded ()
 
@@ -66,11 +97,16 @@ let probe_answered ~scope observed =
     (* A probe discharges the captured receipt only. A different refusal
        at the same time can still be current. *)
     Settled.remember scope (snd observed);
-    Hashtbl.remove refusals scope)
+    Hashtbl.remove refusals scope;
+    Hashtbl.remove held scope)
 
 let probe_refused ~scope ~at observed =
   resolve_probe ~scope ~observed (fun () ->
-    Hashtbl.replace refusals scope (Every_request_refused, at))
+    Hashtbl.replace refusals scope (Every_request_refused, at);
+    Hashtbl.replace held scope (Refused_smallest_request, at))
+
+let held_for_person ~scope =
+  Stdlib.Mutex.protect mu (fun () -> Option.map fst (Hashtbl.find_opt held scope))
 
 let refused_at ~scope =
   match refused ~scope with
@@ -79,17 +115,26 @@ let refused_at ~scope =
 
 module For_testing = struct
   type snapshot =
-    (Runtime_quota_window.scope * (refusal * float)) list *
-    Answers.snapshot * Settled.snapshot
+    { refusals : (Runtime_quota_window.scope * (refusal * float)) list
+    ; held : (Runtime_quota_window.scope * (for_person * float)) list
+    ; answers : Answers.snapshot
+    ; settled : Settled.snapshot
+    }
 
   let snapshot () =
     Stdlib.Mutex.protect mu (fun () ->
-      List.of_seq (Hashtbl.to_seq refusals), Answers.snapshot (), Settled.snapshot ())
+      { refusals = List.of_seq (Hashtbl.to_seq refusals)
+      ; held = List.of_seq (Hashtbl.to_seq held)
+      ; answers = Answers.snapshot ()
+      ; settled = Settled.snapshot ()
+      })
 
-  let restore (entries, answers, settled) =
+  let restore saved =
     Stdlib.Mutex.protect mu (fun () ->
-      Answers.restore answers;
-      Settled.restore settled;
+      Answers.restore saved.answers;
+      Settled.restore saved.settled;
       Hashtbl.reset refusals;
-      List.iter (fun (scope, entry) -> Hashtbl.replace refusals scope entry) entries)
+      Hashtbl.reset held;
+      List.iter (fun (scope, entry) -> Hashtbl.replace refusals scope entry) saved.refusals;
+      List.iter (fun (scope, entry) -> Hashtbl.replace held scope entry) saved.held)
 end

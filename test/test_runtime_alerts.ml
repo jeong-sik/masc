@@ -1,0 +1,361 @@
+(* The operator alerts (RFC
+   a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2,
+   단계 2): an account only a person can clear, an assignment whose walk has
+   no candidate it may call, and the notice the server sends when that list
+   changes. *)
+
+open Alcotest
+open Masc
+
+let own_id = "own_a.wide_model"
+let spare_id = "spare_c.wide_model"
+let elsewhere_id = "elsewhere_e.wide_model"
+
+(* Three providers, so three account scopes. Inline keys keep every account
+   configured: only the facts a case writes can raise an account alert. The
+   capabilities table keeps the model known to the catalog check that a
+   config commit runs, so a commit keeps all three runtimes. *)
+let runtime_toml =
+  {|
+[runtime]
+default = "own_a.wide_model"
+spare = "reserve"
+
+[runtime.lanes.reserve]
+candidates = [ "spare_c.wide_model" ]
+
+[providers.own_a]
+display-name = "Own A"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+credentials = { type = "inline", value = "alerts-own-key" }
+
+[providers.spare_c]
+display-name = "Spare C"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:3"
+credentials = { type = "inline", value = "alerts-spare-key" }
+
+[providers.elsewhere_e]
+display-name = "Elsewhere E"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:5"
+credentials = { type = "inline", value = "alerts-elsewhere-key" }
+
+[models.wide_model]
+api-name = "wide-model"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[models.wide_model.capabilities]
+supports-tool-choice = true
+
+[own_a.wide_model]
+is-default = true
+
+[spare_c.wide_model]
+
+[elsewhere_e.wide_model]
+|}
+;;
+
+(* Long enough for the fiber to wake on an idle machine. *)
+let signal_wait_s = 5.0
+
+(* How long a case listens to show that nothing was announced. *)
+let quiet_wait_s = 0.5
+
+(* Long enough that a rest written in a case does not end during it. *)
+let rest_s = 3600.0
+
+let scope_of runtime_id =
+  match Runtime.quota_scope_of_runtime_id runtime_id with
+  | Some scope -> scope
+  | None -> failf "%s has no quota scope" runtime_id
+;;
+
+let cause_name = function
+  | Server_runtime_alerts.Credential_rejected -> "credential_rejected"
+  | Every_request_refused -> "every_request_refused"
+  | Key_unreadable -> "key_unreadable"
+;;
+
+let current_alerts ~config =
+  match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
+  | Ok alerts -> alerts
+  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alert list could not be read"
+;;
+
+let accounts_needing_a_person ~config =
+  current_alerts ~config
+  |> List.filter_map (function
+    | Server_runtime_alerts.Account_needs_person { scope_id; runtime_ids; cause } ->
+      Some (scope_id, (runtime_ids, cause_name cause))
+    | No_callable_candidate _ -> None)
+;;
+
+(* Each assignment with the candidate whose stated release comes first. *)
+let assignments_with_nothing_to_call ~config =
+  current_alerts ~config
+  |> List.filter_map (function
+    | Server_runtime_alerts.No_callable_candidate
+        { assignment_id; release_runtime_id; keepers; release_at = (_ : float) } ->
+      Some (assignment_id, release_runtime_id, keepers)
+    | Account_needs_person _ -> None)
+;;
+
+let observed_refusal scope =
+  match Runtime_credential_refusal.refused ~scope with
+  | Some observed -> observed
+  | None -> fail "no refusal to probe"
+;;
+
+let load_runtime path =
+  Out_channel.with_open_bin path (fun oc -> output_string oc runtime_toml);
+  match Runtime.init_default ~config_path:path with
+  | Ok () -> ()
+  | Error detail -> failf "runtime.toml did not load: %s" detail
+;;
+
+let with_runtime f =
+  let saved = Runtime.For_testing.snapshot () in
+  let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-" "") in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore saved;
+      Runtime_quota_window.reset_for_testing ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      load_runtime (Filename.concat base_path "runtime.toml");
+      f ~config:(Workspace.default_config base_path))
+;;
+
+let accounts = list (pair string (pair (list string) string))
+
+(* The way production learns it: a reasonless 400, then the probe's smallest
+   request refused the same way. *)
+let test_a_refused_smallest_request_holds_its_account_until_an_answer () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "every_request_refused") ] in
+  check accounts "nothing holds the account yet" [] (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:1. Refused_without_reason;
+  Runtime_credential_refusal.probe_refused ~scope ~at:2. (observed_refusal scope);
+  check accounts "a refused smallest request holds it" held (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:3. Refused_without_reason;
+  check accounts "a reasonless 400 after it keeps it held" held
+    (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_answered_at ~answered_at:4. ~scope;
+  check accounts "an answer releases it" [] (accounts_needing_a_person ~config)
+;;
+
+(* A probe answers for the refusal it observed. A refusal noted while it ran
+   is newer than that answer. *)
+let test_a_probe_answer_releases_only_the_refusal_it_observed () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  Runtime_credential_refusal.note_refused ~scope ~at:1. Refused_without_reason;
+  Runtime_credential_refusal.probe_refused ~scope ~at:2. (observed_refusal scope);
+  let observed = observed_refusal scope in
+  Runtime_credential_refusal.note_refused ~scope ~at:3. Credential_rejected;
+  Runtime_credential_refusal.probe_answered ~scope observed;
+  check accounts "a refusal noted while the probe ran keeps it held"
+    [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ]
+    (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.probe_answered ~scope (observed_refusal scope);
+  check accounts "a probe answer releases it" [] (accounts_needing_a_person ~config)
+;;
+
+(* Reports can arrive late, so the table orders answers and refusals by the
+   time each was noted. A hold goes with its own 401: an answer noted before
+   the 401 leaves it, a 401 noted before the last answer holds nothing, and an
+   answer after the 401 releases it even when a newer reasonless 400 stays the
+   last refusal. *)
+let test_a_hold_goes_with_the_time_of_its_own_refusal () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ] in
+  Runtime_credential_refusal.note_refused ~scope ~at:10. Credential_rejected;
+  Runtime_credential_refusal.note_answered_at ~answered_at:5. ~scope;
+  check accounts "an answer noted before the 401" held (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:30. Refused_without_reason;
+  Runtime_credential_refusal.note_answered_at ~answered_at:20. ~scope;
+  check accounts "an answer after the 401, reported after a newer reasonless 400" []
+    (accounts_needing_a_person ~config);
+  check bool "the reasonless 400 stays the last refusal" true
+    (Option.is_some (Runtime_credential_refusal.refused ~scope));
+  Runtime_credential_refusal.note_refused ~scope ~at:15. Credential_rejected;
+  check accounts "a 401 noted before the last answer" [] (accounts_needing_a_person ~config)
+;;
+
+(* Reports can reach the table in any order, and the hold ends the same: the
+   latest 401 that no answer has met holds the account, here the one at 15. *)
+let test_a_hold_ends_the_same_whatever_order_the_reports_arrive_in () =
+  let module R = Runtime_credential_refusal in
+  let in_time_order =
+    [ `Refused (10., R.Credential_rejected); `Answered 12.
+    ; `Refused (15., R.Credential_rejected); `Refused (20., R.Refused_without_reason) ]
+  and out_of_order =
+    [ `Refused (10., R.Credential_rejected); `Refused (20., R.Refused_without_reason)
+    ; `Refused (15., R.Credential_rejected); `Answered 12. ]
+  in
+  List.iter
+    (fun (name, reports) ->
+       with_runtime @@ fun ~config ->
+       let scope = scope_of own_id in
+       List.iter
+         (function
+           | `Refused (at, refusal) -> R.note_refused ~scope ~at refusal
+           | `Answered at -> R.note_answered_at ~answered_at:at ~scope)
+         reports;
+       let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ] in
+       check accounts (name ^ ": the 401 at 15 holds it") held (accounts_needing_a_person ~config);
+       R.note_answered_at ~answered_at:14. ~scope;
+       check accounts (name ^ ": an answer before 15 leaves it") held
+         (accounts_needing_a_person ~config);
+       R.note_answered_at ~answered_at:15. ~scope;
+       check accounts (name ^ ": an answer at 15 releases it") [] (accounts_needing_a_person ~config))
+    [ "in time order", in_time_order; "out of order", out_of_order ]
+;;
+
+(* The cases a last-refusal read cannot tell apart once several changes reach
+   the reader in one wake. *)
+let test_a_reasonless_refusal_holds_no_account_by_itself () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  Runtime_credential_refusal.note_refused ~scope ~at:1. Refused_without_reason;
+  check accounts "a reasonless 400 alone holds nothing" [] (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:2. Credential_rejected;
+  Runtime_credential_refusal.note_refused ~scope ~at:3. Refused_without_reason;
+  check accounts "a 401 and then a reasonless 400 hold it"
+    [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ]
+    (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_answered_at ~answered_at:4. ~scope;
+  Runtime_credential_refusal.note_refused ~scope ~at:5. Refused_without_reason;
+  check accounts "an answer and then a reasonless 400 hold nothing" []
+    (accounts_needing_a_person ~config)
+;;
+
+let test_a_payment_refusal_raises_no_alert () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  Runtime_quota_window.note_observed_exhausted ~scope ~source:Payment_refused;
+  check accounts "a payment refusal" [] (accounts_needing_a_person ~config);
+  Runtime_quota_window.note_succeeded ~scope;
+  Runtime_quota_window.note_observed_exhausted ~scope ~source:Payment_refused;
+  check accounts "the same refusal after an answer" [] (accounts_needing_a_person ~config)
+;;
+
+let register_keeper ~base_path name =
+  match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+  | Ok meta -> ignore (Keeper_registry.For_testing.register ~base_path name meta)
+  | Error error -> failf "meta fixture: %s" error
+;;
+
+let rest runtime_id =
+  Runtime_quota_window.note_exhausted ~scope:(scope_of runtime_id)
+    ~source:Provider_quota_refused ~resets_at:(Unix.gettimeofday () +. rest_s)
+;;
+
+let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_keepers_move () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-fiber-" "") in
+  let original = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore original;
+      Runtime_candidate_backpressure.install_rest_observer ignore;
+      Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
+      Runtime_quota_window.reset_for_testing ();
+      Keeper_registry.For_testing.clear ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      let path = Filename.concat base_path "runtime.toml" in
+      load_runtime path;
+      let config = Workspace.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      register_keeper ~base_path "alpha";
+      let notices = Eio.Stream.create max_int in
+      let alerts_name =
+        Workspace_dataset_event.dataset_to_wire Workspace_dataset_event.Runtime_alerts
+      in
+      let id = "runtime-alerts" in
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+        ~callback:(fun (event : Sse.external_event) ->
+          match
+            ( Json_util.assoc_string_opt "type" event.ext_payload
+            , Json_util.assoc_string_opt "dataset" event.ext_payload )
+          with
+          | Some kind, Some dataset
+            when String.equal kind Workspace_dataset_event.event_type
+                 && String.equal dataset alerts_name ->
+            Eio.Stream.add notices ()
+          | (Some _ | None), (Some _ | None) -> ())
+        ();
+      Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
+        Eio.Switch.run @@ fun sw ->
+        Server_provider_rest_broadcast.install ~sw ~clock ~config;
+        let expect_notice label =
+          match
+            Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take notices))
+          with
+          | Ok () -> ()
+          | Error `Timeout -> failf "%s: no alerts notice" label
+        in
+        let expect_quiet label =
+          match
+            Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take notices))
+          with
+          | Ok () -> failf "%s: an alerts notice" label
+          | Error `Timeout -> ()
+        in
+        let walks = list (triple string string (list string)) in
+        rest own_id;
+        expect_quiet "the spare candidate can still be called";
+        check walks "nothing to tell while the spare answers" []
+          (assignments_with_nothing_to_call ~config);
+        rest spare_id;
+        expect_notice "every candidate rests";
+        check walks "the assignment the Keeper walks, released first by its own candidate"
+          [ own_id, own_id, [ "alpha" ] ]
+          (assignments_with_nothing_to_call ~config);
+        Runtime_candidate_backpressure.notify_rest_recorded ();
+        expect_quiet "the same list read again";
+        (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:elsewhere_id () with
+         | Ok (_ : Runtime.config_commit_receipt) -> ()
+         | Error detail -> failf "moving the default: %s" detail);
+        expect_notice "the commit that moves the Keeper";
+        check bool "the old assignment still rests" true
+          (Runtime_quota_window.is_exhausted ~scope:(scope_of own_id) ~now:(Unix.gettimeofday ()));
+        check walks "the Keeper's new walk can be called" []
+          (assignments_with_nothing_to_call ~config)))
+;;
+
+let () =
+  run
+    "runtime_alerts"
+    [ ( "accounts"
+      , [ test_case "a refused smallest request holds its account until an answer" `Quick
+            test_a_refused_smallest_request_holds_its_account_until_an_answer
+        ; test_case "a probe answer releases only the refusal it observed" `Quick
+            test_a_probe_answer_releases_only_the_refusal_it_observed
+        ; test_case "a hold goes with the time of its own refusal" `Quick
+            test_a_hold_goes_with_the_time_of_its_own_refusal
+        ; test_case "a hold ends the same whatever order the reports arrive in" `Quick
+            test_a_hold_ends_the_same_whatever_order_the_reports_arrive_in
+        ; test_case "a reasonless refusal holds no account by itself" `Quick
+            test_a_reasonless_refusal_holds_no_account_by_itself
+        ; test_case "a payment refusal raises no alert" `Quick
+            test_a_payment_refusal_raises_no_alert
+        ] )
+    ; ( "assignments"
+      , [ test_case
+            "an assignment alerts while nothing can be called and stops when its Keepers move"
+            `Quick
+            test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_keepers_move
+        ] )
+    ]
+;;

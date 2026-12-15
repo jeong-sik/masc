@@ -72,12 +72,15 @@ const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
 export type RuntimeAccountCause = 'credential_rejected' | 'every_request_refused' | 'key_unreadable'
 
 /** One alert of the operator's runtime alert list. */
+/** The server sends a subject's names only when there is at least one. */
+export type NonEmptyNames = readonly [string, ...string[]]
+
 export type RuntimeAlertRow =
   | {
     readonly kind: 'account_needs_person'
     readonly scopeId: string
     /** The runtimes that use the account: the scope id is opaque. */
-    readonly runtimeIds: readonly string[]
+    readonly runtimeIds: NonEmptyNames
     readonly cause: RuntimeAccountCause
   }
   | {
@@ -86,7 +89,7 @@ export type RuntimeAlertRow =
     /** Epoch milliseconds: the earliest release a provider stated. */
     readonly releaseAt: number
     readonly releaseRuntimeId: string
-    readonly keepers: readonly string[]
+    readonly keepers: NonEmptyNames
   }
 
 export interface RuntimeAlertsFeed {

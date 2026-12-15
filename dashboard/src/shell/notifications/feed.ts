@@ -23,7 +23,8 @@ import { fetchScheduledAutomationFeedPage } from '../../workspaces/work/schedule
 import { taskTopics } from '../../workspaces/work/task-sources'
 import type { RejectionDelivery, TaskStatus, UnansweredRejection } from '../../workspaces/work/types'
 import type {
-  AskResolutionFeed, BoardFeedPost, OpenAskFeedRow, RuntimeAccountCause, RuntimeAlertRow, RuntimeAlertsFeed,
+  AskResolutionFeed, BoardFeedPost, NonEmptyNames, OpenAskFeedRow, RuntimeAccountCause, RuntimeAlertRow,
+  RuntimeAlertsFeed,
   TaskFeedItem,
 } from './diff'
 
@@ -216,15 +217,15 @@ function isRuntimeAccountCause(value: unknown): value is RuntimeAccountCause {
   return value === 'credential_rejected' || value === 'every_request_refused' || value === 'key_unreadable'
 }
 
-function isStringList(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item): item is string => typeof item === 'string')
+function isNames(value: unknown): value is NonEmptyNames {
+  return Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')
 }
 
 function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
   if (!isRecord(raw)) throw new Error('a runtime alert is unreadable')
   if (raw.kind === 'account_needs_person') {
     const runtimeIds = raw.runtime_ids
-    if (typeof raw.scope_id !== 'string' || !isStringList(runtimeIds) || !isRuntimeAccountCause(raw.cause)) {
+    if (typeof raw.scope_id !== 'string' || !isNames(runtimeIds) || !isRuntimeAccountCause(raw.cause)) {
       throw new Error('an account alert is unreadable')
     }
     return { kind: 'account_needs_person', scopeId: raw.scope_id, runtimeIds, cause: raw.cause }
@@ -235,7 +236,7 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
       typeof raw.assignment_id !== 'string'
       || typeof raw.release_at !== 'number' || !Number.isFinite(raw.release_at)
       || typeof raw.release_runtime_id !== 'string'
-      || !isStringList(keepers)
+      || !isNames(keepers)
     ) {
       throw new Error('an assignment alert is unreadable')
     }

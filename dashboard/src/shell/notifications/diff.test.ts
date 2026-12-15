@@ -368,7 +368,7 @@ describe('NotificationDiffer · runtime alerts', () => {
       [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/observability/model-lanes'],
     ])
     expect(raised[0]!.body).toContain('alpha, beta')
-    const moved = { ...assignment, releaseAt: assignment.releaseAt + 60_000, keepers: ['alpha'] }
+    const moved: RuntimeAlertRow = { ...assignment, releaseAt: assignment.releaseAt + 60_000, keepers: ['alpha'] }
     const otherCause: RuntimeAlertRow = { ...account, cause: 'every_request_refused' }
     expect(read(differ, 'inst-1', [otherCause, moved], OBSERVED + 2)).toEqual([])
     expect(read(differ, 'inst-1', [moved], OBSERVED + 3).map((seed) => [seed.id, seed.title, seed.href])).toEqual([

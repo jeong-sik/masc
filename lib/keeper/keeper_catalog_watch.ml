@@ -21,8 +21,10 @@ let run ~clock ~heartbeat_s ~opening_timeout_s ~authorized ~heartbeat ~prepare
          | Mcp_client_listen.Acknowledged _ -> acknowledged := true
          | Tools_changed | Resources_changed | Prompts_changed | Resource_updated _ -> ());
         on_event event in
-      match feed.listen ~transport ~max_frame_bytes ~resources ~on_event:emit with
-      | Mcp_client_listen.Stopped -> if feed.current () then Viewer_closed else Access_changed
+      let ending = feed.listen ~transport ~max_frame_bytes ~resources ~on_event:emit in
+      if not (feed.current ()) then Access_changed else
+      match ending with
+      | Mcp_client_listen.Stopped -> Viewer_closed
       | (Unsupported | Refused _ | Invalid_stream | Frame_too_large | Disconnected
         | Cancelled | Completed) as reason -> Remote reason
   in

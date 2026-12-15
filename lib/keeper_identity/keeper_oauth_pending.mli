@@ -60,6 +60,12 @@ val capture_attachment :
 (** Capture before reading credentials or beginning asynchronous work. This is
     a publication precondition, not permission to invoke a remote tool. *)
 val attachment_scope : attachment -> scope
+val attachment_revision : attachment -> string
+(** An opaque process-local name for this credential revision. Repeated
+    captures see the same id until renewal, login or retirement. A token
+    replacement changes it even when the catalog is unchanged. Compare it
+    with a fresh authorized capture, never use it to grant access. *)
+
 val catalog_scope : catalog_publication -> scope
 val attachment_current : attachment -> bool
 val same_attachment : attachment -> attachment -> bool

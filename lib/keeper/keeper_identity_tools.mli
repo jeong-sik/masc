@@ -489,14 +489,15 @@ type catalog_watch = private {
 }
 
 val prepare_catalog_watch :
-  transports:transports -> config:Workspace.config -> keeper_name:string ->
+  post:Mcp_client.post -> config:Workspace.config -> keeper_name:string ->
   provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t ->
-  discovered_at:float -> authorized:(unit -> bool) -> now:(unit -> float) ->
+  discovered_at:float -> revision:string -> authorized:(unit -> bool) -> now:(unit -> float) ->
   (catalog_watch, catalog_watch_error) result
 (** A read-only stream bound to the account whose catalog the operator
     selected. Recheck the active principal, service switch, credential and
     attachment on every send and observed event. The caller rechecks
-    [current] on quiet streams as well. No implicit catalog refresh. *)
+    [current] on quiet streams as well. An expired bearer requires login.
+    A watch never renews a credential or refreshes the catalog. *)
 
 val identity_dirname : string
 (** The directory {!identity_dir} names below [<base>/.masc]. *)

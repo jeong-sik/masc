@@ -2118,9 +2118,13 @@ let catalog_watch_fixture () =
   let provider_id = provider.Provider.id and config = switch_config base_path in
   write_catalog ~base_path ~keeper_name [tool "getJiraIssue"];
   project_token ~base_path;
+  let now = ref 1786000000. in
+  let selected = Keeper_oauth_pending.capture_attachment
+      (Keeper_oauth_pending.for_base_path base_path) ~keeper:keeper_name ~provider_id ~account in
+  let revision = Keeper_oauth_pending.attachment_revision selected in
   let prepare ~authorized ~discovered_at ~send =
-    Identity_tools.prepare_catalog_watch ~transports:(transports_of_post send)
-      ~config ~keeper_name ~provider ~account ~authorized ~discovered_at ~now:(fun () -> 1786000000.) in
+    Identity_tools.prepare_catalog_watch ~post:(transports_of_post send).mcp_post
+      ~config ~keeper_name ~provider ~account ~authorized ~discovered_at ~revision ~now:(fun () -> !now) in
   let disable () = Switch.set config ~actor:"switch-test" ~keeper_name ~provider_id ~enabled:false |> Result.get_ok in
   let retire () =
     Keeper_oauth_pending.retire_scope (Keeper_oauth_pending.for_base_path base_path)
@@ -2128,7 +2132,14 @@ let catalog_watch_fixture () =
   let rotate () =
     Projection.set_env_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
       ~name:provider.access_token_env ~value:"replacement" |> Result.get_ok in
-  { Keeper_catalog_watch_cases.prepare; disable; retire; rotate }
+  let expires at =
+    Projection.set_env_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
+      ~name:provider.expires_at_env ~value:(Printf.sprintf "%.0f" at) |> Result.get_ok in
+  let republish () =
+    match Keeper_oauth_pending.publish_renewal selected ~write:(fun () -> Ok ()) with
+    | Published _ -> ()
+    | Publication_superseded | Publication_failed _ -> Alcotest.fail "fixture renewal failed" in
+  { Keeper_catalog_watch_cases.prepare; disable; retire; rotate; expires; now; republish }
 
 let () =
   Alcotest.run "keeper_identity_tools"

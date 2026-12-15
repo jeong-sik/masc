@@ -13,6 +13,9 @@ type fixture = {
   disable : unit -> unit;
   retire : unit -> unit;
   rotate : unit -> unit;
+  expires : float -> unit;
+  now : float ref;
+  republish : unit -> unit;
 }
 
 let offered = { Wire.empty_subscription_filter with tools_list_changed = true }
@@ -34,15 +37,18 @@ let prepare ?(during=Fun.id) ?(authorized=fun () -> true) ?(discovered_at=sent_t
   in
   env.prepare ~authorized ~discovered_at ~send
 
-let stream ?(acknowledge=true) f =
+let stream ?(acknowledge=true) ?(close=`Change) f =
   let stream ~url:_ ~headers:_ ~body ~on_response ~on_chunk =
     let id = Yojson.Safe.from_string body |> Yojson.Safe.Util.member "id" in
     let send json = on_chunk ("data: " ^ Yojson.Safe.to_string json ^ "\n\n") in
     on_response ~status:200 ~headers:["content-type","text/event-stream"];
     if acknowledge then send (Server.acknowledgement ~subscription_id:id offered);
     f ();
-    send (Wire.tag_notification_with_subscription ~subscription_id:id
-            (Wire.jsonrpc_notification "notifications/tools/list_changed"))
+    match close with
+    | `Complete -> send (Server.completion ~subscription_id:id)
+    | `Disconnect -> ()
+    | `Change -> send (Wire.tag_notification_with_subscription ~subscription_id:id
+          (Wire.jsonrpc_notification "notifications/tools/list_changed"))
   in { Listen.stream }
 
 let refuses_obsolete fixture () =
@@ -53,7 +59,21 @@ let refuses_obsolete fixture () =
   check bool "stale catalog selection" true
     (prepare ~discovered_at:0. ~during:no_send env = Error Tools.Watch_changed);
   check bool "disconnect during discovery" true
-    (prepare ~during:env.retire env = Error Tools.Watch_changed)
+    (prepare ~during:env.retire env = Error Tools.Watch_changed);
+  let expired = fixture () in
+  expired.expires sent_time;
+  check bool "expired login never opens the stream" true
+    (prepare ~during:no_send expired = Error Tools.Watch_login_required);
+  let near = fixture () in
+  near.expires (sent_time +. 1.);
+  let feed = prepare near |> Result.get_ok in
+  check bool "no implicit renewal in the renewal window" true (feed.current ());
+  near.now := sent_time +. 1.;
+  check bool "expiry stops the stream" false (feed.current ());
+  let changed = fixture () in
+  changed.republish ();
+  check bool "new attachment cannot reuse prior selection" true
+    (prepare ~during:no_send changed = Error Tools.Watch_changed)
 
 let revocation fixture () =
   List.iter (fun (name, action) ->
@@ -69,8 +89,20 @@ let revocation fixture () =
     check bool "lease no longer current" false (watch.current ()))
     ["logout", (fun _ current -> current := false);
      "operator switch", (fun env _ -> env.disable ());
+     "same credential republished", (fun env _ -> env.republish ());
      "external credential change", (fun env _ -> env.rotate ());
      "disconnect", (fun env _ -> env.retire ())]
+
+let retired_at_close fixture () =
+  Eio_main.run @@ fun env ->
+  List.iter (fun close ->
+    let state = fixture () in
+    let ending = Watch.run ~clock:(Eio.Stdenv.clock env) ~heartbeat_s:30. ~opening_timeout_s:30.
+        ~authorized:(fun () -> true) ~heartbeat:(fun () -> true)
+        ~prepare:(fun () -> prepare state) ~transport:(stream ~close state.retire)
+        ~max_frame_bytes:4096 ~resources:[] ~on_event:(fun _ -> true) in
+    check bool "retirement supersedes remote ending" true (ending = Watch.Access_changed))
+    [`Complete; `Disconnect]
 
 let silent fixture () =
   Eio_main.run @@ fun _ ->
@@ -104,5 +136,6 @@ let silent fixture () =
 let cases fixture = "live catalog watch", [
   test_case "sends only for a current, authorized selection" `Quick (refuses_obsolete fixture);
   test_case "switch, credential, disconnect and logout invalidate a stream" `Quick (revocation fixture);
+  test_case "recheck access on remote completion" `Quick (retired_at_close fixture);
   test_case "silent opening and idle disconnection cancel the request" `Quick (silent fixture);
 ]

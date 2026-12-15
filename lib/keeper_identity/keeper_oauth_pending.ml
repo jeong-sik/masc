@@ -37,10 +37,16 @@ type entry = {
   status : status;
 }
 
+(* This cell is the existing physical revision. Its optional, immutable
+   display id is minted only for clients that need to pin a selection.
+   It contains no credential bytes and is never an access grant. *)
+type credential_revision = string option Atomic.t
+let fresh_revision () = Atomic.make None
+
 type scope_state = {
   latest_start : admission;
   epoch : unit ref;
-  credential_revision : unit ref;
+  credential_revision : credential_revision;
   catalog_revision : unit ref;
 }
 
@@ -64,7 +70,7 @@ type attachment = {
   owner : t;
   scope : scope;
   epoch : unit ref;
-  credential_revision : unit ref;
+  credential_revision : credential_revision;
 }
 type catalog_publication = { attachment : attachment; revision : unit ref }
 type catalog_observation = { observed_attachment : attachment; observed_revision : unit ref }
@@ -122,7 +128,7 @@ let state_for_scope (t : t) key =
   match List.assoc_opt key t.scopes with
   | Some state -> state
   | None ->
-      let state = {latest_start=0; epoch=ref (); credential_revision=ref (); catalog_revision=ref ()} in
+      let state = {latest_start=0; epoch=ref (); credential_revision=fresh_revision (); catalog_revision=ref ()} in
       set_scope_state t key state;
       state
 
@@ -139,6 +145,14 @@ let attachment_for (owner : t) ((keeper, provider_id, account) as key) =
 let capture_attachment t ~keeper ~provider_id ~account =
   with_lock t (fun () -> attachment_for t (keeper, provider_id, account))
 let attachment_scope attachment = attachment.scope
+let rec attachment_revision (attachment : attachment) =
+  let cell = attachment.credential_revision in
+  match Atomic.get cell with
+  | Some id -> id
+  | None ->
+    let id = Random_id.hex ~bytes:16 in
+    if Atomic.compare_and_set cell None (Some id) then id else attachment_revision attachment
+
 let catalog_scope publication = publication.attachment.scope
 
 let attachment_current_locked attachment =
@@ -195,7 +209,7 @@ let publish_catalog publication ~write =
 
 let advance_credentials t key =
   let state = state_for_scope t key in
-  set_scope_state t key {state with credential_revision=ref (); catalog_revision=ref ()}
+  set_scope_state t key {state with credential_revision=fresh_revision (); catalog_revision=ref ()}
 
 let publish_renewal attachment ~write =
   with_lock attachment.owner (fun () ->
@@ -211,7 +225,7 @@ let retire_scope t ~keeper ~provider_id ~account ~local_delete =
   with_lock t (fun () ->
     t.admitted <- t.admitted + 1;
     set_scope_state t (keeper,provider_id,account)
-      {latest_start=t.admitted;epoch=ref ();credential_revision=ref ();catalog_revision=ref ()};
+      {latest_start=t.admitted;epoch=ref ();credential_revision=fresh_revision ();catalog_revision=ref ()};
     t.entries <- List.map (fun (entry : entry) ->
       if entry.keeper=keeper && entry.provider_id=provider_id
          && Keeper_oauth_account.equal entry.account account then
@@ -235,7 +249,7 @@ let retire_keeper t ~keeper ~local_delete =
             key,
               { latest_start = next_admitted
               ; epoch = ref ()
-              ; credential_revision = ref ()
+              ; credential_revision = fresh_revision ()
               ; catalog_revision = ref ()
               })
           else key, state)

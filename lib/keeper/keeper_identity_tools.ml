@@ -1542,8 +1542,8 @@ let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
         | Ok (Endpoint _) | Error _ -> false)
     && Keeper_oauth_pending.attachment_current attachment
 
-let prepare_catalog_watch ~transports ~(config : Workspace.config) ~keeper_name
-    ~(provider : Provider.t) ~account ~discovered_at ~authorized ~now =
+let prepare_catalog_watch ~(post : Mcp_client.post) ~(config : Workspace.config) ~keeper_name
+    ~(provider : Provider.t) ~account ~discovered_at ~revision ~authorized ~now =
   let base_path = config.base_path and provider_id = provider.id in
   let enabled () =
     authorized () &&
@@ -1553,6 +1553,9 @@ let prepare_catalog_watch ~transports ~(config : Workspace.config) ~keeper_name
   let attachment =
     Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
       ~keeper:keeper_name ~provider_id ~account in
+  let* () =
+    if String.equal revision (Keeper_oauth_pending.attachment_revision attachment)
+    then Ok () else Error Watch_changed in
   let* () = match load ~base_path ~keeper_name ~provider_id ~account with
     | Ok (Some catalog) when String.equal catalog.provider_id provider_id
         && Float.is_finite discovered_at && discovered_at > 0.
@@ -1564,28 +1567,22 @@ let prepare_catalog_watch ~transports ~(config : Workspace.config) ~keeper_name
     | Ok (Endpoint _) -> Error Watch_delegated
     | Error _ -> Error Watch_login_required in
   let* () = if enabled () then Ok () else Error Watch_changed in
-  (* Only an explicit open may renew. The subscription never spends a
-     refresh token on a heartbeat, a remote event or a dropped connection. *)
-  let* credential =
-    renew_if_needed ~attachment ~token_post:transports.token_post ~discover:transports.discover
-      ~base_path ~keeper_name ~provider ~now:(now ()) ~access_token:stored_token ()
-    |> Result.map_error (function
-         | Renew_transient _ -> Watch_discovery_failed
-         | Renew_permanent _ -> Watch_login_required) in
+  (* A viewer can leave during any network hop. A watch must never
+     become the owner of a rotating credential exchange. *)
   let same_bearer = current_host_bearer ~config ~keeper_name ~provider
-      ~attachment:credential.attachment ~token:credential.access_token in
+      ~attachment ~token:stored_token in
   let expires_at = match provider.credential_source with
     | Provider.Github_cli _ -> None
     | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
+  let unexpired () = Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at in
+  let* () = if unexpired () then Ok () else Error Watch_login_required in
   let current () =
-    enabled () && same_bearer () && authorized ()
-    && Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at in
-  let post = transports.mcp_post in
+    enabled () && same_bearer () && authorized () && unexpired () in
   let send ~deadline ~url ~headers ~body =
     if current () then post.send ~deadline ~url ~headers ~body
     else Error (Mcp_client.Unsent superseded_operation : Mcp_client.send_error) in
   let* peer = match Mcp_client.discover_changes ~post:{post with send}
-      ~url:provider.mcp_url ~access_token:credential.access_token with
+      ~url:provider.mcp_url ~access_token:stored_token with
     | _ when not (current ()) -> Error Watch_changed
     | Error (Mcp_client.Unauthorized _) -> Error Watch_login_required
     | Error (Mcp_client.Rpc {code = -32601; _}) -> Ok None

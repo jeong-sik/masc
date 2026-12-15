@@ -2186,6 +2186,16 @@ let test_declared_mcp_server_joins_the_launch () =
 let test_sessionless_input_launches_no_declared_server () =
   let base_path = temp_workspace () in
   let argv_marker = Filename.concat base_path "sessionless-mcp-argv.jsonl" in
+  (* With a masc tool the Keeper history input would launch the server, so the
+     input kind alone keeps it out here. *)
+  let tool =
+    Agent_core.Tool.create
+      ~name:"masc_probe"
+      ~description:"Probe"
+      ~parameters:[]
+      (fun _ ->
+        Ok { Agent_core.Types.content = "ok"; content_blocks = None; _meta = None })
+  in
   Fun.protect
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
@@ -2197,6 +2207,7 @@ let test_sessionless_input_launches_no_declared_server () =
          (fun cli_path ->
            match
              run_keeper_turn
+               ~tools:[ tool ]
                ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
                ~keeper_toml_tail:declared_figma_toml
                ~base_path

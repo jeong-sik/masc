@@ -1293,9 +1293,11 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
        no masc tool (a runtime without tool support, [tools.masc_enabled =
        false], a person Keeper turn) gets no declared server either. *)
     let* mcp_servers =
-      match input_source with
-      | Keeper_request_source.Sessionless _ -> Ok []
-      | Keeper_request_source.Keeper_history _ ->
+      match input_source, required_native_posture with
+      | Keeper_request_source.Sessionless _, (None | Some _)
+      (* A program-defined posture reads no declaration from the Keeper TOML. *)
+      | Keeper_request_source.Keeper_history _, Some _ -> Ok []
+      | Keeper_request_source.Keeper_history _, None ->
         let* defaults =
           Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
             ~base_path

@@ -943,6 +943,20 @@ let call_tool_interactive ~post ~catalog_authority ~(handler : Mcp_client_input.
     else if Monotonic_deadline.passed deadline then Error Input.Expired
     else Ok ()
   in
+  (* Every catalog page and the final send have their own last check.
+     [current] may itself yield while reading the host's authority. *)
+  let stopped = ref Input.Continuation_failed in
+  let send ~deadline ~url ~headers ~body =
+    match available deadline with
+    | Ok () -> post.send ~deadline ~url ~headers ~body
+    | Error reason ->
+      stopped := reason;
+      (match reason with
+       | Input.Expired -> Error (Unsent "MCP operation deadline expired" : send_error)
+       | Superseded | Unanswered | Unsupported | Continuation_failed ->
+         Error (Unsendable "the selected connection changed" : send_error))
+  in
+  let post = { post with send } in
   let rec advance = function
     | Tool_completed result -> Ok result
     | Tool_continuation pending ->
@@ -951,18 +965,8 @@ let call_tool_interactive ~post ~catalog_authority ~(handler : Mcp_client_input.
       let* input = Input.prepare pending.input_requests in
       let* reply = handler.ask ~deadline (Input.prompt input) in
       let* input_responses = Input.responses input reply in
-      (* Every catalog page and the final send have their own last check.
-         [current] may itself yield while reading the host's authority. *)
-      let stopped = ref Input.Continuation_failed in
-      let send ~deadline ~url ~headers ~body =
-        match available deadline with
-        | Ok () -> post.send ~deadline ~url ~headers ~body
-        | Error reason ->
-          stopped := reason;
-          Error (Unsent "the original connection or deadline is no longer current" : send_error)
-      in
       let* () = available deadline in
-      (match resume ~post:{ post with send } ~forms:true ~input_responses pending with
+      (match resume ~post ~forms:true ~input_responses pending with
        | Ok step -> advance step
        | Error (Continuation_consumed | Continuation_failed _) ->
          Error (if Monotonic_deadline.passed deadline then Input.Expired else !stopped))

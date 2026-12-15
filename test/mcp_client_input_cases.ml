@@ -114,6 +114,16 @@ let incomplete () =
     [Error Input.Unanswered; Ok Resume; Ok (Replies [accepted]);
      Ok (Replies [declined; { declined with content = Some [] }])]
 
+let changed_initial_binding () =
+  let current = ref true in
+  let on_list _ = current := false; 200 in
+  let ask ~deadline:_ _ = fail "no prompt on a replaced binding" in
+  let result, calls, lists = run ~ask ~on_list ~current:(fun () -> !current) [completed] in
+  check bool "proven pre-send" true
+    (match result with Error (Client.Initial_failure (Unsendable _)) -> true | _ -> false);
+  check int "catalog was read" 1 lists;
+  check int "first tool request refused" 0 (List.length calls)
+
 let interrupted () =
   let ask ~deadline:_ _ = Ok Input.Resume in
   let request = need ~state:"step" () in
@@ -130,5 +140,6 @@ let cases = "interactive", [
   test_case "per-round consent, input ids, deadlines and state" `Quick rounds;
   test_case "unsupported or duplicate inputs do not reach the host" `Quick unsupported;
   test_case "partial input cannot send a tool call" `Quick incomplete;
+  test_case "connection changed during the first list" `Quick changed_initial_binding;
   test_case "no replay after authorization changes" `Quick interrupted;
 ]

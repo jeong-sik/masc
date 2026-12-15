@@ -51,6 +51,7 @@ let with_subpath_keeper_or_admin ~scope ~path ~permission handler request reqd =
 let add_routes ~sw ~clock router =
   let direct_request_index = Server_keeper_direct_request_index.create ~sw in
   router
+  |> Server_connector_changes.add_routes ~sw ~clock
   (* Fleet-wide event-queue bulk cancel — dry-run by default, explicit confirm
      to execute, backup before mutation. The URL prefix is intentionally
      outside [/api/v1/keepers/] so it does not collide with the per-name

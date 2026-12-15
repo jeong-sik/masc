@@ -111,6 +111,10 @@ val subscription_filter_to_json : subscription_filter -> Yojson.Safe.t
 val subscription_acknowledged : string
 (** Method of the first notification on every accepted listen stream. *)
 
+val max_subscription_uri_bytes : int
+val max_subscriptions_per_session : int
+(** MASC's per-resource and per-session limits for explicit URI selection. *)
+
 val subscription_id_meta_key : string
 (** ["io.modelcontextprotocol/subscriptionId"] — the [_meta] key every message
     on a subscription stream carries, whose value is the JSON-RPC id of the

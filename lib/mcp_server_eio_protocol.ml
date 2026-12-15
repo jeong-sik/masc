@@ -91,8 +91,8 @@ let resource_is_dynamic uri =
      || String.starts_with ~prefix:"masc://tool-help" lower)
 ;;
 
-let max_subscription_uri_bytes = 512
-let max_subscriptions_per_session = 64
+let max_subscription_uri_bytes = Mcp_transport_protocol.max_subscription_uri_bytes
+let max_subscriptions_per_session = Mcp_transport_protocol.max_subscriptions_per_session
 let max_subscription_sessions = 512
 
 let validate_subscription_uri uri =

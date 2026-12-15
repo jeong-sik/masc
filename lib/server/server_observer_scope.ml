@@ -18,14 +18,17 @@ type stream_admission_error =
 
 let stream_config owner = owner.scope.config
 let stream_instance owner = owner.instance
-let response_headers ~instance =
+let headers_for cache ~instance =
   Httpun.Headers.of_list
     (Http_server_eio.Response.scoped_headers ()
-     @ Server_sse_headers.stream Revalidate
+     @ Server_sse_headers.stream cache
      @ [ Sse_wire.instance_header, instance
        ; Server_mcp_transport_http_headers.observer_idle_timeout_header,
          string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ])
 ;;
+
+let response_headers = headers_for Server_sse_headers.Revalidate
+let private_response_headers = headers_for Server_sse_headers.Private_no_store
 
 let replay_headers handshake replay =
   let missed_through =

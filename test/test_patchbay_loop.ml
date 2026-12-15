@@ -719,11 +719,95 @@ let test_routing_delivers_a_carry_row_beside_a_way_back () =
        ]
        (P.Keeper_turn_closed { event_id = "turn-3"; keeper_name = "a" }))
 
+(* Test the graph independently of walk runner admission. A turn can
+   trigger an add-on, its output can feed a walk, and a walk ending
+   can wake the original Keeper without a new choice. *)
+let test_walk_scope_and_return () =
+  let module L = Patchbay_loop in
+  let port = function Ok jack -> jack | Error why -> Alcotest.fail why in
+  let wire ?(wake = FC.Wake_now) ?(filter = S.Filter_any) id from into : S.cable =
+    { id; from_jack = port (FC.parse_out_jack from); to_jack = port (FC.parse_in_jack into);
+      wake; filter; exclude_actor = true; gate = None }
+  in
+  let patch patch_id cables : L.patch = { patch_id; utilities = []; cables } in
+  let start = wire "act" "keeper:a.out.turn_closed" "addon:ops/x.in.act:go" in
+  let call = wire "call" "addon:ops/x.out.action_completed:go" "walk:inspect.in.run" in
+  let wake ?wake ?filter outcome =
+    wire ?wake ?filter "wake" ("walk:inspect.out." ^ outcome) "keeper:a.in.inbox"
+  in
+  let action = L.Action { run_id = "ops"; installation_id = "x"; action_id = "go" } in
+  let check ?(first = ("act", action)) label expected patches =
+    let graph = L.read ~members:apart patches in
+    Alcotest.(check bool) (label ^ " in the static graph") expected
+      (Option.is_some (L.loop_through graph ~patch_id:"p"));
+    let cable_id, receiver = first in
+    let routed ~deny ~cable_id =
+      let can_wake (patch : L.patch) keeper =
+        not (Option.equal String.equal (Some patch.patch_id) deny && String.equal keeper "a")
+      in
+      let live = L.read_for_routing ~members:apart
+          (List.map (fun patch -> patch, can_wake patch) patches) in
+      L.leads_back live (L.Keeper_turn_closed "a") ~patch_id:"p" ~cable_id receiver
+    in
+    Alcotest.(check bool) (label ^ " when routing the turn") expected
+      (routed ~deny:None ~cable_id);
+    Alcotest.(check bool) (label ^ " on an unrelated cable") false
+      (routed ~deny:None ~cable_id:"unrelated");
+    if expected then (
+      let closing =
+        List.find (fun (patch : L.patch) ->
+          List.exists (fun (c : S.cable) -> FC.equal_module_addr c.to_jack.target (FC.Mod_keeper "a"))
+            patch.cables) patches
+      in
+      Alcotest.(check bool) (label ^ " requires the return patch to allow the wake") false
+        (routed ~deny:(Some closing.patch_id) ~cable_id);
+      let other = if String.equal closing.patch_id "p" then "q" else "p" in
+      Alcotest.(check bool) (label ^ " the sending patch cannot veto another patch") true
+        (routed ~deny:(Some other) ~cable_id))
+  in
+  List.iter (fun ending ->
+    check ending true [patch "p" [start; call; wake ending]];
+    check "other patch with the same name" false
+      [patch "p" [start; call]; patch "q" [wake ending]];
+    check "carry waits for a turn" false [patch "p" [start; call; wake ~wake:FC.Wake_carry ending]];
+    check "the walk did not forward the add-on reference" false
+      [patch "p" [start; call; wake ~filter:(S.Filter_has_ref FC.Addon_output_ref) ending]])
+    ["answered"; "blocked"; "failed"];
+  let relay condition filter =
+    let gate = port (FC.validate_slug "relay") in
+    let incoming = wire "to-gate" "walk:inspect.out.blocked" "utility:relay.in.trigger" in
+    let outgoing = wire ~filter "fire" "utility:relay.out.fire" "keeper:a.in.inbox" in
+    { (patch "p" [start; call; incoming; outgoing]) with
+      utilities = [gate, `Gate (S.Gate_const condition)] }
+  in
+  check "open relay" true [relay true S.Filter_any];
+  check "closed relay" false [relay false S.Filter_any];
+  check "filter after relay" false [relay true (S.Filter_has_ref FC.Fusion_run_ref)];
+  let switch filter =
+    let selector = port (FC.validate_slug "route") in
+    let incoming = wire "branch" "walk:inspect.out.failed" "utility:route.in.trigger" in
+    let outgoing = wire "notify" "utility:route.out.branch:alert" "keeper:a.in.inbox" in
+    { (patch "p" [start; call; incoming; outgoing]) with
+      utilities = [selector, `Switch ["alert", filter]] }
+  in
+  check "switch accepts the failure" true [switch S.Filter_any];
+  check "switch expects an absent reference" false [switch (S.Filter_has_ref FC.Task_ref)];
+  let second = wire "second" "addon:ops/y.out.action_completed:go" "walk:inspect.in.run" in
+  check "two separately triggered walks with the same name" false
+    [patch "p" [start; call]; patch "q" [second; wake "answered"]];
+  check "a shared add-on still connects patches" true
+    [patch "p" [start]; patch "q" [call; wake "answered"]];
+  let walk = L.Walk { patch_id = "p"; walk_id = port (FC.validate_slug "inspect") } in
+  check ~first:("direct", walk) "a turn end has no record to feed a walk" false
+    [patch "p" [wire "direct" "keeper:a.out.turn_closed" "walk:inspect.in.run"; wake "answered"]]
+
 let () =
   Alcotest.run "patchbay_loop"
     [
       ( "saving",
         [
+          Alcotest.test_case "walk scope, payload and return to a turn" `Quick
+            test_walk_scope_and_return;
           Alcotest.test_case "plain cables" `Quick test_plain_cables;
           Alcotest.test_case "wake, filter and exclude_actor" `Quick
             test_wake_filter_and_exclude_actor;

@@ -126,6 +126,15 @@ type walk_out =
 | Walk_blocked
 | Walk_failed
 
+module Fanout =
+ struct
+  (** val on_patch :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list -> 'a2 list **)
+
+  let on_patch eqb patch owner wires =
+    filter (fun w -> eqb (patch w) owner) wires
+ end
+
 type ('w, 'a) cable_source =
 | From_walk of 'w * walk_out
 | From_guest_message of 'a

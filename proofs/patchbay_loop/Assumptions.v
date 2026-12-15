@@ -32,3 +32,6 @@ Print Assumptions Recipients.short.
 Print Assumptions Composition.Routing.live_targets_iff.
 Print Assumptions Composition.Routing.group_authority.
 Print Assumptions Composition.Routing.mixed_control.
+Print Assumptions walk_hearing_iff.
+Print Assumptions walk_input_iff.
+Print Assumptions walk_end_iff.

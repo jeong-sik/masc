@@ -10,6 +10,7 @@ type receiver =
     }
   | Refresh of { run_id : string; installation_id : string }
   | Deliberation of FC.slug
+  | Walk of { patch_id : string; walk_id : FC.slug }
 
 type turn_end =
   | Keeper_turn_closed of string
@@ -70,6 +71,12 @@ let compare_receiver a b =
       | 0 -> String.compare x.installation_id y.installation_id
       | order -> order)
   | Deliberation x, Deliberation y -> FC.compare_slug x y
+  | Walk x, Walk y -> (
+      match String.compare x.patch_id y.patch_id with
+      | 0 -> FC.compare_slug x.walk_id y.walk_id
+      | order -> order)
+  | (Turn _ | Action _ | Refresh _ | Deliberation _), Walk _ -> -1
+  | Walk _, (Turn _ | Action _ | Refresh _ | Deliberation _) -> 1
   | Turn _, (Action _ | Refresh _ | Deliberation _) -> -1
   | Action _, Turn _ -> 1
   | Action _, (Refresh _ | Deliberation _) -> -1
@@ -96,11 +103,9 @@ let owner_kind : FC.module_addr -> Laws.owner_kind = function
   | FC.Mod_group (_ : FC.slug) -> Laws.OK_Group
   | FC.Mod_addon { run_id = _; installation_id = _ } -> Laws.OK_Addon
   | FC.Mod_fusion (_ : FC.slug) -> Laws.OK_Fusion
-  (* The laws have no walk yet: no producer rings a walk's output until the
-     walk owner lands (RFC a-patch-cable-runs-a-named-keeper-walk §6 layer
-     1). *)
+  | FC.Mod_walk _ -> Laws.OK_Walk
   | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _
-  | FC.Mod_schedule _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
+  | FC.Mod_schedule _ | FC.Mod_tool _ | FC.Mod_utility _ ->
       Laws.OK_Other
 
 (* The port, and the action whose completion it names. *)
@@ -124,9 +129,10 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_board_comment_published | FC.Out_board_upvoted
   | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
-  | FC.Out_utility_fire | FC.Out_switch_branch (_ : string)
-  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
+  | FC.Out_utility_fire | FC.Out_switch_branch (_ : string) ->
       (Laws.OP_Other, None)
+  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
+      (Laws.OP_Walk_end, None)
 
 (* An add-on's event carries one [addon_output] pointer and a Fusion's end
    one [fusion_run] pointer ([Patchbay_producer]); a turn's end and a group
@@ -164,16 +170,12 @@ let started_by (cable : Patchbay_signal.cable) =
   | FC.In_fusion_deliberate -> Laws.starts Laws.IP_Fusion_deliberate wake
   (* A Gate or a Switch starts no work: it passes the event on ([ways_in]). *)
   | FC.In_utility_trigger -> Laws.S_Nothing
-  (* Placeholder: no walk runs on a cable until the walk owner and the loop
-     law's walk work land (RFC a-patch-cable-runs-a-named-keeper-walk §6
-     layer 1). Until then [validate_in_jack] refuses every walk jack, since
-     no patch declares one. *)
-  | FC.In_walk_run -> Laws.S_Nothing
+  | FC.In_walk_run -> Laws.starts Laws.IP_Walk_run wake
 
 (* The work a delivery of [cable] can start. A group's jack reaches each of
    its members: [dispatch_one] and [route_owner] can hand the event to any
    of them. *)
-let started_work ~members (cable : Patchbay_signal.cable) started =
+let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
   match (started, cable.to_jack.target) with
   | Laws.S_Nothing, (_ : FC.module_addr) -> []
   | Laws.S_Turn, FC.Mod_keeper name -> [ Turn name ]
@@ -191,6 +193,7 @@ let started_work ~members (cable : Patchbay_signal.cable) started =
   | Laws.S_Refresh, FC.Mod_addon { run_id; installation_id } ->
       [ Refresh { run_id; installation_id } ]
   | Laws.S_Deliberation, FC.Mod_fusion preset -> [ Deliberation preset ]
+  | Laws.S_Walk, FC.Mod_walk walk_id -> [ Walk { patch_id; walk_id } ]
   (* A port of another kind of module: [validate_in_jack] refuses the cable. *)
   | ( Laws.S_Turn,
       ( FC.Mod_addon _ | FC.Mod_fusion _ | FC.Mod_goal _ | FC.Mod_tasks
@@ -203,7 +206,11 @@ let started_work ~members (cable : Patchbay_signal.cable) started =
   | ( Laws.S_Deliberation,
       ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_addon _ | FC.Mod_goal _
       | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ) ) ->
+      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ) )
+  | ( Laws.S_Walk,
+      ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_addon _ | FC.Mod_goal _
+      | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_fusion _ ) ) ->
       []
 
 (* --- The deliveries of a set of patches --- *)
@@ -300,7 +307,8 @@ let heard_on (way : way_in) =
         match Laws.hears owner out_kind (filter_kind filter) with
         | Laws.H_Nothing -> Laws.H_Nothing
         | Laws.H_Turn_end | Laws.H_All_idle | Laws.H_Turn_end_and_all_idle
-        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end ->
+        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end
+        | Laws.H_Walk_end ->
             heard)
       (Laws.hears owner out_kind (filter_kind way.hearing.filter))
       way.filters
@@ -355,7 +363,7 @@ let build ~members patches =
               w_heard;
               w_completes;
               w_started;
-              w_work = started_work ~members way.delivering w_started;
+              w_work = started_work ~members ~patch_id:patch.patch_id way.delivering w_started;
               w_can_wake = can_wake;
             })
           (ways_in patch))
@@ -377,7 +385,8 @@ let build ~members patches =
         match w.w_heard with
         | Laws.H_Nothing -> acc
         | Laws.H_Turn_end | Laws.H_All_idle | Laws.H_Turn_end_and_all_idle
-        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end ->
+        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end
+        | Laws.H_Walk_end ->
             Owners.update w.w_source
               (fun heard -> Some (w :: Option.value heard ~default:[]))
               acc)
@@ -402,7 +411,7 @@ let build ~members patches =
         (fun w ->
           let admit = function
             | Turn name -> Option.fold ~none:true ~some:(fun f -> f name) w.w_can_wake
-            | Action _ | Refresh _ | Deliberation _ -> true
+            | Action _ | Refresh _ | Deliberation _ | Walk _ -> true
           in
           let continues next =
             Laws.continues kind w.w_heard (same_action w) w.w_started
@@ -421,7 +430,7 @@ let build ~members patches =
           |> List.map (fun next -> w, next))
         cables
     in
-    (* An add-on's event and a Fusion's end name nobody who made them. *)
+    (* Module events have no Keeper actor to exclude. *)
     let nobody (_ : receiver) = false in
     match work with
     | Turn name ->
@@ -437,7 +446,7 @@ let build ~members patches =
           ~same_action:(fun (_ : wired) -> false)
           ~is_actor:(function
             | Turn next -> String.equal next name
-            | Action _ | Refresh _ | Deliberation _ -> false)
+            | Action _ | Refresh _ | Deliberation _ | Walk _ -> false)
           (heard_at (FC.Mod_keeper name) @ at_groups)
     | Action { run_id; installation_id; action_id } ->
         follow Laws.W_Action
@@ -457,6 +466,12 @@ let build ~members patches =
           ~same_action:(fun (_ : wired) -> false)
           ~is_actor:nobody
           (heard_at (FC.Mod_fusion preset))
+    | Walk { patch_id; walk_id } ->
+        (* The index groups by owner, which carries the slug alone.
+           Only this patch's cables can hear this particular walk. *)
+        heard_at (FC.Mod_walk walk_id)
+        |> Patch_walk_laws.Fanout.on_patch String.equal (fun w -> w.w_patch_id) patch_id
+        |> follow Laws.W_Walk ~same_action:(fun _ -> false) ~is_actor:nobody
   in
   let receivers =
     Receivers.bindings ids
@@ -615,6 +630,8 @@ let receiver_to_string = function
       Printf.sprintf "a new reading of addon:%s/%s" run_id installation_id
   | Deliberation preset ->
       Printf.sprintf "fusion '%s'" (FC.slug_to_string preset)
+  | Walk { patch_id; walk_id } ->
+      Printf.sprintf "walk '%s' in patch '%s'" (FC.slug_to_string walk_id) patch_id
 
 let loop_to_string steps =
   Printf.sprintf

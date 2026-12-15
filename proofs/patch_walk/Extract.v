@@ -10,6 +10,7 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "patch_walk_laws.ml"
+  Fanout.on_patch
   all_walk_tools
   walk_tool_eqb
   sends_outside

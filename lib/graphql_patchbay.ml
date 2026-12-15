@@ -3796,13 +3796,14 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (step : Patchbay_loop.step) ->
               (* The Keeper whose turn the delivery opens. An action, a new
-                 reading and a deliberation open no turn. *)
+                 reading, a deliberation and a walk open no turn. *)
               match step.receiver with
               | Patchbay_loop.Turn keeper_name -> Some keeper_name
               | Patchbay_loop.Action
                   { run_id = _; installation_id = _; action_id = _ }
               | Patchbay_loop.Refresh { run_id = _; installation_id = _ }
-              | Patchbay_loop.Deliberation (_ : Patchbay_first_class.slug) ->
+              | Patchbay_loop.Deliberation (_ : Patchbay_first_class.slug)
+              | Patchbay_loop.Walk { patch_id = _; walk_id = _ } ->
                   None)
         ]
   in

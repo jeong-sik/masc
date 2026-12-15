@@ -6,12 +6,10 @@
     executable core to
     [lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}].
 
-    A delivery starts some work: a Keeper's turn, an add-on's action, an
-    add-on's new reading or a Fusion's deliberation. When that work ends, an
-    event follows that nobody chose: the turn's end and the group falling
-    idle, the action's completion and the output it committed, the output a
-    new reading changed, the deliberation's end. A cable that hears such an
-    event makes the next delivery. A loop of such deliveries turns until
+    A turn can close and its group can fall idle. An add-on can report
+    completion or a change of output after a new reading. A deliberation
+    or named walk can end. Each event may start more work without a
+    Keeper choosing that step. A loop of such deliveries turns until
     somebody breaks it.
 
     The first part reads the kinds of a cable's jacks, filter and wake: what
@@ -33,13 +31,14 @@ Import ListNotations.
 
 (** * What a cable hears and what its delivery starts *)
 
-(** The module a cable leaves. Only a Keeper, a group, an add-on and a Fusion
-    make an event that follows work with nobody choosing it. *)
+(** The module a cable leaves. A Keeper, group, add-on, Fusion or
+    named walk can make an event that follows work with nobody choosing it. *)
 Inductive owner_kind :=
 | OK_Keeper
 | OK_Group
 | OK_Addon
 | OK_Fusion
+| OK_Walk
 | OK_Other.
 
 (** The out port a cable leaves. [OP_Other] is every port the rule does not
@@ -52,6 +51,7 @@ Inductive out_kind :=
 | OP_Addon_output
 | OP_Fusion_settled
 | OP_Fusion_degraded
+| OP_Walk_end
 | OP_Other.
 
 (** The cable's [when] filter. [FL_Addon_output_ref] and [FL_Fusion_run_ref]
@@ -73,7 +73,8 @@ Inductive heard :=
 | H_Turn_end_and_all_idle
 | H_Action_end
 | H_Addon_work_end
-| H_Fusion_end.
+| H_Fusion_end
+| H_Walk_end.
 
 (** A turn's end and a group falling idle carry no pointer, so a filtered
     cable does not hear them. An add-on's event carries one [addon_output]
@@ -120,6 +121,13 @@ Definition hears (o : owner_kind) (p : out_kind) (f : filter_kind) : heard :=
           end
       | _ => H_Nothing
       end
+  | OK_Walk =>
+      (* The three named end jacks have no payload pointer in the
+         current jack grammar. They do not include a catch-all jack. *)
+      match p, f with
+      | OP_Walk_end, FL_None => H_Walk_end
+      | _, _ => H_Nothing
+      end
   | OK_Other => H_Nothing
   end.
 
@@ -130,7 +138,8 @@ Inductive in_kind :=
 | IP_Group
 | IP_Addon_act
 | IP_Addon_refresh
-| IP_Fusion_deliberate.
+| IP_Fusion_deliberate
+| IP_Walk_run.
 
 Inductive wake_kind :=
 | WK_Now
@@ -143,7 +152,8 @@ Inductive started :=
 | S_Turn
 | S_Action
 | S_Refresh
-| S_Deliberation.
+| S_Deliberation
+| S_Walk.
 
 (** A [carry] row opens no turn as it arrives: it waits for the receiver's
     next one. A refresh makes the add-on read again. What it reads may be
@@ -160,6 +170,7 @@ Definition starts (i : in_kind) (w : wake_kind) : started :=
   | IP_Addon_act => S_Action
   | IP_Addon_refresh => S_Refresh
   | IP_Fusion_deliberate => S_Deliberation
+  | IP_Walk_run => S_Walk
   end.
 
 (** The work whose end an event follows. *)
@@ -167,7 +178,8 @@ Inductive work :=
 | W_Turn
 | W_Action
 | W_Refresh
-| W_Deliberation.
+| W_Deliberation
+| W_Walk.
 
 (** Whether what the cable hears follows the end of [w]. [same_action] says
     that the port names the action that ended; a new reading completes no
@@ -196,17 +208,22 @@ Definition follows (w : work) (h : heard) (same_action : bool) : bool :=
       | H_Fusion_end => true
       | _ => false
       end
+  | W_Walk =>
+      match h with
+      | H_Walk_end => true
+      | _ => false
+      end
   end.
 
-(** Whether the event that follows [w] starts [s]. The events that follow a
-    turn carry no pointer, and a Fusion is not asked without one. *)
+(** Both deliberate and walk inputs require a record reference.
+    A turn end and the present three walk outputs carry none. *)
 Definition asks (w : work) (s : started) : bool :=
   match s with
   | S_Nothing => false
   | S_Turn | S_Action | S_Refresh => true
-  | S_Deliberation =>
+  | S_Deliberation | S_Walk =>
       match w with
-      | W_Turn => false
+      | W_Turn | W_Walk => false
       | W_Action | W_Refresh | W_Deliberation => true
       end
   end.
@@ -273,10 +290,30 @@ Theorem follows_exactly :
     (follows W_Action h same_action = true <->
      (h = H_Action_end /\ same_action = true) \/ h = H_Addon_work_end) /\
     (follows W_Refresh h same_action = true <-> h = H_Addon_work_end) /\
-    (follows W_Deliberation h same_action = true <-> h = H_Fusion_end).
+    (follows W_Deliberation h same_action = true <-> h = H_Fusion_end) /\
+    (follows W_Walk h same_action = true <-> h = H_Walk_end).
 Proof.
   intros h sa; destruct h; destruct sa; simpl; repeat split;
     intuition congruence.
+Qed.
+
+Theorem walk_hearing_iff owner port filter :
+  hears owner port filter = H_Walk_end <->
+    owner = OK_Walk /\ port = OP_Walk_end /\ filter = FL_None.
+Proof. destruct owner, port, filter; simpl; intuition congruence. Qed.
+
+Theorem walk_input_iff work wake :
+  asks work (starts IP_Walk_run wake) = true <->
+    work = W_Action \/ work = W_Refresh \/ work = W_Deliberation.
+Proof. destruct work; simpl; intuition congruence. Qed.
+
+Theorem walk_end_iff owner port filter same next wake exclude actor :
+  continues W_Walk (hears owner port filter) same (starts next wake) exclude actor = true <->
+  (owner = OK_Walk /\ port = OP_Walk_end /\ filter = FL_None) /\
+    (starts next wake = S_Turn \/ starts next wake = S_Action \/ starts next wake = S_Refresh).
+Proof.
+  rewrite <- walk_hearing_iff.
+  unfold continues. destruct (hears owner port filter), (starts next wake); simpl; intuition congruence.
 Qed.
 
 Theorem a_turn_end_asks_no_fusion :

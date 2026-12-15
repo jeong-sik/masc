@@ -12,6 +12,7 @@ type owner_kind =
 | OK_Group
 | OK_Addon
 | OK_Fusion
+| OK_Walk
 | OK_Other
 
 type out_kind =
@@ -22,6 +23,7 @@ type out_kind =
 | OP_Addon_output
 | OP_Fusion_settled
 | OP_Fusion_degraded
+| OP_Walk_end
 | OP_Other
 
 type filter_kind =
@@ -38,6 +40,7 @@ type heard =
 | H_Action_end
 | H_Addon_work_end
 | H_Fusion_end
+| H_Walk_end
 
 val hears : owner_kind -> out_kind -> filter_kind -> heard
 
@@ -47,6 +50,7 @@ type in_kind =
 | IP_Addon_act
 | IP_Addon_refresh
 | IP_Fusion_deliberate
+| IP_Walk_run
 
 type wake_kind =
 | WK_Now
@@ -59,6 +63,7 @@ type started =
 | S_Action
 | S_Refresh
 | S_Deliberation
+| S_Walk
 
 val starts : in_kind -> wake_kind -> started
 
@@ -67,6 +72,7 @@ type work =
 | W_Action
 | W_Refresh
 | W_Deliberation
+| W_Walk
 
 val follows : work -> heard -> bool -> bool
 

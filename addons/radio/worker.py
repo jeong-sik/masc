@@ -146,7 +146,7 @@ TOOL_SPECS = {
         "Read live on-air state across channels, active show/host, next_show and its booking, available panelists, "
         "my_active_shift.pending_script, next_break audio readiness and next_cue_at, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
-        "exchange, panel_thread with the aired turns of that exchange's conversation, "
+        "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions, and pending request counts.",
         closed({"channel": STR, "queue_offset": {
             "type": "integer", "minimum": 0,
@@ -205,7 +205,7 @@ TOOL_SPECS = {
     ),
     "radio_inbox": (
         "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
-        "For a follow-up, react to the actual words in thread_history and the current show context. "
+        "With include_history, follow the actual words in thread_history and revisit panel_opening. "
         "An entry without started_at is still private preparation.",
         closed({"channel": STR, "include_history": BOOL}),
     ),
@@ -853,6 +853,7 @@ class RadioWorker:
         rt = self.air.realtime_status(now, station=st)
         ch_rt = rt["channels"].get(ch.id, {})
         recap = self.store.panel_recap(ch.id, slot_start, slot_end)
+        conversation = self._panel_thread(ch, now, recap, handover)
         return {
             "queue_revision": revision,
             "station": {
@@ -908,7 +909,10 @@ class RadioWorker:
                 ),
                 "available_panelists": avail_panelists,
                 "panel_recap": recap,
-                "panel_thread": self._panel_thread(ch, now, recap, handover),
+                "panel_thread": conversation,
+                "panel_opening": (
+                    self.store.panel_opening(ch.id, conversation[0]["thread_id"]) if conversation else None
+                ),
                 "prepared_panel_decisions": (
                     self.air.prepared_panel_decisions(ch, active_host, now)
                     if controls_queue and active_host else []
@@ -1032,6 +1036,7 @@ class RadioWorker:
             if include_history:
                 history = self.air.inbox_history(ask, now, preparing=preparing)
                 entry["thread_history"] = [keeper_segment(s) for s in history]
+                entry["panel_opening"] = self.store.panel_opening(ask["channel"], ask["thread_id"])
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
         standby_list = []

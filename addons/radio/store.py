@@ -2060,6 +2060,24 @@ class RadioStore:
             "answered_at": float(row["updated_at"]),
         }
 
+    def panel_opening(self, channel: str, thread_id: str) -> dict | None:
+        """Keep the original exchange available as the recent conversation moves on."""
+        row = self.db.execute(
+            f"""SELECT a.thread_id, a.host, a.guest, q.text AS question, r.text AS answer
+                FROM panel_asks a {self._PANEL_QUESTION_JOIN}
+                JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                  AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
+                  AND r.kind='voice' AND r.programme_key IS q.programme_key
+                WHERE a.state='answered'
+                  AND a.id=(SELECT id FROM panel_asks WHERE channel=? AND thread_id=?
+                            ORDER BY turn_index LIMIT 1)
+                  AND q.status='finished' AND r.status='finished' AND r.started_at>=q.started_at
+                  AND q.text IS NOT NULL AND r.text IS NOT NULL
+                  AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL""",
+            (channel, thread_id),
+        ).fetchone()
+        return dict(row) if row else None
+
     def aired_thread_history(self, channel: str, thread_id: str, limit: int) -> list[dict]:
         # A fresh conversation rarely fills the history window. Look up that
         # thread directly to avoid scanning every programme on this channel.

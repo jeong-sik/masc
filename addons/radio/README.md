@@ -1209,8 +1209,10 @@ writes to the programme queue.
    `revision` for edits and `studio_id` for stop. Each manual invitation has a fresh stop
    handle. To change an outstanding invitation, stop it and invite again after rewiring.
    The operator chooses the next role by default. Enabling `handoff` lets recipients
-   keep inviting roles until they finish or the operator selects **초대 중단**. Closing the
-   page leaves invitations active and further Keeper calls can incur charges.
+   keep inviting roles until they finish or the operator selects **초대 중단**.
+   Every installed role can be offered. Check that each output has a cable and a recipient
+   before enabling handoff. Closing the page leaves invitations active and further Keeper
+   calls can incur charges.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
    The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
@@ -1224,7 +1226,10 @@ writes to the programme queue.
    Each clip uses the current rehearsal revision and turn ID. A submitted call can still cost
    money if the operator stops or the reaction is too long to fit. A transient read failure
    can retry the approved preview ID without resending the line. **청음 믹서** adjusts levels
-   and individual reactions locally. Save the WAV before closing the panel. **이번 기획 지우기**
+   and individual reactions locally. When two lines meet at digital silence, **발언 사이 무음**
+   caps that gap in milliseconds. Apply the mix to hear it. Moving the slider all the way right
+   restores the original gaps. Pauses inside each line and overlapping reactions stay intact.
+   Save the WAV before closing the panel. **이번 기획 지우기**
    clears the studio's saved brief and transcript. Keeper histories and downloaded files
    remain separate.
 

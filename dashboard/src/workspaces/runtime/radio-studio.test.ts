@@ -66,6 +66,53 @@ it('leaves private notes, passes and missing actors silent and follows the store
   expect(manual.stems.some(s => s.paid)).toBe(false)
 })
 
+it('shortens only zero padding between lines, preserving cues, quiet samples and the original take', async () => {
+  const { stems } = planMix([first, second, { ...first, id: 3 }], catalog, new Map())
+  const host = new Float32Array(240)
+  host[2] = 0.2
+  host[32] = 0.1
+  const cue = new Float32Array(10)
+  cue[5] = 0.25 // starts at frame 44 and is heard after the host finishes
+  const guest = new Float32Array(240)
+  guest[60] = 1 / 32768
+  guest[120] = 0.3
+  const last = new Float32Array(80)
+  last[0] = 0.4
+  const clips = [host, cue, guest, last]
+  const start = vi.fn(async () => 'approved')
+  const session: RadioVoiceSession = {
+    current: () => true, ready: async () => true, read: async () => catalog, save: async () => catalog,
+    start, listen: async () => new Blob(['test']), studio: async () => ({}),
+  }
+  vi.stubGlobal('OfflineAudioContext', class {
+    async decodeAudioData() {
+      const samples = clips.shift()!
+      return { length: samples.length, numberOfChannels: 1, getChannelData: () => samples }
+    }
+  })
+  try {
+    const tape = (await renderMix({ session, stems, revision: active.revision, voiceRevision: catalog.revision,
+      update: vi.fn(), allowPaid: true, current: () => true, retry: async () => false }))!
+    const pcm = async (ms?: number, muted = new Set<number>()) =>
+      new Int16Array(await mixdown(tape, new Map(), muted, ms).arrayBuffer(), 44)
+    const original = await pcm()
+    expect(original.length).toBe(560)
+    expect(tape.longestPauseMs).toBe(6)
+    // Joins occupy [50,300) and [361,480). Keep 44 frames (1 ms) at each.
+    const quick = await pcm(1)
+    expect([...quick]).toEqual([...original.slice(0, 94), ...original.slice(300, 405), ...original.slice(480)])
+    expect(quick[49]).toBeGreaterThan(0)
+    expect(quick[94]).toBe(1)
+    expect((await pcm(1, new Set([second.id])))[49]).toBe(0)
+    expect((await pcm(0)).length).toBe(191)
+    expect((await pcm(3)).length).toBe(442)
+    expect(await pcm(tape.longestPauseMs)).toEqual(original)
+    expect(start).toHaveBeenCalledTimes(4)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('mixes at the requested offset, supports local cue removal and never sends an out-of-range cue', async () => {
   const { stems } = planMix([first, second], catalog, new Map())
   const start = vi.fn(async () => 'approved')

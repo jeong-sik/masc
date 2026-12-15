@@ -178,7 +178,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
               Keeper가 다음 역할을 계속 초대할 수 있게 허용
             </label>
             <div className="rv-actions">
-              <p className="rv-hint">${handoff ? 'Keeper가 끝내거나 운영자가 중단할 때까지 호출 비용이 누적될 수 있습니다.'
+              <p className="rv-hint">${handoff ? '배선하지 않은 역할도 초대할 수 있습니다. 모든 역할의 연결을 확인하세요. 중단하거나 대화가 끝날 때까지 호출 비용이 누적될 수 있습니다.'
                 : '초대받은 Keeper의 모델 호출 비용이 발생할 수 있습니다.'}</p>
               <button type="button" className="rv-save" onClick=${invite} disabled=${!selected || (!state.studio_id && !topic.trim())}>
                 ${state.studio_id ? '다음 역할 초대' : '기획 시작'}

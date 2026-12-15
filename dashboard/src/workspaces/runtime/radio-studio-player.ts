@@ -48,13 +48,14 @@ function Mixer({ mix, suspended }: { mix: Mix; suspended: boolean }) {
   const [levels, setLevels] = useState(new Map<string, number>())
   const [muted, setMuted] = useState(new Set<number>())
   const [audio, setAudio] = useState(mix.audio)
+  const [pauseMs, setPauseMs] = useState(mix.tape.longestPauseMs)
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState(false)
   const actors = [...new Set(mix.tape.tracks.map(t => t.stem.actor))]
 
   function apply() {
     try {
-      setAudio(mixdown(mix.tape, levels, muted))
+      setAudio(mixdown(mix.tape, levels, muted, pauseMs))
       setDirty(false)
       setError(false)
     } catch { setError(true) }
@@ -74,6 +75,17 @@ function Mixer({ mix, suspended }: { mix: Mix; suspended: boolean }) {
           </label>
         `
       })}
+      ${mix.tape.longestPauseMs > 0 && html`
+        <label>발언 사이 무음 · ${pauseMs === mix.tape.longestPauseMs ? '원본 유지' : '최대 ' + pauseMs + 'ms'}
+          <input type="range" min="0" max=${mix.tape.longestPauseMs} value=${pauseMs}
+            aria-label="발언 사이 최대 무음" aria-valuetext=${pauseMs === mix.tape.longestPauseMs ? '원본 유지' : pauseMs + '밀리초'}
+            onChange=${(e: ChangeEvent<HTMLInputElement>) => {
+              setPauseMs(e.currentTarget.valueAsNumber)
+              setDirty(true)
+            }} />
+          <span className="rv-hint">왼쪽으로 줄이고 끝까지 오른쪽으로 밀면 원래 간격으로 돌아옵니다. 말하는 도중의 쉼은 유지합니다.</span>
+        </label>
+      `}
       ${mix.tape.tracks.map(({ stem }) => stem.at !== null && html`
         <label key=${stem.turn} className="rv-ack">
           <input type="checkbox" checked=${!muted.has(stem.turn)}

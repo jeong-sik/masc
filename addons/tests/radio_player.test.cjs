@@ -611,6 +611,257 @@ const station = (now, part, finished = null, ch = "main") => ({
   finished_voice_ids: Array.isArray(finished) ? finished : (finished ? [finished] : []),
 });
 
+const bridge = (now, id = "relay", ch = "main") => ({
+  ...station(now, { ...voice(10, 0), kind: "spot", id, audio_url: "/voice/station_relay01.mp3" }, null, ch),
+  continuity: true,
+});
+
+test("a run of station breaks cannot turn a tuned listener into a late join for a new voice", async () => {
+  for (const is_panel of [false, true]) {
+    const r = receiver();
+    r.radio.sync(bridge(98));
+    r.radio.sync(bridge(104, "next"));
+    r.radio.sync(bridge(107, "next"));
+    await flush();
+    r.decodes.length = 0;
+    r.radio.sync(station(108, { ...voice(22, 8), is_panel }));
+    await flush();
+    r.decodes.shift()(speech(16));
+    await flush();
+    assert.equal(r.starts.length, 1);
+    assert.ok(r.starts[0].offset < 1, "play the first word missed during the break");
+    assert.equal(r.radio.sync(station(122, song(0), "intro")), "deferred");
+    r.advance(3);
+    r.starts[0].source.onended();
+    assert.deepEqual(r.audio.plays, [3]);
+    r.radio.stop();
+  }
+});
+
+test("a second station break can recover an unheard voice, without replaying a started one", async () => {
+  for (const heard of ["pending", "playing", "ended"]) {
+    const r = receiver();
+    r.radio.sync(station(97, song(20)));
+    r.radio.sync(station(101, voice(22, 1)));
+    await flush();
+    const original = r.decodes.shift();
+    if (heard !== "pending") {
+      original(speech(16));
+      await flush();
+      if (heard === "ended") r.starts[0].source.onended();
+    }
+    r.advance(2);
+    r.radio.sync(bridge(103));
+    r.radio.sync(bridge(112, "next"));
+    await flush();
+    if (heard === "pending") original(speech(16));
+    await flush();
+    r.decodes.length = 0;
+    r.radio.sync(station(115, voice(22, 15)));
+    await flush();
+    if (r.decodes.length) r.decodes.shift()(speech(16));
+    await flush();
+    assert.equal(r.starts.length, heard === "pending" ? 1 : 2, heard);
+    assert.ok(r.starts[0].offset < 1, heard);
+    if (heard !== "pending") assert.equal(r.starts[1].offset, 15, heard);
+    r.radio.stop();
+  }
+});
+
+test("a short station break cannot trigger catch-up over an already spoken first word", async t => {
+  for (const scenario of ["during", "focus before", "focus during", "focus after", "waiting", "lead-in"]) {
+    await t.test(scenario, async () => {
+      const r = receiver();
+      r.radio.sync(station(95, song(20)));
+      r.radio.sync(station(100, voice(20, 0)));
+      await flush();
+      r.decodes.shift()(speech(20));
+      await flush();
+      const lag = scenario === "lead-in" ? 0.3 : 1.5;
+      r.advance(lag);
+      if (scenario === "focus before") r.radio.onVisible();
+      r.radio.sync(bridge(100 + lag));
+      if (scenario === "focus during") r.radio.onVisible();
+      r.radio.sync(scenario === "waiting" ? { ...station(101.8, null), continuity: true } : bridge(101.8));
+      r.advance(2 - lag);
+      if (scenario === "focus after") r.radio.onVisible();
+      r.radio.sync(station(102, voice(20, 2)));
+      await flush();
+      assert.deepEqual(r.starts.map(s => s.offset), [0, scenario === "lead-in" ? 0.92 : 2]);
+      r.radio.stop();
+    });
+  }
+});
+
+test("a tune-in during the silent lead still hears the first word after an emergency break", async () => {
+  for (const [join, played, expected] of [[0, 0.2, 0.92], [0.25, 0.2, 0.92], [0.25, 1, 12], [3, 0.02, 12]]) {
+    const r = receiver();
+    r.radio.sync(station(100 + join, voice(30, join)));
+    await flush();
+    r.decodes.shift()(speech(30));
+    await flush();
+    r.advance(played);
+    r.radio.sync(bridge(100 + join + played));
+    r.radio.sync({ ...station(110, null), continuity: true });
+    r.radio.sync(station(112, voice(30, 12)));
+    await flush();
+    assert.equal(r.starts.at(-1).offset, expected, "joined at " + join + ", played " + played);
+    r.radio.stop();
+  }
+});
+
+test("a station break keeps the original tune-in time even if decoding was slow or unfinished", async () => {
+  for (const [join, drift, pending, expected] of [
+    [0.25, 0, true, 0.92], [0.25, 0, false, 0.92], [0.25, 1.5, true, 12], [3, 0, true, 12],
+  ]) {
+    const r = receiver();
+    r.radio.sync(station(100 + join, voice(30, join)), drift);
+    await flush();
+    const first = r.decodes.shift();
+    r.advance(1.2);
+    r.radio.sync(station(101.2 + join + drift, voice(30, join + drift + 1.2)));
+    if (!pending) first(speech(30));
+    await flush();
+    r.advance(0.02);
+    r.radio.sync(bridge(101.22 + join + drift));
+    r.radio.sync({ ...station(110, null), continuity: true });
+    if (pending) first(speech(30));
+    await flush();
+    r.decodes.length = 0;
+    r.radio.sync(station(112, voice(30, 12)));
+    await flush();
+    if (r.decodes.length) r.decodes.shift()(speech(30));
+    await flush();
+    assert.equal(r.starts.at(-1).offset, expected, JSON.stringify({ join, drift, pending }));
+    r.radio.stop();
+  }
+});
+
+test("a returning voice still checks its first sample if decoding crosses the natural cut", async () => {
+  for (const songFirst of [false, true]) {
+    for (const [join, finished, hear] of [[0.25, "intro", true], [3, "intro", false], [0.25, null, false]]) {
+      const r = receiver();
+      r.radio.sync(station(100 + join, voice(30, join)));
+      await flush();
+      const interrupted = r.decodes.shift();
+      r.radio.sync(bridge(104));
+      interrupted(speech(30));
+      await flush();
+      r.decodes.length = 0;
+      r.radio.sync(station(129.8, voice(30, 29.8)));
+      await flush();
+      const restored = r.decodes.shift();
+      const next = station(130.1, song(0.1), finished);
+      r.advance(0.3);
+      if (songFirst) r.radio.sync(next);
+      restored(speech(30));
+      await flush();
+      if (!songFirst) r.radio.sync(next);
+      await flush();
+      assert.equal(r.starts.length, Number(hear), JSON.stringify({ songFirst, join, finished }));
+      if (hear) {
+        assert.equal(r.starts[0].offset, 0.92);
+        assert.equal(r.audio.plays.length, 0);
+        r.starts[0].source.onended();
+      }
+      assert.equal(r.audio.plays.length, 1);
+      r.radio.stop();
+    }
+  }
+});
+
+test("a changed recording in the same slot does not inherit the previous silent lead", async () => {
+  const r = receiver();
+  r.radio.sync(station(100.25, voice(30, 0.25)));
+  await flush();
+  const interrupted = r.decodes.shift();
+  r.radio.sync(bridge(100.45));
+  r.radio.sync({ ...station(110, null), continuity: true });
+  interrupted(speech(30));
+  await flush();
+  r.radio.sync(station(112, { ...voice(30, 12), audio_url: "/voice/voice_sample02.mp3" }));
+  await flush();
+  r.decodes.shift()(speech(30));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [12]);
+  r.radio.stop();
+});
+
+test("a suspended station break remembers the spoken voice but retires its old clock", async () => {
+  const r = receiver();
+  r.radio.sync(station(95, song(20)));
+  r.radio.sync(station(100, voice(20, 0)));
+  await flush();
+  r.decodes.shift()(speech(20));
+  await flush();
+  r.advance(1.3);
+  r.radio.sync(bridge(101.3));
+  await flush();
+  r.decodes.shift()(speech(10));
+  await flush();
+  r.context.state = "suspended";
+  r.context.resume = async () => { r.context.state = "running"; };
+  r.radio.onVisible();
+  r.radio.sync(bridge(101.8, "next"));
+  r.radio.sync(station(102, voice(20, 2)));
+  await flush();
+  assert.equal(r.starts.at(-1).offset, 2);
+  r.radio.stop();
+});
+
+test("a station break with no available audio keeps the handoff only on a live channel", async () => {
+  for (const state of ["waiting", "off", "off_schedule"]) {
+    const r = receiver();
+    r.radio.sync(station(97, song(20)));
+    for (const at of [101, 106]) r.radio.sync({ ...station(at, null), state, continuity: true });
+    r.radio.sync(station(108, voice(20, 8)));
+    await flush();
+    r.decodes.shift()(speech(20));
+    await flush();
+    assert.equal(r.starts[0].offset, state === "waiting" ? 0.92 : 8);
+    r.radio.stop();
+  }
+});
+
+test("a station break gives no rewind to a new listener, channel switch, stop or tab return", async () => {
+  for (const scenario of ["join", "click", "channel", "stop", "return", "fresh poll", "clock correction"]) {
+    const r = receiver();
+    if (scenario === "join") r.radio.sync(bridge(102));
+    else if (scenario === "click") r.radio.sync(bridge(98), 5);
+    else r.radio.sync(bridge(98, "prior", scenario === "channel" ? "cinema" : "main"));
+    if (scenario === "stop") {
+      r.radio.toggleTune();
+      r.radio.toggleTune();
+    }
+    if (scenario === "return") r.radio.onVisible();
+    if (scenario === "clock correction") r.radio.sync(station(103, song(20)));
+    r.radio.sync(bridge(106, "next"));
+    if (scenario === "fresh poll") r.radio.onVisible();
+    await flush();
+    r.decodes.length = 0;
+    r.radio.sync(station(108, voice(20, 8)));
+    await flush();
+    r.decodes.shift()(speech(20));
+    await flush();
+    assert.equal(r.starts[0].offset, 8, scenario);
+    r.radio.stop();
+  }
+});
+
+test("a station break from before tab return does not witness the first fresh voice", async () => {
+  for (const elapsed of [2, 8]) {
+    const r = receiver();
+    r.radio.sync(bridge(98));
+    r.radio.onVisible();
+    r.radio.sync(station(100 + elapsed, voice(20, elapsed)));
+    await flush();
+    r.decodes.shift()(speech(20));
+    await flush();
+    assert.equal(r.starts[0].offset, elapsed);
+    r.radio.stop();
+  }
+});
+
 test("recovery from a station break starts the live song without a speech delay", async () => {
   const { radio, decodes, starts, advance, audio } = receiver();
   // A late join has no preceding observation of the handoff.

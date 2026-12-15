@@ -499,10 +499,15 @@
     // A withheld embed or reordered alternatives can still play the same recording.
     const videos = alternateVideos(part.track);
     if (part.track?.video) videos.push(part.track.video);
-    const trackId = part.track?.id;
+    // An ordinary embedded song may acquire a speech offer later. Keep
+    // the station deadline while its controller waits for a fresh poll.
+    const track = part.track;
+    const widgetId = track?.spotify_id ?? track?.spotify_uri ?? track?.soundcloud_url
+      ?? (track?.source === "soundcloud" ? track.url : null);
+    const trackId = track?.id ?? widgetId;
     const same = songCut && songCut.channel === channel
       && songCut.id === part.id && sameRecording(songCut, videos, trackId, onAir.continuity);
-    if (!same && !videos.length && !Array.isArray(part.station_promos)) {
+    if (!same && !widgetId && !videos.length && !Array.isArray(part.station_promos)) {
       songCut = null;
       return drift;
     }
@@ -1544,7 +1549,13 @@
               && Number.isFinite(data.position) && data.position >= data.duration;
             const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
             if (playing || finished) heldWidget = null;
-            else if (spPlaying && (data.isPaused || data.isBuffering)) heldWidget = { owner: request };
+            else if (spPlaying && (data.isPaused || data.isBuffering)) {
+              heldWidget = { owner: request, buffering: Boolean(data.isBuffering) };
+            } else if (heldWidget?.owner === request && heldWidget.buffering && data.isPaused && !data.isBuffering) {
+              // A pause after the initial buffering event supersedes a
+              // queued rejoin. Repeated buffering alone leaves it intact.
+              heldWidget = { owner: request };
+            }
             spPlaying = playing;
           };
           ctrl.addListener("playback_started", ev => observe(ev, true));
@@ -3689,7 +3700,7 @@
       // alternative exists. Only a fresh origin poll can settle this return.
       let rejoinWidget = false;
       if (heldWidget && fresh && (restoring || heldWidget.awaitingOffer)) {
-        heldWidget.awaitingOffer = Boolean(onAir.continuity || seg?.station_fallback_pending);
+        heldWidget.awaitingOffer = Boolean(onAir.continuity || seg?.station_fallback_pending || seg?.station_music_pending);
         if (!heldWidget.awaitingOffer && !Object.hasOwn(seg || {}, "station_fallback")) {
           heldWidget = null;
           rejoinWidget = true;

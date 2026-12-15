@@ -6059,7 +6059,7 @@ frequency = "FM 98.7"
         self.air.wired_outputs.add("mic-host-a")
         self.review_music()
 
-    async def _decline_while_another_guest_is_in_review(self, *, scripted):
+    async def _close_while_another_guest_is_in_review(self, *, scripted, action="decline"):
         self.now = _kst_ts(13, 0)
         self.review_window(opening=500, idle=110)
         self.air.wired_outputs.add("panel-host-b")
@@ -6084,8 +6084,19 @@ frequency = "FM 98.7"
         ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.now += 8
         answer = await self.answer_draft(ask, text="저는 오히려 잠이 깨요.")
+        if action in ("retract", "cancel"):
+            self.now += 2
+            reply = await self.call("host-b", "radio_panel_reply", ask_id=other["ask_id"], decision="accept",
+                                    text="바다보다 강이 좋아요.", consent=True, submit_for_review=scripted)
         self.now = song["ends_at"] - 0.05
-        await self.call("host-b", "radio_panel_reply", ask_id=other["ask_id"], decision="decline")
+        if action == "decline":
+            await self.call("host-b", "radio_panel_reply", ask_id=other["ask_id"], decision="decline")
+        elif action == "cancel":
+            await self.call("host-b", "radio_script_cancel", script_id=reply["script_id"], revision=reply["revision"])
+        else:
+            await self.call("host-b", "radio_panel_withdraw", ask_id=other["ask_id"])
+            if action == "retract":
+                self.assertIsNone(self.store.get_segment(reply["segment"]["id"])["text"])
         if not scripted:
             self.assertEqual(self.store.get_listener_request(request)["status"], RequestStatus.PENDING)
             self.assertEqual(self.store.count_pending_requests("main"), 1)
@@ -6102,10 +6113,35 @@ frequency = "FM 98.7"
         self.assertEqual((await self.next_daily_item())["id"], approved["voice_segment_id"])
 
     async def test_declining_an_unheard_song_releases_its_request_and_preserves_another_review(self):
-        await self._decline_while_another_guest_is_in_review(scripted=False)
+        await self._close_while_another_guest_is_in_review(scripted=False)
 
     async def test_declining_a_reviewed_question_at_the_cut_preserves_another_review(self):
-        await self._decline_while_another_guest_is_in_review(scripted=True)
+        await self._close_while_another_guest_is_in_review(scripted=True)
+
+    async def test_withdrawing_an_open_invitation_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=False, action="withdraw")
+
+    async def test_retracting_an_unheard_reply_releases_its_song_and_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=False, action="retract")
+
+    async def test_cancelling_a_reply_draft_at_the_cut_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=True, action="cancel")
+
+    async def test_only_guest_cancels_a_draft_while_the_last_song_finishes_during_restart(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=500, idle=110)
+        answer = await self.answer_draft(ask)
+        end = self.store.current_segment()["ends_at"]
+        self.now = end - 0.05
+        await self.call("guest-c", "radio_script_cancel", **answer)
+        await self.air.shutdown()
+        self.now = end + 1
+        self.open_worker()
+        self.review_window(opening=500, idle=110)
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-theme.mp3")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
 
     async def test_discussion_idle_clock_links_reviewed_replies_and_a_return_question_before_air(self):
         ask = await self.review_invitation()

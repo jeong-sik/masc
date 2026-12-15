@@ -51,7 +51,7 @@ module paths are excluded from the run.
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 55 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
-| `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline | 73 |
+| `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline | 81 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
@@ -185,9 +185,17 @@ completion.
 `Input.commit` builds the response from the owned question and returns
 the candidate state only after the sink reports success. A stale reply
 or a failed save leaves the owner in memory. `once_only` covers retries
-until a new wait is installed. `latest_survives_stale_prefix` covers a
-current reply after any sequence of stale ones. The accepted low-level
-resume path consumes an unchanged wait without adding a response message.
+until a new wait is installed. `first_saved_wins` permits different replies
+and sink outcomes after any sequence of stale or failed attempts.
+
+On a resumed turn, `Input.accept` pairs the previous wait's consumption
+with the new callback answer or nudge. The callback receives the new
+question. A successful save precedes installation and publication of
+`ElicitationCompleted`. A fresh turn without an existing wait needs no
+additional write. If a reply has already consumed the wait during a hook,
+new hook output is saved after that reply. An actual replacement stops
+the turn. A plain continuation adds no response. Delivery and
+eventual success of the callback or storage remain external.
 
 These laws apply to one serialized continuation. Reopening a stale
 checkpoint in a second process or forking a continuation creates a

@@ -480,6 +480,112 @@ let test_restored_owner_while_saving () =
      saved.messages = (Agent.state restored).messages)
 ;;
 
+let test_wait_answered_inside_hook ?(refuse=false) ~nudge () =
+  with_input_checkpoint @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let old : Hooks.elicitation_request = {question="previous";schema=None;timeout_s=None} in
+  let next = {old with question="next"} in
+  let during = ref None and prepared = ref false in
+  let options = {Agent.default_options with hooks={Hooks.empty with
+    before_turn=Some (fun _ -> Hooks.ElicitInput old)}} in
+  let waiting = Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~config:(Types.default_config ~model:"input-only") ~options () in
+  ignore (Agent.run ~sw waiting "initial");
+  let pending = Option.get (Agent.pending_input waiting) in
+  let answer () =
+    let result = Agent.provide_input (Option.get !during) pending Hooks.Declined in
+    Alcotest.(check bool) "first wait answered" true (result = Ok ()) in
+  let options = {Agent.default_options with
+    hooks={Hooks.empty with
+      before_turn=Some (fun _ ->
+        if nudge then (answer (); Hooks.Nudge "later") else Hooks.ElicitInput next);
+      before_turn_params=Some (fun _ ->
+        prepared := true;
+        failwith "stop before dispatch")};
+    elicitation=Some (fun _ -> answer (); Hooks.Answer (`String "yes"))} in
+  let attempts = ref 0 in
+  let sink snapshot =
+    incr attempts;
+    if refuse && !attempts = 2 then Error "second save refused"
+    else save_input_checkpoint path snapshot in
+  let agent = Agent.resume ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~checkpoint:(Agent.checkpoint waiting) ~options
+      ~checkpoint_sink:sink () |> Result.get_ok in
+  during := Some agent;
+  ignore (Agent.run_turn_stream ~sw agent ~on_event:ignore);
+  let last = if nudge then { (Types.user_msg "later") with origin=Types.Recovery_instruction }
+    else Types.user_msg "[User input] next: \"yes\"" in
+  let answered = [Types.user_msg "initial"; Types.user_msg "[Input declined] previous"] in
+  let expected = if refuse then answered else answered @ [last] in
+  Alcotest.(check int) "reply and hook each save once" 2 !attempts;
+  Alcotest.(check bool) "preparation requires both observations" (not refuse) !prepared;
+  Alcotest.(check bool) "keep just the committed messages" true
+    ((Agent.state agent).messages = expected && Agent.pending_input agent = None);
+  let saved = read_input_checkpoint path in
+  Alcotest.(check bool) "new hook output follows the prior answer durably" true
+    (saved.pending_input=None && saved.messages=expected)
+;;
+
+let test_prepare_retries ~nudge () =
+  with_input_checkpoint @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let old : Hooks.elicitation_request = {question="old";schema=None;timeout_s=None} in
+  let options = {Agent.default_options with hooks={Hooks.empty with
+    before_turn=Some (fun _ -> Hooks.ElicitInput old)}} in
+  let original = Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~config:(Types.default_config ~model:"input-only") ~options
+      ~checkpoint_sink:(save_input_checkpoint path) () in
+  (match Agent.run ~sw original "original" with
+   | Error (Error.Agent (Error.InputRequired _)) -> ()
+   | Error error -> Alcotest.fail (Error.to_string error)
+   | Ok _ -> Alcotest.fail "expected a pause");
+  let prior = read_input_checkpoint path in
+  let bus = Event_bus.create () in
+  let subscription = Event_bus.subscribe ~config:(Event_bus.subscription_config
+      ~capacity:32 ~overflow:Event_bus.Drop_newest |> Result.get_ok) bus in
+  let completed () = Event_bus.drain subscription |> List.filter_map (fun (e : Event_bus.event) ->
+    match e.payload with
+    | ElicitationCompleted {question;response;_} -> Some (question, response)
+    | _ -> None) in
+  let reject = ref true and writes = ref 0 and prepared = ref 0 in
+  let sink snapshot =
+    incr writes;
+    if !reject then Error "not committed" else save_input_checkpoint path snapshot in
+  let options = {Agent.default_options with event_bus=Some bus;
+    hooks={Hooks.empty with
+      before_turn=Some (fun _ ->
+        if nudge then Hooks.Nudge "hint"
+        else Hooks.ElicitInput {old with question="new"});
+      before_turn_params=Some (fun _ ->
+        incr prepared;
+        failwith "stop after commit")};
+    elicitation=Some (fun _ -> if !reject then Hooks.Declined else Hooks.Answer (`String "yes"))} in
+  let resumed = Agent.resume ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~checkpoint:prior ~options ~checkpoint_sink:sink () |> Result.get_ok in
+  let step () = Agent.run_turn_stream ~sw resumed ~on_event:ignore in
+  Alcotest.(check bool) "write failed" true (Result.is_error (step ()));
+  Alcotest.(check int) "no provider preparation before commit" 0 !prepared;
+  Alcotest.(check bool) "failed attempt left the wait and messages unchanged" true
+    (Agent.pending_input resumed = prior.pending_input &&
+     (Agent.state resumed).messages = prior.messages &&
+     (read_input_checkpoint path).messages = prior.messages);
+  Alcotest.(check bool) "no completion for refused write" true (completed () = []);
+  reject := false;
+  Alcotest.(check bool) "stop after successful retry" true (Result.is_error (step ()));
+  Alcotest.(check int) "two save attempts" 2 !writes;
+  Alcotest.(check int) "one downstream preparation" 1 !prepared;
+  let current = read_input_checkpoint path in
+  let last = if nudge then
+      { (Types.user_msg "hint") with origin=Types.Recovery_instruction }
+    else Types.user_msg "[User input] new: \"yes\"" in
+  Alcotest.(check bool) "just the accepted message, with the current question" true
+    (current.pending_input=None && Agent.pending_input resumed=None &&
+     current.messages = prior.messages @ [last] &&
+     current.messages = (Agent.state resumed).messages);
+  Alcotest.(check bool) "publish just the accepted callback" true
+    (completed () = if nudge then [] else ["new", Hooks.Answer (`String "yes")])
+;;
+
 let test_callback_and_restored_response_prepare_same_model_input () =
   List.iter (fun (response, expected_message) ->
     with_input_checkpoint @@ fun path ->
@@ -693,7 +799,16 @@ let () =
   let open Alcotest in
   run
     "Elicitation"
-    [ ( "durable input transitions"
+    [ ( "prepare"
+      , [ test_case "prior wait answered inside callback" `Quick (test_wait_answered_inside_hook ~nudge:false)
+        ; test_case "prior reply retained when the next answer cannot be saved" `Quick
+            (test_wait_answered_inside_hook ~refuse:true ~nudge:false)
+        ; test_case "prior wait answered before nudge" `Quick (test_wait_answered_inside_hook ~nudge:true)
+        ; test_case "answer and completion follow a successful save" `Quick
+            (test_prepare_retries ~nudge:false)
+        ; test_case "nudge follows a successful save" `Quick (test_prepare_retries ~nudge:true)
+        ] )
+    ; ( "durable input transitions"
       , [ test_case "first pause and canonical answer survive cleanup" `Quick test_pause_survives_cleanup_and_answer_is_saved
         ; test_case "stale replies and a concurrent answer after restore" `Quick
             test_restored_owner_while_saving

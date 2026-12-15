@@ -75,6 +75,16 @@ module Input :
   val commit :
     ('a1 -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a1, 'a2) result -> ('a2,
     'a3, 'a4) settlement
+
+  type ('state, 'e) acceptance =
+  | Applied of 'state
+  | Blocked of 'e
+  | Superseded
+
+  val accept :
+    ('a1 option -> 'a1 -> ('a1, 'a2) result) -> 'a1 option -> 'a1 option ->
+    bool -> (unit -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a3, 'a4)
+    acceptance
  end
 
 module Slot :

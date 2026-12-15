@@ -460,13 +460,27 @@ Theorem stale_keeps_replacement p supplied :
   remaining (Some p) (attempt (Some p) supplied) = Some p.
 Proof. intro H. unfold attempt. rewrite (stale_refused p supplied H). reflexivity. Qed.
 
-(** No new wait is installed during this sequence. An admitted response
-    ends this continuation's ability to accept any more responses. *)
-Fixpoint replies (current : option P) (requests : list P) : list State :=
+End Save.
+
+Section History.
+Context {State E : Type}.
+
+(** A retry can carry a different answer, and the same sink can refuse
+    a write and later acknowledge it. No new wait is installed here. *)
+Record proposal := {
+  supplied : P;
+  candidate : P -> State;
+  persist : State -> result unit E
+}.
+
+Definition submit current entry :=
+  attempt (candidate entry) (persist entry) current (supplied entry).
+
+Fixpoint replies (current : option P) (requests : list proposal) : list State :=
   match requests with
   | [] => []
-  | p :: rest =>
-    let step := attempt current p in
+  | entry :: rest =>
+    let step := submit current entry in
     let tail := replies (remaining current step) rest in
     match step with Stored s => s :: tail | Refused _ | Unwritten _ => tail end
   end.
@@ -479,23 +493,128 @@ Theorem once_only current requests :
   exists next, replies current requests = [next].
 Proof.
   revert current. induction requests as [|p ps IH]; intro current; [now left|].
-  cbn [replies]. destruct (attempt current p); cbn [remaining]; try apply IH.
+  cbn [replies]. destruct (submit current p); cbn [remaining]; try apply IH.
   rewrite no_owner_no_write. right. eexists. reflexivity.
 Qed.
 
-Theorem latest_survives_stale_prefix p old supplied rest :
-  Forall (fun x => key p <> key x) old ->
-  key p = key supplied -> save (prepare p) = Success tt ->
-  replies (Some p) (old ++ supplied :: rest) = [prepare p].
+Definition declined p entry :=
+  key p <> key (supplied entry) \/
+  exists err, persist entry (candidate entry p) = Failure err.
+
+Theorem declined_step p entry :
+  declined p entry ->
+  submit (Some p) entry = Refused stale \/
+  exists err, submit (Some p) entry = Unwritten err.
 Proof.
-  intros H Key Saved. induction H as [|x xs Stale All IH].
-  - cbn [app replies]. assert (A : attempt (Some p) supplied = Stored (prepare p)).
-    { apply stored_iff. exists p. auto. }
-    rewrite A. cbn [remaining]. now rewrite no_owner_no_write.
-  - cbn [app replies]. unfold attempt.
-    rewrite (stale_refused p x Stale). exact IH.
+  intro D. unfold submit, attempt.
+  destruct (settle (Some p) (supplied entry)) as [q|r] eqn:K.
+  - apply settle_iff in K as [H Key]. inversion H; subst.
+    unfold declined in D. destruct D as [N|[e Save]]; [contradiction|].
+    right. exists e. cbn [commit]. now rewrite Save.
+  - assert (N : key p <> key (supplied entry)).
+    { intro Equal. rewrite (canonical_only _ _ Equal) in K. discriminate. }
+    rewrite (stale_refused _ _ N) in K. inversion K; subst. now left.
 Qed.
-End Save.
+
+Theorem retry_preserves_wait p prefix rest :
+  Forall (declined p) prefix ->
+  replies (Some p) (prefix ++ rest) = replies (Some p) rest.
+Proof.
+  intro Prior. induction Prior as [|x xs D All IH]; [reflexivity|].
+  cbn [app replies]. destruct (declined_step p x D) as [No|[e No]];
+    rewrite No; exact IH.
+Qed.
+
+Theorem first_saved_wins p prefix entry rest :
+  Forall (declined p) prefix ->
+  key p = key (supplied entry) ->
+  persist entry (candidate entry p) = Success tt ->
+  replies (Some p) (prefix ++ entry :: rest) = [candidate entry p].
+Proof.
+  intros Prior Key Saved. rewrite (retry_preserves_wait p _ _ Prior).
+  assert (H : submit (Some p) entry = Stored (candidate entry p)).
+  { unfold submit. apply stored_iff. exists p. auto. }
+  cbn [replies]. rewrite H. cbn [remaining]. now rewrite no_owner_no_write.
+Qed.
+End History.
+
+Section Prepare.
+Context {State E : Type}.
+
+Inductive acceptance :=
+| Applied (next : State)
+| Blocked (error : E)
+| Superseded.
+
+(** Synchronous hook output belongs to the current turn. With no previous
+    wait it needs no extra checkpoint. Otherwise save that output and the
+    removal of the original wait in one operation. *)
+Definition accept (claim : option P -> P -> result P R) (prior current : option P)
+    (output : bool) (build : unit -> State) (write : State -> result unit E) :=
+  match prior, current with
+  | None, None => Applied (build tt)
+  | None, Some _ => Superseded
+  | Some _, None =>
+    (* A reply arrived while the hook ran. Its message is already part of
+       [build]. Persist only if the hook has another observation to add. *)
+    let next := build tt in
+    if output then
+      match write next with
+      | Success _ => Applied next
+      | Failure err => Blocked err
+      end
+    else Applied next
+  | Some expected, Some _ =>
+    match commit (fun _ => build tt) write (claim current expected) with
+    | Refused _ => Superseded
+    | Unwritten err => Blocked err
+    | Stored next => Applied next
+    end
+  end.
+
+Theorem no_previous_wait output build write :
+  accept settle None None output build write = Applied (build tt).
+Proof. reflexivity. Qed.
+
+Theorem replacement_untouched prior p output build write :
+  (forall expected, prior = Some expected -> key p <> key expected) ->
+  accept settle prior (Some p) output build write = Superseded.
+Proof.
+  intro H. destruct prior as [old|]; [|reflexivity].
+  unfold accept. rewrite (stale_refused p old (H old eq_refl)). reflexivity.
+Qed.
+
+Theorem acceptance_iff previous current output build write next :
+  accept settle (Some previous) (Some current) output build write = Applied next <->
+  key current = key previous /\ next = build tt /\ write next = Success tt.
+Proof.
+  unfold accept.
+  destruct (settle (Some current) previous) as [p|r] eqn:H; cbn [commit].
+  - apply settle_iff in H as [Owner Key]. inversion Owner; subst.
+    destruct (write (build tt)) as [[]|e] eqn:S; intuition congruence.
+  - split; [discriminate|]. intros [Eq _].
+    rewrite (canonical_only _ _ Eq) in H. discriminate.
+Qed.
+
+Theorem failure_blocks p output build write err :
+  write (build tt) = Failure err ->
+  accept settle (Some p) (Some p) output build write = Blocked err.
+Proof.
+  intro H. unfold accept. rewrite (canonical_only p p eq_refl).
+  cbn [commit]. now rewrite H.
+Qed.
+
+Theorem answered_during_hook p build write next :
+  accept settle (Some p) None true build write = Applied next <->
+  next = build tt /\ write next = Success tt.
+Proof.
+  unfold accept. destruct (write (build tt)) as [[]|e] eqn:S; intuition congruence.
+Qed.
+
+Theorem answered_without_output p build write :
+  accept settle (Some p) None false build write = Applied (build tt).
+Proof. reflexivity. Qed.
+End Prepare.
 End Owner.
 End Input.
 

@@ -10,7 +10,7 @@ Extraction "agent_lifecycle_laws.ml"
   Snapshot.prefer Snapshot.owner
   Recovery.route
   Invocation.current_trace Invocation.event_id Invocation.settle
-  Input.settle Input.commit
+  Input.settle Input.commit Input.accept
   Slot.change
   Handoff.validate
   Fork.evidence Fork.view

@@ -30,31 +30,38 @@ let install agent pending =
     | Ok () -> agent.pending_input <- Some pending; Ok ())
 ;;
 
-(* The caller holds [agent.mu]. Neither the message builder nor the sink
-   runs for a stale claim. The sink receives the same state we install. *)
-let close_wait agent supplied ~purpose ~prepare =
-  let claim = Agent_input_request.settle ~current:agent.pending_input supplied in
-  match Agent_lifecycle_laws.Input.commit prepare (persist ~purpose agent ~pending_input:None) claim with
-  | Refused error -> Error (Input_not_current error)
-  | Unwritten error -> Error (Input_checkpoint_failed error)
-  | Stored state ->
-    agent.state <- state;
-    agent.pending_input <- None;
-    Ok ()
+module Input = Agent_lifecycle_laws.Input
+
+let claim current supplied = Agent_input_request.settle ~current supplied
+let append state message = {state with Types.messages = Util.snoc state.Types.messages message}
+
+let apply agent next =
+  agent.state <- next;
+  agent.pending_input <- None
 ;;
 
-let consume agent expected =
-  match expected with
-  | None -> Ok ()
-  | Some expected ->
+let accept agent expected ~message =
+  match expected, message with
+  | None, None -> Ok ()
+  | _ ->
     with_agent_lock agent (fun () ->
-      match close_wait agent expected ~purpose:Pipeline ~prepare:(fun _ -> agent.state) with
-      | Error (Input_not_current _) | Ok () -> Ok ()
-      | Error (Input_checkpoint_failed error) -> Error error)
+      let build () =
+        match message with None -> agent.state | Some msg -> append agent.state msg in
+      match Input.accept claim expected agent.pending_input (Option.is_some message) build
+              (persist agent ~pending_input:None) with
+      | Superseded ->
+        Error (Error.Internal "input owner changed during turn preparation")
+      | Blocked error -> Error error
+      | Applied next -> apply agent next; Ok ())
 ;;
 
 let respond agent supplied ~message =
   with_agent_lock agent (fun () ->
-    close_wait agent supplied ~purpose:Reply ~prepare:(fun owned ->
-      { agent.state with messages = Util.snoc agent.state.messages (message owned) }))
+    (* A stale response never reaches the message builder or the sink. *)
+    let prepare owned = append agent.state (message owned) in
+    let save = persist ~purpose:Agent_lifecycle_laws.Authority.Reply agent ~pending_input:None in
+    match Input.commit prepare save (claim agent.pending_input supplied) with
+    | Refused error -> Error (Input_not_current error)
+    | Unwritten error -> Error (Input_checkpoint_failed error)
+    | Stored next -> apply agent next; Ok ())
 ;;

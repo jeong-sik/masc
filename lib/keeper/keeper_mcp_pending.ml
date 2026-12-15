@@ -103,12 +103,21 @@ let host ~clock ~base_path ~keeper ~(provider : Keeper_oauth_provider.t)
         match Form.prepare ~redact prompt with
         | Error () -> Error Input.Unsupported
         | Ok form ->
+          (* Redaction also rewrites keys. Two distinct input keys can
+             collapse, making a decision ambiguous and breaking the JSON
+             envelope for every other live question. Check the masked copy
+             recursively without rewriting its order or numbers. *)
+          let masked = Keeper_secret_redaction.redact_json redaction arguments in
+          let publishable = match masked with
+            | `Assoc _ -> Result.is_ok (Lane_addon_json.canonical masked)
+            | `Null | `String _ | `Bool _ | `List _ | `Int _ | `Intlit _ | `Float _ -> false in
+          if not publishable then Error Input.Unsupported else
           let details =
             ["keeper", `String keeper; "provider", `String provider.id;
              "label", `String (redact provider.label); "server", `String (redact server);
              "account", `String (Keeper_oauth_account.to_string account);
              "tool", `String (redact tool);
-             "arguments", Keeper_secret_redaction.redact_json redaction arguments;
+             "arguments", masked;
              "requested_at", `String (Time_codec.rfc3339_of_unix_ms (Time_compat.now ()))] in
           if not (current ()) then Error Input.Superseded else
           let promise, resolve = Eio.Promise.create () in

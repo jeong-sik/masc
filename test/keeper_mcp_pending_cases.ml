@@ -89,7 +89,23 @@ let stop () =
   check bool "local stop recorded" true (answer ~response:(`String "stop") = Pending.Recorded);
   check bool "no answer passed to server" true (Eio.Promise.await result = Error Input.Unanswered)
 
+let ambiguous_arguments () =
+  Eio_main.run @@ fun env ->
+  let base_path = Filename.temp_dir "masc-connector-input-" "" in
+  Fun.protect ~finally:(fun () -> Unix.rmdir base_path) @@ fun () ->
+  let account = Keeper_oauth_account.of_string "work" |> Result.get_ok in
+  let arguments = `Assoc ["rows", `List [
+      `Assoc ["[REDACTED]", `String "first"; "[REDACTED]", `String "second"]]] in
+  let host = Pending.host ~clock:(Eio.Stdenv.clock env) ~base_path ~keeper:"input-fixture"
+      ~provider:(provider ()) ~account ~tool:"publish" ~arguments
+      ~declared:(fun () -> true) |> Option.get in
+  let handler = Pending.bind host ~current:(fun () -> true) in
+  let deadline = Monotonic_deadline.after ~seconds:1. in
+  check bool "a masked key collision cannot enter the shared read" true
+    (handler.ask ~deadline Input.State_only = Error Input.Unsupported)
+
 let cases = "live input", [
+  test_case "ambiguous masked arguments cannot be offered" `Quick ambiguous_arguments;
   test_case "private answers are scoped, validated and single-use" `Quick submission;
   test_case "replacement cannot answer for a prior connection" `Quick changed_binding;
   test_case "local stop never creates a provider reply" `Quick stop;

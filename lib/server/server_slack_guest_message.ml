@@ -83,7 +83,7 @@ let deliver_notice deps (received : Line.received) notice =
     deps.send_ephemeral
       ~app:received.app
       ~channel_id
-      ~user_id:(Authz_types.Slack_user_id.to_string received.sender.user_id)
+      ~user_id:(Authz_types.Slack_user_id.to_string received.conversation.sender.user)
       ~thread_ts
       ~text
 ;;

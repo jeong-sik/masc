@@ -1532,7 +1532,7 @@ let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_i
     | None -> Error "the event names no workspace of the guest"
     | Some team ->
       (match Authz_types.Slack_team_id.of_string team, Authz_types.Slack_user_id.of_string user_id with
-       | Ok team_id, Ok user_id -> Ok { Line.team_id; user_id }
+       | Ok team, Ok user -> Ok { Conversation.team; user }
        | Error error, (Ok (_ : Authz_types.Slack_user_id.t) | Error (_ : Authz_id.error))
        | Ok (_ : Authz_types.Slack_team_id.t), Error error -> Error (Authz_id.error_to_string error))
   in
@@ -1552,14 +1552,13 @@ let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_i
     match team_id with
     | None -> Error "no workspace names the channel"
     | Some team_id ->
-      Conversation.key ~engine_name:keeper_name ~team_id ~channel_id ~thread
+      Conversation.key ~engine_name:keeper_name ~team_id ~channel_id ~thread ~sender
       |> Result.map_error Conversation.key_error_to_string
   in
   Ok
     { Line.event_id
     ; app = slack_app_of app
     ; conversation
-    ; sender
     ; grant_id
     ; text
     ; ts = message_ts

@@ -4,11 +4,17 @@ type thread =
   | Thread of string
   | Direct_message
 
+type sender =
+  { team : Authz_types.Slack_team_id.t
+  ; user : Authz_types.Slack_user_id.t
+  }
+
 type key =
   { engine_name : string
   ; team_id : string
   ; channel_id : string
   ; thread : thread
+  ; sender : sender
   }
 
 type key_error =
@@ -27,7 +33,7 @@ let key_error_to_string = function
 
 let thread_ts_field = "thread_ts"
 
-let key ~engine_name ~team_id ~channel_id ~thread =
+let key ~engine_name ~team_id ~channel_id ~thread ~sender =
   let* engine_name =
     Keeper_id.Keeper_name.of_string engine_name
     |> Result.map Keeper_id.Keeper_name.to_string
@@ -51,12 +57,13 @@ let key ~engine_name ~team_id ~channel_id ~thread =
       then Ok (Thread ts)
       else Error (Invalid_thread_ts (Safe_identifier.portable_name_error ~field:thread_ts_field))
   in
-  Ok { engine_name; team_id; channel_id; thread }
+  Ok { engine_name; team_id; channel_id; thread; sender }
 ;;
 
 (* Each field with its byte length in front, so no two keys share an
    encoding: plain concatenation would make ("ab", "c") and ("a", "bc") one
-   file. The tag tells a thread from a direct message. *)
+   file. The tag tells a thread from a direct message, so the guest's two
+   fields after it are read as the guest's. *)
 let thread_tag = "thread"
 let direct_message_tag = "direct_message"
 let stem_hex_digits = 16
@@ -67,7 +74,11 @@ let canonical_encoding key =
     | Thread ts -> [ thread_tag; ts ]
     | Direct_message -> [ direct_message_tag ]
   in
-  [ key.engine_name; key.team_id; key.channel_id ] @ thread_fields
+  [ key.engine_name; key.team_id; key.channel_id ]
+  @ thread_fields
+  @ [ Authz_types.Slack_team_id.to_string key.sender.team
+    ; Authz_types.Slack_user_id.to_string key.sender.user
+    ]
   |> List.map (fun field -> string_of_int (String.length field) ^ ":" ^ field)
   |> String.concat ""
 ;;

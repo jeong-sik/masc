@@ -51,8 +51,8 @@ let row_label (row : Keeper_slack_guest_inbox_line.received) =
     ; key.team_id
     ; key.channel_id
     ; thread_label key.thread
-    ; Authz_types.Slack_team_id.to_string row.sender.team_id
-    ; Authz_types.Slack_user_id.to_string row.sender.user_id
+    ; Authz_types.Slack_team_id.to_string key.sender.team
+    ; Authz_types.Slack_user_id.to_string key.sender.user
     ; Authz_types.Slack_guest_grant_id.to_string row.grant_id
     ; row.text
     ; Keeper_slack_guest_inbox_line.Ts.to_string row.ts

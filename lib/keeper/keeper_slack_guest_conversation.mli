@@ -2,9 +2,11 @@
     a-keeper-answers-its-slack-guests §3.5).
 
     A guest walk keeps no session, turn log or checkpoint of its own, so the
-    next walk knows what was said only because masc keeps it here. A channel
-    has one conversation per Slack thread. A direct-message channel is one
-    conversation: only the guest and the Keeper write there.
+    next walk knows what was said only because masc keeps it here. A
+    conversation is one guest's: in a channel it is that guest's exchanges in
+    one Slack thread, so two guests in one thread each see only their own in
+    their walks. A direct-message channel is one conversation: only the guest
+    and the Keeper write there.
 
     Each conversation is one JSONL file,
     [<keepers runtime dir>/<engine_name>/slack-guests/conversations/<file_stem>.jsonl].
@@ -14,12 +16,19 @@
     crash cannot keep a question without its answer: an append it cuts short
     is a fragment with no line break, which no read returns and the next
     append removes. The store never removes a row: not because time passed,
-    and not when a grant is revoked, because one channel grant lets several
-    guests share a thread. *)
+    and not when a grant is revoked, so a guest granted again goes on with
+    the same conversation. *)
 
 type thread =
   | Thread of string  (** The [ts] of the thread's root message. *)
   | Direct_message  (** The whole direct-message channel. *)
+
+(** The guest who wrote. *)
+type sender =
+  { team : Authz_types.Slack_team_id.t
+        (** The guest's own workspace: in Slack Connect not the channel's. *)
+  ; user : Authz_types.Slack_user_id.t
+  }
 
 (** Which conversation. Only {!key} builds one, so every field is checked. *)
 type key = private
@@ -27,6 +36,7 @@ type key = private
   ; team_id : string  (** The Slack workspace of the channel. *)
   ; channel_id : string
   ; thread : thread
+  ; sender : sender
   }
 
 type key_error =
@@ -47,11 +57,14 @@ val key
   -> team_id:string
   -> channel_id:string
   -> thread:thread
+  -> sender:sender
   -> (key, key_error) result
 
-(** The first 16 hexadecimal digits of the SHA-256 of the four fields, each
-    written with its length in front, and the thread's tag before its root
-    [ts]. Two keys that differ in any field have different encodings. *)
+(** The first 16 hexadecimal digits of the SHA-256 of the fields, each
+    written with its length in front: the Keeper, the workspace and the
+    channel, the thread's tag before its root [ts], then the guest's
+    workspace and user. Two keys that differ in any field have different
+    encodings. *)
 val file_stem : key -> string
 
 (** [<keepers runtime dir>/<engine_name>/slack-guests]: the folder of a

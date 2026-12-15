@@ -296,24 +296,31 @@ module Guest_conversation : sig
     { engine_name : string
     ; team_id : string
     ; channel_id : string
-    ; thread : thread }
+    ; thread : thread
+    ; sender : sender }          (* 말한 손님 *)
   and thread =
     | Thread of string          (* 스레드 루트 ts *)
     | Direct_message
+  and sender =
+    { team : Slack_team_id.t    (* 손님의 워크스페이스. Slack Connect 에서는 채널의 것과 다르다 *)
+    ; user : Slack_user_id.t }
 end
 ```
+
+- 손님 대화는 손님마다 따로다. 같은 스레드에 손님 둘이 말하면 대화가 둘이고, 각 walk 는 자기 손님이 주고받은 말만 읽는다. 다른 손님의 말이 walk 맥락에 들어가면 그 손님이 남의 대화를 되물어 볼 수 있기 때문이다.
+- 답은 지금처럼 그 스레드에 보낸다. 손님마다 나뉘는 것은 모델이 읽는 맥락이다.
 
 - 채널에서 처음 부른 메시지에는 Keeper 가 그 메시지에 스레드로 답한다(`reply_to_thread_ts = Option.value thread_ts ~default:ts`, 게이트웨이 :779). 그 ts 가 스레드 루트다.
 - DM 은 DM 채널 하나를 대화 하나로 본다. DM 은 손님과 Keeper 둘만의 대화라, 메시지마다 새 대화를 만들면 앞 말을 잊는다. 앱 홈의 메시지 탭도 앱과 둘만의 대화라 DM 과 같다.
 - 자리: `<base>/.masc/keepers/<keeper>/slack-guests/conversations/<key 의 sha256 앞 16자>.jsonl`. 한 줄은 주고받은 말 하나 `{"guest":{text, ts}, "keeper":{text, ts}}` 다. 손님 말과 답을 한 줄에 적어, 쓰다가 서버가 죽어도 질문만 남지 않는다. 끊긴 줄은 다음 append 가 통째로 잘라 낸다.
 - 읽다가 해석할 수 없는 줄을 만나면 거기서 멈추고, 그보다 새 줄만 쓴다. 멈춘 자리는 결과에 함께 돌려준다. 그 줄 하나 때문에 대화가 영영 멈추지 않는다. DM 은 대화가 하나뿐이라 더 중요하다.
-- 같은 대화의 walk 는 한 번에 하나만 돈다. 같은 대화의 다음 말은 앞 walk 가 끝난 뒤에 돈다.
+- 같은 대화의 walk 는 한 번에 하나만 돈다. 같은 대화의 다음 말은 앞 walk 가 끝난 뒤에 돈다. 같은 스레드라도 손님이 다르면 대화가 달라 함께 돌 수 있다.
 - 다음 walk 의 `initial_messages` 는 최근 `[slack_guests] history_exchanges` 번 주고받은 말 안에서, 바이트 합이 `[slack_guests] history_bytes` 를 넘지 않는 만큼이다. 값은 `runtime.toml` 에 둔다.
   - 세션 기록이 없는 입력은 한도를 넘으면 줄이지 않고 크기 거절로 끝난다(§3.3). 개수만 묶으면 긴 줄 몇 개가 그 스레드의 다음 말을 모두 실패시킨다.
   - `history_bytes` 는 전역 값 하나인데 런타임마다 창이 다르다. 개인 Keeper 는 주인 런타임으로 돈다. 그래서 값보다 창이 작은 런타임에서는 크기 거절이 날 수 있다. 그때 손님에게 가는 안내와 남는 줄은 §3.2 의 「실패」를 따른다.
 - 같은 스레드에 주인과 손님이 함께 쓰면 주인 말은 Keeper 턴으로, 손님 말은 손님 walk 로 간다. 손님 대화는 주인 말을 모른다. §8 에서 다시 본다.
 - 손님 대화는 시간이 지났다고 지우지 않는다. 지우는 일은 §8 에 남긴다.
-- 허락을 취소해도 손님 대화는 지우지 않는다. 채널 허락 하나로 여러 손님이 한 스레드를 쓰기 때문이다.
+- 허락을 취소해도 손님 대화는 지우지 않는다. 다시 허락받은 손님은 같은 대화를 이어 간다.
 
 ### 3.6 답 보내기
 

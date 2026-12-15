@@ -187,6 +187,17 @@ let snapshot ~skip root =
   List.sort compare (walk "" [])
 ;;
 
+(* The guest who wrote: [U0001] of [T0001] unless a test says. *)
+let sender_exn ?(team = "T0001") ?(user = "U0001") () =
+  match
+    Authz_types.Slack_team_id.of_string team, Authz_types.Slack_user_id.of_string user
+  with
+  | Ok team, Ok user -> { Conversation.team; user }
+  | Error error, (Ok (_ : Authz_types.Slack_user_id.t) | Error (_ : Authz_id.error))
+  | Ok (_ : Authz_types.Slack_team_id.t), Error error ->
+    failf "sender refused: %s" (Authz_id.error_to_string error)
+;;
+
 let key_exn () =
   match
     Conversation.key
@@ -194,6 +205,7 @@ let key_exn () =
       ~team_id:"T0001"
       ~channel_id:"C0001"
       ~thread:(Conversation.Thread "1712345678.000100")
+      ~sender:(sender_exn ())
   with
   | Ok key -> key
   | Error error -> failf "key refused: %s" (Conversation.key_error_to_string error)

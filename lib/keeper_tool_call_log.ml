@@ -1219,15 +1219,16 @@ let log_call
       let mcp_fields =
         let encode reference =
           Tool_output.normalized_artifact_ref_to_json (Tool_output.with_preview reference "") in
-        if record_kind = Tool_call && wire_outcome = Tool_result.Ok
-           && Option.is_some execution_id
-        then
+        if record_kind <> Tool_call || Option.is_none execution_id then []
+        else
           let images = match mcp_images with
+            | _ when wire_outcome <> Tool_result.Ok -> []
             | [] -> [] | images -> [ "mcp_images", `List (List.map encode images) ] in
-          (match mcp_view with
-           | None -> images
-           | Some view -> ("mcp_view", Keeper_mcp_view.to_json view) :: images)
-        else [] in
+          match mcp_view with
+          | Some view when wire_outcome = Tool_result.Ok
+              || (wire_outcome = Tool_result.Error && Keeper_mcp_view.mask_only view) ->
+              ("mcp_view", Keeper_mcp_view.to_json view) :: images
+          | Some _ | None -> images in
       let typed_result_fields =
         match typed_result with
         | Some result ->
@@ -1350,9 +1351,7 @@ let log_call
       in
       let safe_input = bound_input_json input_fields in
       let safe_output =
-        let display = match mcp_view with
-          | None -> output_text
-          | Some _ -> fst (Keeper_mcp_view.redact ~recorded:output_text mcp_view) in
+        let display = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in
         Observability_redact.truncate_json_document
           ~max_len:max_output_len display
       in

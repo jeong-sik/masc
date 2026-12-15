@@ -845,16 +845,15 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
            (match project_blocks [] [] blocks with
             | Error detail -> received_failure detail
             | Ok (blocks, references) ->
-              (* Failure text also becomes the error preview and log row.
-                 Apply the audience and JSON rules before the warning is
-                 appended. Successful projections keep the original body. *)
-              let display =
-                if result.is_error then
-                  fst (Keeper_mcp_view.redact ~recorded:projection.content (Some projection.shared_view))
-                else projection.content in
-              let full_content = String.concat "\n" (display :: List.map fst references) in
+              let full_content = String.concat "\n" (projection.content :: List.map fst references) in
               let warning = "The service may have applied an effect; check its state before retrying." in
-              let compose text = if result.is_error then text ^ "\n" ^ warning else text in
+              let failure = lazy (Keeper_mcp_view.failure_message
+                  ~content:projection.content ~warning projection.shared_view) in
+              let compose text =
+                if not result.is_error then text
+                else if text = "" then "\n" ^ warning
+                else if references = [] then fst (Lazy.force failure)
+                else text ^ "\n" ^ warning in
               let rendered = match references with
                 | [] -> fit ~compose full_content
                 | _ :: _ ->
@@ -870,10 +869,11 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
               (match rendered with
                | Error detail -> received_failure detail
                | Ok content ->
-                 if result.is_error then
-                   (* An error has no native block carrier. The exact marker
-                      owns visible children; its body and preview keep the warning. *)
-                   failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) content
+                 if result.is_error then (
+                   (* Markers already carry a safe warning, not inline bytes.
+                      The mask for an inline failure never authorizes a card. *)
+                   if Option.is_none !model_artifact then shared_view := Some (snd (Lazy.force failure));
+                   failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) content)
                  else
                    let content_blocks =
                      match !model_artifact with

@@ -264,13 +264,33 @@ let test_mcp_view_authority () = with_record Direct (fun _ record ->
       [V.Text, "source"] in
   let encoded = V.to_json view in
   let owner = preview_row [] |> replace "mcp_view" encoded in
-  let read_view ?is_error row text =
+  let read_body ?is_error row text =
     let invocation = Source.invocation ~keeper ~execution_id:id ~rows:[row] |> get in
     let bound = match Source.bind invocation (Some record) |> get with
       | Bound target -> target
       | Awaiting_turn | Untraced_turn -> Alcotest.fail "missing result" in
-    let body = read bound (records ?is_error text) |> get in
-    Option.map V.to_json body.mcp_view in
+    read bound (records ?is_error text) |> get in
+  let read_view ?is_error row text =
+    Option.map V.to_json (read_body ?is_error row text).mcp_view in
+  let original, parts = V.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
+      [V.Text,"failed"; V.Omitted,"assistant detail"; V.Structured,"{\"password\":\"private\"}"] in
+  let message, mask = V.failure_message ~content:original ~warning:"inspect before retry" parts in
+  let failure = owner |> replace "wire_outcome" (`String "error") |> replace "mcp_view" (V.to_json mask) in
+  let body = read_body ~is_error:true failure message in
+  Alcotest.(check string) "error page keeps the warning and only shared text"
+    "failed\n[REDACTED]\n{\"password\":\"[REDACTED]\"}\ninspect before retry" body.content;
+  Alcotest.(check bool) "no renderer on an error" true (body.mcp_view = None && body.mcp_images = []);
+  let public = Keeper_tool_definition_source.annotate_row failure in
+  Alcotest.(check bool) "an error mask stays private" true
+    (Yojson.Safe.Util.member "mcp_view" public = `Null && Yojson.Safe.Util.member "has_mcp_view" public = `Null);
+  let _, structured = V.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
+      [V.Structured, "false"] in
+  let hint = owner |> replace "mcp_view" (V.to_json structured)
+      |> Keeper_tool_definition_source.annotate_row in
+  Alcotest.(check bool) "catalog search needs the hint, not the private index" true
+    (Yojson.Safe.Util.member "mcp_view" hint = `Null && Yojson.Safe.Util.member "has_mcp_view" hint = `Bool true);
+  Alcotest.(check bool) "changed recorded result never becomes an unindexed original" true
+    ((read_body owner "different").mcp_recorded && not (read_body (preview_row []) "other").mcp_recorded);
   Alcotest.(check bool) "only the host view for this occurrence" true
     (read_view owner content = Some encoded);
   Alcotest.(check bool) "failed raw occurrence" true (read_view ~is_error:true owner content = None);

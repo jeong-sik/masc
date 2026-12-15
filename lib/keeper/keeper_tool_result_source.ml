@@ -30,6 +30,7 @@ type invocation = {
   planned_index : int;
   tool_use_id : string;
   tool : string;
+  mcp_recorded : bool;
   mcp_view : Keeper_mcp_view.t option;
   mcp_images : Tool_output.artifact_ref list;
 }
@@ -94,16 +95,22 @@ let invocation ~keeper ~execution_id ~rows =
     then invalid "Tool_observation turn differs"
     else
       let success = field fields "wire_outcome" = Ok (`String "ok") in
-      let mcp_view =
-        if not success then None
-        else Option.bind (Result.to_option (field fields "mcp_view")) Keeper_mcp_view.of_json in
+      let* mcp_view =
+        let view = Option.bind (Result.to_option (field fields "mcp_view")) Keeper_mcp_view.of_json in
+        if success then Ok view
+        else if field fields "wire_outcome" <> Ok (`String "error") || not (List.mem_assoc "mcp_view" fields)
+        then Ok None
+        else match view with
+          | Some mask when Keeper_mcp_view.mask_only mask -> Ok view
+          | Some _ | None -> invalid "invalid MCP failure mask" in
       let mcp_images =
         if not success then []
         else match field fields "mcp_images" with
           | Ok images -> Keeper_mcp_image_preview.decode images
           | Error _ -> [] in
       Ok {keeper; execution_id; agent_name; turn_ref; trace_id; absolute_turn; kind;
-        tool_turn; planned_index; tool_use_id; tool; mcp_view; mcp_images}
+        tool_turn; planned_index; tool_use_id; tool;
+        mcp_recorded=success && List.mem_assoc "mcp_view" fields; mcp_view; mcp_images}
 
 let turn_ref (invocation : invocation) = invocation.turn_ref
 
@@ -212,6 +219,7 @@ type body = {
   recorded_bytes : int;
   content : string;
   is_error : bool;
+  mcp_recorded : bool;
   mcp_view : Keeper_mcp_view.t option;
   mcp_images : Tool_output.artifact_ref list;
 }
@@ -225,9 +233,11 @@ let finish scan =
       let invocation = scan.target.invocation in
       let content,mcp_view =
         Keeper_mcp_view.redact ~recorded:occurrence.result
-          (if occurrence.is_error then None else invocation.mcp_view) in
+          invocation.mcp_view in
       Ok {execution_id=invocation.execution_id;turn_ref=invocation.turn_ref;
         start_seq=occurrence.start_seq;finish_seq=occurrence.finish_seq;
         recorded_bytes=String.length occurrence.result;
-        content; is_error=occurrence.is_error; mcp_view;
+        content; is_error=occurrence.is_error;
+        mcp_recorded=invocation.mcp_recorded && not occurrence.is_error;
+        mcp_view=(if occurrence.is_error then None else mcp_view);
         mcp_images=(if occurrence.is_error then [] else invocation.mcp_images)}

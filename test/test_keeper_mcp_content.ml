@@ -288,6 +288,15 @@ let test_shared_view () =
   let single = project (result ~structured:(`Bool false) [text "false"]) in
   check bool "compatibility copy has just one structured segment" true
     (spans single.shared_view = `List [`List [`String "structured"; `Int 0; `Int 5]]);
+  let pair = `Assoc ["a",`Int 1;"b",`Int 2] in
+  let duplicate = project (result ~structured:pair
+    [text {|{"a":1,"b":2}|}; text {|{"b":2,"a":1}|}]) in
+  let kinds = spans duplicate.shared_view |> Yojson.Safe.Util.to_list
+    |> List.map (fun s -> Yojson.Safe.Util.index 0 s |> Yojson.Safe.Util.to_string) in
+  check (list string) "mark only the first equivalent copy" ["structured";"text"] kinds;
+  let summary = V.summary ~sha256:(String.make 64 '0') (Some duplicate.shared_view) in
+  check bool "a compact page stays typed without selecting a renderer" true
+    (spans summary = `List [] && Option.is_some (V.of_json (V.to_json summary)));
   let secret = project (result [assistant]) in
   check bool "an assistant-only block has no shared span" true (spans secret.shared_view = `List [])
 
@@ -303,8 +312,12 @@ let test_mixed_redaction () =
     fst (V.redact ~recorded:body (Some metadata)) in
   check string "a large index does not delete public text"
     (String.concat "\n" (List.map snd public)) (compose public);
-  check string "large index never falls back to assistant-only content"
-    "[REDACTED]" (compose ((V.Omitted,"private")::public));
+  let public_text = String.concat "\n" (List.map snd public) in
+  check string "compact public runs preserve audience gaps"
+    ("[REDACTED]\n" ^ public_text) (compose ((V.Omitted,"private")::public));
+  check string "compact public runs preserve adjacent redacted JSON"
+    (public_text ^ "\n{\"password\":\"[REDACTED]\",\"rows\":3}")
+    (compose (public @ [V.Text, "{\n\"password\":\"private\",\n\"rows\":3\n}"]));
   let uri = "ui://studio/" ^ String.make 16384 'x' in
   let contract = Mcp_output_contract.of_tool
     (`Assoc ["_meta",`Assoc ["ui",`Assoc ["resourceUri", `String uri]]]) |> Option.get in
@@ -324,6 +337,15 @@ let test_mixed_redaction () =
   check string "error text masks private prose and copied structured fields"
     "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}"
     (fst (V.redact ~recorded:failed.content (Some failed.shared_view)));
+  let message, mask = V.failure_message ~content:failed.content ~warning:"do not retry" failed.shared_view in
+  let check_mask = V.to_json mask |> V.of_json |> Option.get in
+  let redacted, layout = V.redact ~recorded:message (Some check_mask) in
+  check string "model warning is preserved on both surfaces" (failed.content ^ "\ndo not retry") message;
+  check string "hide assistant-only error text with the warning attached"
+    "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}\ndo not retry" redacted;
+  check bool "error index is only a mask" true (Option.is_none layout && V.mask_only check_mask);
+  check string "do not reuse the mask on different error bytes" "[REDACTED]"
+    (V.observed_text ~recorded:(message ^ "!") (Some check_mask));
   let check_mixed copied =
     let content = [text "summary"] @ if copied then [text (Yojson.Safe.pretty_to_string data)] else [] in
     let projected = project (result ~structured:data content) in

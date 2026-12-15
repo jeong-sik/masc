@@ -322,11 +322,15 @@ let project (result : Mcp_client.tool_result) =
     (* [texts] holds only what the assistant may read, so a copy addressed to
        the user alone does not stand in for the value. *)
     | Some structured when List.exists (fun (_,text) -> restates_structured ~structured text) texts ->
-      let classify = function
-        | Keeper_mcp_view.Text, text when restates_structured ~structured text ->
-            Keeper_mcp_view.Structured, text
-        | pair -> pair in
-      List.map classify texts, blocks
+      (* Only the host compares serialized JSON with structuredContent.
+         Equivalent copies may have a different object key order. Mark a
+         single shared occurrence and leave the remaining text intact. *)
+      let classify marked = function
+        | Keeper_mcp_view.Text, text when not marked && restates_structured ~structured text ->
+            true, (Keeper_mcp_view.Structured, text)
+        | pair -> marked, pair in
+      let _, texts = List.fold_left_map classify false texts in
+      texts, blocks
     | Some structured ->
       let text = (if blocks = [] then "" else Keeper_mcp_view.structured_prefix)
                  ^ Yojson.Safe.to_string structured in

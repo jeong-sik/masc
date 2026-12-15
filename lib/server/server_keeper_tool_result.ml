@@ -90,13 +90,20 @@ let response ~config ~keeper req =
           if request.offset <> 0 then render []
           else
             let images = reading.body.mcp_images in
-            let with_images () = match images with
-              | [] -> render []
-              | _ -> (match render images with Ok _ as page -> page | Error _ -> render []) in
+            let compact () =
+              (* Never allow a budget fallback to promote a line of untyped
+                 prose as a second, fabricated structured result. *)
+              let mcp_view = if reading.body.mcp_recorded
+                then Some (Keeper_mcp_view.summary ~sha256:reading.sha256 reading.body.mcp_view)
+                else None in
+              match images with
+              | [] -> render ?mcp_view []
+              | _ -> (match render ?mcp_view images with
+                | Ok _ as page -> page | Error _ -> render ?mcp_view []) in
             match reading.body.mcp_view with
-            | None -> with_images ()
+            | None -> compact ()
             | Some mcp_view ->
                 match render ~mcp_view images with
                 | Ok _ as page -> page
-                | Error _ -> with_images () in
+                | Error _ -> compact () in
       match run () with Ok result -> result | Error result -> result

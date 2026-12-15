@@ -7,13 +7,22 @@ type t = {
   digest : string;
   spans : span list;
   has_omissions : bool;
+  mask_only : bool;
 }
 
 let structured_prefix = "structuredContent: "
 let reference_prefix = "MCP resource reference: "
 let mime = "application/vnd.masc.mcp-view+json"
+let mask_only t = t.mask_only
+let has_shared_output t =
+  not t.mask_only && List.exists (fun span ->
+    match span.kind with Structured | Resource | Resource_link | Media -> true | Text | Omitted -> false) t.spans
 let has_declaration t = t.schema_check <> Undeclared || Option.is_some t.app_resource
 let digest text = Agent_core_sha256.(to_hex (digest_string text))
+let summary ~sha256 view =
+  let schema_check = Option.fold ~none:Undeclared ~some:(fun v -> v.schema_check) view in
+  {schema_check; app_resource=None; digest=sha256; spans=[]; has_omissions=true; mask_only=false}
+
 let kind_name = function
   | Text -> "text" | Resource -> "resource" | Resource_link -> "resource_link"
   | Structured -> "structured" | Media -> "media" | Omitted -> "omitted"
@@ -24,6 +33,7 @@ let to_json t =
   let span s = `List [`String (kind_name s.kind); `Int s.start; `Int s.bytes] in
   `Assoc (["version", `Int 1; "schema_check", `String (check_name t.schema_check);
            "content_digest", `String t.digest; "parts", `List (List.map span t.spans)]
+          @ (if t.mask_only then ["mask_only", `Bool true] else [])
           @ (if t.has_omissions then ["omitted", `Bool true] else [])
           @ match t.app_resource with None -> [] | Some uri -> ["app_resource", `String uri])
 
@@ -57,7 +67,8 @@ let of_json json =
             (`Assoc ["_meta", `Assoc ["ui", `Assoc ["resourceUri", uri]]]) in
         Some output.app_resource in
   let has_omissions = field "omitted" = Some (`Bool true) in
-  let t = {schema_check; app_resource; digest; spans; has_omissions} in
+  let mask_only = field "mask_only" = Some (`Bool true) in
+  let t = {schema_check; app_resource; digest; spans; has_omissions; mask_only} in
   if fits t && Yojson.Safe.equal json (to_json t) then Some t else None
 
 let for_result ~recorded ~redacted t =
@@ -109,12 +120,23 @@ let redact_value ?(plain=Observability_redact.redact_text) text =
   | exception Yojson.Json_error _ -> plain text
   | exception Stack_overflow -> "[REDACTED]"
 
-let redact ~recorded view =
-  let after prefix text =
+let after prefix text =
     if String.starts_with ~prefix text then
       let n = String.length prefix in
       prefix ^ redact_value (String.sub text n (String.length text - n))
-    else redact_value text in
+    else redact_value text
+
+let safe_piece kind text = match kind with
+  | Structured -> after structured_prefix text
+  | Resource_link -> after reference_prefix text
+  | Resource | Media ->
+      (match String.index_opt text '\n' with
+       | Some i -> after reference_prefix (String.sub text 0 i) ^ "\n"
+            ^ redact_value (String.sub text (i+1) (String.length text - i - 1))
+       | None -> redact_value text)
+  | Text | Omitted -> redact_value text
+
+let redact ~recorded view =
   (* Pre-index receipts and failure warnings also embed complete JSON on
      individual lines. Only remove data here, never infer a presentation. *)
   let whole text =
@@ -130,6 +152,7 @@ let redact ~recorded view =
       |> Observability_redact.redact_text in
     redact_value ~plain text in
   match Option.bind view (for_result ~recorded ~redacted:recorded) with
+  | None when Option.fold ~none:false ~some:mask_only view -> "[REDACTED]", None
   | None -> whole recorded, None
   | Some t ->
       let out = Buffer.create (String.length recorded) in
@@ -139,15 +162,7 @@ let redact ~recorded view =
           Buffer.add_string out "[REDACTED]\n")
         else Buffer.add_substring out recorded stop (span.start - stop);
         let text = String.sub recorded span.start span.bytes in
-        let safe = match span.kind with
-          | Structured -> after structured_prefix text
-          | Resource_link -> after reference_prefix text
-          | Resource | Media ->
-              (match String.index_opt text '\n' with
-               | Some i -> after reference_prefix (String.sub text 0 i) ^ "\n"
-                    ^ redact_value (String.sub text (i+1) (String.length text - i - 1))
-               | None -> redact_value text)
-          | Text | Omitted -> redact_value text in
+        let safe = safe_piece span.kind text in
         let start = Buffer.length out in
         Buffer.add_string out safe;
         span.start + span.bytes, {kind=span.kind; start; bytes=String.length safe}::spans in
@@ -159,7 +174,41 @@ let redact ~recorded view =
       let combined = Buffer.contents out in
       let redacted = whole combined in
       let layout = {t with digest=digest combined; spans=List.rev spans} in
-      redacted, for_result ~recorded:combined ~redacted layout
+      redacted, (if t.mask_only then None else for_result ~recorded:combined ~redacted layout)
+
+let observed_text ~recorded = function
+  | None -> recorded
+  | Some _ as view -> fst (redact ~recorded view)
+
+(* Only the transport has a metadata budget. Coalesce consecutive public
+   spans that need no local edits, retaining skipped regions and JSON that
+   does need redaction. A compact mask cannot authorize a renderer. *)
+let bounded content t =
+  let t = if fits t then t else {t with app_resource=None} in
+  if fits t then t
+  else
+    let compact (merge, acc) span =
+      let piece = String.sub content span.start span.bytes in
+      let same = String.equal piece (safe_piece span.kind piece) in
+      match acc with
+      | prev :: tail when merge && same && prev.start + prev.bytes + 1 = span.start ->
+          true, {kind=Text; start=prev.start; bytes=span.start + span.bytes - prev.start} :: tail
+      | _ -> same, span::acc in
+    let _, reversed = List.fold_left compact (false, []) t.spans in
+    let mask = {t with spans=List.rev reversed; mask_only=true} in
+    let plain = {mask with spans=[]; has_omissions=false} in
+    let safe = observed_text ~recorded:content (Some t) in
+    let equivalent index = String.equal safe (observed_text ~recorded:content (Some index)) in
+    if equivalent plain then plain
+    else if fits mask && equivalent mask then mask
+    else {plain with has_omissions=true}
+
+let failure_message ~content ~warning t =
+  let message = content ^ "\n" ^ warning in
+  let tail = {kind=Text; start=String.length content + 1; bytes=String.length warning} in
+  let mask = {schema_check=Undeclared; app_resource=None; digest=digest message;
+              spans=t.spans @ [tail]; has_omissions=t.has_omissions; mask_only=true} in
+  message, bounded message mask
 
 let compose ~schema_check ~(contract : Mcp_output_contract.t) pieces =
   let content = String.concat "\n" (List.map snd pieces) in
@@ -168,14 +217,6 @@ let compose ~schema_check ~(contract : Mcp_output_contract.t) pieces =
       let kept = if kind = Omitted then acc else {kind;start;bytes}::acc in
       start + bytes + 1, kept) (0,[]) pieces in
   let has_omissions = List.exists (fun (kind,_) -> kind = Omitted) pieces in
-  let t = {schema_check; app_resource=contract.app_resource; has_omissions;
+  let t = {schema_check; app_resource=contract.app_resource; has_omissions; mask_only=false;
            digest=digest content; spans=List.rev spans} in
-  let t = if fits t then t else {t with app_resource=None} in
-  if fits t then content, t
-  else
-    (* The wire budget bounds the index, not public text. Keep a plain
-       result whenever redacting it without offsets is equivalent. *)
-    let plain = {t with spans=[]; has_omissions=false} in
-    let safe, _ = redact ~recorded:content (Some t) in
-    let unindexed, _ = redact ~recorded:content (Some plain) in
-    content, {plain with has_omissions=not (String.equal safe unindexed)}
+  content, bounded content t

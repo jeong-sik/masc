@@ -26,6 +26,18 @@ val redact :
 val text_nesting : string -> int option
 (** JSON bracket depth, or [None] for a slash outside strings. *)
 
+val failure_message : content:string -> warning:string -> t -> string * t
+(** Keep the assistant's error intact, binding an observation-only mask to
+    the exact error bytes including the host warning. *)
+
+val summary : sha256:string -> t option -> t
+(** An empty public layout keeps a recorded response distinct from a
+    legacy projection even if no display spans fit the page. *)
+val mask_only : t -> bool
+val has_shared_output : t -> bool
+val observed_text : recorded:string -> t option -> string
+(** Apply an invocation mask if supplied, leaving unrelated inputs unchanged. *)
+
 val structured_prefix : string
 val reference_prefix : string
 val has_declaration : t -> bool

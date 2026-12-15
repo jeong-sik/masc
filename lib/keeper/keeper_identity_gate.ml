@@ -560,7 +560,7 @@ let execution_of_call_result ~base_path ~inline_ceiling_bytes result =
         | Error call_error -> Keeper_identity_tools.effect_disposition_of_call_error call_error
         | Ok _ -> reported_error_effect in
       Keeper_tool_execution.failure ~class_:call_failure_class ~effect_disposition
-        error.Agent_core.Types.message in
+        (Keeper_mcp_view.observed_text ~recorded:error.Agent_core.Types.message projection.shared_view) in
   let execution = match projection.model_artifact with
     | None -> execution
     | Some reference -> Keeper_tool_execution.with_model_artifact reference execution in

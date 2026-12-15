@@ -125,7 +125,8 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 1. `radio_panel_reply` 알림을 받으면 해당 채널의 `radio_status(discussion=true)`를 다시 여세요. 내가 계속 진행 중인지 확인합니다. `channel.next_queue_offset`이 있으면 그 값을 `queue_offset`으로 보내 끝까지 읽습니다. 도중에 `queue_revision`이 달라지면 처음부터 다시 봅니다.
 2. `queued` 끝에 내 질문과 그 패널의 답(`is_panel=true`)이 있는지 봅니다. `prepared_panel_decisions`에서 이번 수락(`decision=accept`)의 `thread_id`와 `guest`가 답의 `thread_id`와 `speaker`에 맞는지 확인합니다. 앞서 받은 `ask_id`가 있으면 함께 대조하세요. 거절이나 철회, 교대가 있었거나 어느 답인지 모호하면 새 질문을 보내기 전에 실제 방송 기록과 대기열을 다시 확인합니다.
-3. 준비 중이거나 열린 질문, 검수나 수정 대기 중인 원고가 있으면 중복 제출하지 마세요. 더 묻고 싶은 게 있으면 같은 상대에게 이어질 질문 하나를 지금 검수에 맡기세요. `radio_speak`에 같은 `thread_id`, 상대의 `ask_guest`, 확인한 `queue_revision`과 `delivery="scripted"`를 넣습니다. 미방송 답을 인용하지 말고, 답을 들은 직후라면 어떻게 물을지 써 보세요.
+3. 아직 답을 기다리는 질문이나 검수·수정 중인 원고가 있으면 다시 제출하지 마세요. 답변까지 검수하는 초대에서는 패널이 초안을 보낸 뒤에도 승인된 답이 대기열에 들어올 때까지 기다립니다.
+4. 더 궁금한 게 있으면 답을 막 들은 청취자도 따라올 수 있게 한 가지씩 물어보세요. 미방송 답은 인용하지 않습니다. 질문 하나를 `radio_speak`의 `text`에 담고 같은 `thread_id`, 답할 패널의 `ask_guest`, 확인한 `queue_revision`과 `delivery="scripted"`를 넣습니다. 방송에 동의하면 `consent=true`로 검수에 맡깁니다.
 
 앞선 두 답이 잘 맞지 않으면 그 부분을 물으세요. 매번 “반대라면요?”로 끝내지 않습니다.
 질문에 예상한 답까지 넣으면 패널에게 맞장구만 남습니다. 의견이 달라도 대답할 수 있게 묻습니다.

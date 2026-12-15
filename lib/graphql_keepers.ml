@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Waiting = Server_keeper_waiting_inventory
 module Preview = Keeper_turn_preview
@@ -2335,14 +2335,14 @@ let make_fields ~authorize =
           ; Arg.arg "fresh" ~typ:Arg.bool
           ]
       ~resolve:(fun info () limit offset name fresh ->
-        match authorize info.ctx ~parent:"Query" ~field:"keepers" with
-        | Error msg -> Error msg
-        | Ok auth -> read_keepers_page ~auth ~fresh ~limit ~name ~offset)
+        let* auth = authorize info.ctx ~parent:"Query" ~field:"keepers" in
+        read_keepers_page ~auth ~fresh ~limit ~name ~offset
+        |> Result.map_error Gql_field_error.failed)
   ; Schema.io_field "keeperTurns"
       ~typ:(Schema.non_null turns_snapshot_typ)
       ~args:Arg.[ Arg.arg "preparationDetailsFor" ~typ:Arg.string ]
       ~resolve:(fun info () preparation_details_for ->
-        match authorize info.ctx ~parent:"Query" ~field:"keeperTurns" with
-        | Error msg -> Error msg
-        | Ok auth -> read_keeper_turns ~auth ~preparation_details_for)
+        let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurns" in
+        read_keeper_turns ~auth ~preparation_details_for
+        |> Result.map_error Gql_field_error.failed)
   ]

@@ -210,15 +210,24 @@ let test_field_permissions_and_denied_callers () =
     ; narrowing = Auth.Unnarrowed
     }
   in
+  let only_error json =
+    let open Yojson.Safe.Util in
+    match json |> member "errors" |> to_list with
+    | [ error ] -> error
+    | _ -> Alcotest.failf "expected one error, got %s" (Yojson.Safe.to_string json)
+  in
+  let check_forbidden label json =
+    let open Yojson.Safe.Util in
+    Alcotest.(check string) label "FORBIDDEN"
+      (only_error json |> member "extensions" |> member "code" |> to_string)
+  in
   (* Query.keepers requires CanBroadcast (matching REST /api/v1/gate/keepers):
      read-only narrowed workers and Players are refused; broadcast-holding
      callers are admitted. *)
   List.iter
     (fun (label, caller) ->
-      Alcotest.(check bool) (label ^ " denied Query.keepers") true
-        (List.length
-           (error_messages (exec_ok ~config ~caller "{ keepers { total } }"))
-         >= 1))
+      check_forbidden (label ^ " denied Query.keepers")
+        (exec_ok ~config ~caller "{ keepers { total } }"))
     [ ("read-only worker", read_only_worker); ("player", player) ];
   Alcotest.(check (list string))
     "broadcast-only worker allowed Query.keepers" []
@@ -229,12 +238,9 @@ let test_field_permissions_and_denied_callers () =
      are admitted when reads_keeper is supplied. *)
   List.iter
     (fun (label, caller) ->
-      Alcotest.(check bool) (label ^ " denied Query.keeperTurns") true
-        (List.length
-           (error_messages
-              (exec_ok ~config ~caller ~reads_keeper:(fun _ -> true)
-                 "{ keeperTurns { observerInstanceId } }"))
-         >= 1))
+      check_forbidden (label ^ " denied Query.keeperTurns")
+        (exec_ok ~config ~caller ~reads_keeper:(fun _ -> true)
+           "{ keeperTurns { observerInstanceId } }"))
     [ ("broadcast-only worker", broadcast_only_worker); ("player", player) ];
   with_pending_confirm_read_result (Ok []) (fun () ->
     Alcotest.(check (list string))
@@ -248,7 +254,9 @@ let test_field_permissions_and_denied_callers () =
   Alcotest.(check (list string))
     "Query.keeperTurns fails closed when reads_keeper is absent"
     [ "Keeper read policy is not configured" ]
-    (error_messages no_policy)
+    (error_messages no_policy);
+  Alcotest.(check bool) "a missing policy omits permission extensions" true
+    (Yojson.Safe.Util.member "extensions" (only_error no_policy) = `Null)
 
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->

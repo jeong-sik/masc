@@ -14,12 +14,12 @@ type authorized =
   }
 
 val make_fields :
-  authorize:('ctx -> parent:string -> field:string -> (authorized, string) result) ->
-  ('ctx, unit) Graphql.Schema.field list
+  authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field list
 (** Builds the [Query.keepers] and [Query.keeperTurns] fields once with the
     schema.
     - [Query.keepers] exposes the Gate roster ([/api/v1/gate/keepers]) to
-      authorized [CanReadState] callers, tagging each row with its ownership
+      authorized [CanBroadcast] callers, tagging each row with its ownership
       from [authz_state] and restricting Candle wallet, supply, and decay
       observations strictly to active Admin browser sessions
       ({!Keeper_access.is_admin_session}).

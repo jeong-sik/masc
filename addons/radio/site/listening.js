@@ -461,7 +461,10 @@
         ? (language ? "다음 멘트와 음악도 자동으로 이어집니다." : "Speech and music continue automatically.")
         : (language ? "이 재생기는 로그인이나 재생 허용이 필요할 수 있어요." : "This player may require sign-in or permission to play.");
     }
-    if (youtube === "waiting") {
+    if (route.provider === "spotify" && window.RadioPlayer?.manualSpotify?.(seg.id)) {
+      note = language ? "Spotify에서 재생 버튼을 눌러 주세요. 로그인이 필요할 수 있어요. 다음 멘트는 자동으로 이어집니다."
+        : "Press Play in Spotify. You may need to sign in. Speech will resume automatically.";
+    } else if (youtube === "waiting") {
       note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
     } else if (youtube === "retry") {
       note = language ? "YouTube 재생이 멈췄어요. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."

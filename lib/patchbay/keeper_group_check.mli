@@ -23,7 +23,8 @@ type t = private {
           names none, as a template ships it: the definition then cannot run,
           and the run says so instead of filling the place with a blank. *)
   timeout_sec : int option;
-      (** Seconds after which masc cuts the run, at least 1: the exec shim
+      (** Seconds after which masc cuts the run, from 1 to the largest
+          GraphQL [Int] (2147483647): the exec shim
           runs nothing without a limit. [None] when the file names none; the
           run then refuses instead of picking a limit for the operator. *)
   argv : string list;

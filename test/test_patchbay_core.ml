@@ -323,6 +323,8 @@ let test_group_toml_check_tables () =
   expect_schema "a zero time limit" (table (runner ^ "timeout_sec = 0\n" ^ argv ^ steps));
   expect_schema "a negative time limit"
     (table (runner ^ "timeout_sec = -5\n" ^ argv ^ steps));
+  expect_schema "a time limit past the GraphQL Int range"
+    (table (runner ^ "timeout_sec = 2147483648\n" ^ argv ^ steps));
   expect_schema "a time limit written as a string"
     (table (runner ^ "timeout_sec = \"600\"\n" ^ argv ^ steps));
   expect_schema "a time limit written as a float"

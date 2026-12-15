@@ -28,10 +28,18 @@ let validate_harness ~table = function
            "%s.harness_sha256 %S is not a SHA-256 (64 lowercase hex characters)"
            table digest)
 
+(* GraphQL [Int] is a signed 32-bit integer, and the dashboard reads the
+   definition back through it: a larger limit would not survive the trip. *)
+let max_timeout_sec = Int32.to_int Int32.max_int
+
 let validate_timeout ~table = function
   | None -> Ok None
   | Some seconds when seconds < 1 ->
       Error (Printf.sprintf "%s.timeout_sec must be at least 1 second, got %d" table seconds)
+  | Some seconds when seconds > max_timeout_sec ->
+      Error
+        (Printf.sprintf "%s.timeout_sec must be at most %d seconds, got %d" table
+           max_timeout_sec seconds)
   | Some _ as timeout -> Ok timeout
 
 let validate_argv ~table = function

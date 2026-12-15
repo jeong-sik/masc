@@ -6367,7 +6367,8 @@ let test_payment_required_still_exhausts_the_quota_scope () =
 ;;
 
 (* A refused credential is kept for the runtime list until a call on the same
-   credential is answered. It is not a rest: the scope stays callable. *)
+   credential that started after the refusal is answered. It is not a rest:
+   the scope stays callable. *)
 let test_a_refused_credential_is_shown_until_the_scope_answers () =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     reset_quota_lane_rests ();
@@ -6381,14 +6382,22 @@ let test_a_refused_credential_is_shown_until_the_scope_answers () =
              Error (Agent_core.Error.Api (Agent_core.Retry.AuthError { message = "invalid x-api-key" })))
           [ id ]
       in
-      (match Runtime_credential_refusal.refused_at ~scope with
-       | Some at -> Alcotest.(check bool) "noted at the refusal" true (Float.compare at before >= 0)
-       | None -> Alcotest.fail "the refused credential left no observation");
+      let refused_at =
+        match Runtime_credential_refusal.refused_at ~scope with
+        | Some at ->
+          Alcotest.(check bool) "noted at the refusal" true (Float.compare at before >= 0);
+          at
+        | None -> Alcotest.fail "the refused credential left no observation"
+      in
       Alcotest.(check bool) "a refused credential rests nothing" false
         (Runtime_quota_window.is_exhausted ~scope ~now:(Unix.gettimeofday ()));
       Runtime_candidate_standing.observe ~candidate:None ~quota_scope:(Some scope)
         (Runtime_candidate_standing.Answered { started_at = None });
-      Alcotest.(check (option (float 0.))) "an answer clears it" None
+      Alcotest.(check (option (float 0.))) "an answer of unknown start keeps it"
+        (Some refused_at) (Runtime_credential_refusal.refused_at ~scope);
+      Runtime_candidate_standing.observe ~candidate:None ~quota_scope:(Some scope)
+        (Runtime_candidate_standing.Answered { started_at = Some (refused_at +. 1.) });
+      Alcotest.(check (option (float 0.))) "an answer started after the refusal clears it" None
         (Runtime_credential_refusal.refused_at ~scope)))
 ;;
 

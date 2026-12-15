@@ -12,7 +12,9 @@ let spare_id = "spare_c.wide_model"
 let elsewhere_id = "elsewhere_e.wide_model"
 
 (* Three providers, so three account scopes. Inline keys keep every account
-   configured: only the facts a case writes can raise an account alert. *)
+   configured: only the facts a case writes can raise an account alert. The
+   capabilities table keeps the model known to the catalog check that a
+   config commit runs, so a commit keeps all three runtimes. *)
 let runtime_toml =
   {|
 [runtime]
@@ -45,6 +47,9 @@ api-name = "wide-model"
 max-context = 200000
 tools-support = true
 streaming = true
+
+[models.wide_model.capabilities]
+supports-tool-choice = true
 
 [own_a.wide_model]
 is-default = true

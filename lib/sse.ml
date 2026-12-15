@@ -343,9 +343,6 @@ let event_visibility = function
            (match List.assoc_opt "dataset" fields with
             | Some (`String dataset) ->
                 (match Sse_event.Workspace_dataset.kind_of_wire dataset with
-                 (* The notice that the operator's alert list moved is the
-                    operator's, as reading the list is. *)
-                 | Some kind when kind = `Runtime_alerts -> Operator_only
                  | Some kind when kind = `Lane_addons ->
                      (match List.filter (fun (key, _) -> String.equal key "visibility") fields with
                       | [ _, `Assoc visibility ] ->

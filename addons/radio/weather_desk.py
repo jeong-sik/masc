@@ -154,7 +154,7 @@ class WeatherDesk:
         def eligible():
             self._reconcile()
             return (report.observed <= air.clock() < report.expires and air.store.mode() == PlaybackMode.LIVE
-                    and self.channels == requested and air.breaks and not air.breaks.suspended
+                    and not self.channels.isdisjoint(requested) and air.breaks and not air.breaks.suspended
                     and (self.latest is None or self.latest.report.observed <= report.observed))
 
         def publish(audio):

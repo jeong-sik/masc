@@ -163,6 +163,31 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("159", second["weather"]["endings"])
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
 
+    async def test_a_change_to_a_second_channel_keeps_preparing_the_first(self):
+        for before, after in [(["main"], ["main", "cinema"]), (["main", "cinema"], ["main"])]:
+            with self.subTest(after=after):
+                self.desk.configure(frozenset())
+                settings = self.home / "weather.json"
+                settings.write_text(json.dumps({"version": 1, "channels": before}))
+
+                async def phased(voice, report, eligible, *, publish):
+                    audio = self.make_voice(voice, report, eligible)
+                    publish(audio)
+                    settings.write_text(json.dumps({"version": 1, "channels": after}))
+                    if eligible():
+                        return replace(audio, endings={**audio.endings, "159": (report.readings[159].local(), b"seaside")})
+                    return None
+
+                with patch("weather_desk.prepare", phased):
+                    await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+                    self.now += 15
+                    await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+                self.assertEqual(self.desk.channels, frozenset(after))
+                readings = self.desk.catalog("main", self.now)["readings"]
+                self.assertEqual({r["id"] for r in readings if r["audio"]}, {108, 159})
+                if "cinema" not in after:
+                    self.assertIsNone(self.desk.catalog("cinema", self.now))
+
     async def test_slow_closing_keeps_both_earlier_audio_cuts_until_they_expire(self):
         await self.update()
         self.now = AT + 3658

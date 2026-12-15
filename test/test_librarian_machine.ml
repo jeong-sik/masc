@@ -1874,6 +1874,37 @@ let test_only_issued_slots_can_speak () =
   check string "the new slot has no outcome" "lane, one item, a slot silent" (last_read_text rested)
 ;;
 
+let test_e4_requires_one_reply_from_every_current_slot () =
+  let sample label issued current slots expect =
+    let place = started_place () in
+    close_turn place ~from:0 ~until:64;
+    let value = booted ~lane:(declared issued) place ~at:100.0 in
+    let shown = question place value in
+    let changed =
+      Machine.decide place value ~at:300.0 (Declaration_changed (Some (declared current)))
+    in
+    let machine =
+      Machine.decide place changed ~at:301.0
+        (ended changed 1 (No_answer { question = shown; slots }))
+    in
+    let alarms = Level.alarms (Running { machine; unread = true; request_behind = false }) in
+    check bool label expect (List.mem Level.E4 alarms);
+    if expect then check bool "a current unsized refusal is an error" true
+        (Level.level alarms = Level.Error)
+  in
+  let unsized : Masc.Librarian_slot_outcome.unanswered = Refused Unsized in
+  let sized : Masc.Librarian_slot_outcome.unanswered = Refused (Sized Output_over_reserve) in
+  let both = [ fast; wide ] in
+  sample "one sized and one unsized" both both [ wide, sized; fast, unsized ] true;
+  sample "removed missing key" both [ fast ] [ fast, unsized ] true;
+  sample "missing current key" both both [ fast, unsized ] false;
+  sample "duplicate refusal" both both [ fast, unsized; fast, unsized; wide, sized ] false;
+  sample "unissued key cannot complete a new declaration" [ fast ] both
+    [ fast, unsized; wide, sized ] false;
+  sample "only the removed key refused without a size" both [ wide ]
+    [ fast, unsized; wide, sized ] false
+;;
+
 let test_e4_reads_the_judged_lane () =
   let place = started_place () in
   close_turn place ~from:0 ~until:64;
@@ -3398,6 +3429,8 @@ let () =
         ; test_case "adoption after room" `Quick test_adoption_after_room
         ; test_case "adoption history" `Quick test_adoption_history
         ; test_case "restart clears refusal" `Quick test_restart_clears_refusal
+        ; test_case "E4 requires exactly one reply per current slot" `Quick
+            test_e4_requires_one_reply_from_every_current_slot
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
         ; test_case "E4 ends on an unrelated completion" `Quick test_e4_ends_on_an_unrelated_completion
         ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip

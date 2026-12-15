@@ -2076,3 +2076,116 @@ Theorem primary_only_mutant epoch growth :
   ~ M.includes label batch.
 Proof. split; [reflexivity|]. unfold M.includes. cbn. discriminate. Qed.
 End Confirmed.
+
+(** No-answer, on the one-item branch of Librarian_machine. The work
+    issued, the declaration that judges the reply and the declaration
+    held by Librarian_level when reading the stored refusal can differ. *)
+Module BottomAlarm.
+Section Reading.
+Context {Key Fact Observation Lane Basis : Type}.
+Variable key : Key -> Key -> bool.
+Variable same : Lane -> Lane -> bool.
+Variable equal : Basis -> Basis -> bool.
+Hypothesis key_ok : forall k s, key k s = true <-> k = s.
+Hypothesis same_ok : forall l r, same l r = true <-> l = r.
+Hypothesis equal_ok : forall x y, equal x y = true <-> x = y.
+Variable classify : Observation -> B.vote Fact.
+Variable input : Fact -> bool.
+Variable keys : Lane -> list Key.
+Variable unadmitted : Lane -> bool.
+Variables issued declared : Lane.
+Variable slots : list (Key * Observation).
+
+Definition retained := B.select key (keys issued) slots.
+Definition current := B.select key (keys declared) retained.
+Definition report := B.to_votes classify retained.
+Definition replaced := P.LaneChange.replaced same issued (Some declared)
+  (match current with [] => true | _ => false end).
+Definition decide which basis tail :=
+  B.decision key input which (equal basis tail) replaced
+    (unadmitted declared) (keys declared) report.
+
+Lemma source k :
+  In k (keys declared) -> B.read_vote key k report <> B.Quiet ->
+  In k (keys issued) /\ current <> [].
+Proof.
+  intros D N.
+  pose proof (proj1 (B.reported_once key key_ok k report N) eq_refl) as One.
+  assert (I : In (k, B.read_vote key k report) (B.matches key k report))
+    by (rewrite One; now left).
+  apply (B.matches_in key key_ok) in I as [I _].
+  unfold report, B.to_votes in I. apply in_map_iff in I as [[s v] [E I]].
+  cbn in E. inversion E; subst s.
+  split.
+  - apply (B.select_exact key key_ok) in I. tauto.
+  - assert (H : In (k,v) current)
+      by (apply (B.select_exact key key_ok); auto).
+    intro Empty. rewrite Empty in H. contradiction.
+Qed.
+
+Definition complete :=
+  unadmitted declared = false /\
+  (forall k, In k (keys declared) -> B.read_vote key k report <> B.Quiet) /\
+  (exists k, In k (keys declared) /\ B.read_vote key k report = B.Bare).
+
+Theorem stored which basis tail :
+  decide which basis tail = B.Rest_unsized <-> basis = tail /\ complete.
+Proof.
+  assert (Shape : forall w c b j,
+    B.choose w c b j = B.Rest_unsized <-> c = true /\ b = false /\ j = B.Bare_left)
+    by (destruct w,c,b,j; intuition discriminate).
+  unfold decide, B.decision, complete.
+  rewrite Shape, equal_ok, (B.bare_exact key key_ok). split; [tauto|].
+  intros [E [A [N [k [D H]]]]]. destruct (source k D (N k D)) as [_ Cur].
+  assert (R : replaced = false).
+  { unfold replaced, P.LaneChange.replaced. destruct current; [contradiction|reflexivity]. }
+  assert (K : keys declared <> []) by (intro K; rewrite K in D; contradiction).
+  firstorder.
+Qed.
+
+Definition holds {A : Type} (eqb : A -> A -> bool) (x : A) seen :=
+  match seen with None => false | Some y => eqb x y end.
+
+Lemma holds_iff {A : Type} (eqb : A -> A -> bool)
+    (ok : forall x y, eqb x y = true <-> x = y) x seen :
+  holds eqb x seen = true <-> seen = Some x.
+Proof.
+  destruct seen as [y|]; cbn; [rewrite ok; intuition congruence|intuition discriminate].
+Qed.
+
+(** Only Rest_unsized produces this last-read record. Keep the other
+    alarms and the writer phase arbitrary. Subsequent completions require
+    a fresh record and the display compares the two values again. *)
+Definition row basis memory lane mode room unread behind alone :=
+  P.alarms B.e4
+    (P.Live (P.Seen mode (P.Refused (holds equal basis memory) (holds same declared lane))
+       room (match lane with Some _ => true | None => false end) unread behind alone)).
+
+Theorem visible_iff which basis tail memory lane mode room unread behind alone :
+  decide which basis tail = B.Rest_unsized /\
+  In P.E4 (row basis memory lane mode room unread behind alone) <->
+  basis = tail /\ complete /\ memory = Some basis /\
+  lane = Some declared /\ unread = true.
+Proof.
+  unfold row. rewrite stored, (P.e4_only_on_current B.e4 (fun _ _ _ => eq_refl)).
+  rewrite <- (holds_iff equal equal_ok), <- (holds_iff same same_ok).
+  split; [intros [[E C] [R U]]; injection R; tauto|].
+  intros [E [C [M [L U]]]]. rewrite M,L. auto.
+Qed.
+
+Theorem visible_sources which basis tail memory lane mode room unread behind alone :
+  decide which basis tail = B.Rest_unsized ->
+  In P.E4 (row basis memory lane mode room unread behind alone) ->
+  (forall k, In k (keys declared) -> In k (keys issued) /\
+    exists v, v <> B.Quiet /\ B.matches key k report = [(k,v)]) /\
+  P.level (row basis memory lane mode room unread behind alone) = P.Error.
+Proof.
+  intros D V. apply stored in D as [_ [_ [All _]]]. split.
+  - intros k K. pose proof (All k K) as H. split.
+    + exact (proj1 (source k K H)).
+    + exists (B.read_vote key k report). split; [assumption|].
+      apply (B.reported_once key key_ok _ _ H). reflexivity.
+  - apply P.error_exact. exists P.E4. now split.
+Qed.
+End Reading.
+End BottomAlarm.

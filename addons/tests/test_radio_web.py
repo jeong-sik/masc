@@ -901,6 +901,7 @@ async function runAppTest() {
     clearTimeout,
     setInterval: (fn, ms) => { if (ms === 3000) onAirIntervalFn = fn; return 1; },
     RadioPlayer: {
+      setOnTrackEnded(fn) { this.ended = fn; },
       sync: (data, drift, opts) => syncCalls.push({ segId: data.playing && data.playing.id, opts }),
       stop: () => { stopCalls += 1; },
     },
@@ -947,6 +948,73 @@ async function runAppTest() {
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(els.get("np-title").textContent, "New B", "stale poll #1 must NOT overwrite seg-B");
   assert.deepStrictEqual(syncCalls.map((c) => c.segId), ["seg-B"], "stale poll #1 must NOT rewind RadioPlayer");
+
+  // With push disconnected each response can take longer than a poll.
+  // A newer poll may win, but starting it cannot starve an earlier answer.
+  const regularFetch = ctx.fetch;
+  const lagging = [];
+  ctx.fetch = (path, options) => {
+    if (!path.startsWith("/on-air")) return regularFetch(path, options);
+    return new Promise(resolve => {
+      const reply = (id, now) => resolve({ ok: true, status: 200, json: async () => ({ ...makeOnAir(id, id), now }) });
+      lagging.push({ reply, signal: options.signal });
+    });
+  };
+  const slow1 = onAirIntervalFn();
+  const slow2 = onAirIntervalFn();
+  const extra = onAirIntervalFn();
+  lagging[0].reply("slow-1");
+  await slow1;
+  assert.strictEqual(syncCalls.at(-1).segId, "slow-1", "an arriving response must reach the deck");
+  assert.ok(!lagging[0].signal.aborted);
+  assert.strictEqual(lagging.length, 2, "leave room for other station requests on this connection");
+  lagging[1].reply("slow-2");
+  await Promise.all([slow2, extra]);
+  assert.strictEqual(syncCalls.at(-1).segId, "slow-2");
+
+  // End of the current song makes earlier snapshots stale even if a
+  // periodic refresh is still reading the body.
+  const pending = onAirIntervalFn();
+  const handoff = ctx.RadioPlayer.ended();
+  assert.ok(lagging[2].signal.aborted);
+  lagging[2].reply("ended-song");
+  await pending;
+  assert.strictEqual(syncCalls.at(-1).segId, "slow-2");
+  lagging[3].reply("next-voice");
+  await handoff;
+  assert.strictEqual(syncCalls.at(-1).segId, "next-voice");
+
+  // The second HTTP request can be observed earlier by the broadcaster.
+  const left = onAirIntervalFn();
+  const right = onAirIntervalFn();
+  lagging[4].reply("live", 140);
+  await left;
+  lagging[5].reply("earlier", 125);
+  await right;
+  assert.strictEqual(syncCalls.at(-1).segId, "live");
+
+  // A broken connection must eventually release both read slots. Delivering
+  // a late response after its deadline must not replace the recovered audio.
+  const timeouts = new Map();
+  const originalTimer = ctx.setTimeout, originalClear = ctx.clearTimeout;
+  ctx.setTimeout = fn => { timeouts.set(fn, fn); return fn; };
+  ctx.clearTimeout = id => timeouts.delete(id);
+  const lost = [onAirIntervalFn(), onAirIntervalFn()];
+  for (const expire of Array.from(timeouts.values())) expire();
+  await Promise.all(lost);
+  ctx.setTimeout = originalTimer;
+  ctx.clearTimeout = originalClear;
+  assert.ok(lagging[6].signal.aborted && lagging[7].signal.aborted);
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  const after = onAirIntervalFn();
+  lagging[8].reply("after-timeout", 170);
+  await after;
+  lagging[6].reply("late-one", 150);
+  lagging[7].reply("late-two", 160);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(syncCalls.at(-1).segId, "after-timeout");
+  assert.strictEqual(syncCalls.at(-1).opts?.force, true);
+  ctx.fetch = regularFetch;
 
   // Two consecutive /on-air network failures must stop stale playback and show RECONNECTING
   const stopsBefore = stopCalls;

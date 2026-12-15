@@ -3878,6 +3878,16 @@ async function run() {
   // A new station has no usable snapshot until its first successful response.
   const oldPost = react.click();
   await turn();
+  openedSources[0].emit("error", {});
+  holdAir = true;
+  const oldChannel = ctx.RadioPlayer.ended();
+  await turn();
+  const olderBody = releaseAir;
+  const lastPoll = intervals[3000]();
+  await turn();
+  const newerBody = releaseAir;
+  assert.notStrictEqual(olderBody, newerBody);
+  holdAir = false;
   failNext = true;
   els.get("channels").children[1].click();
   assert.strictEqual(openedSources[0].closed, true);
@@ -3888,6 +3898,12 @@ async function run() {
   await turn();
   assert.strictEqual(openedSources[1].url, "/events?ch=next");
   openedSources[1].emit("hello", {});
+  const beforeLate = synced.length;
+  newerBody();
+  olderBody();
+  await Promise.all([lastPoll, oldChannel]);
+  assert.strictEqual(synced.length, beforeLate, "neither body can restore the previous station");
+  assert.strictEqual(els.get("np-title").textContent, "");
   releaseReact();
   await oldPost;
   assert.strictEqual(els.get("rc-enjoy").textContent, "0");

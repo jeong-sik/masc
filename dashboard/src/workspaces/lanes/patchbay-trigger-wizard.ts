@@ -2046,7 +2046,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           clearTransientFields()
         }
         setCompletion((cur) => cur === null ? null : { ...cur, keyProvisioned: true, keyCanRetry: false, keyError: null })
-        pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
+        if (completion.providerKeyPending) {
+          pushShellToast('임시 키를 저장했습니다. 서비스에서 발급한 키를 등록하세요.', 'info')
+        } else {
+          pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
+        }
         onRefreshAllRef.current()
       } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
         const fatal = res.error.status === 403 || res.error.status === 409 || res.error.kind === 'conflict_cas'
@@ -3125,7 +3129,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         <div className="pb-wiz-status-banner" data-tone="warn" role="alert">
           <span>서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
           <div className="pb-wiz-key-btns">
-            ${completion.keyCanRetry && cleanEphemeralSecret !== '' && html`
+            ${completion.keyCanRetry && ephemeralSecret.trim() !== '' && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--primary"

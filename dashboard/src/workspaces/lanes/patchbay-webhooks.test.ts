@@ -3660,6 +3660,29 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     else expect(registerPayloads[0]?.team_id).toBe('team-1')
   })
 
+  it('allows retrying a transient provisioning failure without displaying a temporary key', async () => {
+    const { view } = renderRemoteWizard()
+    const respond = globalThis.fetch
+    const keys: string[] = []
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
+      if (init?.method === 'POST' && String(input).endsWith('/webhook-credentials')) {
+        keys.push(JSON.parse(String(init.body)).key)
+        if (keys.length === 1) return jsonResponse({ error: 'temporary lock' }, 503)
+      }
+      return respond(input, init)
+    })
+    fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    expect(keys[0]).toBeTruthy()
+    expect(view.queryByText('키 복사')).toBeNull()
+    expect(view.container.textContent).not.toContain(keys[0])
+    await act(async () => { fireEvent.click(view.getByText('서명 키 다시 저장')) })
+    expect(keys).toEqual([keys[0], keys[0]])
+    expect(view.queryByText('서명 키 다시 저장')).toBeNull()
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('발급된 키 등록 필요')
+    expect(view.queryByText('키 복사')).toBeNull()
+  })
+
   it('keeps the existing key pending when Linear creation cannot be confirmed', async () => {
     const { view, registerPayloads } = renderRemoteWizard(true, 1)
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })

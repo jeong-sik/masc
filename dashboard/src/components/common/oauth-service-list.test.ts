@@ -3,6 +3,30 @@ import { fireEvent, render, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
 import { heldUnderAnyAccount, OAuthServiceList } from './oauth-service-list'
+import { remoteMcpClients } from './remote-mcp-setup'
+
+describe('remote MCP configuration', () => {
+  it('produces client-specific configurations from one public endpoint', () => {
+    const url = 'https://mcp.figma.com/mcp'
+    const entries = remoteMcpClients('figma', url)
+    const setting = (id: string) => entries.find(entry => entry.id === id)!.value
+    expect(setting('claude')).toBe(`claude mcp add --transport http figma ${url}`)
+    expect(setting('codex')).toBe(`codex mcp add figma --url ${url}`)
+    expect(JSON.parse(setting('cursor'))).toEqual({ mcpServers: { figma: { url } } })
+    expect(JSON.parse(setting('vscode'))).toEqual({ servers: { figma: { type: 'http', url } } })
+    expect(setting('url')).toBe(url)
+  })
+
+  it('does not render credentials, shell expressions, invalid origins or flags', () => {
+    for (const url of ['https://user@host/mcp', 'https://host/?key=private', 'https://host/#frag',
+      'https://host/mcp\narg', 'https://host/mcp;other', 'http://host/mcp', 'https://host:99999']) {
+      expect(remoteMcpClients('demo', url)).toEqual([])
+    }
+    for (const id of ['--help', 'a b', 'a\nb', 'a;other']) {
+      expect(remoteMcpClients(id, 'https://host/mcp')).toEqual([])
+    }
+  })
+})
 
 const providers = [
   { provider: 'googlecalendar', provider_label: 'Google Calendar', keywords: ['구글', '캘린더', '일정'] },

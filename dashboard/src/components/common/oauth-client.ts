@@ -9,6 +9,7 @@ import './oauth-client.css'
 
 interface LoginProps {
   readonly providerLabel: string
+  readonly showKeeperLabel?: boolean
   readonly names: readonly string[]
   readonly apps: readonly OAuthProviderApp[]
   readonly onLogin: (name?: string) => void
@@ -22,7 +23,7 @@ export function OAuthRegistrationChoice({ providerLabel, names, hasApp, value, o
   readonly value?: string
   readonly onChange: (name?: string) => void
 }) {
-  if (!names.length) return null
+  if (!names.length || (!hasApp && names.length === 1)) return null
   return html`
     <label className="ap-registration-choice">
       등록 이름
@@ -39,15 +40,16 @@ export function OAuthRegistrationChoice({ providerLabel, names, hasApp, value, o
   `
 }
 
-export function OAuthConnectButton({ providerLabel, names, apps, onLogin }: LoginProps) {
+export function OAuthConnectButton({ providerLabel, showKeeperLabel, names, apps, onLogin }: LoginProps) {
   const [choice, setChoice] = useState<string>()
   const hasApp = mayHaveLoginApp(apps, DEFAULT_ACCOUNT)
   const selected = choice && names.includes(choice) ? choice : undefined
+  const action = showKeeperLabel ? 'Keeper 연결' : '연결'
   return html`
     <${OAuthRegistrationChoice} providerLabel=${providerLabel} names=${names} hasApp=${hasApp}
       value=${selected} onChange=${setChoice} />
-    <button type="button" className="btn-primary" aria-label=${`${providerLabel} 연결`}
-      onClick=${() => onLogin(selected)}>연결</button>
+    <button type="button" className="btn-primary" aria-label=${`${providerLabel} ${action}`}
+      onClick=${() => onLogin(selected)}>${action}</button>
   `
 }
 

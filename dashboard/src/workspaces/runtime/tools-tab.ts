@@ -714,6 +714,7 @@ interface KeeperOAuthProviderRow {
   /** Read through decodeOAuthClientSetup: this row is the server's JSON as sent. */
   readonly client_setup?: unknown
   readonly registration_client_names?: unknown
+  readonly mcp_url?: string
 }
 
 const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
@@ -2136,7 +2137,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                         </button>
                       `}
                       ${!p.problem && (!heldUnderAnyAccount(p)
-                        ? html`<${OAuthConnectButton} providerLabel=${p.provider_label ?? p.provider}
+                        ? html`<${OAuthConnectButton} providerLabel=${p.provider_label ?? p.provider} showKeeperLabel=${!!p.mcp_url}
                             names=${registrationClientNames(p.registration_client_names)} apps=${decodeProviderApps(p.apps)}
                             onLogin=${(name?: string) => handleOAuthAttach(p, name)} />`
                         : html`

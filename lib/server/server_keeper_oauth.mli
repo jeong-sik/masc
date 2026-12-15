@@ -44,7 +44,8 @@ val declarations_json :
     account's app, and with no default app either it registers a client
     for its login where the provider allows that. When the apps directory
     cannot be listed, [apps] holds the default account alone and
-    [apps_problem] says why. A provider declaring [client_setup] carries it as
+    [apps_problem] says why. [mcp_url] is present for public endpoints that
+    external clients can configure independently. A provider declaring [client_setup] carries it as
     [{url, steps, limits}], each step tagged by [look] the way
     {!Keeper_oauth_provider.setup_step} is, so a screen can show how to make
     the app before any Keeper is picked. A declaration nobody can read is

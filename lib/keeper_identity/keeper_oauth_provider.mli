@@ -182,6 +182,10 @@ val registration_names : t -> string list
 (** Declared names in display order, default first. Empty when there is
     no name to choose in the operator UI. *)
 
+val public_mcp_url : t -> string option
+(** A plain, public HTTPS endpoint for the client's own remote MCP setup.
+    Omits other credential sources and URLs carrying additional parameters. *)
+
 val registration_name : t -> requested:string option -> (string, string) result
 (** Resolve a new registration. An explicit choice must be one of this
     provider's declared names. *)

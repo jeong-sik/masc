@@ -17,7 +17,7 @@ The dashboard lists the services declared under `config/identity/`.
 
 | | Services | Setup |
 |---|---|---|
-| **Dynamic registration** | Figma, Atlassian, Linear, Notion, Sentry, Stripe and others | browser consent |
+| **Dynamic registration** | Atlassian, Linear, Notion, Sentry, Stripe and others | browser consent |
 | **App first** | Slack, Google Workspace, Asana, Zendesk and others | one app per client group and account |
 
 Dynamic registration creates a client for the current callback at each login.
@@ -34,27 +34,39 @@ On the dashboard, open `업무 서비스 연결` on the Keeper page and press `�
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
 
-### Figma remote MCP
+## Figma and other remote MCP clients
 
-Find **Figma** in Keeper settings or Tools → Keeper OAuth. With no saved app,
-press **연결** to register as **Claude Code**, or select **Codex** under **등록 이름**.
-This follows the [Hermes HTTP server configuration](https://hermesagent.com/docs/user-guide/features/mcp#http-servers).
-The selected product name may appear on the consent page. MASC makes the
-request and receives the grant for this Keeper. Review the account and
-permissions before approving. Check that the catalog loads, then try a
-read-only call such as `whoami` on the [remote server](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/).
+In Keeper settings or Tools → Keeper OAuth, open **Figma → 지원 클라이언트 설정**.
+Pick a [client supported by Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)
+and copy its configuration. For other remote services use **다른 앱에서 MCP 설정**.
 
-The automatic choice uses a saved app for the account or its default.
-Choosing **새 등록** requests the declared registration scopes (`mcp:connect` for Figma)
-for this login and leaves the saved app intact. A successful login replaces
-the connection for this account. Each request registers at most once.
-A refusal is shown to the operator. Organization policy still applies.
+- For Claude Code or Codex, run the copied command in the terminal where you
+  use that client. Authenticate from `/mcp` in a new Claude Code session or
+  follow the Codex prompt when adding the server.
+- For Cursor or VS Code, add the generated entry to `mcpServers` or `servers`
+  respectively in your existing `mcp.json`. Keep any other entries.
+- For another supported client, select **서버 URL** and paste it in the remote
+  HTTP server settings.
 
-For the same choice via `POST /api/v1/keepers/<keeper>/oauth-login` send
-`{"provider":"figma","oauth":{"client_name":"Codex"}}`. Omit `oauth` for
-automatic selection. Only names in the row's `registration_client_names`
-are accepted. A new registration returns `registration_client_name` along
-with the consent link. An existing client keeps its original binding on refresh.
+Review the account and permissions in the selected client. After consent, check
+the Figma identity with `whoami`. The grant stays with that client. Connecting a
+Keeper directly requires Figma to admit MASC. **Keeper 연결** requests registration
+under MASC's own name. If you have an approved app, file it under **앱 설정**.
+
+### Registration names on remote servers
+
+As in the [Hermes HTTP server guide](https://hermesagent.com/docs/user-guide/features/mcp#http-servers),
+`oauth.client_name` names the application being registered for a server.
+Automatic login prefers the account's saved app, then the default account's
+app, then a new registration. Choosing **새 등록** uses the declared name and
+scopes for this login. The saved app stays intact. A successful login
+replaces the connection for that account.
+
+Send `provider` and optionally `oauth.client_name` to
+`POST /api/v1/keepers/<keeper>/oauth-login`. Only names in the provider's
+`registration_client_names` are accepted. A new registration returns
+`registration_client_name` with the consent link. A refusal ends that attempt
+without trying other names.
 
 ## The ones needing an app
 
@@ -66,7 +78,7 @@ Register this masc's callback as the app's **redirect URI**:
 
 Then hand over the id and secret:
 
-- Dashboard: `내 앱 쓰기` on that service's row
+- Dashboard: `앱 설정` on that service's row
 - Directly: `POST /api/v1/keepers/oauth/client`
   `{"provider":"slack","client_id":"…","client_secret":"…"}`
 
@@ -138,7 +150,7 @@ through a tunnel it does not recognise is refused with
 2. OAuth & Permissions → Redirect URLs → add the callback.
 3. Set the user token scopes you want.
 4. Copy the Client ID and Client Secret from Basic Information.
-5. Dashboard → that Keeper → `업무 서비스 연결` → `내 앱 쓰기` on the Slack row.
+5. Dashboard → that Keeper → `업무 서비스 연결` → `앱 설정` on the Slack row.
 6. Press Slack to connect.
 
 **2. Google — one app for eight**
@@ -146,7 +158,7 @@ through a tunnel it does not recognise is refused with
 1. Google Cloud Console → your project → APIs & Services → Credentials.
 2. Create an OAuth client ID (Web application).
 3. Add the callback under Authorized redirect URIs.
-4. Enter the id and secret under `내 앱 쓰기` **once**. Whether you enter it
+4. Enter the id and secret under `앱 설정` **once**. Whether you enter it
    against Gmail or Sheets, all eight read it.
 5. Press each product you want. One app, but **one consent per product** --
    each asks for its own scopes.
@@ -672,9 +684,9 @@ Put all top-level keys before table headers. For example, a provider can declare
 
 ```toml
 [oauth]
-client_name = "Claude Code"
-alternative_client_names = ["Codex"]
-scope = "mcp:connect"
+client_name = "MASC"
+alternative_client_names = ["MASC Work"]
+scope = "read"
 token_endpoint_auth_method = "client_secret_post"
 ```
 
@@ -686,9 +698,8 @@ A key below a table header belongs to that table.
 `callback` written under `[authorize_params]` is sent to the service as an
 authorize parameter, and under `[client_setup]` the file is refused.
 
-Not in the file: the authorize, token and registration endpoints, the scopes,
-and whether a secret is needed. All of that comes from what the service
-publishes, so none of it can go stale here.
+Discovery supplies the authorization, token and registration endpoints and
+the list of scopes published by the service.
 
 ## See also
 

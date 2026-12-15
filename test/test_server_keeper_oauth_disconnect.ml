@@ -974,24 +974,23 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
       check (option string) "name stays out of the consent query" None (Uri.get_query_param url "client_name")
   in
   let default = Keeper_oauth_account.default and work = work_account () in
-  login ~account:default "figma" (Some "Claude Code");
+  login ~account:default "figma" (Some "masc system");
   login ~account:default "linear" (Some "masc");
   (match Server_keeper_oauth.set_client ~base_path ~provider_id:"figma" ~account:work
            ~client_id:"work-app" ~client_secret:None ~scopes:(Some "limited") with
    | Ok _ -> ()
    | Error message -> Alcotest.fail message);
   login ~account:work "figma" None;
-  login ~account:work ~registration_client_name:"Codex" "figma" (Some "Codex");
-  login ~account:work ~registration_client_name:"Claude Code" "figma" (Some "Claude Code");
+  login ~account:work ~registration_client_name:"masc system" "figma" (Some "masc system");
   login ~account:work "figma" None;
-  login ~account:default "figma" (Some "Claude Code");
+  login ~account:default "figma" (Some "masc system");
   List.iter
     (fun (provider, name) ->
       check bool "undeclared choice refused" true
         (Result.is_error (start ~registration_client_name:name ~account:work provider));
       check bool "refused before discovery" false !discovered;
       check (list string) "no registration on refusal" [] !registered_as)
-    [ "figma", "unknown"; "linear", "Codex" ]
+    [ "figma", "Claude Code"; "figma", "Codex"; "linear", "unknown" ]
 ;;
 
 (* The consent window is also given as the seconds left, so a reader on

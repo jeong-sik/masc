@@ -16,7 +16,7 @@ Keeper 하나에 Jira 나 Notion 같은 서비스를 붙이면, 그 서비스의
 
 | | 서비스 | 준비 |
 |---|---|---|
-| **동적 등록** | Figma, Atlassian, Linear, Notion, Sentry, Stripe 등 | 브라우저에서 동의 |
+| **동적 등록** | Atlassian, Linear, Notion, Sentry, Stripe 등 | 브라우저에서 동의 |
 | **앱을 먼저** | Slack, Google Workspace, Asana, Zendesk 등 | 클라이언트 그룹과 계정별로 앱 하나 |
 
 동적 등록을 지원하면 로그인할 때마다 현재 콜백 주소로 클라이언트를 새로
@@ -33,26 +33,35 @@ Keeper 의 GitHub 요청을 그 기기에서 보냅니다. 그래서 그 기기�
 대시보드 Keeper 화면의 `업무 서비스 연결` 에서 `연결` 을 누릅니다. 새 브라우저
 탭에 서비스의 동의 화면이 열립니다. 안 열리면 패널에 링크가 나옵니다.
 
-### Figma 원격 MCP
+## Figma와 원격 MCP 클라이언트
 
-Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma**를 찾습니다. 저장된 앱이 없을 때
-**연결**을 누르면 **Claude Code**로 등록합니다. **등록 이름**에서 **Codex**를 선택할 수도
-있습니다. [Hermes의 HTTP 서버 설정](https://hermesagent.com/docs/user-guide/features/mcp#http-servers)을 따릅니다.
-동의 화면에는 고른 제품 이름이 보일 수 있습니다. 실제로 권한을 요청하고 이 Keeper의
-인증 정보를 받는 쪽은 MASC입니다. 계정과 권한을 확인한 뒤 승인하세요.
-도구 목록이 뜨면 [Figma 원격 서버](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)에서
-`whoami` 같은 읽기 도구로 계정을 확인합니다.
+Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이언트 설정**을
+여세요. [Figma가 지원하는 클라이언트](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)를
+고르고 설정을 복사합니다. 다른 원격 서비스에서는 **다른 앱에서 MCP 설정**을 여세요.
 
-기본 선택은 해당 계정에 저장한 앱을 먼저 쓰고, 없으면 기본 계정의 앱을 씁니다.
-**새 등록**을 직접 고르면 저장된 앱은 그대로 두고 이번 로그인에 설정한 권한(Figma는 `mcp:connect`)을
-요청합니다. 로그인에 성공하면 해당 계정의 연결이 교체됩니다. 요청 한 번에 이름
-하나만 사용하며 거절 시 오류를 표시합니다. 조직의 승인 정책도 적용됩니다.
+- Claude Code와 Codex는 해당 클라이언트를 실행하는 터미널에서 복사한 명령을 사용합니다.
+  Claude Code는 새 세션의 `/mcp`에서, Codex는 추가할 때 표시되는 안내에서 인증합니다.
+- Cursor와 VS Code는 기존 `mcp.json`에 생성된 서버 항목을 추가합니다. 각각
+  `mcpServers`, `servers`에 넣고 기존 항목은 유지하세요.
+- 다른 지원 앱에서는 **서버 URL**을 선택해 원격 HTTP 설정에 붙여 넣으세요.
 
-API에서는 `POST /api/v1/keepers/<keeper>/oauth-login`에
-`{"provider":"figma","oauth":{"client_name":"Codex"}}`를 보냅니다. 자동 선택은
-`oauth`를 생략합니다. 제공자 행의 `registration_client_names`에 있는 이름만
-선택할 수 있습니다. 새로 등록하면 응답에 동의 링크와 `registration_client_name`이
-옵니다. 기존 연결을 갱신할 때는 처음 로그인한 클라이언트를 그대로 씁니다.
+사용할 앱에서 계정과 권한을 확인하고 승인한 후 Figma의 `whoami`로 확인하세요.
+이 연결과 인증 정보는 해당 클라이언트에 남습니다. Keeper에 직접 연결하려면
+Figma가 MASC를 허용해야 합니다. **Keeper 연결**은 MASC 이름으로 등록을 요청하며,
+승인된 공용 앱이 있다면 **앱 설정**에서 먼저 등록할 수 있습니다.
+
+### 원격 서버에서 사용할 등록 이름
+
+[Hermes HTTP 서버 가이드](https://hermesagent.com/docs/user-guide/features/mcp#http-servers)의
+`oauth.client_name`처럼 서버마다 실제 등록할 앱의 이름을 설정할 수 있습니다.
+기본값은 계정에 저장한 앱, 기본 계정에 저장한 앱, 새 등록 순서로 적용됩니다.
+**새 등록**을 선택하면 이번 로그인에만 설정한 이름과 권한으로 등록합니다.
+저장한 공용 앱은 유지되고, 로그인에 성공하면 해당 계정의 연결이 교체됩니다.
+
+API에서는 `POST /api/v1/keepers/<keeper>/oauth-login`에 `provider`와 선택 사항인
+`oauth.client_name`을 보냅니다. 제공자 행의 `registration_client_names`에 있는
+이름만 허용합니다. 새 등록이면 응답에 `registration_client_name`이 포함됩니다.
+거절되면 한 번의 요청으로 끝나며 다른 이름으로 자동 재시도하지 않습니다.
 
 ## 앱을 먼저 만들어야 하는 것
 
@@ -64,7 +73,7 @@ API에서는 `POST /api/v1/keepers/<keeper>/oauth-login`에
 
 만든 다음 id 와 secret 을 넣습니다.
 
-- 대시보드: 그 서비스 줄의 `내 앱 쓰기`
+- 대시보드: 그 서비스 줄의 `앱 설정`
 - 직접: `POST /api/v1/keepers/oauth/client`
   `{"provider":"slack","client_id":"…","client_secret":"…"}`
 
@@ -129,7 +138,7 @@ Slack 문서가 "Redirect URL must also use HTTPS" 라고 못박고, Calendly �
 2. OAuth & Permissions → Redirect URLs 에 위 콜백 주소를 넣습니다.
 3. 필요한 User Token Scopes 를 지정합니다.
 4. Basic Information 에서 Client ID 와 Client Secret 을 복사합니다.
-5. 대시보드 → 그 Keeper → `업무 서비스 연결` → Slack 줄의 `내 앱 쓰기` 에 넣고
+5. 대시보드 → 그 Keeper → `업무 서비스 연결` → Slack 줄의 `앱 설정` 에 넣고
    저장합니다.
 6. Slack 을 눌러 연결합니다.
 
@@ -139,7 +148,7 @@ Slack 문서가 "Redirect URL must also use HTTPS" 라고 못박고, Calendly �
    갑니다.
 2. OAuth client ID 를 만듭니다(Web application).
 3. Authorized redirect URIs 에 콜백 주소를 넣습니다.
-4. Client ID 와 Secret 을 `내 앱 쓰기` 에 **한 번만** 넣습니다. Gmail 에 넣든
+4. Client ID 와 Secret 을 `앱 설정` 에 **한 번만** 넣습니다. Gmail 에 넣든
    Sheets 에 넣든 여덟 개가 다 읽습니다.
 5. 쓰고 싶은 제품을 하나씩 눌러 연결합니다. 앱은 하나지만 **동의는 제품마다 한 번**
    입니다 — 각 제품이 자기 권한을 따로 요구합니다.
@@ -614,9 +623,9 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 
 ```toml
 [oauth]
-client_name = "Claude Code"
-alternative_client_names = ["Codex"]
-scope = "mcp:connect"
+client_name = "MASC"
+alternative_client_names = ["MASC Work"]
+scope = "read"
 token_endpoint_auth_method = "client_secret_post"
 ```
 
@@ -628,8 +637,7 @@ token_endpoint_auth_method = "client_secret_post"
 `[authorize_params]` 아래의 `callback` 은 서비스에 authorize 인자로 보내지고,
 `[client_setup]` 아래에 적으면 파일을 읽지 않습니다.
 
-여기 적지 않는 것: authorize·token·등록 주소, 권한 목록, 비밀키가 필요한지 여부.
-전부 서비스가 스스로 내놓는 문서에서 가져오니 이 파일에서 낡을 수가 없습니다.
+인증·토큰·등록 주소와 서비스가 공개한 권한 목록은 서비스의 메타데이터에서 가져옵니다.
 
 ## 같이 볼 문서
 

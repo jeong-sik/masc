@@ -1,0 +1,41 @@
+.ap-remote-setup {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+
+.ap-remote-setup summary {
+  cursor: pointer;
+  color: var(--fg-1);
+  padding-block: var(--sp-1);
+}
+
+.ap-remote-body a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.ap-remote-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 34rem;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.ap-remote-body .ap-input {
+  width: auto;
+  max-width: 100%;
+}
+
+.ap-remote-body pre {
+  background: var(--bg-1);
+  color: var(--fg-1);
+  margin: 0;
+  padding: var(--sp-2);
+  white-space: pre-wrap;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+}

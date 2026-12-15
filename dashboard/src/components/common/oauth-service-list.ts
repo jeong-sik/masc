@@ -3,11 +3,13 @@ import { html } from '../../lib/html'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { IdentityMark } from './identity-mark'
+import { RemoteMcpSetup } from './remote-mcp-setup'
 import { ShellIcon } from '../../shell/icons'
 
 interface Service {
   readonly provider: string
   readonly provider_label?: string
+  readonly mcp_url?: string
   readonly keywords?: readonly string[]
   readonly enabled?: boolean
   readonly tools?: readonly string[]
@@ -88,6 +90,9 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
           </div>
         `}
         ${renderDetail?.(prov)}
+        ${renderActions && prov.mcp_url && html`
+          <${RemoteMcpSetup} provider=${prov.provider} label=${prov.provider_label ?? prov.provider} url=${prov.mcp_url} />
+        `}
       </div>
       ${renderActions?.(prov)}
     </div>

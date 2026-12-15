@@ -60,9 +60,29 @@ let shipped_figma () =
 let test_a_declaration_may_name_the_registered_client () =
   let module Provider = Keeper_oauth_provider in
   let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
-  check (Alcotest.list str) "Figma registration choices, default first"
-    [ "Claude Code"; "Codex" ] (Provider.registration_names named);
+  check (Alcotest.list str) "Figma direct login identifies this installation"
+    [ "masc system" ] (Provider.registration_names named);
+  check (Alcotest.option str) "public server URL" (Some "https://mcp.figma.com/mcp")
+    (Provider.public_mcp_url named);
+  List.iter
+    (fun url ->
+      let contents =
+        String.split_on_char '\n' atlassian_toml
+        |> List.map (fun line ->
+             if String.starts_with ~prefix:"mcp_url =" line
+             then Printf.sprintf "mcp_url = %S" url
+             else line)
+        |> String.concat "\n"
+      in
+      check (Alcotest.option str) "never export additional parameters" None
+        (Provider.public_mcp_url (load_or_fail contents)))
+    [ "https://example.com/mcp?x=y"; "https://user@example.com/mcp"; "https://example.com/mcp#x" ];
   let from_keys keys = load_or_fail (keys ^ "\n" ^ atlassian_toml) in
+  let choices = from_keys {|oauth = { client_name = "MASC", alternative_client_names = ["MASC Work"] }|} in
+  check (Alcotest.list str) "declared choices, default first"
+    [ "MASC"; "MASC Work" ] (Provider.registration_names choices);
+  check (Alcotest.result str str) "choose an admitted profile" (Ok "MASC Work")
+    (Provider.registration_name choices ~requested:(Some "MASC Work"));
   List.iter
     (fun keys ->
       let provider = from_keys keys in
@@ -76,7 +96,7 @@ let test_a_declaration_may_name_the_registered_client () =
     ; {|oauth.scope = "read  write"|}
     ; {|oauth.token_endpoint_auth_method = "unknown"|}
     ; {|oauth.client_name = "one\ntwo"|}
-    ; {|oauth.alternative_client_names = ["Codex"]|}
+    ; {|oauth.alternative_client_names = ["MASC Work"]|}
     ; {|oauth = {client_name="A", alternative_client_names=[" A "]}|}
     ; {|oauth = {client_name="A", alternative_client_names=[1]}|}
     ; {|client_name = "A"
@@ -1951,7 +1971,7 @@ let test_figma_confidential_registration () =
       let open Yojson.Safe.Util in
       let json = Yojson.Safe.from_string payload in
       let field key = member key json |> to_string in
-      check str "registered name" (Option.value requested ~default:"Claude Code") (field "client_name");
+      check str "registered name" (Option.value requested ~default:"masc system") (field "client_name");
       check str "registered scope" "mcp:connect" (field "scope");
       check str "confidential registration" "client_secret_post" (field "token_endpoint_auth_method");
       Ok (201, body)
@@ -1988,7 +2008,7 @@ let test_figma_confidential_registration () =
     match Session.finish ~post ~pending ~state:started.state ~code:"fixture" ~now:1. () with
     | Ok _ -> ()
     | Error err -> Alcotest.fail (Session.finish_error_to_string err))
-    [ None; Some "Codex" ]
+    [ None; Some "masc system" ]
 
 let operator_app ?secret ?(scopes = []) client_id =
   { Keeper_oauth_client_store.App.client_id; client_secret = secret; scopes }

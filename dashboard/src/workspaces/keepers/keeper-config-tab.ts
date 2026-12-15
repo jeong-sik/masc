@@ -835,7 +835,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             `}
                           `
                         : html`
-                            <${OAuthConnectButton} providerLabel=${prov.provider_label}
+                            <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
                               names=${prov.registration_client_names ?? []} apps=${prov.apps}
                               onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
                           `}

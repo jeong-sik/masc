@@ -30,7 +30,7 @@ let start_error_to_string = function
       issuer
   | No_registration issuer ->
     Printf.sprintf
-      "no client is configured and %s offers no registration endpoint; set your Client ID and Secret in the dashboard Keeper Identity panel ('내 앱 쓰기') or POST /api/v1/keepers/oauth/client"
+      "no client is configured and %s offers no registration endpoint. Set your Client ID and Secret in the dashboard Keeper Identity panel ('앱 설정') or POST /api/v1/keepers/oauth/client"
       issuer
   | Superseded_by_newer_start ->
     "a newer login for this Keeper and service started while this one was \

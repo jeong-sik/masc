@@ -264,13 +264,18 @@ let setup_step_json = function
 ;;
 
 let client_setup_fields (provider : Provider.t) =
-  let names =
+  let endpoint =
+    match Provider.public_mcp_url provider with
+    | None -> []
+    | Some url -> [ "mcp_url", `String url ]
+  in
+  let fields =
     match Provider.registration_names provider with
-    | [] -> []
-    | names -> [ "registration_client_names", `List (List.map (fun name -> `String name) names) ]
+    | [] -> endpoint
+    | names -> ("registration_client_names", `List (List.map (fun name -> `String name) names)) :: endpoint
   in
   match provider.Provider.client_setup with
-  | None -> names
+  | None -> fields
   | Some { Provider.url; steps; limits } ->
     ( "client_setup"
       , `Assoc
@@ -278,7 +283,7 @@ let client_setup_fields (provider : Provider.t) =
           ; "steps", `List (List.map setup_step_json steps)
           ; "limits", `List (List.map (fun limit -> `String limit) limits)
           ] )
-    :: names
+    :: fields
 ;;
 
 (* Every account name with an app filed for this provider's group, and the

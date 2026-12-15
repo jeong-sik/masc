@@ -269,6 +269,22 @@ let registration_fields pairs =
 let registration_names (provider : t) =
   Option.to_list provider.oauth.client_name @ provider.oauth.alternative_client_names
 
+let public_mcp_url (provider : t) =
+  match provider.credential_source with
+  | Github_cli _ -> None
+  | Oauth_exchange ->
+    let url = provider.mcp_url in
+    (* Only a plain endpoint in the embedded catalog belongs in a copyable
+       configuration. Never project a query, userinfo or fragment. *)
+    if String.for_all
+         (function
+           | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '/' | ':' -> true
+           | _ -> false)
+         url
+       && Option.is_some (Uri.host (Uri.of_string url))
+    then Some url
+    else None
+
 let registration_name (provider : t) ~requested =
   match requested with
   | None -> Ok (Option.value provider.oauth.client_name ~default:"masc")

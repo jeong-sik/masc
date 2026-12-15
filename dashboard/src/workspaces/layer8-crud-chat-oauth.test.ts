@@ -1756,9 +1756,10 @@ candidates = ["safe.model"]
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', providers: [
-          { provider: 'figma', provider_label: 'Figma', attached: false,
+          { provider: 'figma', provider_label: 'Figma', attached: false, mcp_url: 'https://mcp.figma.com/mcp' },
+          { provider: 'workspace', provider_label: 'Workspace', attached: false,
             apps: [{ account: 'default', app_state: { kind: 'on_file' } }],
-            registration_client_names: ['Claude Code', 'Codex'] },
+            registration_client_names: ['MASC', 'MASC Work'] },
           { provider: 'linear', provider_label: 'Linear', attached: false },
         ] })
       }
@@ -1774,14 +1775,22 @@ candidates = ["safe.model"]
       requests.length = 0
       const ui = within(container)
       fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
-      const button = await ui.findByRole('button', { name: 'Figma 연결' })
-      fireEvent.click(button)
+      const figma = within(await ui.findByRole('group', { name: 'Figma' }))
+      fireEvent.click(figma.getByText('지원 클라이언트 설정'))
+      fireEvent.change(await figma.findByRole('combobox', { name: 'Figma MCP 클라이언트' }), { target: { value: 'codex' } })
+      expect(figma.getByText('codex mcp add figma --url https://mcp.figma.com/mcp')).toBeTruthy()
+      expect(requests).toEqual([])
+      fireEvent.click(figma.getByRole('button', { name: 'Figma Keeper 연결' }))
       await vi.waitFor(() => expect(requests).toEqual([{ provider: 'figma' }]))
-      fireEvent.change(ui.getByRole('combobox', { name: 'Figma 등록 이름' }), { target: { value: 'Codex' } })
+      requests.length = 0
+      const button = await ui.findByRole('button', { name: 'Workspace 연결' })
+      fireEvent.click(button)
+      await vi.waitFor(() => expect(requests).toEqual([{ provider: 'workspace' }]))
+      fireEvent.change(ui.getByRole('combobox', { name: 'Workspace 등록 이름' }), { target: { value: 'MASC Work' } })
       fireEvent.click(button)
       fireEvent.click(ui.getByRole('button', { name: 'Linear 연결' }))
       await vi.waitFor(() => expect(requests).toEqual([
-        { provider: 'figma' }, { provider: 'figma', oauth: { client_name: 'Codex' } }, { provider: 'linear' },
+        { provider: 'workspace' }, { provider: 'workspace', oauth: { client_name: 'MASC Work' } }, { provider: 'linear' },
       ]))
     }
     render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })

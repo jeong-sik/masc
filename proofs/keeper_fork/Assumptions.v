@@ -44,3 +44,10 @@ Print Assumptions pass_progress.
 Print Assumptions prepared_exact.
 Print Assumptions no_repeat_in_pass.
 Print Assumptions pass_complete.
+Print Assumptions admit_only_current.
+Print Assumptions stale_reservation.
+Print Assumptions released_untouched.
+Print Assumptions observed_covered.
+Print Assumptions allowance_bounds.
+Print Assumptions bounded_expirations.
+Print Assumptions final_opportunity.

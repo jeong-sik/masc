@@ -111,3 +111,12 @@ val reserve :
 val prepared : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
 
 val may_launch : bool -> bool -> bool
+
+type admission =
+| Released
+| Revalidate
+| Run
+
+val model_admission : bool -> bool -> bool -> admission
+
+val next_grace : int -> int -> int

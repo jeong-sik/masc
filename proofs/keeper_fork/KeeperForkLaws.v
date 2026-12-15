@@ -630,3 +630,66 @@ Definition may_launch (busy_at_scan busy_now : bool) :=
 Theorem no_repeat_in_pass before after :
   may_launch before after = true <-> before = false /\ after = false.
 Proof. destruct before, after; simpl; intuition discriminate. Qed.
+
+(** Running is a reservation. The model must have a fresh owner and
+    station even after waiting for the journal. A stale observation
+    must not write to a revoked reservation. *)
+Inductive admission := Released | Revalidate | Run.
+
+Definition model_admission (reserved same_owner same_station : bool) :=
+  if reserved
+  then if same_owner && same_station then Run else Revalidate
+  else Released.
+
+Theorem admit_only_current reserved owner station :
+  model_admission reserved owner station = Run <->
+    reserved = true /\ owner = true /\ station = true.
+Proof. destruct reserved, owner, station; simpl; intuition discriminate. Qed.
+
+Theorem stale_reservation reserved owner station :
+  model_admission reserved owner station = Revalidate <->
+    reserved = true /\ (owner = false \/ station = false).
+Proof. destruct reserved, owner, station; simpl; intuition discriminate. Qed.
+
+Theorem released_untouched owner station :
+  model_admission false owner station = Released.
+Proof. reflexivity. Qed.
+
+(** A successfully validated question lost the last seat. Remember
+    only its revision and a finite opportunity for the next check.
+    [elapsed] counts complete monotonic intervals starting immediately
+    before the opportunity is offered. The next allowance covers the
+    observation plus the remainder of its last interval. *)
+Definition next_grace (prior elapsed : nat) := Nat.max prior (S elapsed).
+
+Theorem observed_covered prior elapsed :
+  prior <= next_grace prior elapsed /\ elapsed < next_grace prior elapsed.
+Proof. unfold next_grace; lia. Qed.
+
+(** Consider one ticket and revision. B bounds all observed checks in
+    this history. Only count a loss when this ticket held the preference
+    and its interval expired. An unprotected loss can occur between any
+    two such opportunities, without resetting the allowance. *)
+Inductive losses (B initial : nat) : nat -> nat -> Prop :=
+| start_checks : initial <= S B -> losses B initial initial 0
+| other_loss : forall prior n elapsed,
+    losses B initial prior n -> elapsed <= B ->
+    losses B initial (next_grace prior elapsed) n
+| expired_loss : forall prior n elapsed,
+    losses B initial prior n -> elapsed <= B -> prior <= elapsed ->
+    losses B initial (next_grace prior elapsed) (S n).
+
+Theorem allowance_bounds B initial current n :
+  losses B initial current n -> initial + n <= current /\ current <= S B.
+Proof. intro H; induction H; unfold next_grace; lia. Qed.
+
+Theorem bounded_expirations B initial current n :
+  losses B initial current n -> initial + n <= S B.
+Proof. intro H; pose proof (allowance_bounds _ _ _ _ H); lia. Qed.
+
+Theorem final_opportunity B initial current n :
+  losses B initial current n -> initial + n = S B ->
+  forall elapsed, elapsed <= B -> elapsed < current.
+Proof.
+  intros H Full elapsed Bound; pose proof (allowance_bounds _ _ _ _ H); lia.
+Qed.

@@ -330,3 +330,20 @@ let prepared equal now = function
 
 let may_launch busy_at_scan busy_now =
   (&&) (negb busy_at_scan) (negb busy_now)
+
+type admission =
+| Released
+| Revalidate
+| Run
+
+(** val model_admission : bool -> bool -> bool -> admission **)
+
+let model_admission reserved same_owner same_station =
+  if reserved
+  then if (&&) same_owner same_station then Run else Revalidate
+  else Released
+
+(** val next_grace : int -> int -> int **)
+
+let next_grace prior elapsed =
+  Stdlib.Int.max prior (Stdlib.Int.succ elapsed)

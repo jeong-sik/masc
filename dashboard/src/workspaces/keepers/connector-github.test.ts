@@ -129,6 +129,40 @@ describe('Recorded GitHub results', () => {
     expect(view.queryByRole('link')).toBeNull()
   })
 
+  it('requires the recorded pull relation to identify the same review target as the HTML relation', () => {
+    const href = pull + '#discussion_r42'
+    const comment = { body: 'Review', url: api + '/pulls/comments/42', _links: { html: { href } } }
+    const pullApi = api + '/pulls/7'
+    const view = show('fetch_pr_comments', { comments: [
+      { ...comment, pull_request_url: pullApi },
+      { ...comment, pull_request_url: api + '/pulls/8' },
+      { ...comment, _links: { ...comment._links, pull_request: { href: api + '/pulls/8' } } },
+      { ...comment, pull_request_url: pullApi.replace('/guide/', '/other/') },
+    ] })
+    fireEvent.click(view.getByRole('button', { name: '나머지 1건 보기' }))
+    expect(view.getAllByText('Review')).toHaveLength(4)
+    expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([href])
+  })
+
+  it('keeps an issue comment on a PR but ignores one recorded for a different issue', () => {
+    const href = pull + '#issuecomment-61'
+    const comment = { body: 'Question', url: api + '/issues/comments/61', _links: { html: { href } } }
+    const comments = [{ ...comment, issue_url: api + '/issues/7' }, { ...comment, issue_url: api + '/issues/8' }]
+    expect(connectorResult('github_fetch_pr_comments', { comments })).toMatchObject({ items: [{ href }, { href: null }] })
+  })
+
+  it('keeps the recorded files tab when an API response also names the PR page', () => {
+    const files = pull + '/files'
+    const result = connectorResult('github_pull_request_read',
+      { display_url: files, html_url: pull, url: api + '/pulls/7/files', files: [{ filename: 'guide.md' }] },
+      { method: 'get_files', pull_number: 7 })
+    expect(result).toMatchObject({ kind: 'changes', href: files })
+    const patch = { display_url: files, html_url: pull, files: [{ filename: 'guide.md' }], pr_number: 7 }
+    expect(connectorResult('github_get_pr_info', patch)).toMatchObject({ kind: 'changes', href: files })
+    expect(connectorResult('github_get_pr_info', { ...patch, display_url: pull, html_url: files }))
+      .toMatchObject({ kind: 'changes', href: files })
+  })
+
   it('checks pull_number and discussion kind before linking a comment', () => {
     const href = pull + '#issuecomment-23'
     const view = show('fetch_pr_comments', { comments: [

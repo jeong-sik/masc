@@ -84,7 +84,7 @@ function discussion(raw: unknown) {
     : /^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:\/(files))?\/?$/.exec(pathname)
   if (!match || (match[4] === 'files' && match[2] === 'issues')) return null
   const kind: ThreadKind = match[2] === 'issues' ? 'issue' : 'pull_request'
-  return { href: api ? null : url, repo: match[1]!, kind, number: match[3]! }
+  return { href: api ? null : url, files: match[4] === 'files', repo: match[1]!, kind, number: match[3]! }
 }
 
 function sameNumber(value: unknown, number: string) {
@@ -130,8 +130,10 @@ export function githubDiscussion(row: Row, wrapper: Row, args: Row | null, kind:
       const target = discussion(link)
       if (!target || target.number !== String(number)) return null
       repos.push(target.repo)
-      if (target.kind === expected) href ??= target.href
-      else if (!pull || source === pull) return null
+      if (target.kind === expected) {
+        // A changes response may record both the PR page and its Files tab.
+        if (target.href && (!href || (target.files && link === row.display_url))) href = target.href
+      } else if (!pull || source === pull) return null
     }
   }
   const project = githubRepository(args, collection ? [...sources, collection] : sources, repos)
@@ -164,7 +166,15 @@ export function githubCommentLink(row: Row, parents: readonly Row[], args: Row |
     if (anchor && hash !== anchor) return null
     anchor = hash
   }
-  for (const raw of parents.flatMap(discussionLinks)) {
+  // An issue comment can belong to a PR. Its issue URL still identifies
+  // the repository and number, but does not change the browser destination.
+  if (asString(row.issue_url)) {
+    const issue = discussion(row.issue_url)
+    if (!issue || issue.repo.toLowerCase() !== target.repo.toLowerCase() || issue.number !== target.number) return null
+  }
+  const relation = asRecord(asRecord(row._links)?.pull_request)?.href
+  if ((asString(row.pull_request_url) || asString(relation)) && target.kind !== 'pull_request') return null
+  for (const raw of [row.pull_request_url, relation, ...parents.flatMap(discussionLinks)]) {
     if (asString(raw)) links.push(discussion(raw))
   }
   for (const parent of links) {

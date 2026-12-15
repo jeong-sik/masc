@@ -8,7 +8,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { changeAccounts, observeChanges } from './connector-change-stream'
 import { changeRecovery, changeWindow, useConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
-import { connectionAccountScope } from './connector-timeline-scope'
+import { activityScope, connectionAccountScope } from './connector-timeline-scope'
 import { timelineOptions, type TimelineSource } from './connector-timeline-model'
 import { useTimelinePreferences } from './connector-timeline-preferences'
 
@@ -168,6 +168,14 @@ describe('timeline subscriptions', () => {
     const stream = socket()
     vi.stubGlobal('fetch', async () => stream.response)
     const hook = renderHook(() => useConnectorChanges([studio], false))
+    const project = activityScope('project', 'studio/demo', 'github').key
+    const work = connectionAccountScope('studio', 'github', 'work').key
+    for (const invalid of [{ scopes: [project] }, { keepers: ['elsewhere'] },
+      { services: ['other'] }, { scopes: [work], keepers: ['elsewhere'] }]) {
+      expect(changeRecovery(hook.result.current, { flow: 'change', ...invalid })).toBeNull()
+    }
+    expect(changeRecovery(hook.result.current, { flow: 'change', scopes: [project, work] }))
+      .toEqual({ live: 0, opening: false })
     const choice = (account: string) => changeRecovery(hook.result.current, {
       flow: 'change', scopes: [connectionAccountScope('studio', 'github', account).key],
     })

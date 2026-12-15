@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isOperatorKeeper } from './keeper-access'
+import { rememberedScope } from './connector-timeline-preferences'
 import { connectionAccountScope } from './connector-timeline-scope'
 import { calendarDay, normalizeActivity, type TimelineChange, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { changeLabels, observeChanges, type Agreement, type Change, type EndReason, type Observation } from './connector-change-stream'
@@ -46,16 +47,25 @@ export function changeRecovery(changes: ConnectorChanges | undefined, filters: T
   if (!changes || !changes.choices.size || filters.tool
     || (filters.flow !== 'change' && filters.outcome !== 'observed')
     || (filters.flow && filters.flow !== 'change') || (filters.outcome && filters.outcome !== 'observed')) return null
-  const matches = (feed: ChangeFeed) =>
-    (!filters.keepers?.length || filters.keepers.includes(feed.keeper))
-    && (!filters.services?.length || filters.services.includes(feed.provider))
-    && (!filters.scopes?.length || filters.scopes.includes(feed.key))
-  const selected = changes.feeds.filter(matches)
+  const inScope = ({ keeper, provider }: Pick<Service, 'keeper' | 'provider'>) =>
+    (!filters.keepers?.length || filters.keepers.includes(keeper))
+    && (!filters.services?.length || filters.services.includes(provider))
+  // A project, installation or task can never match an account-only row.
+  // A mixed scope selection is an OR, just as it is for the timeline.
+  const reachable = filters.scopes?.length
+    ? filters.scopes.some(key => {
+        const account = rememberedScope(key)?.account
+        return !!account && inScope(account) && changes.choices.has(serviceKey(account))
+      })
+    : [...changes.choices.values()].some(inScope)
+  if (!reachable) return null
+  const selected = changes.feeds.filter(feed =>
+    inScope(feed) && (!filters.scopes?.length || filters.scopes.includes(feed.key)))
   // Existing changes hidden by date or text need a filter adjustment.
   return selected.some(feed => feed.rows.length) ? null : progress(selected)
 }
 
-// Owned by the same keyed timeline as private calls. An unrelated roster
+// Owned by the operator workspace and session. An unrelated roster
 // update keeps other streams intact. A removed or disabled service loses
 // both its live request and its in-memory history before the next paint.
 interface CatalogRead {

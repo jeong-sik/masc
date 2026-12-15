@@ -513,9 +513,9 @@ let test_fork_replay_and_delivery () =
             ; error=(fun ~keeper:_ reason -> fail reason) } in
           ignore (require (Keeper_fork_workspace.start ~sw ~base_path store hooks));
           let route thread_id = require (Channel.dashboard ~thread_id) in
-          let call ?(channel="one") ?(origin=trace) name args =
+          let call ?(channel=route "one") ?(origin=trace) ?(invocation="call-fork") name args =
             Keeper_fork_tool.handle ~config ~meta ~source_context:None
-              ~continuation_channel:(Some (route channel)) ~tool_use_id:(Some "call-fork")
+              ~continuation_channel:(Some channel) ~tool_use_id:(Some invocation)
               ~turn_ref:(Some (Ids.Turn_ref.make ~trace_id:origin ~absolute_turn:2))
               ~trace_id:(Some trace) ~name ~args in
           let success (execution : Execution.t) =
@@ -538,12 +538,34 @@ let test_fork_replay_and_delivery () =
           check bool "original invocation replays" true J.(replay |> member "replayed" |> to_bool);
           check string "stable id" id J.(replay |> member "fork_id" |> to_string);
           refused (call "keeper_fork" (args "changed"));
-          refused (call ~channel:"two" "keeper_fork_status" exact);
-          refused (call ~channel:"two" "keeper_fork_cancel" exact);
+          let hidden channel exact =
+            refused (call ~channel "keeper_fork_status" exact);
+            refused (call ~channel "keeper_fork_cancel" exact);
+            let list = success (call ~channel "keeper_fork_status" (`Assoc [])) in
+            check int "other destination sees no requests" 0
+              J.(list |> member "pending" |> to_list |> List.length) in
+          hidden (route "two") exact;
           let row () = Option.get (stored (Store.get store ~keeper ~id)) in
           check string "frozen instructions" (keeper ^ " fixture instructions") (row ()).input.persona;
           check string "assigned lane" "claude.claude" (row ()).input.route;
           check int "one branch" 1 (List.length (stored (Store.pending_for store ~keeper)));
+          let connector invocation channel others =
+            let first = success (call ~channel ~invocation "keeper_fork" original) in
+            let exact = `Assoc ["fork_id", J.member "fork_id" first] in
+            ignore (success (call ~channel "keeper_fork_status" exact));
+            List.iter (fun other -> hidden other exact) others;
+            ignore (success (call ~channel "keeper_fork_cancel" exact)) in
+          let slack thread user sender =
+            require (Channel.slack ~team_id:(Some "T") ~sender_team_id:(Some sender)
+              ~channel_id:"C" ~thread_ts:(Some thread) ~user_id:user) in
+          connector "slack" (slack "1.1" "A" "T")
+            [slack "2.2" "A" "T"; slack "1.1" "B" "T"; slack "1.1" "A" "U"];
+          let discord user message =
+            require (Channel.discord ~guild_id:(Some "G") ~channel_id:"C" ~user_id:user
+              ~thread_id:None ~parent_channel_id:None ~reply_to_message_id:message ()) in
+          connector "discord" (discord "A" "1") [discord "B" "1"; discord "A" "2"];
+          refused (call ~channel:(Channel.unrouted "missing") ~invocation:"absent"
+            "keeper_fork" original);
           enroll 0;
           let safe = success (call "keeper_fork_status" exact) in
           check bool "status carries no prompt" false

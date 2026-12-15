@@ -43,14 +43,16 @@ let summary (row : Store.row) =
          ; "delivery_pending", `Bool (row.settled <> None && row.joined = None) ]
 ;;
 
-let same_conversation (row : Store.row) channel =
+(* Connector batching deliberately ignores speakers and some thread IDs.
+   Only the exact original reply route can manage a routed request. *)
+let same_origin (row : Store.row) channel =
   match row.input.source, channel with
-  | Panel _, None | Thought {channel=None; _}, None -> true
+  | Thought {channel=None; _}, None -> true
   | Thought {channel=Some json; _}, Some current ->
     (match Channel.of_yojson json with
-     | Ok original -> original = current || Channel.same_conversation original current
+     | Ok original -> Channel.same_route original current
      | Error _ -> false)
-  | Panel _, Some _ | Thought {channel=None; _}, Some _
+  | Panel _, _ | Thought {channel=None; _}, Some _
   | Thought {channel=Some _; _}, None -> false
 ;;
 
@@ -115,7 +117,7 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
     let db = Runner.store runner in
     let read id = stored (io (fun () -> Store.get db ~keeper ~id)) in
     let visible (row : Store.row) =
-      String.equal trace row.input.trace && same_conversation row continuation_channel in
+      String.equal trace row.input.trace && same_origin row continuation_channel in
     let* fields = fields args in
     match Tool_schemas_fork.find_definition name with
     | None -> refuse "unknown fork tool"
@@ -128,6 +130,10 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
         then Result.map Option.some (text fields "resource") else Ok None in
       let* turn, call = original ~trace ~source_context ~turn_ref ~tool_use_id in
       let* host = policy (Access.capture ~base_path ~keeper) in
+      let* () =
+        match continuation_channel with
+        | Some c when not (Channel.is_routable c) -> refuse "unresolved fork destination"
+        | None | Some _ -> Ok () in
       let channel = Option.map Channel.to_yojson continuation_channel in
       let source = F.Thought {turn;call;channel;resource} in
       let snapshot = Access.input host ~subject ~context ~source ~parent:turn in

@@ -481,12 +481,19 @@ let confirm_if_present config ~keeper_name ~operator_operation_id =
     | Lock_attempted (Body_completed {value; release_error = None}) -> value
 ;;
 
-let with_queue_operation config ~keeper_name ~operator_operation_id commit =
+let available ~keeper_name ~operator_operation_id state =
+  Keeper_event_queue_operation_id.available ~keeper_name ~operator_operation_id
+    ~evicted_transition_ids:(Keeper_event_queue_state.evicted_transition_ids state)
+;;
+
+let with_queue_operation config ~keeper_name ~operator_operation_id ~state commit =
   let* lock = prepare_lock config ~keeper_name in
   let lock_path = Filename.concat lock.directory "keeper-disposition.lock" in
   let occupied () =
-    let* prior = load config ~keeper_name ~operator_operation_id in
-    Ok (Option.is_some prior)
+    if not (available ~keeper_name ~operator_operation_id state) then Ok true
+    else
+      let* prior = load config ~keeper_name ~operator_operation_id in
+      Ok (Option.is_some prior)
   in
   (* Intake and the schedule ledger can already be held. Never wait for
      a paused writer, or release the lock between absence and the ACK. *)
@@ -506,14 +513,18 @@ let with_queue_operation config ~keeper_name ~operator_operation_id commit =
 
 let queue_occupied config (receipt : t) =
   let module P = Keeper_event_queue_persistence in
-  match P.validate_existing_state_read_only_classified_result
-          ~base_path:config.Workspace.base_path ~keeper_name:receipt.keeper_name with
-  | Error (State_failed (State_missing _)) -> Ok false
-  | Error ((Owner_unresolved _ | Read_raised _ | State_failed (File_rejected _)) as failure) ->
-    Error (P.read_only_failure_to_string failure)
-  | Ok state ->
-    Ok (Option.is_some (Keeper_event_queue_state.prior_disposition_by_operation_id
-                           receipt.operator_operation_id state))
+  let module S = Keeper_event_queue_state in
+  let keeper_name = receipt.keeper_name and operator_operation_id = receipt.operator_operation_id in
+  let* state =
+    match P.validate_existing_state_read_only_classified_result
+            ~base_path:config.Workspace.base_path ~keeper_name with
+    | Error (State_failed (State_missing _)) -> Ok S.empty
+    | Error ((Owner_unresolved _ | Read_raised _ | State_failed (File_rejected _)) as failure) ->
+      Error (P.read_only_failure_to_string failure)
+    | Ok state -> Ok state
+  in
+  Ok (not (available ~keeper_name ~operator_operation_id state)
+      || Option.is_some (S.prior_disposition_by_operation_id operator_operation_id state))
 ;;
 
 let save_new config (receipt : t) =

@@ -304,6 +304,89 @@ let test_replay ?(collision = false) failure () =
   ignore (replay "already_applied");
   check bool "consumed target never resurrects" true (target () = [])
 
+let operation_namespace scenario () =
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
+       (transfer : P.accepted_transfer) ->
+  let keeper_name = transfer.from_keeper in
+  let source, source_incarnation = transfer.source, transfer.source_incarnation in
+  let source_ref = S.source_snapshot_ref source and reason = "operator" in
+  let schedule_id =
+    S.schedule_cancel_operation_id ~keeper_name ~admitted_revision:source_incarnation source
+  in
+  let turn_id = Printf.sprintf "turn-attempt-terminal:%Ld:%s" source_incarnation source_ref in
+  let request operator_operation_id =
+    cancel_json ~source_ref ~source_incarnation ~operator_operation_id ~reason
+  in
+  let load () = ok (P.load_state_result ~base_path ~keeper_name) in
+  match scenario with
+  | `Reserved ->
+    let before = load () in
+    List.iter (fun id ->
+      ignore (post ~committed:false state keeper_name (request id));
+      check bool "reserved id leaves the source pending" true (before = load ()))
+      [schedule_id; turn_id; Printf.sprintf "schedule-cancel:%s:%s:0" keeper_name (String.make 64 'a')];
+    ignore (post state keeper_name (request "schedule-cancel:operator-note"))
+  | `Automatic ->
+    let first = List.hd (S.pending_selections (load ())) in
+    ok (P.ack_pending_result ~base_path ~keeper_name ~selection:first ());
+    let occurrence_id = "auto-1" in
+    let wake : Q.stimulus =
+      { post_id = occurrence_id; urgency = Normal; arrived_at = 1.
+      ; payload = Schedule_due
+          { occurrence_id; schedule_instance_id = "instance"; schedule_id = "schedule"
+          ; due_at = 1.; title = None; message = "wake"; payload_digest = "digest"
+          ; result_delivery = None } }
+    in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name wake));
+    let entry = List.hd (S.pending_selections (load ())) in
+    let id = S.schedule_cancel_operation_id ~keeper_name
+        ~admitted_revision:entry.admitted_revision wake in
+    check int "ordinary automatic withdrawal" 1
+      (ok (Masc.Keeper_registry_event_queue.cancel_scheduled_wakes_result
+             ~base_path keeper_name ~applied_at:2. ~schedule_ids:["schedule"] ~reason:"retired"));
+    displace ~base_path ~keeper_name {source with post_id = "next"; arrived_at = 3.};
+    check bool "automatic withdrawal leaves the full slot" true
+      (S.prior_disposition_by_operation_id id (load ()) = None);
+    check bool "the occurrence keeps its independent receipt" true
+      (Option.is_some (ok (Masc.Keeper_reaction_ledger.schedule_occurrence_receipt_result
+                            ~base_path ~keeper_name ~occurrence_id)))
+  | `Legacy ->
+    (* A non-scheduled row could have received this id on an older writer. *)
+    let cancellation : P.accepted_cancellation =
+      { source; source_incarnation; operator_operation_id = schedule_id; reason } in
+    let receipt = match ok (P.cancel_pending_accepted_result ~base_path ~keeper_name
+                              ~applied_at:2. ~cancellation ()) with
+      | Transition_applied receipt -> receipt
+      | _ -> fail "expected legacy cancellation" in
+    ok (Masc.Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+          ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id);
+    displace ~base_path ~keeper_name { source with post_id = "sibling"; arrived_at = 3. };
+    let result = post state keeper_name (request schedule_id) in
+    check string "legacy external cancellation remains replayable" "already_applied"
+      (member "status" result |> Yojson.Safe.Util.to_string)
+  | `Evicted ->
+    (* Model the prior ledger retiring an ordinary transfer without a
+       paused-work receipt. The bounded eviction record still names it. *)
+    ignore (ok (P.transfer_pending_accepted_result ~base_path ~keeper_name ~applied_at:2.
+                  ~transfer ()));
+    let retire () = ok (P.project_transition_outbox_result ~base_path ~keeper_name
+        ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> false)) in
+    retire ();
+    let next = {source with post_id = "next"; arrived_at = 3.} in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name next));
+    let selection = List.hd (S.pending_selections (load ())) in
+    ignore (ok (P.terminalize_pending_turn_completed_result
+                  ~base_path ~keeper_name ~applied_at:4. ~selection ()));
+    retire ();
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let before = load () in
+    let entry = List.hd (S.pending_selections before) in
+    ignore (post ~committed:false state keeper_name
+      (cancel_json ~source_ref ~source_incarnation:entry.admitted_revision
+         ~operator_operation_id:transfer.operator_operation_id ~reason));
+    check bool "known retirement is not a free id" true (before = load ())
+
 let compact_cancellation mutation () =
   with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
        (transfer : P.accepted_transfer) ->
@@ -451,6 +534,12 @@ let () =
       ; test_case "real filesystem failure" `Quick test_filesystem_failure
       ; test_case "cancellation propagates" `Quick test_cancellation
       ]
+    ; "operation id",
+      [ test_case "only canonical automatic ids are reserved" `Quick (operation_namespace `Reserved)
+      ; test_case "automatic withdrawal retains only the schedule receipt" `Quick
+          (operation_namespace `Automatic)
+      ; test_case "legacy external cancellation stays replayable" `Quick (operation_namespace `Legacy)
+      ; test_case "evicted transfer still owns its id" `Quick (operation_namespace `Evicted) ]
     ; "cancellation",
       [ test_case "reason matches only the edited witness" `Quick (compact_cancellation `Reason)
       ; test_case "another source under an earlier operation" `Quick (compact_cancellation `Source)

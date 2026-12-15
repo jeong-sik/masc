@@ -930,13 +930,13 @@ let defer_pending_batch ~selections state =
 
 open Result.Syntax
 
-let pending_transition_id = function
-  | Cancel_accepted cancellation ->
-    "pending-cancel:" ^ cancellation.operator_operation_id
-  | Transfer_accepted transfer ->
-    "pending-transfer:" ^ transfer.operator_operation_id
-  | Ack_source_terminal source_terminal ->
-    "pending-source-terminal-ack:" ^ source_terminal.operator_operation_id
+let pending_transition_id transition =
+  let action = match transition with
+    | Cancel_accepted _ -> Keeper_queue_operation_laws.Cancel
+    | Transfer_accepted _ -> Transfer
+    | Ack_source_terminal _ -> Acknowledge
+  in
+  Keeper_event_queue_operation_id.transition action (disposition_operation_id transition)
 ;;
 
 let event_id_of_transition transition_id =
@@ -1308,35 +1308,21 @@ let accepted_pending_source_terminal_ack_replay source_terminal state =
     state
 ;;
 
-(* The prefix is part of every durable turn-terminal ACK operation id, so a
-   replayed ACK finds its receipt by the same id. *)
-let turn_terminal_operation_id
-      ~admitted_revision
-      source
-  =
-  Printf.sprintf
-    "turn-attempt-terminal:%Ld:%s"
-    admitted_revision
-    (source_snapshot_ref source)
+let turn_terminal_operation_id ~admitted_revision source =
+  Keeper_event_queue_operation_id.turn ~admitted_revision ~source_ref:(source_snapshot_ref source)
 ;;
 
-let schedule_cancel_operation_id
-      ~keeper_name
-      ~admitted_revision
-      source
-  =
-  Printf.sprintf
-    "schedule-cancel:%s:%s:%Ld"
-    keeper_name
-    (source_snapshot_ref source)
-    admitted_revision
+let schedule_cancel_operation_id ~keeper_name ~admitted_revision source =
+  Keeper_event_queue_operation_id.schedule ~keeper_name ~admitted_revision
+    ~source_ref:(source_snapshot_ref source)
 ;;
 
 let is_schedule_cancel_cancellation
       ~keeper_name
       (cancellation : accepted_cancellation)
   =
-  String.equal
+  projected_source_kind cancellation.source.payload = Source_schedule_due
+  && String.equal
     cancellation.operator_operation_id
     (schedule_cancel_operation_id
        ~keeper_name

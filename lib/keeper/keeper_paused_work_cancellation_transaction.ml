@@ -37,7 +37,7 @@ let failure_to_string = function
       "live Keeper owner is not paused: phase=%s"
       (Keeper_state_machine.phase_to_string phase)
   | Queue_replay_failed detail -> "accepted cancellation replay failed: " ^ detail
-  | Operation_conflict -> "cancellation operation ID already belongs to paused work"
+  | Operation_conflict -> "cancellation operation ID is reserved or already in use"
   | Queue_commit_failed detail -> "accepted cancellation commit failed: " ^ detail
 ;;
 
@@ -76,7 +76,7 @@ let replay_committed ~base_path ~keeper_name replay =
   | Ok state ->
     (match replay state with
      | Error detail -> Error (Queue_replay_failed detail)
-     | Ok None -> Ok `Absent
+     | Ok None -> Ok (`Absent state)
      | Ok (Some (receipt : Keeper_event_queue_state.transition_receipt)) ->
        if
          List.exists
@@ -204,10 +204,10 @@ let cancel_with_lifecycle
                    ~base_path
                    ~keeper_name
                    (Keeper_registry_event_queue.Transition_already_applied receipt)))
-         | Ok `Absent ->
+         | Ok (`Absent state) ->
            finish
              token
-             (run config ~keeper_name commit
+             (run config ~keeper_name (fun () -> commit state)
               |> Result.map
                    (project_transition_outbox_if_pending
                       ~base_path
@@ -238,7 +238,7 @@ let cancel_with_lifecycle
       { transition = Keeper_registry_event_queue.Transition_already_applied receipt
       ; reservation_release = None
       }
-  | Ok (`Unprojected _ | `Absent) ->
+  | Ok (`Unprojected _ | `Absent _) ->
     (match
        Keeper_owner_registry.run_maintenance_if_idle
          ~base_path
@@ -259,9 +259,9 @@ let cancel_pending config ~keeper_name request =
     ~keeper_name
     ~replay:
       (Keeper_event_queue_state.accepted_pending_cancellation_replay cancellation)
-    ~commit:(fun () ->
+    ~commit:(fun state ->
       Keeper_paused_work_disposition_receipt.with_queue_operation
-        config ~keeper_name ~operator_operation_id:cancellation.operator_operation_id
+        config ~state ~keeper_name ~operator_operation_id:cancellation.operator_operation_id
         (fun () ->
            Keeper_registry_event_queue.cancel_pending_accepted_result
              ~base_path:config.Workspace.base_path

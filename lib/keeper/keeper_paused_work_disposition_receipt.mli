@@ -90,17 +90,19 @@ val confirm_if_present :
 
 val with_queue_operation :
   Workspace.config -> keeper_name:string -> operator_operation_id:string ->
+  state:Keeper_event_queue_state.t ->
   (unit -> ('a, string) result) -> ('a option, string) result
 (** Claim a new ordinary transfer or cancellation while holding the
-    paused-work writer lock. [Ok None] means a paused action owns this
-    id. Busy writers and unreadable receipts fail before the callback.
-    The caller must replay an existing queue operation separately. *)
+    paused-work writer lock. Supply the same queue state used to resolve
+    a replay. [Ok None] means the id is reserved, evicted or owned by a
+    paused action. Busy writers and unreadable receipts fail before the
+    callback. An existing queue operation must be replayed separately. *)
 
 val save_if_absent :
   keeper_lock -> Workspace.config -> t -> (save_result, string) result
 (** Persist [t] with a strict durable atomic write. An existing operation ID is
     returned for exact replay or conflict handling and is never overwritten.
-    [Queue_conflict] means a retained queue transition already owns the id. *)
+    [Queue_conflict] means the id is reserved or has a known queue owner. *)
 
 val durable_receipt_exists :
   masc_root:string -> keeper_name:string -> operator_operation_id:string -> bool

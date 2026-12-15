@@ -2187,5 +2187,45 @@ Proof.
       apply (B.reported_once key key_ok _ _ H). reflexivity.
   - apply P.error_exact. exists P.E4. now split.
 Qed.
+(** Cached size facts contribute measured votes. In a filled walk the
+    bare vote responsible for the refusal must come from an uncached
+    visit, even if every other vote was replayed. *)
+Theorem uncached_visit known replay not_called visit which basis tail :
+  (forall f, classify (replay f) = B.Measured f) ->
+  classify not_called = B.Quiet ->
+  slots = map (B.fill key replay not_called known visit) (keys issued) ->
+  decide which basis tail = B.Rest_unsized ->
+  exists k v, In k (keys declared) /\
+    In k (B.call_list key known (keys issued)) /\
+    visit k = Some v /\ classify v = B.Bare.
+Proof.
+  intros Replay Silent Filled Decision.
+  apply stored in Decision as [_ [_ [_ [k [Declared Bare]]]]].
+  apply (B.reported_once key key_ok) in Bare; [|discriminate].
+  assert (I : In (k, B.Bare) (B.matches key k report))
+    by (rewrite Bare; now left).
+  apply (B.matches_in key key_ok) in I as [I _].
+  unfold report, B.to_votes in I. apply in_map_iff in I as [[s v] [E I]].
+  cbn in E. inversion E; subst s.
+  unfold retained in I. apply (B.select_exact key key_ok) in I as [I Issued].
+  rewrite Filled in I. apply in_map_iff in I as [j [Entry _]].
+  unfold B.fill in Entry. inversion Entry; subst j.
+  destruct (B.find_fact key k known) as [f|] eqn:F in *.
+  - specialize (Replay f). congruence.
+  - destruct (visit k) as [answer|] eqn:Seen in *; [|congruence].
+    exists k, answer. rewrite B.call_exact. intuition congruence.
+Qed.
 End Reading.
+
+Theorem replay_with_one_call :
+  let known := [(0, false)] in
+  let visit k : option (B.vote bool) := if Nat.eqb k 1 then Some B.Bare else None in
+  let slots := map (B.fill Nat.eqb (@B.Measured bool) B.Quiet known visit) [0;1] in
+  B.call_list Nat.eqb known [0;1] = [1] /\
+  decide Nat.eqb Bool.eqb Bool.eqb (fun x => x) (fun x => x)
+    (fun _ => [0;1]) (fun _ => false) true true slots B.With_memory true true =
+    B.Rest_unsized /\
+  In P.E4 (row Bool.eqb Bool.eqb true true (Some true) (Some true)
+    P.Resting None true false false).
+Proof. cbn; auto. Qed.
 End BottomAlarm.

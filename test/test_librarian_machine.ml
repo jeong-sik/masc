@@ -1874,7 +1874,7 @@ let test_only_issued_slots_can_speak () =
   check string "the new slot has no outcome" "lane, one item, a slot silent" (last_read_text rested)
 ;;
 
-let test_e4_requires_one_reply_from_every_current_slot () =
+let test_e4_requires_one_vote_from_every_current_slot () =
   let sample label issued current slots expect =
     let place = started_place () in
     close_turn place ~from:0 ~until:64;
@@ -1903,6 +1903,50 @@ let test_e4_requires_one_reply_from_every_current_slot () =
     [ fast, unsized; wide, sized ] false;
   sample "only the removed key refused without a size" both [ wide ]
     [ fast, unsized; wide, sized ] false
+;;
+
+let test_e4_with_a_replayed_size () =
+  let module Laws = Masc.Librarian_bottom_laws in
+  let module Outcome = Masc.Librarian_slot_outcome in
+  let check_second answer expect =
+    let place = started_place () in
+    close_turn place ~from:0 ~until:64;
+    let keys = [ fast; wide ] in
+    let initial = booted ~lane:(declared keys) place ~at:100.0 in
+    let question = question place initial in
+    let finish machine ask at slots =
+      Machine.decide place machine ~at (ended machine ask (No_answer { question; slots }))
+    in
+    let first =
+      finish initial 1 200.0 [ fast, Refused (Sized Input_too_large); wide, Silent Busy ]
+    in
+    let has_alarm machine =
+      let alarms = Level.alarms (Running { machine; unread = true; request_behind = false }) in
+      if List.mem Level.E4 alarms then (
+        check bool "the refusal is an error" true (Level.level alarms = Level.Error);
+        true)
+      else false
+    in
+    check bool "silence gives no earlier E4 to carry" false (has_alarm first);
+    let retry = Machine.decide place first ~at:300.0 Pulse in
+    let known =
+      match retry.state with
+      | Asking { asking; _ } -> Masc.Librarian_bottom.known asking.bottom With_memory question.id
+      | Idle _ | Resting _ | Refused_at_bottom _ | Stopped _ -> fail "no second ask"
+    in
+    let calls = Laws.call_list Lane.equal_slot_key known keys in
+    check (list string) "only the previously silent slot" [ wide.id ]
+      (List.map (fun (k : Lane.slot_key) -> k.id) calls);
+    let visit k =
+      if not (Lane.equal_slot_key k wide) then fail "asked the slot with a cached fact";
+      answer
+    in
+    let replay fact : Outcome.unanswered = Refused (Sized fact) in
+    let filled = List.map (Laws.fill Lane.equal_slot_key replay (Silent Not_called) known visit) keys in
+    check bool "the uncached vote decides E4" expect (has_alarm (finish retry 2 310.0 filled))
+  in
+  check_second None false;
+  check_second (Some (Refused Unsized)) true
 ;;
 
 let test_e4_reads_the_judged_lane () =
@@ -3429,8 +3473,9 @@ let () =
         ; test_case "adoption after room" `Quick test_adoption_after_room
         ; test_case "adoption history" `Quick test_adoption_history
         ; test_case "restart clears refusal" `Quick test_restart_clears_refusal
-        ; test_case "E4 requires exactly one reply per current slot" `Quick
-            test_e4_requires_one_reply_from_every_current_slot
+        ; test_case "E4 requires exactly one vote per current slot" `Quick
+            test_e4_requires_one_vote_from_every_current_slot
+        ; test_case "E4 with one replay and one new vote" `Quick test_e4_with_a_replayed_size
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
         ; test_case "E4 ends on an unrelated completion" `Quick test_e4_ends_on_an_unrelated_completion
         ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip

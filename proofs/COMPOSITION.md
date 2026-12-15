@@ -27,8 +27,8 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
-| `goal_phase`, `task_lifecycle` | [Membership.serialized_attachment](task_lifecycle/Composition.v) | Goal membership uses the authoritative Task read under the link lock. Deleting either identity ends this history. |
-| `sandbox_profile`, `task_lifecycle` | [Capture.approved_producer](task_lifecycle/Composition.v) | Workspace review preserves the submitted producer and its evidence route. The proof assumes the capture describes that producer. |
+| `goal_phase`, `task_lifecycle` | [Membership.serialized_attachment](task_lifecycle/Composition.v) | Read the Goal, then the Task, then the index. Each lease must remain valid from its own read until publication. |
+| `sandbox_profile`, `task_lifecycle` | [Capture.approved_producer](task_lifecycle/Composition.v) | Approval of the matching submission retains the producer and verification ID. The evidence tree is resolved again for review. |
 | `tool_dispatch`, `task_lifecycle`, `sandbox_profile` | [SubmittedArtifact.projection](tool_dispatch/Composition.v) | Registered MCP dispatch passes the selected Task and the producer of its submission to review. A note cannot supply that producer. |
 | `task_lifecycle`, `event_queue_transition` | [Approval.after_consumption](event_queue_transition/Composition.v) | The approval outbox rechecks the Task and the retained receipt after queue consumption. The storage operations can fail separately. |
 | `board_attention`, `event_queue_transition` | [Board.producer_retry_after_ack](event_queue_transition/Composition.v) | The Board admission ledger lets a retry find a consumed candidate. The evidence must survive queue retirement. |
@@ -45,8 +45,8 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `receipt_wait_state`, `turn_fsm`, `turn_phase` | [Answer.parked](chat_operation_reducer/Composition.v) | Once the input wait commits, completing earlier receipts alone cannot resume the deferred turn. |
 | `keeper_state_machine`, `turn_fsm`, `turn_phase` | [Provider.dispatch_iff](turn_phase/Composition.v) | The phase plan checks admission and the current turn route before provider dispatch. |
 | `turn_fsm`, `turn_phase`, `runtime_standing` | [Return.provider_result](runtime_standing/Composition.v) | Account standing consumes the selected provider outcome. The adapter owns response selection, observation time and cleanup. |
-| `curator_narrowing`, `runtime_standing` | [Curator.rest_exact](runtime_standing/Composition.v) | A veto applies to one fact. Stopping a different request requires evidence for every relevant candidate position. |
-| `row_facts`, `turn_fsm` | [Receipt.settled_before_notification](row_facts/Composition.v) | The execution receipt reaches the dated log and its selected row before the completion callback may publish the link. |
+| `curator_narrowing`, `runtime_standing` | [Curator.rest_exact](runtime_standing/Composition.v) | `rest_exact` checks the visited positions and vetoed candidates. [Curator.every_position](runtime_standing/Composition.v) extends this to the lane if the visits are a permutation of the eligible positions. |
+| `row_facts`, `turn_fsm` | [Receipt.settled_before_notification](row_facts/Composition.v) | With no pending writes, a current append at the end selects the new receipt at callback entry. An earlier-day receipt can publish its own link while a newer row stays selected. |
 
 ## Reading and writing memory
 
@@ -54,12 +54,12 @@ transactions. An end-to-end property needs a theorem relating those values.
 | --- | --- | --- |
 | `turn_log`, `turn_delivery`, `turn_reader` | [Example.second_reading](turn_delivery/Composition.v) | A worked history follows log entries through a reader cursor and a second collection. The surrounding lemmas describe the invariant over histories. |
 | `turn_delivery`, `writer_recovery`, `writer_registry` | [Call.journaled_exactly_after_settle](writer_recovery/Composition.v) | The writer call relates the checked input interval to settlement and the journal entry. Locks and actual storage effects are supplied by the store. |
-| `writer_progress`, `writer_questions`, `writer_registry` | [Confirmed.receipt_before_follow](writer_progress/Composition.v) | The Librarian needs the receipt for the current writer ticket before following a question. |
-| `librarian_bottom`, `writer_progress` | [BottomAlarm.visible_sources](writer_progress/Composition.v) | When a stored refusal raises E4, each slot in the judged declaration was issued and has exactly one non-silent vote. The reported level is an error. |
+| `writer_progress`, `writer_questions`, `writer_registry` | [Confirmed.receipt_before_follow](writer_progress/Composition.v) | On the writer’s `settle` path a visible reply and a compatible earlier result preserve the answer. Before dispatch, recovery includes the pending follow-up. |
+| `librarian_bottom`, `writer_progress` | [BottomAlarm.visible_sources](writer_progress/Composition.v) | When a stored refusal raises E4, each key in the judged declaration was issued and has one non-silent vote, possibly a replayed size. The reported level is an error. |
 | `librarian_width`, `writer_progress`, `writer_questions` | [JointInvariants.ImmediateChain.no_ask_loop_combined](writer_progress/Composition.v) | A valid immediate chain bounds the number of asks by its initial potential. Fresh external requests can start another chain. |
 | `writer_observation`, `writer_recovery` | [JointInvariants.unmarked_read_is_checked_joint](writer_progress/Composition.v) | The reader checks the writer observations around an unmarked read. Check which states were actually observed before reusing the result. |
 | `writer_budget`, `writer_progress` | [Growth.committed_source](writer_budget/Composition.v) | A committed source can trigger a mailbox wake across handover. The store, threshold and ticket assumptions matter. |
-| `memory_balance`, `writer_recovery` | [append_iff](memory_balance/Composition.v) | Applying the journal tail requires the next revision, a changed stock and the matching prior basis. |
+| `memory_balance`, `writer_recovery` | [append_iff](memory_balance/Composition.v) | Applying the journal tail requires the next revision, a changed snapshot digest and the matching prior basis. |
 | `memory_balance`, `memory_support` | [Inventory.rooted_loss](memory_support/Composition.v) | The inventory can trace a withdrawn premise to an observation under the closure and root assumptions. A matching count alone cannot certify that lineage. |
 
 ## Routing and observation

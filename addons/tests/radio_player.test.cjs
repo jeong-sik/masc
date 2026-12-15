@@ -9821,23 +9821,101 @@ test("a closing signal and the first available video share the same song deadlin
   }
 });
 
-test("network recovery preserves the song cut and permits a real extension", async t => {
-  const r = videoReceiver();
-  t.after(() => r.radio.stop());
-  const card = (remaining, ends_at = 220) => ordinary(remaining, {
+function alternateOnlySong(remaining, ends_at = 220) {
+  return ordinary(remaining, {
     started_at: 100, ends_at, elapsed: ends_at - 100 - remaining, duration: ends_at - 100,
     track: { source: "youtube", id: "A".repeat(11), video: null, alternatives: declaredVideo("B".repeat(11)) },
   });
-  r.radio.sync(card(12));
+}
+
+test("a return poll cannot reopen an alternate video after the cut it crossed", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(alternateOnlySong(12));
+  await flush();
+  r.playing(108);
+  r.advance(10);
+  r.failed(5);
+  r.hide();
+  r.advance(1);
+  r.show();
+  // A second remained when the poll began. It arrived after the cut.
+  r.advance(1.25);
+  r.radio.sync(alternateOnlySong(1));
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  r.radio.sync(alternateOnlySong(6, 225));
+  await flush();
+  assert.deepEqual(r.loads, [108, 120]);
+});
+
+test("rejoining after expiry ignores the cached alternate until the station answers", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(alternateOnlySong(12));
+  await flush();
+  r.playing(108);
+  r.advance(10);
+  r.failed(5);
+  r.hide();
+  r.advance(2.25);
+  const late = alternateOnlySong(1);
+  r.radio.sync(late);
+  await flush();
+  r.show();
+  r.radio.toggleTune();
+  r.advance(.1);
+  r.radio.toggleTune();
+  r.radio.sync(late, .1);
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  r.radio.sync(alternateOnlySong(30));
+  await flush();
+  assert.deepEqual(r.loads, [108, 90]);
+});
+
+test("a late return poll keeps the pause on the same video until the next slot", async t => {
+  for (const state of ["playing", "buffering", "late error", "late block"]) {
+    const r = viewReceiver(t);
+    r.radio.sync(alternateOnlySong(12));
+    await flush();
+    if (state === "buffering") r.buffer();
+    else r.playing(108);
+    r.advance(10);
+    r.pause();
+    r.hide();
+    r.advance(1);
+    r.show();
+    r.advance(1.25);
+    r.radio.sync(alternateOnlySong(1));
+    await flush();
+    if (state === "late error") r.failed(5);
+    if (state === "late block") r.blocked();
+    r.hide();
+    r.advance(.25);
+    r.show();
+    r.radio.sync(alternateOnlySong(.5));
+    await flush();
+    assert.deepEqual(r.loads, [108], state);
+    const next = alternateOnlySong(12);
+    next.playing.id = "next";
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(r.loads, [108, 108], state);
+  }
+});
+
+test("network recovery preserves the song cut and permits a real extension", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(alternateOnlySong(12));
   await flush();
   r.playing(108);
   r.advance(8);
   r.radio.stop({ interrupted: true });
   r.advance(4.25);
-  r.radio.sync(card(1), 0, { force: true });
+  r.radio.sync(alternateOnlySong(1), 0, { force: true });
   await flush();
   assert.deepEqual(r.loads, [108]);
-  r.radio.sync(card(6, 225));
+  r.radio.sync(alternateOnlySong(6, 225));
   await flush();
   assert.deepEqual(r.loads, [108, 120]);
 });

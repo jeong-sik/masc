@@ -292,6 +292,31 @@ let test_transcript_inventory_failure_stops_preflight exe () =
         check bool ("unreadable directory is named: " ^ output) true
           (String_util.contains_substring output (dir ^ ":")))))
 
+(* A build reads only the webhook inbox format it writes. The inbox an earlier
+   build wrote stops the rollout as one refused file, named, and is left as
+   it was. Without it the inbox passes. *)
+let test_webhook_inbox_in_another_format exe () = with_workspace (fun root _keepers _traces ->
+  let path = Filename.concat root ".masc/lane-webhook-inbound.sqlite3" in
+  let db = Sqlite3.db_open path in
+  let rc = Sqlite3.exec db "CREATE TABLE observations(sequence INTEGER PRIMARY KEY); PRAGMA user_version=2;" in
+  ignore (Sqlite3.db_close db : bool);
+  check bool "the earlier inbox is written" true (Sqlite3.Rc.is_success rc);
+  Unix.chmod path 0o600;
+  let before = read path in
+  let status, output = invoke exe root in
+  check bool ("an inbox in another format stops rollout: " ^ output) true (status <> Unix.WEXITED 0);
+  check bool ("the inbox is one refused file: " ^ output) true
+    (String_util.contains_substring output "lane webhook inbox rows=1 refused=1");
+  check bool ("the refusal names the file and its format: " ^ output) true
+    (String_util.contains_substring output
+       ".masc/lane-webhook-inbound.sqlite3: the webhook inbox is in stored format 2");
+  check string "the refused inbox is left as it was" before (read path);
+  Unix.unlink path;
+  let status, output = invoke exe root in
+  check bool ("without the inbox the rollout passes: " ^ output) true (status = Unix.WEXITED 0);
+  check bool ("an absent inbox has no rows: " ^ output) true
+    (String_util.contains_substring output "lane webhook inbox rows=0 refused=0"))
+
 let test_symlink_refusal exe () = with_workspace (fun root keepers _traces ->
   Unix.symlink (Filename.concat keepers "keeper") (Filename.concat keepers "linked");
   let status, output = invoke exe root in
@@ -862,6 +887,8 @@ let () =
       test_case "transcript inventory failure stops deployment" `Quick
         (test_transcript_inventory_failure_stops_preflight exe);
       test_case "symlink remains a refusal" `Quick (test_symlink_refusal exe);
+      test_case "a webhook inbox in another stored format stops rollout" `Quick
+        (test_webhook_inbox_in_another_format exe);
       test_case "task backlog bytes retain duplicate intent fields" `Quick
         (test_task_backlog_original_bytes exe);
       test_case "transcript directory absence differs from a wrong-kind path" `Quick

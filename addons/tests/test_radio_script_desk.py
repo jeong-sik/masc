@@ -18,6 +18,7 @@ from air import AirEngine
 from models import (AskState, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
                     SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
+from protocol import stable_id
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -2095,6 +2096,51 @@ frequency = "FM 98.7"
         self.assertEqual(retry["delivery"]["status"], "pending")
         self.assertNotEqual(self.event(ref), initial)
         self.assertEqual(self.main_wakes(), [])
+
+    async def _before_inbox_reset(self):
+        ref = await self.draft()
+        invitation, = self.store.due_signals(self.now)
+        delivery = invitation["id"]
+        earlier = "webhook:" + stable_id("lane-webhook-event-v1", "radio", "script_review", delivery)
+        self.store.db.execute(
+            "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
+            (earlier, ref["script_id"], ref["revision"]),
+        )
+        return ref, delivery, earlier
+
+    async def test_pending_review_keeps_its_delivery_across_the_inbox_reset(self):
+        ref, delivery, earlier = await self._before_inbox_reset()
+        self.store.fail_signal(delivery, self.now)
+        self.now += self.cfg_live.station.pre_break_seconds
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        current = "webhook:" + stable_id("lane-webhook-named-v1", "radio", "script_review", delivery)
+        self.assertEqual(self.event(ref), current)
+        # The recipient may read the draft before the worker records the response.
+        await self.call(EDITOR, "radio_scripts", grant=earlier, rejected=True)
+        item = await self.call(EDITOR, "radio_scripts", grant=current)
+        self.assertEqual(item["delivery"]["delivery_id"], delivery)
+        self.assertEqual(item["delivery"]["attempts"], 1)
+        with patch("worker.deliver", return_value=(current, False)):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        outcome = await self.call(EDITOR, "radio_script_review", **ref, grant=current, decision="approve")
+        self.assertEqual(outcome["state"], "queued")
+
+    async def test_retained_review_after_inbox_reset_waits_for_explicit_redispatch(self):
+        ref, delivery, earlier = await self._before_inbox_reset()
+        self.store.mark_signal_delivered(delivery, earlier, self.now)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.assertIsNone(self.event(ref))
+        replaced = await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=delivery)
+        new_id = replaced["delivery"]["delivery_id"]
+        self.assertNotEqual(new_id, delivery)
+        self.assertEqual(self.event(ref), "webhook:" + stable_id("lane-webhook-named-v1", "radio", "script_review", new_id))
+        self.assertEqual(self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (delivery,)).fetchone()[0],
+                         earlier)
+        await self.call(EDITOR, "radio_scripts", grant=earlier, rejected=True)
 
     async def test_only_an_explicit_current_redispatch_replaces_the_review_grant(self):
         ref = await self.draft()

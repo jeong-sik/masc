@@ -18,11 +18,12 @@ val accept_http : config:Workspace.config -> installation_id:string -> binding_i
     challenges without writing a source receipt to the inbox. *)
 val poke : config:Workspace.config -> installation_id:string -> binding_id:string ->
   expected_source_revision:string option -> can_trigger_keeper:(string -> bool) ->
-  payload:Yojson.Safe.t -> (receipt * string, error) result
+  payload:Yojson.Safe.t -> (receipt, error) result
 (** Operator-authorized direct trigger for a ready inbound binding. Checks
     [can_trigger_keeper] for personal Keeper bindings, admits a durable receipt
     matching the binding's wire payload format, and immediately offers it to
-    Patchbay without exposing signing key bytes. Returns [(receipt, delivery_id)]. *)
+    Patchbay without exposing signing key bytes. The receipt is stored as a
+    test signal, which keeps no delivery ID. *)
 val read_evidence : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
   (Yojson.Safe.t option,string) result
 module For_testing : sig

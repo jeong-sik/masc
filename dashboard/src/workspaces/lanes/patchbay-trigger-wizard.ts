@@ -3295,7 +3295,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       ${pokeReceipt !== null && html`
         <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">
           <span>
-            ${pokeReceiptLabel(pokeReceipt)} · Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
+            ${pokeReceiptLabel(pokeReceipt)} · Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code>)
           </span>
           <div className="pb-wiz-key-btns">
             <button

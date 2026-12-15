@@ -2,17 +2,31 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
 import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
+import type { WebhookReceiptSource } from './external-activity'
 
 const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload })
 
-function show(payload: unknown) {
-  return render(html`<${WebhookOutput} evidence=${{ ...slack(payload), outputId: 'slack', deliveryId: 'sample', bodySha256: 'a'.repeat(64) }}
+function show(payload: unknown, source: WebhookReceiptSource = { kind: 'sender', deliveryId: 'sample' }) {
+  return render(html`<${WebhookOutput} evidence=${{ ...slack(payload), outputId: 'slack', source, bodySha256: 'a'.repeat(64) }}
     className="ct-receipt-json" />`)
 }
 
 afterEach(cleanup)
 
 describe('verified webhook receipt presentations', () => {
+  it('names the delivery only when the sender gave one', () => {
+    const named = (source: WebhookReceiptSource) => {
+      const view = show({ type: 'shortcut', callback_id: 'review' }, source)
+      const cell = Array.from(view.container.querySelectorAll('.wh-receipt-head dt'))
+        .find(term => term.textContent === '전달 ID')?.nextElementSibling?.textContent
+      cleanup()
+      return cell
+    }
+    expect(named({ kind: 'sender', deliveryId: 'sender-42' })).toBe('sender-42')
+    expect(named({ kind: 'unnamed' })).toBe('없음 (보낸 쪽이 주지 않음)')
+    expect(named({ kind: 'test_signal' })).toBe('없음 (테스트 신호)')
+  })
+
   it('keeps distinct slash command, actor and workspace identities with the original decoded JSON', () => {
     const payload = { type: 'slash_command', command: '/status', text: 'a+b & c,d', team_id: 'T1',
       team_domain: 'studio', channel_id: 'C1', user_name: 'Ada', user_id: 'U1' }

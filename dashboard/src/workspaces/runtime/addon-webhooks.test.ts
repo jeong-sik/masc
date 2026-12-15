@@ -1027,15 +1027,13 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(quotedCmd).toContain("'AirPods'\\''s $(rm)rm -rf /'")
     expect(quotedCmd.split('\n').some((line) => line.trim() === 'rm -rf /')).toBe(false)
 
-    const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', delivery_id: 'poke-1', state: 'retained' })
-    expect(receipt).toEqual({ eventId: 'evt-poke-1', deliveryId: 'poke-1', state: 'retained' })
+    const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', state: 'retained' })
+    expect(receipt).toEqual({ eventId: 'evt-poke-1', state: 'retained' })
     expect(pokeReceiptLabel(receipt)).toBe('신호 접수')
-    expect(pokeReceiptLabel(decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'already_retained' })))
+    expect(pokeReceiptLabel(decodePokeReceipt({ event_id: 'e', state: 'already_retained' })))
       .toBe('이미 접수된 신호')
-    for (const field of ['delivery_id', 'event_id']) {
-      expect(() => decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'retained', [field]: ' ' })).toThrow()
-    }
-    expect(() => decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'invalid' })).toThrow(/예상치 못한 응답 상태/)
+    expect(() => decodePokeReceipt({ event_id: ' ', state: 'retained' })).toThrow()
+    expect(() => decodePokeReceipt({ event_id: 'e', state: 'invalid' })).toThrow(/예상치 못한 응답 상태/)
 
     const posted: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1043,7 +1041,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         posted.push(JSON.parse(String(init.body)) as Record<string, unknown>)
         if (posted.length > 1) return jsonResponse({ error: 'rejected' }, 422)
-        return jsonResponse({ event_id: 'evt-poke-42', delivery_id: 'poke-42', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-poke-42', state: 'retained' }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch

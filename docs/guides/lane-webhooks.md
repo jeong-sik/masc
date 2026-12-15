@@ -390,9 +390,14 @@ For `hmac_sha256_v1` and `bearer_v1`, a delivery ID header takes precedence
 over the top-level `id` field. A body ID must be
 a nonempty printable ASCII string without spaces.
 
-A request without a delivery ID is a new event each time it arrives. Slack
-commands and actions with a trigger or action time retain their identity
-when the same form is retried.
+A request without a delivery ID is a new event each time it arrives. Its
+receipt has no delivery ID: `delivery_id` is `null`, and masc does not make
+one up for it. Slack commands and actions with a trigger or action time retain
+their identity when the same form is retried.
+
+The Dashboard's test signal is stored as a test signal, not as a delivery. Its
+receipt has `"test_signal": true` and no delivery ID. Every test signal is a
+new event, and the HTTP reply names only its event ID.
 
 Each new HTTP binding in a dynamic module suggests an unused port. Reusing
 an inbound port deliberately shares its cables. Use a separate port for each

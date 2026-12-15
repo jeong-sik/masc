@@ -9,18 +9,29 @@ type origin = {
   output_id : string; identity : Lane_webhook_config.identity; protocol : Lane_webhook_config.protocol;
   principal_fingerprint : string; authority_revision : string; configuration_revision : string;
 }
+type source = Sender of Lane_webhook_wire.delivery | Test_signal
 type row = {
   cloud_event : Cloud.t option;
-  origin : origin; delivery_id : string; event_id : string; body_digest : string;
+  origin : origin; source : source; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
 type acceptance = Retained | Already_retained
-type error = Conflicting_delivery | Storage_error of string
+type error = Conflicting_delivery | Other_format of int64 | Storage_error of string
+
+(* The only stored format this build reads or writes. A file in any other
+   format is refused, never converted. *)
+let format = 3L
+
 let error_to_string = function
   | Conflicting_delivery -> "this delivery ID already identifies different content or authority"
+  | Other_format version ->
+      Printf.sprintf "the webhook inbox is in stored format %Ld and this build reads only format %Ld; \
+        delete it as the Fresh state required entry says" version format
   | Storage_error detail -> detail
 
-let database_path config = Filename.concat (Workspace.masc_dir config) "lane-webhook-inbound.sqlite3"
+let path_of_base ~base_path =
+  Filename.concat (Common.masc_dir_from_base_path ~base_path) "lane-webhook-inbound.sqlite3"
+let database_path config = path_of_base ~base_path:config.Workspace.base_path
 let text value = Sqlite3.Data.TEXT value
 let optional = function None -> Sqlite3.Data.NULL | Some value -> text value
 let identity_name = function Lane_webhook_config.Installation -> None | Keeper keeper -> Some keeper
@@ -37,29 +48,59 @@ let decode_protocol value =
   | Ok protocol -> Ok protocol
   | Error _ -> Error (Storage_error "unknown retained webhook wire protocol")
 
-let valid_context (origin:origin) delivery_id cloud_event =
+let delivery_of = function
+  | Sender (Named delivery) -> Some delivery
+  | Sender Unnamed | Test_signal -> None
+
+let valid_context (origin:origin) source cloud_event =
   match origin.protocol, cloud_event with
   | (Cloudevents_v1 | Cloudevents_hmac_v1), Some event ->
-      String.equal delivery_id (Cloud.delivery_id event)
-      && (origin.protocol = Cloudevents_v1 || Cloud.mode event = Cloud.Structured)
+      (origin.protocol = Cloudevents_v1 || Cloud.mode event = Cloud.Structured)
+      && (match source with
+          | Sender (Named delivery) -> String.equal delivery (Cloud.delivery_id event)
+          (* A CloudEvent always names itself. Only the operator's test
+             signal, which is never a retry, keeps no delivery. *)
+          | Test_signal -> true
+          | Sender Unnamed -> false)
   | (Cloudevents_v1 | Cloudevents_hmac_v1), None -> false
   | (Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
     | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1), context ->
       Option.is_none context
 
-let make_row origin ~delivery_id ~body_digest ~previous ~observed_at ~cloud_event =
-  let event_id = "webhook:" ^ hash [string "lane-webhook-event-v1"; string origin.installation_id;
-    string origin.binding_id; string delivery_id] in
-  let revision = hash [string "lane-webhook-output-v1"; string event_id; string origin.run_id;
-    string origin.output_id; string (protocol_name origin.protocol); nullable (identity_name origin.identity); string origin.principal_fingerprint; string origin.authority_revision;
+(* A retry names one event in this format. Activity links and queued
+   Keeper events outlive the discarded inbox, so the new arrivals must
+   not reuse the earlier format's event IDs. *)
+let named_event_id (origin:origin) delivery =
+  "webhook:" ^ hash [string "lane-webhook-named-v1"; string origin.installation_id;
+    string origin.binding_id; string delivery]
+
+(* Nothing names an unnamed arrival or a test signal again, so its event ID
+   is chosen once, here, and only the stored row keeps it. *)
+let arrival_event_id (origin:origin) =
+  "webhook:" ^ hash [string "lane-webhook-arrival-v1"; string origin.installation_id;
+    string origin.binding_id; string (Random_id.uuid_v7 ())]
+
+(* The revision binds who named the arrival as well as what arrived, so a
+   stored row cannot turn from a sender's arrival into a test signal, or lose
+   its delivery, without failing the read. A named delivery is bound again
+   through its event ID. *)
+let source_label = function
+  | Sender (Named _) -> "sender"
+  | Sender Unnamed -> "unnamed"
+  | Test_signal -> "test-signal"
+
+let make_row origin ~source ~event_id ~body_digest ~previous ~observed_at ~cloud_event =
+  let revision = hash [string "lane-webhook-output-v1"; string event_id; string (source_label source);
+    string origin.run_id; string origin.output_id; string (protocol_name origin.protocol);
+    nullable (identity_name origin.identity); string origin.principal_fingerprint; string origin.authority_revision;
     string body_digest] in
-  (* Keep the revision of every existing receipt stable. A binary
-     CloudEvent's authenticated context lives outside its body bytes. *)
+  (* A binary CloudEvent's authenticated context lives outside its body
+     bytes, so the revision binds it as well. *)
   let revision = match cloud_event with
     | None -> revision
     | Some event -> hash [string "lane-cloudevent-v1"; string revision; string (Cloud.storage event)] in
   let receipt = hash [string "lane-webhook-inbox-v1"; nullable previous; string event_id; string revision] in
-  {origin;delivery_id;event_id;body_digest;revision;previous;receipt;observed_at;cloud_event}
+  {origin;source;event_id;body_digest;revision;previous;receipt;observed_at;cloud_event}
 
 let pointer row =
   A.make_observation_output_ref ~run_id:row.origin.run_id ~installation_id:row.origin.installation_id
@@ -91,33 +132,33 @@ let choose db ~operation sql bindings decode =
         let+ () = Sql.done_ ~error:sql_error db st ~operation in
         Some value)
 
-let schema = {|CREATE TABLE IF NOT EXISTS observations (
+(* [delivery] holds only an ID the sender chose; it is NULL for an unnamed
+   arrival and for a test signal, so the uniqueness below compares sender
+   IDs with sender IDs. The first arrival is observations.at. Each later
+   verified, identical delivery gets a redeliveries row without a new
+   trigger, payload or authority. *)
+let schema = Printf.sprintf {|CREATE TABLE observations (
   sequence INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, run TEXT NOT NULL,
   installation TEXT NOT NULL, binding TEXT NOT NULL, output TEXT NOT NULL, keeper TEXT,
-  authority TEXT NOT NULL, configuration TEXT NOT NULL, delivery TEXT NOT NULL,
+  authority TEXT NOT NULL, configuration TEXT NOT NULL, delivery TEXT,
   principal TEXT NOT NULL, protocol TEXT NOT NULL, body BLOB NOT NULL, body_digest TEXT NOT NULL, revision TEXT NOT NULL UNIQUE,
   previous TEXT, receipt TEXT NOT NULL UNIQUE, at REAL NOT NULL,
+  test_signal INTEGER NOT NULL CHECK(test_signal IN (0,1)), cloud_event TEXT,
   accepted INTEGER NOT NULL CHECK(accepted IN (0,1)),
+  CHECK(test_signal=0 OR delivery IS NULL),
   UNIQUE(installation,binding,delivery)
 ) STRICT;
-CREATE TABLE IF NOT EXISTS keeper_receivers (
+CREATE TABLE keeper_receivers (
   event TEXT NOT NULL REFERENCES observations(event), keeper TEXT NOT NULL, principal TEXT NOT NULL,
   PRIMARY KEY(event,keeper)
 ) STRICT;
-CREATE INDEX IF NOT EXISTS pending_observations ON observations(sequence) WHERE accepted=0;
-PRAGMA user_version=1;|}
-
-(* First arrival is observations.at. Each later verified, identical
-   delivery gets a timestamp without a new trigger, payload or authority.
-   Version 1 databases are still readable without taking a writer lock. *)
-let migrate_v2 = {|
-ALTER TABLE observations ADD COLUMN cloud_event TEXT;
 CREATE TABLE redeliveries (
   event TEXT NOT NULL REFERENCES observations(event),
   attempt INTEGER NOT NULL CHECK(attempt>=2), at REAL NOT NULL,
   PRIMARY KEY(event,attempt)
 ) STRICT;
-PRAGMA user_version=2;|}
+CREATE INDEX pending_observations ON observations(sequence) WHERE accepted=0;
+PRAGMA user_version=%Ld;|} format
 
 type mode = Read | Admit | Acknowledge
 let present path =
@@ -127,8 +168,7 @@ let present path =
   | _ -> Error (Storage_error "webhook inbox is not an owner-private regular file")
   | exception Unix.Unix_error (Unix.ENOENT,_,_) -> Ok false
 
-let with_db ~config ~mode ~missing run =
-  let path = database_path config in
+let with_db_at ~path ~mode ~missing run =
   Eio_guard.run_in_systhread ~label:"lane-webhook-inbox" (fun () ->
     try
       let* exists = present path in
@@ -158,16 +198,15 @@ let with_db ~config ~mode ~missing run =
               else Ok () in
             let* () = exec ~operation:"begin inbox transaction" (if write then "BEGIN IMMEDIATE" else "BEGIN") in
             let* version = Sql.scalar ~error:sql_error ~on_cleanup:cleanup db "PRAGMA user_version" in
-            let migrate () =
-              let* () = exec ~operation:"retain event context and delivery attempts" migrate_v2 in
-              run ~v2:true db in
-            let* value = match Sqlite3.Data.to_int64 version,mode with
-              | Some 0L, Admit -> let* () = exec ~operation:"initialize webhook inbox" schema in migrate ()
-              | Some 0L, Read -> Ok missing
-              | Some 1L, Read -> run ~v2:false db
-              | Some 1L, (Admit | Acknowledge) -> migrate ()
-              | Some 2L, _ -> run ~v2:true db
-              | (Some _ | None), (Read | Admit | Acknowledge) -> Error (Storage_error "unknown webhook inbox schema") in
+            let* value = match Sqlite3.Data.to_int64 version with
+              | None -> Error (Storage_error "the webhook inbox version is not an integer")
+              | Some 0L ->
+                  (match mode with
+                   | Admit -> let* () = exec ~operation:"initialize webhook inbox" schema in run db
+                   | Read -> Ok missing
+                   | Acknowledge -> Error (Storage_error "webhook inbox disappeared at handoff"))
+              | Some version when Int64.equal version format -> run db
+              | Some version -> Error (Other_format version) in
             let* () = exec ~operation:"commit webhook inbox" "COMMIT" in
             if write then Keeper_fs_durable_directory.fsync_directory (Filename.dirname path);
             Ok value)
@@ -176,10 +215,14 @@ let with_db ~config ~mode ~missing run =
     | Sys_error detail | Sqlite3.Error detail | Sqlite3.SqliteError detail
     | Sqlite3.DataTypeError detail | Sqlite3.InternalError detail -> Error (Storage_error detail))
 
+let with_db ~config = with_db_at ~path:(database_path config)
+
 let select_columns body =
   "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,"
-  ^ body ^ ",protocol,principal"
+  ^ body ^ ",protocol,principal,test_signal,cloud_event"
 let columns = select_columns "body"
+(* Columns [select_columns] reads, from 0. *)
+let column_count = 19
 let nullable_column st n =
   match Sqlite3.column st n with
   | Sqlite3.Data.NULL -> Ok None
@@ -194,6 +237,16 @@ let read_context st column =
       Result.map Option.some (Cloud.restore bytes)
       |> Result.map_error (fun _ -> Storage_error "invalid stored CloudEvents context")
 
+let read_source st =
+  let* delivery = nullable_column st 7 in
+  match Sqlite3.column st 17, delivery with
+  | Sqlite3.Data.INT 0L, Some delivery -> Ok (Sender (Named delivery))
+  | INT 0L, None -> Ok (Sender Unnamed)
+  | INT 1L, None -> Ok Test_signal
+  | INT 1L, Some _ -> Error (Storage_error "a stored test signal names a delivery")
+  | (INT _ | NONE | NULL | FLOAT _ | TEXT _ | BLOB _), _ ->
+      Error (Storage_error "invalid stored webhook source")
+
 let read_metadata ~body_digest st =
   let col = Sqlite3.column_text st in
   let* keeper = nullable_column st 4 in
@@ -202,10 +255,14 @@ let read_metadata ~body_digest st =
   let* protocol = decode_protocol (col 15) in
   let origin = {protocol;run_id=col 0;installation_id=col 1;binding_id=col 2;output_id=col 3;
     identity;principal_fingerprint=col 16;authority_revision=col 5;configuration_revision=col 6} in
-  let delivery_id = col 7 in
-  let* cloud_event = read_context st 17 in
-  let row = make_row origin ~delivery_id ~cloud_event ~body_digest ~previous ~observed_at:(Sqlite3.column_double st 13) in
-  if not (valid_context origin delivery_id cloud_event && String.equal (col 8) row.event_id
+  let* source = read_source st in
+  let* cloud_event = read_context st 18 in
+  let stored_event = col 8 in
+  let event_id = match delivery_of source with
+    | Some delivery -> named_event_id origin delivery
+    | None -> stored_event in
+  let row = make_row origin ~source ~event_id ~cloud_event ~body_digest ~previous ~observed_at:(Sqlite3.column_double st 13) in
+  if not (valid_context origin source cloud_event && is_event_id row.event_id && String.equal stored_event row.event_id
     && String.equal (col 9) row.body_digest && String.equal (col 10) row.revision && String.equal (col 12) row.receipt)
   then Error (Storage_error "stored webhook receipt does not match its original bytes and origin")
   else Ok row
@@ -215,17 +272,19 @@ let read_row st =
   let+ row = read_metadata ~body_digest:(digest body) st in
   row, body
 
-let lookup ~v2 db predicate bindings =
-  let context = if v2 then ",cloud_event" else ",NULL" in
-  choose db ~operation:"read webhook receipt" ("SELECT " ^ columns ^ context ^ " FROM observations " ^ predicate) bindings read_row
+let lookup db predicate bindings =
+  choose db ~operation:"read webhook receipt" ("SELECT " ^ columns ^ " FROM observations " ^ predicate) bindings read_row
 
-let admit ~config ~origin ~observed_at ~delivery_id ~cloud_event ~body =
-  let* () = if valid_context origin delivery_id cloud_event && Float.is_finite observed_at
+let admit ~config ~origin ~observed_at ~source ~cloud_event ~body =
+  let* () = if valid_context origin source cloud_event && Float.is_finite observed_at
     then Ok () else Error (Storage_error "invalid webhook context") in
   let body_digest = digest body in
-  let* result = with_db ~config ~mode:Admit ~missing:None (fun ~v2 db ->
-    let* existing = lookup ~v2 db "WHERE installation=? AND binding=? AND delivery=?"
-        [text origin.installation_id;text origin.binding_id;text delivery_id] in
+  let* result = with_db ~config ~mode:Admit ~missing:None (fun db ->
+    let* existing = match delivery_of source with
+      | Some delivery ->
+          lookup db "WHERE installation=? AND binding=? AND delivery=?"
+            [text origin.installation_id;text origin.binding_id;text delivery]
+      | None -> Ok None in
     match existing with
     | Some (row,_) ->
         if row.body_digest=body_digest && row.origin.protocol=origin.protocol && row.origin.principal_fingerprint=origin.principal_fingerprint
@@ -241,28 +300,34 @@ let admit ~config ~origin ~observed_at ~delivery_id ~cloud_event ~body =
     | None ->
         let* previous = choose db ~operation:"read prior webhook receipt"
           "SELECT receipt FROM observations ORDER BY sequence DESC LIMIT 1" [] (fun st -> Ok (Sqlite3.column_text st 0)) in
-        let row = make_row origin ~delivery_id ~cloud_event ~body_digest ~previous ~observed_at in
+        let delivery = delivery_of source in
+        let event_id = match delivery with
+          | Some delivery -> named_event_id origin delivery
+          | None -> arrival_event_id origin in
+        let row = make_row origin ~source ~event_id ~cloud_event ~body_digest ~previous ~observed_at in
         let* _ = envelope row |> Result.map_error (fun detail -> Storage_error detail) in
+        let test_signal = match source with Test_signal -> 1L | Sender _ -> 0L in
+        let places = String.concat "," (List.init column_count (fun _ -> "?")) in
         let+ () = execute db ~operation:"retain signed webhook"
-          ("INSERT INTO observations (" ^ columns ^ ",cloud_event,accepted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)")
+          ("INSERT INTO observations (" ^ columns ^ ",accepted) VALUES(" ^ places ^ ",0)")
           [text origin.run_id;text origin.installation_id;text origin.binding_id;text origin.output_id;
            optional (identity_name origin.identity);text origin.authority_revision;text origin.configuration_revision;
-           text delivery_id;text row.event_id;text body_digest;text row.revision;optional previous;text row.receipt;
+           optional delivery;text row.event_id;text body_digest;text row.revision;optional previous;text row.receipt;
            Sqlite3.Data.FLOAT observed_at;Sqlite3.Data.BLOB body;text (protocol_name origin.protocol);text origin.principal_fingerprint;
-           optional (Option.map Cloud.storage cloud_event)] in
+           Sqlite3.Data.INT test_signal;optional (Option.map Cloud.storage cloud_event)] in
         Some (row,Retained)) in
   match result with Some accepted -> Ok accepted | None -> Error (Storage_error "webhook admission unavailable")
 
 let rec drain ~config ~accept =
-  let get () = with_db ~config ~mode:Read ~missing:None (fun ~v2 db ->
-    lookup ~v2 db "WHERE accepted=0 ORDER BY sequence LIMIT 1" []) |> Result.map_error error_to_string in
+  let get () = with_db ~config ~mode:Read ~missing:None (fun db ->
+    lookup db "WHERE accepted=0 ORDER BY sequence LIMIT 1" []) |> Result.map_error error_to_string in
   let* next = get () in
   match next with
   | None -> Ok ()
   | Some (row,_) ->
       (match accept row with
        | Ok () ->
-          let* () = with_db ~config ~mode:Acknowledge ~missing:() (fun ~v2:_ db ->
+          let* () = with_db ~config ~mode:Acknowledge ~missing:() (fun db ->
             let* () = execute db ~operation:"acknowledge webhook source"
               "UPDATE observations SET accepted=1 WHERE event=? AND receipt=?" [text row.event_id;text row.receipt] in
             if Sqlite3.changes db=1 then Ok () else Error (Storage_error "original webhook receipt missing at acknowledgement"))
@@ -283,7 +348,8 @@ let evidence_json ~decode row body =
     | None -> decode ~protocol:row.origin.protocol ~body in
   let origin = row.origin in
   let principal = Lane_webhook_config.identity_to_json origin.identity in
-  `Assoc ["event_id",string row.event_id;"delivery_id",string row.delivery_id;
+  let test_signal = match row.source with Test_signal -> true | Sender _ -> false in
+  `Assoc ["event_id",string row.event_id;"delivery_id",nullable (delivery_of row.source);"test_signal",`Bool test_signal;
           "protocol",string (protocol_name origin.protocol);"run_id",string origin.run_id;"installation_id",string origin.installation_id;
           "binding_id",string origin.binding_id;"output_id",string origin.output_id;"identity",principal;
           "body_sha256",string row.body_digest;"payload",payload]
@@ -299,8 +365,8 @@ let readers db event =
     collect [])
 
 let authorized_body ~config ~operator ~can_read_keeper ~event_id =
-  let* found = with_db ~config ~mode:Read ~missing:None (fun ~v2 db ->
-    let* row = lookup ~v2 db "WHERE event=?" [text event_id] in
+  let* found = with_db ~config ~mode:Read ~missing:None (fun db ->
+    let* row = lookup db "WHERE event=?" [text event_id] in
     match row with
     | None -> Ok None
     | Some (row,body) ->
@@ -347,17 +413,16 @@ let collect db ~operation sql bindings decode =
 let visible_receipts ~config ~operator ~can_read_keeper ~event_ids =
   let ids = List.filter is_event_id event_ids in
   if ids = [] then Ok [] else
-  with_db ~config ~mode:Read ~missing:[] (fun ~v2 db ->
-    if not v2 then Ok [] else
+  with_db ~config ~mode:Read ~missing:[] (fun db ->
     let places = String.concat "," (List.map (fun _ -> "?") ids) in
-    let query = "SELECT " ^ select_columns "NULL" ^ {|,cloud_event,
+    let query = "SELECT " ^ select_columns "NULL" ^ {|,
       COALESCE((SELECT MAX(attempt) FROM redeliveries WHERE event=observations.event),1),
       COALESCE((SELECT at FROM redeliveries WHERE event=observations.event ORDER BY attempt DESC LIMIT 1),at)
       FROM observations WHERE event IN (|} ^ places ^ ")" in
     let+ receipts = collect db ~operation:"describe visible webhook receipts" query (List.map text ids)
       (fun st ->
         let* row = read_metadata ~body_digest:(Sqlite3.column_text st 9) st in
-        let+ last = read_attempt st 18 in
+        let+ last = read_attempt st column_count in
         row,last) in
     List.filter (fun (row,_) -> match row.origin.identity with
       | Installation -> operator
@@ -366,9 +431,8 @@ let visible_receipts ~config ~operator ~can_read_keeper ~event_ids =
 
 let recent_attempts ~config ~(row:row) ~limit =
   if limit <= 0 then Ok [] else
-  with_db ~config ~mode:Read ~missing:[] (fun ~v2 db ->
+  with_db ~config ~mode:Read ~missing:[] (fun db ->
     let first = {number=1;at=row.observed_at} in
-    if not v2 then Ok [first] else
     let* retries = collect db ~operation:"read authorized webhook attempts"
       {|SELECT r.attempt,r.at FROM redeliveries r
         JOIN observations o ON o.event=r.event
@@ -418,8 +482,8 @@ let source_event_ids (event:Patchbay_signal.trigger_envelope) =
 
 let resolve_ref ~decode ~config ~owns (reference:F.payload_ref) =
   if not (F.equal_payload_ref_kind reference.kind F.Addon_output_ref) then Ok None else
-  let* row = with_db ~config ~mode:Read ~missing:None (fun ~v2 db ->
-    lookup ~v2 db "WHERE revision=?" [text reference.revision_digest]) |> Result.map_error error_to_string in
+  let* row = with_db ~config ~mode:Read ~missing:None (fun db ->
+    lookup db "WHERE revision=?" [text reference.revision_digest]) |> Result.map_error error_to_string in
   match row with
   | None -> Ok None
   | Some (row,body) ->
@@ -445,10 +509,10 @@ let grant_keeper ~config ~keeper ~principal_at_selection (event:Patchbay_signal.
   if ids=[] then Ok () else
   let direct = is_event_id event.event_id in
   if outputs=[] then (if direct then Error "original webhook lacks its output pointer" else Ok ()) else
-  let* found = with_db ~config ~mode:Read ~missing:None (fun ~v2 db ->
+  let* found = with_db ~config ~mode:Read ~missing:None (fun db ->
     let+ rows = List.fold_left (fun result id ->
       let* selected = result in
-      let* matched = lookup ~v2 db "WHERE event=?" [text id] in
+      let* matched = lookup db "WHERE event=?" [text id] in
       match matched with
       | None -> Error (Storage_error "original webhook receipt is unavailable")
       | Some (row,_) ->
@@ -459,7 +523,7 @@ let grant_keeper ~config ~keeper ~principal_at_selection (event:Patchbay_signal.
     |> Result.map_error error_to_string in
   let* events = match found with Some events -> Ok events | None -> Error "original webhook store is unavailable" in
   if events=[] then Ok () else
-  with_db ~config ~mode:Acknowledge ~missing:() (fun ~v2:_ db ->
+  with_db ~config ~mode:Acknowledge ~missing:() (fun db ->
     List.fold_left (fun result event ->
       let* () = result in
       let* () = execute db ~operation:"grant original webhook recipient"
@@ -471,3 +535,17 @@ let grant_keeper ~config ~keeper ~principal_at_selection (event:Patchbay_signal.
       if existing = Some principal_at_selection then Ok () else Error (Storage_error "the original recipient identity has changed"))
       (Ok ()) events)
   |> Result.map_error error_to_string
+
+let inspect ~base_path =
+  let path = path_of_base ~base_path in
+  let scanned = with_db_at ~path ~mode:Read ~missing:[] (fun db ->
+    collect db ~operation:"inspect webhook inbox"
+      ("SELECT " ^ columns ^ ",sequence FROM observations ORDER BY sequence") []
+      (fun st ->
+        let label = Printf.sprintf "%s observation %Ld" path (Sqlite3.column_int64 st column_count) in
+        let verdict = read_row st |> Result.map ignore |> Result.map_error error_to_string in
+        Ok (label, verdict))) in
+  match scanned with
+  | Ok rows -> Ok rows
+  | Error (Other_format _ as error) -> Ok [path, Error (error_to_string error)]
+  | Error (Conflicting_delivery | Storage_error _ as error) -> Error (path ^ ": " ^ error_to_string error)

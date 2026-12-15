@@ -897,7 +897,7 @@ class AirEngine:
         self.expire_queue(ts)
         self.store.recover_expired_panel_asks(ts)
         self.store.recheck_unwired_invitations(ts, self.wired_outputs)
-        self.scripts.recover_expired_notices(ts)
+        self.scripts.recover_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
         for ch in st.channels:

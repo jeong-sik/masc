@@ -10,7 +10,7 @@ import secrets
 import shutil
 import stat
 
-from protocol import stable_id
+from protocol import webhook_event_id as event_id
 from models import SignalKind
 
 BINDING_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
@@ -57,10 +57,6 @@ def signing_key(workspace: Path, installation: str, binding: str, *, create: boo
             return source.read(4096)
     finally:
         os.close(directory)
-
-
-def event_id(installation: str, binding: str, delivery_id: str) -> str:
-    return "webhook:" + stable_id("lane-webhook-event-v1", installation, binding, delivery_id)
 
 
 async def deliver(

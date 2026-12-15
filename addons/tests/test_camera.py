@@ -198,7 +198,7 @@ class Changes(unittest.TestCase):
                 valid = self.headers["X-MASC-Signature"] == "sha256=" + hmac.digest(key, raw, "sha256").hex()
                 seen.put((self.path, valid, raw))
                 did = json.loads(raw)["delivery_id"]
-                event_id = "webhook:" + stable_id("lane-webhook-event-v1", "sample", "report", did)
+                event_id = "webhook:" + stable_id("lane-webhook-named-v1", "sample", "report", did)
                 self.send_response(202)
                 self.end_headers()
                 if Host.first:

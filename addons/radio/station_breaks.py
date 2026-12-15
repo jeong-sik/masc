@@ -227,6 +227,24 @@ class StationBreaks:
             if clip.rotation.eligible(channel, now, tz, clip.duration) and self.available(clip.filename):
                 yield clip
 
+    def next_timed_at(self, channel: str, after: float, tz) -> float | None:
+        """The next hourly minute, later than `after`, at which a timed spot may air here."""
+        if self.suspended:
+            return None
+        second = math.floor(after)
+        local = datetime.fromtimestamp(second, tz)
+        hour_start = second - local.minute * 60 - local.second
+        slots = []
+        for clip in self.short + self.music:
+            if clip.rotation.minute is None:
+                continue
+            slot = hour_start + clip.rotation.minute * 60
+            if slot <= after:
+                slot += 3600
+            if clip.rotation.due_at(slot, tz) == slot and clip.rotation.eligible(channel, slot, tz, clip.duration):
+                slots.append(slot)
+        return min(slots, default=None)
+
     def status(self, channel: str, now: float, tz) -> dict:
         local = datetime.fromtimestamp(now, tz)
         clips = list(self.eligible(channel, now, tz))

@@ -1,4 +1,4 @@
 [group]
 name = "청음실 검토"
 description = "청취자 질문, 앞선 발언과 다음 초대 검수"
-instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽고 task를 확인하세요. 검수에 배정된 경우 task=review입니다. proposal을 앞선 대화와 기획에 비춰 심사하세요. 앞말의 뜻을 바꿔 말했을 뿐인지, 그 사람만의 답이 있는지, 답을 부탁해 놓고 인계 없이 끝내는지 살피세요. 농담과 인용은 맥락으로 판단하세요. radio_studio_review에 같은 webhook_event_id와 proposal_id=proposal.id, verdict=approve 또는 revise를 보냅니다. 반려할 때 feedback에 이미 나온 뜻과 아직 빠진 지점을 짚으세요. 대신 발언하거나 정답을 쓰지 마세요. 발언 역할로 배정됐다면 radio 스킬에서 해당 task 지침을 따르세요.공개 송출하지 마세요."
+instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽고 task를 확인하세요. 검수에 배정된 경우 task=review입니다. proposal을 앞선 대화와 기획에 비춰 심사하세요. 이미 나온 말을 되풀이한 건지 들으세요. invite는 대화 중이므로 승인 후 next_role_label이 답할 기회를 고려하세요. finish는 그 답을 이미 들었는지 살피세요. 농담과 인용은 맥락으로 판단하세요. radio_studio_review에 같은 webhook_event_id와 proposal_id=proposal.id, verdict를 보냅니다. 그대로 쓸 수 있으면 approve, 작성자가 손볼 원고는 revise, 다른 사람이 답해야 할 때는 redirect와 redirect_role, 운영자 판단이 필요하면 hold입니다. 승인을 제외하면 feedback에 이유를 쓰고, redirect일 때는 상대에게 보낼 질문을 적으세요. 패스한 사람에게 수정을 요청하지 마세요. 대신 발언하거나 정답을 쓰지 마세요. 발언 역할로 배정됐다면 radio 스킬에서 해당 task 지침을 따르세요.공개 송출하지 마세요."

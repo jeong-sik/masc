@@ -217,6 +217,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(review["task"], "review")
         self.assertEqual(review["proposal"]["text"], question)
         self.assertIsNone(review["proposal"]["next_role"])
+        self.assertEqual(review["proposal"]["continuation"], "finish")
+        self.assertIsNone(review["proposal"]["next_role_label"])
         self.assertNotIn(cue["direction"], str(review))
         for args in ({"proposal_id": proposal_id + 1, "verdict": "approve"},
                      {"proposal_id": proposal_id, "verdict": "revise"},
@@ -244,6 +246,9 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(same["proposal"]["previous_id"], proposal_id)
         self.assertEqual(same["previous_feedback"], reason)
         self.assertEqual(same["proposal"]["next_role"], "old-records")
+        self.assertEqual(same["proposal"]["continuation"], "invite")
+        self.assertEqual(same["proposal"]["next_role_label"], "음반 수집가")
+        self.assertEqual([r["role"] for r in same["next_roles"]], ["old-records"])
         await self.run_tool("editor", tool="radio_studio_review", grant=fresh, proposal_id=fixed["awaiting_review"],
                             verdict="approve")
         panel = self.event("old-records")
@@ -280,6 +285,78 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         clear = await self.run_tool(action="clear", revision=settled["revision"])
         self.assertIsNone(clear["review"])
         self.assertEqual(clear["reviews"], [])
+
+    async def test_a_decline_is_final_for_the_author_and_editor_can_redirect_or_hold(self):
+        await self.start(handoff=True, reviewer="fact-check")
+        item = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"),
+                                   decision="pass", continuation="finish")
+        invitation = self.event("fact-check")
+        proposal_id = item["awaiting_review"]
+        for instruction in ({"verdict": "revise"}, {"verdict": "redirect"},
+                            {"verdict": "redirect", "redirect_role": "window"},
+                            {"verdict": "redirect", "redirect_role": "fact-check"},
+                            {"verdict": "hold", "redirect_role": "old-records"}):
+            await self.run_tool("editor", tool="radio_studio_review", grant=invitation, proposal_id=proposal_id,
+                                feedback="그대로 시작해 주세요.", reject=True, **instruction)
+            self.assertEqual(self.event("fact-check"), invitation)
+        question = "당사자의 생각이 궁금합니다."
+        await self.run_tool("editor", tool="radio_studio_review", grant=invitation, proposal_id=proposal_id,
+                            verdict="redirect", redirect_role="old-records", feedback=question)
+        redirect = self.event("old-records")
+        next_cue = await self.run_tool("panel", tool="radio_studio_cue", grant=redirect)
+        self.assertEqual(next_cue["task"], "redirect")
+        self.assertIsNone(next_cue["proposal"])
+        self.assertEqual(next_cue["editor_request"], question)
+        self.assertEqual(next_cue["turns"], [])
+        await self.run_tool("panel", tool="radio_studio_turn", grant=redirect, decision="speak",
+                            text="제 생각에는 칠판 긁는 소리 같았어요.", consent=True, continuation="invite",
+                            next_role="window")
+        next_event = self.event("fact-check")
+        review = await self.run_tool("editor", tool="radio_studio_cue", grant=next_event)
+        self.assertEqual(review["previous_feedback"], question)
+        await self.run_tool("editor", tool="radio_studio_review", grant=next_event, verdict="hold",
+                            proposal_id=review["proposal"]["id"], feedback="확인이 필요합니다.")
+        state = await self.status()
+        self.assertEqual(state["turns"], [])
+        self.assertIsNone(state["pending"])
+        self.assertEqual([(r["verdict"], r["redirect_role"]) for r in state["reviews"]],
+                         [("hold", None), ("redirect", "old-records")])
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        await self.run_tool(action="invite", role="window", revision=state["revision"])
+        self.assertEqual((await self.status())["pending"]["task"], "contribute")
+
+    async def test_redirect_cannot_leak_a_rejected_line_or_override_a_manual_take(self):
+        await self.start(reviewer="fact-check")
+        item = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"),
+                                   decision="speak", text="검수 이전 문장입니다.", consent=True, continuation="finish")
+        review = self.event("fact-check")
+        await self.run_tool("editor", tool="radio_studio_review", grant=review, verdict="redirect",
+                            proposal_id=item["awaiting_review"], feedback="직접 답해 주세요.",
+                            redirect_role="old-records", reject=True)
+        await self.run_tool("editor", tool="radio_studio_review", grant=review, verdict="hold",
+                            proposal_id=item["awaiting_review"], feedback="보류")
+        state = await self.status()
+        await self.run_tool(action="invite", role="old-records", revision=state["revision"], handoff=True)
+        next_cue = await self.run_tool("panel", tool="radio_studio_cue", grant=self.event("old-records"))
+        self.assertNotIn("검수 이전 문장입니다.", str(next_cue))
+        self.assertIsNone(next_cue["proposal"])
+        self.assertIsNone(next_cue["editor_request"])
+
+    async def test_missing_review_choice_preserves_the_record_but_cannot_authorize_audio(self):
+        await self.start()
+        await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"),
+                            decision="speak", consent=True, text="먼저 듣겠습니다.", continuation="finish")
+        self.store.db.execute("DELETE FROM radio_studio_plan")
+        await self.shutdown()
+        self.boot()
+        state = await self.status()
+        self.assertIsNone(state["review"])
+        line, = state["turns"]
+        with self.assertRaises(ValueError) as caught:
+            self.air.studio.preview_text({"revision": state["revision"], "turn_id": line["id"]}, backchannel=False)
+        self.assertEqual(caught.exception.code, "studio_plan_missing")
+        cleared = await self.run_tool(action="clear", revision=state["revision"])
+        self.assertEqual(cleared["turns"], [])
 
     async def test_unplanned_invitation_cannot_dispatch_or_resume_without_a_review_choice(self):
         session = await self.start()

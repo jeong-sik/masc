@@ -81,7 +81,7 @@ from script_desk import Verdict
 from studio_desk import (
     MAX_WIRE_INT, Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
 )
-from studio_editor import ReviewMode
+from studio_editor import ReviewMode, Verdict as StudioVerdict
 from shift_log import on_air_today, report as shift_report, standby_history
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
@@ -153,22 +153,25 @@ TOOL_SPECS = {
         "Read a private rehearsal from the radio_studio_cue Patchbay wake with its webhook_event_id. "
         "Read the topic, your direction, your own speech preferences and the actual conversation. "
         "Use before for older turns and next_after_role as after_role for more roles. "
-        "For task=review, call radio_studio_review. For contribute or revise, call radio_studio_turn. "
+        "For task=review, call radio_studio_review. For contribute, revise or redirect, call radio_studio_turn. "
         "Never send rehearsal material to air.",
         closed({"webhook_event_id": STR, "before": STUDIO_CURSOR, "after_role": STR}, ("webhook_event_id",)),
     ),
     "radio_studio_review": (
         "Only for a review cue. Read proposal.id, the brief, accepted turns and previous feedback. "
-        "Approve the contribution and its proposed handoff or finish as a whole, or revise with "
-        "specific feedback about what is unresolved. Check for repeated ideas and missed questions. "
-        "The author role handles revisions. Do not write dialogue. This invitation then closes.",
+        "An invite is mid-conversation. The named role can only answer after approval. "
+        "For finish, check whether the brief is resolved. Approve the whole proposal, revise with feedback "
+        "to the author, redirect an unanswered question to a different offered role, or hold for the operator. "
+        "A pass cannot be revised. Only approval accepts the proposal. Do not write dialogue.",
         closed({"webhook_event_id": STR, "proposal_id": STUDIO_CURSOR,
-                "verdict": {**STR, "enum": list(Verdict)},
-                "feedback": {**STR, "maxLength": 600, "description": "Required on revise. Give the reason."}},
+                "verdict": {**STR, "enum": list(StudioVerdict)},
+                "redirect_role": {**STR, "description": "Only for redirect. Use a role from next_roles."},
+                "feedback": {**STR, "maxLength": 600, "description": (
+                    "Required except on approval. On redirect only this question is shared with the new role.")}},
                ("webhook_event_id", "proposal_id", "verdict")),
     ),
     "radio_studio_turn": (
-        "Answer a contribute or revise cue once. On revise, read proposal.feedback and reconsider the contribution. "
+        "Answer a contribution once. On revise, read proposal.feedback. On redirect, read editor_request. "
         "Choose speak (up to 80 characters and consent=true), note "
         "(a silent production contribution up to 600 characters), or pass without text. Separately "
         "choose continuation. To ask a role for an answer, invite it by ID. Finish when there is "

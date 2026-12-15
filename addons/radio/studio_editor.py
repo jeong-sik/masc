@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 import json
 
 from inputs import Refusal, fields, require_enum, require_int
 from models import plain, slug
-from script_desk import Verdict
+
+
+class Verdict(StrEnum):
+    APPROVE = "approve"
+    REVISE = "revise"
+    REDIRECT = "redirect"
+    HOLD = "hold"
+
+
+@dataclass(frozen=True)
+class Review:
+    verdict: Verdict
+    feedback: str | None
+    redirect_role: str | None
+
+    @classmethod
+    def read(cls, proposal_id, args):
+        verdict = Verdict(require_enum(args.get("verdict"), "verdict", set(Verdict)))
+        required = ("webhook_event_id", "proposal_id", "verdict")
+        if verdict == Verdict.REDIRECT:
+            required += ("redirect_role",)
+        fields(args, required, ("feedback",))
+        if require_int(args["proposal_id"], "proposal_id", minimum=1) != proposal_id:
+            raise Refusal("studio_review_changed", "Read the current proposal before reviewing it")
+        feedback = plain(args["feedback"], 600) if "feedback" in args else None
+        if verdict != Verdict.APPROVE and not feedback:
+            raise Refusal("studio_feedback", "Explain the editorial decision or give the new role its question")
+        target = slug(args["redirect_role"], "redirect_role") if verdict == Verdict.REDIRECT else None
+        return cls(verdict, feedback, target)
 
 
 class ReviewMode(StrEnum):
@@ -17,6 +46,7 @@ class ReviewMode(StrEnum):
 
 class Assignment(StrEnum):
     CONTRIBUTE = "contribute"
+    REDIRECT = "redirect"
     REVIEW = "review"
     REVISE = "revise"
 
@@ -55,10 +85,9 @@ class StudioEditor:
         self.db.execute("DELETE FROM radio_studio_proposals")
 
     def stop(self):
-        self.db.execute(
-            """UPDATE radio_studio_proposals SET verdict='withdrawn' WHERE verdict IS NULL
-               AND id=(SELECT active_id FROM radio_studio_plan WHERE desk=1)"""
-        )
+        # There is one desk per installation. Also retire an orphaned draft
+        # when its review plan can no longer be read.
+        self.db.execute("UPDATE radio_studio_proposals SET verdict='withdrawn' WHERE verdict IS NULL")
         self.db.execute("UPDATE radio_studio_plan SET active_id=NULL WHERE desk=1")
 
     @staticmethod
@@ -66,7 +95,7 @@ class StudioEditor:
         return {
             "id": row["id"], "previous_id": row["previous_id"], **json.loads(row["submission"]),
             "reviewer": row["reviewer"], "verdict": row["verdict"], "feedback": row["feedback"],
-            "turn_id": row["turn_id"],
+            "turn_id": row["turn_id"], "redirect_role": row["redirect_role"],
         }
 
     def log(self, before, page_size):
@@ -86,8 +115,11 @@ class StudioEditor:
             return Assignment.CONTRIBUTE, None
         if row["verdict"] is None:
             return Assignment.REVIEW, self._entry(row)
-        if Verdict(row["verdict"]) == Verdict.REVISE:
+        verdict = Verdict(row["verdict"])
+        if verdict == Verdict.REVISE:
             return Assignment.REVISE, self._entry(row)
+        if verdict == Verdict.REDIRECT:
+            return Assignment.REDIRECT, self._entry(row)
         raise Refusal("studio_review_closed", "This proposal is already settled")
 
     def submit(self, submission, previous):
@@ -110,19 +142,11 @@ class StudioEditor:
         if not actor or actor == proposal["actor"]:
             raise Refusal("studio_self_review", "A different Keeper must review this contribution")
 
-    def decide(self, actor, proposal, args, *, accept):
-        fields(args, ("webhook_event_id", "proposal_id", "verdict"), ("feedback",))
-        if require_int(args["proposal_id"], "proposal_id", minimum=1) != proposal["id"]:
-            raise Refusal("studio_review_changed", "Read the current proposal before reviewing it")
-        verdict = Verdict(require_enum(args["verdict"], "verdict", set(Verdict)))
-        feedback = plain(args["feedback"], 600) if "feedback" in args else None
-        if verdict == Verdict.REVISE and not feedback:
-            raise Refusal("studio_feedback", "Give the author a specific reason to revise this contribution")
-        accepted = accept(proposal) if verdict == Verdict.APPROVE else None
+    def record(self, actor, proposal_id, review: Review, turn_id):
         self.db.execute(
-            """UPDATE radio_studio_proposals SET reviewer=?,verdict=?,feedback=?,turn_id=? WHERE id=?""",
-            (actor, verdict, feedback, accepted, proposal["id"]),
+            """UPDATE radio_studio_proposals SET reviewer=?,verdict=?,feedback=?,redirect_role=?,turn_id=?
+               WHERE id=?""",
+            (actor, review.verdict, review.feedback, review.redirect_role, turn_id, proposal_id),
         )
-        if verdict == Verdict.APPROVE:
+        if review.verdict in (Verdict.APPROVE, Verdict.HOLD):
             self.db.execute("UPDATE radio_studio_plan SET active_id=NULL WHERE desk=1")
-        return verdict

@@ -38,9 +38,9 @@ participating Keepers through Patchbay cables.
   - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
-  For an artist and full title, mixed searches surface matching station audio
-  and artist Topic uploads, followed by uploads whose channel name matches the artist,
-  before other services within each recent-play group.
+  For an artist and full title, the first round of matches favors station audio
+  and YouTube uploads from a matching Topic or artist channel. Mixed searches
+  rotate through providers. Within YouTube, a matching Topic channel ranks first.
   Local and vault audio must pass file checks before they can displace another
   result. Confirm the uploader and recording version before selection.
   Explicit provider searches and supported direct lookups keep their selected

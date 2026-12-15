@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -1559,6 +1560,70 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(STATION)
         self.assertEqual(await review_sources(), [])
         self.assertEqual(self.store.get_track(song["id"])["seconds"], 180)
+
+    async def test_search_rechecks_roster_and_original_channel_after_provider_wait(self):
+        for config, code in [
+            (STATION.replace("host-a", "host-x"), "unauthorized_participant"),
+            (STATION.replace('id = "cinema"', 'id = "cinema"\nenabled = false'), "channel_disabled"),
+        ]:
+            with self.subTest(reason=code):
+                self.cfg.write_text(STATION)
+                async def search(*args, **kwargs):
+                    self.cfg.write_text(config)
+                    return [self.track]
+
+                with patch.object(self.worker.search, "search", side_effect=search):
+                    result = await self.call("host-a", "radio_search", channel="cinema", query="바다", rejected=True)
+                self.assertEqual(result["code"], code)
+                self.assertNotIn("tracks", result)
+
+    async def test_provider_return_respects_a_changed_queue_revision(self):
+        revision = self.air.queue_revision("host-a", "main", self.now)
+        async def changed(*args, **kwargs):
+            self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, track_id=self.track["id"],
+                                       duration=181, now=self.now)
+            return [self.track]
+        with patch.object(self.worker.search, "search", side_effect=changed):
+            result = await self.call("host-a", "radio_search", channel="main", query="바다",
+                                     queue_revision=revision, rejected=True)
+        self.assertEqual(result["code"], "queue_changed")
+
+    async def test_replacing_same_size_recording_declaration_revokes_previous_sources(self):
+        self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                artist="하늘", title="먼 바다", seconds=181)
+        declaration = STATION + '\n[[recordings]]\ntracks = ["apple:112244", "ABCDEFGHIJK"]\n'
+        self.cfg.write_text(declaration)
+        async def sources():
+            result = await self.call("host-a", "radio_search", query="apple:112244", channel="main")
+            return result["tracks"][0]["auto_sources"]
+
+        self.assertEqual(await sources(), ["youtube"])
+        prev = self.cfg.stat()
+        other = self.root / "next.toml"
+        other.write_text(declaration.replace("ABCDEFGHIJK", "ZTUVWX12345"))
+        other.chmod(0o600)
+        os.utime(other, ns=(prev.st_atime_ns, prev.st_mtime_ns))
+        os.replace(other, self.cfg)
+        self.assertEqual(await sources(), [])
+
+    async def test_repeated_requests_keep_distinct_messages_and_one_catalog_choice(self):
+        song = self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        self.store.upsert_track(track_id="secondVid01", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=181)
+        self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["apple:112244", "ABCDEFGHIJK", "secondVid01"]\n')
+        for i in range(3):
+            self.store.add_listener_request(listener_name="listener", query_text=f"바다 {i}",
+                                            track_id=song["id"], now=self.now + i)
+        reply = await self.call("host-a", "radio_requests", channel="main")
+        rows = reply["requests"]
+        self.assertEqual([r["query_text"] for r in rows], ["바다 0", "바다 1", "바다 2"])
+        self.assertTrue(all(r["track"]["auto_sources"] == ["youtube"] for r in rows))
+        # A subsequent lookup cannot reuse a previous grant or stale catalog duration.
+        self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                artist="하늘", title="먼 바다", seconds=180)
+        reply = await self.call("host-a", "radio_requests", channel="main")
+        self.assertTrue(all(r["track"]["auto_sources"] == [] for r in reply["requests"]))
 
     async def test_approved_intro_cannot_announce_a_listener_song_that_will_not_fit(self):
         self.now = _kst_ts(23, 59)

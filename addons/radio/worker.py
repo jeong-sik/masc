@@ -44,7 +44,6 @@ from models import (
     NewsroomKind,
     NewsroomStatus,
     PlaybackMode,
-    Recording,
     ReplyDecision,
     RequestStatus,
     SegmentStatus,
@@ -713,8 +712,10 @@ class RadioWorker:
             "coverage": [],
         }
 
-    def _song_choice(self, track: dict, groups: tuple[Recording, ...]) -> dict:
-        return {**keeper_track(track), "auto_sources": self.store.auto_sources(track, groups)}
+    def _song_choices(self, tracks: list[dict], station: StationConfig) -> dict[str, dict]:
+        groups = () if self.config.last_error else station.recordings
+        sources = self.store.auto_sources(tracks, groups)
+        return {t["id"]: {**keeper_track(t), "auto_sources": sources[t["id"]]} for t in tracks}
 
     def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
                         *, discussion: bool = False) -> dict:
@@ -836,9 +837,8 @@ class RadioWorker:
 
         recently = (self.air.scripts.reserved_tracks(ch.id, now) if st.one_play_per_day
                     else self.store.recently_played_track_ids(ch.id, now=now))
-        groups = self.config.approved_recordings
         fresh = [
-            self._song_choice({**tr, "recently_played": False}, groups)
+            {**tr, "recently_played": False}
             for tr in self.store.list_tracks(limit=8, exclude=recently)
         ]
 
@@ -976,7 +976,7 @@ class RadioWorker:
                 # Never embed raw untrusted listener text inside radio_status; hosts read via radio_requests.
                 "pending_request_count": self.store.count_pending_requests(ch.id),
                 "reactions": self.store.reaction_counts(ch.id, slot_start),
-                "suggested_tracks": fresh,
+                "suggested_tracks": list(self._song_choices(fresh, st).values()),
             },
         }
         if not discussion:
@@ -1875,7 +1875,8 @@ class RadioWorker:
                     slug(require_str(args["channel"], "channel", max_len=64), "channel")
                     if "channel" in args else self.air.default_channel(actor, float(self.air.clock())).id
                 )
-                st.channel(ch_id)  # Validate channel exists pre-effect
+                if not st.channel(ch_id).enabled:
+                    raise Refusal("channel_disabled", "The channel is disabled")
                 self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
                 mark_effect()
 
@@ -1887,12 +1888,20 @@ class RadioWorker:
                     vault=self.hub.vault if src == "all" else None,
                     rotation=rotation if st.one_play_per_day else None,
                 )
-                groups = self.config.approved_recordings
+                # A provider lookup can outlive the caller's place on the roster.
+                # Only disclose current recording choices to a current participant.
+                station = self.config.station
+                if actor is not None and not station.is_participant(actor):
+                    raise Refusal("unauthorized_participant", "The caller is no longer on the station roster")
+                if not station.channel(ch_id).enabled:
+                    raise Refusal("channel_disabled", "The channel is disabled")
+                self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
+                choices = self._song_choices(tracks, station)
                 return {
                     "query": q,
                     "channel": ch_id,
                     "count": len(tracks),
-                    "tracks": [self._song_choice(t, groups) for t in tracks],
+                    "tracks": [choices[t["id"]] for t in tracks],
                 }
 
             case "radio_speak":
@@ -1989,7 +1998,7 @@ class RadioWorker:
                 lim = require_int(args.get("limit", 20), "limit", minimum=1, maximum=50)
                 status_filter = None if status_raw == "all" else RequestStatus(status_raw)
                 rows = self.store.list_listener_requests(channel=ch_id, status=status_filter, limit=lim)
-                groups = self.config.approved_recordings
+                choices = self._song_choices([row["track"] for row in rows if row.get("track")], st)
                 return {
                     "channel": ch_id,
                     "untrusted_listener_data": True,
@@ -2003,7 +2012,7 @@ class RadioWorker:
                             "note": r["note"],
                             "status": r["status"],
                             "queued_segment_id": r["queued_segment_id"],
-                            "track": self._song_choice(r["track"], groups) if r.get("track") else None,
+                            "track": choices.get(r["track_id"]),
                             "created_at": r["created_at"],
                         }
                         for r in rows

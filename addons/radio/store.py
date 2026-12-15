@@ -1017,26 +1017,44 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
         return self._row_to_track(row)
 
+    def _tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
+        if not ids:
+            return {}
+        rows = self.db.execute(
+            "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),),
+        )
+        return {row["id"]: self._row_to_track(row) for row in rows}
+
+    def _recording_sets(self, tracks: list[dict], groups: tuple[Recording, ...]):
+        """Resolve each declaration once, at catalog length even during a clipped slot."""
+        wanted = {t["id"]: t.get("seconds") for t in tracks}
+        relevant = [g for g in groups if not wanted.keys().isdisjoint(g.tracks)]
+        catalog = self._tracks_by_id([tid for g in relevant for tid in g.tracks])
+        for group in relevant:
+            lengths = {}
+            for tid in group.tracks:
+                if member := catalog.get(tid):
+                    lengths.setdefault(member["seconds"], []).append((member, group.local_sha256.get(tid)))
+            for seconds, takes in lengths.items():
+                ids = [t["id"] for t, _ in takes if wanted.get(t["id"]) == seconds]
+                if ids:
+                    yield ids, takes
+
     def other_recordings(
         self, track: dict, groups: tuple[Recording, ...],
     ) -> Iterator[tuple[dict, str | None]]:
-        """Resolve station-declared equivalents at catalog length, even for a clipped slot."""
-        track_id, seconds = track["id"], track.get("seconds")
-        if seconds is None:
-            return
-        for group in groups:
-            if track_id in group.tracks:
-                for tid in group.tracks:
-                    if tid != track_id and (other := self.get_track(tid)) and other["seconds"] == seconds:
-                        yield other, group.local_sha256.get(tid)
-                return
+        for _, takes in self._recording_sets([track], groups):
+            yield from (pair for pair in takes if pair[0]["id"] != track["id"])
 
-    def auto_sources(self, track: dict, groups: tuple[Recording, ...]) -> list[str]:
-        """Originals Automatic can try without a connected service. Playback still needs a working source."""
-        sources = [track["source"]]
-        sources.extend(other["source"] for other, _ in self.other_recordings(track, groups))
-        return [src for src in dict.fromkeys(sources)
-                if src in (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)]
+    def auto_sources(self, tracks: list[dict], groups: tuple[Recording, ...]) -> dict[str, list[str]]:
+        """Original sources Automatic can try on a receiver with no connected service."""
+        direct = (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)
+        result = {t["id"]: [t["source"]] if t["source"] in direct else [] for t in tracks}
+        for ids, takes in self._recording_sets(tracks, groups):
+            sources = dict.fromkeys(t["source"] for t, _ in takes if t["source"] in direct)
+            for tid in ids:
+                result[tid].extend(src for src in sources if src not in result[tid])
+        return result
 
     def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,
                     exclude: set[str] | None = None) -> list[dict]:
@@ -2429,12 +2447,8 @@ class RadioStore:
                 ORDER BY queued_segment_id IS NOT NULL, created_at ASC LIMIT ?""",
             params,
         ).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["track"] = self.get_track(d["track_id"]) if d.get("track_id") else None
-            out.append(d)
-        return out
+        tracks = self._tracks_by_id([row["track_id"] for row in rows if row["track_id"]])
+        return [{**row, "track": tracks.get(row["track_id"])} for row in rows]
 
     def has_pending_request(self, channel: str, segment_id: str) -> bool:
         return self.db.execute(

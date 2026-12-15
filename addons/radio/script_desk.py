@@ -328,7 +328,7 @@ class ScriptDesk:
             copy = json.loads(row["copy_json"])
             if song := copy.get("recording"):
                 detail["auto_sources"] = (
-                    self.store.auto_sources(song, self.air.config.approved_recordings)
+                    self.store.auto_sources([song], self.air.config.approved_recordings)[song["id"]]
                     if self._track(copy) == song else []
                 )
             return detail

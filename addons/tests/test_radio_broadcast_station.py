@@ -833,6 +833,25 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             hits = await search.search("North Quartet - Last Train", limit=1)
         self.assertEqual(hits[0]["id"], "topicYTube1")
 
+    async def test_recent_artist_upload_cannot_hide_an_unplayed_take_on_one_channel(self):
+        original = self.store.upsert_track(track_id="ytArtist001", source=TrackSource.YOUTUBE,
+                                           artist="North Quartet", title="Last Train", channel="North Quartet",
+                                           seconds=184)
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, track_id=original["id"],
+                                   duration=184, now=self.now)
+        search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        uploads = [
+            {"id": "ytLabel0001", "title": "North Quartet - Last Train", "channel": "Acme Music", "duration": 183},
+            {"id": "ytArtist001", "title": "Last Train", "channel": "North Quartet", "duration": 184},
+        ]
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
+            spawn.return_value.returncode = 0
+            spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, uploads)).encode(), b"")
+            first, = await search.search("North Quartet - Last Train", channel="main", limit=1)
+            other, = await search.search("North Quartet - Last Train", channel="cinema", limit=1)
+        self.assertEqual((first["id"], first["recently_played"]), ("ytLabel0001", False))
+        self.assertEqual((other["id"], other["recently_played"]), ("ytArtist001", False))
+
     async def test_short_mixed_search_does_not_pull_unrelated_catalog_rows_into_rotation(self):
         search = TrackSearcher(self.store, allow_youtube=False)
         self.store.upsert_track(

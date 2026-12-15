@@ -366,12 +366,9 @@ class TrackSearcher:
                 "seconds": sec,
                 "channel": clean_uploader,
             })
-        # Preserve provider order within a label group. Display names and
-        # track length cannot prove authorship or official status.
-        if mixed:
-            label = _query_label(query)
-            candidates.sort(key=lambda c: _suggestion_rank(label, c))
-        return candidates[:count]
+        # Cache the bounded provider batch. Mixed queries rank after checking
+        # the current channel's queue, which may change while we await a reply.
+        return candidates[:fetch_n if mixed else count]
 
     def _commit_youtube_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
         tracks: list[dict] = []
@@ -959,6 +956,7 @@ class TrackSearcher:
                 for tr in committed:
                     # A provider can refresh a partial catalog match in this same search.
                     by_id[tr["id"]] = tr
+            recently = self.store.recently_played_track_ids(channel)
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!

@@ -1388,8 +1388,8 @@ class LiveConfig:
         self.data_dir = Path(data_dir) if data_dir else None
         self._dynamic_provider = dynamic_provider
         self._schedule_provider = schedule_provider
-        self._station_mtime: tuple[int, int] | None = None
-        self._spots_mtime: tuple[int, int] | None = None
+        self._station_mtime: tuple[int, ...] | None = None
+        self._spots_mtime: tuple[int, ...] | None = None
         self._has_station_file = bool(self.station_path and self.station_path.exists())
         self._file_error: str | None = None
         self._dynamic_error: str | None = None
@@ -1437,12 +1437,13 @@ class LiveConfig:
         return (self.data_dir / "spotify.toml") if self.data_dir else None
 
     @staticmethod
-    def _stamp(path: Path | None) -> tuple[int, int] | None:
+    def _stamp(path: Path | None) -> tuple[int, ...] | None:
         if path is None:
             return None
         try:
             st = path.lstat()
-            return (st.st_mtime_ns, st.st_size)
+            # An atomic replacement may preserve both size and mtime.
+            return (st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size)
         except OSError:
             return None
 

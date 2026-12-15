@@ -66,8 +66,8 @@ class ReadingCue:
     edition: str
     # The body position this unit reads. A preface carries the position it introduces.
     position: int
-    # Airtime the cue still has to fit. A preface commits itself and its body;
-    # the body right after its own preface was committed with it (0).
+    # Airtime the cue needs from the moment it starts: a preface and its body, or a body alone.
+    # A body that no longer fits after its preface waits; the preface is said again next time.
     unit_seconds: float
 
 
@@ -127,6 +127,6 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
                 return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
         elif previous.end is None or previous.end in PREFACE_HEARD:
             # The preface that just aired opened this unit.
-            return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, 0.0)
+            return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
     role, preface = (ReadingRole.INTRO, book.intro) if position == 0 else (ReadingRole.RESUME, book.resume)
     return ReadingCue(book, index, role, preface, ed, position, preface.seconds + body.seconds)

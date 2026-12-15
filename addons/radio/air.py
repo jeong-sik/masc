@@ -2565,11 +2565,11 @@ class AirEngine:
             self.readings_stale = True
         return False
 
-    def _reading_cue(self, ch: ChannelConfig, books: tuple[Book, ...], key: str, *,
+    def _reading_cue(self, ch: ChannelConfig, books: tuple[Book, ...], key: str, now: float, *,
                      playing: dict | None = None) -> ReadingCue | None:
         """The next recording. With `playing`, as if that segment finishes in full."""
         bodies = self.store.recent_reading_bodies(ch.id)
-        last = playing or self.store.last_aired(ch.id)
+        last = playing or self.store.last_aired(ch.id, now)
         previous = self.store.reading_play(last["id"]) if last and last["programme_key"] == key else None
         if playing is not None:
             bodies = tuple(replace(b, end=ReadingEnd.FINISHED) if b.segment_id == playing["id"] else b
@@ -2579,7 +2579,7 @@ class AirEngine:
     def _start_reading(self, ch: ChannelConfig, st: StationConfig, now: float, key: str, slot_end: int,
                        books: tuple[Book, ...], ended: dict | None) -> dict | None:
         plan = self._reading_upcoming.pop(ch.id, None)
-        cue = self._reading_cue(ch, books, key)
+        cue = self._reading_cue(ch, books, key, now)
         # A unit that cannot finish before the cut or the next ad does not start.
         if (cue is None or not self._unit_fits(ch, st, now, cue.unit_seconds, slot_end, key)
                 or not self._reading_ready(cue)):
@@ -2612,7 +2612,7 @@ class AirEngine:
         if (boundary - now > VOICE_LOOKAHEAD_SECONDS or boundary >= slot_end or self.store.next_queued(ch.id)
                 or self._timed_spot_due(ch, st, boundary, slot_end, key)):
             return False
-        cue = self._reading_cue(ch, books, key, playing=current)
+        cue = self._reading_cue(ch, books, key, now, playing=current)
         if (cue is None or not self._unit_fits(ch, st, boundary, cue.unit_seconds, slot_end, key)
                 or not self._reading_ready(cue)):
             return False

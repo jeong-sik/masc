@@ -127,7 +127,7 @@ class NextCueTest(unittest.TestCase):
         again = body(poem, 0, ReadingEnd.CUT)
         self.assertEqual(cue_of((poem,), (again,), again).role, ReadingRole.BODY)
 
-    def test_a_preface_cut_off_is_said_again_and_its_body_needs_no_more_time(self):
+    def test_a_preface_cut_off_is_said_again(self):
         b = book("unsu", "A", "B")
         read_a = body(b, 0, ReadingEnd.FINISHED)
         for end, role in ((ReadingEnd.CUT, ReadingRole.RESUME), (ReadingEnd.INTERRUPTED, ReadingRole.RESUME),
@@ -136,8 +136,6 @@ class NextCueTest(unittest.TestCase):
                 resume = ReadingPlay("seg-resume", "unsu", ReadingRole.RESUME, b.resume.sha256, edition(b), 1, 0, end)
                 cue = cue_of((b,), (read_a,), resume)
                 self.assertEqual((cue.role, cue.position), (role, 1))
-                if role is ReadingRole.BODY:
-                    self.assertEqual(cue.unit_seconds, 0.0)
 
     def test_a_new_unit_opens_with_resume_and_a_single_book_wraps_with_its_introduction(self):
         b = book("unsu", "A", "B")
@@ -309,11 +307,6 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
         self.assertEqual(self.text(await self.finish()), "B")
 
-    async def test_a_body_after_its_introduction_airs_even_when_the_tick_is_late(self):
-        intro = await self.on(kst(DAY, 2) - 65)
-        self.assertEqual(intro["text"], "unsu intro")
-        self.assertEqual(self.text(await self.at(intro["ends_at"] + 0.05)), "A")
-
     async def test_an_ad_resting_from_its_last_airing_does_not_hold_the_reading_back(self):
         self.breaks(ad_minute=30)
         ad = await self.on(kst(DAY, 0, 30))
@@ -391,7 +384,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.station.clock.now = kst(DAY, 18)
         await self.station.air.tick()
         self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
-        self.assertIsNone(self.station.store.last_aired("main"))
+        self.assertIsNone(self.station.store.last_aired("main", self.station.clock.now))
 
     async def test_the_weekly_cleanup_keeps_the_reading_library(self):
         later = kst(DAY, 0) + 9 * 24 * 3600

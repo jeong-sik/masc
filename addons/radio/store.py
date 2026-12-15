@@ -224,7 +224,7 @@ CREATE TABLE IF NOT EXISTS reading_plays (
     started_at REAL NOT NULL,
     end_reason TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_reading_plays_channel ON reading_plays(channel, role, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reading_plays_channel ON reading_plays(channel, role);
 CREATE INDEX IF NOT EXISTS idx_reading_plays_open ON reading_plays(segment_id) WHERE end_reason IS NULL;
 CREATE INDEX IF NOT EXISTS idx_interlude_airtime ON interludes(music_at DESC, segment_id);
 
@@ -1602,19 +1602,24 @@ class RadioStore:
         return self._reading_row(row) if row else None
 
     def recent_reading_bodies(self, channel: str) -> tuple[ReadingPlay, ...]:
-        """The two latest body plays, newest first: enough to tell a repeated failure."""
+        """The two latest body plays, newest first: enough to tell a repeated failure.
+
+        A row is written in the transaction that starts its segment, so insertion
+        order is airing order even if the wall clock steps back.
+        """
         rows = self.db.execute(
             """SELECT * FROM reading_plays WHERE channel=? AND role=?
-               ORDER BY started_at DESC, rowid DESC LIMIT 2""",
+               ORDER BY rowid DESC LIMIT 2""",
             (slug(channel, "channel"), ReadingRole.BODY.value),
         ).fetchall()
         return tuple(self._reading_row(r) for r in rows)
 
-    def last_aired(self, channel: str) -> dict | None:
+    def last_aired(self, channel: str, now: float) -> dict | None:
+        """The segment that started last. One stamped after `now` is from before the clock stepped back."""
         row = self.db.execute(
             """SELECT id, programme_key, status FROM segments WHERE channel=? AND started_at IS NOT NULL
-               ORDER BY started_at DESC, rowid DESC LIMIT 1""",
-            (slug(channel, "channel"),),
+               AND started_at <= ? ORDER BY started_at DESC, rowid DESC LIMIT 1""",
+            (slug(channel, "channel"), now),
         ).fetchone()
         return dict(row) if row else None
 

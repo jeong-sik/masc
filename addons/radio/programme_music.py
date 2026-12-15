@@ -8,6 +8,7 @@ import hashlib
 import logging
 import math
 from pathlib import Path
+import sqlite3
 import tomllib
 
 from audio_files import AudioStamp, MAX_VOICE_BYTES
@@ -42,6 +43,7 @@ class Cue:
     stamp: AudioStamp
     seconds: float
     timing: Opening | Signal
+    sha256: str
 
     @property
     def kind(self) -> MusicKind:
@@ -91,7 +93,7 @@ def _recording(row, kind, directory, cache):
     stamp = voice_stamp(cache, filename)
     if not stamp:
         raise ValueError("Cannot serve the programme recording")
-    return Cue(channel, title, filename, stamp, seconds, timing)
+    return Cue(channel, title, filename, stamp, seconds, timing, digest)
 
 
 def _load(path: Path, cache: Path) -> dict[str, Cue]:
@@ -107,7 +109,7 @@ def _load(path: Path, cache: Path) -> dict[str, Cue]:
         for row in rows:
             cue = _recording(row, kind, path.parent / "programme-music", cache)
             opening = cue.timing if isinstance(cue.timing, Opening) else None
-            key = (cue.channel, opening.hour if opening else None)
+            key = (cue.channel, kind, opening.hour if opening else cue.sha256)
             if key in keys:
                 raise ValueError("Ambiguous programme music assignment")
             keys.add(key)
@@ -118,9 +120,10 @@ def _load(path: Path, cache: Path) -> dict[str, Cue]:
 class ProgrammeMusic:
     """A candidate file is never a publication. Swap only a fully verified manifest."""
 
-    def __init__(self, config, cache: Path):
+    def __init__(self, config, store):
         self.path = config.data_dir / "programme-music.toml" if config.data_dir else None
-        self.cache = cache
+        self.store = store
+        self.cache = store.audio_dir
         self.revision = None
         self.library: dict[str, Cue] = {}
         self.error = False
@@ -135,14 +138,17 @@ class ProgrammeMusic:
             library = await asyncio.to_thread(_load, self.path, self.cache) if revision else {}
             if LiveConfig._stamp(self.path) != revision:
                 return
-        except (OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
+            self.store.credit_signal_masters({
+                cue.filename: cue.sha256 for cue in library.values() if cue.kind is MusicKind.SIGNAL
+            })
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error) as exc:
             if not self.error:
                 LOG.warning("Programme music unavailable (%s)", type(exc).__name__)
             self.error, self.library = True, {}
             return
         self.revision, self.library, self.error = revision, library, False
 
-    def lookup(self, channel, *, show=None):
+    def lookup(self, channel, *, show=None, excluded=frozenset()):
         if not self.library or LiveConfig._stamp(self.path) != self.revision:
             return None
         for cue in self.library.values():
@@ -151,7 +157,7 @@ class ProgrammeMusic:
             if isinstance(cue.timing, Opening):
                 if not show or (cue.timing.hour, cue.timing.programme) != (show.start_hour, show.title):
                     continue
-            elif show:
+            elif show or cue.sha256 in excluded or cue.filename in excluded:
                 continue
             if self.available(cue.filename):
                 return cue
@@ -178,19 +184,20 @@ class ProgrammeMusic:
             return min(end, cue.handoff(segment["started_at"], now))
         return end
 
-    def opening(self, store, ch, show, start, end, now, previous_tick):
+    def opening(self, ch, show, start, end, now, previous_tick):
         cue = self.lookup(ch.id, show=show)
         if not cue:
             return None
         # Only an observed transition or the end of its booked announcements
         # can offer the slot. Reconnection, a roster edit and STOP are not starts.
-        if not store.opening_available(ch.id, start, end, now, previous_tick, cue.seconds):
+        if not self.store.opening_available(ch.id, start, end, now, previous_tick, cue.seconds):
             return None
         return cue
 
-    def start(self, store, cue, *, now, until, programme, station, opening_at=None):
+    def start(self, cue, *, now, until, programme, station, opening_at=None):
         if until <= now or not self.available(cue.filename):
             return None
+        store = self.store
         with store.transaction():
             if store.current_segment(cue.channel):
                 return None
@@ -208,5 +215,6 @@ class ProgrammeMusic:
                                           fill=FillSource.STATION)
             if not segment:
                 raise RuntimeError("The station could not start its instrumental recording")
-            store.record_station_play(segment, cue.kind.value, None, until)
+            store.record_station_play(segment, cue.kind.value, None, until,
+                                      original_sha256=cue.sha256 if cue.kind is MusicKind.SIGNAL else None)
             return segment

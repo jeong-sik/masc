@@ -80,6 +80,106 @@ sha256 = "{self.signal}"
         return await self.air.speak(actor="host-b", channel="cinema", consent=True,
                                     text="여기부터 첫 말을 시작합니다.", **extra)
 
+    def limit_songs(self, *rules):
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", "\n".join(("[station]", *rules)), 1,
+        ))
+        self.config.reload_strict()
+
+    async def test_one_day_signal_does_not_restart_under_a_new_name_or_after_reopening(self):
+        self.limit_songs("one_play_per_day = true")
+        first = await self.at(_kst_ts(16, 12))
+        self.assertEqual(first["title"], "Blue signal")
+        second = await self.at(first["ends_at"])
+        self.assertEqual(second["title"], "Usual")
+        self.listing.write_text(self.plan.replace("Blue signal", "Renamed").replace("bpm = 80", "bpm = 85"))
+        await self.boot()
+        self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(second["ends_at"]))["title"], "Usual")
+        self.assertEqual((await self.at(first["started_at"] + 86400))["title"], "Renamed")
+
+    async def test_signal_credits_the_master_at_first_sound_and_respects_a_rolling_window(self):
+        self.limit_songs("one_play_per_day = true", "song_cooldown_hours = 30")
+        start = _kst_ts(16, 30)
+        first = await self.at(start)
+        self.assertEqual(first["title"], "Blue signal")
+        self.assertIn("vault:" + self.signal, self.air.scripts.reserved_tracks("cinema", start + 1))
+        self.assertNotIn("vault:" + self.signal, self.air.scripts.reserved_tracks("main", start + 1))
+        self.assertEqual(self.store.song_start_times("cinema", start, start + 10), [start])
+        self.assertEqual((await self.at(start + 86400))["title"], "Usual")
+        self.assertNotIn("vault:" + self.signal, self.air.scripts.reserved_tracks("cinema", start + 30 * 3600))
+
+    async def test_an_earlier_listener_original_also_rests_as_a_signal(self):
+        self.limit_songs("one_play_per_day = true")
+        start = _kst_ts(16, 30)
+        item = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, speaker="host-b",
+                                          duration=60, now=start - 85)
+        self.store.start_segment(item["id"], start - 85)
+        self.store.finish_segment(item["id"], SegmentStatus.FINISHED, start - 25)
+        self.store.issue_listener_interval(item["id"], self.signal, "f" * 64, start - 80, 5)
+        self.assertEqual((await self.at(start))["title"], "Usual")
+
+    async def test_legacy_signal_uses_the_verified_master_and_rests_as_a_station_song(self):
+        self.limit_songs("one_play_per_day = true")
+        first = await self.at(_kst_ts(16, 30))
+        self.store.db.execute("UPDATE station_plays SET original_sha256=NULL WHERE segment_id=?", (first["id"],))
+        await self.boot(original=True)
+        self.air.reconcile_on_boot()
+        credit = self.store.db.execute(
+            "SELECT original_sha256 FROM station_plays WHERE segment_id=?", (first["id"],),
+        ).fetchone()
+        self.assertEqual(credit[0], self.signal)
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, StationClip(
+            "Same master", "Intro", "station-song.mp3", 31, 4, Rotation("original"), self.signal,
+        )])
+        self.assertEqual((await self.at(first["ends_at"]))["title"], "Usual")
+
+    async def test_a_station_song_blocks_the_same_signal_even_if_the_introduction_differs(self):
+        self.limit_songs("one_play_per_day = true")
+        start = _kst_ts(16, 24)
+        item = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.SPOT, speaker="station",
+                                          audio_file="station-song.mp3", duration=31, now=start - 60)
+        self.store.start_segment(item["id"], start - 60)
+        self.store.record_station_play(item, "original", None, None, original_sha256=self.signal)
+        self.store.db.execute("INSERT INTO interludes(segment_id,music_at) VALUES(?,?)",
+                              (item["id"], start - 56))
+        self.store.finish_segment(item["id"], SegmentStatus.FINISHED, start - 29)
+        self.assertEqual((await self.at(start))["title"], "Usual")
+
+    async def test_immediate_cut_without_elapsed_audio_does_not_consume_the_signal(self):
+        self.limit_songs("one_play_per_day = true")
+        first = await self.at(_kst_ts(16, 20))
+        self.store.finish_segment(first["id"], SegmentStatus.SKIPPED, self.now)
+        self.assertEqual((await self.at(self.now + 10))["title"], first["title"])
+
+    async def test_the_same_master_cannot_appear_twice_in_one_channels_signal_list(self):
+        self.listing.write_text(self.plan + f"""
+[[signal]]
+channel = "cinema"
+title = "Different label"
+bpm = 110
+sha256 = "{self.signal}"
+""")
+        await self.air.music.refresh()
+        self.assertTrue(self.air.music.error)
+        self.assertEqual((await self.at(_kst_ts(16, 12)))["title"], "Usual")
+
+    async def test_published_alternatives_skip_used_signals_until_normal_notices_resume(self):
+        self.limit_songs("one_play_per_day = true")
+        self.listing.write_text(self.plan + f"""
+[[signal]]
+channel = "cinema"
+title = "Green signal"
+bpm = 92
+sha256 = "{self.master(500)}"
+""")
+        await self.air.music.refresh()
+        self.assertFalse(self.air.music.error)
+        first = await self.at(_kst_ts(16, 20))
+        second = await self.at(first["ends_at"])
+        third = await self.at(second["ends_at"])
+        self.assertEqual([x["title"] for x in (first, second, third)], ["Blue signal", "Green signal", "Usual"])
+
     async def test_first_eligible_cut_keeps_booked_spot_and_consumes_opening_once(self):
         await self.boot(campaign=True)
         first = await self.at(self.now)
@@ -132,6 +232,23 @@ sha256 = "{self.signal}"
         self.assertEqual(guest["speaker"], "guest-c")
         self.assertTrue(guest["is_panel"])
         self.assertEqual(self.store.get_segment(signal["id"])["status"], SegmentStatus.FINISHED)
+
+    async def test_a_song_reused_as_a_signal_stays_out_of_both_sides_of_the_answer(self):
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, StationClip(
+            "Also a song", "Intro", "station-song.mp3", 31, 4, Rotation("original"), self.signal,
+        )])
+        opened = await self.at(self.now)
+        await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")
+        await self.at(self.now + 1)
+        question = await self.at(opened["started_at"] + 3.5)
+        notice = await self.at(question["ends_at"])
+        self.assertEqual(notice["title"], "Usual")
+        ask, = self.store.open_panel_asks(channel="cinema")
+        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
+                                   consent=True, text="노래가 시작되기 전의 기침이요.")
+        reply = await self.at(notice["ends_at"])
+        self.assertTrue(reply["is_panel"])
+        self.assertEqual((await self.at(reply["ends_at"]))["title"], "Usual")
 
     async def test_first_tick_spans_boundary_and_stop_before_it_keeps_grace(self):
         start = self.now

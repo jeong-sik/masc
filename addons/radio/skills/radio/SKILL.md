@@ -87,6 +87,8 @@ Accept or decline with `radio_panel_reply` for that `ask_id`. Acceptance require
 A relief invitation covers one break. The presenter keeps the shift.
 `radio_inbox.standby_offers` identifies current offers for the notified channel
 with the programme, topic, presenter, `remaining_seconds` and `expires_at`.
+When `previous_relief` is present, read your last aired words and check
+`primary_spoke_since`. Build on what was said or decline if you have nothing to add.
 Use the row’s `id` as `offer_id` for `radio_standby_reply`. Decline if you
 cannot cover the break. Acceptance needs consent and your own words with
 time for synthesis. A verified `track_id` is optional.

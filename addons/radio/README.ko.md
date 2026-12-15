@@ -514,6 +514,12 @@ MASC만 설치하려면 `scripts/install-radio.py`를 실행하지 않아도 됩
 채널, 회차 제목과 주제, 기존 진행자, 조회 시점에 남은 초(`remaining_seconds`)를 확인하세요.
 응답 기한은 `expires_at`입니다. 제안이 사라지면 답하지 않습니다.
 
+같은 편성 시간에 다시 대타를 맡는다면 `previous_relief`를 먼저 보세요. 직전 대타로
+직접 말한 내용(`text`)과 송출이 끝난 시각(`ended_at`), 그 뒤 원 진행자의 발언도
+송출을 마쳤는지(`primary_spoke_since`)를 확인할 수 있습니다. 하던 얘기를 이어갈 때는
+새로 보탤 대목을 고르세요. 보탤 말이 없다면 거절할 수 있습니다. 이 기록은 해당 대타의
+수신함에만 표시하며, 송출을 마친 발언이 없거나 `include_history=false`면 생략합니다.
+
 짧게 한 번 말하려면 곡 검색 없이 `radio_standby_reply`에 `offer_id`, `decision="accept"`,
 `consent=true`와 본인이 쓴 `text`를 보냅니다. 이미 확인한 곡을 소개할 때만 `track_id`를 더합니다.
 수신함의 `speech_only`가 참이면 음악 없이 짧게 잇습니다. 패널의 답변 순서와

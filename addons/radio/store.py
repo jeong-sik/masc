@@ -3203,6 +3203,35 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM standby_offers WHERE id = ?", (offer_id,)).fetchone()
         return dict(row) if row is not None else None
 
+    def previous_relief(self, offer: dict, now: float) -> dict | None:
+        """The invitee's last completed cover in this slot and assignment."""
+        row = self.db.execute(
+            """SELECT s.text, s.ends_at AS ended_at, EXISTS (
+                   SELECT 1 FROM segments h
+                   WHERE h.channel=s.channel AND h.programme_key=s.programme_key
+                     AND h.speaker=o.primary_host AND h.kind='voice' AND h.is_panel=0
+                     AND h.status='finished' AND h.started_at>=s.ends_at
+                     AND h.ends_at>h.started_at AND h.ends_at<=:now AND NULLIF(h.audio_file,'') IS NOT NULL
+               ) AS spoke
+               FROM segments s JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
+               WHERE s.channel=:channel AND s.programme_key=:programme_key AND s.speaker=:relief_host
+                 AND o.channel=s.channel AND o.programme_key=s.programme_key AND o.slot_start=:slot_start
+                 AND o.relief_host=s.speaker AND o.primary_host=:primary_host AND o.state='accepted'
+                 AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
+                 AND s.started_at>=:slot_start AND s.started_at<:now AND s.ends_at>s.started_at AND s.ends_at<=:now
+                 AND NULLIF(s.audio_file,'') IS NOT NULL AND TRIM(COALESCE(s.text,''))!=''
+                 AND NOT EXISTS (
+                     SELECT 1 FROM segments other
+                     WHERE other.channel=s.channel AND other.started_at>=s.ends_at AND other.started_at<=:now
+                       AND other.programme_key<>s.programme_key
+                 )
+               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
+            {**offer, "now": now},
+        ).fetchone()
+        if row is None:
+            return None
+        return {"text": row["text"], "ended_at": row["ended_at"], "primary_spoke_since": bool(row["spoke"])}
+
     def open_standby_offers(
         self,
         *,

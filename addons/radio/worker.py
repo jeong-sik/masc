@@ -234,6 +234,7 @@ TOOL_SPECS = {
     ),
     "radio_inbox": (
         "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
+        "For a repeat offer, previous_relief gives your last aired cover and whether the presenter spoke since. "
         "Answer host_text, the presenter's spoken line. The private question prompt may differ. "
         "With include_history, follow the actual words in thread_history and revisit panel_opening. "
         "An entry without started_at is still private preparation.",
@@ -1155,14 +1156,18 @@ class RadioWorker:
         for offer in self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10):
             ch = st.channel(offer["channel"])
             show, _, _ = ch.current_show(now, tz)
-            standby_list.append({
+            entry = {
                 **offer,
                 "primary_host_name": st.participant_credit(offer["primary_host"]),
                 "speech_only": self.air.standby_speech_only(ch, offer["programme_key"], now),
                 "show_title": show.title if show else ch.name,
                 "topic": show.topic if show else "",
                 "remaining_seconds": int(offer["expires_at"] - now),
-            })
+            }
+            if include_history and actor is not None and actor == offer["relief_host"]:
+                if previous := self.store.previous_relief(offer, now):
+                    entry["previous_relief"] = previous
+            standby_list.append(entry)
         return {
             "guest": actor,
             "outlet": st.outlet or st.name,

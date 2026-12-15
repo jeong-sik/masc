@@ -1471,6 +1471,76 @@ id = "lounge"''',
         return {"offer_id": offer["id"], "decision": "accept", "consent": True,
                 "text": "Next, {song}.", "track_id": self.track["id"]}
 
+    async def _finish_relief(self, line):
+        offer = self._cover_song()
+        del offer["track_id"]
+        reply = await self._keeper("relief-e", "radio_standby_reply", {**offer, "text": line})
+        self.assertFalse(reply.get("isError"), reply)
+        voice = self.store.current_segment("main")
+        self.clock.now = voice["ends_at"]
+        await self.air.tick()
+        return voice
+
+    async def test_repeat_relief_gets_own_aired_line_with_presenter_context(self):
+        voice = await self._finish_relief("I took the night bus.")
+        self._cover_song()
+
+        async def inbox(**kwargs):
+            response = await self._keeper("relief-e", "radio_inbox", kwargs)
+            offer, = response["structuredContent"]["standby_offers"]
+            return offer
+
+        prior = {"text": voice["text"], "ended_at": voice["ends_at"], "primary_spoke_since": False}
+        self.assertEqual((await inbox())["previous_relief"], prior)
+        self.assertNotIn("previous_relief", await inbox(include_history=False))
+        operator = await self._operator("radio_inbox", {"channel": "main"})
+        self.assertNotIn("previous_relief", operator["structuredContent"]["result"]["standby_offers"][0])
+        status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertNotIn("previous_relief", status["structuredContent"]["channel"]["standby_offers"][0])
+        other = await self._keeper("guest-c", "radio_inbox", {"channel": "main"})
+        self.assertFalse(other["structuredContent"]["standby_offers"])
+
+        # The presenter returned with a question, followed by a guest reply.
+        await self._panel_conversation()
+        for _ in range(2):
+            self.clock.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+        self._cover_song()
+        self.assertEqual((await inbox())["previous_relief"], {**prior, "primary_spoke_since": True})
+
+    async def test_relief_history_does_not_cross_a_programme_or_revive_unheard_audio(self):
+        voice = await self._finish_relief("The last train is gone.")
+        newer = await self._finish_relief("So I walked.")
+        self._cover_song()
+
+        async def history():
+            response = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+            offer, = response["structuredContent"]["standby_offers"]
+            return offer.get("previous_relief")
+
+        self.assertEqual((await history())["text"], newer["text"])
+        self.store.db.execute("UPDATE segments SET status='skipped' WHERE id=?", (newer["id"],))
+        self.assertEqual((await history())["text"], voice["text"])
+        self.store.db.execute("UPDATE segments SET is_panel=1 WHERE id=?", (voice["id"],))
+        self.assertIsNone(await history())
+        self.store.db.execute("UPDATE segments SET is_panel=0, programme_key='elsewhere' WHERE id=?", (voice["id"],))
+        self.assertIsNone(await history())
+
+    async def test_repeat_relief_stops_at_a_different_assignment_even_when_the_key_returns(self):
+        voice = await self._finish_relief("A long way home.")
+        # A free-running channel can return to an earlier programme key.
+        intervening = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.VOICE, duration=voice["duration"], speaker="host-b",
+            programme_key="other", text="A different programme.", audio_file="other.mp3", now=self.clock(),
+        )
+        self.store.start_segment(intervening["id"], self.clock())
+        self.clock.advance(voice["duration"])
+        self.store.finish_segment(intervening["id"], now=self.clock())
+        self._cover_song()
+        inbox = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        offer, = inbox["structuredContent"]["standby_offers"]
+        self.assertNotIn("previous_relief", offer)
+
     async def _panel_conversation(self, *, answer=True):
         asked = await self._keeper("host-a", "radio_speak", {
             "channel": "main", "text": "What changed?", "consent": True, "ask_guest": "guest-c",

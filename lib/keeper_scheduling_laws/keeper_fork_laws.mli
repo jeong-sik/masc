@@ -1,0 +1,85 @@
+
+val negb : bool -> bool
+
+val fst : ('a1 * 'a2) -> 'a1
+
+
+
+module Nat :
+ sig
+ end
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+val free : ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) -> bool
+
+val pick :
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> ('a1 * 'a2) list -> ('a1 * 'a2)
+  option
+
+type scope =
+| Private
+| Scoped
+
+type clearance =
+| Authorized
+| Revoked
+| Stale
+| Unreadable
+
+type delivery =
+| Accepted
+| Already_accepted
+| Not_confirmed
+
+type basis =
+| Same_basis
+| Changed_basis
+| Missing_basis
+
+type relevance =
+| Current
+| Historical
+
+val relevance_of : basis -> relevance
+
+type ('draft, 'receipt, 'problem) outcome =
+| Proposed of 'draft
+| Applied of 'draft * 'receipt
+| Failed of 'problem
+| Cancelled
+| Uncertain of 'draft * 'problem
+
+type ('draft, 'receipt, 'problem) phase =
+| Waiting
+| Running
+| Stopping
+| Dispatching of 'draft
+| Ready of ('draft, 'receipt, 'problem) outcome
+| Joined of ('draft, 'receipt, 'problem) outcome
+
+type ('draft, 'receipt, 'problem) action =
+| Start
+| Stop
+| Stopped
+| Return of 'draft
+| Dispatch of 'draft * clearance
+| Confirm of 'receipt
+| Reject of 'problem
+| Unknown of 'problem
+| Recover of 'problem
+| Join of delivery
+
+val occupied : ('a1, 'a2, 'a3) phase -> bool
+
+val settled : ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) outcome option
+
+val step :
+  scope -> ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) action -> ('a1, 'a2, 'a3)
+  phase option
+
+val transition :
+  ('a4 -> 'a4 -> bool) -> scope -> 'a4 -> 'a4 -> ('a1, 'a2, 'a3) phase ->
+  ('a1, 'a2, 'a3) action -> ('a1, 'a2, 'a3) phase option

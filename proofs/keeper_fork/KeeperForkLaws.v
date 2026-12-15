@@ -1,0 +1,384 @@
+(** A Keeper has one author of its history. A fork can only return an
+    immutable pocket. A scoped fork may also offer one decision to the
+    authority that issued its event. That authority still owns the effect.
+
+    The store supplies waiting rows in ticket order, all occupied keys
+    (including cancellation in progress), an immutable scope, and a CAS on
+    the observed row. Keys and identities are opaque. No clocks enter here. *)
+From Coq Require Import List Bool PeanoNat Lia.
+Import ListNotations.
+
+Section Admission.
+Context {key ticket : Type}.
+Variable same : key -> key -> bool.
+
+Definition free (occupied : list key) (r : key * ticket) : bool :=
+  negb (existsb (same (fst r)) occupied).
+
+Definition pick (slots : nat) (occupied : list key) (waiting : list (key * ticket)) :=
+  if length occupied <? slots then find (free occupied) waiting else None.
+
+Theorem pick_first slots occupied waiting r :
+  pick slots occupied waiting = Some r <->
+    length occupied < slots /\ free occupied r = true /\
+    exists prefix tail, waiting = prefix ++ r :: tail /\
+      Forall (fun x => free occupied x = false) prefix.
+Proof.
+  unfold pick. destruct (length occupied <? slots) eqn:E.
+  - apply Nat.ltb_lt in E. split.
+    + revert r. induction waiting as [|a rest IH]; intros r H; simpl in H.
+      * discriminate.
+      * destruct (free occupied a) eqn:F.
+        -- inversion H; subst. repeat split; auto. exists [], rest. auto.
+        -- specialize (IH r H) as (_ & R & p & t & -> & All).
+           split; auto. split; auto. exists (a :: p), t. simpl. auto.
+    + intros (_ & R & p & t & -> & All). induction All; simpl.
+      * rewrite R. reflexivity.
+      * rewrite H. exact IHAll.
+  - apply Nat.ltb_ge in E. split; [discriminate | intros (H & _); lia].
+Qed.
+
+Theorem within_capacity slots occupied waiting r :
+  pick slots occupied waiting = Some r ->
+  length (fst r :: occupied) <= slots.
+Proof. rewrite pick_first. simpl. intuition lia. Qed.
+
+Theorem no_conflict slots occupied waiting r k :
+  pick slots occupied waiting = Some r ->
+  In k occupied -> same (fst r) k = false.
+Proof.
+  rewrite pick_first. intros (_ & F & _) InK. unfold free in F.
+  destruct (same (fst r) k) eqn:E; [|reflexivity].
+  assert (existsb (same (fst r)) occupied = true) by
+    (apply existsb_exists; exists k; auto).
+  rewrite H in F. discriminate.
+Qed.
+
+Theorem no_idle_slot slots occupied waiting :
+  pick slots occupied waiting = None <->
+    slots <= length occupied \/ Forall (fun r => free occupied r = false) waiting.
+Proof.
+  unfold pick. destruct (length occupied <? slots) eqn:E.
+  - apply Nat.ltb_lt in E. induction waiting as [|a rest IH]; simpl.
+    + intuition.
+    + destruct (free occupied a) eqn:F.
+      * split; [discriminate|]. intros [L|A]; [lia|inversion A; congruence].
+      * rewrite IH. split.
+        -- intros [L|A]; auto.
+        -- intros [L|A]; [auto|inversion A; auto].
+  - apply Nat.ltb_ge in E. intuition.
+Qed.
+
+Theorem preserves_unique slots occupied waiting r :
+  (forall k, same k k = true) -> NoDup occupied ->
+  pick slots occupied waiting = Some r -> NoDup (fst r :: occupied).
+Proof.
+  intros Refl Distinct P. constructor; auto.
+  intro H. pose proof (no_conflict _ _ _ _ _ P H). rewrite Refl in H0. discriminate.
+Qed.
+
+Theorem same_key_fifo slots occupied p k t u tail :
+  length occupied < slots ->
+  Forall (fun x => free occupied x = false) p ->
+  free occupied (k,t) = true ->
+  pick slots occupied (p ++ (k,t) :: (k,u) :: tail) = Some (k,t).
+Proof. intros. apply pick_first. repeat split; auto. now exists p, ((k,u)::tail). Qed.
+
+End Admission.
+
+(** The adapter only supplies [Authorized] after rechecking the original
+    target, its revision and current authority. An ordinary thought cannot
+    begin an effect, even with that witness. *)
+Inductive scope := Private | Scoped.
+Inductive clearance := Authorized | Revoked | Stale | Unreadable.
+Inductive delivery := Accepted | Already_accepted | Not_confirmed.
+Inductive basis := Same_basis | Changed_basis | Missing_basis.
+Inductive relevance := Current | Historical.
+
+Definition relevance_of (b : basis) :=
+  match b with Same_basis => Current | Changed_basis | Missing_basis => Historical end.
+
+Theorem current_iff b : relevance_of b = Current <-> b = Same_basis.
+Proof. destruct b; simpl; split; congruence. Qed.
+
+Inductive outcome (draft receipt problem : Type) :=
+| Proposed (d : draft)
+| Applied (d : draft) (r : receipt)
+| Failed (p : problem)
+| Cancelled
+| Uncertain (d : draft) (p : problem).
+
+Arguments Proposed {draft receipt problem}.
+Arguments Applied {draft receipt problem}.
+Arguments Failed {draft receipt problem}.
+Arguments Cancelled {draft receipt problem}.
+Arguments Uncertain {draft receipt problem}.
+
+Inductive phase (draft receipt problem : Type) :=
+| Waiting
+| Running
+| Stopping
+| Dispatching (d : draft)
+| Ready (o : outcome draft receipt problem)
+| Joined (o : outcome draft receipt problem).
+
+Arguments Waiting {draft receipt problem}.
+Arguments Running {draft receipt problem}.
+Arguments Stopping {draft receipt problem}.
+Arguments Dispatching {draft receipt problem}.
+Arguments Ready {draft receipt problem}.
+Arguments Joined {draft receipt problem}.
+
+Inductive action (draft receipt problem : Type) :=
+| Start
+| Stop
+| Stopped
+| Return (d : draft)
+| Dispatch (d : draft) (auth : clearance)
+| Confirm (r : receipt)
+| Reject (p : problem)
+| Unknown (p : problem)
+| Recover (p : problem)
+| Join (ack : delivery).
+
+Arguments Start {draft receipt problem}.
+Arguments Stop {draft receipt problem}.
+Arguments Stopped {draft receipt problem}.
+Arguments Return {draft receipt problem}.
+Arguments Dispatch {draft receipt problem}.
+Arguments Confirm {draft receipt problem}.
+Arguments Reject {draft receipt problem}.
+Arguments Unknown {draft receipt problem}.
+Arguments Recover {draft receipt problem}.
+Arguments Join {draft receipt problem}.
+
+Section Life.
+Context {D R P : Type}.
+Local Notation state := (phase D R P).
+Local Notation event := (action D R P).
+Local Notation result := (outcome D R P).
+
+Definition occupied (s : state) :=
+  match s with
+  | Running | Stopping | Dispatching _ => true
+  | Waiting | Ready _ | Joined _ => false
+  end.
+
+Definition settled (s : state) : option result :=
+  match s with
+  | Ready o | Joined o => Some o
+  | Waiting | Running | Stopping | Dispatching _ => None
+  end.
+
+(** [Recover] is for an exited writer. Only a model run, with no effect
+    intent, may be recomputed. [Reject] after dispatch requires proof that
+    the destination refused before its effect. *)
+Definition step (mode : scope) (s : state) (a : event) : option state :=
+  match s, a with
+  | Waiting, Start => Some Running
+  | Waiting, Stop => Some (Ready Cancelled)
+  | Running, Stop => Some Stopping
+  | Stopping, Stopped | Stopping, Recover _ => Some (Ready Cancelled)
+  | Running, Recover _ => Some Waiting
+  | Running, Return d => Some (Ready (Proposed d))
+  | Running, Dispatch d Authorized =>
+      match mode with Scoped => Some (Dispatching d) | Private => None end
+  | Running, Reject p | Dispatching _, Reject p => Some (Ready (Failed p))
+  | Dispatching d, Confirm r => Some (Ready (Applied d r))
+  | Dispatching d, Unknown p | Dispatching d, Recover p =>
+      Some (Ready (Uncertain d p))
+  | Ready o, Join Accepted | Ready o, Join Already_accepted => Some (Joined o)
+  | _, _ => None
+  end.
+
+Theorem dispatch_iff mode s a d :
+  step mode s a = Some (Dispatching d) <->
+    mode = Scoped /\ s = Running /\ a = Dispatch d Authorized.
+Proof.
+  destruct mode, s, a; try destruct auth; try destruct ack;
+    simpl; split; intros; intuition congruence.
+Qed.
+
+Theorem applied_iff mode s a d r :
+  step mode s a = Some (Ready (Applied d r)) <->
+    s = Dispatching d /\ a = Confirm r.
+Proof.
+  destruct mode, s, a; try destruct auth; try destruct ack;
+    simpl; split; intros; intuition congruence.
+Qed.
+
+Theorem join_iff mode s a o :
+  step mode s a = Some (Joined o) <->
+    s = Ready o /\ (a = Join Accepted \/ a = Join Already_accepted).
+Proof.
+  destruct mode, s, a; try destruct auth; try destruct ack;
+    simpl; split; intros; intuition congruence.
+Qed.
+
+Theorem failed_delivery_keeps_evidence mode o :
+  step mode (Ready o) (Join Not_confirmed) = None.
+Proof. reflexivity. Qed.
+
+Theorem cancellation_holds_slot mode :
+  step mode Running Stop = Some Stopping /\ occupied Stopping = true /\
+  forall a t, step mode Stopping a = Some t -> t = Ready Cancelled.
+Proof. repeat split. destruct a; simpl; congruence. Qed.
+
+Theorem stop_cannot_erase_effect mode d :
+  step mode (Dispatching d) Stop = None.
+Proof. reflexivity. Qed.
+
+Theorem exited_writer mode d p :
+  step mode Running (Recover p) = Some Waiting /\
+  step mode Stopping (Recover p) = Some (Ready Cancelled) /\
+  step mode (Dispatching d) (Recover p) = Some (Ready (Uncertain d p)).
+Proof. auto. Qed.
+
+(** Repeated commands or lost races cannot advance an invalid transition. *)
+Definition apply (mode : scope) (s : state) (a : event) : state :=
+  match step mode s a with Some t => t | None => s end.
+
+Fixpoint run (mode : scope) (s : state) (actions : list event) :=
+  match actions with
+  | [] => s
+  | a :: more => run mode (apply mode s a) more
+  end.
+
+Theorem joined_fixed mode o events : run mode (Joined o) events = Joined o.
+Proof. induction events; simpl; auto. Qed.
+
+Theorem result_immutable mode s o events :
+  settled s = Some o -> settled (run mode s events) = Some o.
+Proof.
+  revert s. induction events as [|a events IH]; simpl; auto.
+  intros s H. apply IH. destruct s; simpl in H; try discriminate.
+  - destruct a; try destruct ack; exact H.
+  - exact H.
+Qed.
+
+Theorem eventually_joined mode o events ack rest :
+  (ack = Accepted \/ ack = Already_accepted) ->
+  run mode (Ready o) (events ++ Join ack :: rest) = Joined o.
+Proof.
+  intros A. induction events as [|a events IH].
+  - destruct A; subst; simpl; apply joined_fixed.
+  - simpl. destruct a; try destruct ack0; try exact IH; apply joined_fixed.
+Qed.
+
+(** Count only actions whose transition succeeded. This includes retries,
+    duplicate cancellations and arbitrary crashes in the trace. *)
+Definition emits (s t : state) : nat :=
+  match s,t with Ready _, Joined _ => 1 | _,_ => 0 end.
+
+Definition sends (s t : state) : nat :=
+  match s,t with Running, Dispatching _ => 1 | _,_ => 0 end.
+
+Definition can_emit (s : state) : nat :=
+  match s with Joined _ => 0 | _ => 1 end.
+
+Definition can_send (s : state) : nat :=
+  match s with Waiting | Running => 1 | _ => 0 end.
+
+Fixpoint count (mark : state -> state -> nat) mode (s : state) (events : list event) :=
+  match events with
+  | [] => 0
+  | a :: more => let t := apply mode s a in mark s t + count mark mode t more
+  end.
+
+Lemma decrease mark credit mode :
+  (forall s a, mark s (apply mode s a) + credit (apply mode s a) <= credit s) ->
+  forall events s, count mark mode s events <= credit s.
+Proof.
+  intros H events. induction events as [|a events IH]; simpl; intros s; [lia|].
+  specialize (H s a). specialize (IH (apply mode s a)). lia.
+Qed.
+
+Theorem join_at_most_once mode events s :
+  count emits mode s events <= can_emit s.
+Proof.
+  apply decrease. intros t a. destruct t, a, mode; try destruct ack;
+    try destruct auth; simpl; lia.
+Qed.
+
+Theorem effect_at_most_once mode events s :
+  count sends mode s events <= can_send s.
+Proof.
+  apply decrease. intros t a. destruct t, a, mode; try destruct ack;
+    try destruct auth; simpl; lia.
+Qed.
+
+Theorem no_replay mode d events : count sends mode (Dispatching d) events = 0.
+Proof. pose proof (effect_at_most_once mode events (Dispatching d)). simpl in *. lia. Qed.
+
+End Life.
+
+(** A result carries its original branch point. The owner appends at the
+    present tail, even if more work has been committed since the fork.
+    [known] is the exact identity lookup by the queue and reaction ledger.
+    These laws describe the timeline projection, not provider execution. *)
+Section History.
+Context {id context body : Type}.
+Variable same : id -> id -> bool.
+Local Notation pocket := (id * context * body)%type.
+
+Definition known (i : id) (history : list pocket) :=
+  existsb (fun entry => same i (fst (fst entry))) history.
+
+Definition append_once (history : list pocket) (entry : pocket) :=
+  if known (fst (fst entry)) history then history else history ++ [entry].
+
+Theorem preserves_prefix (history : list pocket) entry :
+  exists tail, append_once history entry = history ++ tail.
+Proof.
+  unfold append_once. destruct (known _ _).
+  - now exists []; rewrite app_nil_r.
+  - now exists [entry].
+Qed.
+
+Theorem frozen_origin history i original decision :
+  known i history = false ->
+  append_once history (i, original, decision) = history ++ [(i, original, decision)].
+Proof. unfold append_once. simpl. now intros ->. Qed.
+
+Theorem replay_idempotent history i old new x y :
+  same i i = true ->
+  append_once (append_once history (i,old,x)) (i,new,y) = append_once history (i,old,x).
+Proof.
+  intro E. unfold append_once. simpl. destruct (known i history) eqn:K.
+  - now rewrite K.
+  - unfold known. rewrite existsb_app. simpl. rewrite E, orb_true_r. reflexivity.
+Qed.
+
+Theorem independent_join history i j orig_i orig_j x y :
+  known i history = false -> known j history = false -> same i j = false ->
+  append_once (append_once history (j,orig_j,y)) (i,orig_i,x) =
+  history ++ [(j,orig_j,y); (i,orig_i,x)].
+Proof.
+  intros I J E. rewrite (frozen_origin _ _ _ _ J).
+  rewrite frozen_origin.
+  - rewrite <- app_assoc. reflexivity.
+  - unfold known in *. rewrite existsb_app. simpl. now rewrite E,I.
+Qed.
+End History.
+
+(** A stale process may be holding [Running] from a previous claim.
+    Comparing phase alone permits an ABA across recovery. The observed
+    revision names the whole row and changes at every successful write. *)
+Section Fence.
+Context {D R P version : Type}.
+Variable equal : version -> version -> bool.
+
+Definition transition mode (current expected : version) (s : phase D R P) a :=
+  if equal current expected then step mode s a else None.
+
+Theorem stale_writer_rejected mode current expected s a :
+  equal current expected = false -> transition mode current expected s a = None.
+Proof. unfold transition. now intros ->. Qed.
+
+Theorem exact_transition mode current expected s a next :
+  transition mode current expected s a = Some next <->
+  equal current expected = true /\ step mode s a = Some next.
+Proof.
+  unfold transition. destruct (equal current expected); intuition congruence.
+Qed.
+End Fence.

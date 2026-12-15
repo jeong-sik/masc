@@ -770,6 +770,23 @@ test("a returning voice still checks its first sample if decoding crosses the na
   }
 });
 
+test("a changed recording in the same slot does not inherit the previous silent lead", async () => {
+  const r = receiver();
+  r.radio.sync(station(100.25, voice(30, 0.25)));
+  await flush();
+  const interrupted = r.decodes.shift();
+  r.radio.sync(bridge(100.45));
+  r.radio.sync({ ...station(110, null), continuity: true });
+  interrupted(speech(30));
+  await flush();
+  r.radio.sync(station(112, { ...voice(30, 12), audio_url: "/voice/voice_sample02.mp3" }));
+  await flush();
+  r.decodes.shift()(speech(30));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [12]);
+  r.radio.stop();
+});
+
 test("a suspended station break remembers the spoken voice but retires its old clock", async () => {
   const r = receiver();
   r.radio.sync(station(95, song(20)));

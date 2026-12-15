@@ -215,6 +215,7 @@
     return {
       now: awaitingFirstSnapshot ? now : anchor?.now ?? now,
       id: anchor?.id,
+      url: anchor?.url,
       played,
       witnessed: !awaitingFirstSnapshot && !played && anchor?.witnessed,
       joined: !awaitingFirstSnapshot && !played ? anchor?.joined : null,
@@ -3054,7 +3055,9 @@
       // Keep the first observed position through repeated polls, including
       // when a break interrupts decoding. A tab return is a new live join.
       if (stamp && !onAir.continuity && !awaitingFirstSnapshot && seg?.kind === "voice" && stamp.id === seg.id) {
-        const same = last?.id === seg.id;
+        // A replacement recording in the same slot can have a different opening.
+        stamp.url = seg.audio_url;
+        const same = last?.id === seg.id && last.url === stamp.url;
         stamp.joined = same && Number.isFinite(last.joined) ? last.joined : seg.elapsed + observedDrift;
         stamp.recovered = same && Boolean(recovery || last.recovered);
       }

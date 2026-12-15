@@ -15,6 +15,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import time
 import tomllib
@@ -42,6 +43,7 @@ WIDEST_ID = 2 ** 53
 CABLED = {"action_id", "refs", "subject_key", "source_event_id", "patch_id", "cable_id"}
 NONE_OR_ROUND = ({"kind"}, {"kind", "round"})
 FAILURE = "io.github.jeong-sik/masc.lane.failure"
+SEAT = re.compile(r"[a-z0-9._-]{1,128}")
 _T = TypeVar("_T")
 
 
@@ -248,11 +250,18 @@ class Worker:
         """One exported tool, as a Keeper called it. The host names the caller,
         and that name is the seat. A write answers with the table as the caller
         then sees it."""
+        # A verified webhook delivery is optional in the envelope. This table binds no source.
+        if isinstance(args, dict) and "webhook_event_id" in args:
+            raise Refusal("this table binds no sources")
         typed = exact(args, {"tool", "arguments", "caller"}, "lane_call arguments")
         caller = object_arg(typed["caller"], "caller")
         if caller.get("kind") != "keeper":
             raise Refusal("a Keeper identity is required")
+        # The name is a Keeper's: what a Keeper declaration may hold, and so text
+        # every later write can keep. Anything else seats nobody.
         seat = string(caller.get("name"), "caller.name")
+        if not SEAT.fullmatch(seat):
+            raise Refusal("the caller is not named as a Keeper is")
         arguments = object_arg(typed["arguments"], "arguments")
         now = time.time()
 
@@ -286,12 +295,17 @@ class Worker:
         if isinstance(outcome, Refused):
             raise Refusal(outcome.reason)
         self.prepared(outcome)
+        after = fold((*self.flow.read_events(), *outcome))
+        seen = exports.view(None if after is None else after, seat)
+        # Measured before anything is written, as the operator's reply is.
+        if len((reply(WIDEST_ID, tool_result(seen, "the table")) + "\n").encode("utf-8")) > self.max_reply_bytes:
+            raise TooLarge()
         try:
             self.flow.log.append(list(outcome))
         except OSError as error:
             # The line may or may not be on disk.
             raise Unkept(str(error)) from error
-        return exports.view(self.flow.table(), seat)
+        return seen
 
     def exported(self, request_id: str) -> dict[str, object]:
         path = self.flow.log_path()

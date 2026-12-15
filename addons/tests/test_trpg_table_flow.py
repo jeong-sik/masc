@@ -17,7 +17,8 @@ sys.path.insert(0, str(PACKAGE.parent))
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED, dealt  # noqa: E402
 from narrate import Fits  # noqa: E402
-from rules import Ability, Abilities, Member, max_hp  # noqa: E402
+from projection import rows  # noqa: E402
+from rules import Ability, Abilities, Member, abilities_problem, max_hp  # noqa: E402
 from table import Log, Table  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
@@ -158,19 +159,32 @@ class TakingSeats(unittest.TestCase):
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["exact_output"])
 
     def test_the_first_declaration_seats_the_keeper_with_the_scores_it_was_dealt(self):
-        assert isinstance(self.table.declare("brin"), e.Declared)
+        outcome = self.table.flow.declare("brin", "문을 찬다", Ability.STR, 4.0)
+        # One line holds the seat and the declaration, each once: two rows of one identity
+        # would make the host refuse every later observation of the table.
+        self.assertEqual([type(line).__name__ for line in outcome], ["SeatJoined", "Declared"])
+        self.table.flow.log.append(list(outcome))
         seed = self.table.table().seed
         scores = dealt(seed, "brin")
-        self.assertEqual([type(line).__name__ for line in self.table.flow.read_events()][-2:],
-                         ["SeatJoined", "Declared"])
+        self.assertEqual(len(self.table.table().characters), 1)
+        rows_of = [row for row in rows(self.table.table()) if row["lane_id"] == "trpg/characters"]
+        self.assertEqual([row["subject_id"] for row in rows_of], [f"{self.table.table().campaign_id}/brin"])
         brin = self.table.table().member("brin")
         assert brin is not None
         self.assertEqual((brin.name, brin.operator, brin.abilities, brin.hp, brin.items),
                          ("brin", False, scores, max_hp(scores), ()))
         # The same campaign and seat are always dealt the same scores, each from four dice with one left out.
         self.assertEqual(dealt(seed, "brin"), scores)
-        self.assertTrue(all(3 <= score <= 18 for score in scores.to_json().values()))
         self.assertNotEqual(dealt(seed, "kiri"), scores)
+
+    def test_every_seat_of_every_campaign_is_dealt_scores_it_could_have_brought_to_the_open(self):
+        dealt_scores = [score for seed in range(300) for seat in ("brin", "kiri", "trpg-kiri", "me.2")
+                        for score in dealt(seed, seat).to_json().values()]
+        # Six ability dice: the least four of them make 3 and the most 18.
+        self.assertEqual((min(dealt_scores), max(dealt_scores)), (3, 18))
+        for seed in range(300):
+            for seat in ("brin", "kiri", "trpg-kiri"):
+                self.assertIsNone(abilities_problem(dealt(seed, seat)), (seed, seat))
 
     def test_a_table_opened_with_its_party_seats_nobody_else(self):
         with tempfile.TemporaryDirectory() as state:

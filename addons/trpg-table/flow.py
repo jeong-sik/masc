@@ -23,6 +23,7 @@ import events as e
 
 SKIPPED = "holds back and does nothing this round"
 ABILITY_DICE = 4
+ABILITY_DIE = 6
 
 
 def dealt(seed: int, seat: str) -> Abilities:
@@ -30,7 +31,7 @@ def dealt(seed: int, seat: str) -> Abilities:
     ability, four dice with the lowest left out. The same campaign and seat
     are always dealt the same scores."""
     def score(ability: Ability) -> int:
-        dice = sorted(random.Random(f"{seed}:scores:{seat}:{ability.value}").randrange(1, DIE + 1)
+        dice = sorted(random.Random(f"{seed}:scores:{seat}:{ability.value}").randrange(1, ABILITY_DIE + 1)
                       for _ in range(ABILITY_DICE))
         return sum(dice[1:])
 
@@ -160,7 +161,7 @@ class Flow:
             return Refused("a declaration says what the character sets out to do")
         declared = e.Declared(table.round_no, seat, intent.strip(), ability,
                               self.roll(table, member, ability, table.scene.dc), now)
-        return (*joined, *self.after((*joined, declared), declared, now))
+        return self.after((*joined, declared), declared, now)
 
     def resolve(self, now: float, round_no: int | None = None) -> Outcome:
         """Close the round. The next scene is asked for at once, or once the

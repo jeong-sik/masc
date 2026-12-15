@@ -275,6 +275,13 @@ class OverStdio(unittest.TestCase):
         modifier = (you["abilities"]["dex"] - 10) // 2
         self.assertEqual((declaration["die"] is not None, declaration["total"], declaration["success"]),
                          (True, declaration["die"] + modifier, declaration["die"] + modifier >= 12))
+        # The table the host observes has one row for the seat that sat down, as the Keeper's reply has.
+        observed = self.worker.observe()
+        identifiers = [row["id"] for row in observed["rows"]]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
+        self.assertEqual([row["subject_id"].rsplit("/", 1)[-1] for row in
+                          self.worker.lanes(observed)["trpg/characters"]], ["trpg-kiri"])
+        self.assertEqual([member["seat"] for member in self.seen("trpg-kiri", "trpg_table", {})["party"]], ["trpg-kiri"])
         again = self.worker.keeper("trpg-kiri", "trpg_turn", {"intent": "다시 찬다", "ability": "dex"})
         self.assertEqual((again["isError"], again["structuredContent"], again["_meta"]),
                          (True, {"code": "refused", "message": "trpg-kiri already declared this round"}, REFUSED))
@@ -309,6 +316,18 @@ class OverStdio(unittest.TestCase):
                 reply = self.worker.call("lane_call", {"tool": "trpg_table", "arguments": {}, "caller": caller})
                 self.assertEqual((reply["isError"], reply["structuredContent"]["message"], reply["_meta"]),
                                  (True, "a Keeper identity is required", REFUSED))
+
+    def test_a_caller_that_is_not_named_as_a_keeper_is_refused_and_the_worker_lives(self):
+        for caller in ("\ud800", "BRIN", "brin ", "a" * 129, "", "브린", "brin\n"):
+            with self.subTest(caller=caller):
+                reply = self.worker.keeper(caller, "trpg_table", {})
+                self.assertEqual((reply["isError"], reply["structuredContent"], reply["_meta"]),
+                                 (True, {"code": "refused", "message": "the caller is not named as a Keeper is"}, REFUSED))
+        self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+        # The table binds no source, so a verified webhook delivery is not for it.
+        reply = self.worker.call("lane_call", {"tool": "trpg_table", "arguments": {},
+                                              "caller": {"kind": "keeper", "name": "brin"}, "webhook_event_id": "wh-1"})
+        self.assertEqual(reply["structuredContent"]["message"], "this table binds no sources")
 
     def test_the_operator_takes_a_seat_at_a_table_a_keeper_opened(self):
         self.opened_by_a_keeper()

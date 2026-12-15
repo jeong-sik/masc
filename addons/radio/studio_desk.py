@@ -59,7 +59,11 @@ class StudioDesk:
         })
 
     def _revision(self, row):
-        return identity(row["nonce"], self._wiring())
+        return identity(row["nonce"], self._wiring(), {name: asdict(port) for name, port in self._ports().items()})
+
+    def _roles(self, args):
+        after = slug(args["after_role"], "role cursor") if "after_role" in args else None
+        return [(key, port) for key, port in sorted(self._ports().items()) if after is None or key > after]
 
     def _port(self, name):
         port = self._ports().get(slug(name, "studio role"))
@@ -88,7 +92,7 @@ class StudioDesk:
         return {"role": row["role"], "delivery_id": delivery, "state": state}
 
     def _history(self, args):
-        before = require_int(args["before"], "before", minimum=1) if "before" in args else None
+        before = require_int(args["before"], "before", minimum=1, maximum=2**63 - 1) if "before" in args else None
         rows = self.db.execute(
             """SELECT id,role,actor,decision,text,backchannel,next_role FROM radio_studio_turns
                WHERE (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?""",
@@ -105,9 +109,10 @@ class StudioDesk:
         return {
             "revision": self._revision(row), "studio_id": row["studio_id"], "topic": row["topic"],
             "handoff": bool(row["handoff"]), "pending": self._pending(row), **self._history(args),
+            "next_after_role": None,
             "ports": [{"role": name, "label": port.label, "installed": port.binding in self.air.wired_outputs,
                        "output": f"addon:{self.installation}/{self.installation}.out.{port.binding}"}
-                      for name, port in self._ports().items()],
+                      for name, port in self._roles(args)],
         }
 
     def _retire(self, row):
@@ -135,7 +140,7 @@ class StudioDesk:
     def operate(self, args, mark_effect):
         op = Operation(require_enum(args["action"], "action", set(Operation)))
         if op == Operation.STATUS:
-            fields(args, ("action",), ("before",))
+            fields(args, ("action",), ("before", "after_role"))
             return self._status(args)
 
         with self.store.transaction():
@@ -168,14 +173,16 @@ class StudioDesk:
                         if row["studio_id"]:
                             raise Refusal("studio_busy", "Clear the existing rehearsal before starting another")
                         self.db.execute(
-                            "UPDATE radio_studio SET studio_id=?,topic=? WHERE desk=1",
-                            (secrets.token_hex(), spoken(args["topic"], 600)),
+                            "UPDATE radio_studio SET topic=? WHERE desk=1", (spoken(args["topic"], 600),)
                         )
                     else:
                         fields(args, required, ("handoff",))
                         if not row["studio_id"]:
                             raise Refusal("studio_empty", "Start a rehearsal first")
-                    self.db.execute("UPDATE radio_studio SET handoff=? WHERE desk=1", (handoff,))
+                    # The stop handle follows automatic handoffs only. A delayed
+                    # stop from before this manual invitation cannot cancel it.
+                    self.db.execute("UPDATE radio_studio SET studio_id=?,handoff=? WHERE desk=1",
+                                    (secrets.token_hex(), handoff))
                     self._invite(args["role"])
             mark_effect()
         return self._status({})
@@ -194,8 +201,9 @@ class StudioDesk:
             "topic": row["topic"], "role": row["role"], "label": port.label,
             "direction": port.direction, "my_speech": speech.directions() if speech else {},
             "handoff": bool(row["handoff"]),
+            "next_after_role": None,
             "next_roles": [{"role": name, "label": target.label}
-                           for name, target in self._ports().items()
+                           for name, target in self._roles(args)
                            if row["handoff"] and target.binding in self.air.wired_outputs],
             **self._history(args),
         }

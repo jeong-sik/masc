@@ -120,7 +120,8 @@ BREAK_NOTE = {
                    "what remains open, and why switch to music now? Explain if the panel is unavailable.",
 }
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
-RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review", "radio_studio_cue", "radio_studio_turn"}
+STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn"}
+RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"} | STUDIO_RECIPIENT_TOOLS
 
 
 def _export_tool(name: str, desc: str, schema: dict):
@@ -130,7 +131,7 @@ def _export_tool(name: str, desc: str, schema: dict):
     return tool_description(name, desc, schema, name in READ_TOOLS)
 
 
-STUDIO_CURSOR = {"type": "integer", "minimum": 1}
+STUDIO_CURSOR = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}
 STUDIO_WORDS = {**STR, "maxLength": 80}  # private radio_voices preview limit
 
 TOOL_SPECS = {
@@ -138,13 +139,14 @@ TOOL_SPECS = {
         "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk.",
         closed({"action": {"type": "string", "enum": list(StudioOperation)}, "studio_id": STR,
                 "revision": STR, "topic": {**STR, "maxLength": 600}, "role": STR, "handoff": BOOL,
-                "before": STUDIO_CURSOR}, ("action",)),
+                "before": STUDIO_CURSOR, "after_role": STR}, ("action",)),
     ),
     "radio_studio_cue": (
         "Read a private rehearsal from the radio_studio_cue Patchbay wake with its webhook_event_id. "
         "Read the topic, your direction, your own speech preferences and the actual conversation. "
-        "Use before for older turns. Reply only with radio_studio_turn. Never send rehearsal material to air.",
-        closed({"webhook_event_id": STR, "before": STUDIO_CURSOR}, ("webhook_event_id",)),
+        "Use before for older turns and next_after_role as after_role for more roles. "
+        "Reply only with radio_studio_turn. Never send rehearsal material to air.",
+        closed({"webhook_event_id": STR, "before": STUDIO_CURSOR, "after_role": STR}, ("webhook_event_id",)),
     ),
     "radio_studio_turn": (
         "Answer the private cue once. Choose speak (up to 80 characters and consent=true), note "
@@ -2461,7 +2463,13 @@ class RadioWorker:
                 fields(args["caller"], ("kind", "name"))
                 if args["caller"]["kind"] != "keeper":
                     raise Refusal("invalid_caller", "A Keeper identity is required")
-                actor = handle(args["caller"]["name"])
+                name_in_call = args["caller"]["name"]
+                if (args.get("webhook_event_id") and isinstance(args["tool"], str)
+                        and args["tool"] in STUDIO_RECIPIENT_TOOLS):
+                    # A verified Patchbay recipient need not be on the public station roster.
+                    actor = require_str(name_in_call, "caller.name")
+                else:
+                    actor = handle(name_in_call)
             else:
                 raise Refusal("invalid_entrypoint", "Use a MASC host connection")
 

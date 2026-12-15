@@ -1,5 +1,6 @@
 """Private studio work moves between Patchbay recipients, never onto the air."""
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from test_radio_addon import FakeVoice
 from air import AirEngine
 from models import LiveConfig, MAX_CONFIG_BYTES, SignalKind, StationConfig
 from patchbay_signal import event_id
+from radio_mcp import frame_bytes, serve_frames
 from search import TrackSearcher
 from store import RadioStore
 from worker import RadioWorker, pump_signals_once
@@ -293,3 +295,90 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="pass")
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.due_signals(self.air.clock()))
+
+    async def test_group_recipient_name_is_not_a_broadcast_profile(self):
+        await self.start(handoff=True)
+        first = self.event("window")
+        await self.run_tool("_editor", tool="radio_studio_cue", grant=first)
+        await self.run_tool("_editor", tool="radio_studio_turn", grant=first, decision="note",
+                            text="해당 부분을 다시 확인해 주세요.", next_role="fact-check")
+        second = self.event("fact-check")
+        who = "k"*64
+        cue = await self.run_tool(who, tool="radio_studio_cue", grant=second)
+        self.assertEqual(cue["turns"][0]["actor"], "_editor")
+        await self.run_tool(who, tool="radio_studio_turn", grant=second, decision="pass")
+        self.assertEqual((await self.status())["turns"][-1]["actor"], who)
+        await self.run_tool(who, tool="radio_status", reject=True)
+
+    async def test_stop_follows_automatic_handoff_but_not_the_next_manual_invitation(self):
+        start = await self.start(handoff=True)
+        await self.run_tool("one", tool="radio_studio_turn", grant=self.event("window"),
+                            decision="pass", next_role="old-records")
+        self.event("old-records")
+        stopped = await self.run_tool(action="stop", studio_id=start["studio_id"])
+        await self.run_tool(action="invite", role="window", revision=stopped["revision"])
+        await self.run_tool(action="stop", studio_id=start["studio_id"], reject=True)
+        self.event("window")
+
+    async def test_large_catalog_survives_mutations_and_each_role_page_fits_the_mcp_frame(self):
+        self.path.write_text(STATION+"".join(f'[studio.r{i:04d}]\nlabel="{"한"*80}"\n' for i in range(1750)))
+        self.config.reload_strict()
+        self.air.wired_outputs.update(port.binding for port in self.config.station.studio.values())
+        limit = self.worker.max_reply_bytes
+
+        async def read(keeper=None, grant=None, **args):
+            if keeper:
+                op = {"tool": "radio_studio_cue", "arguments": {**args, "webhook_event_id": grant},
+                      "webhook_event_id": grant, "caller": {"kind": "keeper", "name": keeper}}
+            else:
+                op = {"tool": "radio_studio", "arguments": args}
+            request = {"jsonrpc": "2.0", "id": "프레임", "method": "tools/call",
+                       "params": {"name": "lane_call" if keeper else "lane_operator", "arguments": op}}
+            reader = asyncio.StreamReader()
+            reader.feed_data(frame_bytes(request))
+            reader.feed_eof()
+            frames = []
+
+            async def receive(data):
+                frames.append(data)
+
+            await serve_frames(reader, receive, self.worker, limit, "evening", "test")
+            raw, = frames
+            self.assertLessEqual(len(raw), limit)
+            reply = json.loads(raw)
+            self.assertNotIn("error", reply)
+            result = reply["result"]
+            data = result["structuredContent"]
+            if keeper:
+                self.assertEqual(json.loads(result["content"][0]["text"]), data)
+                return data
+            self.assertEqual(data["status"], "confirmed")
+            if args["action"] == "status":
+                self.assertEqual(data["io.github.jeong-sik/masc.observation-effect"], "reads_only")
+            return data["result"]
+
+        base = await read(action="status")
+        self.assertIsNotNone(base["next_after_role"])
+        page = await read(action="start", revision=base["revision"], topic="음악", role="window", handoff=True)
+        seen = page["ports"][:]
+        while page["next_after_role"]:
+            page = await read(action="status", after_role=page["next_after_role"])
+            self.assertGreater(page["ports"][0]["role"], seen[-1]["role"])
+            seen.extend(page["ports"])
+        expected = sorted(self.config.station.studio)
+        self.assertEqual([v["role"] for v in seen], expected)
+        grant = self.event("window")
+        cue = await read("outside", grant)
+        self.assertIsNotNone(cue["next_after_role"])
+        available = cue["next_roles"][:]
+        while cue["next_after_role"]:
+            cue = await read("outside", grant, after_role=cue["next_after_role"])
+            self.assertGreater(cue["next_roles"][0]["role"], available[-1]["role"])
+            available.extend(cue["next_roles"])
+        self.assertEqual([v["role"] for v in available], expected)
+        stop = await read(action="stop", studio_id=page["studio_id"])
+        self.assertIsNone(stop["pending"])
+        clear = await read(action="clear", revision=stop["revision"])
+        self.assertIsNone(clear["studio_id"])
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM signals WHERE kind=?",
+                                              (SignalKind.STUDIO_CUE,)).fetchone()[0], 1)

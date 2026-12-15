@@ -940,6 +940,7 @@ class StationConfig:
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
     panel_followup_seconds: int = 0
+    panel_review_seconds: int = 0
     max_consecutive_spots: int = 3
     auto_dj_enabled: bool = True
     one_song_ahead: bool = False
@@ -1323,7 +1324,8 @@ class StationConfig:
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds", "reading_block_seconds",
-            "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_followup_seconds", "review_repeated_questions",
+            "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_followup_seconds", "panel_review_seconds",
+            "review_repeated_questions",
             "explicit_panel_turns", "review_prepared_replies",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
@@ -1372,6 +1374,9 @@ class StationConfig:
         )
         panel_followup = _strict_int(
             st.get("panel_followup_seconds", 0), "panel_followup_seconds", minimum=0, maximum=900,
+        )
+        panel_review = _strict_int(
+            st.get("panel_review_seconds", 0), "panel_review_seconds", minimum=0, maximum=900,
         )
         notice_repeat = _strict_int(st.get("notice_repeat_seconds", 0), "notice_repeat_seconds",
                                     minimum=0, maximum=3600)
@@ -1513,8 +1518,8 @@ class StationConfig:
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout, panel_buffer_seconds=panel_buffer,
-            panel_followup_seconds=panel_followup, notice_repeat_seconds=notice_repeat,
-            reading_block_seconds=reading_block,
+            panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
+            notice_repeat_seconds=notice_repeat, reading_block_seconds=reading_block,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,

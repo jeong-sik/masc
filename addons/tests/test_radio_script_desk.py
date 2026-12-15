@@ -5324,6 +5324,165 @@ frequency = "FM 98.7"
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3TEST")
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
 
+    def review_window(self, *, opening=120, followup=0, review=240):
+        self.cfg.write_text(STATION.replace("[station]", (
+            f"[station]\nreview_prepared_replies = true\npanel_buffer_seconds = {opening}"
+            f"\npanel_followup_seconds = {followup}\npanel_review_seconds = {review}"
+        ), 1))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        self.review_music()
+
+    async def test_review_window_keeps_a_requested_rewrite_then_airs_the_pair_at_the_next_cut(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        await self.review(EDITOR, **answer, decision="revise", feedback="그날 달라진 일을 말해 주세요.")
+        # The current song lasts longer than the normal opening buffer.
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        words = "야근을 마치고 나오니 북소리가 반갑더라고요."
+        await self.call("guest-c", "radio_script_revise", **answer, text=words, consent=True)
+        answer["revision"] += 1
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        await self.review(EDITOR, **answer, decision="approve", feedback="퇴근 시각이 바뀌었네요.")
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], words)
+
+    async def test_review_window_does_not_lengthen_an_invitation_without_a_reply_draft(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_does_not_delay_an_already_approved_pair(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        await self.review(EDITOR, **answer, decision="approve", feedback="이유가 드러납니다.")
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertTrue((await self.next_daily_item())["is_panel"])
+
+    async def test_review_window_counts_the_song_and_never_restarts_on_a_revision(self):
+        ask = await self.review_invitation()
+        self.review_window(review=190)
+        answer = await self.answer_draft(ask)
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        await self.review(EDITOR, **answer, decision="revise", feedback="왜 그랬어요?")
+        await self.call("guest-c", "radio_script_revise", **answer, text="야근한 날이었어요.", consent=True)
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_does_not_wait_on_a_failed_editor_delivery(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        self.store.fail_signal(draft["delivery"]["delivery_id"], self.now, terminal="rejected")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+
+    async def test_review_window_does_not_wait_on_a_failed_revision_request(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        decision = await self.review(EDITOR, **answer, decision="revise", feedback="그날의 일을 알려 주세요.")
+        self.store.fail_signal(decision["delivery"]["delivery_id"], self.now, terminal="rejected")
+        await self.next_daily_item()
+        closed = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(closed["state"], "withdrawn")
+        self.assertEqual(self.store.get_segment(closed["ask_segment_id"])["status"], "cancelled")
+
+    async def test_review_window_releases_when_the_review_route_disappears(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        await self.answer_draft(ask)
+        self.air.wired_outputs.remove("script_review")
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        self.assertFalse(self.store.queued_segments("main"))
+
+    async def test_review_window_keeps_the_normal_wait_if_only_the_extension_conflicts(self):
+        # Guest is on Cinema in seven minutes. Only the longer wait would
+        # consume the guest's handover margin.
+        self.now = _kst_ts(16, 0) - 420
+        self.review_window()
+        self.air.wired_outputs.add("panel-host-b")
+        ref = await self.draft(track_id=None, text="어떤 소리가 먼저 들렸어요?", ask_guest="host-b")
+        await self.review(EDITOR, **ref, decision="approve", feedback="들린 소리부터 묻습니다.")
+        ask, = (await self.call("host-b", "radio_inbox"))["questions"]
+        await self.call("host-b", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                        consent=True, submit_for_review=True, text="기타 소리요.")
+        await self.next_daily_item()
+        pending = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(pending["state"], "open")
+        question = self.store.get_segment(pending["ask_segment_id"])
+        self.now = question["created_at"] + 120
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        self.assertEqual(self.store.get_segment(question["id"])["status"], "cancelled")
+
+    async def test_review_window_cannot_wait_for_a_retry_after_the_handover_cut(self):
+        self.now = _kst_ts(23, 52)
+        ask = await self.review_invitation()
+        self.review_window(review=300)
+        answer = await self.answer_draft(ask)
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        # Before 300 seconds, but after the time left for the answer and handover.
+        self.store.defer_signal(draft["delivery"]["delivery_id"], self.now + 250)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_for_revision_ends_at_the_original_deadline(self):
+        ask = await self.review_invitation()
+        self.review_window(review=240)
+        answer = await self.answer_draft(ask)
+        decision = await self.review(EDITOR, **answer, decision="revise", feedback="그날의 일을 알려 주세요.")
+        self.store.defer_signal(decision["delivery"]["delivery_id"], self.now + 240)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_honours_a_receipt_even_after_a_late_retry_was_scheduled(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        delivery = draft["delivery"]["delivery_id"]
+        receipt = self.event(answer)
+        self.assertIsNotNone(receipt)
+        self.store.defer_signal(delivery, self.now + 300)
+        self.store.mark_signal_delivered(delivery, receipt, self.now)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+
+    async def test_review_window_is_opt_in_and_cannot_shorten_the_opening(self):
+        self.assertEqual(self.cfg_live.station.panel_review_seconds, 0)
+        for invalid in ("true", "-1", "901", "60.5"):
+            with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, "panel_review_seconds"):
+                self.review_window(review=invalid)
+        ask = await self.review_invitation()
+        self.review_window(opening=240, review=120)
+        await self.answer_draft(ask)
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+
+    async def test_review_window_respects_the_disabled_opening_buffer(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=0, followup=120)
+        await self.answer_draft(ask)
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+
+    async def test_review_window_keeps_a_followup_in_review_and_releases_it_with_its_answer(self):
+        speech, _, _ = await self.aired_panel_pair()
+        self.review_window(opening=0, followup=10, review=60)
+        question = "위층에서 들렸다면 누구 발소리라고 생각했을까요?"
+        follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"], text=question)
+        await self.review(EDITOR, **follow, decision="approve", feedback="발소리의 주인을 묻습니다.")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        answer = await self.answer_draft(ask, text="옆집 형이요.")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        await self.review(EDITOR, **answer, decision="approve", feedback="아는 사람이군요.")
+        self.assertEqual((await self.next_daily_item())["text"], question)
+        self.assertEqual((await self.next_daily_item())["text"], "옆집 형이요.")
+
     async def test_prepared_answer_persists_across_restart_and_pause_without_an_authority_change(self):
         ask = await self.review_invitation()
         ref = await self.answer_draft(ask)

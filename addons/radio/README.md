@@ -1697,6 +1697,20 @@ questions and guest answers air as a pair. Install `--prepare-panel`, the
 script review and presenter return outputs, and a direct `panel-<guest>`
 output to each guest. That same private line returns the editor's decisions.
 
+When reviews often need a rewrite, set `panel_review_seconds = 240` in
+`[station]` alongside the opening or follow-up buffer. The default is 0
+and the maximum is 900 seconds. A longer limit applies only to a single
+queued question whose guest has submitted an answer still under review or
+awaiting revision. The clock starts when the question enters the queue.
+Time behind music counts and revisions never restart it. Once the answer
+is approved and recorded, normal timing resumes. If the usual wait has
+already elapsed, the pair can air at the next cut. A shorter review limit
+never reduces the usual wait. A disabled buffer stays disabled. The same
+notice, routing, schedule and handover checks apply.
+If only the extension would conflict with a guest's next show, or a pending
+review or revision request cannot be delivered before the cut, the original
+window still applies.
+
 When `radio_inbox` shows `reply_review_required`, accept with `consent=true`
 and `submit_for_review=true` on `radio_panel_reply` to submit a draft, or
 decline. Editors use `radio_scripts` to read the actual `panel_question`

@@ -846,8 +846,7 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
             self.catalog.write_text("[]")
             self.assertIsNone((await self.on_air()).get("station_fallback"))
 
-    async def test_listener_fallback_cannot_reissue_over_a_new_day_booking(self):
-        self.selective()
+    async def rebook_issued_master_after_midnight(self):
         config = self.config_file.read_text()
         a = config.index("  [[channels.shows]]")
         b = config.index("[[channels]]", a + 3)
@@ -856,17 +855,44 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         _, midnight = self.live.station.broadcast_day(self.now)
         self.now = midnight - 60
         self.reserve()
-        url = (await self.on_air())["station_fallback"]["audio_url"]
+        current = await self.on_air()
+        url = current["station_fallback"]["audio_url"]
         self.assertEqual(await (await self.client.get(url)).read(), self.body)
         self.now = midnight + 4
         tid = f"vault:{self.source}"
         self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="하늘", title="첫눈", seconds=20)
         request = self.store.add_listener_request(listener_name="손님", query_text="첫눈", track_id=tid, now=self.now)
-        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
-        self.store.attach_listener_request(request["id"], song)
+
+        def book():
+            song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
+            self.store.attach_listener_request(request["id"], song)
+
+        self.assertEqual((await self.change_during_range(url, book)).status, 404)
         self.assertEqual((await self.client.get(url)).status, 404)
         self.assertNotIn(self.source, used_in_rotation(self.store, self.live.station, None, "main", self.now).originals)
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        return current
+
+    async def test_listener_fallback_cannot_reissue_over_a_new_day_booking(self):
+        self.selective()
+        await self.rebook_issued_master_after_midnight()
+        current = await self.on_air()
+        self.assertNotIn("station_fallback", current)
+        self.assertNotIn("station_promos", current)
+
+    async def test_listener_promos_survive_a_booking_but_not_withdrawal(self):
+        self.selective()
+        self.listener_promos()
+        before = await self.rebook_issued_master_after_midnight()
+        promo, = before["station_promos"]
+        after = await self.on_air()
+        self.assertEqual(after["id"], before["id"])
+        self.assertIsNone(after["station_fallback"])
+        self.assertEqual(after["station_promos"], [promo])
+        self.assertEqual((await self.client.get(promo["audio_url"])).status, 200)
+        self.air.breaks.suspended = True
+        self.assertNotIn("station_promos", await self.on_air())
+        self.assertEqual((await self.client.get(promo["audio_url"])).status, 404)
 
     async def test_listener_fallback_revoke_returns_before_a_cold_rescan(self):
         import threading

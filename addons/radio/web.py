@@ -624,6 +624,9 @@ def build_app(
                 # made since the first GET takes precedence over a later one.
                 booked = reserved | store.scheduled_tracks(channel)
                 if issued[0] in expand(store, st, booked, set()).originals:
+                    # Booking this master does not withdraw independently approved speech.
+                    if st.listener_promos:
+                        return replace(slot, fallback=ListenerFallback(promos_only=True))
                     return slot
                 return replace(slot, fallback=ListenerFallback(issued=issued))
             fallback = ListenerFallback.for_song(store, st, air.breaks, channel, now, reserved)
@@ -675,7 +678,7 @@ def build_app(
             yield resource, digest, clip
 
     async def selected_interval(slot: MusicSlot, *, snapshot=False):
-        if not permits_interval(slot):
+        if not permits_interval(slot) or (slot.fallback and slot.fallback.promos_only):
             return None
 
         def is_slot_current(expected=slot):

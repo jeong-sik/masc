@@ -72,6 +72,7 @@ class ListenerFallback:
     excluded: frozenset[str] = frozenset()
     issued: tuple[str, str] | None = None
     after_excerpt: frozenset[str] = frozenset()
+    promos_only: bool = False
 
     @classmethod
     def for_song(cls, store, station, reel, channel: str, now: float, reserved: set[str]) -> ListenerFallback:
@@ -93,6 +94,8 @@ class ListenerFallback:
         return cls(required, after_excerpt=normal - required)
 
     def accepts(self, original: str, digest: str) -> bool:
+        if self.promos_only:
+            return False
         if self.issued is not None:
             return self.issued == (original, digest)
         return original not in self.excluded

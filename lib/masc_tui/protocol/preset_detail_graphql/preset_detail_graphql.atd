@@ -1,0 +1,94 @@
+(* TUI read model for GraphQL [Query.preset].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [preset_detail_graphql_query.ml] and
+   [preset_detail_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type preset_saved_settings_status = [
+  | Saved_matches <json name="MATCHES">
+  | Saved_differs <json name="DIFFERS">
+  | Saved_unavailable <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type preset_default_prompts_status = [
+  | Prompts_unknown <json name="UNKNOWN">
+  | Prompts_matches <json name="MATCHES">
+  | Prompts_differs <json name="DIFFERS">
+] <ocaml repr="classic">
+
+type preset_saved_settings = {
+  saved_status <json name="status"> : preset_saved_settings_status;
+  saved_reason <json name="reason"> : string nullable;
+}
+
+type preset_default_prompt_change = {
+  change_key <json name="key"> : string;
+}
+
+type preset_default_prompts = {
+  prompts_status <json name="status"> : preset_default_prompts_status;
+  changes : preset_default_prompt_change list;
+}
+
+type preset_prompt_override = {
+  override_key <json name="key"> : string;
+}
+
+type preset_instruction = {
+  keeper_file <json name="keeperFile"> : string;
+}
+
+type preset_assignment = {
+  keeper : string;
+  runtime : string;
+}
+
+type preset_lane = {
+  lane_id <json name="laneId"> : string;
+}
+
+type preset_snapshot = {
+  snapshot_name <json name="name"> : string;
+  description : string;
+  created_at <json name="createdAt"> : string;
+  prompt_overrides <json name="promptOverrides"> : preset_prompt_override list;
+  instructions : preset_instruction list;
+  assignments : preset_assignment list;
+  lanes : preset_lane list;
+}
+
+type preset_detail_found = {
+  preset : preset_snapshot;
+  directory : string;
+  saved_settings <json name="savedSettings"> : preset_saved_settings;
+  default_prompts <json name="defaultPrompts"> : preset_default_prompts;
+}
+
+type preset_detail_not_found = {
+  not_found_name <json name="name"> : string;
+}
+
+type preset_detail_unavailable = {
+  unavailable_name <json name="name"> : string;
+  unavailable_reason <json name="reason"> : string;
+}
+
+type preset_detail_result = [
+  | PresetDetailFound <json name="PresetDetailFound"> of preset_detail_found
+  | PresetDetailNotFound <json name="PresetDetailNotFound"> of preset_detail_not_found
+  | PresetDetailUnavailable <json name="PresetDetailUnavailable"> of preset_detail_unavailable
+] <ocaml repr="classic">
+
+type query_variables = {
+  name : string;
+}
+
+type query_root = {
+  preset : preset_detail_result;
+}

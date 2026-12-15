@@ -18,6 +18,7 @@ val runtime_config_raw_preview_path : string
 val runtime_assignment_path : string
 val runtime_routing_path : string
 val exact_lane_run_detail_path : run_id:string -> string
+(** [GET /graphql] path of [Query.laneRun(runId: $run_id)]. *)
 val verification_runs_path : string
 val goal_verification_runs_path : string
 val setup_inventory_read_path : string
@@ -82,6 +83,7 @@ val prompts_catalog_path : string
 val presets_path : string
 val presets_listing_path : string
 val preset_show_path : name:string -> string
+(** [GET /graphql] path of [Query.preset(name: $name)]. *)
 val preset_create_path : string
 val preset_restore_path : string
 val preset_delete_path : string
@@ -1979,6 +1981,16 @@ type preset_restore_report = {
 val encode_preset_save : name:string -> description:string -> Yojson.Safe.t
 val encode_preset_name : name:string -> Yojson.Safe.t
 val decode_presets_listing : Yojson.Safe.t -> (presets_listing, string) result
+type preset_detail_read =
+  | Preset_detail_found of preset_detail
+  | Preset_detail_not_found of { name : string }
+  | Preset_detail_unavailable of { name : string; reason : string }
+
+val decode_preset_detail_read :
+  Yojson.Safe.t -> (preset_detail_read, string) result
+(** Decode [Query.preset] GraphQL union result, preserving [NotFound] vs
+    [Unavailable] semantics for retry policy. *)
+
 val decode_preset_detail : Yojson.Safe.t -> (preset_detail, string) result
 val decode_preset_restore_report :
   Yojson.Safe.t -> (preset_restore_report, string) result
@@ -2075,6 +2087,16 @@ type exact_lane_run_detail = {
   output_json : Yojson.Safe.t option;
   raw_json : Yojson.Safe.t;
 }
+
+type exact_lane_run_detail_read =
+  | Lane_run_detail_found of exact_lane_run_detail
+  | Lane_run_detail_not_found of { run_id : string }
+  | Lane_run_detail_ambiguous of { run_id : string; reason : string }
+
+val decode_exact_lane_run_detail_read :
+  Yojson.Safe.t -> (exact_lane_run_detail_read, string) result
+(** Decode [Query.laneRun] GraphQL union result, preserving [NotFound] vs
+    [Ambiguous] semantics. *)
 
 val decode_exact_lane_run_detail :
   Yojson.Safe.t -> (exact_lane_run_detail, string) result

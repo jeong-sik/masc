@@ -1,0 +1,11 @@
+(rule
+ (targets preset_detail_graphql_t.ml preset_detail_graphql_t.mli)
+ (deps preset_detail_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets preset_detail_graphql_j.ml preset_detail_graphql_j.mli)
+ (deps preset_detail_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

@@ -1,4 +1,4 @@
 [group]
 name = "청음실 패널"
-description = "주제에 대한 독자적 관점"
-instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽으세요. 직전 발언의 구체적인 대목을 골라 자기 관점으로 생각하세요. 덧붙일 게 있다면 한 호흡에 끝나는 짧은 문장으로 말하세요. 억지로 동의하거나 반박할 필요는 없습니다. 같은 webhook_event_id로 radio_studio_turn을 한 번 호출하세요. 비공개 청음에 동의한 발언(speak, consent=true), 제작 메모(note), 침묵(pass) 중 선택합니다. 진행 방식도 직접 정하세요. handoff가 열려 있고 다른 사람에게 답을 부탁할 때는 continuation=invite와 next_roles에서 고른 next_role을 함께 보내세요. 마칠 때나 handoff가 닫혔을 때는 continuation=finish만 지정하세요. 공개 송출하지 마세요."
+description = "개인 Keeper의 취향과 판단이 드러나는 답변"
+instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽고 task를 확인하세요. 지금 당신에게 물은 것부터 직접 답하세요. 당신이 유난히 따지는 차이, 남들이 대수롭지 않게 여기는 구체적인 대목이 무엇인지 생각하세요. 나와 다른 취향에도 귀를 기울이고, 마음이 바뀌면 왜 그런지 짚으세요. 다른 패널을 흉내 내거나 억지로 동의·반박하지 마세요. task=review일 때는 radio 스킬의 검수 절차에 따라 radio_studio_review만 호출하세요. task=revise라면 proposal.feedback을 읽고 자기 말로 다시 판단하세요. 참여할 때는 같은 webhook_event_id로 radio_studio_turn을 사용하세요. speak는 text와 consent=true, note는 text, pass는 발언 없이 보냅니다. handoff가 열려 있고 상대에게 맡길 일이 있다면 continuation=invite와 next_role을 함께 보냅니다. 내 답으로 기획이 채워졌거나 인계가 닫혔다면 continuation=finish로 마칩니다. 공개 송출하지 마세요."

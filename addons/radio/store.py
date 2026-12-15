@@ -537,6 +537,27 @@ CREATE TABLE IF NOT EXISTS radio_studio_turns (
     backchannel TEXT,
     next_role TEXT
 );
+
+-- A proposal can never be looked up as a playable turn. Only approval copies
+-- it into radio_studio_turns and binds that recording to the reviewed text.
+CREATE TABLE IF NOT EXISTS radio_studio_proposals (
+    id INTEGER PRIMARY KEY,
+    previous_id INTEGER REFERENCES radio_studio_proposals(id),
+    submission TEXT NOT NULL,
+    reviewer TEXT,
+    verdict TEXT CHECK(verdict IN ('approve','revise','withdrawn')),
+    feedback TEXT,
+    turn_id INTEGER UNIQUE REFERENCES radio_studio_turns(id),
+    CHECK ((turn_id IS NOT NULL) = (verdict IS 'approve'))
+);
+CREATE TABLE IF NOT EXISTS radio_studio_plan (
+    desk INTEGER PRIMARY KEY CHECK(desk=1),
+    mode TEXT NOT NULL CHECK(mode IN ('independent','direct')),
+    review_role TEXT,
+    active_id INTEGER REFERENCES radio_studio_proposals(id),
+    CHECK ((review_role IS NOT NULL) = (mode='independent')),
+    CHECK (active_id IS NULL OR mode='independent')
+);
 """
 
 

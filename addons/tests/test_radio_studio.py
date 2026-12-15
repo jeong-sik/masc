@@ -81,9 +81,9 @@ label = "검토"
         )
         groups = {p.stem: tomllib.loads(p.read_text())["group"] for p in (template / "groups").glob("*.toml")}
         self.assertEqual({c["to"] for c in graph["cables"]}, {f"group:{g}.in.dispatch_one" for g in groups})
-        for group in groups.values():
-            self.assertIn("radio_studio_cue", group["instructions"])
-            self.assertIn("radio_studio_turn", group["instructions"])
+        installed = tomllib.loads(Path(self.install()["manifest_path"]).read_text())
+        self.assertTrue({"radio_studio_cue", "radio_studio_turn", "radio_studio_review"}
+                        <= set(installed["world"]["tools"]["export"]))
 
     def test_roles_are_ports_and_the_patch_owns_the_recipient(self):
         result = self.install()
@@ -175,9 +175,10 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
     async def status(self, **args):
         return await self.run_tool(action="status", **args)
 
-    async def start(self, handoff=False):
+    async def start(self, handoff=False, *, reviewer=None):
         state = await self.status()
-        return await self.run_tool(action="start", revision=state["revision"], role="window",
+        review = {"mode": "independent", "role": reviewer} if reviewer else {"mode": "direct"}
+        return await self.run_tool(action="start", revision=state["revision"], role="window", review=review,
                                    topic="무대와 객석에서 다르게 들리는 소리", handoff=handoff)
 
     def event(self, role):
@@ -186,6 +187,166 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sig["binding"], "studio-" + role)
         self.assertEqual(json.loads(sig["payload_json"]), {})
         return event_id("evening", sig["binding"], sig["id"])
+
+    async def test_independent_review_gates_the_take_and_handoff_and_can_send_it_back(self):
+        await self.start(handoff=True, reviewer="fact-check")
+        first = self.event("window")
+        cue = await self.run_tool("host", tool="radio_studio_cue", grant=first)
+        self.assertEqual(cue["task"], "contribute")
+        self.assertNotIn("fact-check", {r["role"] for r in cue["next_roles"]})
+        refused = await self.run_tool("host", tool="radio_studio_turn", grant=first, decision="pass",
+                                      continuation="invite", next_role="fact-check", reject=True)
+        self.assertEqual(refused["code"], "studio_editor_reserved")
+        question = "손상된 음반도 간직하세요?"
+        initial = await self.run_tool("host", tool="radio_studio_turn", grant=first,
+                                      decision="speak", text=question, consent=True, continuation="finish")
+        waiting = await self.status()
+        self.assertEqual(waiting["turns"], [])
+        self.assertEqual(waiting["pending"]["task"], "review")
+        event = self.event("fact-check")
+        await self.shutdown()
+        self.boot()
+        proposal_id = initial["awaiting_review"]
+        self.assertEqual(self.event("fact-check"), event)
+        await self.run_tool("host", tool="radio_studio_cue", grant=event, reject=True)
+        await self.run_tool("host", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
+                            verdict="approve", reject=True)
+        await self.run_tool("editor", tool="radio_studio_turn", grant=event, decision="pass",
+                            continuation="finish", reject=True)
+        review = await self.run_tool("editor", tool="radio_studio_cue", grant=event)
+        self.assertEqual(review["task"], "review")
+        self.assertEqual(review["proposal"]["text"], question)
+        self.assertIsNone(review["proposal"]["next_role"])
+        self.assertNotIn(cue["direction"], str(review))
+        for args in ({"proposal_id": proposal_id + 1, "verdict": "approve"},
+                     {"proposal_id": proposal_id, "verdict": "revise"},
+                     {"proposal_id": proposal_id, "verdict": "approve", "text": "편집자 대사"}):
+            await self.run_tool("editor", tool="radio_studio_review", grant=event, reject=True, **args)
+        self.assertEqual(await self.status(), waiting)
+
+        reason = "수집가 본인의 기준을 듣고 싶다는 사연입니다. 누가 답하나요?"
+        await self.run_tool("editor", tool="radio_studio_review", grant=event,
+                            proposal_id=proposal_id, verdict="revise", feedback=reason)
+        rewrite = self.event("window")
+        request = await self.run_tool("host", tool="radio_studio_cue", grant=rewrite)
+        self.assertEqual((request["task"], request["proposal"]["feedback"]), ("revise", reason))
+        self.assertEqual(request["turns"], [])
+        await self.run_tool("host", tool="radio_studio_turn", grant=rewrite, decision="speak", text=question,
+                            continuation="invite", next_role="old-records", reject=True)
+        fixed = await self.run_tool("host", tool="radio_studio_turn", grant=rewrite, decision="speak", text=question,
+                                    continuation="invite", next_role="old-records", consent=True)
+        fresh = self.event("fact-check")
+        self.assertNotEqual(fresh, event)
+        self.assertNotEqual(fixed["awaiting_review"], proposal_id)
+        await self.run_tool("editor", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
+                            verdict="approve", reject=True)
+        same = await self.run_tool("editor", tool="radio_studio_cue", grant=fresh)
+        self.assertEqual(same["proposal"]["previous_id"], proposal_id)
+        self.assertEqual(same["previous_feedback"], reason)
+        self.assertEqual(same["proposal"]["next_role"], "old-records")
+        await self.run_tool("editor", tool="radio_studio_review", grant=fresh, proposal_id=fixed["awaiting_review"],
+                            verdict="approve")
+        panel = self.event("old-records")
+        answer = await self.run_tool("guest", tool="radio_studio_cue", grant=panel)
+        self.assertNotIn(reason, str(answer))
+        self.assertEqual([t["text"] for t in answer["turns"]], [question])
+        # Identical words are a possible quotation. The editor decides whether they help.
+        echo = await self.run_tool("guest", tool="radio_studio_turn", grant=panel, decision="speak",
+                                   consent=True, text=question, continuation="finish",
+                                   backchannel={"text": "잠깐", "at_ms": 0})
+        event = self.event("fact-check")
+        review = await self.run_tool("editor", tool="radio_studio_cue", grant=event)
+        self.assertEqual(review["turns"][0]["text"], review["proposal"]["text"])
+        self.assertEqual(review["proposal"]["backchannel"]["text"], "잠깐")
+        await self.run_tool("editor", tool="radio_studio_review", grant=event, proposal_id=echo["awaiting_review"],
+                            verdict="revise", feedback="질문을 되풀이했어요. 소장하는 기준을 직접 말해 주세요.")
+        reply = "바늘이 튀면 연주는 끊기잖아요. 그 판은 표지만 남겨요."
+        revised = await self.run_tool("guest", tool="radio_studio_turn", grant=self.event("old-records"),
+                                      decision="speak", text=reply, consent=True, continuation="finish")
+        await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                            proposal_id=revised["awaiting_review"], verdict="approve")
+        settled = await self.status()
+        self.assertIsNone(settled["pending"])
+        self.assertEqual([(t["text"], t["backchannel"]) for t in settled["turns"]],
+                         [(question, None), (reply, None)])
+        self.assertEqual([(v["reviewer"], v["verdict"]) for v in settled["reviews"]],
+                         [("editor", "approve"), ("editor", "revise")] * 2)
+        newest = settled["reviews"][0]
+        self.assertEqual(newest["turn_id"], settled["turns"][-1]["id"])
+        ref = {"revision": settled["revision"], "turn_id": newest["turn_id"]}
+        self.assertEqual(self.air.studio.preview_text(ref, backchannel=False), reply)
+        self.assertEqual(self.voice.calls, [])
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        clear = await self.run_tool(action="clear", revision=settled["revision"])
+        self.assertIsNone(clear["review"])
+        self.assertEqual(clear["reviews"], [])
+
+    async def test_unplanned_invitation_cannot_dispatch_or_resume_without_a_review_choice(self):
+        session = await self.start()
+        initial = self.event("window")
+        self.store.db.execute("DELETE FROM radio_studio_plan")
+        await self.shutdown()
+        self.boot()
+        self.assertEqual((await self.status())["pending"]["state"], "changed")
+        await self.run_tool("host", tool="radio_studio_cue", grant=initial, reject=True)
+        with patch("worker.deliver", new=AsyncMock()) as send:
+            await pump_signals_once(self.store, self.root, 8935, "evening", air=self.air)
+        send.assert_not_awaited()
+        stopped = await self.run_tool(action="stop", studio_id=session["studio_id"])
+        await self.run_tool(action="invite", role="window", revision=stopped["revision"], reject=True)
+        clean = await self.run_tool(action="clear", revision=stopped["revision"])
+        self.assertIsNone(clean["studio_id"])
+
+    async def test_editor_feedback_cannot_copy_private_directions_to_the_writer(self):
+        self.path.write_text(STATION + 'direction = "이 지시는 검수자 전용"\n')
+        self.config.reload_strict()
+        await self.start(reviewer="fact-check")
+        await self.run_tool("writer", tool="radio_studio_turn", grant=self.event("window"),
+                            decision="note", text="자료 확인 부탁해요.", continuation="finish")
+        event = self.event("fact-check")
+        current = await self.status()
+        cue = await self.run_tool("guest", tool="radio_studio_cue", grant=event)
+        for direction in (cue["direction"], "just for this guest"):
+            for verdict in ("approve", "revise"):
+                failed = await self.run_tool("guest", tool="radio_studio_review", grant=event,
+                                              verdict=verdict, proposal_id=cue["proposal"]["id"],
+                                              feedback=f"참고해 주세요. {direction}", reject=True)
+                self.assertEqual(failed["code"], "studio_direction")
+                self.assertNotIn(direction, str(failed))
+                self.assertEqual(await self.status(), current)
+        self.assertEqual(self.event("fact-check"), event)
+
+    async def test_review_plan_is_explicit_and_cannot_be_bypassed_by_stopping(self):
+        state = await self.status()
+        for choice in ({}, {"review": {"mode": "independent"}},
+                       {"review": {"mode": "independent", "role": "window"}},
+                       {"review": {"mode": "independent", "role": "missing"}},
+                       {"review": {"mode": "direct", "role": "fact-check"}}):
+            await self.run_tool(action="start", role="window", topic="음악", revision=state["revision"],
+                                reject=True, **choice)
+            self.assertEqual(await self.status(), state)
+        take = await self.start(handoff=True, reviewer="fact-check")
+        pending = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"),
+                                      decision="speak", consent=True, text="검수할 내용", continuation="finish")
+        old = self.event("fact-check")
+        waiting = await self.status()
+        with self.assertRaises(ValueError):
+            self.air.studio.preview_text({"revision": waiting["revision"], "turn_id": pending["awaiting_review"]},
+                                         backchannel=False)
+        stopped = await self.run_tool(action="stop", studio_id=take["studio_id"])
+        self.assertEqual(stopped["reviews"][0]["verdict"], "withdrawn")
+        self.assertEqual(stopped["turns"], [])
+        await self.run_tool("editor", tool="radio_studio_review", grant=old, proposal_id=pending["awaiting_review"],
+                            verdict="approve", reject=True)
+        await self.run_tool(action="invite", role="fact-check", revision=stopped["revision"], reject=True)
+        await self.run_tool(action="invite", role="window", review={"mode": "direct"},
+                            revision=stopped["revision"], reject=True)
+        await self.run_tool(action="invite", role="window", revision=stopped["revision"])
+        receipt = await self.run_tool("author", tool="radio_studio_turn", grant=self.event("window"),
+                                      decision="pass", continuation="finish")
+        await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                            proposal_id=receipt["awaiting_review"], verdict="approve")
+        self.assertEqual([t["decision"] for t in (await self.status())["turns"]], ["pass"])
 
     async def test_verbatim_direction_is_not_a_turn_or_a_handoff(self):
         await self.start(handoff=True)
@@ -419,7 +580,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_or_replaced_port_never_falls_back_to_live_cue(self):
         state = await self.status()
         self.air.wired_outputs.discard("studio-window")
-        await self.run_tool(action="start", role="window", revision=state["revision"], topic="질문", reject=True)
+        await self.run_tool(action="start", role="window", revision=state["revision"], topic="질문",
+                            review={"mode": "direct"}, reject=True)
         self.assertFalse(self.store.due_signals(self.air.clock()))
         self.air.wired_outputs.add("studio-window")
         await self.start(handoff=True)
@@ -574,7 +736,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
 
         base = await read(action="status")
         self.assertIsNotNone(base["next_after_role"])
-        page = await read(action="start", revision=base["revision"], topic="음악", role="window", handoff=True)
+        page = await read(action="start", revision=base["revision"], topic="음악", role="window",
+                          handoff=True, review={"mode": "direct"})
         seen = page["ports"][:]
         while page["next_after_role"]:
             page = await read(action="status", after_role=page["next_after_role"])

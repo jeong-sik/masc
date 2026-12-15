@@ -81,6 +81,7 @@ from script_desk import Verdict
 from studio_desk import (
     MAX_WIRE_INT, Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
 )
+from studio_editor import ReviewMode
 from shift_log import on_air_today, report as shift_report, standby_history
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
@@ -125,7 +126,7 @@ BREAK_NOTE = {
                    "what remains open, and why switch to music now? Explain if the panel is unavailable.",
 }
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
-STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn"}
+STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn", "radio_studio_review"}
 RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"} | STUDIO_RECIPIENT_TOOLS
 
 
@@ -141,20 +142,34 @@ STUDIO_WORDS = {**STR, "maxLength": 80}  # private radio_voices preview limit
 
 TOOL_SPECS = {
     "radio_studio": (
-        "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk.",
+        "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk. "
+        "Start requires review with mode independent and a reserved role, or explicit mode direct.",
         closed({"action": {"type": "string", "enum": list(StudioOperation)}, "studio_id": STR,
                 "revision": STR, "topic": {**STR, "maxLength": 600}, "role": STR, "handoff": BOOL,
-                "before": STUDIO_CURSOR, "after_role": STR}, ("action",)),
+                "review": closed({"mode": {**STR, "enum": list(ReviewMode)}, "role": STR}, ("mode",)),
+                "before": STUDIO_CURSOR, "after_role": STR, "before_review": STUDIO_CURSOR}, ("action",)),
     ),
     "radio_studio_cue": (
         "Read a private rehearsal from the radio_studio_cue Patchbay wake with its webhook_event_id. "
         "Read the topic, your direction, your own speech preferences and the actual conversation. "
         "Use before for older turns and next_after_role as after_role for more roles. "
-        "Reply only with radio_studio_turn. Never send rehearsal material to air.",
+        "For task=review, call radio_studio_review. For contribute or revise, call radio_studio_turn. "
+        "Never send rehearsal material to air.",
         closed({"webhook_event_id": STR, "before": STUDIO_CURSOR, "after_role": STR}, ("webhook_event_id",)),
     ),
+    "radio_studio_review": (
+        "Only for a review cue. Read proposal.id, the brief, accepted turns and previous feedback. "
+        "Approve the contribution and its proposed handoff or finish as a whole, or revise with "
+        "specific feedback about what is unresolved. Check for repeated ideas and missed questions. "
+        "The author role handles revisions. Do not write dialogue. This invitation then closes.",
+        closed({"webhook_event_id": STR, "proposal_id": STUDIO_CURSOR,
+                "verdict": {**STR, "enum": list(Verdict)},
+                "feedback": {**STR, "maxLength": 600, "description": "Required on revise. Give the reason."}},
+               ("webhook_event_id", "proposal_id", "verdict")),
+    ),
     "radio_studio_turn": (
-        "Answer the private cue once. Choose speak (up to 80 characters and consent=true), note "
+        "Answer a contribute or revise cue once. On revise, read proposal.feedback and reconsider the contribution. "
+        "Choose speak (up to 80 characters and consent=true), note "
         "(a silent production contribution up to 600 characters), or pass without text. Separately "
         "choose continuation. To ask a role for an answer, invite it by ID. Finish when there is "
         "nothing left for another role. Only include backchannel when "
@@ -2075,6 +2090,8 @@ class RadioWorker:
             return self.air.studio.cue(actor, grant, args)
         if tool == "radio_studio_turn":
             return self.air.studio.turn(actor, grant, args, mark_effect)
+        if tool == "radio_studio_review":
+            return self.air.studio.review(actor, grant, args, mark_effect)
 
         if tool == "radio_scripts":
             return self.air.scripts.list(

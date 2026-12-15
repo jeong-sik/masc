@@ -1670,13 +1670,17 @@ class AirEngine:
 
     def _check_panel_room(self, ch: ChannelConfig, line: dict, now: float):
         """Use playout order, including a timely answer moving ahead of a paired song."""
-        if not ch.shows:
+        if not ch.shows and not line["is_panel"]:
             return
-        _, _, end = ch.current_show(now, self.config.station.tz())
+        end = ch.current_show(now, self.config.station.tz())[2] if ch.shows else math.inf
         current = self.current_air(ch, now)
         cut = current["ends_at"] if current else now
-        # Only read the ordered queue when its total length could cross the boundary.
-        if cut + self.store.reserved_seconds(ch.id) + AIR_TICK_SECONDS < end:
+        # Only walk the actual queue when the total could reach a handover.
+        # A timely answer can still fit ahead of a reserved song.
+        horizon = cut + self.store.reserved_seconds(ch.id)
+        if horizon + AIR_TICK_SECONDS < end and not (
+            line["is_panel"] and self.shift_conflict(line["speaker"], ch.id, int(cut), math.ceil(horizon))
+        ):
             return
         inserted = None
         offset = 0
@@ -1696,6 +1700,8 @@ class AirEngine:
                         raise ValueError("Not enough airtime for the panel turn before handover")
                     if not seg["is_panel"]:
                         return
+                    if self.shift_conflict(seg["speaker"], ch.id, int(cut - seg["duration"]), math.ceil(cut)):
+                        raise ValueError("The reply overlaps the guest's shift on another channel")
                     inserted = seg["duration"]
             offset += len(batch)
         if inserted is None:
@@ -1738,6 +1744,7 @@ class AirEngine:
             return 0
         replies = set()
         guests = set()
+        unanswered = set()
         latest = opening
         for line in queue:
             if (line["thread_id"] != first["thread_id"] or line["kind"] != SegmentKind.VOICE
@@ -1758,6 +1765,7 @@ class AirEngine:
             if ask["turn_index"] > latest["turn_index"]:
                 latest = ask
             if ask["state"] == AskState.OPEN:
+                unanswered.add(ask["guest"])
                 if (not self.question_preparing(ask, now)
                         or not self.store.preparation_cued(ask, self.wired_outputs, now + left)):
                     return 0
@@ -1766,10 +1774,17 @@ class AirEngine:
         if (latest["state"] == AskState.ANSWERED
                 and not self.store.preparation_cued(latest, self.wired_outputs, now + left)):
             return 0
-        # A guest may take the microphone on another channel before this
-        # programme ends. Leave enough time for every recorded line to air.
-        if any(self.shift_conflict(g, ch.id, int(now), math.ceil(now + left + reserved)) for g in guests):
-            return 0
+        # An unanswered invitation has no recorded length to reserve yet.
+        # Leave the handover window after the queued lines for that answer,
+        # including when the guest moves to a different channel.
+        if unanswered and ch.shows:
+            left = min(left, end - now - reserved - HANDOVER_SECONDS)
+            if left <= 0:
+                return 0
+        for guest in guests:
+            until = now + left + reserved + (HANDOVER_SECONDS if guest in unanswered else 0)
+            if self.shift_conflict(guest, ch.id, int(now), math.ceil(until)):
+                return 0
         return left if replies == {s["id"] for s in queue if s["is_panel"]} else 0
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
@@ -1787,8 +1802,10 @@ class AirEngine:
                 late_relief = (ch.shows and seg["kind"] == SegmentKind.VOICE
                                and finish + AIR_TICK_SECONDS >= end and self.store.is_relief_segment(seg["id"])
                                and (finish > end or self.store.queued_song_after(ch.id, seg["id"]) is not None))
-                late_panel = (ch.shows and seg["thread_id"] and now + seg["duration"] + AIR_TICK_SECONDS >= end
+                late_panel = (ch.shows and seg["thread_id"] and finish + AIR_TICK_SECONDS >= end
                               and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
+                if seg["is_panel"] and self.shift_conflict(seg["speaker"], ch.id, int(now), math.ceil(finish)):
+                    late_panel = True
                 # A delayed tick can consume the margin left at admission.
                 # Starting even one second would mark this request played.
                 late_request = self._late_song_request(ch, seg, now, end)

@@ -6298,14 +6298,56 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.config.reload_strict()
         self._add_breaks()
 
-    async def _live_followup(self, seconds=48):
+    async def _live_followup(self, seconds=48, guest="guest-c"):
         self._buffer_followups(seconds)
         turn = await self.ask_without_track()
         self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
         reply = await self.answer_panel(turn)
         self.assertEqual((await self.finish_current())["id"], reply["id"])
         await self.finish_current()
-        return await self._prepared_followup(turn)
+        return await self._prepared_followup(turn, guest=guest)
+
+    async def test_panel_answer_needs_time_before_the_guest_takes_another_channel(self):
+        self.now = _kst_ts(16, 0) - 10
+        turn = await self.air.speak(actor="host-a", text="어느 대목이었죠?", consent=True, ask_guest="host-b")
+        answer = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "맨 마지막 발소리요."})
+        self.assertTrue(answer["isError"])
+        self.assertEqual(self.store.get_panel_ask(turn["panel_ask"]["ask_id"])["state"], "open")
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_a_late_tick_cannot_start_half_a_reply_before_another_channel(self):
+        shift = _kst_ts(16, 0)
+        self.now = shift - 18
+        turn = await self.air.speak(actor="host-a", text="어느 대목이었죠?", consent=True, ask_guest="host-b")
+        result = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "맨 마지막 발소리요."})
+        self.assertFalse(result["isError"], result)
+        self.now = shift - 3
+        await self.air.tick()
+        reply = self.store.get_segment(result["structuredContent"]["segment"]["id"])
+        self.assertIsNone(reply["started_at"])
+        self.assertEqual(reply["status"], "cancelled")
+
+    async def test_buffered_followup_leaves_room_for_an_answer_before_the_guest_changes_channel(self):
+        shift = _kst_ts(16, 0)
+        self.now = shift - 36
+        turn = await self._live_followup(16, guest="host-b")
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        next_line = await self.finish_current()
+        self.now += 1
+        answer = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "I heard the same thing."})
+        self.assertFalse(answer["isError"], answer)
+        self.assertEqual(next_line["id"], turn["voice_segment"]["id"])
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["structuredContent"]["segment"]["id"])
+        self.assertLess(reply["ends_at"], shift)
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(reply["id"])["status"], "finished")
 
     async def test_buffered_followup_puts_the_notice_before_the_question_and_releases_the_pair(self):
         turn = await self._live_followup()

@@ -1312,7 +1312,10 @@ already in the opening batch cannot renew its deadline.
 The wait starts at queue admission, including time behind a song. When the
 guest responds, the question and reply can air at the next boundary. Other
 queued material, a missing route, insufficient time for a notice or expiry
-of the budget lets the question go live without further delay.
+of the budget lets the question go live without further delay. During a
+guest's handover window, skip the extra notice. Check the recorded answer
+against the guest's other shifts at submission and again at playout. A late
+answer that would be cut short by another shift stays off air.
 
 ### Preparing an interview before the first question airs
 

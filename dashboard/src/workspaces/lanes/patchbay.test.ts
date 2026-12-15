@@ -4813,6 +4813,52 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.savePatch).toHaveBeenCalledTimes(1)
   })
 
+  it('clears the Keeper search before dismissing the sheet from a filtered seat', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(makeFixtureSnapshot(), { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const sheet = q('pb-preset-sheet')!
+    const search = within(sheet).getByRole('searchbox') as HTMLInputElement
+    await act(async () => { fireEvent.input(search, { target: { value: 'b-1' } }) })
+    const seat = q('pb-preset-seat-app-builders-b-1') as HTMLInputElement
+    seat.focus()
+    await act(async () => { fireEvent.click(seat) })
+    expect(seat.checked).toBe(true)
+    expect(q('pb-preset-seat-app-builders-b-2')).toBeNull()
+    await act(async () => { fireEvent.keyDown(seat, { key: 'Escape' }) })
+    expect(sheet.isConnected).toBe(true)
+    expect(search.value).toBe('')
+    expect(document.activeElement).toBe(search)
+    expect(q('pb-preset-seat-app-builders-b-2')).not.toBeNull()
+    expect(seat.checked).toBe(true)
+    await act(async () => { fireEvent.keyDown(search, { key: 'Escape', repeat: true }) })
+    expect(sheet.isConnected).toBe(true)
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    expect(transport.setKeeperGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the entered query on a repeated escape and stops a held Enter skipping steps', async () => {
+    await mountRack(makeFixtureSnapshot())
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const sheet = q('pb-preset-sheet')!
+    const next = q('pb-preset-step-next')!
+    next.focus()
+    await act(async () => { fireEvent.click(next) })
+    expect(q('pb-preset-step-code-review')!.getAttribute('aria-current')).toBe('step')
+    const held = fireEvent.keyDown(next, { key: 'Enter', repeat: true })
+    expect.soft(held).toBe(false)
+    const search = within(sheet).getByRole('searchbox') as HTMLInputElement
+    search.focus()
+    await act(async () => { fireEvent.input(search, { target: { value: 'b-1' } }) })
+    await act(async () => { fireEvent.keyDown(search, { key: 'Escape', repeat: true }) })
+    expect(search.value).toBe('b-1')
+    expect(sheet.isConnected).toBe(true)
+  })
+
   it('seats Keepers group by group and separates applying a patch from moving people', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(saved)

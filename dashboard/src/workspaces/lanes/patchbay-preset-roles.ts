@@ -1,6 +1,6 @@
-import { useId, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import {
   qualificationNote,
   qualificationRank,
@@ -79,6 +79,7 @@ interface Seat {
 export function PresetRoles({ roster, saving, disabledNote, qualificationOf, onChange }: PresetRolesProps) {
   const [stepId, setStepId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
   const descriptionPrefix = useId()
   const changes = new Map(roster.moves)
   const destination = (name: string) => changes.get(name) ?? roster.current.get(name)?.id
@@ -129,14 +130,18 @@ export function PresetRoles({ roster, saving, disabledNote, qualificationOf, onC
   // focus out of the dialog.
   const stepButton = (testId: string, text: string, target: PatchbayTemplateGroup | undefined) => html`
     <button type="button" className="pb-btn" data-testid=${testId} aria-disabled=${target === undefined}
+      onKeyDown=${preventRepeatedEnter}
       onClick=${() => { if (target !== undefined) setStepId(target.id) }}>${text}</button>
   `
 
-  const clearQuery = (event: KeyboardEvent<HTMLInputElement>) => {
+  // A filtered seat still belongs to the search. Escape clears it before it can discard the moves.
+  const clearQuery = (event: KeyboardEvent<HTMLElement>) => {
     if (!query || !isDismissEscape(event)) return
     event.preventDefault()
     event.stopPropagation()
+    if (event.repeat) return
     setQuery('')
+    search.current?.focus()
   }
 
   const seatRow = (group: PatchbayTemplateGroup, seat: Seat) => {
@@ -189,13 +194,13 @@ export function PresetRoles({ roster, saving, disabledNote, qualificationOf, onC
     ${roster.names.length === 0 ? html`
       <p className="pb-sheet-sub" role="status">배정할 Keeper가 없습니다.</p>
     ` : step !== undefined && html`
-      <section className="pb-sheet-seats" inert=${saving} aria-label=${`${roster.label(step)}에 앉힐 Keeper`}>
+      <section className="pb-sheet-seats" inert=${saving} onKeyDown=${clearQuery} aria-label=${`${roster.label(step)}에 앉힐 Keeper`}>
         <div className="pb-sheet-seats-head">
           <strong>${stepIndex + 1}/${roster.groups.length} · ${roster.label(step)}에 앉힐 Keeper</strong>
           ${changes.size > 0 && html`<span className="pb-tpl-note">${changes.size}명 변경</span>`}
         </div>
-        <input type="search" className="ap-input" aria-label="배정할 Keeper 검색" placeholder="Keeper 검색"
-          value=${query} onKeyDown=${clearQuery}
+        <input type="search" ref=${search} className="ap-input" aria-label="배정할 Keeper 검색" placeholder="Keeper 검색"
+          value=${query}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
         ${(() => {
           const seats = seatsOf(step)

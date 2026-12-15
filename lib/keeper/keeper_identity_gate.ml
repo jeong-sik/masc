@@ -426,6 +426,7 @@ let agent_tool
           retained := roots;
           Keeper_tool_call_log.set_retained_artifacts ~invocation (previous @ roots))
         ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ()) answer in
+    Keeper_tool_call_log.set_mcp_view ~invocation projection.shared_view;
     Keeper_tool_call_log.set_mcp_images ~invocation
       (Keeper_mcp_image_preview.retain ~base_path ~keeper_name:meta.name
         ~retained:!retained projection.shared_images);
@@ -559,11 +560,22 @@ let execution_of_call_result ~base_path ~inline_ceiling_bytes result =
         | Error call_error -> Keeper_identity_tools.effect_disposition_of_call_error call_error
         | Ok _ -> reported_error_effect in
       Keeper_tool_execution.failure ~class_:call_failure_class ~effect_disposition
-        error.Agent_core.Types.message in
+        (Keeper_mcp_view.observed_text ~recorded:error.Agent_core.Types.message projection.shared_view) in
   let execution = match projection.model_artifact with
     | None -> execution
     | Some reference -> Keeper_tool_execution.with_model_artifact reference execution in
-  Keeper_tool_execution.with_retained_artifacts !retained execution
+  (* A replay has an effect record instead of a fresh model invocation.
+     Keep the same declaration evidence on its retention-only path. *)
+  let roots = match projection.shared_view with
+    | Some view when Keeper_mcp_view.has_declaration view ->
+        Cancel_safe.protect
+          ~on_exn:(fun _ -> Log.Keeper.warn "MCP replay display metadata unavailable"; !retained)
+          (fun () ->
+             let reference = Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+               ~bytes:(Yojson.Safe.to_string (Keeper_mcp_view.to_json view)) ~mime:Keeper_mcp_view.mime in
+             !retained @ [Tool_output.with_preview reference ""])
+    | Some _ | None -> !retained in
+  Keeper_tool_execution.with_retained_artifacts roots execution
 ;;
 
 let replay_call_with_outcome

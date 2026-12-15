@@ -258,6 +258,49 @@ let preview_row images =
   row Turn_record.Direct |> replace "wire_outcome" (`String "ok")
   |> replace "mcp_images" (`List images)
 
+let test_mcp_view_authority () = with_record Direct (fun _ record ->
+  let module V = Keeper_mcp_view in
+  let content, view = V.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
+      [V.Text, "source"] in
+  let encoded = V.to_json view in
+  let owner = preview_row [] |> replace "mcp_view" encoded in
+  let read_body ?is_error row text =
+    let invocation = Source.invocation ~keeper ~execution_id:id ~rows:[row] |> get in
+    let bound = match Source.bind invocation (Some record) |> get with
+      | Bound target -> target
+      | Awaiting_turn | Untraced_turn -> Alcotest.fail "missing result" in
+    read bound (records ?is_error text) |> get in
+  let read_view ?is_error row text =
+    Option.map V.to_json (read_body ?is_error row text).mcp_view in
+  let original, parts = V.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
+      [V.Text,"failed"; V.Omitted,"assistant detail"; V.Structured,"{\"password\":\"private\"}"] in
+  let message = V.warn original in
+  let mask = V.failure_mask ~content:original parts in
+  let failure = owner |> replace "wire_outcome" (`String "error") |> replace "mcp_view" (V.to_json mask) in
+  let body = read_body ~is_error:true failure message in
+  Alcotest.(check string) "error page keeps the warning and only shared text"
+    (V.warn "failed\n[REDACTED]\n{\"password\":\"[REDACTED]\"}") body.content;
+  Alcotest.(check bool) "no renderer on an error" true (body.mcp_view = None && body.mcp_images = []);
+  let public = Keeper_tool_definition_source.annotate_row failure in
+  Alcotest.(check bool) "an error mask stays private" true
+    (Yojson.Safe.Util.member "mcp_view" public = `Null && Yojson.Safe.Util.member "has_mcp_view" public = `Null);
+  let _, structured = V.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
+      [V.Structured, "false"] in
+  let hint = owner |> replace "mcp_view" (V.to_json structured)
+      |> Keeper_tool_definition_source.annotate_row in
+  Alcotest.(check bool) "catalog search needs the hint, not the private index" true
+    (Yojson.Safe.Util.member "mcp_view" hint = `Null && Yojson.Safe.Util.member "has_mcp_view" hint = `Bool true);
+  Alcotest.(check bool) "changed recorded result never becomes an unindexed original" true
+    ((read_body owner "different").mcp_recorded && not (read_body (preview_row []) "other").mcp_recorded);
+  Alcotest.(check bool) "only the host view for this occurrence" true
+    (read_view owner content = Some encoded);
+  Alcotest.(check bool) "failed raw occurrence" true (read_view ~is_error:true owner content = None);
+  Alcotest.(check bool) "changed body" true (read_view owner "different" = None);
+  Alcotest.(check bool) "untrusted output is not a layout" true
+    (read_view (preview_row []) (Yojson.Safe.to_string (`Assoc ["mcp_view",encoded])) = None);
+  Alcotest.(check bool) "invalid view does not hide original" true
+    (read_view (owner |> replace "mcp_view" (`Assoc [])) content = None))
+
 let test_image_authority () = with_record Direct (fun _config record ->
   let image = raster 'a' in
   let owner = preview_row [image] in
@@ -300,7 +343,10 @@ let test_image_authority () = with_record Direct (fun _config record ->
 let test_server_exact_body () = with_record Direct (fun config record ->
   let location=Dated_jsonl.Store.at (Workspace.dated_store_root config)
     Dated_jsonl.Store.Root.Tool_calls in
-  Dated_jsonl.append (Dated_jsonl.open_store location) (preview_row [raster 'a']);
+  let _, view = Keeper_mcp_view.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
+      [Keeper_mcp_view.Text, retained_output ()] in
+  Dated_jsonl.append (Dated_jsonl.open_store location)
+    (preview_row [raster 'a'] |> replace "mcp_view" (Keeper_mcp_view.to_json view));
   let hashes = Tool_blob_maintenance.live_sha256s_in_tree ~base_path:config.base_path
       ~root:(Dated_jsonl.Store.dir location) |> Result.get_ok in
   Alcotest.(check (list string)) "gallery is a retention root without a model artifact"
@@ -315,7 +361,8 @@ let test_server_exact_body () = with_record Direct (fun config record ->
     (String.length (Yojson.Safe.to_string json) <= Common.max_tool_result_wire_bytes);
   Alcotest.(check bool) "exact endpoint page" true (status=`OK);
   Alcotest.(check bool) "first page exposes only the validated display fields" true
-    (Yojson.Safe.Util.member "mcp_images" json = `List [`Assoc [
+    (Yojson.Safe.Util.member "mcp_view" json = Keeper_mcp_view.to_json view
+     && Yojson.Safe.Util.member "mcp_images" json = `List [`Assoc [
       "sha256",`String (String.make 64 'a'); "mime_type",`String "image/png"; "bytes",`Int 68]]);
   let identity,page=match Keeper_tool_result_page.of_json ~keeper
       ~execution_id:(Ids.Execution_id.to_string id) json with
@@ -330,7 +377,8 @@ let test_server_exact_body () = with_record Direct (fun config record ->
       (request (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id)) in
   Alcotest.(check bool) "same source continues" true (status=`OK);
   Alcotest.(check bool) "no repeated gallery on continuation" true
-    (Yojson.Safe.Util.member "mcp_images" continuation = `Null);
+    (Yojson.Safe.Util.member "mcp_images" continuation = `Null
+      && Yojson.Safe.Util.member "mcp_view" continuation = `Null);
   let path,_=write_raw record (records "changed original output") in
   ignore path;
   let status,_=Server_keeper_tool_result.response ~config ~keeper
@@ -345,5 +393,6 @@ let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "owned chunk scan and UTF8 pages" `Quick test_owned_stream_and_pages;
   Alcotest.test_case "source changes and symlinks" `Quick test_changed_owned_source;
   Alcotest.test_case "page progress and source validation" `Quick test_page_failures;
+  Alcotest.test_case "MCP view authority" `Quick test_mcp_view_authority;
   Alcotest.test_case "gallery authority and original occurrence" `Quick test_image_authority;
   Alcotest.test_case "server exact original body route" `Quick test_server_exact_body]]

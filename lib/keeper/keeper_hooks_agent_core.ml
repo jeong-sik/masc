@@ -343,11 +343,12 @@ let make_hooks
     ?attribute_tool_input
     ?(on_tool_executed :
         tool_name:string -> input:Yojson.Safe.t -> output_text:string ->
+        progress_io_fingerprints:Keeper_tool_progress_identity.io_fingerprints option ->
         execution_evidence:Yojson.Safe.t option ->
         observation:Tool_observation.t option ->
         success:bool -> duration_ms:float -> provider:string ->
         typed_outcome:Keeper_tool_outcome.t option -> unit =
-        fun ~tool_name:_ ~input:_ ~output_text:_ ~execution_evidence:_ ~observation:_ ~success:_
+        fun ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~success:_
           ~duration_ms:_ ~provider:_ ~typed_outcome:_ -> ())
     ?tool_result_commit_required
     ?on_tool_result_ready
@@ -797,6 +798,8 @@ let make_hooks
             , Keeper_tool_call_log.execution_evidence_of_metadata _meta )
           | Error { Agent_core.Types.message; _ } -> (message, None, None)
         in
+        let mcp_view = Keeper_tool_call_log.peek_mcp_view ~invocation () in
+        let observed_output = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in
         let input_keys = tool_input_keys_for_log input in
         let outcome, out_len = match output with
           | Ok { Agent_core.Types.content; _ } -> Tool_result.Ok, String.length content
@@ -809,7 +812,7 @@ let make_hooks
           | Ok _ -> None
           | Error _ ->
             Some
-              (output_text
+              (observed_output
                |> Observability_redact.redact_preview ~max_len:240
                |> one_line_preview_for_log)
         in
@@ -989,6 +992,7 @@ let make_hooks
              ?board_action_evidence
              ?execution_evidence
              ~artifact_refs:(retained_artifacts @ Keeper_tool_call_log.peek_file_change_artifact_refs ~invocation ())
+             ?mcp_view
              ~mcp_images:(Keeper_tool_call_log.peek_mcp_images ~invocation ())
              ~duration_ms
              ~model:(current_keeper_model !meta_ref)
@@ -1059,7 +1063,7 @@ let make_hooks
            let safe_output =
              Observability_redact.redact_preview
                ~max_len:4000
-               output_text
+               observed_output
            in
            let runtime_contract =
              Keeper_tool_call_log.runtime_observability_contract_json_for_call
@@ -1118,7 +1122,8 @@ let make_hooks
            on_tool_executed
              ~tool_name
              ~input
-             ~output_text
+             ~output_text:observed_output
+             ~progress_io_fingerprints
              ~execution_evidence
              ~observation:tool_observation
              ~success:(outcome = Tool_result.Ok)
@@ -1161,7 +1166,7 @@ let make_hooks
       | (Agent_core.Hooks.BeforeTurn _ | Agent_core.Hooks.BeforeTurnParams _ | Agent_core.Hooks.AfterTurn _ | Agent_core.Hooks.AfterRestoredTurn _ | Agent_core.Hooks.PreToolUse _ | Agent_core.Hooks.PostToolUse _ | Agent_core.Hooks.PostToolUseFailure _ | Agent_core.Hooks.OnStop _ | Agent_core.Hooks.OnToolError _) as _event -> Agent_core.Hooks.Continue);
 
     on_tool_error = Some (function
-      | Agent_core.Hooks.OnToolError { tool_name; error; _ } ->
+      | Agent_core.Hooks.OnToolError { tool_name; _ } ->
         let keeper_name = (!meta_ref).name in
         (* [OnToolError] carries opaque text but no typed MASC failure class.
            Do not reclassify it by decoding a JSON-looking message. *)
@@ -1188,7 +1193,7 @@ let make_hooks
            durable JSONL lines above, not the counter: [Otel_metric_store] is
            process memory with no reachable exporter here, so it answers
            nothing after a restart. *)
-        Log.Keeper.debug ~keeper_name "tool_error: %s — %s" tool_name error;
+        Log.Keeper.debug ~keeper_name "tool_error: %s" tool_name;
         Agent_core.Hooks.Continue
       | (Agent_core.Hooks.BeforeTurn _ | Agent_core.Hooks.BeforeTurnParams _ | Agent_core.Hooks.AfterTurn _ | Agent_core.Hooks.AfterRestoredTurn _ | Agent_core.Hooks.PreToolUse _ | Agent_core.Hooks.PostToolUse _ | Agent_core.Hooks.PostToolUseFailure _ | Agent_core.Hooks.OnStop _ | Agent_core.Hooks.OnError _) as _event -> Agent_core.Hooks.Continue);
 
@@ -1215,8 +1220,7 @@ let make_hooks
            hook runs. Emitting a second ERROR here with the same error
            content produces paired duplicate lines per tool failure —
            keep a debug trace for hook-chain readers only. *)
-        Log.Keeper.debug ~keeper_name:meta.name "tool_use_failure: %s — %s"
-          tool_name error;
+        Log.Keeper.debug ~keeper_name:meta.name "tool_use_failure: %s" tool_name;
         (* A call whose handler produced no result: [post_tool_use] never
            fires for it, so this row is its only record. *)
         let log_call_without_result ~disposition ~board_action_evidence

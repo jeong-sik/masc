@@ -692,6 +692,7 @@ let call_error_to_string = function
 type call_projection =
   { tool_result : Agent_core.Types.tool_result
   ; model_artifact : Tool_output.artifact_ref option
+  ; shared_view : Keeper_mcp_view.t option
   ; shared_images : Keeper_mcp_content.shared_image list
   }
 
@@ -699,6 +700,7 @@ let external_blob_mime declared =
   let mime = Tool_blob_media_store.blob_mime declared in
   if String.equal mime Tool_output.artifact_manifest_mime
      || String.equal mime Keeper_mcp_content.private_result_mime
+     || String.equal mime Keeper_mcp_view.mime
   then "application/octet-stream"
   else mime
 ;;
@@ -709,6 +711,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   let roots = ref [] in
   let model_artifact = ref None in
   let shared_images = ref [] in
+  let shared_view = ref None in
   let store ~mime bytes =
     Cancel_safe.protect
       ~on_exn:(fun exn -> Error (Printexc.to_string exn))
@@ -843,8 +846,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
             | Error detail -> received_failure detail
             | Ok (blocks, references) ->
               let full_content = String.concat "\n" (projection.content :: List.map fst references) in
-              let warning = "The service may have applied an effect; check its state before retrying." in
-              let compose text = if result.is_error then text ^ "\n" ^ warning else text in
+              let compose = if result.is_error then Keeper_mcp_view.warn else Fun.id in
               let rendered = match references with
                 | [] -> fit ~compose full_content
                 | _ :: _ ->
@@ -854,16 +856,19 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                       (List.map (fun (_, reference) ->
                         Tool_output.normalized_artifact_ref_to_json reference) references)]) in
                   store_model ~mime:Tool_output.artifact_manifest_mime
-                    ~preview:(if result.is_error then warning else "")
+                    ~preview:(if result.is_error then Keeper_mcp_view.failure_warning else "")
                     (Yojson.Safe.to_string manifest)
               in
               (match rendered with
                | Error detail -> received_failure detail
                | Ok content ->
-                 if result.is_error then
-                   (* An error has no native block carrier. The exact marker
-                      owns visible children; its body and preview keep the warning. *)
-                   failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) content
+                 if result.is_error then (
+                   (* Markers already carry a safe warning, not inline bytes.
+                      The mask for an inline failure never authorizes a card. *)
+                   if Option.is_none !model_artifact then
+                     shared_view := Some (Keeper_mcp_view.failure_mask
+                         ~content:projection.content projection.shared_view);
+                   failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) content)
                  else
                    let content_blocks =
                      match !model_artifact with
@@ -879,6 +884,9 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                        then Some (Llm_provider.Types.Text content :: native)
                        else Some (blocks @ [Llm_provider.Types.Text content])
                    in
+                   shared_view := Some (match !model_artifact with
+                     | None -> projection.shared_view
+                     | Some _ -> Keeper_mcp_view.stored ~marker:content projection.shared_view);
                    shared_images := projection.shared_images;
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
   | Error (Precondition message) ->
@@ -1013,7 +1021,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
              detail)
          detail)
   in
-  { tool_result; model_artifact = !model_artifact; shared_images = !shared_images }
+  { tool_result; model_artifact = !model_artifact; shared_view = !shared_view; shared_images = !shared_images }
 ;;
 
 let store_tokens ~base_path ~keeper_name ~(provider : Provider.t) ~account

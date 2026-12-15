@@ -48,6 +48,8 @@ type body =
   ; recorded_bytes : int
   ; content : string
   ; is_error : bool
+  ; mcp_recorded : bool
+  ; mcp_view : Keeper_mcp_view.t option
   ; mcp_images : Tool_output.artifact_ref list
       (** Host-recorded gallery for a successful occurrence only. Always empty
           for a failed result, absent evidence or invalid preview metadata. *)

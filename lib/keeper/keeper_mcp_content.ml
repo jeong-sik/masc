@@ -9,11 +9,12 @@ type block =
 
 type shared_image = { media_type : string; encoded : string }
 
-type schema_check = Undeclared | Validated | Unchecked
+type schema_check = Keeper_mcp_view.schema_check = Undeclared | Validated | Unchecked
 
 type projection =
   { content : string
   ; content_blocks : block list option
+  ; shared_view : Keeper_mcp_view.t
   ; schema_check : schema_check
   ; shared_images : shared_image list
   }
@@ -71,6 +72,7 @@ let validate_shape raw =
   | None -> Ok ()
   | Some resource ->
     let* fields = object_fields resource in
+    let* () = validate_annotations fields in
     let* () = List.fold_left (fun result key ->
       let* () = result in optional_string fields key) (Ok ())
       [ "uri"; "text"; "blob"; "mimeType"; "mime_type" ] in
@@ -137,7 +139,7 @@ let media ~kind ~media_type ~data make =
 
 let resource_reference ~uri ~name ~description ~mime_type =
   let optional key = function None -> [] | Some value -> [ key, `String value ] in
-  "MCP resource reference: " ^ Yojson.Safe.to_string
+  Keeper_mcp_view.reference_prefix ^ Yojson.Safe.to_string
     (`Assoc ([ "uri", `String uri ] @ optional "name" name
              @ optional "description" description @ optional "mimeType" mime_type))
 
@@ -203,33 +205,6 @@ let rec nesting : Yojson.Safe.t -> int = function
     1 + List.fold_left (fun deepest (_, value) -> max deepest (nesting value)) 0 fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> 0
 
-(* How deeply the brackets of a text nest outside its strings, read as JSON
-   reads them. [None] when a [/] stands outside a string: JSON has none
-   there, and Yojson would take it for a comment, whose words are no part of
-   a value. One pass, no stack. *)
-let text_nesting text =
-  let length = String.length text in
-  let rec outside index depth deepest =
-    if index >= length
-    then Some deepest
-    else (
-      match text.[index] with
-      | '[' | '{' -> outside (index + 1) (depth + 1) (max deepest (depth + 1))
-      | ']' | '}' -> outside (index + 1) (depth - 1) deepest
-      | '"' -> inside (index + 1) depth deepest
-      | '/' -> None
-      | _ -> outside (index + 1) depth deepest)
-  and inside index depth deepest =
-    if index >= length
-    then Some deepest
-    else (
-      match text.[index] with
-      | '"' -> outside (index + 1) depth deepest
-      | '\\' -> inside (index + 2) depth deepest
-      | _ -> inside (index + 1) depth deepest)
-  in
-  outside 0 0 0
-
 (* MCP asks a server that returns structuredContent to return the same value
    once more, serialized, in a text item, for clients that read only
    [content] ("Structured Content",
@@ -244,7 +219,7 @@ let text_nesting text =
    nests no deeper than the value it would have to equal, which the response
    was already parsed to. *)
 let restates_structured ~structured text =
-  match text_nesting text with
+  match Keeper_mcp_view.text_nesting text with
   | None -> false
   | Some deepest ->
     (match
@@ -293,6 +268,24 @@ let check_output (result : Mcp_client.tool_result) =
            | Ok _ -> Ok Validated
            | Error _ -> invalid)
 
+let nested_annotations = function
+  | `Assoc fields ->
+      (match List.assoc_opt "resource" fields with
+       | Some (`Assoc resource) ->
+           (match List.assoc_opt "annotations" resource with
+            | None -> Ok None
+            | Some raw ->
+                Mcp.content_annotations_of_yojson raw |> Result.map Option.some
+                |> Result.map_error (fun _ -> "invalid resource annotations"))
+       | Some _ | None -> Ok None)
+  | _ -> Ok None
+
+let shared_kind = function
+  | Mcp.TextContent _ -> Keeper_mcp_view.Text
+  | Mcp.ResourceLinkContent _ -> Resource_link
+  | Mcp.ResourceContent {resource; _} when Option.is_some resource.text -> Resource
+  | Mcp.ResourceContent _ | Mcp.ImageContent _ | Mcp.AudioContent _ -> Media
+
 let project (result : Mcp_client.tool_result) =
   let* schema_check = check_output result in
   let* items = match result.content with
@@ -308,13 +301,13 @@ let project (result : Mcp_client.tool_result) =
           | Ok item -> Ok item
           | Error _ -> Error "unsupported or malformed content item" in
         let audience = annotations item in
-        if assistant_visible audience then
+        let* nested = nested_annotations raw in
+        if assistant_visible audience && assistant_visible nested then
           let* text, projected = project_item item in
-          let images =
-            if not result.is_error && user_visible audience
-            then List.fold_left collect_image images projected
-            else images in
-          Ok (Some (text, projected, images))
+          let shared = user_visible audience && user_visible nested in
+          let images = if shared && not result.is_error then List.fold_left collect_image images projected else images in
+          let kind = if shared then shared_kind item else Keeper_mcp_view.Omitted in
+          Ok (Some ((kind,text), projected, images))
         else Ok None
       in
       (match projected with
@@ -328,13 +321,25 @@ let project (result : Mcp_client.tool_result) =
     | None -> texts, blocks
     (* [texts] holds only what the assistant may read, so a copy addressed to
        the user alone does not stand in for the value. *)
-    | Some structured when List.exists (restates_structured ~structured) texts ->
+    | Some structured when List.exists (fun (_,text) -> restates_structured ~structured text) texts ->
+      (* Only the host compares serialized JSON with structuredContent.
+         Equivalent copies may have a different object key order. Mark a
+         single shared occurrence and leave the remaining text intact. *)
+      let classify marked = function
+        | Keeper_mcp_view.Text, text when not marked && restates_structured ~structured text ->
+            true, (Keeper_mcp_view.Structured, text)
+        | ((Keeper_mcp_view.Text | Resource | Resource_link | Structured | Media | Omitted), _)
+            as pair -> marked, pair
+      in
+      let _, texts = List.fold_left_map classify false texts in
       texts, blocks
     | Some structured ->
-      let text = (if blocks = [] then "" else "structuredContent: ")
+      let text = (if blocks = [] then "" else Keeper_mcp_view.structured_prefix)
                  ^ Yojson.Safe.to_string structured in
-      texts @ [ text ], blocks @ [ Native_block (P.Text text) ] in
-  Ok { content = String.concat "\n" texts
+      texts @ [ Keeper_mcp_view.Structured, text ], blocks @ [ Native_block (P.Text text) ] in
+  let content, shared_view = Keeper_mcp_view.compose ~schema_check ~contract:result.contract texts in
+  Ok { content
+     ; shared_view
      ; content_blocks = (match blocks with [] -> None | _ :: _ -> Some blocks)
      ; schema_check
      ; shared_images }

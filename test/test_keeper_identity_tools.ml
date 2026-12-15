@@ -1895,6 +1895,24 @@ let test_images_survive_only_successful_projection () =
     [ true; false ]
 
 let test_tool_error_does_not_authorize_retry () =
+  let private_text = `Assoc ["type",`String "text"; "text",`String "private detail";
+                             "annotations",`Assoc ["audience",`List [`String "assistant"]]] in
+  let structured = `Assoc ["password",`String "private-secret"] in
+  let reply : Mcp_client.tool_result =
+    { is_error=true; text=""; contract=Mcp_output_contract.empty; structured_content=Some structured;
+      content=`List [`Assoc ["type",`String "text";"text",`String "summary"]; private_text] } in
+  let projection = Identity_tools.tool_result_of_call ~base_path:(temp_base ())
+      ~retain_artifacts:ignore ~accepts_image_input:false
+      ~inline_ceiling_bytes:Common.max_tool_result_wire_bytes (Ok reply) in
+  (match projection.tool_result with
+   | Error error ->
+     let message = error.Agent_core.Types.message in
+     check Alcotest.bool "the model keeps the assistant-only hint" true
+       (String.starts_with ~prefix:"summary\nprivate detail\n" message);
+     check Alcotest.bool "observations mask before writing failure previews" true
+       (String.starts_with ~prefix:"summary\n[REDACTED]\nstructuredContent: {\"password\":\"[REDACTED]\"}\n"
+          (Masc.Keeper_mcp_view.observed_text ~recorded:message projection.shared_view))
+   | Ok _ -> Alcotest.fail "a mixed tool error became success");
   let result : Mcp_client.tool_result =
     { is_error = true; text = "provider failed"; content = `List []; contract = Mcp_output_contract.empty; structured_content = None }
   in

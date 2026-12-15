@@ -456,14 +456,15 @@ let latest_tool_call_json ~(keeper_name : string) =
          content excluded by the MCP audience projection. Keep operator and
          retention reads intact; only this model-facing view is filtered. *)
       `Assoc (List.filter_map (fun (key, value) ->
-        if String.equal key "mcp_images" then None
+        if String.equal key "mcp_images" || String.equal key "mcp_view" then None
         else if key <> "artifact_refs" then Some (key, value)
         else match value with
           | `List references ->
             let visible = List.filter (fun reference ->
               match Tool_output.normalized_artifact_ref_of_json reference with
               | Tool_output.Decoded_normalized_artifact_ref reference ->
-                not (String.equal reference.mime Keeper_mcp_content.private_result_mime)
+                not (String.equal reference.mime Keeper_mcp_content.private_result_mime
+                     || String.equal reference.mime Keeper_mcp_view.mime)
               | Tool_output.Not_normalized_artifact_ref
               | Tool_output.Invalid_normalized_artifact_ref _ -> false) references in
             (match visible with [] -> None | _ :: _ -> Some (key, `List visible))

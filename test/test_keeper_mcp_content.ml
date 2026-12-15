@@ -265,6 +265,130 @@ let test_a_copy_hidden_from_the_assistant_does_not_stand_in () =
   check (list string) "the assistant still reads the value" [ "{\"answer\":42}" ]
     (text_blocks (blocks projected))
 
+let test_shared_view () =
+  let shared = text "🗓️ 한글" and assistant = annotated (audience ["assistant"]) (text "private") in
+  let user = annotated (audience ["user"]) (text "user-only") in
+  let view = project (result ~structured:(`Int 0) [assistant; user; shared]) in
+  let module V = Masc.Keeper_mcp_view in
+  let encoded = V.to_json view.shared_view in
+  let read = V.of_json encoded |> Option.get in
+  let displayed, _ = V.redact ~recorded:view.content (Some read) in
+  check string "assistant-only bytes do not reach viewer" ("[REDACTED]\n🗓️ 한글\nstructuredContent: 0") displayed;
+  let spans value = Yojson.Safe.Util.member "parts" (V.to_json value) in
+  let length = String.length "🗓️ 한글" in
+  check bool "shared byte ranges after an assistant-only prefix" true
+    (spans read = `List [`List [`String "text"; `Int 8; `Int length];
+                        `List [`String "structured"; `Int (9+length); `Int (String.length "structuredContent: 0")]]);
+  check bool "no copied text in metadata" false
+    (String.exists (fun c -> Char.code c > 127) (Yojson.Safe.to_string encoded));
+  check bool "layout cannot nominate another result" true
+    (V.for_result ~recorded:"different" ~redacted:"different" read = None);
+  check bool "redaction invalidates offsets" true
+    (spans (V.for_result ~recorded:view.content ~redacted:"[REDACTED]" read |> Option.get) = `List []);
+  let single = project (result ~structured:(`Bool false) [text "false"]) in
+  check bool "compatibility copy has just one structured segment" true
+    (spans single.shared_view = `List [`List [`String "structured"; `Int 0; `Int 5]]);
+  let pair = `Assoc ["a",`Int 1;"b",`Int 2] in
+  let duplicate = project (result ~structured:pair
+    [text {|{"a":1,"b":2}|}; text {|{"b":2,"a":1}|}]) in
+  let kinds = spans duplicate.shared_view |> Yojson.Safe.Util.to_list
+    |> List.map (fun s -> Yojson.Safe.Util.index 0 s |> Yojson.Safe.Util.to_string) in
+  check (list string) "mark only the first equivalent copy" ["structured";"text"] kinds;
+  let summary = V.summary ~sha256:(String.make 64 '0') (Some duplicate.shared_view) in
+  check bool "a compact page stays typed without selecting a renderer" true
+    (spans summary = `List [] && Option.is_some (V.of_json (V.to_json summary)));
+  let secret = project (result [assistant]) in
+  check bool "an assistant-only block has no shared span" true (spans secret.shared_view = `List [])
+
+let test_mixed_redaction () =
+  let module V = Masc.Keeper_mcp_view in
+  let failure, layout = V.redact ~recorded:"summary\nstructuredContent: {\"password\":\"private\"}\nwarning" None in
+  check string "mixed result preceding a failure warning"
+    "summary\nstructuredContent: {\"password\":\"[REDACTED]\"}\nwarning" failure;
+  check bool "untyped failures stay untyped" true (Option.is_none layout);
+  let public = List.init 1100 (fun _ -> V.Text, "x") in
+  let compose ?(contract=Mcp_output_contract.empty) pieces =
+    let body, metadata = V.compose ~schema_check:V.Undeclared ~contract pieces in
+    fst (V.redact ~recorded:body (Some metadata)) in
+  check string "a large index does not delete public text"
+    (String.concat "\n" (List.map snd public)) (compose public);
+  let public_text = String.concat "\n" (List.map snd public) in
+  check string "compact public runs preserve audience gaps"
+    ("[REDACTED]\n" ^ public_text) (compose ((V.Omitted,"private")::public));
+  check string "compact public runs preserve adjacent redacted JSON"
+    (public_text ^ "\n{\"password\":\"[REDACTED]\",\"rows\":3}")
+    (compose (public @ [V.Text, "{\n\"password\":\"private\",\n\"rows\":3\n}"]));
+  let uri = "ui://studio/" ^ String.make 16384 'x' in
+  let contract = Mcp_output_contract.of_tool
+    (`Assoc ["_meta",`Assoc ["ui",`Assoc ["resourceUri", `String uri]]]) |> Option.get in
+  check string "drop oversized UI declaration before losing the result"
+    "OK" (compose ~contract [V.Text, "OK"]);
+  List.iter (fun text ->
+    check string "permissive JSON comments cannot escape redaction" {|{"ok":true}|}
+      (fst (V.redact ~recorded:text None)))
+    [{|{"ok":true /* sk-demo123 */}|}; {|/* sk-demo123 */{"ok":true}|}; {|{"ok":true}// sk-demo123|}];
+  let harmless = {|{ "url": "https://example.org/\"//" }|} in
+  check string "slashes inside quoted strings keep original offsets" harmless
+    (fst (V.redact ~recorded:harmless None));
+  let data = `Assoc ["password",`String "private-secret"; "rows", `Int 3] in
+  let failed =
+    project { (result ~structured:data [text "summary"; annotated (audience ["assistant"]) (text "hidden");
+                                         text (Yojson.Safe.pretty_to_string data)]) with is_error=true } in
+  check string "error text masks private prose and copied structured fields"
+    "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}"
+    (fst (V.redact ~recorded:failed.content (Some failed.shared_view)));
+  let message = V.warn failed.content in
+  let mask = V.failure_mask ~content:failed.content failed.shared_view in
+  let check_mask = V.to_json mask |> V.of_json |> Option.get in
+  let redacted, layout = V.redact ~recorded:message (Some check_mask) in
+  check string "model warning is preserved on both surfaces" (failed.content ^ "\n" ^ V.failure_warning) message;
+  check string "hide assistant-only error text with the warning attached"
+    (V.warn "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}") redacted;
+  let split = project { (result [text "{"; text {|"password":"private-secret"|}; text "}"]) with is_error=true } in
+  let split_mask = V.failure_mask ~content:split.content split.shared_view in
+  check string "mask a single JSON document assembled before the warning"
+    (V.warn {|{"password":"[REDACTED]"}|})
+    (V.observed_text ~recorded:(V.warn split.content) (Some split_mask));
+  let _, index = V.compose ~schema_check:V.Undeclared ~contract:Mcp_output_contract.empty public in
+  let marker = "[masc:blob retained]" in
+  let stored = V.stored ~marker index in
+  check string "a marker is bound to itself, not to the pre-storage spans" marker
+    (V.observed_text ~recorded:marker (Some stored));
+  check bool "no stored marker becomes native content" false (V.has_shared_output stored);
+  check bool "error index is only a mask" true (Option.is_none layout && V.mask_only check_mask);
+  check string "do not reuse the mask on different error bytes" "[REDACTED]"
+    (V.observed_text ~recorded:(message ^ "!") (Some check_mask));
+  let check_mixed copied =
+    let content = [text "summary"] @ if copied then [text (Yojson.Safe.pretty_to_string data)] else [] in
+    let projected = project (result ~structured:data content) in
+    let redacted, layout = V.redact ~recorded:projected.content (Some projected.shared_view) in
+    let prefix = if copied then "" else V.structured_prefix in
+    check string "redact embedded JSON without losing ordinary data"
+      ("summary\n" ^ prefix ^ {|{"password":"[REDACTED]","rows":3}|}) redacted;
+    check bool "only redacted offsets survive" true
+      (Option.bind layout (V.for_result ~recorded:redacted ~redacted) = layout && Option.is_some layout)
+  in
+  List.iter check_mixed [true;false];
+  let app = Mcp_output_contract.of_tool (`Assoc ["_meta", `Assoc ["ui", `Assoc
+    ["resourceUri",`String "ui://example/sk-demo123/view"]]]) |> Option.get in
+  check bool "secret-shaped UI path omitted" true (app.app_resource = None);
+  let resource roles = `Assoc ["type",`String "resource";"resource",`Assoc
+    ["uri",`String "repo://a/b";"mimeType",`String "text/plain";"text",`String "hidden";
+     "annotations",audience roles]] in
+  let hidden = project (result [resource ["assistant"]]) in
+  let image = `Assoc ["type",`String "resource"; "resource",`Assoc [
+    "uri",`String "repo://a/b"; "mimeType",`String "image/png"; "blob", `String (Base64.encode_string "data");
+    "annotations",audience ["assistant"]]] in
+  check bool "nested audience also gates the gallery" true ((project (result [image])).shared_images = []);
+  check string "disjoint roles have no model text" ""
+    (project (result [annotated (audience ["assistant"]) (resource ["user"])])).content;
+  check bool "invalid nested audience" true
+    (Result.is_error (Keeper_mcp_content.project (result [resource ["unknown"]])));
+  check bool "nested audience restricts shared display" true
+    (Yojson.Safe.Util.member "parts" (V.to_json hidden.shared_view) = `List []);
+  check string "user only resource is withheld from assistant" ""
+    (project (result [resource ["user"]])).content
+
 let test_output_schema () =
   let declared schema structured =
     let contract = Mcp_output_contract.of_tool (`Assoc ["outputSchema", schema]) |> Option.get in
@@ -309,6 +433,8 @@ let () = run "Keeper MCP content"
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind
     ; test_case "strict annotations and duplicate fields" `Quick test_malformed_annotations_and_duplicate_keys_fail_closed
+    ; test_case "shared byte spans and redaction" `Quick test_shared_view
+    ; test_case "mixed values, URI, nested audiences" `Quick test_mixed_redaction
     ; test_case "declared output validation" `Quick test_output_schema
     ; test_case "shared image audiences" `Quick test_shared_images_keep_original_audience
     ; test_case "resources and links" `Quick test_resources_keep_declared_content_and_links

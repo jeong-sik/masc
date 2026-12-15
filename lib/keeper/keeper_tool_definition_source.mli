@@ -13,9 +13,9 @@ val resolve : string -> string option
 
 val annotate_row : Yojson.Safe.t -> Yojson.Safe.t
 (** Add [definition_source] to one tool-call log row, read from its ["tool"]
-    field. Rows that are not objects, carry no tool name, or name a tool no
-    file ships come back untouched — an absent field says "no file ships this", which is
-    what a reader needs to distinguish from a file it failed to find.
+    field when the tool has a definition file. Internal MCP indexes are
+    replaced with a filter hint on eligible successful calls. Reading a
+    result still requires the original, authorized execution page.
 
     Derived on read rather than written onto the row: the path is a fact
     about the name, so rows written before this projection existed answer it

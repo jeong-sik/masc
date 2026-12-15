@@ -1098,6 +1098,9 @@ let test_shared_images_are_retained_for_one_call () =
     let normal = output_ok (execute ~post ~invocation:owner ~base_path fixture arguments) in
     check Alcotest.int "preview omissions do not repeat the external call" 1
       (List.length (tool_calls sent));
+    let view = Log.peek_mcp_view ~invocation:owner () |> Option.get in
+    check Alcotest.bool "view belongs to the physical invocation" true
+      (Log.peek_mcp_view ~invocation:(invocation ()) () = None);
     let meta_image = match Log.peek_mcp_images ~invocation:owner () with
       | [item] -> item
       | _ -> Alcotest.fail "only the correctly labelled shared PNG should be kept" in
@@ -1118,11 +1121,15 @@ let test_shared_images_are_retained_for_one_call () =
     let row = Option.get (Log.read_latest ~keeper_name ()) in
     check Alcotest.bool "a successful connector call is recorded as completed" true
       (member "disposition" row = Some (`String "completed"));
+    check Alcotest.bool "only the host's layout reaches the execution row" true
+      (member "mcp_view" row = Some (Masc.Keeper_mcp_view.to_json view));
+    check Alcotest.bool "invocation layout cleared after commit" true
+      (Log.peek_mcp_view ~invocation:owner () = None);
     check Alcotest.bool "only host content addresses reach the preview field" true
       (member "mcp_images" row = Some (`List [Tool_output.normalized_artifact_ref_to_json meta_image]));
     let status = Option.get (Masc.Keeper_runtime_trust_timeline.latest_tool_call_json ~keeper_name) in
     check Alcotest.bool "model status excludes viewer handles" true
-      (Option.is_none (member "mcp_images" status));
+      (Option.is_none (member "mcp_images" status) && Option.is_none (member "mcp_view" status));
     check Alcotest.int "successful log clears the image carrier" 0
       (List.length (Log.peek_mcp_images ~invocation:owner ())))
 

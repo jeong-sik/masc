@@ -29,10 +29,13 @@ val read_ref : decode:decode_payload -> config:Workspace.config -> Patchbay_firs
   (Yojson.Safe.t option, string) result
 (** Recheck the stored body, event identity, receipt and exact pointer before
     returning the original observation. [None] means this source never issued it. *)
-val grant_keeper : config:Workspace.config -> keeper:string -> expected_principal:string option -> Patchbay_signal.trigger_envelope -> (unit, string) result
+val grant_keeper : config:Workspace.config -> keeper:string -> principal_at_selection:string -> Patchbay_signal.trigger_envelope -> (unit, string) result
 (** Register only real immutable webhook outputs offered to this concrete
-    Keeper by the engine. Its currently active identity must match the fingerprint
-    recorded in the routing decision. Other source kinds have no webhook grant. *)
+    Keeper by the engine, under the identity the engine chose it by
+    ({!Lane_webhook_binding.keeper_recipient_at_selection}). A Keeper whose
+    owner is disabled gets the grant too. {!authorized_body} gives the body
+    only to the Keeper's current active identity, so that Keeper reads it once
+    its owner is active again. Other source kinds have no webhook grant. *)
 val authorized_body : config:Workspace.config -> operator:bool -> can_read_keeper:(string -> bool) ->
   event_id:string -> ((row * string) option,string) result
 val recipient_admission :

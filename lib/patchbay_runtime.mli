@@ -220,10 +220,12 @@ val deliver_to_keeper :
     woken.
 
     A webhook delivery's body is given to the Keeper before its row is added
-    ({!Lane_webhook_ingress_store.grant_keeper}), under who the Keeper is
-    now. A Keeper that is not registered, one whose identity could not be
-    read, and a grant that could not be written get no row: the answer is
-    [Refused] with the cause.
+    ({!Lane_webhook_ingress_store.grant_keeper}), under who the Keeper was
+    when it was chosen. A Keeper whose owner is disabled gets the grant and
+    the row, and reads the body once the owner is active again. A Keeper
+    that is not registered, one whose identity could not be read, and a
+    grant that could not be written get no row: the answer is [Refused]
+    with the cause.
 
     After the row is added ([Delivered], with the row's id) the Keeper is
     woken as [wake] says. [Wake_steer] and [Wake_now]

@@ -28,13 +28,14 @@ type error = Configuration_unavailable | Binding_unavailable | Direction_mismatc
   | Credential_unavailable | Invalid_signature | Authority_changed | Protocol_mismatch
 val error_to_string : error -> string
 val keeper_recipient_at_selection : string -> [ `Principal of string | `Unregistered | `Uncertain ]
-(** The currently registered immutable subject for freezing a private delivery.
-    A disabled owner's subject can remain bound while publication waits for
-    the separate active [keeper_subject] check. *)
+(** The currently registered immutable subject a private delivery is granted
+    to. A Keeper whose owner is disabled has one too: its grant is written
+    under it, and reading the body checks the active [keeper_subject]. *)
 val keeper_subject : string -> (string, error) result
 (** Canonical authenticated Keeper principal fingerprint. Person ownership uses
-    immutable User_id/Keeper_id as well as the engine name. Inactive or unknown
-    Keepers cannot receive or use a retained-body read grant. *)
+    immutable User_id/Keeper_id as well as the engine name. An inactive or
+    unknown Keeper has none, so it reads no retained body. A grant written
+    while its owner was disabled is read once the owner is active again. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
 val resolve_inbound_authorized : config:Workspace.config -> installation_id:string -> binding_id:string ->
   allow_keeper:(string -> bool) -> ([ `Authorized of inbound | `Forbidden ], error) result

@@ -101,3 +101,4 @@ Print Assumptions Composition.Curator.eligible_iff.
 Print Assumptions Composition.Curator.rest_exact.
 Print Assumptions Composition.Curator.every_position.
 Print Assumptions Composition.Curator.veto_local.
+Print Assumptions Composition.Curator.singleton_mutant.

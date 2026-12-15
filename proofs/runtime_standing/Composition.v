@@ -1084,4 +1084,21 @@ Proof.
   apply andb_false_r.
 Qed.
 End Lane.
+
+(** The singleton vetoed the first slot and exhausted only the second.
+    Substituting the walk verdict for the lane verdict would also block
+    a pair which can still use the first, softly resting account. *)
+Theorem singleton_mutant :
+  let account source (s : bool) := if s
+                      then Some (L.Build_scope_rest nat 7 source L.Scope_payment)
+                      else None in
+  let stamp := fun _ : bool => 1 in
+  let cell := fun _ : bool => L.empty_cell nat unit in
+  let stop source := after_walk (fun s => s) Bool.eqb (fun s => s) Nat.ltb stamp
+    (account source) cell (fun x => x) [true; false] [true] in
+  N.free_for_walk (fun s => s) [true; false] = [false] /\
+  E.all_resting (fun x => x) [true] = true /\
+  place Nat.ltb (fun _ => 0) stamp (account L.By_masc) cell true = E.Resting /\
+  stop L.By_masc = false /\ stop L.By_provider = true.
+Proof. repeat split. Qed.
 End Curator.

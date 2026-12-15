@@ -971,7 +971,7 @@ let test_notification_can_request_reset () =
 
 (* The older singleton has a veto on the first slot. The second slot
    alone is unavailable to it. The later pair can still use the first. *)
-let test_rest_is_local ~stated () =
+let test_rest_is_local ?(soft = false) ~stated () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let ready = Atomic.make false in
     let first, calls =
@@ -990,8 +990,21 @@ let test_rest_is_local ~stated () =
       ; quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"curator-b"
       ; window = None }
     in
-    publish_lane ~runtime_observations:[ "candidate-1", observation ]
-      base_path [ first.base_url; second.base_url ];
+    let first_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"curator-a" in
+    let runtime_observations =
+      let second = [ "candidate-1", observation ] in
+      if soft then
+        let first : Runtime_exact_output_registry.runtime_observation =
+          { candidate =
+              Runtime_candidate_backpressure.create_candidate
+                ~binding:(Http_binding_unavailable "curator-a")
+          ; quota_scope = first_scope
+          ; window = None }
+        in
+        ("candidate-0", first) :: second
+      else second
+    in
+    publish_lane ~runtime_observations base_path [ first.base_url; second.base_url ];
     commit_facts ~base_path ~keeper_id:"writer" [ "One"; "Two"; "Three" ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check (list int) "two places survive the first pass"
@@ -1000,6 +1013,12 @@ let test_rest_is_local ~stated () =
       Atomic.set ready true;
       if stated then
         Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 3600.);
+      if soft then (
+        Runtime_quota_window.note_observed_exhausted
+          ~scope:first_scope ~source:Runtime_quota_window.Payment_refused;
+        match Runtime_quota_window.rest ~scope:first_scope ~now:(Unix.gettimeofday ()) with
+        | Some (Observed_until _) -> ()
+        | Some (Reset_stated _) | None -> fail "the first account should be resting softly");
       tick ~clock base_path;
       check int "only a callable slot can receive the isolated request"
         (if stated then before else before + 1) (List.length (waits ()));
@@ -1226,6 +1245,8 @@ let () =
         ; test_case "owner survives starter cancellation" `Quick test_starter_cancelled
         ; test_case "one slot's 503 does not stall a sibling" `Quick (test_rest_is_local ~stated:false)
         ; test_case "one slot's Retry-After preserves siblings" `Quick (test_rest_is_local ~stated:true)
+        ; test_case "an undated rest leaves a vetoed slot callable for its sibling" `Quick
+            (test_rest_is_local ~soft:true ~stated:true)
         ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "reset during the second half" `Quick test_reset_mid_split

@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -70,7 +71,23 @@ def full_health():
 
 def get_dashboard():
     with urllib.request.urlopen(base_url + "/dashboard", timeout=10) as response:
-        return response.read(), response.status, dict(response.headers.items())
+        return response.read(), response.status, response.headers
+
+
+def render_installed_index(bundle_index, policy):
+    # The account dashboard inserts one response-local meta tag before the
+    # first </head>. Bind it to style-src on the same response and compare
+    # every byte, including the placement of the tag.
+    _, *style_sources = next((directive.split() for directive in policy.split(";")
+                              if directive.split()[:1] == ["style-src"]), [""])
+    nonce_sources = [source for source in style_sources if source.startswith("'nonce-")]
+    if not nonce_sources:
+        return bundle_index  # Releases before per-response preview nonces.
+    if len(nonce_sources) != 1 or not re.fullmatch(r"'nonce-[0-9a-f]{64}'", nonce_sources[0]):
+        raise SystemExit("served dashboard has an invalid style nonce")
+    nonce = nonce_sources[0][7:-1].encode("ascii")
+    meta = b'<meta property="csp-nonce" nonce="' + nonce + b'">'
+    return bundle_index.replace(b"</head>", meta + b"</head>", 1)
 
 
 readiness = json.loads(get("/health/ready"))
@@ -94,13 +111,24 @@ if Path(installed["release_root"]) != binary.parent:
     raise SystemExit("runtime selected another installed release root")
 if installed["receipt_sha256"] != hashlib.sha256((binary.parent / "release.json").read_bytes()).hexdigest():
     raise SystemExit("runtime receipt differs from installed receipt")
-index, dashboard_status, dashboard_headers = get_dashboard()
-if hashlib.sha256(index).hexdigest() != files["index.html"]["sha256"]:
+index_path = binary.parent / "assets/dashboard/index.html"
+bundle_index = index_path.read_bytes()
+bundle_index_sha256 = hashlib.sha256(bundle_index).hexdigest()
+if bundle_index_sha256 != files["index.html"]["sha256"]:
+    raise SystemExit("installed dashboard index differs from receipt")
+
+
+def verify_served_index():
+    index, dashboard_status, dashboard_headers = get_dashboard()
+    expected_index = render_installed_index(bundle_index, dashboard_headers.get("Content-Security-Policy", ""))
+    if index == expected_index:
+        return index
+
     print("installed dashboard mismatch diagnostics:", file=sys.stderr)
     print(f"HTTP status: {dashboard_status}", file=sys.stderr)
-    print(f"HTTP headers: {json.dumps(dashboard_headers, sort_keys=True)}", file=sys.stderr)
+    print(f"HTTP headers: {json.dumps(dict(dashboard_headers.items()), sort_keys=True)}", file=sys.stderr)
     print(f"served body: length={len(index)} sha256={hashlib.sha256(index).hexdigest()}", file=sys.stderr)
-    print(f"expected body: length={files['index.html']['size']} sha256={files['index.html']['sha256']}", file=sys.stderr)
+    print(f"expected body: length={len(expected_index)} sha256={hashlib.sha256(expected_index).hexdigest()}", file=sys.stderr)
     print(f"served body first 200 bytes: {index[:200]!r}", file=sys.stderr)
     raise SystemExit("served dashboard index differs from installed bundle")
 
@@ -118,7 +146,7 @@ class References(HTMLParser):
 
 
 references = References()
-references.feed(index.decode())
+references.feed(verify_served_index().decode())
 if not references.paths:
     raise SystemExit("dashboard references no packaged assets")
 for relative in references.paths:
@@ -132,7 +160,7 @@ if not args.exercise_corruption:
         "source_commit": receipt["source_commit"],
         "binary_sha256": receipt["binary_sha256"],
         "receipt_sha256": installed["receipt_sha256"],
-        "dashboard_index_sha256": hashlib.sha256(index).hexdigest(),
+        "dashboard_index_sha256": bundle_index_sha256,
         "referenced_assets_checked": len(references.paths),
         "passed": True,
     }, sort_keys=True))
@@ -142,8 +170,6 @@ if not args.exercise_corruption:
 fixture = Path.cwd() / "assets/dashboard"
 fixture.mkdir(parents=True)
 (fixture / "index.html").write_bytes(b"wrong cwd fallback")
-index_path = binary.parent / "assets/dashboard/index.html"
-original_index = index_path.read_bytes()
 original_stat = index_path.stat()
 receipt_path = binary.parent / "release.json"
 original_receipt = receipt_path.read_bytes()
@@ -179,7 +205,7 @@ try:
     index_path.write_bytes(b"corrupt installed index")
     unavailable("corrupt index")
 finally:
-    index_path.write_bytes(original_index)
+    index_path.write_bytes(bundle_index)
     os.utime(index_path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
 try:
     primed()
@@ -187,6 +213,5 @@ try:
     unavailable("missing receipt")
 finally:
     receipt_path.write_bytes(original_receipt)
-if get("/dashboard") != original_index:
-    raise SystemExit("restored exact installed artifact did not recover")
+verify_served_index()
 print(f"install-smoke: actual installed commit/index and {len(references.paths)} assets match; corruption and missing receipt fail closed")

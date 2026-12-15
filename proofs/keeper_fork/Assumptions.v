@@ -1,4 +1,5 @@
 From MascKeeperFork Require Import KeeperForkLaws.
+From MascKeeperFork Require Composition.
 
 Print Assumptions pick_first.
 Print Assumptions within_capacity.
@@ -55,3 +56,12 @@ Print Assumptions loss_blocks_admission.
 Print Assumptions recheck_iff.
 Print Assumptions one_recovery_per_generation.
 Print Assumptions recovery_requires_pure_writer.
+Print Assumptions Composition.Handoff.publication_iff.
+Print Assumptions Composition.Handoff.commit_iff.
+Print Assumptions Composition.Handoff.after_consumption.
+Print Assumptions Composition.Handoff.no_return.
+Print Assumptions Composition.Handoff.conflict.
+Print Assumptions Composition.Handoff.stale_producer.
+Print Assumptions Composition.Handoff.invariant.
+Print Assumptions Composition.Handoff.one_admission_one_consumption.
+Print Assumptions Composition.Handoff.crash_then_consume.

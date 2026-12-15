@@ -6,6 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
+import {
+  gqlScheduledAutomationPageData,
+  isScheduledAutomationPageRead,
+} from '../../test-support/gate-graphql'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import { resourceCache } from '../../core/resource-cache'
@@ -222,7 +226,7 @@ describe('Keeper connections', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
-      if (url.includes('/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
       return request(url)
@@ -236,9 +240,10 @@ describe('Keeper connections', () => {
     const writes: string[] = []
     const stalled = new Set<string>()
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://localhost').pathname
+      const urlStr = String(input)
+      const path = new URL(urlStr, 'http://localhost').pathname
       if (init?.method !== 'GET') writes.push(path)
-      const source = path.split('/').at(-1)!
+      const source = isScheduledAutomationPageRead(urlStr) ? 'scheduled-automation' : path.split('/').at(-1)!
       if (!['schema', 'scheduled-automation', 'attached-tools'].includes(source)) return json({})
       hits.push(source)
       if (!stalled.has(source)) {
@@ -251,7 +256,7 @@ describe('Keeper connections', () => {
       }
       if (source === 'schema') return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
       if (source === 'attached-tools') return json({ providers: [github] })
-      return json({ status: 'ok', requests: [], request_count: 0 })
+      return json({ data: gqlScheduledAutomationPageData([]) })
     })
     const { view } = renderAlpha()
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
@@ -348,7 +353,7 @@ describe('Keeper connections', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
-      if (url.includes('/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
       if (url.includes('/attached-tools')) return json({ providers: reply() })

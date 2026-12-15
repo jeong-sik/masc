@@ -14,6 +14,7 @@ import {
   submitFastToolApproval,
 } from '../shell/shell-state'
 import { authSession, resetAuthStateForTests } from '../core/auth'
+import { gqlKeeperAsksListData } from '../test-support/gate-graphql'
 import { keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
 
 describe('Shared HITL wire decoders (SSOT)', () => {
@@ -84,7 +85,6 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash' }] })
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.startsWith('/graphql')) {
         return json({
           data: {
@@ -98,6 +98,7 @@ describe('Shared HITL wire decoders (SSOT)', () => {
               requests: [],
             },
             ...keeperToolApprovalsData(),
+            ...gqlKeeperAsksListData(),
           },
         })
       }

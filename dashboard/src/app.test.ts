@@ -9,6 +9,7 @@ import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
 import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from './test-support/keeper-tool-approvals'
+import { gqlKeeperAsksListData, isKeeperAsksOpenRead } from './test-support/gate-graphql'
 import { currentRoute, navigate, resetRouterForTests } from './routes/router'
 import {
   WORKSPACE_LOADERS,
@@ -120,7 +121,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) {
         return jsonResponse({
@@ -193,7 +194,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           })
         }
         if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-        if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
+        if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
         if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
         if (url.startsWith('/graphql')) {
           return jsonResponse({
@@ -309,7 +310,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) {
         return jsonResponse({
@@ -428,7 +429,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) {
         return jsonResponse({
@@ -542,7 +543,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) {
         return jsonResponse({

@@ -13,6 +13,10 @@ import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTe
 import { keeperRosterSources, observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import {
+  gqlScheduledAutomationPageData,
+  isScheduledAutomationPageRead,
+} from '../../test-support/gate-graphql'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
@@ -3989,7 +3993,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/identity-switch')) return json({ ok: true })
       if (url.includes('/oauth-login')) return json({ authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=123' })
       // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
       if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [] })

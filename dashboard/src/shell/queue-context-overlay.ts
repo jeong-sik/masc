@@ -14,7 +14,7 @@ import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } f
 import { extractObserverTopics, subscribeObserverFrames } from '../core/observer'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { formatObserved, resourceCache } from '../core/resource-cache'
-import { apiGet, type ApiError } from '../core/transport'
+import type { ApiError } from '../core/transport'
 import { ok, type Result } from '../lib/result'
 import type { QueueContextOverlayShellQuery } from '../__generated__/QueueContextOverlayShellQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
@@ -38,6 +38,8 @@ import {
 } from './shell-state'
 import { VerificationMeta } from './verification-meta'
 import { ROUTE } from '../routes/paths'
+import type { ScheduleRow } from '../workspaces/work/schedule-observation'
+import { fetchScheduledAutomationPage } from '../workspaces/work/schedule-relay'
 
 interface ShellQueueSummary {
   readonly keepers: number | null
@@ -72,13 +74,6 @@ interface QuickPeekAvailableSchedules {
   readonly observedAt: number
 }
 
-type QuickPeekSchedulesResult =
-  | QuickPeekAvailableSchedules
-  | {
-      readonly state: 'unavailable'
-      readonly reason: string
-    }
-
 interface QuickPeekScheduleState {
   readonly epoch: number
   readonly sample: QuickPeekAvailableSchedules | null
@@ -86,16 +81,8 @@ interface QuickPeekScheduleState {
   readonly error: string | null
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
 function asNumberOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
-function asStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
 }
 
 const queueContextOverlayShellQuery = graphql`
@@ -132,58 +119,17 @@ async function fetchQueueContextShellSummary(
 const MAX_QPEEK_PREVIEW = 10
 const MAX_SCHEDULE_PREVIEW = 5
 
-function formatScheduleDue(isoRaw: unknown, unixRaw: unknown): string | null {
-  const iso = asStr(isoRaw)
-  if (iso) return iso
-  const unix = asNumberOrNull(unixRaw)
-  if (unix !== null && unix > 0) {
-    try {
-      return new Date(unix * 1000).toISOString()
-    } catch {
-      return null
-    }
-  }
-  return null
-}
-
-function quickPeekSchedule(raw: unknown): QuickPeekSchedule[] {
-  if (!isRecord(raw)) return []
-  const id = asStr(raw.schedule_id)
-  if (!id) return []
-  const summary = asStr(raw.payload_summary)
-  return [{
-    id,
-    summary: summary ?? id,
-    summaryIsProse: summary !== null && raw.payload_kind === 'masc.keeper_wake',
-    keeper: asStr(raw.payload_keeper_name) ?? asStr(raw.payload_target),
-    dueAt: formatScheduleDue(raw.next_due_at_iso, raw.next_due_at) ?? formatScheduleDue(raw.due_at_iso, raw.due_at),
-    status: asStr(raw.status) ?? '미보고',
-  }]
-}
-
-function decodeQuickPeekSchedules(raw: unknown): QuickPeekSchedulesResult {
-  if (!isRecord(raw)) {
-    return { state: 'unavailable', reason: '예약 자동화 응답 형식이 잘못되었습니다.' }
-  }
-  const readError = asStr(raw.schedule_store_read_error)
-  if (readError) return { state: 'unavailable', reason: readError }
-  if (raw.schedule_store_known === false || raw.status === 'unknown') {
-    return { state: 'unavailable', reason: '예약 저장소 상태를 확인할 수 없습니다.' }
-  }
-  if (!Array.isArray(raw.requests)) {
-    return { state: 'unavailable', reason: '예약 자동화 응답 형식이 잘못되었습니다.' }
-  }
-  const rows = raw.requests.flatMap(quickPeekSchedule)
-  const rawTotal = asNumberOrNull(raw.request_count)
-  const totalCount = rawTotal !== null && Number.isSafeInteger(rawTotal) && rawTotal >= 0
-    ? rawTotal
-    : rows.length
+function quickPeekScheduleFromRow(row: ScheduleRow): QuickPeekSchedule {
+  const summary = row.summary
+  const rawDue = row.nextDueAt ?? row.dueAt
   return {
-    state: 'available',
-    rows,
-    totalCount,
-    truncated: raw.truncated === true,
-    observedAt: Date.now(),
+    id: row.scheduleId,
+    summary: summary ?? row.scheduleId,
+    summaryIsProse: summary !== null
+      && (row.payloadKind === 'masc.keeper_wake' || row.definition?.kind === 'keeper'),
+    keeper: row.keeperName ?? row.target,
+    dueAt: rawDue ? rawDue.replace(/\.000Z$/, 'Z') : null,
+    status: typeof row.status === 'string' ? row.status : row.status?.raw ?? '미보고',
   }
 }
 
@@ -245,9 +191,9 @@ export function QueueContextOverlayBody(): ReactElement {
       loading: true,
       error: cur.epoch === targetEpoch ? cur.error : null,
     }))
-    const res = await apiGet<QuickPeekSchedulesResult>(
-      '/api/v1/dashboard/scheduled-automation?active_only=true',
-      { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeQuickPeekSchedules },
+    const res = await fetchScheduledAutomationPage(
+      { activeOnly: true, payloadTarget: null, cursor: null },
+      { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
     )
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(targetEpoch)) return
     if (!res.ok) {
@@ -272,7 +218,13 @@ export function QueueContextOverlayBody(): ReactElement {
     }
     setScheduleState({
       epoch: targetEpoch,
-      sample: res.value,
+      sample: {
+        state: 'available',
+        rows: res.value.rows.map(quickPeekScheduleFromRow),
+        totalCount: res.value.totalCount,
+        truncated: res.value.truncated,
+        observedAt: Date.now(),
+      },
       loading: false,
       error: null,
     })

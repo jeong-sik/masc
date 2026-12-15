@@ -2,6 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlKeeperAsksListData,
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationPageData,
+  isKeeperAsksOpenRead,
+  isScheduledAutomationPageRead,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { refreshNotifications, resetNotificationEngine } from './engine'
 import { clearShellNotifications, shellNotifications } from './store'
 
@@ -22,21 +30,35 @@ function isFeedBoardPostsQuery(url: string): boolean {
 
 function scheduleReader() {
   authSession.value = makeSignedInSession()
-  let page: object
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input)
-    if (url.includes('/scheduled-automation?active_only=true')) {
-      return Response.json({ status: 'ok', schedule_store_known: true, requests: [], ...page })
+  let page: Record<string, unknown>
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const gql = parseGateGraphqlRequest(input, init)
+    if (gql?.op === 'ScheduledAutomationPageQuery') {
+      const rawRequests = Array.isArray(page.requests) ? (page.requests as readonly Record<string, unknown>[]) : []
+      const reqs = rawRequests.map(gqlScheduleRequestFromRest)
+      const fsmRaw = page.fsm && typeof page.fsm === 'object' ? (page.fsm as Record<string, unknown>) : null
+      return Response.json({
+        data: gqlScheduledAutomationPageData(reqs, {
+          truncated: page.truncated === true,
+          nextCursor: typeof page.next_cursor === 'string' ? page.next_cursor : null,
+          pageCursor: typeof page.page_cursor === 'string' ? page.page_cursor : null,
+          requestCount: typeof page.request_count === 'number' ? page.request_count : reqs.length,
+          payloadTargetSelector: typeof page.payload_target_selector === 'string' ? page.payload_target_selector : null,
+          activeOnlySelector: typeof page.active_only_selector === 'boolean' ? page.active_only_selector : true,
+          fsm: { activeCount: typeof fsmRaw?.active_count === 'number' ? fsmRaw.active_count : reqs.length },
+        }),
+      })
     }
-    if (isFeedBoardPostsQuery(url)) {
+    if (gql?.op === 'KeeperAsksOpenQuery') return Response.json({ data: gqlKeeperAsksListData([]) })
+    if (gql?.op === 'FeedBoardPostsQuery') {
       return Response.json({ data: { boardPosts: { posts: [] } } })
     }
-    if (url.startsWith('/graphql') && url.includes('FeedTasksQuery')) {
+    if (gql?.op === 'FeedTasksQuery') {
       return Response.json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: [] } } })
     }
     return Response.json({ posts: [], tasks: [], asks: [] })
   }))
-  return async (next: object) => {
+  return async (next: Record<string, unknown>) => {
     page = next
     await refreshNotifications('manual')
     return shellNotifications.value.map(item => item.id).sort()
@@ -104,8 +126,8 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
       if (boardCalls === 1) await boardGate
       return Response.json({ data: { boardPosts: { posts: [] } } })
     }
-    if (url.includes('/api/v1/keepers/asks')) {
-      return Response.json({ asks: [] })
+    if (isKeeperAsksOpenRead(url)) {
+      return Response.json({ data: gqlKeeperAsksListData([]) })
     }
     return Response.json({ posts: [], tasks: [], asks: [], status: 'ok', schedule_store_known: true, requests: [] })
   }))
@@ -115,18 +137,20 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
   expect(urls.filter(isFeedBoardPostsQuery)).toHaveLength(1)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
-  expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
+  expect(urls.some(isScheduledAutomationPageRead)).toBe(false)
 
   // Overlapping refresh for a different feed queues cleanly for the follow-up pass.
   await refreshNotifications('sse', { feeds: ['asks'] })
-  expect(urls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
+  expect(urls.some(isKeeperAsksOpenRead)).toBe(false)
 
   releaseBoard()
   await first
   await vi.waitFor(() => {
-    expect(urls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
+    expect(urls.some(isKeeperAsksOpenRead)).toBe(true)
   })
+  expect(urls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
+  expect(urls.some(isScheduledAutomationPageRead)).toBe(false)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
 })
 
@@ -145,9 +169,9 @@ it('preserves manual priority and epoch-2 queued refreshes across an overlapping
       if (boardCalls === 1) await firstBoardGate
       return Response.json({ data: { boardPosts: { posts: [] } } })
     }
-    if (url.includes('/api/v1/keepers/asks')) {
+    if (isKeeperAsksOpenRead(url)) {
       asksCalls += 1
-      return Response.json({ asks: [] })
+      return Response.json({ data: gqlKeeperAsksListData([]) })
     }
     return Response.json({ posts: [], tasks: [], asks: [], status: 'ok', schedule_store_known: true, requests: [] })
   }))

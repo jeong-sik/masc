@@ -7,8 +7,8 @@
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet } from '../../core/transport'
-import { decodeSchedulesResponse, type ScheduleProjection } from './schedule-observation'
+import type { ScheduleProjection } from './schedule-observation'
+import { fetchScheduledAutomationPage, parseSchedulePagePathVars } from './schedule-relay'
 
 /** Datasets the server announces when a schedule changes. */
 export const scheduleTopics = [
@@ -33,7 +33,11 @@ export function loadSchedulePage(
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch(
     schedulePageKey(url),
-    (signal) => apiGet(url, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeSchedulesResponse }),
+    (signal) =>
+      fetchScheduledAutomationPage(parseSchedulePagePathVars(url), {
+        signal,
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+      }),
     { ttlMs: SCHEDULE_READ_TTL_MS, topics: scheduleReadTopics, reason },
   )
 }

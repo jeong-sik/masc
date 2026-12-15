@@ -6,6 +6,12 @@ import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationPageData,
+  gqlScheduledAutomationUnavailableData,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { laneSchedulePagePath } from '../work/schedule-observation'
 import {
   AddonSchedulesCard,
@@ -203,23 +209,27 @@ describe('AddonSchedulesCard', () => {
   })
 
   it('performs zero fetch calls while collapsed, fetches lazily on open, and renders empty/unavailable states', async () => {
-    const urls: string[] = []
+    const pageReads: Record<string, unknown>[] = []
     let mode: 'empty' | 'unavailable' = 'empty'
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      urls.push(String(input))
-      if (mode === 'unavailable') {
-        return jsonRes({ status: 'ok', schedule_store_known: false, schedule_store_read_error: 'store offline' })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGateGraphqlRequest(input, init)
+      if (gql?.op === 'ScheduledAutomationPageQuery') {
+        pageReads.push(gql.vars)
+        if (mode === 'unavailable') {
+          return jsonRes({ data: gqlScheduledAutomationUnavailableData('store offline') })
+        }
+        return jsonRes({ data: gqlScheduledAutomationPageData([], { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
       }
-      return jsonRes({ status: 'ok', schedule_store_known: true, request_count: 0, truncated: false, requests: [] })
+      return jsonRes({})
     }) as typeof fetch
 
     const { container } = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} />`)
-    expect(urls).toEqual([])
+    expect(pageReads).toEqual([])
     expect(container.querySelector('[data-testid="addon-schedule-new-btn"]')).toBeNull()
 
     await act(async () => { openDetails(container) })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-schedules-empty"]')).not.toBeNull())
-    expect(urls).toEqual([laneSchedulePagePath('quiz', false)])
+    expect(pageReads).toEqual([{ activeOnly: false, payloadTarget: 'lane:quiz', cursor: null }])
 
     // Closing and re-opening after a successful read does not refetch redundantly.
     const details = container.querySelector<HTMLDetailsElement>('[data-testid="addon-schedules-card"]')!
@@ -227,7 +237,7 @@ describe('AddonSchedulesCard', () => {
     fireEvent(details, new Event('toggle'))
     details.open = true
     fireEvent(details, new Event('toggle'))
-    expect(urls).toHaveLength(1)
+    expect(pageReads).toHaveLength(1)
 
     // Manual refresh reloads and displays unavailable reason.
     mode = 'unavailable'
@@ -235,7 +245,7 @@ describe('AddonSchedulesCard', () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-refresh-btn"]')!)
     })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-schedules-unavailable"]')?.textContent).toContain('store offline'))
-    expect(urls).toHaveLength(2)
+    expect(pageReads).toHaveLength(2)
   })
 
   it('supports admin create, update, cancel, and preserves drafts on invalid input or server refusal', async () => {
@@ -270,7 +280,12 @@ describe('AddonSchedulesCard', () => {
           return jsonRes({ ok: true, message: 'cancelled', data: { schedule_id: body.schedule_id } })
         }
       }
-      return jsonRes({ status: 'ok', schedule_store_known: true, request_count: rows.length, truncated: false, requests: rows })
+      return jsonRes({
+        data: gqlScheduledAutomationPageData(rows.map(gqlScheduleRequestFromRest), {
+          activeOnlySelector: false,
+          payloadTargetSelector: 'lane:quiz',
+        }),
+      })
     }) as typeof fetch
 
     const { container } = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} />`)
@@ -371,7 +386,12 @@ describe('AddonSchedulesCard', () => {
   it('hides create, edit, and cancel controls for non-admin sessions', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     globalThis.fetch = vi.fn(async () =>
-      jsonRes({ status: 'ok', schedule_store_known: true, request_count: 1, truncated: false, requests: [wireScheduleRow()] }),
+      jsonRes({
+        data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(wireScheduleRow())], {
+          activeOnlySelector: false,
+          payloadTargetSelector: 'lane:quiz',
+        }),
+      }),
     ) as typeof fetch
 
     const { container } = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${false} />`)

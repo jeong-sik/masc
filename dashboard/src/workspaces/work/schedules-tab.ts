@@ -14,7 +14,6 @@ import {
 import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
-import { apiGet } from '../../core/transport'
 import { html } from '../../lib/html'
 import { currentRoute } from '../../routes/router'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
@@ -27,10 +26,11 @@ import {
 } from './schedule-read'
 import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
 import {
-  decodeScheduleDetail, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
+  isTerminalSchedule, runStatus, scheduleDate,
   scheduleKey, schedulePagePath, scheduleStatus,
   type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
 } from './schedule-observation'
+import { fetchScheduledAutomationDetail } from './schedule-relay'
 import {
   ScheduleBadge, ScheduleClock, ScheduleOverview, SchedulePayload, ScheduleRunHistory, ScheduleScopeSummary,
 } from './schedule-view'
@@ -163,9 +163,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     if (detailId === null || detailInstance === null) return
     return resourceCache.fetch(
       detailCacheKey,
-      signal => apiGet(scheduleDetailPath(detailId), {
-        signal, decode: raw => decodeScheduleDetail(raw, detailId, detailInstance),
-      }),
+      signal => fetchScheduledAutomationDetail(detailId, detailInstance, { signal }),
       { ttlMs: SCHEDULE_READ_TTL_MS, topics: scheduleReadTopics, reason },
     )
   }, [detailCacheKey, detailId, detailInstance])

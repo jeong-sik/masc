@@ -6,6 +6,13 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlKeeperAskFromRest,
+  gqlKeeperAsksListData,
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationPageData,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { NotificationsOverlayBody } from '../notifications-overlay'
 import { activeOverlay, resetShellStateForTests } from '../shell-state'
 import { TopBar } from '../top-bar'
@@ -46,11 +53,6 @@ function post(id: string, createdAt: string, over: Record<string, unknown> = {})
     createdAtIso: createdAt,
     ...over,
   }
-}
-
-function graphqlOpOf(input: RequestInfo | URL): string | null {
-  const url = new URL(String(input), location.href)
-  return url.pathname === '/graphql' ? url.searchParams.get('operationName') : null
 }
 
 function task(id: string, status: string, updatedAt: string): Record<string, unknown> {
@@ -102,16 +104,25 @@ describe('shell notifications · feeds to badge to panel', () => {
     world.tasks = [task('task-1', 'in_progress', T0)]
     world.asks = [ask('ask-1'), ask('ask-2')]
     world.schedules = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), location.href).pathname
-      const op = graphqlOpOf(input)
-      if (op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
-      if (op === 'FeedTasksQuery') {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGateGraphqlRequest(input, init)
+      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
       }
-      if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
-      if (path === '/api/v1/dashboard/scheduled-automation') {
-        return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
+      if (gql?.op === 'KeeperAsksOpenQuery') {
+        return json({
+          data: gqlKeeperAsksListData(
+            (world.asks as readonly Record<string, unknown>[]).map(gqlKeeperAskFromRest),
+          ),
+        })
+      }
+      if (gql?.op === 'KeeperAskResolutionQuery') {
+        return json({ data: gqlKeeperAsksListData([]) })
+      }
+      if (gql?.op === 'ScheduledAutomationPageQuery') {
+        const reqs = (world.schedules as readonly Record<string, unknown>[]).map(gqlScheduleRequestFromRest)
+        return json({ data: gqlScheduledAutomationPageData(reqs) })
       }
       return json({})
     }))
@@ -232,20 +243,26 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(container.querySelector('[data-testid="notifications-enable-push"]')).toBeNull()
   })
 
-  it('requests Query.boardPosts and Query.tasks via GraphQL for shell notification diffs', async () => {
+  it('requests Query.boardPosts, Query.tasks, Query.keeperAsks, and Query.scheduledAutomation via GraphQL for shell notification diffs', async () => {
     const requested: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
-      const path = new URL(url, location.href).pathname
-      const op = graphqlOpOf(input)
-      if (op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
-      if (op === 'FeedTasksQuery') {
+      const gql = parseGateGraphqlRequest(input, init)
+      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
       }
-      if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
-      if (path === '/api/v1/dashboard/scheduled-automation') {
-        return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
+      if (gql?.op === 'KeeperAsksOpenQuery') {
+        return json({
+          data: gqlKeeperAsksListData(
+            (world.asks as readonly Record<string, unknown>[]).map(gqlKeeperAskFromRest),
+          ),
+        })
+      }
+      if (gql?.op === 'ScheduledAutomationPageQuery') {
+        const reqs = (world.schedules as readonly Record<string, unknown>[]).map(gqlScheduleRequestFromRest)
+        return json({ data: gqlScheduledAutomationPageData(reqs) })
       }
       return json({})
     }))
@@ -253,8 +270,12 @@ describe('shell notifications · feeds to badge to panel', () => {
     await refreshShellNotifications('manual')
     expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedBoardPostsQuery'))).toBe(true)
     expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedTasksQuery'))).toBe(true)
+    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('KeeperAsksOpenQuery'))).toBe(true)
+    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('ScheduledAutomationPageQuery'))).toBe(true)
     expect(requested.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requested.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
+    expect(requested.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
+    expect(requested.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
   })
 
   it('derives board notification fallback title from body first line and ignores AUTOMATION/SYSTEM posts', async () => {
@@ -277,11 +298,10 @@ describe('shell notifications · feeds to badge to panel', () => {
   it('keeps prior task snapshot without bogus notifications when Query.tasks returns TasksBacklogUnavailable', async () => {
     world.tasks = [task('t-gap', 'awaiting_verification', T0)]
     let tasksUnavailable = false
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), location.href).pathname
-      const op = graphqlOpOf(input)
-      if (op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
-      if (op === 'FeedTasksQuery') {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGateGraphqlRequest(input, init)
+      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (gql?.op === 'FeedTasksQuery') {
         return json({
           data: {
             tasks: tasksUnavailable
@@ -290,9 +310,16 @@ describe('shell notifications · feeds to badge to panel', () => {
           },
         })
       }
-      if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
-      if (path === '/api/v1/dashboard/scheduled-automation') {
-        return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
+      if (gql?.op === 'KeeperAsksOpenQuery') {
+        return json({
+          data: gqlKeeperAsksListData(
+            (world.asks as readonly Record<string, unknown>[]).map(gqlKeeperAskFromRest),
+          ),
+        })
+      }
+      if (gql?.op === 'ScheduledAutomationPageQuery') {
+        const reqs = (world.schedules as readonly Record<string, unknown>[]).map(gqlScheduleRequestFromRest)
+        return json({ data: gqlScheduledAutomationPageData(reqs) })
       }
       return json({})
     }))

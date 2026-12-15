@@ -18,6 +18,12 @@ import { apiGet, apiMutate } from '../../core/transport'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationPageData,
+  gqlScheduledAutomationUnavailableData,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 
 vi.mock(import('../../core/transport'), async (importOriginal) => ({
@@ -71,7 +77,7 @@ const pastOneReadWindow = () => new Promise((resolve) => setTimeout(resolve, 700
 const afterReadWindow = { timeout: 4000 }
 
 const KEEPER = 'acme-clerk'
-const PAGE = '/api/v1/dashboard/scheduled-automation?active_only=true&payload_target=keeper%3Aacme-clerk'
+const PAGE_VARS = { activeOnly: true, payloadTarget: `keeper:${KEEPER}`, cursor: null }
 
 /** A ledger row that wakes [KEEPER], as the server lists it. [over] replaces fields of the row. */
 function wake(id: string, title: string, over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -88,17 +94,30 @@ function wake(id: string, title: string, over: Record<string, unknown> = {}): Re
   }
 }
 
-/** Answers every page read with [body], decoded as the dashboard decodes it. */
+/** Answers every page read with [body] converted to `ScheduledAutomationPageQuery` GraphQL envelope. */
 function answerPage(body: Record<string, unknown>): void {
-  vi.mocked(apiGet).mockImplementation(((_path: string, opts: { decode: (raw: unknown) => unknown }) =>
-    Promise.resolve(ok(opts.decode(body)))) as never)
+  const unavailable = body.schedule_store_known === false || body.status !== 'ok' || !Array.isArray(body.requests)
+  const data = unavailable
+    ? gqlScheduledAutomationUnavailableData(
+        typeof body.schedule_store_read_error === 'string' ? body.schedule_store_read_error : '예약 원장을 읽지 못했습니다.',
+      )
+    : gqlScheduledAutomationPageData(
+        (body.requests as readonly Record<string, unknown>[]).map(gqlScheduleRequestFromRest),
+        {
+          requestCount: typeof body.request_count === 'number' ? body.request_count : (body.requests as unknown[]).length,
+          truncated: body.truncated === true,
+          nextCursor: typeof body.next_cursor === 'string' ? body.next_cursor : null,
+        },
+      )
+  vi.mocked(apiGet).mockImplementation((() => Promise.resolve(ok({ data }))) as never)
 }
 
 function listing(rows: readonly Record<string, unknown>[]): Record<string, unknown> {
   return { status: 'ok', requests: rows, request_count: rows.length }
 }
 
-const pagesAsked = () => vi.mocked(apiGet).mock.calls.map((call) => call[0])
+const pagesAsked = () =>
+  vi.mocked(apiGet).mock.calls.map((call) => parseGateGraphqlRequest(String(call[0]))?.vars)
 
 function renderCard() {
   return render(html`<${KeeperSchedulesCard} keeperName=${KEEPER} />`)
@@ -154,7 +173,7 @@ describe('Keeper schedules card', () => {
     const view = renderCard()
 
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']))
-    expect(pagesAsked()).toEqual([PAGE])
+    expect(pagesAsked()).toEqual([PAGE_VARS])
     const first = view.container.querySelector('[data-schedule-id="morning-brief"]')
     expect(first?.querySelector('.kp-schedule-repeat')?.textContent).toBe('every 60s')
     expect(first?.querySelector('.wk-badge')?.textContent).toBe('다음 예정')
@@ -253,7 +272,7 @@ describe('Keeper schedules card', () => {
       schedule_id: 'morning-brief',
       expected_schedule_instance_id: 'morning-brief-instance',
     }])
-    await waitFor(() => expect(pagesAsked()).toEqual([PAGE, PAGE]))
+    await waitFor(() => expect(pagesAsked()).toEqual([PAGE_VARS, PAGE_VARS]))
 
     fireEvent.click(button(document.body, '닫기'))
     await waitFor(() => expect(button(view.container, '예약 취소').disabled).toBe(false))
@@ -376,7 +395,7 @@ describe('Keeper schedules card', () => {
     answerPage(listing([wake('morning-brief', 'Morning brief'), wake('inbox-sweep', 'Inbox sweep')]))
     announce(scheduleChanged)
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
-    expect(pagesAsked()).toEqual([PAGE, PAGE])
+    expect(pagesAsked()).toEqual([PAGE_VARS, PAGE_VARS])
   })
 
   it('reads again when the stream skips events or drops, however fresh the last read is', async () => {

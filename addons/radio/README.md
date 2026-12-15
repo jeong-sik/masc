@@ -81,8 +81,12 @@ participating Keepers through Patchbay cables.
   replaced in place. Literal artist and song names in free text remain the
   presenter's responsibility.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
-  panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
-  before deciding when to play music or video. Prepare the question during
+  panel Keepers with `ask_guest` and continue a conversation with `thread_id`.
+  Ask the full question in `text`. In `radio_inbox`, answer `host_text`,
+  the exact recorded line, even when reading without history. The optional
+  `question` is a private prompt and defaults to that line. Listeners
+  hear only `text`. A line marked `preparing` remains private until aired.
+  Prepare the question during
   the current song. For an extended exchange, send `track_id` with the
   wrap-up. For a question and song in one call, a consented reply ready by
   the end of that question plays directly after it, before the song.

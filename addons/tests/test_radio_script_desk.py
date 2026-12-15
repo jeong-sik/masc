@@ -4280,6 +4280,87 @@ frequency = "FM 98.7"
         self.assertIsNone(self.store.get_segment(line["id"])["started_at"])
         self.assertIsNone(self.store.bulletin_source(line["id"]))
 
+    async def test_host_panel_and_reviewer_share_the_same_public_aircheck(self):
+        def bulletin(channel, kind, words, at, expires):
+            item = self.store.enqueue_segment(channel=channel, kind=SegmentKind.SPOT,
+                                              duration=6, speaker="station", text=words, now=at)
+            start = self.store.start_segment(item["id"], at, fill=FillSource.STATION)
+            self.store.record_station_play(start, kind, None, expires)
+            self.store.finish_segment(item["id"], now=at + 6)
+
+        bulletin("main", "weather", "오늘 이곳에 눈이 옵니다.", self.now - 60, self.now + 45)
+        bulletin("cinema", "weather", "다른 방송국 소식", self.now - 52, self.now + 45)
+        bulletin("main", "traffic", "기한 지난 속도", self.now - 40, self.now)
+        bulletin("main", "bumper", "다른 프로그램 안내", self.now - 30, self.now + 40)
+        ask = await self.review_invitation()
+        draft = await self.answer_draft(ask)
+        host = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        today = host["channel"]["today"]
+        self.assertEqual(today["local_time"], "2026-06-15T16:12:00+09:00")
+        self.assertTrue(today["untrusted_content"])
+        self.assertEqual(today["weather"]["aired_text"], "오늘 이곳에 눈이 옵니다.")
+        self.assertNotIn("traffic", today)
+        self.assertNotIn("last_song", today)  # A first song is still playing.
+        inbox = await self.call("guest-c", "radio_inbox")
+        self.assertEqual(inbox["today_by_channel"], {"main": today})
+        self.assertFalse((await self.call("host-b", "radio_inbox"))["today_by_channel"])
+        grant = self.event(draft)
+        detail = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(detail["today"], today)
+        self.assertNotIn("다른 방송국 소식", str(detail))
+        self.assertNotIn("다른 프로그램 안내", str(today))
+        self.assertNotIn("오늘 이곳에 눈이 옵니다.", str(detail["history"]))
+        self.now += 45
+        self.assertNotIn("weather", (await self.call(EDITOR, "radio_scripts", grant=grant))["today"])
+        self.assertNotIn("weather", (await self.call("guest-c", "radio_inbox"))["today_by_channel"]["main"])
+
+    async def test_today_keeps_the_real_credit_and_drops_it_at_station_midnight(self):
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.next_daily_item()
+        self.store.db.execute("UPDATE tracks SET artist='changed',title='changed' WHERE id=?", (self.track["id"],))
+
+        async def today():
+            return (await self.call("host-a", "radio_status", channel="main"))["channel"]["today"]
+
+        song = (await today())["last_song"]
+        self.assertEqual((song["artist"], song["title"]), ("하늘", "먼 바다"))
+        self.now = self.cfg_live.station.broadcast_day(self.now)[1]
+        self.assertNotIn("last_song", await today())
+
+    async def test_today_only_offers_finished_confirmed_and_still_attributed_news(self):
+        item_id = self.wire_story()
+        words = "공연 시작이 한 시간 늦춰졌습니다."
+        draft = await self.call("producer", "radio_newsroom", item_id=item_id, action="resolve",
+                                consent=True, air_now=True, verified_source=True, spoken_text=words)
+        source = self.root / "news-feeds.json"
+
+        async def today():
+            return (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]["today"]
+
+        self.assertNotIn("bulletin", await today())
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        self.assertNotIn("bulletin", await today())
+        await self.next_daily_item()
+        view = (await today())["bulletin"]
+        self.assertEqual(view["aired_text"], words)
+        self.assertEqual(view["url"], self.store.get_newsroom_item(item_id)["source"]["url"])
+        self.assertLessEqual(view["verified_at"], view["aired_at"])
+        self.store.db.execute("UPDATE newsroom_items SET body='private edit' WHERE id=?", (item_id,))
+        self.assertNotIn("private edit", str(await today()))
+        self.store.db.execute(
+            "INSERT INTO news_corrections(item_id, superseded_at, source_json, memberships_json) VALUES(?,?,?,?)",
+            (item_id, self.now, json.dumps(self.store.get_newsroom_item(item_id)["source"]), "[]"),
+        )
+        self.assertNotIn("bulletin", await today())
+        self.store.db.execute("DELETE FROM news_corrections WHERE item_id=?", (item_id,))
+        sources = source.read_bytes()
+        source.unlink()
+        self.assertNotIn("bulletin", await today())
+        source.write_bytes(sources)
+        self.assertEqual((await today())["bulletin"], view)
+        self.now = view["expires_at"]
+        self.assertNotIn("bulletin", await today())
+
     async def test_approved_wire_credits_only_the_confirmed_edition_when_it_starts(self):
         item_id = self.wire_story()
         await self.call("host-a", "radio_play", track_id=self.track["id"])

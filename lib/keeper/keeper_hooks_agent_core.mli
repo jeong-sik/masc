@@ -69,8 +69,7 @@ val cost_emit_source_metric : string
 (** Otel_metric_store metric for the cost-emit source label. *)
 
 val classify_cost_usd_source :
-  usage_missing:bool ->
-  runtime_unmetered:bool -> cost_usd:float -> string
+  usage_missing:bool -> cost_usd:float option -> string
 (** Classify the source of the emitted cost number for telemetry. *)
 
 val record_cost_emit_source : String.t -> unit
@@ -91,7 +90,7 @@ val cost_event_payload :
   model:string ->
   input_tokens:int ->
   output_tokens:int ->
-  cost_usd:float ->
+  cost_usd:float option ->
   usage_projection:Cost_ledger.usage_projection ->
   ?operation_id:Keeper_operation_id.t ->
   ?response_id:string ->
@@ -130,7 +129,7 @@ val emit_cost_event :
   model:string ->
   input_tokens:int ->
   output_tokens:int ->
-  cost_usd:float ->
+  cost_usd:float option ->
   usage_projection:Cost_ledger.usage_projection ->
   ?operation_id:Keeper_operation_id.t ->
   ?response_id:string ->

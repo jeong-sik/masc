@@ -418,7 +418,7 @@ let emit_resolved_cost_event
     ~model:result.model_used
     ~input_tokens:usage.input_tokens
     ~output_tokens:usage.output_tokens
-    ~cost_usd:(Keeper_usage_resolution.reported_cost_usd usage)
+    ~cost_usd:usage.cost_usd
     ?cache_creation_input_tokens:usage.cache_creation_input_tokens
     ?cache_read_input_tokens:usage.cache_read_input_tokens
     ~usage_missing

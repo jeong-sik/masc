@@ -798,7 +798,7 @@ let leave_raw_row config (meta : Keeper_meta_contract.keeper_meta) =
       ~model:"fixture-model"
       ~input_tokens:50
       ~output_tokens:5
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~spend_observation:
         (Keeper_spend_observation.Agent_core_response

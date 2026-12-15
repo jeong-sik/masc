@@ -104,7 +104,7 @@ let raw
     ~model:"glm-fixture"
     ~input_tokens:input
     ~output_tokens:10
-    ~cost_usd:0.0
+    ~cost_usd:None
     ~usage_projection:(Cost_ledger.Raw_observation scope)
     ?response_id
     ?conversation
@@ -127,7 +127,7 @@ let undecodable_observation ~masc_root ~turn ~ordinal ~run () =
       ~model:"glm-fixture"
       ~input_tokens:100
       ~output_tokens:10
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~spend_observation:
         (Keeper_spend_observation.Agent_core_response
@@ -162,7 +162,7 @@ let committed ~masc_root ?(agent = keeper) ~turn ~ordinal ~input () =
     ~model:"glm-fixture"
     ~input_tokens:input
     ~output_tokens:10
-    ~cost_usd:0.0
+    ~cost_usd:None
     ~usage_projection:Cost_ledger.Resolved_delta
     ()
 ;;
@@ -243,7 +243,7 @@ let raw_on_day ~masc_root ~ts ~agent ~turn ~run ~input =
       ~model:"glm-fixture"
       ~input_tokens:input
       ~output_tokens:10
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~spend_observation:
         (Keeper_spend_observation.Agent_core_response

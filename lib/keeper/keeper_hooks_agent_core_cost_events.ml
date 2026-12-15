@@ -11,18 +11,22 @@ let () =
     ~help:
       "Total cost.jsonl emits whose cost source is not a reported non-zero \
        value. Labels: \
-       source ∈ {missing_usage, unmetered_provider, \
+       source ∈ {missing_usage, reported_zero, \
        agent_core_cost_unreported}. A high \
        [agent_core_cost_unreported] rate means AGENT_CORE did not annotate usage with cost; \
+       [reported_zero] is a usage record that carried a cost of zero (a free \
+       model, a subscription call inside its limits, or a zero catalog price); \
        [missing_usage] rate points at the provider adapter not surfacing usage. \
        See #10318 and #13698."
     ()
 
-let classify_cost_usd_source ~usage_missing ~runtime_unmetered ~cost_usd =
+let classify_cost_usd_source ~usage_missing ~cost_usd =
   if usage_missing then cost_label_usage_missing
-  else if runtime_unmetered then cost_source_unmetered_provider
-  else if Float.compare cost_usd 0.0 <> 0 then cost_source_computed
-  else cost_label_agent_core_cost_unreported
+  else
+    match cost_usd with
+    | Some cost when Float.compare cost 0.0 <> 0 -> cost_source_computed
+    | Some _ -> cost_source_reported_zero
+    | None -> cost_label_agent_core_cost_unreported
 
 let record_cost_emit_source source =
   if not (String.equal source cost_source_computed) then
@@ -66,7 +70,7 @@ let assemble_cost_event_payload
     ~(model : string)
     ~(input_tokens : int)
     ~(output_tokens : int)
-    ~(cost_usd : float)
+    ~(cost_usd : float option)
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
@@ -117,7 +121,7 @@ let assemble_cost_event_payload
       output_tokens;
       cache_creation_input_tokens = Option.value reported_cache_creation ~default:0;
       cache_read_input_tokens = Option.value reported_cache_read ~default:0;
-      cost_usd = Some cost_usd;
+      cost_usd;
     }
   in
   let usage_trust =
@@ -129,13 +133,9 @@ let assemble_cost_event_payload
           ()
   in
   let provider = runtime_lane_label in
-  let runtime_unknown = false in
-  let runtime_unmetered = false in
   (* Cost and token validity are independent observations. *)
   let cost_status =
     cost_status_for_event
-      ~runtime_unknown
-      ~runtime_unmetered
       ~usage_missing
       ~input_tokens
       ~output_tokens
@@ -302,14 +302,20 @@ let assemble_cost_event_payload
     float_field "tokens_per_second"
       (wall_tokens_per_second ~usage_missing ~output_tokens ~telemetry)
   in
-  let cost_usd_source =
-    classify_cost_usd_source ~usage_missing ~runtime_unmetered ~cost_usd
-  in
+  let cost_usd_source = classify_cost_usd_source ~usage_missing ~cost_usd in
   let now = Time_compat.now () in
   let usage =
     if usage_missing
     then Cost_ledger.Usage_missing
-    else Cost_ledger.Usage_reported { input_tokens; output_tokens; cost_usd }
+    else
+      (* The ledger's number is an amount to sum, so a row whose usage had no
+         cost field adds nothing. That the cost was absent, and not reported
+         as zero, is [cost_usd_source] and [cost_status] on the same row. *)
+      Cost_ledger.Usage_reported
+        { input_tokens
+        ; output_tokens
+        ; cost_usd = Option.value cost_usd ~default:0.0
+        }
   in
   let row : Cost_ledger.t =
     { agent = agent_name
@@ -370,7 +376,7 @@ let cost_event_payload
     ~(model : string)
     ~(input_tokens : int)
     ~(output_tokens : int)
-    ~(cost_usd : float)
+    ~(cost_usd : float option)
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
@@ -424,7 +430,7 @@ let emit_cost_event
     ~(model : string)
     ~(input_tokens : int)
     ~(output_tokens : int)
-    ~(cost_usd : float)
+    ~(cost_usd : float option)
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id

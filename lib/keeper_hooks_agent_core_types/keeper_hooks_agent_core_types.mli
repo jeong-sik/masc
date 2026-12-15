@@ -57,13 +57,14 @@ val callback_label_on_error : string
 val callback_label_on_tool_error : string
 
 type cost_status =
-  | Cost_reported         (** Cost value was reported by AGENT_CORE. *)
-  | Cost_known_free       (** Runtime is structurally unmetered. *)
+  | Cost_reported
+      (** The usage record carried a cost, zero included: a free model, a
+          subscription call inside its limits and a zero catalog price give
+          [0.0]. *)
   | Cost_no_tokens        (** Usage carried zero tokens and no positive cost. *)
   | Cost_usage_missing    (** AGENT_CORE returned no usage record. *)
-  | Cost_runtime_unknown  (** Runtime owner could not be classified. *)
   | Cost_agent_core_cost_unreported
-      (** AGENT_CORE returned token usage but did not report cost. *)
+      (** AGENT_CORE returned token usage with no cost field. *)
 (** Per-event cost-ledger verdict. *)
 
 val cost_status_to_string : cost_status -> string
@@ -73,11 +74,11 @@ val cost_status_reason : cost_status -> string
 (** Human-readable explanation for an operator log. *)
 
 val cost_status_for_event :
-  runtime_unknown:bool ->
-  runtime_unmetered:bool ->
   usage_missing:bool ->
-  input_tokens:int -> output_tokens:int -> cost_usd:float -> cost_status
-(** Pure decision: which [cost_status] applies given the inputs above? *)
+  input_tokens:int -> output_tokens:int -> cost_usd:float option -> cost_status
+(** Pure decision: which [cost_status] applies given the inputs above?
+    [cost_usd] is the cost the usage record carried: [Some 0.0] is a cost of
+    zero, [None] is no cost field. *)
 
 (** Internal: cost-status wire labels exposed for keeper_hooks_agent_core's
     [classify_cost_usd_source] which composes a string verdict separately
@@ -215,9 +216,6 @@ val is_runtime_selector_alias : string -> bool
 val ms_per_second : float
 (** Internal: 1000.0 unit-conversion constant for duration_ms. *)
 
-val cost_source_unmetered_provider : string
+val cost_source_reported_zero : string
 val cost_source_computed : string
 (** Internal: cost-source labels used by classify_cost_usd_source. *)
-
-val agent_core_reported_cost : Agent_core.Types.api_usage -> float
-(** Internal: preserve a reported cost verbatim; missing uses [0.0]. *)

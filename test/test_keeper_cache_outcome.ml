@@ -49,7 +49,7 @@ let row
       ~runtime_attempt:("routing-run", runtime, 0)
       ~input_tokens:100
       ~output_tokens:1
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~cache_creation_input_tokens:30
       ~cache_read_input_tokens:60
       ~telemetry

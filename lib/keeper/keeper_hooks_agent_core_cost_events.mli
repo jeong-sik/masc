@@ -12,9 +12,10 @@ val cost_emit_source_metric : string
 
 val classify_cost_usd_source
   :  usage_missing:bool
-  -> runtime_unmetered:bool
-  -> cost_usd:float
+  -> cost_usd:float option
   -> string
+(** Where a row's [cost_usd] came from. [cost_usd] is what the usage record
+    carried: [Some 0.0] is a cost of zero, [None] is no cost field. *)
 
 val record_cost_emit_source : string -> unit
 
@@ -33,7 +34,7 @@ val cost_event_payload
   -> model:string
   -> input_tokens:int
   -> output_tokens:int
-  -> cost_usd:float
+  -> cost_usd:float option
   -> usage_projection:Cost_ledger.usage_projection
   -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
@@ -66,7 +67,7 @@ val emit_cost_event
   -> model:string
   -> input_tokens:int
   -> output_tokens:int
-  -> cost_usd:float
+  -> cost_usd:float option
   -> usage_projection:Cost_ledger.usage_projection
   -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string

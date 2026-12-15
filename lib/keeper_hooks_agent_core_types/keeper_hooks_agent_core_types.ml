@@ -67,55 +67,48 @@ let callback_label_on_tool_error = "on_tool_error"
 
 type cost_status =
   | Cost_reported
-  | Cost_known_free
   | Cost_no_tokens
   | Cost_usage_missing
-  | Cost_runtime_unknown
   | Cost_agent_core_cost_unreported
 
 let cost_label_reported = "reported"
-let cost_label_known_free = "known_free"
 let cost_label_no_tokens = "no_tokens"
 let cost_label_usage_missing = "missing_usage"
-let cost_label_runtime_unknown = "runtime_unknown"
 let cost_label_agent_core_cost_unreported = "agent_core_cost_unreported"
 
 let cost_reason_reported = "agent_core_reported_cost"
-let cost_reason_known_free = "known_structurally_unmetered_or_zero_price"
 let cost_reason_no_tokens = "no_billable_tokens"
 let cost_reason_usage_missing = "usage_missing"
-let cost_reason_runtime_unknown = "runtime_unknown"
 let cost_reason_agent_core_cost_unreported = "agent_core_cost_unreported"
 
 let cost_status_to_string = function
   | Cost_reported -> cost_label_reported
-  | Cost_known_free -> cost_label_known_free
   | Cost_no_tokens -> cost_label_no_tokens
   | Cost_usage_missing -> cost_label_usage_missing
-  | Cost_runtime_unknown -> cost_label_runtime_unknown
   | Cost_agent_core_cost_unreported -> cost_label_agent_core_cost_unreported
 
 let cost_status_reason = function
   | Cost_reported -> cost_reason_reported
-  | Cost_known_free -> cost_reason_known_free
   | Cost_no_tokens -> cost_reason_no_tokens
   | Cost_usage_missing -> cost_reason_usage_missing
-  | Cost_runtime_unknown -> cost_reason_runtime_unknown
   | Cost_agent_core_cost_unreported -> cost_reason_agent_core_cost_unreported
 
+(* [cost_usd] is what the usage record carried: [Some 0.0] is a cost of zero
+   (a free model, a subscription call inside its limits, or a zero price in
+   the catalog), [None] is a record with no cost field at all. The two are not
+   the same fact, so a zero never stands in for an absent cost here. *)
 let cost_status_for_event
-    ~(runtime_unknown : bool)
-    ~(runtime_unmetered : bool)
     ~(usage_missing : bool)
     ~(input_tokens : int)
     ~(output_tokens : int)
-    ~(cost_usd : float) =
+    ~(cost_usd : float option) =
+  let no_tokens = input_tokens = 0 && output_tokens = 0 in
   if usage_missing then Cost_usage_missing
-  else if Float.compare cost_usd 0.0 <> 0 then Cost_reported
-  else if input_tokens = 0 && output_tokens = 0 then Cost_no_tokens
-  else if runtime_unmetered then Cost_known_free
-  else if runtime_unknown then Cost_runtime_unknown
-  else Cost_agent_core_cost_unreported
+  else
+    match cost_usd with
+    | Some cost when Float.compare cost 0.0 <> 0 -> Cost_reported
+    | Some _ -> if no_tokens then Cost_no_tokens else Cost_reported
+    | None -> if no_tokens then Cost_no_tokens else Cost_agent_core_cost_unreported
 
 let redacts_inference_telemetry_key key =
   match String.lowercase_ascii (String.trim key) with
@@ -330,10 +323,5 @@ let is_runtime_selector_alias model =
 
 let ms_per_second = 1000.0
 
-let cost_source_unmetered_provider = "unmetered_provider"
+let cost_source_reported_zero = "reported_zero"
 let cost_source_computed = "computed"
-
-let agent_core_reported_cost (usage : Agent_core.Types.api_usage) : float =
-  match usage.cost_usd with
-  | Some cost -> cost
-  | None -> 0.0

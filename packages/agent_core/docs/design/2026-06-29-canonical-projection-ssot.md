@@ -62,7 +62,7 @@ routing headers, cost-ledger and operator-alert routing.
 | F10 | JSON-schema `required`/`properties` extraction | `Mcp_schema.{required,property}_names_of_schema` | MASC `tool_input_contract.{required_names,schema_property_names}` (keep oneOf/additionalProperties + diagnostics) |
 | F11 | wall tok/s from `inference_telemetry` | `usage_projection.wall_tokens_per_second` | MASC `wall_tokens_per_second` |
 | F12 (landed) | `api_usage` total | `Types.total_tokens` | MASC `total_tokens` ×2 |
-| F13 | misc usage/telemetry/cost helpers | `Types`/`pricing` helpers | MASC `keeper_hooks_agent_core_types.{usage_has_tokens,context_max_of_telemetry,agent_core_reported_cost}` |
+| F13 | misc usage/telemetry/cost helpers | `Types`/`pricing` helpers | MASC `keeper_hooks_agent_core_types.{usage_has_tokens,context_max_of_telemetry}` |
 
 Sequencing for the open rows: F7 (agent_core-internal, immediate value) →
 F3 (content_block utils) → F9/F10/F11/F13.

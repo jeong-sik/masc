@@ -622,17 +622,22 @@ class ScriptDesk:
                 raise ValueError("This song is reserved or has aired today on this channel. Choose a different song.")
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
 
-    def check_request_available(self, channel: str, request_id: str, now: float):
+    def reserved_requests(self, channel: str, now: float, *, only: str | None = None) -> set[str]:
         # A rewrite holds the request before there is a segment to reserve.
         rows = self.db.execute(
-            """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
+            """SELECT s.channel, s.author, s.programme, v.copy_json,
+                      json_extract(v.copy_json, '$.request_id') AS request_id FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
                LEFT JOIN segments seg ON seg.id=COALESCE(s.track_segment_id,s.voice_segment_id)
                WHERE s.channel=? AND (s.state IN (?,?) OR seg.status=?)
-               AND json_extract(v.copy_json, '$.request_id')=?""",
-            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, request_id),
+               AND json_type(v.copy_json, '$.request_id')='text'
+               AND (? IS NULL OR json_extract(v.copy_json, '$.request_id')=?)""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only, only),
         )
-        if any(self._current(row, now) for row in rows):
+        return {row["request_id"] for row in rows if self._current(row, now)}
+
+    def check_request_available(self, channel: str, request_id: str, now: float):
+        if self.reserved_requests(channel, now, only=request_id):
             raise ValueError("A script is already handling that request")
 
     def _check_request(self, request_id: str):

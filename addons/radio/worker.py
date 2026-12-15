@@ -2031,6 +2031,7 @@ class RadioWorker:
                         priority_since = start
                 rows = self.store.list_listener_requests(
                     channel=ch_id, status=status_filter, limit=lim, priority_since=priority_since,
+                    reserved=self.air.scripts.reserved_requests(ch_id, now) if priority_since is not None else None,
                 )
                 choices = self._song_choices([row["track"] for row in rows if row.get("track")], st)
                 return {

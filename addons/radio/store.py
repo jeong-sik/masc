@@ -2477,6 +2477,7 @@ class RadioStore:
         status: RequestStatus | None = None,
         limit: int = 40,
         priority_since: float | None = None,
+        reserved: set[str] | None = None,
     ) -> list[dict]:
         clauses: list[str] = []
         params: list = []
@@ -2487,13 +2488,14 @@ class RadioStore:
             clauses.append("status = ?")
             params.append(status.value)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.extend((priority_since, max(1, min(int(limit), 100))))
+        params.extend((json.dumps(sorted(reserved)) if reserved else None, priority_since,
+                       max(1, min(int(limit), 100))))
         rows = self.db.execute(
             f"""SELECT *, (SELECT id FROM segments WHERE id=listener_requests.reply_segment_id
                      AND status='queued') AS queued_segment_id
                 FROM listener_requests {where}
-                ORDER BY queued_segment_id IS NOT NULL,
-                         CASE WHEN queued_segment_id IS NULL AND created_at >= ? THEN 0 ELSE 1 END,
+                ORDER BY CASE WHEN queued_segment_id IS NOT NULL OR id IN (SELECT value FROM json_each(?))
+                              THEN 2 WHEN created_at >= ? THEN 0 ELSE 1 END,
                          created_at, rowid LIMIT ?""",
             params,
         ).fetchall()

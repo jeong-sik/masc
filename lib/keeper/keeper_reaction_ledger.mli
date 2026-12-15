@@ -71,7 +71,15 @@ val schema : string
     writer can move without it. *)
 
 val location : base_path:string -> keeper_name:string -> Dated_jsonl.Store.location
-(** The listed store for this keeper, generation included. *)
+(** The listed store for this keeper, generation included. An unstable
+    owner path raises [Invalid_argument]. Read evidence with the checked
+    iteration function below. *)
+
+val iter_all_entries_result :
+  base_path:string -> keeper_name:string -> (Dated_jsonl.recent_entry -> unit) ->
+  (unit, Dated_jsonl.read_error) result
+(** A misplaced ledger makes the observation unavailable. Otherwise use
+    {!Dated_jsonl.iter_all_entries_result}, including its partial-read rules. *)
 
 val store_dir : base_path:string -> keeper_name:string -> string
 (** Where rows are written and read, generation included. A reader that

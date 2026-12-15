@@ -98,10 +98,14 @@ let location_at ~base_path ~keeper_name =
     ~generation:storage_generation
 ;;
 
-let location ~base_path ~keeper_name =
+let owner_base ~base_path =
   match Keeper_queue_receipt_store.owner_roots ~base_path with
-  | Ok (base_path, _) -> location_at ~base_path ~keeper_name
+  | Ok (root, _) -> root
   | Error detail -> invalid_arg detail
+;;
+
+let location ~base_path ~keeper_name =
+  location_at ~base_path:(owner_base ~base_path) ~keeper_name
 ;;
 
 (* A previous writer may have stored the only terminal for a one-shot
@@ -125,6 +129,11 @@ let checked_store ~base_path ~keeper_name =
       | exception Unix.Unix_error (code, _, _) -> Error (error path (Unix.error_message code))
   in
   check aliases
+;;
+
+let iter_all_entries_result ~base_path ~keeper_name observe =
+  Result.bind (checked_store ~base_path ~keeper_name) (fun store ->
+    Dated_jsonl.iter_all_entries_result store observe)
 ;;
 
 let store_dir ~base_path ~keeper_name =
@@ -386,11 +395,15 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
        ])
 ;;
 
-let record_event_queue_stimulus ~base_path ~keeper_name stimulus =
-  Dated_jsonl.append
-    (store_for_base_path ~base_path ~keeper_name)
-    (stimulus_json ~keeper_name stimulus);
+let append_observed ~base_path ~keeper_name stimulus row =
+  let base_path = owner_base ~base_path in
+  Dated_jsonl.append (Dated_jsonl.open_store (location_at ~base_path ~keeper_name)) row;
   notify_state_change_observer ~base_path ~keeper_name (stimulus_kind_of_event_queue stimulus)
+;;
+
+let record_event_queue_stimulus ~base_path ~keeper_name stimulus =
+  append_observed ~base_path ~keeper_name stimulus
+    (stimulus_json ~keeper_name stimulus)
 ;;
 
 let event_queue_turn_started_json ~keeper_name stimulus =
@@ -435,10 +448,8 @@ let event_queue_turn_finished_json ~keeper_name ~disposition stimulus =
 ;;
 
 let record_event_queue_turn_started ~base_path ~keeper_name stimulus =
-  Dated_jsonl.append
-    (store_for_base_path ~base_path ~keeper_name)
-    (event_queue_turn_started_json ~keeper_name stimulus);
-  notify_state_change_observer ~base_path ~keeper_name (stimulus_kind_of_event_queue stimulus)
+  append_observed ~base_path ~keeper_name stimulus
+    (event_queue_turn_started_json ~keeper_name stimulus)
 ;;
 
 (* The other end of the turn the stimulus opened. Without it a schedule's
@@ -447,10 +458,8 @@ let record_event_queue_turn_started ~base_path ~keeper_name stimulus =
    [disposition] is the turn boundary's own typed outcome rendered as its
    canonical token; this ledger never decides what a turn did. *)
 let record_event_queue_turn_finished ~base_path ~keeper_name ~disposition stimulus =
-  Dated_jsonl.append
-    (store_for_base_path ~base_path ~keeper_name)
-    (event_queue_turn_finished_json ~keeper_name ~disposition stimulus);
-  notify_state_change_observer ~base_path ~keeper_name (stimulus_kind_of_event_queue stimulus)
+  append_observed ~base_path ~keeper_name stimulus
+    (event_queue_turn_finished_json ~keeper_name ~disposition stimulus)
 ;;
 
 let reaction_kind_of_transition = function
@@ -1035,9 +1044,7 @@ let event_queue_turn_attempts_result
        by a time the caller guesses is how #33798 showed "no evidence" for a
        reaction that happened. *)
     let scan () =
-      let open Result.Syntax in
-      let* store = checked_store ~base_path ~keeper_name in
-      Dated_jsonl.iter_all_entries_result store
+      iter_all_entries_result ~base_path ~keeper_name
         (function
           | Dated_jsonl.Parsed row -> note_parsed_row row
           | Dated_jsonl.Malformed_json _ -> ())
@@ -1097,11 +1104,8 @@ let event_queue_reaction_seen_for_source_result
              ~expected_stimulus_kind row then reaction_seen := true
       | Error _ -> ()
     in
-    let open Result.Syntax in
-    let* store = checked_store ~base_path ~keeper_name
-      |> Result.map_error (fun error -> Evidence_read_error error) in
     match
-      Dated_jsonl.iter_all_entries_result store (function
+      iter_all_entries_result ~base_path ~keeper_name (function
         | Dated_jsonl.Parsed row -> note_parsed_row row
         | Dated_jsonl.Malformed_json _ -> ())
     with

@@ -219,8 +219,7 @@ type child_end =
 
 type child_completion =
   | Operation_child_finished of
-      { claimed_operation_id : Operation_id.t option
-      ; execution : operation_execution
+      { execution : operation_execution
       ; ended : child_end
       }
   | Autonomous_child_finished :
@@ -403,7 +402,7 @@ type _ command =
   | Cancel_queued_operation :
       Operation_id.t -> (Chat_operation.t, error) result command
   | Batch_operations : Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result command
-  | Claim_next_operation : (Chat_operation.t option, error) result command
+  | Claim_next_operation : Keeper_interrupt_token.t option -> (Chat_operation.t option, error) result command
   | Succeed_running_operation :
       { operation_id : Operation_id.t
       ; outcome_ref : string
@@ -791,7 +790,7 @@ let answer : type response. response command -> answer = function
   | Move_queued_operation_to_end _ -> In_its_drain_step
   | Cancel_queued_operation _ -> Possibly_when_the_child_finishes
   | Batch_operations _ -> In_its_drain_step
-  | Claim_next_operation -> In_its_drain_step
+  | Claim_next_operation _ -> In_its_drain_step
   | Succeed_running_operation _ -> In_its_drain_step
   | Observe_runtime_retry_waits | Wake_operation_drain | Complete_restart_settlement _ -> In_its_drain_step
   | Offer_autonomous_turn _ -> Possibly_when_the_child_finishes
@@ -835,8 +834,7 @@ let request t command =
        [Keeper_owner_registry.apply_meta] holds the keeper's lifecycle key lock
        and reservation across its write. Leaving early would release them while
        the write is still queued, and it would commit after another holder took
-       them. A claim's answer is also the only record of which row the child
-       took.
+       them. The drain records a chat child's row before returning its claim.
 
        The handover is inside the protected region too. [enqueue_unless_closed]
        races the add against the owner's close with [Fiber.first], and
@@ -1873,6 +1871,21 @@ let start_impl
        that same execution can still write: replay and the heartbeat both
        derive the run's end from the committed operation. *)
     let publishing_chat_operation = ref None in
+    (* Only the mailbox drain writes the publishing identity. A callback
+       cannot take another row after deferral, during child teardown, or
+       from the next executor, even if the old closure is still reachable. *)
+    let may_claim caller =
+      let module Permit = Keeper_scheduling_laws.Permit in
+      let slot =
+        match Atomic.get t.turn_in_flight with
+        | None -> Permit.Free
+        | Some {lane = Chat_operation; interrupt_token; _}
+            when Option.is_none !publishing_chat_operation
+              && Option.is_some (Atomic.get t.child_cancel) ->
+          Permit.Reserved interrupt_token
+        | Some {lane = (Chat_operation | Autonomous | Maintenance); _} -> Permit.Busy in
+      Permit.access Keeper_interrupt_token.equal slot caller
+    in
     let cancels_after_child
       : (Operation_id.t * (Chat_operation.t, error) result Eio.Promise.u) list ref
       = ref []
@@ -2134,16 +2147,7 @@ let start_impl
                   ; interrupt_token });
           Eio.Fiber.fork ~sw:keeper_sw (fun () ->
             Keeper_turn_preview_owner.with_owner ~interrupt_token ~observation @@ fun () ->
-            let claimed_operation_id = ref None in
-            let claim () =
-              match request t Claim_next_operation with
-              | Ok (Some operation) as result ->
-                let operation_id = operation.Chat_operation.operation_id in
-                claimed_operation_id := Some operation_id;
-                publishing_chat_operation := Some operation_id;
-                result
-              | (Ok None | Error _) as result -> result
-            in
+            let claim () = request t (Claim_next_operation (Some interrupt_token)) in
             (* Set by the interrupt capability below, before it fails the
                child switch, so the Owner knows an operator asked for this
                end no matter which exception or value the runner returns. *)
@@ -2225,8 +2229,7 @@ let start_impl
             notify
               t
               (Child_finished
-                 (Operation_child_finished
-                    { claimed_operation_id = !claimed_operation_id; execution; ended }))
+                 (Operation_child_finished { execution; ended }))
           )
     in
     (* Start a turn the Owner holds in its own child: an autonomous turn, or a
@@ -3290,11 +3293,11 @@ let start_impl
             Chat_operation_store.batch_operations t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
-        | Command (Claim_next_operation, resolve) ->
+        | Command (Claim_next_operation caller, resolve) ->
           let response =
             reject_if_shutdown shutdown_operation_id (fun () ->
               reject_if_stopping state (fun () ->
-                if not (turn_admission_open state)
+                if not (turn_admission_open state && may_claim caller)
                 then Ok None
                 else
                   (* Another submission can reach the queue before the timer.
@@ -3312,6 +3315,10 @@ let start_impl
                          ~now:claim_at)
                   |> Result.map fst))
           in
+          (match caller, response with
+           | Some _, Ok (Some operation) ->
+             publishing_chat_operation := Some operation.Chat_operation.operation_id
+           | None, _ | Some _, (Ok None | Error _) -> ());
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Succeed_running_operation { operation_id; outcome_ref }, resolve) ->
@@ -3508,7 +3515,8 @@ let start_impl
         | Command (Child_finished completion, resolve) ->
           let result =
             match completion with
-            | Operation_child_finished { claimed_operation_id; execution; ended } ->
+            | Operation_child_finished { execution; ended } ->
+              let claimed_operation_id = !publishing_chat_operation in
               (* The child ignores this result and the row stays Running, so
                  a refused settlement is otherwise invisible until store
                  recovery or the next boot settles it. *)
@@ -3841,7 +3849,7 @@ let move_queued_operation_to_end t operation_id =
 
 let cancel_queued_operation t operation_id = request t (Cancel_queued_operation operation_id)
 let batch_operations t operation_id = request t (Batch_operations operation_id)
-let claim_next_operation t = request t Claim_next_operation
+let claim_next_operation t = request t (Claim_next_operation None)
 
 let succeed_running_operation t ~operation_id ~outcome_ref =
   request t (Succeed_running_operation { operation_id; outcome_ref })

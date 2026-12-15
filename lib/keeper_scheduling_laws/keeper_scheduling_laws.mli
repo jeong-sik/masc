@@ -49,3 +49,13 @@ val all_carrier_switch_decisions : carrier_switch_decision list
 
 val decide_carrier_switch :
   carrier_form -> bool -> bool -> carrier_switch_decision
+
+module Permit :
+ sig
+  type 'token holder =
+  | Free
+  | Reserved of 'token
+  | Busy
+
+  val access : ('a1 -> 'a1 -> bool) -> 'a1 holder -> 'a1 option -> bool
+ end

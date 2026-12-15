@@ -6,7 +6,7 @@
     - Keeper owner slot alternation ([Keeper_owner]): [slot_line],
       [all_slot_lines], [contended_slot], [all_contended_slots],
       [pick_slot_line], polymorphic [slot_selection], [all_slot_selections_unit],
-      [line_of_selection], and [select_slot_winner].
+      [line_of_selection], [select_slot_winner], and [Permit.access].
     - Retained tool-result carrier switching
       ([Keeper_official_client_retained_results] and
        [Keeper_client_tool_outbox]): [carrier_form], [all_carrier_forms],
@@ -2253,3 +2253,43 @@ Proof.
     + exists (mk_krq_entry 1 Krq_carry 1 1 false).
       simpl; split; [left; reflexivity | split; [reflexivity | lia]].
 Qed.
+
+(** Reserving a child and claiming a row are separate mailbox steps.
+    Outside a chat slot a manual claim needs a free Owner. A running
+    chat child may claim until the first success. The Owner retains the
+    claimed identity through settlement, including a deferred response. *)
+Module Permit.
+Section Lifetime.
+Context {Token : Type}.
+Inductive holder := Free | Reserved (who : Token) | Busy.
+
+Definition access (same : Token -> Token -> bool) (slot : holder)
+    (caller : option Token) :=
+  match slot, caller with
+  | Free, None => true
+  | Reserved current, Some supplied => same current supplied
+  | Free, Some _ | Reserved _, None | Busy, _ => false
+  end.
+
+Variable same : Token -> Token -> bool.
+Hypothesis exact : forall x y, same x y = true <-> x = y.
+
+Theorem access_iff slot caller :
+  access same slot caller = true <->
+  (slot = Free /\ caller = None) \/
+  (exists who, slot = Reserved who /\ caller = Some who).
+Proof.
+  destruct slot, caller; simpl; rewrite ?exact;
+    split; try solve [discriminate | eauto | intros [?|[? [? ?]]]; intuition congruence].
+  intro H. subst. eauto.
+Qed.
+
+Theorem refuses_replacement previous current :
+  previous <> current ->
+  access same (Reserved current) (Some previous) = false.
+Proof.
+  intro Other. simpl. destruct (same current previous) eqn:Comparison;
+    [apply exact in Comparison; congruence|reflexivity].
+Qed.
+End Lifetime.
+End Permit.

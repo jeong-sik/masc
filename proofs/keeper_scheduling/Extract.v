@@ -11,6 +11,7 @@ Extraction "keeper_scheduling_laws.ml"
   all_slot_selections_unit
   select_slot_winner
   line_of_selection
+  Permit.access
   all_carrier_forms
   all_initial_carrier_actions
   decide_initial_carrier_action

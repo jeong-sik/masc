@@ -119,3 +119,25 @@ let decide_carrier_switch cur_form has_entries address_strictly_shorter =
     then Csd_reproject_to_address
     else Csd_unchanged
   | Cf_by_address -> Csd_unchanged
+
+module Permit =
+ struct
+  type 'token holder =
+  | Free
+  | Reserved of 'token
+  | Busy
+
+  (** val access :
+      ('a1 -> 'a1 -> bool) -> 'a1 holder -> 'a1 option -> bool **)
+
+  let access same slot caller =
+    match slot with
+    | Free -> (match caller with
+               | Some _ -> false
+               | None -> true)
+    | Reserved current ->
+      (match caller with
+       | Some supplied -> same current supplied
+       | None -> false)
+    | Busy -> false
+ end

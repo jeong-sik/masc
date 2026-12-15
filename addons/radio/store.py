@@ -2417,15 +2417,16 @@ class RadioStore:
             (channel, RequestStatus.PENDING.value),
         ).fetchone() is not None
 
-    def count_pending_requests(self, channel: str | None = None) -> int:
+    def count_pending_requests(self, channel: str | None = None, *, since: float | None = None) -> int:
         """Count requests requiring attention. Reserved ones still count towards capacity."""
         cid = slug(channel, "channel") if channel is not None else None
         row = self.db.execute(
             """SELECT COUNT(*) AS c FROM listener_requests
                WHERE (? IS NULL OR channel=?) AND status=?
+               AND (? IS NULL OR created_at >= ?)
                AND NOT EXISTS (SELECT 1 FROM segments WHERE id=listener_requests.reply_segment_id
                                AND status=?)""",
-            (cid, cid, RequestStatus.PENDING.value, SegmentStatus.QUEUED.value),
+            (cid, cid, RequestStatus.PENDING.value, since, since, SegmentStatus.QUEUED.value),
         ).fetchone()
         return int(row["c"])
 

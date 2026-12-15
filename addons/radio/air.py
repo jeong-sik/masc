@@ -1160,16 +1160,23 @@ class AirEngine:
                 if self._preparation_wired(g["handle"])]
 
     def _panel_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
-        """Suggest a private rehearsal during music. This never invites a guest."""
+        """Suggest independent checks. A cue never invites a guest or closes a request."""
         if not self.prepare_panel:
             return {}
         st = self.config.station
-        show, _, end = ch.current_show(now, st.tz())
+        show, start, end = ch.current_show(now, st.tz())
         if not show or not show.panelists or end - cut <= HANDOVER_SECONDS:
             return {}
-        if self.store.count_pending_requests(ch.id) or self.scripts.pending_host_script(ch.id, host, now):
-            return {}
-        return {"prepare_panel": True} if self.preparable_panelists(ch, host, now) else {}
+        cue = {}
+        if self.store.count_pending_requests(ch.id):
+            cue["check_requests"] = True
+            # Keep today's host aware of older requests without allowing one
+            # unresolved item to suppress every later show's preparation.
+            if self.store.count_pending_requests(ch.id, since=start):
+                return cue
+        if not self.scripts.pending_host_script(ch.id, host, now) and self.preparable_panelists(ch, host, now):
+            cue["prepare_panel"] = True
+        return cue
 
     def question_preparing(self, ask: dict, now: float) -> bool:
         return self._preparation_wired(ask["guest"]) and self.queued_panel_ask(ask, now)
@@ -2044,6 +2051,11 @@ class AirEngine:
                     if reason == "pre_break" or cur["is_fill"]:
                         self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                         self._host_silent_since.setdefault(ch.id, (active_host, key, now))
+                    cue = self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}
+                    tools = ["radio_status"]
+                    if cue.get("check_requests"):
+                        tools.append("radio_requests")
+                    tools.extend(("radio_search", "radio_speak"))
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
@@ -2053,8 +2065,8 @@ class AirEngine:
                             "track_segment_id": cur["id"],
                             "remaining_seconds": int(remaining),
                             "adaptive_lead_seconds": int(round(lead)),
-                            **(self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}),
-                            "tools": ["radio_status", "radio_search", "radio_speak"],
+                            **cue,
+                            "tools": tools,
                         },
                         dedup_key=self.scripts.host_call_key(ch.id, active_host, bkey),
                         coalesce_key=f"break:{ch.id}:{active_host}",

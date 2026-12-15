@@ -13,9 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SignalKind, TrackSource
+from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource
 from patchbay_signal import event_id, signing_key
 from search import TrackSearcher
+from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from worker import RadioWorker, deliver_signal, pump_signals_once
 
@@ -101,6 +102,65 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(STATION.replace(
             "[station]", "[station]\none_play_per_day = true\nauto_dj_enabled = false", 1))
         self.cfg_live.reload_strict()
+
+    def daily_request_reel(self, *, continuous=False):
+        self.daily_rotation()
+        config = self.cfg.read_text()
+        if continuous:
+            config = config.split("[[channels.shows]]", 1)[0]
+        source = "a" * 64
+        local_id = "local:" + "c" * 64
+        self.cfg.write_text(config + (
+            f'\n[[recordings]]\ntracks = ["{local_id}", "{self.track["id"]}"]\n'
+            f'local_sha256 = {{ "{local_id}" = "{source}" }}\n'
+        ))
+        self.cfg_live.reload_strict()
+        clips = [
+            StationClip("Notice", "Stay tuned", "station-notice.mp3", 8, None),
+            StationClip("Theme", "Intro", "station-theme.mp3", 37, 6, Rotation("original"), source),
+        ]
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+
+    async def next_daily_item(self):
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        return self.store.current_segment("main")
+
+    async def test_daily_request_holds_its_original_while_waiting_for_review(self):
+        self.daily_request_reel()
+        await self.air.tick()
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        self.assertEqual((await self.next_daily_item())["title"], "Notice")
+        result = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual((await self.next_daily_item())["id"], result["voice_segment_id"])
+        self.assertEqual((await self.next_daily_item())["id"], result["track_segment_id"])
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
+    async def test_daily_request_crosses_midnight_until_cancelled(self):
+        self.daily_request_reel(continuous=True)
+        self.now = _kst_ts(23, 59) + 49
+        await self.air.tick()
+        ref = await self.draft(request_id=self.request())
+        # A theme introduced at 23:59:57 would start playing at 00:00:03.
+        self.assertEqual((await self.next_daily_item())["title"], "Notice")
+        self.now += 4
+        await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertEqual((await self.next_daily_item())["title"], "Theme")
+
+    async def test_daily_intro_holds_the_song_without_spending_it(self):
+        self.daily_request_reel()
+        await self.air.tick()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.assertFalse(self.air.scripts.played_today("main", self.track["id"], self.now))
+        await self.call("host-a", "radio_speak", **self.speech, rejected=True)
+        self.now += 2
+        self.store.finish_segment(intro["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick()
+        await self.draft()
 
     async def test_daily_rotation_blocks_other_releases_until_local_midnight(self):
         self.daily_rotation()

@@ -1539,6 +1539,16 @@ class RadioStore:
         )
         return [(r[0], r[1]) for r in rows]
 
+    def announced_original(self, channel: str, now: float) -> tuple[str, str | None] | None:
+        """An introduction holds its song until the music starts or the clip is cut."""
+        row = self.db.execute(
+            """SELECT s.audio_file, p.original_sha256 FROM segments s
+               JOIN interludes i ON i.segment_id=s.id JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.status='playing' AND p.category='original'
+                 AND i.music_at>? AND i.music_at<s.ends_at""", (channel, now),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
     def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None,
                             *, original_sha256: str | None = None):
         self.db.execute(

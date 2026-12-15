@@ -7258,6 +7258,25 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNone(await self._discussion_wait())
         self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
 
+    async def test_discussion_idle_clock_tick_keeps_expiry_after_clock_rollback_and_restart(self):
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        first = await self.ask_without_track()
+        self.now += 111
+        await self.air.tick()
+        self.assertIsNone(await self._discussion_wait())
+        self.now -= 11
+        reply = await self.answer_panel(first)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        await self.finish_current()
+        await self.ask_without_track()
+        self.assertIsNotNone(await self._discussion_wait())
+
     async def test_discussion_idle_clock_cannot_enable_an_unbuffered_discussion(self):
         self._buffer_discussion(0, idle=80)
         turn = await self.ask_without_track()

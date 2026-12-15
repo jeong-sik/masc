@@ -1949,6 +1949,33 @@ class AirEngine:
         ask = self.store.question_for_segment(seg["id"])
         return bool(ask and ask["reply_review_id"] and ask["state"] in (AskState.DECLINED, AskState.WITHDRAWN))
 
+    @staticmethod
+    def _opening_wait(st: StationConfig, queue: list[dict], now: float) -> float:
+        """A later recording cannot bridge an expired gap or a clock reversal."""
+        first = last = queue[0]["created_at"]
+        for line in queue:
+            at = line["created_at"]
+            if at > now or at < last or at - last >= st.panel_idle_seconds:
+                return 0
+            last = at
+        return min(first + st.panel_buffer_seconds, last + st.panel_idle_seconds) - now
+
+    def _observe_opening_wait(self, channel: str, queue: list[dict], now: float) -> None:
+        # A song can keep playing beyond the deadline. Remember the first
+        # observed expiry even if a later clock correction puts the answer
+        # back inside the window. Status reads never advance this marker.
+        st = self.config.station
+        if not (queue and self.prepare_panel and st.panel_buffer_seconds and st.panel_idle_seconds):
+            return
+        head = queue[0]
+        if not head["thread_id"] or head["is_panel"] or self._opening_wait(st, queue, now) > 0:
+            return
+        marker = f"panel_idle_expired:{channel}"
+        if self.store.get_meta(marker) != head["id"]:
+            opening = self.store.question_for_segment(head["id"])
+            if opening and opening["turn_index"] == 1:
+                self.store.set_meta(marker, head["id"])
+
     def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
         """Retire invalid work during playback and report whether anything playable remains."""
         queued = self.store.queued_ownership(ch.id)
@@ -1963,6 +1990,8 @@ class AirEngine:
                 for seg in stale:
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
+        else:
+            self._observe_opening_wait(ch.id, queued, now)
         return len(queued) > len(stale)
 
     def _voice_ready(self, segment: dict) -> bool:
@@ -2139,18 +2168,11 @@ class AirEngine:
         queue = self.store.queued_ownership(ch.id)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
-            # Replay admission order. A long song can hide a missed deadline,
-            # and a clock correction can put a newer recording before an old
-            # one. Neither may reopen an expired window after a restart.
-            last = first["created_at"]
-            for line in queue:
-                at = line["created_at"]
-                if at > now or at < last or at - last >= st.panel_idle_seconds:
-                    ordinary = 0
-                    break
-                last = at
+            if (not queue or queue[0]["id"] != first["id"]
+                    or self.store.get_meta(f"panel_idle_expired:{ch.id}") == first["id"]):
+                ordinary = 0
             else:
-                ordinary = min(ordinary, st.panel_idle_seconds - (now - last))
+                ordinary = self._opening_wait(st, queue, now)
         if followup:
             if opening["state"] != AskState.OPEN or len(queue) != 1:
                 return 0

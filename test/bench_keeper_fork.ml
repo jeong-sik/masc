@@ -43,14 +43,15 @@ let persist ~base_path row receipt =
 
 let verify_queue ~base_path db expected =
   let state = require (Queue.load_state_result ~base_path ~keeper_name:keeper) in
-  let sorted = State.pending_selections state
-    |> List.sort (fun (a:State.pending_selection) b -> Int64.compare a.arrival b.arrival) in
+  let selected = State.intake_ordered_selections state in
+  let arrivals = List.map (fun (e:State.pending_selection) -> e.arrival) selected in
+  if List.sort_uniq Int64.compare arrivals <> arrivals then failwith "arrival order changed";
   let observed = List.map (fun (e:State.pending_selection) ->
     let c = Option.get (Keeper_event_queue.fork_completion e.source) in
     let row = Option.get (ok (S.get db ~keeper ~id:c.fk_id)) in
     ignore (require (Join.pocket row ~keeper ~trace:"lifetime" ~post_id:e.source.post_id
         ~basis:None c));
-    fst (Option.get row.settled)) sorted in
+    fst (Option.get row.settled)) selected in
   if observed <> expected then failwith "parent admissions differ from settlement order"
 ;;
 
@@ -125,7 +126,7 @@ let () =
   let jobs = if Array.length Sys.argv > 1 then positive (int_of_string Sys.argv.(1)) else 12 in
   let delay = if Array.length Sys.argv > 2 then positive (int_of_string Sys.argv.(2)) else 100 in
   let repeats = if Array.length Sys.argv > 3 then positive (int_of_string Sys.argv.(3)) else 1 in
-  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,store_calls,joined\n%!";
+  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined\n%!";
   Eio_main.run (fun env ->
     for _ = 1 to repeats do
       List.iter (fun dependencies ->

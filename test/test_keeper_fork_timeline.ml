@@ -31,10 +31,12 @@ let submit db call = match stored (S.submit db ~now:1. (request call)) with
 
 let load db id = Option.get (stored (S.get db ~keeper ~id))
 
-let enqueue ~base_path r ~receipt =
+let enqueue ?(replay=false) ~base_path r ~receipt =
   let stimulus = require (Join.stimulus r ~receipt) in
   let already_delivered () = Alcotest.fail "calendar ledger should not handle fork replay" in
-  let claim () = Ok (None : unit option) in
+  let claim () =
+    if replay then Alcotest.fail "a duplicate may not reach fresh admission";
+    Ok (None : unit option) in
   match require (Queue.enqueue_or_claim_once_result ~base_path ~keeper_name:keeper
       ~claim ~already_delivered ~after_commit:ignore stimulus) with
   | Either.Left outcome -> outcome
@@ -43,8 +45,7 @@ let enqueue ~base_path r ~receipt =
 
 let entries ~base_path =
   require (Queue.load_state_result ~base_path ~keeper_name:keeper)
-  |> State.pending_selections
-  |> List.sort (fun (a:State.pending_selection) b -> Int64.compare a.arrival b.arrival)
+  |> State.intake_ordered_selections
 ;;
 
 let pocket db (e:State.pending_selection) =
@@ -82,21 +83,32 @@ let run db ~prepare ~deliver f =
   Eio.Switch.run (fun sw -> ignore (R.start ~sw db hooks); f ())
 ;;
 
+let database base_path =
+  stored (S.open_store ~directory:(Filename.concat base_path ".masc"))
+;;
+
 let with_workspace f () =
   let base_path = Filename.temp_dir "fork-parent-" ".workspace" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let directory = Filename.concat base_path ".masc" in
     Unix.mkdir directory 0o700;
-    let open_db () = stored (S.open_store ~directory) in
+    let open_db () = database base_path in
     Eio_main.run (fun env ->
-      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () -> f ~base_path ~open_db)))
+      let child stage expected =
+        Eio.Switch.run (fun sw ->
+          let process = Eio.Process.spawn ~sw env#process_mgr
+              [Sys.executable_name; stage; base_path] in
+          match Eio.Process.await process with
+          | `Exited status -> Alcotest.(check int) stage expected status
+          | `Signaled signal -> Alcotest.failf "child signal %d" signal) in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 20. (fun () -> f ~base_path ~open_db ~child)))
 ;;
 
 let proposal (r:S.row) =
   R.Proposal {text=r.id;runtime="fixture";input_tokens=None;output_tokens=None}
 ;;
 
-let reverse ~base_path ~open_db =
+let reverse ~base_path ~open_db ~child:_ =
   let db = open_db () in
   let slow = submit db "slow" in
   let fast = submit db "fast" in
@@ -114,40 +126,77 @@ let reverse ~base_path ~open_db =
     P.await finished);
   let db = open_db () in
   check "ticket order" (slow.ticket < fast.ticket);
-  check "parent admission follows settlement" (List.map (pocket db) (entries ~base_path) = [fast.id;slow.id]);
+  let selected = entries ~base_path in
+  check "stored arrivals increase" (match selected with [a;b] -> a.arrival < b.arrival | _ -> false);
+  check "next actual intake follows settlement" (List.map (pocket db) selected = [fast.id;slow.id]);
   check "producer recorded both queue acknowledgements" (stored (S.pending db) = [])
 ;;
 
-let lost_ack ~consumed ~base_path ~open_db =
-  let db = open_db () in
-  let ticket = submit db "one" in
-  let admitted,stop = P.create () in
+let crash_exit = 47
+
+(* Model an actual process loss at the asymmetric commit boundary. *)
+let emit base_path =
+  let db = database base_path in
+  ignore (submit db "one");
   let deliver r ~receipt =
-    check "persisted before simulated crash" (enqueue ~base_path r ~receipt = Enqueued);
-    P.resolve stop ();
-    Eio.Fiber.await_cancel () in
-  run db ~prepare:proposal ~deliver (fun () -> P.await admitted);
+    if enqueue ~base_path r ~receipt <> Enqueued then failwith "missing first admission";
+    Unix._exit crash_exit in
+  run db ~prepare:proposal ~deliver Eio.Fiber.await_cancel
+;;
+
+let recover base_path =
+  let db = database base_path in
+  let confirmed,finish = P.create () and deliveries = ref 0 in
+  let id = F.id (request "one") in
+  let original = Option.get (S.receipt (load db id)) in
+  let retry r ~receipt =
+    incr deliveries;
+    if not (String.equal original receipt) then failwith "different original receipt";
+    if enqueue ~replay:true ~base_path r ~receipt <> Already_present then
+      failwith "missing durable receipt";
+    P.resolve finish ();
+    Ok receipt in
+  let prepare _ = failwith "settlement cannot rerun the model" in
+  run db ~prepare ~deliver:retry (fun () ->
+    P.await confirmed;
+    let rec flushed () = match (load db id).joined with
+      | Some _ -> ()
+      | None -> Eio.Fiber.yield ();flushed () in
+    flushed ());
+  let accepted = load (database base_path) id in
+  match accepted.phase with
+  | Joined (Proposed _) when !deliveries = 1 && S.receipt accepted = Some original
+                            && stored (S.pending db) = [] -> ()
+  | _ -> failwith "unsettled recovery"
+;;
+
+let lost_ack ~consumed ~base_path ~open_db ~child =
+  child "--fork-emit" crash_exit;
   let db = open_db () in
-  check "parent durability precedes producer acceptance" ((load db ticket.id).joined = None);
+  let id = F.id (request "one") in
+  let prior = load db id in
+  check "parent durability precedes producer acceptance" (prior.joined = None);
   let selection = match entries ~base_path with
     | [entry] -> entry
     | _ -> Alcotest.fail "one admitted completion expected" in
-  check "original result readable" (pocket db selection = ticket.id);
+  check "original result readable" (pocket db selection = id);
   if consumed then require (Queue.ack_pending_result ~base_path ~keeper_name:keeper ~selection ());
-  let confirmed,finish = P.create () and deliveries = ref 0 in
-  let retry r ~receipt =
-    incr deliveries;
-    check "replay matched existing evidence" (enqueue ~base_path r ~receipt = Already_present);
-    P.resolve finish ();
-    Ok receipt in
-  let prepare _ = Alcotest.fail "settlement cannot rerun the model" in
-  run db ~prepare ~deliver:retry (fun () -> P.await confirmed);
+  let revision () = require (Queue.load_state_result ~base_path ~keeper_name:keeper)
+      |> State.revision in
+  let before = revision () in
+  child "--fork-recover" 0;
+  check "replay does not advance the parent queue" (revision () = before);
   let db = open_db () in
-  check "accepted once" (!deliveries = 1 && (load db ticket.id).joined <> None);
+  let after = load db id in
+  check "accepted once" (after.joined <> None && after.claims = prior.claims
+    && S.receipt after = S.receipt prior && after.settled = prior.settled);
   check "no resurrection after consumption" (entries ~base_path = (if consumed then [] else [selection]))
 ;;
 
-let () =
+let () = match Array.to_list Sys.argv with
+| [_;"--fork-emit";root] -> Eio_main.run (fun _ -> emit root)
+| [_;"--fork-recover";root] -> Eio_main.run (fun _ -> recover root)
+| _ ->
   let case name f = Alcotest.test_case name `Quick (with_workspace f) in
   Alcotest.run "keeper fork timeline"
     ["parent", [case "independent admission before earlier sibling" reverse;

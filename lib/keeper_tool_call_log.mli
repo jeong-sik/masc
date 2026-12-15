@@ -138,6 +138,13 @@ val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t 
     commits. A composition executor takes a child call's references as soon
     as the handler returns and carries them to that node's row. *)
 
+val set_mcp_view :
+  invocation:Agent_core.Tool_contract.Invocation.t -> Keeper_mcp_view.t option -> unit
+val peek_mcp_view :
+  invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Keeper_mcp_view.t option
+(** Viewer metadata for the exact invocation. It shares the lifetime of
+    the image references and grants no access to their original envelope. *)
+
 val set_mcp_images :
   invocation:Agent_core.Tool_contract.Invocation.t -> Tool_output.artifact_ref list -> unit
 val peek_mcp_images :
@@ -375,6 +382,7 @@ val log_call :
   ?board_action_evidence:(Board_tool_evidence.t, string) result ->
   ?execution_evidence:Yojson.Safe.t ->
   ?artifact_refs:Tool_output.artifact_ref list ->
+  ?mcp_view:Keeper_mcp_view.t ->
   ?mcp_images:Tool_output.artifact_ref list ->
   ?composition_tool:string ->
   ?skill_reference:Skill_reference.t ->

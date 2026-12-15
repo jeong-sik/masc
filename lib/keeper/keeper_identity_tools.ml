@@ -692,6 +692,7 @@ let call_error_to_string = function
 type call_projection =
   { tool_result : Agent_core.Types.tool_result
   ; model_artifact : Tool_output.artifact_ref option
+  ; shared_view : Keeper_mcp_view.t option
   ; shared_images : Keeper_mcp_content.shared_image list
   }
 
@@ -699,6 +700,7 @@ let external_blob_mime declared =
   let mime = Tool_blob_media_store.blob_mime declared in
   if String.equal mime Tool_output.artifact_manifest_mime
      || String.equal mime Keeper_mcp_content.private_result_mime
+     || String.equal mime Keeper_mcp_view.mime
   then "application/octet-stream"
   else mime
 ;;
@@ -709,6 +711,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   let roots = ref [] in
   let model_artifact = ref None in
   let shared_images = ref [] in
+  let shared_view = ref None in
   let store ~mime bytes =
     Cancel_safe.protect
       ~on_exn:(fun exn -> Error (Printexc.to_string exn))
@@ -879,6 +882,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                        then Some (Llm_provider.Types.Text content :: native)
                        else Some (blocks @ [Llm_provider.Types.Text content])
                    in
+                   shared_view := Some projection.shared_view;
                    shared_images := projection.shared_images;
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
   | Error (Precondition message) ->
@@ -1013,7 +1017,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
              detail)
          detail)
   in
-  { tool_result; model_artifact = !model_artifact; shared_images = !shared_images }
+  { tool_result; model_artifact = !model_artifact; shared_view = !shared_view; shared_images = !shared_images }
 ;;
 
 let store_tokens ~base_path ~keeper_name ~(provider : Provider.t) ~account

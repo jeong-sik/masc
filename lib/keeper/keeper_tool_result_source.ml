@@ -30,6 +30,7 @@ type invocation = {
   planned_index : int;
   tool_use_id : string;
   tool : string;
+  mcp_view : Keeper_mcp_view.t option;
   mcp_images : Tool_output.artifact_ref list;
 }
 
@@ -92,13 +93,17 @@ let invocation ~keeper ~execution_id ~rows =
         (Ids.Turn_ref.make ~trace_id ~absolute_turn))
     then invalid "Tool_observation turn differs"
     else
+      let success = field fields "wire_outcome" = Ok (`String "ok") in
+      let mcp_view =
+        if not success then None
+        else Option.bind (Result.to_option (field fields "mcp_view")) Keeper_mcp_view.of_json in
       let mcp_images =
-        if field fields "wire_outcome" <> Ok (`String "ok") then []
+        if not success then []
         else match field fields "mcp_images" with
           | Ok images -> Keeper_mcp_image_preview.decode images
           | Error _ -> [] in
       Ok {keeper; execution_id; agent_name; turn_ref; trace_id; absolute_turn; kind;
-        tool_turn; planned_index; tool_use_id; tool; mcp_images}
+        tool_turn; planned_index; tool_use_id; tool; mcp_view; mcp_images}
 
 let turn_ref (invocation : invocation) = invocation.turn_ref
 
@@ -207,6 +212,7 @@ type body = {
   recorded_bytes : int;
   content : string;
   is_error : bool;
+  mcp_view : Keeper_mcp_view.t option;
   mcp_images : Tool_output.artifact_ref list;
 }
 
@@ -222,8 +228,12 @@ let finish scan =
     | Not_started | Started _ -> Error Result_missing
     | Finished occurrence ->
       let invocation = scan.target.invocation in
+      let content = full_redaction occurrence.result in
+      let mcp_view = if occurrence.is_error then None else
+        Option.bind invocation.mcp_view (Keeper_mcp_view.for_result
+          ~recorded:occurrence.result ~redacted:content) in
       Ok {execution_id=invocation.execution_id;turn_ref=invocation.turn_ref;
         start_seq=occurrence.start_seq;finish_seq=occurrence.finish_seq;
         recorded_bytes=String.length occurrence.result;
-        content=full_redaction occurrence.result;is_error=occurrence.is_error;
+        content; is_error=occurrence.is_error; mcp_view;
         mcp_images=(if occurrence.is_error then [] else invocation.mcp_images)}

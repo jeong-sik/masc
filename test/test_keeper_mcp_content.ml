@@ -265,6 +265,30 @@ let test_a_copy_hidden_from_the_assistant_does_not_stand_in () =
   check (list string) "the assistant still reads the value" [ "{\"answer\":42}" ]
     (text_blocks (blocks projected))
 
+let test_shared_view () =
+  let shared = text "🗓️ 한글" and assistant = annotated (audience ["assistant"]) (text "private") in
+  let user = annotated (audience ["user"]) (text "user-only") in
+  let view = project (result ~structured:(`Int 0) [assistant; user; shared]) in
+  let module V = Masc.Keeper_mcp_view in
+  let encoded = V.to_json view.shared_view in
+  let read = V.of_json encoded |> Option.get in
+  let spans value = Yojson.Safe.Util.member "parts" (V.to_json value) in
+  let length = String.length "🗓️ 한글" in
+  check bool "shared byte ranges after an assistant-only prefix" true
+    (spans read = `List [`List [`String "text"; `Int 8; `Int length];
+                        `List [`String "structured"; `Int (9+length); `Int (String.length "structuredContent: 0")]]);
+  check bool "no copied text in metadata" false
+    (String.exists (fun c -> Char.code c > 127) (Yojson.Safe.to_string encoded));
+  check bool "layout cannot nominate another result" true
+    (V.for_result ~recorded:"different" ~redacted:"different" read = None);
+  check bool "redaction invalidates offsets" true
+    (spans (V.for_result ~recorded:view.content ~redacted:"[REDACTED]" read |> Option.get) = `List []);
+  let single = project (result ~structured:(`Bool false) [text "false"]) in
+  check bool "compatibility copy has just one structured segment" true
+    (spans single.shared_view = `List [`List [`String "structured"; `Int 0; `Int 5]]);
+  let secret = project (result [assistant]) in
+  check bool "an assistant-only block has no shared span" true (spans secret.shared_view = `List [])
+
 let test_output_schema () =
   let declared schema structured =
     let contract = Mcp_output_contract.of_tool (`Assoc ["outputSchema", schema]) |> Option.get in
@@ -309,6 +333,7 @@ let () = run "Keeper MCP content"
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind
     ; test_case "strict annotations and duplicate fields" `Quick test_malformed_annotations_and_duplicate_keys_fail_closed
+    ; test_case "shared byte spans and redaction" `Quick test_shared_view
     ; test_case "declared output validation" `Quick test_output_schema
     ; test_case "shared image audiences" `Quick test_shared_images_keep_original_audience
     ; test_case "resources and links" `Quick test_resources_keep_declared_content_and_links

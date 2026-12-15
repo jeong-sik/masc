@@ -228,6 +228,8 @@ let clear_board_action_evidence ~invocation () =
    carries it to that node's row. *)
 let pending_retained_artifacts : Tool_output.artifact_ref list Invocation_table.t =
   Invocation_table.create 8
+let pending_mcp_view : Keeper_mcp_view.t Invocation_table.t =
+  Invocation_table.create 8
 let pending_mcp_images : Tool_output.artifact_ref list Invocation_table.t =
   Invocation_table.create 8
 let retained_artifacts_mu = Stdlib.Mutex.create ()
@@ -244,8 +246,18 @@ let peek_retained_artifacts ~invocation () =
     Option.value ~default:[] (Invocation_table.find_opt pending_retained_artifacts invocation))
 let clear_retained_artifacts ~invocation () =
   with_retained_artifacts_lock (fun () ->
+    Invocation_table.remove pending_mcp_view invocation;
     Invocation_table.remove pending_mcp_images invocation;
     Invocation_table.remove pending_retained_artifacts invocation)
+
+let set_mcp_view ~invocation view =
+  with_retained_artifacts_lock (fun () ->
+    match view with
+    | None -> Invocation_table.remove pending_mcp_view invocation
+    | Some value -> Invocation_table.replace pending_mcp_view invocation value)
+
+let peek_mcp_view ~invocation () =
+  with_retained_artifacts_lock (fun () -> Invocation_table.find_opt pending_mcp_view invocation)
 
 let set_mcp_images ~invocation images =
   with_retained_artifacts_lock (fun () ->
@@ -569,6 +581,7 @@ let reset_for_testing () =
   with_pending_board_action_lock (fun () ->
     Invocation_table.reset pending_board_action_evidence);
   with_retained_artifacts_lock (fun () ->
+    Invocation_table.reset pending_mcp_view;
     Invocation_table.reset pending_mcp_images;
     Invocation_table.reset pending_retained_artifacts)
 ;;
@@ -971,6 +984,7 @@ let log_call
       ?board_action_evidence
       ?execution_evidence
       ?(artifact_refs = [])
+      ?mcp_view
       ?(mcp_images = [])
       ?composition_tool
       ?skill_reference
@@ -1007,7 +1021,7 @@ let log_call
   let commit_observer = current_commit_observer () in
   let requires_commit =
     Option.is_some commit_observer || Option.is_some on_committed
-    || Option.is_some tool_observation || artifact_refs <> [] || mcp_images <> []
+    || Option.is_some tool_observation || artifact_refs <> [] || Option.is_some mcp_view || mcp_images <> []
     || Option.exists (fun result -> Tool_result.retained_artifacts result <> []) typed_result
     || (match board_action_evidence with Some (Ok _) -> true | Some (Error _) | None -> false)
   in
@@ -1202,12 +1216,17 @@ let log_call
          the execution row lives. Only this invocation's host carrier can
          populate the viewer field. Never infer it from output text, model
          artifacts, remote JSON or private receipts. *)
-      let image_fields =
+      let mcp_fields =
         let encode reference =
           Tool_output.normalized_artifact_ref_to_json (Tool_output.with_preview reference "") in
         if record_kind = Tool_call && wire_outcome = Tool_result.Ok
-           && Option.is_some execution_id && mcp_images <> []
-        then [ "mcp_images", `List (List.map encode mcp_images) ]
+           && Option.is_some execution_id
+        then
+          let images = match mcp_images with
+            | [] -> [] | images -> [ "mcp_images", `List (List.map encode images) ] in
+          (match mcp_view with
+           | None -> images
+           | Some view -> ("mcp_view", Keeper_mcp_view.to_json view) :: images)
         else [] in
       let typed_result_fields =
         match typed_result with
@@ -1430,7 +1449,7 @@ let log_call
            @ typed_result_fields
            @ board_action_evidence_field
            @ artifact_ref_fields
-           @ image_fields
+           @ mcp_fields
            @ file_change_evidence_field
            @ file_target_field
            @ execution_evidence_field

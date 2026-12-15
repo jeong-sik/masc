@@ -9,11 +9,12 @@ type block =
 
 type shared_image = { media_type : string; encoded : string }
 
-type schema_check = Undeclared | Validated | Unchecked
+type schema_check = Keeper_mcp_view.schema_check = Undeclared | Validated | Unchecked
 
 type projection =
   { content : string
   ; content_blocks : block list option
+  ; shared_view : Keeper_mcp_view.t
   ; schema_check : schema_check
   ; shared_images : shared_image list
   }
@@ -293,6 +294,12 @@ let check_output (result : Mcp_client.tool_result) =
            | Ok _ -> Ok Validated
            | Error _ -> invalid)
 
+let shared_kind = function
+  | Mcp.TextContent _ -> Keeper_mcp_view.Text
+  | Mcp.ResourceLinkContent _ -> Resource_link
+  | Mcp.ResourceContent {resource; _} when Option.is_some resource.text -> Resource
+  | Mcp.ResourceContent _ | Mcp.ImageContent _ | Mcp.AudioContent _ -> Media
+
 let project (result : Mcp_client.tool_result) =
   let* schema_check = check_output result in
   let* items = match result.content with
@@ -310,11 +317,10 @@ let project (result : Mcp_client.tool_result) =
         let audience = annotations item in
         if assistant_visible audience then
           let* text, projected = project_item item in
-          let images =
-            if not result.is_error && user_visible audience
-            then List.fold_left collect_image images projected
-            else images in
-          Ok (Some (text, projected, images))
+          let shared = not result.is_error && user_visible audience in
+          let images = if shared then List.fold_left collect_image images projected else images in
+          let kind = if shared then shared_kind item else Keeper_mcp_view.Omitted in
+          Ok (Some ((kind,text), projected, images))
         else Ok None
       in
       (match projected with
@@ -328,13 +334,19 @@ let project (result : Mcp_client.tool_result) =
     | None -> texts, blocks
     (* [texts] holds only what the assistant may read, so a copy addressed to
        the user alone does not stand in for the value. *)
-    | Some structured when List.exists (restates_structured ~structured) texts ->
-      texts, blocks
+    | Some structured when List.exists (fun (_,text) -> restates_structured ~structured text) texts ->
+      let classify = function
+        | Keeper_mcp_view.Text, text when restates_structured ~structured text ->
+            Keeper_mcp_view.Structured, text
+        | pair -> pair in
+      List.map classify texts, blocks
     | Some structured ->
       let text = (if blocks = [] then "" else "structuredContent: ")
                  ^ Yojson.Safe.to_string structured in
-      texts @ [ text ], blocks @ [ Native_block (P.Text text) ] in
-  Ok { content = String.concat "\n" texts
+      texts @ [ Keeper_mcp_view.Structured, text ], blocks @ [ Native_block (P.Text text) ] in
+  let content, shared_view = Keeper_mcp_view.compose ~schema_check ~contract:result.contract texts in
+  Ok { content
+     ; shared_view
      ; content_blocks = (match blocks with [] -> None | _ :: _ -> Some blocks)
      ; schema_check
      ; shared_images }

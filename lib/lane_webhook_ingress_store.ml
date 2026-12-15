@@ -253,7 +253,7 @@ let read_context st : (Wire.context, error) result =
   let* cloud = nullable_column st 18 in
   let* github = nullable_column st 19 in
   match cloud, github with
-  | None, None -> Ok Plain
+  | None, None -> Ok Wire.Plain
   | Some bytes, None ->
       Cloud.restore bytes
       |> Result.map (fun event -> Wire.Cloud_event event)

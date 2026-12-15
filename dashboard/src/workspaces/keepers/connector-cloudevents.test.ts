@@ -79,6 +79,16 @@ describe('scoped delivery summaries and details', () => {
     expect(() => rows(other, receipt)).toThrow()
   })
 
+  it('links occurrence time to the original receipt and identifies the received clock', async () => {
+    const view = render(html`<${Feed} />`)
+    fireEvent.change(view.getByLabelText('이벤트 시간 기준'), { target: { value: 'occurred' } })
+    const destination = '#/keepers?view=connectors&receipt=' + receipt.id
+    const link = await view.findByRole('link', { name: /Webhook · 수신 시각/ })
+    expect(link.getAttribute('href')).toBe(destination)
+    expect(link.closest('time')?.dateTime).toBe(new Date(0).toISOString())
+    expect(link.getAttribute('title')).toContain(new Date(receipt.ts * 1000).toLocaleString('ko-KR'))
+  })
+
   it('remembers a scoped opaque source key and clock but no receipt payload, URL, or arbitrary key', async () => {
     const first = render(html`<${Feed} />`)
     fireEvent.change(first.getByLabelText('이벤트 시간 기준'), { target: { value: 'occurred' } })

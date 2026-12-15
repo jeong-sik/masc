@@ -594,7 +594,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('opens the requested receipt instead of the latest Webhook page and keeps its own pagination', async () => {
     const cursor = '8'.repeat(64)
-    const older = { ...incoming, id: cursor, ts: 240 }
+    const older = { ...incoming, id: cursor, ts: incoming.ts }
     const activity = vi.fn((url: URL) => {
       if (!url.searchParams.has('from_id')) return activityPage([hook])
       if (url.searchParams.has('before')) return activityPage([older])
@@ -645,6 +645,66 @@ describe('Keeper workspace connector timeline', () => {
     await waitFor(() => expect(activity).toHaveBeenCalledTimes(2))
     await view.findByText(/현재 계정에서 선택한 수발신 기록/)
     expect(view.queryByText(/product-reviews/)).toBeNull()
+  })
+
+  it.each([
+    ['a noncanonical tenant', '1', incoming, { ...incoming, tenant_id: 'T2 ' }],
+    ['a different room', '1', incoming, { ...incoming, label: 'product-reviews ' }],
+    ['a different installation', '1', hook, { ...hook, installation: 'builds ' }],
+    ['a larger id at the same timestamp', 'f', incoming, incoming],
+  ] as const)('refuses %s within a linked page and across its cursor', async (_case, digit, first, changed) => {
+    const invalid = { ...changed, id: digit.repeat(64) }
+    let split = false
+    network({ activity: url => !split ? activityPage([first, invalid])
+      : url.searchParams.has('before') ? activityPage([invalid]) : activityPage([first], first.id) })
+    resetRouterForTests(connectorTimelinePath({ kind: 'receipt', id: first.id }))
+    const view = render(html`<${route} />`)
+    await view.findByText(/현재 계정에서 선택한 수발신 기록/)
+    split = true
+    fireEvent.click(view.getByRole('button', { name: '다시 확인' }))
+    fireEvent.click(await view.findByRole('button', { name: '이전 수발신 더 보기' }))
+    await view.findByText(/현재 계정에서 선택한 수발신 기록/)
+    expect(view.queryAllByRole('article')).toHaveLength(0)
+  })
+
+  it('keeps equal-time records in server order across authorized owners of one Webhook port', async () => {
+    const previous = { ...hook, id: 'a'.repeat(64), keeper: 'studio' }
+    network({ activity: url => url.searchParams.has('before') ? activityPage([previous]) : activityPage([hook], hook.id) })
+    resetRouterForTests(connectorTimelinePath({ kind: 'receipt', id: hook.id }))
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '이전 수발신 더 보기' }))
+    await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(2))
+    expect(view.getAllByRole('article')[0]?.getAttribute('aria-current')).toBe('location')
+    expect(view.getAllByRole('article')[1]?.textContent).toContain('studio')
+  })
+
+  it.each([hook.id, 'broken'])('keeps the personal scope of an admin opening setup on receipt %s', async receipt => {
+    const reads: URL[] = []
+    network({ extra: url => {
+      const operation = url.searchParams.get('operationName')
+      if (operation === 'PersonalKeepersWireListQuery') return Response.json({ data: { personalKeepers: [
+        { engineName: 'engine-01', keeperId: 'mine', runtimeId: null, readers: 'OWNER_ONLY' },
+      ] } })
+      if (operation === 'KeeperIdentityConnectionsQuery') return Response.json({ data: { keeperIdentityConnections: [] } })
+      if (url.pathname.startsWith('/api/v1/external-activity')) {
+        reads.push(url)
+        return activityPage([{ ...hook, keeper: 'engine-01' }])
+      }
+      return undefined
+    } })
+    const address = connectorTimelinePath({ kind: 'receipt', id: receipt }, true)
+    resetRouterForTests(address + '&setup=add')
+    const view = render(html`<${route} />`)
+    const dialog = await view.findByRole('dialog', { name: '연결 추가' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }))
+    expect(currentRoute.value.query).toEqual({ view: 'connectors', receipt, scope: 'personal' })
+    if (receipt === hook.id) {
+      await view.findByText('선택한 기록')
+      expect(reads.map(url => url.pathname)).toEqual(['/api/v1/external-activity/mine'])
+    } else {
+      await view.findByText(/수발신 기록 링크가 올바르지 않습니다/)
+      expect(reads).toEqual([])
+    }
   })
 
   it('discards visible rows if a later linked page reports loss of access', async () => {

@@ -167,21 +167,31 @@ interface HistoryRead {
 }
 
 function ConnectedTimeline(props: ConnectedProps) {
-  const target = connectorTimelineTarget(currentRoute.value.query)
-  if (target?.kind !== 'receipt') return html`<${TimelineFeed} ...${props} requested=${target} />`
-  if (!isActivityId(target.id)) {
-    return html`<div className="kp-empty" role="alert">수발신 기록 링크가 올바르지 않습니다.
-      <a href=${'#' + connectorTimelinePath(undefined, props.personal)}>내 타임라인으로</a>
-    </div>`
-  }
-  return html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />`
+  const query = currentRoute.value.query
+  const target = connectorTimelineTarget(query)
+  const body = target?.kind !== 'receipt' ? html`<${TimelineFeed} ...${props} requested=${target} />`
+    : isActivityId(target.id) ? html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />`
+    : html`<div className="kp-empty" role="alert">수발신 기록 링크가 올바르지 않습니다.
+        <a href=${'#' + connectorTimelinePath(undefined, props.personal)}>내 타임라인으로</a>
+      </div>`
+  // Setup can be opened from the command palette on a personal or
+  // unavailable link. Never replay its activity id in a wider scope.
+  return html`
+    ${body}
+    ${query.setup === 'add' && canManageWorkspaceContent(authSession.value) && html`
+      <${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
+        <${setup.Component} operators=${props.operators}
+          onClose=${() => navigate(connectorTimelinePath(target, props.personal), { replace: true })} />
+      <//>
+    `}
+  `
 }
 
 type ReceiptTarget = Extract<ConnectorTimelineTarget, { kind: 'receipt' }>
 
 // A linked receipt already identifies the source. Do not request tool
 // results, approvals or patch activity just to reach an older delivery.
-function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper, operators, partial,
+function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper, partial,
   retryRoster }: ConnectedProps & { target: ReceiptTarget }) {
   const history = useExternalActivity({ fromId: target.id }, personal)
   const rows = useMemo(() => history.entries
@@ -199,13 +209,13 @@ function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper,
     <a className="ct-return" href=${'#' + connectorTimelinePath(undefined, personal)}>
       <${ArrowLeft} size=${15} aria-hidden="true" />내 타임라인으로
     </a>
-    <${AddConnection} personal=${personal} operators=${operators} target=${target} />
+    <${AddConnection} personal=${personal} target=${target} />
   `
   const notice = html`
     ${partial && html`<span className="ct-partial" role="status">${partial}
       <button type="button" onClick=${retryRoster}>목록 다시 확인</button>
     </span>`}
-    ${found && html`<span>선택한 기록부터 같은 연결의 과거 수발신을 보여줍니다.</span>`}
+    ${found && html`<span>선택한 기록부터 같은 연결의 이력을 수발신 시각 기준으로 보여줍니다.</span>`}
     ${history.pending ? html`<span role="status">수발신 조회 중…</span>`
       : history.failed || !found ? html`<span className="ct-partial" role="alert">
         ${found ? '이전 수발신을 읽지 못했습니다.' : '현재 계정에서 선택한 수발신 기록을 확인할 수 없습니다.'}
@@ -218,19 +228,12 @@ function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper,
     notice=${notice} actions=${actions} onKeeper=${onKeeper} renderResult=${() => null} />`
 }
 
-function AddConnection({ personal, operators, target }: {
-  personal: boolean; operators: readonly string[]; target?: ConnectorTimelineTarget
-}) {
+function AddConnection({ personal, target }: { personal: boolean; target?: ConnectorTimelineTarget }) {
   if (personal || !canManageWorkspaceContent(authSession.value)) return null
-  return html`
-    <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
-      onClick=${() => navigate(connectorSetupPath(target), { replace: true })}>
-      <${Plus} size=${15} aria-hidden="true" /><span>연결 추가</span>
-    </button>
-    ${currentRoute.value.query.setup === 'add' && html`<${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
-      <${setup.Component} operators=${operators} onClose=${() => navigate(connectorTimelinePath(target), { replace: true })} />
-    <//>`}
-  `
+  return html`<button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
+    onClick=${() => navigate(connectorSetupPath(target), { replace: true })}>
+    <${Plus} size=${15} aria-hidden="true" /><span>연결 추가</span>
+  </button>`
 }
 
 function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTarget }) {
@@ -310,7 +313,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   }
   const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
-    <${AddConnection} personal=${personal} operators=${props.operators} target=${target} />
+    <${AddConnection} personal=${personal} target=${target} />
     <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); decisions.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
       <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>

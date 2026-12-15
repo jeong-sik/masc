@@ -154,7 +154,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     run: () => {
       const route = currentRoute.peek()
       if (isKeeperTimeline(route)) {
-        return navigate(connectorSetupPath(connectorTimelineTarget(route.query)), { replace: true })
+        return navigate(connectorSetupPath(connectorTimelineTarget(route.query), route.query.scope === 'personal'), { replace: true })
       }
       return navigate(connectorSetupPath())
     },

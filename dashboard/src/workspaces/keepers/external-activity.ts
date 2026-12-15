@@ -290,6 +290,7 @@ interface Request {
 }
 interface History extends Page {
   readonly source: string
+  readonly wireSource: string | null
   readonly pending: Request | null
   readonly failed: Request | null
 }
@@ -297,13 +298,33 @@ interface History extends Page {
 type ReceiptSource = WebhookVisibility | { readonly fromId: string }
 
 function firstPage(source: string): History {
-  return { source, entries: [], next: null, pending: { before: null }, failed: null }
+  return { source, wireSource: null, entries: [], next: null, pending: { before: null }, failed: null }
 }
 
-function sameSource(first: Receipt, entry: Receipt): boolean {
-  if (first.service !== entry.service || first.label !== entry.label) return false
-  if (first.service === 'webhook') return entry.service === 'webhook' && first.installation === entry.installation
-  return entry.service !== 'webhook' && first.keeper === entry.keeper && first.tenantId === entry.tenantId
+// The display decoder can trim a label or omit an unsafe tenant. Retain
+// only one exact wire comparison key in the reader, never in a route or
+// rendered receipt. The same Webhook port can cross authorized Keepers.
+function wireSource(value: unknown): string {
+  if (!isRecord(value)) return invalid()
+  return JSON.stringify([value.service, value.installation, value.label,
+    value.service === 'webhook' ? null : value.keeper, value.tenant_id ?? null])
+}
+
+function precedes(newer: Receipt, older: Receipt) {
+  return newer.ts > older.ts || (newer.ts === older.ts && newer.id > older.id)
+}
+
+function decodeLinkedPage(raw: unknown) {
+  const page = decodeActivity(raw)
+  if (!isRecord(raw) || !Array.isArray(raw.entries)) return invalid()
+  const key = raw.entries.length ? wireSource(raw.entries[0]) : null
+  if (raw.entries.some(entry => wireSource(entry) !== key)
+    || page.entries.some((entry, i, rows) => i > 0 && !precedes(rows[i - 1]!, entry))) return invalid()
+  return { ...page, wireSource: key }
+}
+
+function restart(source: string): History {
+  return { ...firstPage(source), pending: null, failed: { before: null } }
 }
 
 // The URL of the first page identifies the entire cursor chain. Direct
@@ -330,33 +351,37 @@ export function useExternalActivity(view: ReceiptSource = 'all', personal = fals
       if (!current()) return
       setHistory(old => {
         if (old.pending !== pending) return old
-        return discard ? { ...firstPage(source), pending: null, failed: { before: null } }
+        return discard ? restart(source)
           : { ...old, pending: null, failed: pending }
       })
     }
-    void apiGet(path, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeActivity })
+    const decode = (raw: unknown) => fromId === null
+      ? { ...decodeActivity(raw), wireSource: null }
+      : decodeLinkedPage(raw)
+    void apiGet(path, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode })
       .then(result => {
         if (!current()) return
         if (!result.ok) {
-          const { status } = result.error
-          return failed(fromId !== null && (status === 400 || status === 401 || status === 403 || status === 404))
+          const { status, kind } = result.error
+          return failed(fromId !== null
+            && (kind === 'decode' || status === 400 || status === 401 || status === 403 || status === 404))
         }
         setHistory(old => {
           if (old.pending !== pending) return old
           const page = result.value
-          if (fromId !== null) {
-            const first = pending.before === null ? page.entries[0] : old.entries[0]
-            if (!first || first.id !== fromId || page.entries.some(row => !sameSource(first, row))) {
-              return { ...firstPage(source), pending: null, failed: { before: null } }
-            }
+          if (pending.before === null) {
+            if (fromId !== null && page.entries[0]?.id !== fromId) return restart(source)
+            return { source, ...page, pending: null, failed: null }
           }
-          if (pending.before === null) return { source, ...page, pending: null, failed: null }
+          if (fromId !== null && page.entries.length && page.wireSource !== old.wireSource) return restart(source)
           const seen = new Set(old.entries.map(e => e.id))
           const last = old.entries.at(-1)
+          const first = page.entries[0]
+          if (fromId !== null && first && (!last || !precedes(last, first))) return restart(source)
           if (!last || page.entries.some(entry => entry.ts > last.ts || seen.has(entry.id))) {
             return { ...old, pending: null, failed: pending }
           }
-          return { source, entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
+          return { ...old, entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
         })
       }, () => failed())
     return () => controller.abort()
@@ -367,5 +392,6 @@ export function useExternalActivity(view: ReceiptSource = 'all', personal = fals
     if (old.pending || (!old.failed && !old.next)) return old
     return { ...old, pending: old.failed ?? { before: old.next }, failed: null }
   }), [])
-  return { ...history, requestMore, refresh }
+  const { entries, next, failed } = history
+  return { entries, next, pending, failed, requestMore, refresh }
 }

@@ -89,6 +89,8 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const keeperLabel = keeper !== null ? names?.get(keeper) ?? keeper : null
   const receipt = row.flow === 'in' || row.flow === 'out' ? row.receipt : null
   const label = connection.providerLabel
+  const receiptTime = receipt && instant && byOccurrence && instant.getTime() !== new Date(receipt.ts * 1000).getTime()
+    ? new Date(receipt.ts * 1000) : null
   const settings = personal ? null : row.flow === 'tool' && isOperatorKeeper(row.source.ownership)
     ? keeperToolsPath(row.source.name, connection.providerId)
     : row.flow === 'change' ? keeperToolsPath(row.keeper, row.connection.providerId)
@@ -116,8 +118,9 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${receipt && instant && !selected
             ? html`<a className="ct-receipt-link"
                 href=${'#' + connectorTimelinePath({ kind: 'receipt', id: receipt.id }, personal)}
-                title="이 시각부터 수발신 보기"
-                aria-label=${`${label} · ${clock.format(instant)}부터 수발신 보기`}>${clock.format(instant)}</a>`
+                title=${receiptTime ? '수신 시각 기준 · ' + receiptTime.toLocaleString('ko-KR') : '이 기록부터 수발신 보기'}
+                aria-label=${receiptTime ? `${label} · 수신 시각 ${clock.format(receiptTime)} 기준으로 이 기록 보기`
+                  : `${label} · ${clock.format(instant)}부터 수발신 보기`}>${clock.format(instant)}</a>`
             : instant ? clock.format(instant) : '—'}
         </time>
         ${selected && html`<span className="ct-selected-label">선택한 기록</span>`}

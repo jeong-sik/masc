@@ -241,7 +241,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     for (const [slot, ts] of [['outbound', 300], ['issue', 400], ['ambient', 500]] as const) {
       expect(panel.querySelector(`[data-slot="${slot}"] time`)?.getAttribute('datetime')).toBe(new Date(ts * 1000).toISOString())
     }
-    expect(panel.querySelector('[data-slot="issue"] a')?.getAttribute('href')).toBe('#/keepers?view=connectors&service=discord&keeper=sangsu')
+    expect(panel.querySelector('[data-slot="issue"] a')?.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + 'b'.repeat(64))
+    expect(view.container.querySelector('.conn-webhook [data-slot="issue"] a')?.getAttribute('href'))
+      .toBe('#/keepers?view=connectors&receipt=' + 'f'.repeat(64))
     expect(view.container.querySelector('.conn-webhook summary')?.textContent).toContain('서명 불일치')
     expect(records).toHaveBeenCalledWith('/api/v1/external-activity/latest')
     expect(view.getByRole('link', { name: '연결 추가' }).getAttribute('href')).toContain('setup=add')
@@ -328,6 +330,14 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(view.queryByText(/봇 계정을 확인했습니다/)).toBeNull()
     expect(view.container.textContent).not.toContain('private upstream detail')
     expect(check).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens the exact receipt in the member’s personal history without a Keeper or tenant in the URL', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    wireChecks(async () => jsonResponse({}, 404), () => latest([record]))
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    expect((await view.findByRole('link', { name: /채널 관찰 · sangsu/ })).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&receipt=' + record.id + '&scope=personal')
   })
 
   it('drops operator receipts on a role change, keeps a failed read distinct from no traffic, and never probes as a worker', async () => {

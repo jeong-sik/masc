@@ -210,8 +210,8 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
   return `${ROUTE.keepers}?${params}`
 }
 
-export function connectorSetupPath(target?: ConnectorTimelineTarget): string {
-  return `${connectorTimelinePath(target)}&setup=add`
+export function connectorSetupPath(target?: ConnectorTimelineTarget, personal = false): string {
+  return `${connectorTimelinePath(target, personal)}&setup=add`
 }
 
 export function connectorTimelineTarget(query: Readonly<Record<string, string>>): ConnectorTimelineTarget | undefined {

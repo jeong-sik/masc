@@ -60,12 +60,6 @@ function detail(row: Receipt): string {
   ].filter(Boolean).join(' · ')
 }
 
-function destination(row: Receipt, personal: boolean) {
-  return '#' + connectorTimelinePath(row.service === 'webhook'
-    ? { kind: 'webhook', installation: row.installation, binding: row.label ?? undefined }
-    : { kind: 'service', service: row.service, keeper: row.keeper }, personal)
-}
-
 export function lastTraffic(entries: readonly Receipt[], id: Receipt['service']) {
   const receipts = entries.filter(item => item.service === id)
   // A passive observation is not a message that addressed a Keeper. An
@@ -95,7 +89,7 @@ function RecordSlot({ slot, row, personal }: {
   return html`<div className="conn-record" data-slot=${slot} data-empty=${!row}>
     <dt><${Icon} size=${15} aria-hidden="true" />${title}</dt>
     <dd>${row
-      ? html`<a href=${destination(row, personal)} title=${line} aria-label=${`${title} · ${line} · ${fullStamp.format(new Date(row.ts * 1000))} 활동 보기`}>
+      ? html`<a href=${'#' + connectorTimelinePath({ kind: 'receipt', id: row.id }, personal)} title=${line} aria-label=${`${title} · ${line} · ${fullStamp.format(new Date(row.ts * 1000))} 활동 보기`}>
           <${ActivityTime} date=${new Date(row.ts * 1000)} />
           <bdi>${line}</bdi>
         </a>`

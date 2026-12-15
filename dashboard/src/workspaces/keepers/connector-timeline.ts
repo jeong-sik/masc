@@ -691,7 +691,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="hidden">Webhook 숨김</option>
             </select>
           </label>`}
-        ${hasEventTimes && html`
+        ${hasEventTimes && !linked && html`
           <label className="ct-webhook-mode" data-quiet=${timeBasis === 'occurred'}
             title="불러온 CloudEvents의 정렬, 날짜, 시간대 필터에 적용합니다. 발생 시각이 없으면 수신 시각을 씁니다.">
             <${Clock3} size=${14} aria-hidden="true" />

@@ -138,24 +138,47 @@ name = "Other"
         await self.refresh()
         self.assertEqual(self.pick().rotation.kind, "traffic")
 
-    async def test_waiting_requests_do_not_suppress_the_reading_slot_report(self):
+    def start_show_with_old_request(self, *, reading=False):
         station = self.home / "station.toml"
-        station.write_text(station.read_text().replace('default_host = "host-a"', '''
+        role = 'format = "reading"' if reading else 'host = "host-a"'
+        station.write_text(station.read_text().replace('default_host = "host-a"', f'''
 default_host = "host-a"
 [[channels.shows]]
 index = 0
 start_hour = 14
 end_hour = 16
-title = "An afternoon book"
-format = "reading"
+title = "Afternoon"
+{role}
 '''))
         self.air.config.reload_strict()
         self.store.add_listener_request(channel="main", listener_name="Min", query_text="A song",
                                         now=self.now - 7200)
+
+    async def test_waiting_requests_do_not_suppress_the_reading_slot_report(self):
+        self.start_show_with_old_request(reading=True)
         await self.prepare()
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
         self.assertTrue(self.store.has_pending_listener_request("main"))
+
+    async def test_carryover_allows_the_hosted_report_but_current_requests_defer_it(self):
+        self.start_show_with_old_request()
+        await self.prepare()
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
+                                        now=self.now)
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
+        self.assertEqual(self.store.count_pending_requests("main"), 2)
+
+    async def test_new_listener_before_traffic_fetch_cancels_earlier_demand(self):
+        self.start_show_with_old_request()
+        await self.refresh()
+        self.assertIsNone(self.pick())
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
+                                        now=self.now)
+        await self.refresh()
+        self.fetch.assert_not_awaited()
+        self.voice.synthesize.assert_not_awaited()
 
     async def test_no_fetch_without_config_demand_or_live_station(self):
         self.config.unlink()

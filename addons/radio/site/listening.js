@@ -14,7 +14,7 @@
   let language = 0;
   let stationReady = false;
   let preferred = "auto";
-  let pendingSelection = false;
+  let pendingSelection = null;
   let segmentId = null;
   let selected = null;
   let unavailable = new Set();
@@ -214,7 +214,7 @@
     if (!valid(value)) return;
     preferred = value;
     // A player choice can precede the first fresh poll after tab return.
-    pendingSelection = true;
+    pendingSelection = { retry: null };
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
@@ -340,12 +340,19 @@
       segmentId = seg.id;
       unavailable.clear();
     }
+    // Authorization may finish during a mute or before the first fresh poll.
+    // Keep the failure until we can actually choose this recording again.
+    const retry = pendingSelection?.retry;
+    if (retry) {
+      if (retry === failedAppleKey(seg)) unavailable.delete(retry);
+      else pendingSelection = null;
+    }
     const choices = options(seg, ready);
     // A delayed provider grant can reorder the same song. Keep the paused
     // player while still available, unless the listener chose another one.
     const paused = !pendingSelection && ready.pausedRoute && choices.find(c => c.key === ready.pausedRoute);
     selected = paused || choices[0] || null;
-    pendingSelection = false;
+    pendingSelection = null;
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);
       selected.hasNext = backups.length > 0;
@@ -366,8 +373,7 @@
     return true;
   }
 
-  function appleRetryTarget(data) {
-    const seg = slot(data);
+  function failedAppleKey(seg) {
     if (!seg?.track || segmentId !== seg.id) return null;
     const tracks = preferred === "apple_music" ? [seg.track, ...alternatives(seg.track)]
       : preferred === "auto" ? [seg.track] : [];
@@ -390,6 +396,7 @@
     updateHear(false);
     segmentId = null;
     selected = null;
+    pendingSelection = null;
     unavailable.clear();
     if (status) status.hidden = true;
   }
@@ -445,13 +452,13 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
-    cancelPendingSelection() { pendingSelection = false; },
+    cancelPendingSelection() { pendingSelection = null; },
     appleUnavailable(song) { return unavailable.has(providerKey("apple_music", song, true)); },
-    appleRetryTarget,
+    appleRetryTarget(data) { return failedAppleKey(slot(data)); },
     retryApple(data, target) {
-      if (!target || target !== appleRetryTarget(data)) return false;
-      pendingSelection = true;
-      return unavailable.delete(target);
+      if (!target || target !== failedAppleKey(slot(data))) return false;
+      pendingSelection = { retry: target };
+      return true;
     },
     get prefersStation() { return preferred === "station"; },
     get exhausted() { return !selected && unavailable.size > 0; },

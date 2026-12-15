@@ -2824,7 +2824,9 @@ test("explicit Apple playback can retry after authorization arrives during a fai
 });
 
 test("Connect retries a failed declared Apple alternative only while it is still selected", async t => {
-  for (const change of ["none", "withdraw", "switch", "pause", "stall-pause", "next"]) await t.test(change, async () => {
+  const changes = ["none", "withdraw", "switch", "pause", "stall-pause", "next",
+    "return-pause", "mute-pause", "return-retry", "return-withdraw"];
+  for (const change of changes) await t.test(change, async () => {
     let authorize, plays = 0;
     const receiver = await appleWithVideo({
       async play() { if (++plays === 1) throw Error("unavailable"); },
@@ -2842,22 +2844,31 @@ test("Connect retries a failed declared Apple alternative only while it is still
     await flush();
     assert.equal(plays, 1);
     assert.equal(events.at(-1), original.video);
+    receiver.video.onStateChange({ data: 1 });
     const pending = radio.connectAppleMusic();
     await flush();
     if (change === "withdraw") radio.sync(track("reverse", original));
     if (change === "switch") listening.select("youtube");
-    if (change === "pause" || change === "stall-pause") {
-      for (const data of change === "pause" ? [1, 2] : [1, 3, 2]) receiver.video.onStateChange({ data });
-    }
+    if (change === "stall-pause") receiver.video.onStateChange({ data: 3 });
+    if (change === "pause" || change === "stall-pause") receiver.video.onStateChange({ data: 2 });
     if (change === "next") radio.sync(track("next", original));
+    if (change.startsWith("return-")) radio.onVisible();
+    if (change === "mute-pause") radio.toggleMute();
     receiver.advance(3);
     authorize();
     assert.equal(await pending, true);
     await flush();
-    assert.equal(plays, change === "none" ? 2 : 1);
-    if (change === "none") assert.deepEqual(events.slice(-2), ["222", 5]);
-    if (change === "pause" || change === "stall-pause") {
-      radio.sync(selected, 3);
+    if (change === "return-pause" || change === "mute-pause") receiver.video.onStateChange({ data: 2 });
+    if (change === "mute-pause") radio.toggleMute();
+    if (change.startsWith("return-") || change.endsWith("pause")) {
+      radio.sync(change === "return-withdraw" ? track("reverse", original) : { ...selected }, 3);
+      await flush();
+    }
+    const resumed = change === "none" || change === "return-retry";
+    assert.equal(plays, resumed ? 2 : 1);
+    if (resumed) assert.deepEqual(events.slice(-2), ["222", 5]);
+    if (change.endsWith("pause")) {
+      radio.sync({ ...selected }, 3);
       await flush();
       assert.equal(plays, 1);
       const retry = radio.connectAppleMusic();

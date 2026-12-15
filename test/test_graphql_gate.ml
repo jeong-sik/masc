@@ -396,7 +396,8 @@ let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
   let path = Keeper_ask_store.log_path ~base_path ~keeper_name:"corrupt" in
   let dir = Filename.dirname path in
   if not (Sys.file_exists dir) then Unix.mkdir dir 0o755;
-  Fs_compat.save_file path "{broken-json\n";
+  (* A malformed final row is recoverable; damage before it is fatal. *)
+  Fs_compat.save_file path "{broken-json\n{broken-final-row\n";
   let check_unavailable label query =
     let res =
       exec_ok ~config ~reads_keeper:(Fun.const true) query

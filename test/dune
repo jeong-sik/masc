@@ -77,6 +77,44 @@
  (name runtest)
  (deps (alias runtest-test_keeper_vm_build_cleanup)))
 
+; The llm_provider inline tests run in the root @runtest through
+; @packages/agent_core/lib/llm_provider/runtest, one action per partition, and
+; a passing partition prints nothing: a full run proves a partition passed only
+; by the absence of its failure lines. This alias runs the named partitions with
+; -verbose, which prints one "File ..., line N" line per test that passed, so a
+; targeted Test dispatch (suite=llm_provider_inline) leaves the name and line of
+; every test it ran (task-5089). One action per partition keeps each output
+; small: dune cuts the middle out of a long action output, and the whole
+; library's 780-odd lines in one action lost a third of them. Add a partition
+; here to reach it the same way. The alias is left out of the runtest bundle:
+; the root run already covers these tests.
+(rule
+ (alias runtest-llm_provider_inline)
+ (deps
+  %{workspace_root}/packages/agent_core/lib/llm_provider/.llm_provider.inline-tests/inline-test-runner.exe)
+ (action
+  (chdir
+   %{workspace_root}/packages/agent_core/lib/llm_provider
+   (progn
+    (run
+     ./.llm_provider.inline-tests/inline-test-runner.exe
+     inline-test-runner
+     llm_provider
+     -partition
+     complete_stream.ml
+     -source-tree-root
+     ../../../..
+     -verbose)
+    (run
+     ./.llm_provider.inline-tests/inline-test-runner.exe
+     inline-test-runner
+     llm_provider
+     -partition
+     wire_observer.ml
+     -source-tree-root
+     ../../../..
+     -verbose)))))
+
 (test
  (name test_world_configuration)
  (modules test_world_configuration)

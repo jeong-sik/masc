@@ -1460,7 +1460,7 @@ module Stdio_request = struct
           let injected = injected_env endpoint in
           let env = injected @ List.filter (fun (name, _) -> not (List.mem_assoc name injected)) env in
           let remote_root = workspace_root endpoint in
-          match remote_cwd endpoint (Option.value cwd ~default:remote_root) with
+          match remote_cwd endpoint ~request_root:remote_root (Option.value cwd ~default:remote_root) with
           | Error detail -> Error (Invalid_request detail)
           | Ok cwd ->
             let request : Exec_ssh_protocol.request =

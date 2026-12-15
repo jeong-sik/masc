@@ -2,7 +2,7 @@
     projection. The audit FSM and live registry have different clocks.
     A completed tool interval affects only the former. A new Agent Core
     round inside the same Keeper turn resets the latter. *)
-From Coq Require Import List Bool.
+From Coq Require Import List Bool PeanoNat.
 From MascTurnFsm Require TurnFsmLaws.
 From MascKeeperStateMachine Require KeeperStateMachineLaws Composition.
 From MascTurnPhase Require TurnPhaseLaws.
@@ -51,7 +51,7 @@ Definition audit p intervals r :=
 
 (** Policy selection precedes entering routing or execution.
     The register update starts a new round in prompting/undecided.
-    An absent live observation is represented separately from idle. *)
+    The initial projection maps an absent observation to idle. *)
 Definition policy := P.decision_active_to_stage P.Da_tool_policy_selected.
 Definition entering := (P.Tp_prompting, P.Ds_undecided).
 Definition installed := (P.Tp_prompting, policy).
@@ -137,9 +137,10 @@ Theorem response_is_not_completion :
 Proof. repeat split; discriminate. Qed.
 
 Theorem missing_return_control r :
-  ~ G.follows streaming
-    ((F.Act_stream_yields_tool,tool) :: audit_tail [] r) (outcome r).
-Proof. destruct r; simpl; intuition discriminate. Qed.
+  G.follows streaming
+    ((F.Act_stream_yields_tool,tool) :: audit_tail [] r) (outcome r) <->
+  r = InputError.
+Proof. destruct r; simpl; intuition congruence. Qed.
 
 Theorem stopped_control r :
   ~ G.follows G.noted
@@ -148,3 +149,240 @@ Theorem stopped_control r :
     (outcome r).
 Proof. simpl; intuition discriminate. Qed.
 End Provider.
+
+(** Audit projection of a turn's ordered, consumed tool messages.
+    Eio serializes a drain with other drains. The last poll joins the
+    worker before observing this counter and emitting the stop. *)
+Module Drain.
+Module B := F.ToolBus.
+Definition live n := if B.waiting n then Provider.tool else Provider.streaming.
+Definition row edge :=
+  match edge with
+  | B.Enter_awaiting => (F.Act_stream_yields_tool, Provider.tool)
+  | B.Leave_awaiting => (F.Act_tool_returned, Provider.streaming)
+  end.
+
+Fixpoint drain n events : nat * list (F.transition_action * F.composite_state) :=
+  match events with
+  | [] => (n, [])
+  | e :: tail =>
+    let '(next, edge) := B.advance n e in
+    let '(count, rows) := drain next tail in
+    (count, match edge with Some a => row a :: rows | None => rows end)
+  end.
+
+Theorem split_poll prefix suffix n :
+  let '(m, front) := drain n prefix in
+  let '(k, back) := drain m suffix in
+  drain n (prefix ++ suffix) = (k, front ++ back).
+Proof.
+  revert n. induction prefix as [|e prefix IH]; intro n; simpl.
+  - destruct (drain n suffix); reflexivity.
+  - destruct (B.advance n e) as [m edge].
+    specialize (IH m). destruct (drain m prefix) as [k front].
+    destruct (drain k suffix) as [j back]. rewrite IH.
+    destruct edge; reflexivity.
+Qed.
+
+Theorem prepend events n tail final :
+  let '(count, rows) := drain n events in
+  G.follows (live count) tail final ->
+  G.follows (live n) (rows ++ tail) final.
+Proof.
+  revert n. induction events as [|e es IH]; intro n; [simpl; auto|].
+  simpl. destruct (B.advance n e) as [m edge] eqn:Step.
+  specialize (IH m). destruct (drain m es) as [k rows].
+  intro H. specialize (IH H).
+  pose proof (B.boundary n e) as Bound. rewrite Step in Bound.
+  destruct Bound as (_ & Enter & Leave & Stay).
+  unfold live in *. destruct edge as [[|]|].
+  - destruct (proj1 Enter eq_refl) as [N M]. rewrite N. rewrite M in IH.
+    simpl. intuition.
+  - destruct (proj1 Leave eq_refl) as [N M]. rewrite N. rewrite M in IH.
+    simpl. intuition.
+  - rewrite (proj1 Stay eq_refl). exact IH.
+Qed.
+
+Inductive reason := Supervisor | External | Input.
+Definition final why :=
+  match why with
+  | Supervisor => G.cancel
+  | External => F.mk_composite_state (F.Ts_cancelled F.Cr_external) F.Ro_cancelled false
+  | Input => Provider.interrupted
+  end.
+Definition terminate n why :=
+  let stopped := F.mk_composite_state (F.cs_turn (live n)) F.Ro_unset true in
+  match why with
+  | Supervisor => [(F.Act_supervisor_requests_stop, stopped); (F.Act_honor_stop_signal, final why)]
+  | External => [(F.Act_external_cancel, final why)]
+  | Input => [(F.Act_input_required, final why)]
+  end.
+
+Theorem close events why :
+  let '(n, rows) := drain 0 events in
+  G.follows F.init_composite
+    (G.transitions (K.Phase_executable K.Running) ++
+       (F.Act_runtime_routed,Provider.waiting) ::
+       (F.Act_provider_responded,Provider.streaming) ::
+       (rows ++ terminate n why)) (final why) /\
+  F.ocaml_composite_safety_inv (final why).
+Proof.
+  destruct (drain 0 events) as [n rows] eqn:Trace.
+  pose proof (prepend events 0 (terminate n why) (final why)) as Prefix.
+  rewrite Trace in Prefix.
+  assert (Stop : G.follows (live n) (terminate n why) (final why)).
+  { destruct n, why; simpl; intuition. }
+  specialize (Prefix Stop). change (live 0) with Provider.streaming in Prefix.
+  destruct F.composite_receipt_safety_and_counterexamples as (_ & _ & Init & _).
+  assert (Trace' : G.follows F.init_composite
+    (G.transitions (K.Phase_executable K.Running) ++
+       (F.Act_runtime_routed,Provider.waiting) ::
+       (F.Act_provider_responded,Provider.streaming) ::
+       (rows ++ terminate n why)) (final why)) by (simpl; intuition).
+  split; [assumption |exact (proj1 (G.trace_safe _ _ _ Trace' Init))].
+Qed.
+
+Theorem too_early why :
+  let '(_, rows) := drain 0 [B.Called; B.Completed] in
+  ~ G.follows Provider.streaming (terminate 0 why ++ rows) (final why).
+Proof. destruct why; simpl; intuition discriminate. Qed.
+
+Theorem stale_count_control :
+  live (fst (drain 0 [B.Called])) <> live 0 /\
+  ~ G.follows Provider.tool (terminate 0 Supervisor) (final Supervisor).
+Proof. simpl; intuition discriminate. Qed.
+End Drain.
+
+(** A finite support contains all invocation keys observed in this
+    history, including keys which were never pending. The implementation
+    omits zero slots. The witness counts repeated attempts independently
+    and an orphan completion does not advance the aggregate FSM. *)
+Module Pairing.
+Module B := F.ToolBus.
+Section History.
+Context {Key : Type} (eq_key : forall x y : Key, {x = y} + {x <> y}).
+Definition slots := Key -> nat.
+Definition set (m : slots) k n : slots := fun x => if eq_key x k then n else m x.
+Fixpoint total (ks : list Key) (m : slots) :=
+  match ks with [] => 0 | k :: tail => m k + total tail m end.
+
+Lemma absent ks m k n :
+  ~ In k ks -> total ks (set m k n) = total ks m.
+Proof.
+  induction ks as [|x ks IH]; simpl; [reflexivity|].
+  intro H. unfold set at 1. destruct (eq_key x k); [tauto|].
+  rewrite IH; tauto.
+Qed.
+
+Lemma replace_total ks m k n :
+  NoDup ks -> In k ks ->
+  total ks (set m k n) = n + total ks (set m k 0).
+Proof.
+  induction ks as [|x ks IH]; [contradiction|].
+  intros Fresh Present. inversion Fresh as [|? ? Only Tail]; subst.
+  simpl. unfold set at 1 3. destruct (eq_key x k) as [->|D].
+  - now rewrite !absent by assumption.
+  - simpl in Present. rewrite IH by tauto. apply Nat.add_shuffle3.
+Qed.
+
+Definition step m (item : Key * B.event) :=
+  let '(k, event) := item in
+  let '(next, forwarded) := B.correlate (m k) event in
+  (set m k next, forwarded).
+
+Theorem frame (m : slots) k other event :
+  other <> k -> fst (step m (k, event)) other = m other.
+Proof.
+  unfold step. destruct (B.correlate (m k) event).
+  simpl. unfold set. destruct (eq_key other k); tauto.
+Qed.
+
+Theorem orphan (m : slots) k :
+  m k = 0 -> snd (step m (k, B.Completed)) = None /\
+    forall x, fst (step m (k, B.Completed)) x = m x.
+Proof.
+  intro H. unfold step. rewrite H. split; [reflexivity|].
+  intro x. simpl. unfold set. destruct (eq_key x k) as [->|D]; auto.
+Qed.
+
+Fixpoint route (m : slots) (items : list (Key * B.event)) : slots * list B.event :=
+  match items with
+  | [] => (m, [])
+  | x :: xs =>
+    let '(next, forwarded) := step m x in
+    let '(last, rest) := route next xs in
+    (last, match forwarded with None => rest | Some e => e :: rest end)
+  end.
+
+Theorem split_reads m prefix suffix :
+  let '(middle, front) := route m prefix in
+  let '(last, back) := route middle suffix in
+  route m (prefix ++ suffix) = (last, front ++ back).
+Proof.
+  revert m. induction prefix as [|x xs IH]; intro m; simpl.
+  - destruct (route m suffix); reflexivity.
+  - destruct (step m x) as [next forwarded].
+    specialize (IH next). destruct (route next xs) as [middle first].
+    destruct (route middle suffix) as [last rest].
+    rewrite IH. destruct forwarded; reflexivity.
+Qed.
+
+Theorem conserved ks m items :
+  NoDup ks -> Forall (fun item => In (fst item) ks) items ->
+  let '(last, accepted) := route m items in
+  fst (Drain.drain (total ks m) accepted) = total ks last.
+Proof.
+  intros Fresh All. revert m. induction All as [|[k event] items Has _ IH]; intro m.
+  - reflexivity.
+  - simpl in Has. simpl route.
+    pose proof (B.correlate_frame (m k) (total ks (set m k 0)) event) as Frame.
+    destruct (B.correlate (m k) event) as [next forwarded].
+    specialize (IH (set m k next)).
+    destruct (route (set m k next) items) as [last rest].
+    assert (Old : total ks m = m k + total ks (set m k 0)).
+    { clear IH Frame. induction ks as [|x ks IH]; [contradiction|].
+      inversion Fresh; subst. simpl. unfold set at 1.
+      destruct (eq_key x k) as [->|D].
+      - now rewrite absent by assumption.
+      - simpl in Has. rewrite IH by tauto. apply Nat.add_shuffle3. }
+    rewrite Old. rewrite (replace_total ks m k next Fresh Has) in IH.
+    destruct Frame as [_ Count]. destruct forwarded as [e|].
+    + simpl Drain.drain. destruct (B.advance _ e) as [pending edge]. simpl in Count.
+      rewrite Count. destruct (Drain.drain _ rest); exact IH.
+    + now rewrite Count.
+Qed.
+
+Theorem terminate_from_slots ks items why :
+  NoDup ks -> Forall (fun item => In (fst item) ks) items ->
+  let '(last, accepted) := route (fun _ => 0) items in
+  let '(_, rows) := Drain.drain 0 accepted in
+  G.follows F.init_composite
+    (G.transitions (K.Phase_executable K.Running) ++
+       (F.Act_runtime_routed,Provider.waiting) ::
+       (F.Act_provider_responded,Provider.streaming) ::
+       (rows ++ Drain.terminate (total ks last) why)) (Drain.final why).
+Proof.
+  intros Fresh All.
+  pose proof (conserved ks (fun _ => 0) items Fresh All) as Count.
+  assert (Empty : total ks (fun _ => 0) = 0).
+  { clear. induction ks as [|k ks IH]; simpl; auto. }
+  rewrite Empty in Count.
+  destruct (route (fun _ => 0) items) as [last accepted].
+  pose proof (Drain.close accepted why) as Closed.
+  destruct (Drain.drain 0 accepted) as [n rows]. simpl in Count.
+  rewrite <- Count. exact (proj1 Closed).
+Qed.
+
+Theorem lost_return_control (a b : Key) :
+  a <> b ->
+  let '(last, accepted) := route (fun _ => 0) [(a,B.Called); (b,B.Completed)] in
+  last a = 1 /\ accepted = [B.Called] /\
+  fst (Drain.drain 0 accepted) <> fst (Drain.drain 0 [B.Called; B.Completed]).
+Proof.
+  intro D. simpl. unfold set.
+  destruct (eq_key b a) as [E|N]; [congruence|].
+  simpl. unfold set. destruct (eq_key a b); [congruence|].
+  destruct (eq_key a a); intuition congruence.
+Qed.
+End History.
+End Pairing.

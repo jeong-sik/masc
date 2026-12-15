@@ -19,3 +19,5 @@ Print Assumptions composite_receipt_safety_and_counterexamples.
 Print Assumptions universal_bounded_termination_reachability.
 Print Assumptions forward_actions_characterization_iff.
 Print Assumptions streaming_cancellation_iff.
+Print Assumptions ToolBus.boundary.
+Print Assumptions ToolBus.correlate_frame.

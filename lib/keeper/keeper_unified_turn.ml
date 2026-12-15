@@ -680,9 +680,6 @@ let run_keeper_cycle
                    ~clock
                    turn_event_bus_state
                in
-               let unsubscribe_event_bus () =
-                 Keeper_unified_turn_event_bus.unsubscribe turn_event_bus_state
-               in
                (* Mark turn boundary for the composite observer (issue #7122).
          [mark_turn_started] installs [current_turn_observation = Some _]
          so the composite observer can surface live in-turn states like
@@ -741,8 +738,15 @@ let run_keeper_cycle
                  (* Unsubscribe from the runtime event bus at the end of the
                     runtime attempt. Finish the registry observation after
                     the resulting turn has settled. *)
-                 let cleanup () =
-                   try Eio.Cancel.protect unsubscribe_event_bus with
+                 let interrupted = ref None in
+                 let on_streaming_interrupt cause =
+                   interrupted := Some (Keeper_turn_fsm.stop_of_interruption
+                     ~stopped:(fun () -> Atomic.get entry.fiber_stop) cause)
+                 in
+                 let cleanup stop =
+                   try Eio.Cancel.protect (fun () ->
+                     Keeper_unified_turn_event_bus.unsubscribe ?stop turn_event_bus_state)
+                   with
                    | e -> (* cancel-guard-ok: unsubscribe runs under Cancel.protect. *)
                      Log.Keeper.warn
                        ~keeper_name:meta.name
@@ -797,17 +801,25 @@ let run_keeper_cycle
                            ~turn_state
                            ~before_dispatch_authority
                            ~user_message
-                           ~record_streaming_cancelled_observation
+                           ~on_streaming_interrupt
                        in
                        run_result, turn_state
                     )
                  with
-                 | result ->
-                   cleanup ();
+                 | ((run_result, _), _) as result ->
+                   let stop =
+                     match run_result with
+                     | Error err when EC.is_input_required_error err ->
+                       Some Keeper_turn_fsm.Input_request
+                     | Ok _ | Error _ -> None
+                   in
+                   cleanup stop;
                    result
                  | exception e ->
                    let backtrace = Printexc.get_raw_backtrace () in
-                   cleanup ();
+                   (* Keeper_agent_run writes the interrupted turn. A
+                      pre-dispatch receipt here would contradict it. *)
+                   cleanup !interrupted;
                    Printexc.raise_with_backtrace e backtrace
                in
                let turn_event_bus =
@@ -860,8 +872,8 @@ let run_keeper_cycle
                (match run_result with
                 | Error err when EC.is_input_required_error err ->
                   (* InputRequired: special stop condition (not a failure).
-                     mark_terminal_error already emitted FSM Cancelled
-                     transition and info-level log. Surface as Ok so the
+                     Cleanup has drained tools and emitted Cancelled.
+                     Surface as Ok so the
                      keeper cycle does not enter failure processing. *)
                   finalize_trajectory_acc
                     ~config

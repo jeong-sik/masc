@@ -25,3 +25,16 @@ Print Assumptions Composition.Provider.response_is_not_completion.
 Print Assumptions Composition.Provider.missing_return_control.
 Print Assumptions Composition.Provider.stopped_control.
 Print Assumptions Composition.Provider.missing_policy_control.
+Print Assumptions Composition.Drain.split_poll.
+Print Assumptions Composition.Drain.prepend.
+Print Assumptions Composition.Drain.close.
+Print Assumptions Composition.Drain.too_early.
+Print Assumptions Composition.Drain.stale_count_control.
+Print Assumptions Composition.Pairing.absent.
+Print Assumptions Composition.Pairing.replace_total.
+Print Assumptions Composition.Pairing.frame.
+Print Assumptions Composition.Pairing.orphan.
+Print Assumptions Composition.Pairing.split_reads.
+Print Assumptions Composition.Pairing.conserved.
+Print Assumptions Composition.Pairing.terminate_from_slots.
+Print Assumptions Composition.Pairing.lost_return_control.

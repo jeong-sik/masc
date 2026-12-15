@@ -166,6 +166,14 @@ val turn_tool_event_integrity_error :
   turn_tool_event_tracker -> Agent_core.Error.t option
 val turn_tool_completed_count : turn_tool_event_tracker -> int
 
+(** Only a call or a matched completion advances the aggregate FSM.
+    All completions remain counted for diagnostics. *)
+val record_turn_tool_event :
+  keeper_name:string ->
+  turn_tool_event_tracker ->
+  Agent_core.Event_bus.event ->
+  turn_tool_event_tracker * Turn_fsm_laws.ToolBus.event option
+
 (** Drive the tracker over a batch of [Agent_core.Event_bus.event]s,
     matching [ToolCalled] <-> [ToolCompleted] pairs and recording integrity
     violations. Returns the updated tracker. *)
@@ -174,16 +182,3 @@ val record_turn_tool_events :
   turn_tool_event_tracker ->
   Agent_core.Event_bus.event list ->
   turn_tool_event_tracker
-
-(** Record the observation for a streaming turn cancelled externally.
-    Reads the fiber_stop flag from [Keeper_registry], emits FSM
-    transitions, and writes a terminal observation via
-    [Keeper_turn_helpers.record_pre_dispatch_terminal_observation]. *)
-
-val record_streaming_cancelled_observation :
-  config:Workspace.config ->
-  run_meta:Keeper_meta_contract.keeper_meta ->
-  runtime_id:string ->
-  keeper_turn_id:int ->
-  unit ->
-  unit

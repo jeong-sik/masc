@@ -62,5 +62,10 @@ let await_reporting_drops handle =
   | Agent_core.Event_bus.Unsubscribed -> Unsubscribed
 ;;
 
+let unsubscribe_and_drain_reporting_drops bus handle =
+  let events = Agent_core.Event_bus.unsubscribe_and_drain bus handle.subscription in
+  { events; overflow_loss = claim_unreported_drops handle }
+;;
+
 let unsubscribe bus handle = Agent_core.Event_bus.unsubscribe bus handle.subscription
 let publish = Agent_core.Event_bus.publish

@@ -456,7 +456,13 @@ Definition classify_transition
           | Cr_provider_timeout =>
               if not_stop_before ctx then Some Act_tool_timeout
               else Some Act_honor_stop_signal
-          | Cr_supervisor_stop | Cr_external | Cr_input_required =>
+          | Cr_external =>
+              if not_stop_before ctx then Some Act_external_cancel
+              else Some Act_honor_stop_signal
+          | Cr_input_required =>
+              if not_stop_before ctx then Some Act_input_required
+              else Some Act_honor_stop_signal
+          | Cr_supervisor_stop =>
               if honor_stop_allowed ctx then Some Act_honor_stop_signal else None
           end
       | Ts_idle | Ts_phase_gating | Ts_runtime_routing
@@ -918,6 +924,8 @@ Definition specific_cancellation from_s to_s : bool :=
   | Ts_awaiting_provider, Ts_cancelled Cr_provider_timeout
   | Ts_awaiting_tool_result, Ts_cancelled Cr_provider_timeout
   | Ts_streaming, Ts_cancelled Cr_provider_timeout
+  | Ts_awaiting_tool_result, Ts_cancelled Cr_external
+  | Ts_awaiting_tool_result, Ts_cancelled Cr_input_required
   | Ts_streaming, Ts_cancelled Cr_external
   | Ts_streaming, Ts_cancelled Cr_input_required => true
   | _, _ => false
@@ -925,12 +933,14 @@ Definition specific_cancellation from_s to_s : bool :=
 
 Theorem streaming_cancellation_iff ctx from_s to_s :
   (classify_transition ctx from_s to_s = Some Act_external_cancel <->
-     from_s = Ts_streaming /\ to_s = Ts_cancelled Cr_external /\ not_stop_before ctx = true) /\
+     (from_s = Ts_streaming \/ from_s = Ts_awaiting_tool_result) /\
+     to_s = Ts_cancelled Cr_external /\ not_stop_before ctx = true) /\
   (classify_transition ctx from_s to_s = Some Act_input_required <->
-     from_s = Ts_streaming /\ to_s = Ts_cancelled Cr_input_required /\ not_stop_before ctx = true).
+     (from_s = Ts_streaming \/ from_s = Ts_awaiting_tool_result) /\
+     to_s = Ts_cancelled Cr_input_required /\ not_stop_before ctx = true).
 Proof.
   destruct_ctx ctx; destruct_state from_s; destruct_state to_s; simpl;
-    split; split; try discriminate; try (intros [? [? ?]]; discriminate); auto.
+    split; split; try discriminate; try (intros [[? | ?] [? ?]]; discriminate); auto.
 Qed.
 
 (* Theorem 9: Exact iff for timeouts and the supervisor stop. *)
@@ -1417,3 +1427,52 @@ Proof.
           first [ left; reflexivity | right; eexists; reflexivity ]
         | intros [Hf [Ht [Hctx | [a Hctx]]]]; try discriminate; reflexivity ]).
 Qed.
+
+
+(** One consumed call/completion changes the audit state only at zero.
+    An unmatched return is reported by the tracker and never
+    decrements the aggregate count. *)
+Module ToolBus.
+Inductive event := Called | Completed.
+Inductive edge := Enter_awaiting | Leave_awaiting.
+
+Definition advance (pending : nat) (e : event) : nat * option edge :=
+  match e, pending with
+  | Called, O => (1, Some Enter_awaiting)
+  | Called, S _ => (S pending, None)
+  | Completed, O => (0, None)
+  | Completed, S O => (0, Some Leave_awaiting)
+  | Completed, S (S n) => (S n, None)
+  end.
+
+(** The first counter belongs to one invocation. Only a completion
+    for an outstanding call may reach the aggregate counter. *)
+Definition correlate (local : nat) (e : event) : nat * option event :=
+  match e, local with
+  | Called, _ => (S local, Some Called)
+  | Completed, O => (0, None)
+  | Completed, S n => (n, Some Completed)
+  end.
+
+Theorem correlate_frame local others e :
+  let '(next, forwarded) := correlate local e in
+  (forwarded = None <-> e = Completed /\ local = 0) /\
+  (match forwarded with
+   | Some event => fst (advance (local + others) event)
+   | None => local + others
+   end = next + others).
+Proof.
+  destruct e, local as [|[|n]], others; simpl; intuition congruence.
+Qed.
+
+Definition waiting (pending : nat) :=
+  match pending with O => false | S _ => true end.
+
+Theorem boundary pending e :
+  let '(next, action) := advance pending e in
+  (next = match e with Called => S pending | Completed => pred pending end) /\
+  (action = Some Enter_awaiting <-> waiting pending = false /\ waiting next = true) /\
+  (action = Some Leave_awaiting <-> waiting pending = true /\ waiting next = false) /\
+  (action = None <-> waiting pending = waiting next).
+Proof. destruct pending as [|[|n]], e; simpl; intuition congruence. Qed.
+End ToolBus.

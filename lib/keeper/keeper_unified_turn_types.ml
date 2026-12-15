@@ -407,12 +407,22 @@ let registry_failure_reason_of_terminal_reason
   | Keeper_turn_disposition.Unknown _ -> None
 ;;
 
-(** Tracker for matching ToolCalled/ToolCompleted event pairs within a
-    single keeper turn. Pure immutable accumulator: a map from tool name to
-    its in-flight call count and the first integrity error observed while
-    matching events. *)
+module Invocation = Agent_core.Tool_contract.Invocation
+module Occurrence = Agent_core.Tool_contract.Occurrence
+module Tool_bus = Turn_fsm_laws.ToolBus
+
+(* A journal delivery can reconstruct its invocation. The live producer
+   passes the very same object to both events. A tool-use ID only selects
+   a bucket. It is not sufficient to match a return to a call. *)
+let same_invocation a b =
+  match Invocation.occurrence a, Invocation.occurrence b with
+  | Some x, Some y -> Occurrence.equal x y
+  | None, None -> a == b
+  | Some _, None | None, Some _ -> false
+;;
+
 type turn_tool_event_tracker =
-  { pending_tool_counts : int StringMap.t
+  { pending_tool_counts : (string * Invocation.t * int) list StringMap.t
   ; tool_completed_count : int
   ; integrity_error : Agent_core.Error.t option
   }
@@ -427,27 +437,32 @@ let create_turn_tool_event_tracker () =
 let turn_tool_event_integrity_error tracker = tracker.integrity_error
 let turn_tool_completed_count tracker = tracker.tool_completed_count
 
-let push_turn_tool_call tracker tool_name =
-  let count =
-    match StringMap.find_opt tool_name tracker.pending_tool_counts with
-    | Some count -> count + 1
-    | None -> 1
+let correlate tracker tool_name invocation event =
+  let key =
+    match Invocation.occurrence invocation with
+    | Some occurrence -> Occurrence.node_id occurrence
+    | None -> Invocation.tool_use_id invocation
   in
-  { tracker with
-    pending_tool_counts = StringMap.add tool_name count tracker.pending_tool_counts
-  }
-;;
-
-let pop_turn_tool_call tracker tool_name =
-  match StringMap.find_opt tool_name tracker.pending_tool_counts with
-  | Some count when count > 1 ->
-    ( true
-    , { tracker with
-        pending_tool_counts = StringMap.add tool_name (count - 1) tracker.pending_tool_counts
-      } )
-  | Some count when count = 1 ->
-    true, { tracker with pending_tool_counts = StringMap.remove tool_name tracker.pending_tool_counts }
-  | Some _ | None -> false, tracker
+  let bucket = Option.value ~default:[] (StringMap.find_opt key tracker.pending_tool_counts) in
+  let rec take rev = function
+    | [] -> 0, bucket
+    | ((name, stored, count) as entry) :: tail ->
+      if String.equal name tool_name && same_invocation stored invocation
+      then count, List.rev_append rev tail
+      else take (entry :: rev) tail
+  in
+  let count, rest = take [] bucket in
+  let next, forwarded = Tool_bus.correlate count event in
+  let pending_tool_counts =
+    if next = count then tracker.pending_tool_counts
+    else if next > 0 then
+      StringMap.add key ((tool_name, invocation, next) :: rest) tracker.pending_tool_counts
+    else
+      match rest with
+      | [] -> StringMap.remove key tracker.pending_tool_counts
+      | _ :: _ -> StringMap.add key rest tracker.pending_tool_counts
+  in
+  { tracker with pending_tool_counts }, forwarded
 ;;
 
 let record_unmatched_tool_completed
@@ -471,106 +486,28 @@ let record_unmatched_tool_completed
     { tracker with integrity_error = Some (Agent_core.Error.Internal message) }
 ;;
 
-let record_turn_tool_events
-      ~(keeper_name : string)
-      (tracker : turn_tool_event_tracker)
-      (events : Agent_core.Event_bus.event list)
-  : turn_tool_event_tracker
-  =
-  List.fold_left
-    (fun tracker (evt : Agent_core.Event_bus.event) ->
-       match evt.payload with
-       | Agent_core.Event_bus.ToolCalled { tool_name; _ } ->
-         push_turn_tool_call tracker tool_name
-       | Agent_core.Event_bus.ToolCompleted { tool_name; output = Ok _; _ } ->
-         let tracker =
-           { tracker with tool_completed_count = tracker.tool_completed_count + 1 }
-         in
-         (match pop_turn_tool_call tracker tool_name with
-          | true, tracker -> tracker
-          | false, tracker ->
-            record_unmatched_tool_completed
-              tracker
-              ~keeper_name
-              ~tool_name
-              ~outcome:"ok")
-       | Agent_core.Event_bus.ToolCompleted { tool_name; output = Error _; _ } ->
-         let tracker =
-           { tracker with tool_completed_count = tracker.tool_completed_count + 1 }
-         in
-         (match pop_turn_tool_call tracker tool_name with
-          | true, tracker -> tracker
-          | false, tracker ->
-            record_unmatched_tool_completed
-              tracker
-              ~keeper_name
-              ~tool_name
-              ~outcome:"error")
-       | Agent_core.Event_bus.AgentStarted _ | Agent_core.Event_bus.AgentCompleted _
-       | Agent_core.Event_bus.AgentYielded _ | Agent_core.Event_bus.AgentInputRequired _
-       | Agent_core.Event_bus.AgentFailed _ | Agent_core.Event_bus.AgentCancelled _ | Agent_core.Event_bus.TurnStarted _
-       | Agent_core.Event_bus.TurnReady _ | Agent_core.Event_bus.TurnCompleted _
-       | Agent_core.Event_bus.HandoffRequested _ | Agent_core.Event_bus.HandoffCompleted _
-       | Agent_core.Event_bus.ElicitationCompleted _ | Agent_core.Event_bus.ToolApprovalCompleted _
-       | Agent_core.Event_bus.InferenceTelemetry _ | Agent_core.Event_bus.Custom (_, _) -> tracker)
-    tracker
-    events
+let record_turn_tool_event ~keeper_name tracker (evt : Agent_core.Event_bus.event) =
+  match evt.payload with
+  | Agent_core.Event_bus.ToolCalled { tool_name; invocation; _ } ->
+    correlate tracker tool_name invocation Tool_bus.Called
+  | Agent_core.Event_bus.ToolCompleted { tool_name; invocation; output; _ } ->
+    let tracker = { tracker with tool_completed_count = tracker.tool_completed_count + 1 } in
+    (match correlate tracker tool_name invocation Tool_bus.Completed with
+     | (_, Some _) as matched -> matched
+     | tracker, None ->
+       record_unmatched_tool_completed tracker ~keeper_name ~tool_name
+         ~outcome:(if Result.is_ok output then "ok" else "error"), None)
+  | Agent_core.Event_bus.AgentStarted _ | Agent_core.Event_bus.AgentCompleted _
+  | Agent_core.Event_bus.AgentYielded _ | Agent_core.Event_bus.AgentInputRequired _
+  | Agent_core.Event_bus.AgentFailed _ | Agent_core.Event_bus.AgentCancelled _ | Agent_core.Event_bus.TurnStarted _
+  | Agent_core.Event_bus.TurnReady _ | Agent_core.Event_bus.TurnCompleted _
+  | Agent_core.Event_bus.HandoffRequested _ | Agent_core.Event_bus.HandoffCompleted _
+  | Agent_core.Event_bus.ElicitationCompleted _ | Agent_core.Event_bus.ToolApprovalCompleted _
+  | Agent_core.Event_bus.InferenceTelemetry _ | Agent_core.Event_bus.Custom (_, _) -> tracker, None
 ;;
 
-type streaming_cancellation_source =
-  | Supervisor_stop
-  | External_cancel
-
-let streaming_cancellation_source_to_terminal_reason = function
-  | Supervisor_stop -> Keeper_terminal_reason.Supervisor_stop
-  | External_cancel -> Keeper_terminal_reason.External_cancel
-
-let streaming_cancellation_source_to_fsm = function
-  | Supervisor_stop -> Keeper_turn_fsm.Cancelled_supervisor_stop
-  | External_cancel -> Keeper_turn_fsm.Cancelled_external
-
-(** Record the observation for a streaming turn that was cancelled. *)
-let record_streaming_cancelled_observation
-      ~(config : Workspace.config)
-      ~(run_meta : Keeper_meta_contract.keeper_meta)
-      ~(runtime_id : string)
-      ~(keeper_turn_id : int)
-      ()
-  : unit
-  =
-  let fiber_stop_set =
-    match Keeper_registry.get ~base_path:config.base_path run_meta.name with
-    | Some entry -> Atomic.get entry.fiber_stop
-    | None -> false
-  in
-  let cancellation_source =
-    if fiber_stop_set then Supervisor_stop else External_cancel
-  in
-  let terminal_reason =
-    streaming_cancellation_source_to_terminal_reason cancellation_source
-  in
-  if fiber_stop_set
-  then
-    (* FSM: SupervisorRequestsStop — stop signal confirmed while streaming;
-       turn about to cancel cooperatively. *)
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name:run_meta.name
-      ~turn_id:keeper_turn_id
-      ~prev:Keeper_turn_fsm.Streaming
-      Keeper_turn_fsm.Streaming;
-  Keeper_turn_helpers.record_pre_dispatch_terminal_observation
-    ~config
-    ~meta:run_meta
-    ~runtime_id
-    ~outcome:`Cancelled
-    ~terminal_reason
-    ~trajectory_outcome:(Trajectory.Gated (Keeper_terminal_reason.to_wire terminal_reason))
-    ~keeper_turn_id
-    ();
-  Keeper_turn_fsm.emit_transition
-    ~keeper_name:run_meta.name
-    ~turn_id:keeper_turn_id
-    ~prev:Keeper_turn_fsm.Streaming
-    (Keeper_turn_fsm.Cancelled
-       (streaming_cancellation_source_to_fsm cancellation_source))
+let record_turn_tool_events ~keeper_name tracker events =
+  List.fold_left
+    (fun state event -> fst (record_turn_tool_event ~keeper_name state event))
+    tracker events
 ;;

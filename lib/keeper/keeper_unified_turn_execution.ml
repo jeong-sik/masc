@@ -119,7 +119,7 @@ let run (ctx : ctx)
       ~(turn_state : turn_state)
       ~(before_dispatch_authority : unit -> (unit, string) result)
       ~(user_message : string)
-      ~(record_streaming_cancelled_observation : config:Workspace.config -> run_meta:keeper_meta -> runtime_id:string -> keeper_turn_id:int -> unit -> unit)
+      ~(on_streaming_interrupt : Keeper_turn_fsm.interruption -> unit)
   : (Keeper_agent_run.run_result, Agent_core.Error.t) result * turn_state
 =
   let { config
@@ -231,17 +231,14 @@ let run (ctx : ctx)
               ~observation_token:(Some observation_token)
               ~base_path:config.base_path
               meta.name;
-            try
-               (* Emit before the provider/tool run so operator forensics can see
-                  that the keeper entered Streaming. The surrounding [try]
-                  records external cancellation without imposing a wall-clock
-                  timeout around active tool execution. *)
+            (* Record a cancellation only after entering Streaming. The
+               caller owns the final event drain and terminal emission. *)
                Keeper_turn_fsm.emit_transition
                  ~keeper_name:meta.name
                  ~turn_id:keeper_turn_id
                  ~prev:Keeper_turn_fsm.Awaiting_provider
                  Keeper_turn_fsm.Streaming;
-               Keeper_agent_run.run_turn
+               try Keeper_agent_run.run_turn
                  ~approval_admission
                  ~preview
                  ~event_scope
@@ -313,15 +310,10 @@ let run (ctx : ctx)
                  ~on_checkpoint_stage:
                    (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
                  ()
-            with
-            | Eio.Cancel.Cancelled _ as exn ->
-              record_streaming_cancelled_observation
-                ~config
-                ~run_meta
-                ~runtime_id:execution.runtime_id
-                ~keeper_turn_id
-                ();
-              raise exn)))
+               with exn ->
+                 let bt = Printexc.get_raw_backtrace () in
+                 Option.iter on_streaming_interrupt (Keeper_turn_fsm.interruption exn);
+                 Printexc.raise_with_backtrace exn bt)))
     in
     let settlement : Keeper_agent_run.turn_settlement =
       match authorized_settlement with
@@ -356,13 +348,7 @@ let run (ctx : ctx)
            then
              String_util.utf8_prefix ~max_bytes:input_required_question_log_max_bytes q
              ^ "…"
-           else q);
-        Keeper_turn_fsm.emit_transition
-          ~keeper_name:meta.name
-          ~turn_id:keeper_turn_id
-          ~prev:Keeper_turn_fsm.Streaming
-          (Keeper_turn_fsm.Cancelled
-             Keeper_turn_fsm.Cancelled_input_required)
+           else q)
       | None ->
         Keeper_unified_turn_terminal_error.handle
           ~observation_token
@@ -521,9 +507,11 @@ let run (ctx : ctx)
      supervisor stale-turn watchdog. *)
   let result, turn_state =
     try run_once turn_state with
-    | Eio.Cancel.Cancelled _ as exn ->
-      Keeper_autonomous_stream.finish live_stream Keeper_autonomous_stream.Cancelled;
-      raise exn
+    | exn when Option.is_some (Keeper_turn_fsm.interruption exn) ->
+      let bt = Printexc.get_raw_backtrace () in
+      Eio.Cancel.protect (fun () ->
+        Keeper_autonomous_stream.finish live_stream Keeper_autonomous_stream.Cancelled);
+      Printexc.raise_with_backtrace exn bt
     | exn ->
       Keeper_autonomous_stream.finish live_stream (Keeper_autonomous_stream.Failed (Printexc.to_string exn));
       raise exn

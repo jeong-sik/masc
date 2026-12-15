@@ -48,5 +48,10 @@ val await_reporting_drops : handle -> awaited_batch
     Claims overflow losses like {!drain_reporting_drops}. Fiber cancellation
     propagates and does not leave the subscription locked. *)
 
+(** Stop delivery under the publisher lock, return the last FIFO batch
+    and claim outstanding losses. Call under cancellation protection
+    through the point where the batch is committed to the consumer. *)
+val unsubscribe_and_drain_reporting_drops : Agent_core.Event_bus.t -> handle -> batch
+
 val unsubscribe : Agent_core.Event_bus.t -> handle -> unit
 val publish : Agent_core.Event_bus.t -> Agent_core.Event_bus.event -> unit

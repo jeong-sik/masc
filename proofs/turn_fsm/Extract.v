@@ -6,6 +6,10 @@
 From Coq Require Import ExtrOcamlBasic.
 From MascTurnFsm Require Import TurnFsmLaws.
 
+(* A turn starts with zero calls. Its count is bounded by the calls in
+   one turn and must stay representable as an OCaml int. *)
+Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
+  "(fun z s n -> if n = 0 then z () else s (n - 1))".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -14,4 +18,7 @@ Extraction "turn_fsm_laws.ml"
   is_idle
   is_active
   is_terminal
-  classify_transition.
+  classify_transition
+  ToolBus.correlate
+  ToolBus.advance
+  ToolBus.waiting.

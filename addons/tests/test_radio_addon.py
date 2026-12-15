@@ -3318,6 +3318,24 @@ models = ["runtime", "eleven_flash_v2_5"]
         turn = await self._question_during_music()
         return turn["panel_ask"]["ask_id"]
 
+    async def test_profile_changed_during_successful_render_discards_unqueued_reply(self):
+        aid = await self._profiled_guest()
+        output = self.store.audio_dir / ("a" * 64 + ".mp3")
+
+        async def switch_voice(*args, **kwargs):
+            self.cfg_path.write_text(self.cfg_path.read_text().replace(
+                '"runtime", "eleven_flash_v2_5"', '"supertonic"'))
+            self.config.reload_strict()
+            output.write_bytes(b"old voice")
+            return output.name, 1.0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=switch_voice):
+            with self.assertRaisesRegex(ValueError, "Speaker configuration changed"):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="베이스죠.")
+        self.assertFalse(output.exists())
+        self.assertIsNone(self.store.get_panel_ask(aid)["reply_segment_id"])
+
     async def _queued_flash(self, action):
         from voice import DialogueModel
 

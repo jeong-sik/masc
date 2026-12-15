@@ -38,6 +38,7 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+MAX_LOCAL_VOICE_TIMEOUT = 900
 # Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
 MAX_SUPERTONIC_PRESET = 255 - len(".json")
@@ -755,7 +756,7 @@ class LocalVoiceEngine:
             spoken(item.get("label", name), 80),
             {handle(k): spoken(v, 80) for k, v in voices.items()},
             handle(item.get("version", "v1")),
-            _strict_int(item.get("timeout_seconds", 30), "timeout_seconds", minimum=1, maximum=900),
+            _strict_int(item.get("timeout_seconds", 30), "timeout_seconds", minimum=1, maximum=MAX_LOCAL_VOICE_TIMEOUT),
         )
 
 

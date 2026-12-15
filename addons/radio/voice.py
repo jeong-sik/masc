@@ -535,6 +535,7 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        selected_id: str | None = None,
     ) -> bool:
         dialogue = None if spot_kind else self.dialogue_model
         if dialogue is not None and dialogue not in (DialogueModel.FLASH, DialogueModel.TURBO):
@@ -543,7 +544,7 @@ class VoiceSynthesizer:
         if now < self._cooldown_until:
             return False
         api_key = self._elevenlabs_key()
-        vid = self._voice_id_for(speaker, spot_kind=spot_kind)
+        vid = selected_id if self.exclusive and not spot_kind else self._voice_id_for(speaker, spot_kind=spot_kind)
         if not api_key or not vid:
             return False
         if dialogue == DialogueModel.TURBO:
@@ -831,6 +832,7 @@ class VoiceSynthesizer:
         spot_mood: str | None = None,
     ) -> Iterator[tuple[str | None, float] | None]:
         """Yield control between providers so the owner can revalidate a spoken turn."""
+        selected_id = None
         if spot_kind:
             resolved_kind = infer_spot_kind(None, spot_kind)
             resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
@@ -841,7 +843,9 @@ class VoiceSynthesizer:
             if self.exclusive:
                 alias = self.route.voice if self.route else None
                 if self.dialogue_model in (DialogueModel.FLASH, DialogueModel.TURBO):
-                    alias = (alias, self._voice_id_for(speaker))
+                    # Pin both synthesis and the cache key to a single voices.json snapshot.
+                    selected_id = self._voice_id_for(speaker)
+                    alias = (alias, selected_id)
                 key = identity("radio-speaker-plan", self.supertonic_voice, alias,
                                self.route.version if self.route else None, key)
             filename = f"{identity('radio-dialogue-v1', self.dialogue_model, timing, speaker, key, words, language)}.mp3"
@@ -861,7 +865,7 @@ class VoiceSynthesizer:
         options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
 
         def elevenlabs():
-            return self._synth_elevenlabs_sync(speaker, words, dest, language, **options)
+            return self._synth_elevenlabs_sync(speaker, words, dest, language, selected_id=selected_id, **options)
 
         def runtime():
             return self._synth_runtime_tts_sync(speaker, words, dest, **options)

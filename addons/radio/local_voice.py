@@ -17,7 +17,7 @@ import struct
 import time
 import wave
 
-from models import LocalVoiceEngine, VoiceRoute, canonical, identity, plain, spoken
+from models import MAX_LOCAL_VOICE_TIMEOUT, LocalVoiceEngine, VoiceRoute, canonical, identity, plain, spoken
 
 LOG = logging.getLogger("radio.local_voice")
 Render = Callable[[str, str, str], tuple[int, bytes]]
@@ -120,7 +120,8 @@ def serve_request(conn: socket.socket, model: str, engine: LocalVoiceEngine, ren
         raise ValueError("Reload the local voice engine after changing the model version")
     deadline = float(request["deadline"])
     now = time.monotonic()
-    if not math.isfinite(deadline) or not now < deadline <= now + engine.timeout_seconds:
+    # The station can change its per-request timeout while this engine stays warm.
+    if not math.isfinite(deadline) or not now < deadline <= now + MAX_LOCAL_VOICE_TIMEOUT:
         raise ValueError("Expired local voice request")
     words = spoken(request["text"], MAX_REQUEST_BYTES)
     rate, pcm = render(route.voice, words, plain(request["language"], 32))

@@ -79,6 +79,14 @@ val read :
     the event was heard by another cable and came through a Gate or a
     Switch. *)
 
+val read_for_routing :
+  members:(Patchbay_first_class.slug -> string list) ->
+  (patch * (string -> bool)) list -> t
+(** Each patch carries its own predicate for waking a Keeper in this
+    routing step. Apply it to receivers before deciding quorum. Keep all
+    senders, including the members whose turns can make a group fall idle.
+    Saving and static inspection use [read] with all possible receivers. *)
+
 val leads_back :
   t -> turn_end -> patch_id:string -> cable_id:string -> receiver -> bool
 (** Whether the cable's delivery of this turn end to [receiver] starts work

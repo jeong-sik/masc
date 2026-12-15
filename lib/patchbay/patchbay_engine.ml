@@ -462,6 +462,10 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(took = fun (_ : string) -> false)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
+  let can_wake (patch : Patchbay_toml.patch_doc) name =
+    Patchbay_loop_laws.Recipients.allowed patch.operator_authority
+      (fun () -> operator_patch_only name)
+  in
   let raw_enabled =
     List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
   in
@@ -549,7 +553,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             in
             if excluded then []
             else if
-              operator_patch_only keeper_name && not patch.operator_authority
+              not (can_wake patch keeper_name)
             then [ withheld_from keeper_name ]
             else [ wake_for keeper_name ]
         | Patchbay_first_class.In_group_dispatch_one
@@ -570,7 +574,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             (members, [])
           else
             List.partition
-              (fun (name, _) -> not (operator_patch_only name))
+              (fun (name, _) -> can_wake patch name)
               members
         in
         let eligible =
@@ -947,15 +951,14 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
      only when such an event has a delivery to make. *)
   let loops =
     lazy
-      (Patchbay_loop.read
+      (Patchbay_loop.read_for_routing
          ~members:(fun group -> List.map fst (find_roster rosters group))
          (List.map
             (fun (patch : Patchbay_toml.patch_doc) ->
-              {
-                Patchbay_loop.patch_id = patch.id;
-                utilities = patch.utilities;
-                cables = patch.cables;
-              })
+              ( { Patchbay_loop.patch_id = patch.id;
+                  utilities = patch.utilities;
+                  cables = patch.cables },
+                can_wake patch ))
             enabled_patches))
   in
   let keep_back_loops effects =

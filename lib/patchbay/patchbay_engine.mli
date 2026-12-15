@@ -308,8 +308,11 @@ val step_trigger :
     A turn's end and a group falling idle are not chosen by a Keeper. A wake,
     an add-on action or an add-on's new reading that one of them would start
     answers [Withheld_loop] when the end of that work leads back to the turn
-    that ended, under the rosters given. The check is made for each cable and each Keeper it
-    reaches: the other members of a [broadcast] are still told, and
+    that ended, under the rosters given. A return path must be able to
+    wake its receivers under each patch's authority, with enough eligible
+    members for any quorum it needs. [operator_patch_only] must describe
+    the same per-name policy throughout one step. The check is made for
+    each cable and each Keeper it reaches: the other members of a [broadcast] are still told, and
     [dispatch_one] does not choose again. A patch is saved only when it
     closes no such loop ({!Patchbay_toml.save_atomic}); a roster that changes
     afterwards, or a file edited by hand, can close one. *)

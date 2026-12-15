@@ -22,6 +22,14 @@ let flat_map f =
   | x :: t -> app (f x) (flat_map0 t)
   in flat_map0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 type owner_kind =
 | OK_Keeper
 | OK_Group
@@ -303,3 +311,25 @@ let reached_from eqb succ nodes start =
 
 let hold eqb edge turn walk =
   if edge then mem eqb turn (walk ()) else false
+
+module Recipients =
+ struct
+  (** val allowed : bool -> (unit -> bool) -> bool **)
+
+  let allowed declared restricted =
+    if declared then true else negb (restricted ())
+
+  (** val eligible :
+      ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+  let eligible can_receive continues0 xs =
+    filter (fun x -> (&&) (can_receive x) (continues0 x)) xs
+
+  (** val targets :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a1 list -> bool) -> 'a1 list -> 'a1
+      list **)
+
+  let targets can_receive continues0 enough xs =
+    let ys = eligible can_receive continues0 xs in
+    if enough ys then ys else []
+ end

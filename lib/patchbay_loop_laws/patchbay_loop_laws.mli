@@ -5,6 +5,8 @@ val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 type owner_kind =
 | OK_Keeper
 | OK_Group
@@ -87,3 +89,14 @@ val reached_from :
   ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 -> 'a1 list
 
 val hold : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> (unit -> 'a1 list) -> bool
+
+module Recipients :
+ sig
+  val allowed : bool -> (unit -> bool) -> bool
+
+  val eligible : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+  val targets :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 list -> bool) -> 'a1 list -> 'a1
+    list
+ end

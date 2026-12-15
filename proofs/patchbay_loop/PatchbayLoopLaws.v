@@ -598,3 +598,41 @@ Section Reach.
     - intros [_ H]. now apply reached_from_complete.
   Qed.
 End Reach.
+
+(** Graph edges for an event are bounded by receiver admission. A person's
+    Keeper may hear a cable as sender even when the same patch cannot
+    wake it. Test the quorum after authority and actor exclusion. *)
+Module Recipients.
+Definition allowed (declared : bool) (restricted : unit -> bool) :=
+  if declared then true else negb (restricted tt).
+
+Theorem allowed_iff declared restricted :
+  allowed declared restricted = true <->
+    declared = true \/ restricted tt = false.
+Proof. destruct declared; simpl; [tauto|rewrite negb_true_iff; intuition discriminate]. Qed.
+
+Section Members.
+Context {A : Type}.
+Variables can_receive continues : A -> bool.
+Variable enough : list A -> bool.
+Definition eligible xs := filter (fun x => can_receive x && continues x) xs.
+Definition targets xs := let ys := eligible xs in if enough ys then ys else [].
+
+Theorem targets_iff xs x :
+  In x (targets xs) <->
+  In x xs /\ can_receive x = true /\ continues x = true /\ enough (eligible xs) = true.
+Proof.
+  unfold targets. destruct (enough _) eqn:Quorum.
+  - unfold eligible. rewrite filter_In, andb_true_iff. tauto.
+  - simpl. intuition discriminate.
+Qed.
+
+Theorem short xs required :
+  (forall ys, enough ys = true <-> required <= length ys) ->
+  length (eligible xs) < required -> targets xs = [].
+Proof.
+  intros Counts TooFew. unfold targets.
+  destruct (enough _) eqn:Quorum; [apply Counts in Quorum; lia|reflexivity].
+Qed.
+End Members.
+End Recipients.

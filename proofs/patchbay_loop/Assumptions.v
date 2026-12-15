@@ -26,3 +26,9 @@ Print Assumptions Composition.Routing.withheld_iff.
 Print Assumptions Composition.Routing.delivered_cannot_return.
 Print Assumptions Composition.Routing.self_wake.
 Print Assumptions Composition.Routing.duplicate_control.
+Print Assumptions Recipients.allowed_iff.
+Print Assumptions Recipients.targets_iff.
+Print Assumptions Recipients.short.
+Print Assumptions Composition.Routing.live_targets_iff.
+Print Assumptions Composition.Routing.group_authority.
+Print Assumptions Composition.Routing.mixed_control.

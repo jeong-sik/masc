@@ -14,4 +14,6 @@ Extraction "patchbay_loop_laws.ml"
   starts
   continues
   reached_from
-  hold.
+  hold
+  Recipients.allowed
+  Recipients.targets.

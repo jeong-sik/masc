@@ -534,8 +534,9 @@ let group_of name =
 
 (* What the engine does with [moment]: the deliveries it makes and the ones
    it keeps back as closing a loop. *)
-let routed ?operator_authority ~rosters cables moment =
+let routed ?operator_authority ?operator_patch_only ~rosters cables moment =
   E.step_trigger
+    ?operator_patch_only
     ~patches:[ read_patch ?operator_authority cables ]
     ~rosters
     ~owner_of_subject:(fun ~subject_key:(_ : string) -> None)
@@ -593,6 +594,46 @@ let test_one_roster_for_hearing_and_loops () =
     ["wake second via c1"]
     (routed ~rosters:[with_lead;without]
        [cable "group:g.out.turn_closed" "keeper:second.in.inbox"] closed)
+
+let test_blocked_receiver_cannot_close_a_loop () =
+  let rosters = [{E.group_id=group_of "g"; members=["alice", E.Member_idle]}] in
+  let operator_patch_only = String.equal "alice" in
+  let closed keeper_name = P.Keeper_turn_closed {event_id="end";keeper_name} in
+  List.iter (fun return_to ->
+    let cables = [
+      cable "group:g.out.turn_closed" "keeper:bob.in.inbox";
+      cable "keeper:bob.out.turn_closed" return_to ] in
+    Alcotest.(check (list string)) "a restricted receiver cannot complete the return path"
+      ["wake bob via c1"]
+      (routed ~operator_patch_only ~rosters cables (closed "alice"));
+    Alcotest.(check (list string)) "the reverse row still cannot reach that member"
+      [] (routed ~operator_patch_only ~rosters cables (closed "bob"));
+    Alcotest.(check (list string)) "an operator patch can return and must be held"
+      ["kept back from bob via c1"]
+      (routed ~operator_authority:true ~operator_patch_only ~rosters cables (closed "alice")))
+    ["group:g.in.broadcast";"keeper:alice.in.inbox"]
+
+let test_mixed_authority_return_paths () =
+  let forward = read_patch ~id:"forward" [
+    cable "keeper:alice.out.turn_closed" "keeper:bob.in.inbox"] in
+  let closed = P.envelope (P.Keeper_turn_closed {event_id="closed";keeper_name="alice"}) in
+  let rosters = [{E.group_id=group_of "g";
+      members=["alice", E.Member_idle; "guest", E.Member_idle]}] in
+  let routed_back ~operator_authority ~restricted =
+    let back = read_patch ~id:"return" ~operator_authority [
+      cable "keeper:bob.out.turn_closed" "group:g.in.quorum:2"] in
+    E.step_trigger ~patches:[forward;back] ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_opens)
+      ~operator_patch_only:(String.equal restricted) closed
+  in
+  (match routed_back ~operator_authority:false ~restricted:"guest" with
+   | [E.Wake_keeper {keeper_name="bob";patch_id="forward";_}] -> ()
+   | _ -> Alcotest.fail "the incomplete return quorum cannot reach alice");
+  List.iter (fun restricted ->
+    match routed_back ~operator_authority:true ~restricted with
+    | [E.Withheld_loop {held=E.Loop_wake {keeper_name="bob";_};_}] -> ()
+    | _ -> Alcotest.fail "the return patch carries its own authority")
+    ["alice"; "guest"]
 
 let lead_and_second =
   [
@@ -693,6 +734,10 @@ let () =
         ] );
       ( "routing",
         [
+          Alcotest.test_case "cross-patch quorum uses the return patch" `Quick
+            test_mixed_authority_return_paths;
+          Alcotest.test_case "receiver authority also governs return paths" `Quick
+            test_blocked_receiver_cannot_close_a_loop;
           Alcotest.test_case "one roster for hearing and loop detection" `Quick
             test_one_roster_for_hearing_and_loops;
           Alcotest.test_case "the delivery that closes a loop is kept back"

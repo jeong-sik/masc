@@ -47,7 +47,8 @@ Proof. apply R.once. exact exact. Qed.
 
 (** Candidate edges for one receiver and one patch/cable label. A way can
     traverse utilities. The adapter supplies the combined filters and the
-    exact match of delivery label and target. The first jack either names
+    exact match of delivery label and target in the eligible set (see
+    [live_targets_iff]). The first jack either names
     this Keeper or a group. Other first jacks cannot hear its turn end. *)
 Record way := cable {
   owner : option Group;
@@ -97,6 +98,44 @@ Proof.
   unfold edge, passes, L.continues. simpl.
   now rewrite !andb_false_r.
 Qed.
+
+Section Live.
+Context {Keeper : Type}.
+Variable authority : bool.
+Variables restricted actor_is : Keeper -> bool.
+Variable port : L.out_kind.
+Variable wake : L.wake_kind.
+Variable exclude : bool.
+Variable enough : list Keeper -> bool.
+Variable required : nat.
+Hypothesis threshold : forall ys, enough ys = true <-> required <= length ys.
+
+Definition can_receive k := L.Recipients.allowed authority (fun _ => restricted k).
+Definition turns k :=
+  L.continues L.W_Turn (L.hears L.OK_Group port L.FL_None) false
+    (L.starts L.IP_Group wake) exclude (actor_is k).
+
+(** The receiver-side restriction cannot erase the membership of a
+    sender. A group jack can still be the source of a different cable. *)
+Definition live_targets g members :=
+  if at_group g then L.Recipients.targets can_receive turns enough members else [].
+
+Theorem live_targets_iff g members k :
+  In k (live_targets g members) <->
+  In g groups /\ In k members /\ (authority = true \/ restricted k = false) /\
+  turns k = true /\ required <= length (L.Recipients.eligible can_receive turns members).
+Proof.
+  unfold live_targets. rewrite same_source.
+  destruct (at_group g); [|simpl; intuition discriminate].
+  rewrite L.Recipients.targets_iff, threshold.
+  unfold can_receive. rewrite L.Recipients.allowed_iff. tauto.
+Qed.
+
+Theorem group_authority g members k :
+  In k (live_targets g members) ->
+  authority = false -> restricted k = false /\ In g groups.
+Proof. rewrite live_targets_iff. intuition congruence. Qed.
+End Live.
 
 Section Graph.
 Context {Node : Type}.
@@ -173,4 +212,14 @@ Theorem duplicate_control :
   self [true;false;true] = true /\
   In tt (map group_of (filter member [false;true])).
 Proof. repeat split; simpl; auto. Qed.
+
+Definition pair (declared : bool) :=
+  live_targets group_of unit_eq member [true] declared (fun b : bool => b)
+    (fun _ => false) L.OP_Turn_closed L.WK_Now false
+    (fun xs => Nat.leb 2 (length xs)) tt [false;true].
+
+Theorem mixed_control :
+  pair false = [] /\ pair true = [false;true] /\
+  groups group_of unit_eq member [true] = [tt].
+Proof. repeat split; reflexivity. Qed.
 End Routing.

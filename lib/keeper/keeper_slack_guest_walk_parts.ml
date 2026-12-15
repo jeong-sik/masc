@@ -3,7 +3,8 @@ module Conversation = Keeper_slack_guest_conversation
 let throwaway_name_prefix = "slack-guest-"
 let walks_dirname = "walks"
 
-let throwaway_keeper_name key = throwaway_name_prefix ^ Conversation.file_stem key
+(* As many hex digits as a conversation's file stem. *)
+let throwaway_name_hex_digits = 16
 
 type guest_prompt = string
 
@@ -34,6 +35,11 @@ let person_host ~engine_name =
 let operator_host ~keeper_name = Keeper_turn_driver.Operator_host { keeper_name }
 
 type walk_base = string
+
+let throwaway_keeper_name walk_base =
+  let hex = Agent_core_sha256.(digest_string walk_base |> to_hex) in
+  throwaway_name_prefix ^ String.sub hex 0 throwaway_name_hex_digits
+;;
 
 let walks_dir ~base_path ~keeper_name =
   Keeper_id.Keeper_name.of_string keeper_name
@@ -130,38 +136,58 @@ let rec remove_tree path failures =
        io_failed ~path error operation :: failures)
 ;;
 
-let remove_config_folders ~config_dir walk_base =
-  (* [path] must be a directory of the current user; by [lstat], so a
-     symbolic link is not one. *)
-  let within path ~absent ~present =
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, operation, _) -> absent operation
-    | exception Unix.Unix_error (error, operation, _) ->
-      Error (io_failed ~path error operation, [])
-    | st when st.Unix.st_kind = Unix.S_DIR && st.Unix.st_uid = Unix.geteuid () -> present ()
-    | (_ : Unix.stats) -> Error (Not_an_owned_directory path, [])
-  in
-  let nothing_there (_ : string) = Ok () in
-  Systhread_host.run ~label:"slack-guest-walk-config-removal" (fun () ->
+type found =
+  | Owned_directory
+  | Missing of string  (** The call that found nothing. *)
+
+(* By [lstat], so a symbolic link is not a directory. One of another user
+   is refused as a link is. *)
+let find_directory path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, operation, _) -> Ok (Missing operation)
+  | exception Unix.Unix_error (error, operation, _) -> Error (io_failed ~path error operation)
+  | st when st.Unix.st_kind = Unix.S_DIR && st.Unix.st_uid = Unix.geteuid () -> Ok Owned_directory
+  | (_ : Unix.stats) -> Error (Not_an_owned_directory path)
+;;
+
+type resolved_walk_base =
+  { walk_base : walk_base
+  ; canonical_base : string
+  }
+
+let resolve_walk_base walk_base =
+  Systhread_host.run ~label:"slack-guest-walk-base-resolve" (fun () ->
     (* A link in place of the walk base could name another base path's
        folder, so the base must be a directory itself. *)
-    within
-      walk_base
-      ~absent:(fun operation ->
-        Error (io_failed ~path:walk_base Unix.ENOENT operation, []))
-      ~present:(fun () ->
-        match Unix.realpath walk_base with
-        | exception Unix.Unix_error (error, operation, _) ->
-          Error (io_failed ~path:walk_base error operation, [])
-        | canonical_base ->
-          (match Keeper_native_cwd.base_folder ~config_dir ~canonical_base with
-           | Error detail -> Error (Config_dir_refused detail, [])
-           | Ok None -> Ok ()
-           | Ok (Some folder) ->
-             (* Both made 0700 for the current user by [private_folder]. *)
-             within (Filename.dirname folder) ~absent:nothing_there ~present:(fun () ->
-               within folder ~absent:nothing_there ~present:(fun () ->
-                 match List.rev (remove_tree folder []) with
-                 | [] -> Ok ()
-                 | first :: rest -> Error (first, rest))))))
+    match find_directory walk_base with
+    | Error error -> Error error
+    | Ok (Missing operation) -> Error (io_failed ~path:walk_base Unix.ENOENT operation)
+    | Ok Owned_directory ->
+      (match Unix.realpath walk_base with
+       | exception Unix.Unix_error (error, operation, _) ->
+         Error (io_failed ~path:walk_base error operation)
+       | canonical_base -> Ok { walk_base; canonical_base }))
+;;
+
+let resolved_walk_base resolved = resolved.walk_base
+let canonical_walk_base resolved = resolved.canonical_base
+
+let remove_config_folders ~config_dir { walk_base = _; canonical_base } =
+  match Keeper_native_cwd.base_folder ~config_dir ~canonical_base with
+  | Error detail -> Error (Config_dir_refused detail, [])
+  | Ok None -> Ok ()
+  | Ok (Some folder) ->
+    Systhread_host.run ~label:"slack-guest-walk-config-removal" (fun () ->
+      (* Both made 0700 for the current user by [private_folder]. *)
+      match find_directory (Filename.dirname folder) with
+      | Error error -> Error (error, [])
+      | Ok (Missing (_ : string)) -> Ok ()
+      | Ok Owned_directory ->
+        (match find_directory folder with
+         | Error error -> Error (error, [])
+         | Ok (Missing (_ : string)) -> Ok ()
+         | Ok Owned_directory ->
+           (match List.rev (remove_tree folder []) with
+            | [] -> Ok ()
+            | first :: rest -> Error (first, rest))))
 ;;

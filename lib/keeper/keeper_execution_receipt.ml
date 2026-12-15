@@ -252,9 +252,11 @@ let operator_disposition (receipt : t)
              it released. *)
           Disp_retry_later, Reason_official_client_session_refused
         | Keeper_official_client_session_refusal.Task_reference_unsupported
-        | Keeper_official_client_session_refusal.Continuation_on_other_runtime ->
+        | Keeper_official_client_session_refusal.Continuation_on_other_runtime
+        | Keeper_official_client_session_refusal.Guest_sessions_in_server_home ->
           (* A fact of this candidate alone (its client cannot carry the
-             reference, or it is not the continuation's runtime): the lane walks
+             reference, it is not the continuation's runtime, or it saves a
+             guest's session in the server's home): the lane walks
              on to the next candidate, and this receipt is reached only when the
              walk had none left to call (none left, or every one left inside a
              wait its provider stated). *)

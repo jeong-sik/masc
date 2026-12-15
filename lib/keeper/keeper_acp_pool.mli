@@ -25,9 +25,10 @@ val install_for_keeper :
 (** Retains a live entry with a matching key and closes the losing spawn.
     Otherwise publishes the fresh entry before closing the superseded one. *)
 
-val close_owned_client : close_client:(unit -> unit) -> stop_owner:(unit -> unit) -> unit
-(** Close the ACP client, then signal its owning switch even if the close fails.
-    The first failure propagates with its original backtrace. *)
+val close_owned_client : close_client:(unit -> 'r) -> stop_owner:(unit -> unit) -> 'r
+(** Close the ACP client, then signal its owning switch even if the close fails,
+    and return what the close returned. The first failure propagates with its
+    original backtrace. *)
 
 val evict_if_same : 'a t -> key:key -> target:'a -> close:('a -> unit) -> unit
 (** A delayed cleanup may remove only its own entry, matched by physical identity. *)

@@ -613,16 +613,19 @@ val revert_claim :
   restore:t ->
   reverted_at:float ->
   (t, string) result
-(** Restore the exact pre-claim binding when the claimed turn transmitted
-    nothing provider-visible. [expected] must be the incomplete claim this
-    owner holds, and [restore] the quiescent binding {!load} returned before
-    the claim. Only [updated_at] advances; phase, ordinal, frontier and host
-    counts come back byte-identical so the next turn resumes the original
-    conversation. It refuses a claim that is not incomplete, a restore target
-    that is itself an incomplete claim, and a store that moved under this
-    owner. Callers use it for setup-stage refusals (initialize, account) that
-    must not disturb a settled session; failures after a thread request keep
-    {!release_transient} or {!require_recovery}. *)
+(** Restore the exact pre-claim binding when the claimed turn left nothing a
+    later turn can resume: it transmitted nothing provider-visible, or it ran
+    in a session the client did not save (a Claude Code sessionless run).
+    [expected] must be the incomplete claim this owner holds, and [restore]
+    the quiescent binding {!load} returned before the claim, or a [Ready]
+    binding with no turn and no frontier where it returned none. Only
+    [updated_at] advances; phase, ordinal, frontier and host counts come back
+    byte-identical so the next turn resumes the original conversation. It
+    refuses a claim that is not incomplete, a restore target that is itself
+    an incomplete claim, and a store that moved under this owner. Callers use
+    it for setup-stage refusals (initialize, account) that must not disturb a
+    settled session, and for the end of an unsaved run; failures after a
+    thread request keep {!release_transient} or {!require_recovery}. *)
 
 type process_restart_error =
   | Claim_held_by_current_epoch

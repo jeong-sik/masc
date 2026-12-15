@@ -187,7 +187,7 @@ let model_input_projection_for_capacity ~input_source
   let finish windowed =
     let windowed =
       match session_mode with
-      | Runtime_claude_code.Start ->
+      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
         attach_rollover_anchor_if_needed
           ~rollover_anchor
           ~commit_evicted_prefix
@@ -199,7 +199,7 @@ let model_input_projection_for_capacity ~input_source
     in
     let () =
       match session_mode with
-      | Runtime_claude_code.Start ->
+      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
         observed_capacity :=
           (if minimal_anchor_only
            then Capacity.empty
@@ -769,21 +769,24 @@ let recovery_failure_of_attempt ~session_mode ~gate_continuation error =
       (if tool_effect_attempted || response_emitted
        then Session_store.Activity_observed
        else Session_store.No_activity_observed)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Invalid_config _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Spawn_refused _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Protocol_error _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Subscription_required _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Unsupported_control_request _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Turn_transport_interrupted _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Context_window_exceeded _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Turn_failed _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Turn_failed_with_observation _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Startup_refused _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Stopped_by_host _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Quota_blocked _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Process_exited _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Unhandled_exception _)
-  | ((Runtime_claude_code.Start | Runtime_claude_code.Resume _), (true | false), Runtime_claude_code.Timeout _) ->
+  | ( ( Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved
+      | Runtime_claude_code.Resume _ )
+    , (true | false)
+    , ( Runtime_claude_code.Invalid_config _
+      | Runtime_claude_code.Spawn_refused _
+      | Runtime_claude_code.Protocol_error _
+      | Runtime_claude_code.Subscription_required _
+      | Runtime_claude_code.Unsupported_control_request _
+      | Runtime_claude_code.Turn_transport_interrupted _
+      | Runtime_claude_code.Context_window_exceeded _
+      | Runtime_claude_code.Turn_failed _
+      | Runtime_claude_code.Turn_failed_with_observation _
+      | Runtime_claude_code.Startup_refused _
+      | Runtime_claude_code.Stopped_by_host _
+      | Runtime_claude_code.Quota_blocked _
+      | Runtime_claude_code.Process_exited _
+      | Runtime_claude_code.Unhandled_exception _
+      | Runtime_claude_code.Timeout _ ) ) ->
     recovery_failure_of_client_error error
 ;;
 
@@ -1196,10 +1199,20 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
     let claim_plan =
       Session_store.reconcile_tool_surface claim_plan ~tool_surface_sha256
     in
+    (* A sessionless input (a completion review, a Slack guest walk) sends
+       its seed whole every time and is never resumed, so the client keeps
+       no transcript of it: a guest walk's would hold the guest's words in
+       the account home. It starts even when the store holds a settled
+       session under this base path and name: a sessionless input continues
+       no earlier session. It settles nothing either ([release_unsaved]), so
+       that session stays for the next Keeper history input. *)
     let session_mode =
-      match claim_plan.previous_settlement with
-      | None -> Runtime_claude_code.Start
-      | Some { session_id; _ } -> Runtime_claude_code.Resume { session_id }
+      match input_source, claim_plan.previous_settlement with
+      | Keeper_request_source.Sessionless _, (None | Some _) ->
+        Runtime_claude_code.Start_unsaved
+      | Keeper_request_source.Keeper_history _, None -> Runtime_claude_code.Start
+      | Keeper_request_source.Keeper_history _, Some { session_id; _ } ->
+        Runtime_claude_code.Resume { session_id }
     in
     let turn_count = claim_plan.turn_count in
     let* historical_task_message = match official_task_reference with
@@ -1354,7 +1367,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
     let composed_context = prepared.composed_context in
     let prompt, held_context =
       match session_mode with
-      | Runtime_claude_code.Start ->
+      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
         ( Host.start_prompt prepared
             (initial_turn_prompt ~session_started_at:started_at ~history ~goal)
         , Host.start_held_context ~turn_observation:prepared.turn_observation
@@ -1383,13 +1396,14 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
     let context_frontier : Session_store.context_frontier =
       {message_count=List.length snapshot_messages;
        delivery=(match session_mode with
-         | Start -> Prepared_start_context
+         | Start | Start_unsaved -> Prepared_start_context
          | Resume _ -> Held_by_vendor_session);
        acknowledged_turn=None; held_context} in
     let report_transmitted_input () =
       on_transmitted_model_input
         (match session_mode with
-         | Runtime_claude_code.Start -> Host.Whole_input_transmitted prepared.messages
+         | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+           Host.Whole_input_transmitted prepared.messages
          | Runtime_claude_code.Resume _ -> Host.Held_by_client_session)
     in
     (* A resume file only takes effect once the conversation is compacted and
@@ -1397,7 +1411,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
        carries, so that record never holds a stale copy of it. *)
     let system_file_messages =
       match session_mode with
-      | Runtime_claude_code.Start -> system_messages
+      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> system_messages
       | Runtime_claude_code.Resume _ ->
         prepared.messages
         |> List.filter_map (fun (message : Agent_core.Types.message) ->
@@ -1540,6 +1554,46 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
           ~turn_id
           ~updated_at:(Time_compat.now ())
     in
+    (* An unsaved start saved nothing a later launch can resume, so it settles
+       nothing. Settling it would name its session as the one to resume, and
+       the next Keeper history input on this base path and name would pass
+       [--resume] for a session the client never wrote. The binding goes back
+       to the one this claim found, byte for byte but its time, so that input
+       resumes the session it had before. With no binding before the claim it
+       goes back to [Ready] with no turn and no frontier, which a claim plans
+       as it plans no binding. Nothing is published as settled: no session of
+       this run can be continued. *)
+    let release_unsaved ~expected =
+      let restore =
+        match stored_session with
+        | Some binding -> binding
+        | None ->
+          { expected with
+            Session_store.phase = Ready
+          ; turn_count = 0
+          ; context_frontier = None
+          }
+      in
+      Session_store.revert_claim
+        ~base_path
+        ~keeper_name
+        ~expected
+        ~restore
+        ~reverted_at:(Time_compat.now ())
+    in
+    let end_session ~session_id ~turn_id =
+      match session_mode with
+      | Runtime_claude_code.Start_unsaved ->
+        Result.map
+          (fun released -> session_state := released)
+          (release_unsaved ~expected:!session_state)
+      | Runtime_claude_code.Start | Runtime_claude_code.Resume _ ->
+        Result.map
+          (fun settled ->
+             session_state := settled;
+             on_session_settled settled)
+          (settle_session ~session_id ~turn_id)
+    in
     let recovery_failure = ref Session_store.Transport_interrupted in
     let state_persistence_failed = ref false in
     let update_session label transition =
@@ -1571,24 +1625,28 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
            Ok ()
          | Error detail -> Error detail)
     in
+    (* A transient failure of an unsaved run reverts its claim as the run's
+       end does: a transient release would keep this run's tool surface and
+       frontier on the session the claim found, and the next Keeper history
+       input would not resume it. *)
     let settle_failed_claim detail =
       match Session_store.failure_disposition !recovery_failure with
       | Transient ->
         (match !session_state with
          | { phase = (Ready | Settled _ | Recovery_required _); _ } -> Ok ()
          | ({ phase = (Start _ | Active _ | Turn_inflight _); _ } as expected) ->
-           (match
-              Session_store.release_transient
-                ~base_path
-                ~keeper_name
-                ~expected
-                ~failure:!recovery_failure
-                ~released_at:(Time_compat.now ())
-            with
-            | Ok released ->
-              session_state := released;
-              Ok ()
-            | Error detail -> Error detail))
+           let released =
+             match session_mode with
+             | Runtime_claude_code.Start_unsaved -> release_unsaved ~expected
+             | Runtime_claude_code.Start | Runtime_claude_code.Resume _ ->
+               Session_store.release_transient
+                 ~base_path
+                 ~keeper_name
+                 ~expected
+                 ~failure:!recovery_failure
+                 ~released_at:(Time_compat.now ())
+           in
+           Result.map (fun released -> session_state := released) released)
       | Ambiguous | Fatal -> require_recovery detail
     in
     (* Same gap #28101 closed for Codex, on the other official-client path. A
@@ -1615,6 +1673,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
       runtime_label
       (match session_mode with
        | Runtime_claude_code.Start -> "start"
+       | Runtime_claude_code.Start_unsaved -> "start_unsaved"
        | Runtime_claude_code.Resume _ -> "resume")
       (String.length prompt)
       (Option.fold ~none:0 ~some:String.length client_config.Runtime_claude_code.system_prompt)
@@ -1702,15 +1761,12 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
               result.response
         in
         recovery_failure := Session_store.State_persistence_failed;
-        (match settle_session ~session_id ~turn_id with
+        (match end_session ~session_id ~turn_id with
          | Error detail ->
            Error
              (internal_error
                 ("Claude Code host-stop settlement failed: " ^ detail))
-         | Ok settled ->
-           session_state := settled;
-           on_session_settled settled;
-           projected)
+         | Ok () -> projected)
       | Ready | Start _ | Active _ | Recovery_required _ | Settled _ ->
         Error
           (internal_error
@@ -1800,7 +1856,8 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
             ~on_usage_report
             ~position:
               (match session_mode with
-               | Runtime_claude_code.Start -> Keeper_usage_resolution.Fresh
+               | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+                 Keeper_usage_resolution.Fresh
                | Runtime_claude_code.Resume _ -> Keeper_usage_resolution.Resumed)
             ~on_compacted:(fun () -> compacted := true)
             on_event
@@ -1905,14 +1962,15 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
            context_overflow_retry_safe :=
              (match session_mode, official_client_continuation, error with
               | Runtime_claude_code.Resume _, Some _, _ -> false
-              | ( (Runtime_claude_code.Start | Runtime_claude_code.Resume _)
+              | ( ( Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved
+                  | Runtime_claude_code.Resume _ )
                 , (Some _ | None)
                 , Runtime_claude_code.Context_window_exceeded
                     { tool_effect_attempted = false; response_emitted = false; _ } ) ->
                 true
-              | (Runtime_claude_code.Start, (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
-              | (Runtime_claude_code.Start, (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
-              | (Runtime_claude_code.Start, (Some _ | None), (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _))))))))))))))
+              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
+              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
+              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _))))))))))))))
               | (Runtime_claude_code.Resume _, None, Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
               | (Runtime_claude_code.Resume _, None, Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
               | (Runtime_claude_code.Resume _, None, (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _)))))))))))))) -> false);
@@ -1990,7 +2048,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
            recovery_failure := Session_store.Protocol_failed;
            let expected_resumed =
              match session_mode with
-             | Runtime_claude_code.Start -> false
+             | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> false
              | Runtime_claude_code.Resume _ -> true
            in
            let* () =
@@ -2039,11 +2097,8 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
            in
            recovery_failure := Session_store.State_persistence_failed;
            let* () =
-             match settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id with
-             | Ok settled ->
-               session_state := settled;
-           on_session_settled settled;
-               Ok ()
+             match end_session ~session_id:turn.session_id ~turn_id:turn.turn_id with
+             | Ok () -> Ok ()
              | Error detail ->
                Error
                  (internal_error
@@ -2261,13 +2316,13 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
             ~model_input_projection_for:(fun ~minimal_anchor_only ~history_prefix session_mode ->
               let observed callback =
                 match session_mode with
-                | Runtime_claude_code.Start -> callback
+                | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> callback
                 | Runtime_claude_code.Resume _ -> None
               in
               Some
                 (fun ~tools ->
                   let argument_projection = match session_mode with
-                    | Runtime_claude_code.Start ->
+                    | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
                       Option.bind argument_source (fun source ->
                         Host.argument_projection source ~tools ~history_prefix)
                     | Runtime_claude_code.Resume _ -> None in

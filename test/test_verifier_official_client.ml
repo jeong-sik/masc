@@ -287,8 +287,15 @@ candidates = ["forbidden.verifier", "official.verifier"]
       (second.verdict = Some (AR.Approve "read-only fixture receipt"));
     let invocations = records capture |> List.filter (fun row -> member "argv" row <> `Null) in
     check int "two fresh client launches" 2 (List.length invocations);
-    (* An owner keeps its session root, so its second review resumes the
-       session of the first and neither directory is reclaimed. *)
+    (* A review is a sessionless input: the client saves no transcript of it
+       and the session store settles none, so the second review on an
+       owner's fixed session root and name starts its own session too. *)
+    List.iter (fun row ->
+      let argv = member "argv" row |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string in
+      check bool "a review saves no session" true (List.mem "--no-session-persistence" argv);
+      check bool "a review resumes no session" false
+        (List.exists (String.starts_with ~prefix:"--resume") argv)) invocations;
+    (* An owner keeps its session root, so neither directory is reclaimed. *)
     if not owned then
       List.iter (fun row ->
         check bool "every client directory reclaimed" false

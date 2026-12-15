@@ -37,6 +37,7 @@ Keeper 주인은 masc 계정이 없는 Slack 사람이나 채널을 손님으로
   - 일회용 폴더를 `base_path` 로, 일회용 이름을 `keeper_name` 으로 쓴다. Keeper 의 세션, 공식 CLI 세션, 턴 로그, request start, 체크포인트를 쓰지 않는다.
   - 시스템 프롬프트는 손님 안내 프롬프트와 Keeper 페르소나(`effective_instructions`)뿐이다. 작업, 목표, 워크스페이스 기억, 위키, lane 소식, Patchbay carry 는 넣지 않는다.
   - CLI 내장 도구는 `Native_none` 이다. 내장 도구를 끌 수 없는 런타임(Codex)이면 손님 walk 를 돌리지 않는다.
+  - 세션을 서버 HOME 에 저장하는 ACP 클라이언트(Kimi Code, Mistral Vibe)도 손님 walk 를 돌리지 않는다. 손님 말이 walk 뒤에도 그 HOME 에 남는다. 클라이언트를 띄우기 전에 런타임의 ACP driver 로 거절한다.
 - 손님 대화는 스레드마다 masc 가 저장한다. 다음 walk 는 그 대화를 `initial_messages` 로 받는다.
 - 개인 Keeper 의 손님 walk 는 새 권한 요청 `Guest_walk` 로 판정한다. 개인 Keeper 턴과 같은 판정에, 런타임 주인이 Keeper 주인인지를 더한다.
 - 답은 받은 앱(Keeper 앱 또는 공유 앱)의 토큰으로 그 스레드에 한 번 보낸다. 스트리밍과 작업 카드는 없다.
@@ -221,7 +222,7 @@ type walk_owner =
 - 부르는 모양:
   - `run_named` 를 직접 부른다. `initial_messages` 를 넘기기 위해서다.
   - `~base_path`: walk 마다 만드는 임시 폴더. walk 의 switch 가 끝나면 지운다.
-  - `~keeper_name`: `slack-guest-<대화 키 sha256 앞 16자>`. Keeper 이름과 겹치지 않아 Keeper 의 공식 CLI 세션과 ACP pool 자리를 쓰지 않는다. walk 가 끝나면 ACP pool 에서 이 이름을 내보낸다(`evict_keeper`).
+  - `~keeper_name`: `slack-guest-<walk base 경로 sha256 앞 16자>`. Keeper 이름과 겹치지 않아 Keeper 의 공식 CLI 세션과 ACP pool 자리를 쓰지 않는다. walk 가 끝나면 ACP pool 에서 이 이름을 내보낸다(`evict_keeper`). walk 마다 base 를 새로 만드니 같이 도는 두 walk 는 이름도 다르다. 그래서 한 walk 를 정리할 때 다른 walk 의 host 를 닫지 않는다.
   - `~runtime_id`: 호스트 Keeper 에 배정된 런타임.
   - `~required_native_posture:Native_none`.
   - `~system_prompt`: `effective_instructions` 를 `<persona>` 로 감싸 앞에 두고, 손님 안내 프롬프트(`config/prompts/keeper.slack_guest.md`)를 맨 뒤에 둔다. 둘이 어긋나면 안내를 따른다고 안내에 적는다.
@@ -232,6 +233,9 @@ type walk_owner =
   - 공식 CLI 의 작업 폴더와 Muse Code 의 HOME 은 `<설정 폴더>/official-clients/<base 경로 sha256>/<폴더>/<이름 sha256>` 에 생긴다(`keeper_native_cwd.ml:84-88, 141-176`). 손님 walk 는 base 가 walk 마다 새로라, 지우지 않으면 walk 마다 폴더가 하나씩 쌓인다.
   - walk 의 switch 가 끝날 때, 호스트를 내보내고 자식 프로세스가 끝난 뒤 `<설정 폴더>/official-clients/<임시 base sha256>/` 를 통째로 지운다. base 가 walk 마다 달라 그 안은 모두 그 walk 의 것이라 일회용 이름은 필요 없다.
   - 이 폴더를 먼저 지우고 임시 base 를 나중에 지운다. 폴더 이름이 임시 base 의 실제 경로에서 나오기 때문이다.
+  - ACP 호스트가 TMPDIR 에 만든 폴더는 그 호스트의 자식 프로세스를 거둔 뒤 지운다. 작업 폴더, Antigravity 의 `--gemini-dir`, Grok Build·Muse Code 의 HOME 이다.
+  - `evict_keeper` 는 일회용 이름으로 띄운 호스트가 모두 어떻게 끝났는지 돌려준다. 턴이 오류로 먼저 닫은 호스트도 들어간다.
+  - 끝나지 않은 호스트가 있거나 호스트 폴더가 남으면, 설정 폴더와 임시 base 를 지우지 않는다. 남은 base 는 서버가 켜질 때 지운다.
   - Muse Code 는 시작할 때마다 운영자 로그인 링크를 HOME 에 새로 놓는다(:33-38). 그래서 새 HOME 이어도 로그인은 이어진다.
   - 지울 때 링크를 따라가지 않는다. 링크는 링크 자체만 지우고, 링크가 가리키는 폴더 안으로 들어가지 않는다. 운영자 로그인이 지워지지 않는다. `<설정 폴더>/official-clients/` 밖의 경로는 지우지 않고 거절한다.
 - 임시 base 는 `<base>/.masc/keepers/<keeper>/slack-guests/walks/<walk id>/` 에 만든다. 자리를 하나로 정해 두어야 남은 것을 찾을 수 있다.
@@ -343,6 +347,7 @@ end
 - 손님이 Slack 승인 버튼을 누르는 일. 손님 walk 의 도구 호출이 승인을 물으면 거절한다.
 - 남이 빌려준 런타임에서 손님에게 답하는 일(사용자 결정).
 - Codex 런타임에서 손님에게 답하는 일. 내장 도구를 끌 수 없다.
+- Kimi Code, Mistral Vibe 런타임에서 손님에게 답하는 일. 세션이 서버 HOME 에 남는다.
 - 홈 탭과 주변 메시지로 손님이 Keeper 를 깨우는 일.
 - 시간이 지났다고 손님 말이나 손님 대화를 지우는 일.
 - 주인이 대시보드에서 손님 대화를 읽는 화면.
@@ -377,7 +382,7 @@ end
   - 설정 폴더의 `keepers/` 아래. 새 이름이 생기지 않는다.
 - 채널에서 손님이 Keeper 를 한 번 부르고, 같은 스레드에 언급 없이 두 번 더 씀 → 셋 다 답이 오고, 셋째 답이 첫째 질문을 안다. 다른 스레드 → 모른다.
 - 허락 취소 뒤 받은편지함에 남은 손님 말 → walk 가 시작할 때 다시 판정해 거절한다.
-- 빌린 런타임으로 도는 개인 Keeper, Codex 런타임 → 손님은 「지금은 답할 수 없습니다」를 받는다.
+- 빌린 런타임으로 도는 개인 Keeper, Codex 런타임, Kimi Code·Mistral Vibe 런타임 → 손님은 「지금은 답할 수 없습니다」를 받는다.
 - 서버를 손님 walk 도중 다시 켬 → 답이 한 번만 가거나, 가지 않는다. 두 번 가지 않는다.
 - 손님 말 셋을 빠르게 이어 보냄 → 받은 순서대로 하나씩 답한다. 한 말에 답이 두 번 가지 않는다.
 - 첫 답이 나가기 전에 같은 스레드에 언급 없이 한 번 더 씀 → 그 말도 받은편지함에 들어가 답을 받는다.

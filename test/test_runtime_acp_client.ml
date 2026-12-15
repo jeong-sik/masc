@@ -3102,6 +3102,11 @@ sys.stdin.read()
         ]))
 ;;
 
+let closed = function
+  | Runtime_acp_client.Closed -> true
+  | Runtime_acp_client.Child_not_reaped | Runtime_acp_client.Host_folders_left _ -> false
+;;
+
 let test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir () =
   let tmp = Filename.temp_dir "acp-e2e-" "" in
   let grandchild_pid_file = Filename.concat tmp "grandchild.pid" in
@@ -3250,7 +3255,10 @@ for line in sys.stdin:
           (perms |> member "9002" |> member "optionId" |> to_string_option);
         let gpid = int_of_string (String.trim (read_file_text grandchild_pid_file)) in
         check bool "grandchild alive before close" true (pid_alive gpid);
-        Runtime_acp_client.close client;
+        check bool "the close reaps the child and removes its --gemini-dir" true
+          (closed (Runtime_acp_client.close_awaiting_reap client));
+        check bool "a second close finds the child reaped" true
+          (closed (Runtime_acp_client.close_awaiting_reap client));
         (* Wait briefly for OS reaping of grandchild process group *)
         let rec wait_dead attempts =
           if not (pid_alive gpid) || attempts <= 0
@@ -3262,6 +3270,246 @@ for line in sys.stdin:
         wait_dead 40;
         check bool "PGID reaping killed grandchild on close" false (pid_alive gpid);
         check bool "PID-tagged --gemini-dir cleaned up on close" false (Sys.file_exists gdir))))
+;;
+
+(* An ACP agent that answers [initialize] and nothing else. With
+   [ignore_term] it outlives SIGTERM and the end of its stdin, so only the
+   process manager's SIGKILL ends it. *)
+let write_initialize_only_agent ~ignore_term path =
+  let body =
+    Printf.sprintf
+      {|#!/usr/bin/env python3
+import json, signal, sys, time
+
+if %s:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg.get("id"), "result": {
+            "protocolVersion": 1, "agentCapabilities": {}}}) + "\n")
+        sys.stdout.flush()
+
+if %s:
+    time.sleep(60)
+|}
+      (if ignore_term then "True" else "False")
+      (if ignore_term then "True" else "False")
+  in
+  Out_channel.with_open_text path (fun oc -> output_string oc body)
+;;
+
+let start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ?remove_with_host ~keeper_name () =
+  let cfg =
+    { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+      cli_path = "python3"
+    ; args = [ script ]
+    }
+  in
+  match
+    Runtime_acp_client.start
+      ~sw
+      ~proc_mgr
+      ~clock
+      ~config:cfg
+      ?remove_with_host
+      ~on_host_event:(Keeper_acp_runtime.For_testing.observe_host ~keeper_name)
+      ()
+  with
+  | Ok client -> client
+  | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_client.error_to_string err)
+;;
+
+(* Longer than the client's reap wait (its 5s reap grace plus one second),
+   so the process manager's SIGKILL comes after the wait gives up. *)
+let grace_past_the_reap_wait = 8.0
+
+(* A host closed by anyone but the Keeper's eviction, as a turn error or a
+   rollover closes it, still reaches the Keeper's eviction: a child that
+   outlived the close's wait is reported under the Keeper's name until it
+   is reaped. *)
+let test_an_unreaped_host_is_reported_under_its_keeper_name () =
+  let tmp = Filename.temp_dir "acp-unreaped-" "" in
+  let script = Filename.concat tmp "mock_acp.py" in
+  write_initialize_only_agent ~ignore_term:true script;
+  let keeper_name = "acp-unreaped-host" in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr =
+        Runtime_acp_client.foreground_process_mgr
+          ~clock
+          ~grace_seconds:grace_past_the_reap_wait
+          ()
+      in
+      Eio.Switch.run (fun sw ->
+        let client = start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ~keeper_name () in
+        check bool "the close gives up on a child that ignores SIGTERM" true
+          (match Runtime_acp_client.close_awaiting_reap client with
+           | Runtime_acp_client.Child_not_reaped -> true
+           | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
+        check bool "the Keeper's eviction finds a host that has not ended" true
+          (match Keeper_acp_runtime.evict_keeper ~keeper_name with
+           | Runtime_acp_client.Child_not_reaped -> true
+           | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
+        check bool "the SIGKILL after the grace lets a later close see it reaped" true
+          (closed (Runtime_acp_client.close_awaiting_reap client));
+        check bool "the Keeper's eviction then finds every host ended" true
+          (closed (Keeper_acp_runtime.evict_keeper ~keeper_name)))))
+;;
+
+(* A folder made for a host that its removal leaves is part of how the host
+   ended, for its close and for the Keeper's eviction, once. *)
+let test_a_host_folder_left_is_reported_under_its_keeper_name () =
+  if Unix.geteuid () = 0
+  then (
+    prerr_endline
+      "skipped: root removes a folder whose mode is 0o500, so no removal is left";
+    skip ());
+  let tmp = Filename.temp_dir "acp-folder-left-" "" in
+  let script = Filename.concat tmp "mock_acp.py" in
+  write_initialize_only_agent ~ignore_term:false script;
+  let host_folder = Filename.concat tmp "host-folder" in
+  let locked = Filename.concat host_folder "locked" in
+  Unix.mkdir host_folder 0o700;
+  Unix.mkdir locked 0o700;
+  Out_channel.with_open_bin (Filename.concat locked "kept") (fun oc -> output_string oc "kept");
+  Unix.chmod locked 0o500;
+  let keeper_name = "acp-host-folder-left" in
+  let left_host_folder = function
+    | Runtime_acp_client.Host_folders_left ({ path; detail = _ }, []) -> String.equal path host_folder
+    | Runtime_acp_client.Host_folders_left (_, _ :: _)
+    | Runtime_acp_client.Closed
+    | Runtime_acp_client.Child_not_reaped -> false
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.chmod locked 0o700;
+      rm_rf tmp)
+    (fun () ->
+       Eio_main.run (fun env ->
+         let clock = Eio.Stdenv.clock env in
+         let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
+         Eio.Switch.run (fun sw ->
+           let client =
+             start_mock_host
+               ~sw
+               ~proc_mgr
+               ~clock
+               ~tmp
+               ~script
+               ~remove_with_host:[ host_folder ]
+               ~keeper_name
+               ()
+           in
+           check bool "the close names the folder that stayed" true
+             (left_host_folder (Runtime_acp_client.close_awaiting_reap client));
+           check bool "the Keeper's eviction names it too" true
+             (left_host_folder (Keeper_acp_runtime.evict_keeper ~keeper_name));
+           check bool "a second eviction has nothing more to report" true
+             (closed (Keeper_acp_runtime.evict_keeper ~keeper_name));
+           check bool "the folder is where its removal left it" true
+             (Sys.file_exists (Filename.concat locked "kept")))))
+;;
+
+(* A folder one host of a name left is kept while another host of that
+   name still runs, and the eviction after that host ends names it. *)
+let test_a_folder_left_waits_for_the_running_host () =
+  let keeper_name = "acp-folder-left-while-running" in
+  let observe = Keeper_acp_runtime.For_testing.observe_host ~keeper_name in
+  let left = { Runtime_acp_client.path = "/host-folder"; detail = "kept" } in
+  Eio_main.run (fun _env ->
+    observe Runtime_acp_client.Host_began;
+    observe Runtime_acp_client.Host_began;
+    observe (Runtime_acp_client.Host_ended (Error (left, [])));
+    check bool "the eviction finds a host still running" true
+      (match Keeper_acp_runtime.evict_keeper ~keeper_name with
+       | Runtime_acp_client.Child_not_reaped -> true
+       | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
+    observe (Runtime_acp_client.Host_ended (Ok ()));
+    check bool "once it ends, the eviction names the folder the other left" true
+      (match Keeper_acp_runtime.evict_keeper ~keeper_name with
+       | Runtime_acp_client.Host_folders_left ({ path; detail = _ }, []) ->
+         String.equal path left.path
+       | Runtime_acp_client.Host_folders_left (_, _ :: _)
+       | Runtime_acp_client.Closed
+       | Runtime_acp_client.Child_not_reaped -> false);
+    check bool "a later eviction has nothing to report" true
+      (closed (Keeper_acp_runtime.evict_keeper ~keeper_name)))
+;;
+
+let with_environment bindings f =
+  let previous = List.map (fun (name, _) -> name, Sys.getenv_opt name) bindings in
+  List.iter (fun (name, value) -> Unix.putenv name value) bindings;
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun (name, value) ->
+           match value with
+           | Some value -> Unix.putenv name value
+           | None -> Unix.unsetenv name)
+        previous)
+    f
+;;
+
+(* A removal that raises an exception that is not a file system error still
+   ends the host: the close and the Keeper's eviction name the folder with
+   the exception as its detail, and the exception fails the host's switch
+   after the reap is resolved. A test executable's [Fs_compat] refuses to
+   remove a path under [HOME] with [Test_isolation_breach], which is such
+   an exception. *)
+let test_a_removal_that_raises_still_ends_the_host () =
+  let tmp = Filename.temp_dir "acp-removal-raises-" "" in
+  let script = Filename.concat tmp "mock_acp.py" in
+  write_initialize_only_agent ~ignore_term:false script;
+  let home = Filename.concat tmp "home" in
+  let host_folder = Filename.concat home "host-folder" in
+  Unix.mkdir home 0o700;
+  Unix.mkdir host_folder 0o700;
+  let keeper_name = "acp-removal-raises" in
+  let breach_left = function
+    | Runtime_acp_client.Host_folders_left ({ path; detail }, []) ->
+      String.equal path host_folder
+      && String_util.contains_substring detail "remove_tree blocked under HOME"
+    | Runtime_acp_client.Host_folders_left (_, _ :: _)
+    | Runtime_acp_client.Closed
+    | Runtime_acp_client.Child_not_reaped -> false
+  in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
+      let outcome = ref None in
+      (match
+         Eio.Switch.run (fun sw ->
+           let client =
+             start_mock_host
+               ~sw
+               ~proc_mgr
+               ~clock
+               ~tmp
+               ~script
+               ~remove_with_host:[ host_folder ]
+               ~keeper_name
+               ()
+           in
+           outcome
+           := Some
+                (with_environment
+                   [ "HOME", home; "MASC_TEST_ALLOW_HOME_BASE_PATH", "" ]
+                   (fun () -> Runtime_acp_client.close_awaiting_reap client)))
+       with
+       | () -> fail "the removal's exception did not fail the host's switch"
+       | exception Fs_compat.Test_isolation_breach _ -> ());
+      check bool "the close names the folder, with the exception as its detail" true
+        (Option.fold ~none:false ~some:breach_left !outcome);
+      check bool "the Keeper's eviction names it too" true
+        (breach_left (Keeper_acp_runtime.evict_keeper ~keeper_name));
+      check bool "the folder stays" true (Sys.file_exists host_folder)))
 ;;
 
 (* An agent that restores a long session sends nothing until it answers
@@ -9164,6 +9412,14 @@ let () =
             test_pool_drain_finishes_after_client_close_failure
         ; test_case "mock ACP child PGID reap, sessionId perm check & PID-tagged gemini dir" `Quick
             test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir
+        ; test_case "an unreaped host is reported under its Keeper name" `Slow
+            test_an_unreaped_host_is_reported_under_its_keeper_name
+        ; test_case "a host folder left is reported under its Keeper name" `Quick
+            test_a_host_folder_left_is_reported_under_its_keeper_name
+        ; test_case "a removal that raises still ends the host" `Quick
+            test_a_removal_that_raises_still_ends_the_host
+        ; test_case "a folder left waits for the running host" `Quick
+            test_a_folder_left_waits_for_the_running_host
         ; test_case "a slow session/new is not failed" `Quick
             test_slow_session_new_is_not_failed
         ; test_case "initialize requires a supported protocol version" `Quick

@@ -1203,7 +1203,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-async function run(tuned, missedCue = false) {
+async function run(tuned, scenario = null) {
   const els = new Map();
   const makeEl = (id) => {
     const classes = new Set();
@@ -1310,7 +1310,7 @@ async function run(tuned, missedCue = false) {
     Error,
     encodeURIComponent,
     setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
-    clearTimeout: () => {},
+    clearTimeout: id => { scheduledTimeouts[id - 1].cleared = true; },
     setInterval: () => 1,
     RadioPlayer: {
       setOnTrackEnded: (fn) => { onTrackEnded = fn; },
@@ -1347,6 +1347,11 @@ async function run(tuned, missedCue = false) {
     },
   };
   ctx.window = ctx;
+  const stream = {};
+  if (scenario === "push") ctx.EventSource = class {
+    addEventListener(kind, callback) { stream[kind] = callback; }
+    close() {}
+  };
   vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
   await new Promise((r) => setTimeout(r, 20));
 
@@ -1363,13 +1368,20 @@ async function run(tuned, missedCue = false) {
 
   // No push or periodic snapshot arrives during the entire short introduction.
   const heard = [];
-  if (missedCue) {
-    Object.assign(onAirResponses[1].playing, { elapsed: 164, remaining: 16 });
+  const extend = scenario === "extended";
+  if (scenario) {
+    let elapsed = 0;
+    ctx.performance = { now: () => elapsed };
+    Object.assign(onAirResponses[1].playing, { elapsed: 164, remaining: 16, ends_at: 180 });
     onAirResponses[1].up_next = [];
-    onAirResponses[2].playing = {
+    onAirResponses.splice(2, 0, {
+      ...onAirResponses[1],
+      playing: { ...onAirResponses[1].playing, remaining: extend ? 90 : 4, ends_at: extend ? 266 : 180 },
+    });
+    onAirResponses[3].playing = {
       id: "brief", kind: "voice", title: "DJ", speaker: "DJ", duration: 3.9, elapsed: 0.2, remaining: 3.7,
     };
-    ctx.RadioPlayer.sync = data => { heard.push(data.playing?.id); };
+    ctx.RadioPlayer.sync = data => { heard.push(data.playing?.id); elapsed = 15000; };
   }
   // Simulate a provider yielding control to the live clock.
   assert.strictEqual(typeof onTrackEnded, "function");
@@ -1377,13 +1389,42 @@ async function run(tuned, missedCue = false) {
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 2);
   const t1 = scheduledTimeouts[scheduledTimeouts.length - 1];
-  if (missedCue) {
+  if (scenario) {
     assert.ok(t1, "a live track needs a boundary read even before the next voice is announced");
     const cut = onAirResponses[1].playing.remaining;
-    assert.ok(t1.ms >= cut * 1000 && t1.ms < (cut + onAirResponses[2].playing.duration) * 1000);
-    t1.fn();
+    assert.ok(t1.ms >= cut * 1000 && t1.ms < (cut + onAirResponses[3].playing.duration) * 1000);
+    onTrackEnded();
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepStrictEqual(heard, ["seg-t1", "brief"]);
+    assert.strictEqual(onAirCalls, 3);
+    const next = scheduledTimeouts.filter(t => !t.cleared);
+    assert.strictEqual(next.length, 1);
+    if (extend) {
+      assert.notStrictEqual(next[0], t1);
+      t1.fn(); // Already dispatched when the old timer was cancelled.
+      assert.strictEqual(onAirCalls, 3);
+    } else {
+      assert.strictEqual(next[0], t1);
+    }
+    if (scenario === "push") {
+      const fetch = ctx.fetch;
+      let release;
+      const reads = [];
+      ctx.fetch = (url, opts) => {
+        if (!url.startsWith("/on-air")) return fetch(url, opts);
+        reads.push(opts.signal);
+        return new Promise(resolve => { release = () => resolve(fetch(url, opts)); });
+      };
+      stream.cue({data: JSON.stringify({reason: "segment_start"})});
+      scheduledTimeouts.at(-1).fn();
+      next[0].fn();
+      assert.strictEqual(reads.length, 1);
+      assert.ok(!reads[0].aborted, "the predicted handover must leave the actual cue read alive");
+      release();
+    } else {
+      next[0].fn();
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(heard, ["seg-t1", "seg-t1", "brief"]);
     return;
   }
   assert.strictEqual(t1.ms, 1380, `expected 1380ms handoverTimer, got ${t1.ms}`);
@@ -1412,7 +1453,8 @@ async function run(tuned, missedCue = false) {
   }
 }
 
-run(true).then(() => run(false)).then(() => run(true, true))
+run(true).then(() => run(false)).then(() => run(true, "missed"))
+  .then(() => run(true, "extended")).then(() => run(true, "push"))
   .then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_a = subprocess.run(

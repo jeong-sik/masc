@@ -92,7 +92,14 @@
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
-      refreshOnAir();
+      const boundary = ssePlaylistPending && handoverTimer;
+      const read = refreshOnAir();
+      if (boundary) {
+        boundary.read = read;
+        read.finally(() => {
+          if (boundary.read === read) boundary.read = null;
+        });
+      }
       if (ssePlaylistPending) {
         ssePlaylistPending = false;
         refreshPlaylist(null);
@@ -265,9 +272,13 @@
     syncSseUi("polling");
   }
 
-  function forgetPlayback() {
-    if (handoverTimer) window.clearTimeout(handoverTimer);
+  function cancelHandover() {
+    if (handoverTimer) window.clearTimeout(handoverTimer.handle);
     handoverTimer = null;
+  }
+
+  function forgetPlayback() {
+    cancelHandover();
     latestSnapshot = null;
     lastOnAir = null;
     lastOnAirReceivedAt = 0;
@@ -714,10 +725,6 @@
   }
 
   function scheduleHandover(data, handoffDrift) {
-    if (handoverTimer) {
-      window.clearTimeout(handoverTimer);
-      handoverTimer = null;
-    }
     const remSec = (data.state === "live" && data.playing && Number.isFinite(data.playing.remaining))
       ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
       : null;
@@ -732,16 +739,28 @@
       // The next station spot can begin between polls without a queued item.
       || (data.state === "waiting" && !data.playing && lastPlayingSegId !== null)
       || tunedWaiting;
-    if (waitingForHandover) {
-      const waitMs = (remSec !== null && remSec > 0)
-        ? Math.min(0x7fffffff, Math.ceil(remSec * 1000) + 180)
-        : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
-      const scheduledChannel = channelSeq;
-      handoverTimer = window.setTimeout(() => {
-        handoverTimer = null;
-        if (!pageSuspended && scheduledChannel === channelSeq) refreshOnAir();
-      }, waitMs);
-    }
+    if (!waitingForHandover) return cancelHandover();
+    const waitMs = (remSec !== null && remSec > 0)
+      ? Math.min(0x7fffffff, Math.ceil(remSec * 1000) + 180)
+      : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
+    const plan = {
+      channelSeq, channel: data.channel?.id, id: data.playing?.id, end: data.playing?.ends_at,
+      due: (window.performance?.now?.() ?? Date.now()) + waitMs,
+    };
+    // Remaining time was sampled on the server. A late response must not
+    // move the same cut back by another network round trip.
+    const old = handoverTimer;
+    if (old && plan.id && Number.isFinite(plan.end) && plan.channelSeq === old.channelSeq
+        && plan.channel === old.channel && plan.id === old.id && plan.end === old.end
+        && plan.due >= old.due) return;
+    cancelHandover();
+    handoverTimer = plan;
+    plan.handle = window.setTimeout(() => {
+      if (handoverTimer !== plan) return;
+      handoverTimer = null;
+      // A real segment cue can already have started the very read we need.
+      if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir();
+    }, waitMs);
   }
 
   function renderOnAir(data, syncOptions, handoffDrift) {
@@ -1514,8 +1533,7 @@
       if (event?.discardSnapshot) {
         latestSnapshot = null;
         lastOnAir = null;
-        if (handoverTimer) window.clearTimeout(handoverTimer);
-        handoverTimer = null;
+        cancelHandover();
         $("np-title").textContent = "Tuning...";
         $("np-kind").textContent = "";
         $("np-speaker").textContent = "";

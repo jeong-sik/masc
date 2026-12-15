@@ -88,14 +88,14 @@
     }
   }
 
-  function scheduleSseRefresh(mySeq, reason) {
+  function scheduleSseRefresh(mySeq, reason, programmeMusic = false) {
     if (reason === "segment_start" || reason === "segment_end") ssePlaylistPending = true;
     // Queue and buffer updates leave the current audio valid. An actual
     // handoff or control change still invalidates every earlier snapshot.
     if (!["station_buffer", "interval_ready", "panel_backchannel", "panel_reply", "speak", "play_track"].includes(reason)) {
       cancelAirReads();
     }
-    const musicCut = reason === "music_exit"
+    const musicCut = programmeMusic || reason === "music_exit"
       || (lastOnAir?.playing?.programme_music && (reason === "segment_start" || reason === "segment_end"));
     if (sseRefreshTimer && !musicCut) return;
     if (sseRefreshTimer) window.clearTimeout(sseRefreshTimer);
@@ -174,7 +174,7 @@
         // The next beat can arrive before a round trip to /on-air.
         // Cut only a matching deck. A poll still owns the next speaker.
         if (reason === "music_exit") window.RadioPlayer?.musicExit?.(parsed);
-        scheduleSseRefresh(mySeq, reason);
+        scheduleSseRefresh(mySeq, reason, parsed?.programme_music === true);
         if (category === "config") {
           refreshStation();
         }

@@ -61,6 +61,7 @@
   let voiceSource = null;
   let voiceClock = null;
   let programmeDeck = null;
+  const programmeExits = new Map();
   let observation = null;
   let continuousVoice = null;
   let completedVoiceSeq = null;
@@ -2049,7 +2050,15 @@
   // A theme is a live instrumental. Never scan it for words, stretch it
   // or protect its tail over a presenter. The station may move its exit
   // earlier while the recording is still downloading.
-  function programmePlayback(initial) {
+  function programmeSlot(part) {
+    if (!part?.programme_music) return part;
+    const exit = programmeExits.get(activeChannelId);
+    if (!exit || exit.id !== part.id || !Number.isFinite(part.started_at)
+        || exit.end < part.started_at || exit.end >= part.ends_at) return part;
+    return { ...part, ends_at: exit.end, remaining: exit.end - part.started_at - part.elapsed };
+  }
+
+  function programmePlayback(initial, openingMark) {
     let clock = initial;
     let schedule;
     return {
@@ -2060,8 +2069,11 @@
         schedule?.();
       },
       start(ctx, decoded, mySeq) {
-        const offset = Math.max(0, clock.position());
-        if (offset >= Math.min(clock.end, decoded.duration)) return;
+        const live = Math.max(0, clock.position());
+        if (live >= Math.min(clock.end, decoded.duration)) return;
+        // Preserve the opening attack for listeners already tuned at the
+        // boundary. The station's deadline still wins over the trailing notes.
+        const offset = live < openingMark ? 0 : live;
         const at = ctx.currentTime;
         const src = ctx.createBufferSource();
         const level = ctx.createGain();
@@ -2108,7 +2120,10 @@
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    if (instrumental) programmeDeck = programmePlayback(clock);
+    if (instrumental) {
+      const openingMark = fromStart && instrumental.kind === "opening" ? instrumental.talk_at : 0;
+      programmeDeck = programmePlayback(clock, openingMark);
+    }
     const rejoin = !instrumental && !fromStart && observation?.recovered && observation.id === activeSegId
       && observation.channel === activeChannelId ? observation.joined : null;
     // Keep a confirmed successor while a possible silent lead is decoding.
@@ -3066,13 +3081,16 @@
       return muted;
     },
     musicExit(event) {
+      if (!event || event.channel !== activeChannelId || typeof event.music_id !== "string"
+          || !Number.isFinite(event.ends_at)) return;
+      // A cue can overtake a protected voice or a cached Tune In card.
+      // Keep just the current station exit per channel across deck teardown.
+      const previous = programmeExits.get(event.channel);
+      const id = event.music_id;
+      const end = previous?.id === id ? Math.min(previous.end, event.ends_at) : event.ends_at;
+      programmeExits.set(event.channel, { id, end });
       const part = lastSyncOnAir?.playing;
-      if (!programmeDeck || !part?.programme_music || part.id !== activeSegId
-          || event?.channel !== activeChannelId || event.music_id !== activeSegId
-          || !Number.isFinite(event.ends_at) || !Number.isFinite(part.started_at)
-          || event.ends_at < part.started_at) return;
-      programmeDeck.update({ ...part, ends_at: event.ends_at,
-        remaining: event.ends_at - part.started_at - part.elapsed });
+      if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
@@ -3374,7 +3392,7 @@
       }
 
       if (fresh && segHasVoice && sameSong && programmeDeck && seg.programme_music) {
-        programmeDeck.update(seg);
+        programmeDeck.update(programmeSlot(seg));
       }
       // Reconnects can arrive in the trailing silence after natural completion.
       if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
@@ -3423,7 +3441,7 @@
       activeStageYtId = stageYtKey;
       activeDeckKey = desiredDeckKey;
       activeFallbackMeta = null;
-      const clock = playbackClock(seg);
+      const clock = playbackClock(programmeSlot(seg));
       startMeterLoop();
 
       const clearOnError = () => {
@@ -3452,7 +3470,7 @@
         };
         playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, {
           panelHandoff, musicIntro, bus, national: window.RadioWeather?.nationalFor(seg),
-          instrumental: seg.kind === "spot" && Boolean(seg.programme_music),
+          instrumental: seg.kind === "spot" && seg.programme_music,
         }).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });

@@ -627,7 +627,7 @@ test("a programme opening follows the music fader and never stretches to save no
   await flush();
   const { source, offset, rates } = starts[0];
   assert.equal(source.to.to, mixer.input("music"));
-  assert.equal(offset, 1);
+  assert.equal(offset, 0);
   assert.deepEqual(rates, []);
   advance(2);
   radio.sync(station(13, programme(3, 3.5, "opening")));
@@ -663,6 +663,51 @@ test("a station cut can beat the next poll, including while decoding, for its ow
   r.radio.sync(station(12.21, programme(2.21, 52)));
   assert.equal(source.until, 2.25);
   assert.equal(r.starts.length, 1);
+});
+
+test("an opening first heard mid-show follows the live clock", async () => {
+  const r = receiver();
+  r.radio.sync(station(12, programme(2, 16, "opening")));
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  assert.equal(r.starts[0].offset, 2);
+});
+
+test("a signal shortened behind an audible line keeps its cut through the deferred handoff", async () => {
+  const r = receiver();
+  r.radio.sync(station(6, null));
+  r.radio.sync(station(7, voice(3, 0)));
+  await flush();
+  r.advance(1.5);
+  r.decodes.shift()(speech(3));
+  await flush();
+  r.advance(1.5);
+  assert.equal(r.radio.sync(station(10, programme(0), "intro")), "deferred");
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 12.25 });
+  r.advance(.2);
+  r.starts[0].source.onended();
+  await flush();
+  r.decodes.shift()(speech(52));
+  await flush();
+  assert.equal(r.starts[1].source.until, 5.25);
+});
+
+test("stop and tune from a cached card respect a cut received while stopped", async () => {
+  const r = receiver();
+  const old = station(10, programme(0));
+  r.radio.sync(old);
+  await flush();
+  r.decodes.shift()(speech(52));
+  await flush();
+  r.radio.toggleTune();
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 12.25 });
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 13 });
+  r.advance(.5);
+  r.radio.toggleTune();
+  r.radio.sync(old, .5);
+  await flush();
+  assert.equal(r.starts.at(-1).source.until, 2.25);
 });
 
 test("a cut received while decoding the signal suppresses the next strike and preserves a reply", async () => {

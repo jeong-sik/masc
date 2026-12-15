@@ -2447,7 +2447,8 @@ class AirEngine:
             if cur:
                 buffer.clear()
                 self._idle_since.pop(ch.id, None)
-                self.notify_change(ch.id, "segment_start")
+                self.notify_change(ch.id, "segment_start", data={"programme_music": True}
+                                   if cur["audio_file"] in self.music.library else None)
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
         if (not cur and ended_song and key and self.breaks and self.store.next_queued(ch.id)

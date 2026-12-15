@@ -68,13 +68,20 @@ interface EventProps {
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
+  playing?: boolean
   remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
   open: boolean
   toggle: (id: string) => void
 }
 
-export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult,
+export function eventStatus(row: TimelineRow) {
+  if (row.flow === 'in' || row.flow === 'out') return receiptStatus[row.receipt.state]
+  if (row.flow === 'patch') return row.status
+  return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
+}
+
+export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, playing,
   patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
@@ -87,8 +94,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
     : receipt?.service === 'webhook' ? addonSettingsPath(receipt.installation)
       : receipt ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
   const settingsTitle = row.flow === 'tool' || row.flow === 'change' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
-  const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
-    : row.flow === 'decision' || row.flow === 'change' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
+  const status = eventStatus(row)
   const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
     ? row.request : undefined
   const Outcome = outcome !== 'signal' && outcomeIcon[outcome]
@@ -102,7 +108,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
     .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined}
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${playing ? 'step' : undefined}
       data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>

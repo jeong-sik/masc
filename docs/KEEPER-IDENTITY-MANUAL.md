@@ -212,6 +212,12 @@ outside this view.
    timestamp to check elapsed time. Select **필터 접기** for more space or
    **한 열** for a single chronological feed. On mobile, tap the work title
    to open item selection, search and details.
+5. In the work comparison, the colored dot marks the latest event's time.
+   Select **기록 재생** to follow the displayed, dated events from oldest to
+   newest. Playback runs locally and keeps decisions read-only. Pause to
+   step between records. Select **재생 종료** to answer a request. Switching
+   work items or filters also stops playback. On larger screens, **참조 정보**
+   beside the title reveals repeated Task and Goal links and request IDs.
 
 #### Respond and check the outcome
 

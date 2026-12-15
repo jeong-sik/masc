@@ -1110,6 +1110,18 @@ unplayed introductions. An announced song survives removal and restart unless
 it would now overrun the shift or a spot, or its required source is unavailable.
 With `one_song_ahead`, a different song in review also holds the only slot.
 
+Optionally set `"before_panel": true` in this file. While the station is
+holding an unheard opening exchange and the announcement threshold has
+elapsed, one reserve introduction and its song may precede the first question.
+Both must fit within the existing preparation window. Due adverts and
+campaigns play first, even before the announcement threshold. The reserve
+excludes catalogue IDs declared as the same recording as a station master.
+A completed exchange
+takes the next cut if the introduction has yet to air. Once announced,
+the exact recording keeps its place ahead of the conversation across
+restart, subject to the same deadline and source checks. A live question,
+guest response or follow-up never opens this window. The default is off.
+
 Selection uses this channel's past broadcast days. A reviewer must have
 approved the exact external recording and its introduction, and both must
 have played to completion. Today's music, reserved selections and station

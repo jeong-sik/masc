@@ -359,7 +359,7 @@ class AirEngine:
         self._block_closing: dict[str, tuple[str, bool]] = {}
         self.weather = WeatherDesk()
         self.traffic = TrafficDesk()
-        self.reserve = MusicReserve()
+        self.reserve = MusicReserve(config.data_dir)
         self._updated_reports: set[str] = set()
         self._spot_streak: dict[str, int] = {}
         # Remember an opted-in reel across restarts. A missing file is not
@@ -2313,12 +2313,19 @@ class AirEngine:
                 and not self._scheduled_conflict(ask["guest"], ch.id, int(start), math.ceil(finish)))
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
-                  host: str | None, start: int) -> tuple[dict | None, bool]:
+                  host: str | None, start: int, *, hold_panel: bool = False) -> tuple[dict | None, bool]:
         missed_answer = False
         with self.store.transaction():
             # A host can reclaim a station break directly between clock ticks.
             self.expire_queue(now)
             while (seg := self.store.next_queued(ch.id)) is not None:
+                # A skipped introduction or an expired song can expose a
+                # private question at this same cut. Check the surviving head.
+                if hold_panel and key and host and seg["thread_id"] and not seg["is_panel"]:
+                    st = self.config.station
+                    lead = self._panel_lead(ch, st, seg, host, key, now, end)
+                    if lead > 0 and (fill := self._start_station_break(ch, st, now, key, end, panel_lead=lead)):
+                        return fill, False
                 stale_notice = self._idle_notice(seg) and (
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
@@ -2434,20 +2441,39 @@ class AirEngine:
         return self.music.start(cue, now=now, until=limit, programme=key,
                                 station=st.name, opening_at=start)
 
+    def _booked_music_exit(self, ch, st, key, cut, end, panel_lead):
+        # A reel can change while a signal is playing. A booked spot can
+        # claim the beat even when the song would overrun that same spot.
+        reel = self.breaks
+        if not reel or reel.suspended:
+            return False
+        tz = st.tz()
+        if not any(c.rotation.due_at(cut, tz) is not None for c in reel.short):
+            return False
+        if panel_lead is not None:
+            return panel_lead > 0 and self.reserve.panel_booking(self, ch, cut, panel_lead) is not None
+        return (not self.listener_has_priority(ch, cut, for_fill=True)
+                and self._timed_spot_due(ch, st, cut, end, key))
+
     def _music_exit(self, cur, ch, st, key, now, end, host):
         cue = self.music.library.get(cur["audio_file"])
         if not cue or not playing_at(cur, now) or cur["programme_key"] != key:
             return
         head = self.store.next_queued(ch.id)
-        if head:
-            if not self._matches_programme(head, ch, key, now):
-                return
-            if host and self._panel_lead(ch, st, head, host, key, now, end) > 0:
-                return
-        elif cue.kind is MusicKind.OPENING or not self.reserve.hint(self, ch.id, now):
+        if head and not self._matches_programme(head, ch, key, now):
             return
+        lead = self._panel_lead(ch, st, head, host, key, now, end) if head and host else 0
         cut = self.music.next_handoff(cur, now)
-        if cut < cur["ends_at"] and self.store.end_music_at(cur["id"], cut):
+        if cut >= cur["ends_at"]:
+            return
+        if not head or lead > 0:
+            if cue.kind is MusicKind.OPENING:
+                return
+            remaining = lead - (cut - now) if head else None
+            if (not self._booked_music_exit(ch, st, key, cut, end, remaining)
+                    and (ch.id not in self.reserve.prepared or not self.reserve.ready_at_cut(self, ch, key, now, cut))):
+                return
+        if self.store.end_music_at(cur["id"], cut):
             cur["ends_at"] = cut
             if self._next_boundary is None or cut < self._next_boundary:
                 self._next_boundary = cut
@@ -2616,14 +2642,9 @@ class AirEngine:
             cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
             if cur and ch.id == self.local_channel:
                 local_action = ("play", cur)
-        if cur is None and (head := self.store.next_queued(ch.id)) is not None:
-            if key and active_host:
-                lead = self._panel_lead(ch, st, head, active_host, key, now, slot_end)
-                if lead > 0:
-                    cur = self._start_station_break(ch, st, now, key, slot_end, panel_lead=lead)
-            if cur is None:
-                cur, missed = self._next_air(ch, key, now, slot_end, active_host, slot_start)
-                missed_answer = missed_answer or missed
+        if cur is None and self.store.next_queued(ch.id):
+            cur, missed = self._next_air(ch, key, now, slot_end, active_host, slot_start, hold_panel=True)
+            missed_answer = missed_answer or missed
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
                 self._queued_start(cur, active_host, slot_start, now)
@@ -3669,6 +3690,15 @@ class AirEngine:
                         break
         return None
 
+    def _take_reserve(self, ch: ChannelConfig, key: str, now: float, clip: StationClip,
+                      segment_id: str | None = None) -> dict | None:
+        try:
+            return self.reserve.take(self, ch, key, now, clip, segment_id)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            LOG.warning("Cannot take reserve music on %s (%s)", ch.id, type(exc).__name__)
+            self.reserve.prepared.pop(ch.id, None)
+            return None
+
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
                              ended: dict | None = None, panel_lead: float = 0,
@@ -3701,9 +3731,13 @@ class AirEngine:
             # exchange and handover. Never renew it to accommodate a report.
             clip = None
             if (queued and not reading and not reel.suspended
-                    and not self.listener_has_priority(ch, now, for_fill=True)
-                    and self._late_panel_report(ch, key, now, preparing=queued)):
-                clip = self._report(ch, now, panel_lead)
+                    and not self.listener_has_priority(ch, now, for_fill=True)):
+                clip = self.reserve.panel_booking(self, ch, now, panel_lead)
+                if not clip and self._late_panel_report(ch, key, now, preparing=queued):
+                    clip = self._report(ch, now, panel_lead)
+            if not clip and not reading and (reserve := self.reserve.hint(self, ch.id, now)):
+                if started := self._take_reserve(ch, key, now, reserve):
+                    return started
             if not clip:
                 clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
                                    recent_notices=self._recent_notices(ch, st, now))
@@ -3716,13 +3750,7 @@ class AirEngine:
                                               missed_answer=missed_answer)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
-                try:
-                    started = self.reserve.take(self, ch, key, now, clip, sid)
-                except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-                    LOG.warning("Cannot take reserve music on %s (%s)", ch.id, type(exc).__name__)
-                    self.reserve.prepared.pop(ch.id, None)
-                    started = None
-                if started:
+                if started := self._take_reserve(ch, key, now, clip, sid):
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
                                                   pending_request=self.listener_has_priority(ch, now, for_fill=True))

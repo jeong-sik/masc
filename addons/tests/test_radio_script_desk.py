@@ -231,6 +231,12 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("host_comment", latest)
 
     async def test_after_reply_does_not_move_an_earlier_comment_to_a_later_reply(self):
+        await self.check_restored_comment()
+
+    async def test_after_reply_does_not_guess_a_legacy_comment_beyond_the_saved_tail(self):
+        await self.check_restored_comment(displace=True)
+
+    async def check_restored_comment(self, *, displace=False):
         self.music_review_show()
         self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nauto_dj_enabled = false", 1))
         self.cfg_live.reload_strict()
@@ -250,6 +256,11 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
         self.now += 35
         self.assertNotIn("host_comment", await self.after_reply())
+        if displace:
+            for text in ("여섯 시가 다가옵니다.", "창밖이 밝아졌네요.", "이제 음악을 골라 볼게요."):
+                await self.call("host-a", "radio_speak", channel="main", text=text, consent=True, delivery="ad_lib")
+                self.now += 7
+                await self.air.tick()
         await self.air.shutdown()
         # Earlier workers persisted only the last three actual starts.
         self.store.db.execute("DROP INDEX idx_segments_start_seq")
@@ -378,6 +389,12 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         seen = await self.after_reply()
         expected = {"text": last, "ended_at": line["ends_at"]}
         self.assertEqual(seen["host_comment"], expected)
+        self.now = line["ends_at"] - .001
+        self.assertNotIn("host_comment", await self.after_reply())
+        detail = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertNotIn("host_comment", detail["aired_dialogue"])
+        self.now = line["ends_at"]
+        self.assertEqual((await self.after_reply())["host_comment"], expected)
         detail = await self.call(EDITOR, "radio_scripts", grant=event)
         self.assertEqual(detail["aired_dialogue"]["host_comment"], expected)
         self.assertNotIn(last, str(detail["history"]))

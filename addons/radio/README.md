@@ -157,6 +157,9 @@ participating Keepers through Patchbay cables.
   since the reply and includes the most recent completed solo
   `host_comment` in that thread when available. A newer on-air question
   supersedes this cue. The presenter decides whether to continue.
+  The station uses actual playout order. It omits the comment if the
+  latest one ends ahead of a corrected clock, or if its start predates
+  the three starts preserved by a previous version. The archive is unchanged.
   `radio_status.channel.panel_thread` lists the latest ten turns of that
   exchange's conversation that played to the end or are on air, oldest
   first. A guest reads the turns of its own conversation the same way as

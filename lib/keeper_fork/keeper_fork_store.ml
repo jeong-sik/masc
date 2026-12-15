@@ -1,0 +1,515 @@
+module Fork = Keeper_fork
+module Laws = Keeper_fork_laws
+
+type t = { path : string; device : int; inode : int }
+type error =
+  | Invalid of string
+  | Unavailable of string
+  | Corrupt of string
+  | Input_conflict
+  | Stale_revision
+  | Invalid_transition
+  | Receipt_mismatch
+
+type row =
+  { database : t
+  ; id : string
+  ; ticket : int64
+  ; input : Fork.input
+  ; created : float
+  ; revision : int64
+  ; phase : Fork.phase
+  ; started : float option
+  ; settled : (int64 * float) option
+  ; joined : float option
+  ; last_delivery_failure : (float * string) option
+  ; resolution : string option
+  }
+
+type admission = Created of row | Existing of row
+
+type change =
+  | Cancel
+  | Worker_stopped
+  | Propose of Fork.draft
+  | Begin_effect of Fork.draft * Laws.clearance
+  | Applied of string
+  | Refused of string
+  | Outcome_unknown of string
+  | Writer_exited of string
+  | Delivery_failed of string
+  | Acknowledge of string
+  | Destination_closed of string
+
+let describe = function
+  | Invalid s -> "invalid fork request: " ^ s
+  | Unavailable s -> "fork store unavailable: " ^ s
+  | Corrupt s -> "inconsistent fork journal: " ^ s
+  | Input_conflict -> "fork identity already holds another input"
+  | Stale_revision -> "fork changed"
+  | Invalid_transition -> "fork does not admit this transition"
+  | Receipt_mismatch -> "unconfirmed fork delivery"
+;;
+
+let ( let* ) = Result.bind
+let held r =
+  Laws.quarantined r.phase
+    (match r.resolution with None -> Unresolved | Some _ -> Destination_closed)
+;;
+
+let outstanding r = Option.is_none r.joined || held r
+
+let ready_in_order rows =
+  List.filter_map
+    (fun row ->
+       match row.phase, row.settled with
+       | Ready _, Some (sequence, _) -> Some (sequence, row)
+       | (Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _), _ -> None)
+    rows
+  |> List.sort (fun (a, _) (b, _) -> Int64.compare a b)
+  |> List.map snd
+;;
+
+let receipt r =
+  match r.settled, Laws.settled r.phase with
+  | Some (sequence, _), Some result ->
+    Some (Fork.digest (`List [`String r.id; `String (Int64.to_string sequence);
+                             Fork.input_to_json r.input; Fork.result_to_json result]))
+  | None, _ | Some _, None -> None
+;;
+
+(* Claims are internal. A public change cannot bypass the scheduler. *)
+type event = Claim | Update of change
+
+let event_json = function
+  | Claim -> `List [`String "claim"]
+  | Update c ->
+    match c with
+    | Cancel -> `List [`String "cancel"]
+    | Worker_stopped -> `List [`String "stopped"]
+    | Propose d -> `List [`String "proposal"; Fork.draft_to_json d]
+    | Begin_effect (d, clearance) ->
+      let name = match clearance with
+        | Authorized -> "authorized" | Revoked -> "revoked"
+        | Stale -> "stale" | Unreadable -> "unreadable" in
+      `List [`String "dispatch"; Fork.draft_to_json d; `String name]
+    | Applied proof -> `List [`String "applied"; `String proof]
+    | Refused detail -> `List [`String "refused"; `String detail]
+    | Outcome_unknown detail -> `List [`String "unknown"; `String detail]
+    | Writer_exited detail -> `List [`String "exited"; `String detail]
+    | Delivery_failed detail -> `List [`String "delivery_failed"; `String detail]
+    | Acknowledge proof -> `List [`String "ack"; `String proof]
+    | Destination_closed proof -> `List [`String "closed"; `String proof]
+;;
+
+let event_of_json = function
+  | `List [`String "claim"] -> Ok Claim
+  | `List [`String "cancel"] -> Ok (Update Cancel)
+  | `List [`String "stopped"] -> Ok (Update Worker_stopped)
+  | `List [`String "proposal"; d] ->
+    let* draft = Fork.draft_of_json d in Ok (Update (Propose draft))
+  | `List [`String "dispatch"; d; `String "authorized"] ->
+    let* draft = Fork.draft_of_json d in Ok (Update (Begin_effect (draft, Authorized)))
+  | `List [`String tag; `String detail] when String.trim detail <> "" ->
+    (match tag with
+     | "applied" -> Ok (Update (Applied detail))
+     | "refused" -> Ok (Update (Refused detail))
+     | "unknown" -> Ok (Update (Outcome_unknown detail))
+     | "exited" -> Ok (Update (Writer_exited detail))
+     | "delivery_failed" -> Ok (Update (Delivery_failed detail))
+     | "ack" -> Ok (Update (Acknowledge detail))
+     | "closed" -> Ok (Update (Destination_closed detail))
+     | _ -> Error "unknown fork event")
+  | _ -> Error "invalid fork event"
+;;
+
+let evolve r ~expected ~sequence ~now event =
+  let step action =
+    match Laws.transition Int64.equal (Fork.scope r.input) r.revision expected r.phase action with
+      | None -> Error Invalid_transition
+      | Some phase ->
+        let started =
+          match phase with
+          | Running -> Some now
+          | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.started in
+        let settled =
+          match phase with
+          | Ready _ -> Some (sequence, now)
+          | Waiting | Running | Stopping | Dispatching _ | Joined _ -> r.settled in
+        let joined =
+          match phase with
+          | Joined _ -> Some now
+          | Waiting | Running | Stopping | Dispatching _ | Ready _ -> r.joined in
+        Ok { r with phase; revision = sequence; started; settled; joined }
+  in
+  if not (Int64.equal r.revision expected) then Error Stale_revision
+  else if not (Float.is_finite now) || Int64.compare sequence expected <= 0
+  then Error (Invalid "invalid time or sequence")
+  else
+    match event with
+    | Claim -> step Start
+    | Update c ->
+      match c with
+      | Cancel -> step Stop
+      | Worker_stopped -> step Stopped
+      | Propose d -> step (Return d)
+      | Begin_effect (d, grant) -> step (Dispatch (d, grant))
+      | Applied proof -> step (Confirm proof)
+      | Refused reason -> step (Reject reason)
+      | Outcome_unknown reason -> step (Unknown reason)
+      | Writer_exited reason -> step (Recover reason)
+      | Acknowledge proof ->
+        (match receipt r with
+         | None -> Error Invalid_transition
+         | Some expected_receipt ->
+           let ack = Laws.replay_delivery String.equal expected_receipt (Some proof) in
+           (match ack with
+            | Not_confirmed -> Error Receipt_mismatch
+            | Already_accepted | Accepted -> step (Join ack)))
+      | Delivery_failed detail ->
+        (match r.phase with
+         | Ready _ ->
+           Ok { r with revision = sequence; last_delivery_failure = Some (now, detail) }
+         | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
+      | Destination_closed proof ->
+        if held r then Ok { r with revision = sequence; resolution = Some proof }
+        else Error Invalid_transition
+;;
+
+module Sql = Sqlite3
+module Data = Sqlite3.Data
+
+let schema = {|
+CREATE TABLE forks (
+  ticket INTEGER PRIMARY KEY,
+  keeper TEXT NOT NULL,
+  id TEXT NOT NULL UNIQUE,
+  input TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  created REAL NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  pending INTEGER NOT NULL DEFAULT 1 CHECK (pending IN (0,1))
+) STRICT;
+CREATE INDEX outstanding_forks ON forks(keeper,ticket) WHERE pending=1;
+CREATE INDEX fork_history ON forks(keeper,ticket);
+CREATE TABLE fork_live (
+  ticket INTEGER PRIMARY KEY REFERENCES forks(ticket),
+  keeper TEXT NOT NULL,
+  revision INTEGER NOT NULL
+) STRICT;
+CREATE INDEX live_per_keeper ON fork_live(keeper,ticket);
+CREATE TABLE fork_events (
+  sequence INTEGER PRIMARY KEY,
+  ticket INTEGER NOT NULL REFERENCES forks(ticket),
+  previous INTEGER NOT NULL,
+  at REAL NOT NULL,
+  event TEXT NOT NULL,
+  UNIQUE(ticket,previous)
+) STRICT;
+PRAGMA user_version=1;
+|}
+
+let guard f =
+  try f () with
+  | Sql.Error s | Sql.SqliteError s | Sql.InternalError s | Sys_error s -> Error (Unavailable s)
+  | Unix.Unix_error (e, op, _) -> Error (Unavailable (op ^ ": " ^ Unix.error_message e))
+  | Sql.DataTypeError s | Yojson.Json_error s -> Error (Corrupt s)
+;;
+
+let check db rc =
+  if Sql.Rc.is_success rc then Ok ()
+  else Error (Unavailable (Sql.Rc.to_string rc ^ ": " ^ Sql.errmsg db))
+;;
+
+let exec db sql = check db (Sql.exec db sql)
+
+let statement db sql params f =
+  let stmt = Sql.prepare db sql in
+  Fun.protect ~finally:(fun () -> ignore (Sql.finalize stmt : Sql.Rc.t)) (fun () ->
+    let* () = check db (Sql.bind_values stmt params) in f stmt)
+;;
+
+let query db sql params =
+  statement db sql params (fun stmt ->
+    let rc, rows = Sql.fold stmt ~init:[] ~f:(fun acc data -> data :: acc) in
+    let* () = check db rc in Ok (List.rev rows))
+;;
+
+let execute db sql params =
+  statement db sql params (fun stmt ->
+    let* () = check db (Sql.step stmt) in
+    if Sql.changes db = 1 then Ok () else Error Stale_revision)
+;;
+
+let transact db ~write f =
+  let* () = exec db (if write then "BEGIN IMMEDIATE" else "BEGIN") in
+  match f db with
+  | Ok value -> let* () = exec db "COMMIT" in Ok value
+  | Error _ as error -> ignore (Sql.exec db "ROLLBACK" : Sql.Rc.t); error
+;;
+
+let private_file (stat : Unix.stats) =
+  stat.st_kind = Unix.S_REG && stat.st_nlink = 1 && stat.st_uid = Unix.geteuid ()
+  && stat.st_perm land 0o077 = 0
+;;
+
+let use t ~write f =
+  guard (fun () ->
+    let stat = Unix.lstat t.path in
+    if not (private_file stat && stat.st_dev = t.device && stat.st_ino = t.inode)
+    then Error (Unavailable "fork database replaced or not private")
+    else
+      let* db =
+        if write then Ok (Sql.db_open ~mode:`NO_CREATE t.path)
+        else Sqlite_file.open_reader (Owned Wal) t.path |> Result.map_error (fun s -> Unavailable s)
+      in
+      Fun.protect ~finally:(fun () -> ignore (Sql.db_close db : bool)) (fun () ->
+        let* () =
+          if write then
+            let* () = Sqlite_file.configure_lock_wait db
+                      |> Result.map_error (fun s -> Unavailable s) in
+            exec db "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL"
+          else Ok () in
+        f db))
+;;
+
+let store_path directory = Filename.concat directory "keeper-forks.sqlite3"
+
+let open_store ~directory =
+  guard (fun () ->
+    let path = store_path directory in
+    let fresh =
+      match Unix.openfile path Unix.[O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 with
+      | fd -> Unix.close fd; true
+      | exception Unix.Unix_error (Unix.EEXIST, _, _) -> false in
+    let stat = Unix.lstat path in
+    let t = { path; device = stat.st_dev; inode = stat.st_ino } in
+    use t ~write:true (fun db ->
+      let* () = Sqlite_file.set_journal db Wal
+                |> Result.map_error (fun e -> Unavailable (Sqlite_file.journal_error_to_string e)) in
+      transact db ~write:true (fun db ->
+        let* versions = query db "PRAGMA user_version" [] in
+        if versions = [[|Data.INT 1L|]] then Ok t
+        else if fresh && versions = [[|Data.INT 0L|]] then
+          let* () = exec db schema in Ok t
+        else Error (Corrupt "missing or unrecognized fork schema"))))
+;;
+
+let read t f = use t ~write:false (fun db -> transact db ~write:false f)
+let write t f = use t ~write:true (fun db -> transact db ~write:true f)
+
+let malformed s = Corrupt s
+let rec replay r = function
+  | [] -> Ok r
+  | cells :: rest ->
+    if Array.length cells <> 4 then Error (Corrupt "bad event columns")
+    else
+       let sequence = Sql.Data.to_int64_exn cells.(0) in
+       let previous = Sql.Data.to_int64_exn cells.(1) in
+       let now = Sql.Data.to_float_exn cells.(2) in
+       let json = Yojson.Safe.from_string (Sql.Data.to_string_exn cells.(3)) in
+       let* event = event_of_json json |> Result.map_error malformed in
+       let* r = evolve r ~expected:previous ~sequence ~now event
+                |> Result.map_error (fun e -> Corrupt (describe e)) in
+       replay r rest
+;;
+
+let row_of_columns database db cells =
+  let ticket = Data.to_int64_exn cells.(0) in
+  let keeper = Data.to_string_exn cells.(1) in
+  let id = Data.to_string_exn cells.(2) in
+  let json = Yojson.Safe.from_string (Data.to_string_exn cells.(3)) in
+  let checksum = Data.to_string_exn cells.(4) in
+  let created = Data.to_float_exn cells.(5) in
+  let head = Data.to_int64_exn cells.(6) in
+  let pending = Data.to_bool_exn cells.(7) in
+  let indexed = match Data.to_string cells.(8), Data.to_int64 cells.(9) with
+    | None, None -> not pending
+    | Some name, Some rev -> pending && String.equal name keeper && Int64.equal rev head
+    | Some _, None | None, Some _ -> false in
+  let* input = Fork.input_of_json json |> Result.map_error malformed in
+  if not (indexed && String.equal id (Fork.id input) && String.equal keeper input.keeper
+          && String.equal checksum (Fork.digest json) && Float.is_finite created)
+  then Error (Corrupt "fork source changed")
+  else
+    let initial =
+      { database; id; ticket; input; created; revision = 0L; phase = Waiting; started = None;
+        settled = None; joined = None; last_delivery_failure = None; resolution = None } in
+    let* events = query db
+        "SELECT sequence,previous,at,event FROM fork_events WHERE ticket=? ORDER BY sequence"
+        [Data.INT ticket] in
+    let* r = replay initial events in
+    if Int64.equal r.revision head && Bool.equal (outstanding r) pending then Ok r
+    else Error (Corrupt "fork index and journal disagree")
+;;
+
+let select database db suffix params =
+  let* records = query db
+      ("SELECT f.ticket,f.keeper,f.id,f.input,f.digest,f.created,f.revision,f.pending, \
+        l.keeper,l.revision FROM forks f LEFT JOIN fork_live l ON f.ticket=l.ticket "
+       ^ suffix) params in
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | cells :: rest ->
+      let* r = row_of_columns database db cells in loop (r :: acc) rest
+  in
+  loop [] records
+;;
+
+let lookup t db ~keeper ~id =
+  let* rows = select t db "WHERE f.keeper=? AND f.id=?" Data.[TEXT keeper; TEXT id] in
+  match rows with
+  | [] -> Ok None
+  | [r] -> Ok (Some r)
+  | _ :: _ :: _ -> Error (Corrupt "multiple rows with one identity")
+;;
+
+let get t ~keeper ~id = read t (fun db -> lookup t db ~keeper ~id)
+
+let panel_claimed installed ~directory ~keeper ~event =
+  let id = Fork.panel_id ~keeper ~event in
+  let inspect store =
+    let* row = get store ~keeper ~id in
+    match row with
+    | None -> Ok false
+    | Some { input = { source = Panel p; _ }; _ } when String.equal p.event event -> Ok true
+    | Some { input = { source = (Panel _ | Thought _); _ }; _ } ->
+      Error (Corrupt "fork source does not match the invitation")
+  in
+  match installed with
+  | Some store -> inspect store
+  | None ->
+    guard (fun () ->
+      let path = store_path directory in
+      match Unix.lstat path with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+      | stat -> inspect { path; device = stat.st_dev; inode = stat.st_ino })
+;;
+
+(* Neither a lost entry in the working set nor an incorrect retirement bit
+   may give a second writer the first one's slot. Both indexes cover only
+   live rows. An unrelated Keeper with a malformed row remains independent. *)
+let active db ?keeper () =
+  let where = if Option.is_some keeper then " AND keeper=?1" else "" in
+  let params = match keeper with None -> [] | Some k -> [Data.TEXT k] in
+  let* primary = query db
+      ("SELECT ticket,keeper,revision FROM forks WHERE pending=1" ^ where ^ " ORDER BY ticket") params in
+  let* live = query db
+      ("SELECT ticket,keeper,revision FROM fork_live WHERE 1=1" ^ where ^ " ORDER BY ticket") params in
+  if primary = live then Ok () else Error (Corrupt "live fork indexes disagree")
+;;
+
+let owners t =
+  read t (fun db ->
+    let* names = query db "SELECT keeper FROM forks WHERE pending=1 UNION SELECT keeper FROM fork_live" [] in
+    Ok (List.map (fun cells -> Data.to_string_exn cells.(0)) names))
+;;
+
+let partition t db ~keeper =
+  let* () = active db ~keeper () in
+  select t db "WHERE f.pending=1 AND f.keeper=? ORDER BY f.ticket" [Data.TEXT keeper]
+;;
+
+let pending_for t ~keeper = read t (fun db -> partition t db ~keeper)
+
+let pending t =
+  read t (fun db ->
+    let* () = active db () in
+    select t db "WHERE f.pending=1 ORDER BY f.ticket" [])
+;;
+
+let history t ~keeper ~before ~limit =
+  if limit <= 0 then Error (Invalid "nonpositive page size")
+  else
+    read t (fun db ->
+      let cursor = Data.opt_int64 before in
+      select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"
+        Data.[TEXT keeper; cursor; cursor; INT (Int64.of_int limit)])
+;;
+
+let submit t ~now i =
+  let json = Fork.input_to_json i in
+  let* input = Fork.input_of_json json |> Result.map_error (fun s -> Invalid s) in
+  let id = Fork.id input in
+  let keeper = input.keeper in
+  if not (Float.is_finite now) then Error (Invalid "nonfinite fork admission")
+  else
+    write t (fun db ->
+      let* existing = lookup t db ~keeper ~id in
+      match existing with
+      | Some r ->
+        if Yojson.Safe.equal json (Fork.input_to_json r.input)
+        then Ok (Existing r) else Error Input_conflict
+      | None ->
+        let* () = execute db
+          "INSERT INTO forks(keeper,id,input,digest,created) VALUES(?,?,?,?,?)"
+          Data.[TEXT keeper; TEXT id; TEXT (Yojson.Safe.to_string json);
+                TEXT (Fork.digest json); FLOAT now] in
+        let* () = execute db "INSERT INTO fork_live(ticket,keeper,revision) VALUES(?,?,0)"
+            Data.[INT (Sql.last_insert_rowid db); TEXT keeper] in
+        let* row = lookup t db ~keeper ~id in
+        match row with
+        | Some fresh -> Ok (Created fresh)
+        | None -> Error (Corrupt "fork not found after admission"))
+;;
+
+(* The journal sequence is the logical clock. A rejected action rolls
+   its append back with the index, including CAS and chronology failures. *)
+let append db ~now ~expected r event =
+  let json = event_json event in
+  if not (Int64.equal r.revision expected) then Error Stale_revision
+  else if not (Float.is_finite now) then Error (Invalid "nonfinite fork event")
+  else
+    let* () = execute db
+        "INSERT INTO fork_events(ticket,previous,at,event) VALUES(?,?,?,?)"
+        Data.[INT r.ticket; INT r.revision; FLOAT now; TEXT (Yojson.Safe.to_string json)] in
+    let sequence = Sql.last_insert_rowid db in
+    let* next = evolve r ~expected ~sequence ~now event in
+    let* _ = event_of_json json |> Result.map_error (fun detail -> Invalid detail) in
+    let* () = execute db
+        "UPDATE forks SET revision=?,pending=? WHERE ticket=? AND revision=?"
+        Data.[INT sequence; INT (if outstanding next then 1L else 0L); INT r.ticket; INT expected]
+    in
+    let* () =
+      if outstanding next then
+        execute db "UPDATE fork_live SET revision=? WHERE ticket=? AND revision=?"
+          Data.[INT sequence; INT r.ticket; INT expected]
+      else
+        execute db "DELETE FROM fork_live WHERE ticket=? AND revision=?"
+          Data.[INT r.ticket; INT expected] in
+    Ok next
+;;
+
+let change t ~now observed update =
+  if observed.database.device <> t.device || observed.database.inode <> t.inode
+     || not (String.equal observed.database.path t.path) then Error Stale_revision
+  else write t (fun db ->
+    let* current = lookup t db ~keeper:observed.input.keeper ~id:observed.id in
+    match current with
+    | Some r when Int64.equal observed.ticket r.ticket
+                  && Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input) ->
+      append db ~now ~expected:observed.revision r (Update update)
+    | None | Some _ -> Error Stale_revision)
+;;
+
+let claim t ~keeper ~slots ~now =
+  if slots < 1 then Error (Invalid "fork capacity must be positive")
+  else
+    write t (fun db ->
+      let* work = partition t db ~keeper in
+      let busy, holds, reverse =
+        List.fold_left (fun (busy, holds, reverse) r ->
+          let key = Fork.resource r.input in
+          let busy = if Laws.occupied r.phase then key :: busy else busy in
+          let holds = if held r then key :: holds else holds in
+          match r.phase with
+          | Waiting -> busy, holds, ((key, r) :: reverse)
+          | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> busy, holds, reverse)
+          ([], [], []) work
+      in
+      match Laws.schedule Fork.same_resource slots busy holds (List.rev reverse) with
+      | None -> Ok None
+      | Some (_, r) ->
+        let* running = append db ~now ~expected:r.revision r Claim in
+        Ok (Some running))
+;;

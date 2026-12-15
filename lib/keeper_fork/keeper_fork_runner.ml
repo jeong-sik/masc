@@ -1,0 +1,235 @@
+module Store = Keeper_fork_store
+
+type effect_result =
+  | Confirmed of string
+  | Not_applied of string
+  | Unconfirmed of string
+
+type plan =
+  | Proposal of Keeper_fork.draft
+  | Authorized_effect of Keeper_fork.draft * (unit -> effect_result)
+  | Failed of string
+
+type io = { run : 'a. (unit -> 'a) -> 'a }
+
+type hooks =
+  { now : unit -> float
+  ; io : io
+  ; slots : keeper:string -> int
+  ; enabled : keeper:string -> bool
+  ; prepare : Store.row -> plan
+  ; deliver : Store.row -> receipt:string -> (string, string) result
+  ; observe : Store.row -> string option
+  ; error : keeper:string option -> string -> unit
+  }
+
+
+type t =
+  { store : Store.t
+  ; hooks : hooks
+  ; requested : bool Atomic.t
+  ; work : Eio.Semaphore.t
+  }
+
+let store t = t.store
+
+let pulse t =
+  if Atomic.compare_and_set t.requested false true then Eio.Semaphore.release t.work
+;;
+
+let submit t input =
+  let now = t.hooks.now () in
+  let result = t.hooks.io.run (fun () -> Store.submit t.store ~now input) in
+  pulse t;
+  result
+;;
+
+let change t row c =
+  let now = t.hooks.now () in
+  t.hooks.io.run (fun () -> Store.change t.store ~now row c)
+;;
+
+let cancel t row =
+  let result = change t row Cancel in
+  pulse t;
+  result
+;;
+
+(* Only the supervisor's domain accesses these reservations. No request
+   fiber is an ancestor of an execution, including its ambient bindings. *)
+type live =
+  { writers : (string, unit Eio.Promise.u) Hashtbl.t
+  ; delivering : (string, unit) Hashtbl.t
+  ; observing : (string, unit) Hashtbl.t
+  }
+
+let report t ?keeper detail =
+  match t.hooks.error ~keeper detail with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+  | exception _ -> ()
+;;
+
+let protect t ?keeper f =
+  match f () with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+  | exception exn -> report t ?keeper (Printexc.to_string exn)
+;;
+
+let write_error t (r : Store.row) = function
+  | Store.Stale_revision ->
+    (* A concurrent stop or confirmation won. Reload after this writer leaves. *)
+    true
+  | (Invalid _ | Unavailable _ | Corrupt _ | Input_conflict
+    | Invalid_transition | Receipt_mismatch) as error ->
+    report t ~keeper:r.input.keeper (Store.describe error);
+    false
+;;
+
+let finish t (r : Store.row) update =
+  match change t r update with
+  | Ok _ -> true
+  | Error error -> write_error t r error
+;;
+
+let compute t (r : Store.row) stopped =
+  let prepare () =
+    match t.hooks.prepare r with
+    | plan -> Some plan
+    | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+    | exception exn -> Some (Failed (Printexc.to_string exn))
+  in
+  let interrupted () = Eio.Promise.await stopped; None in
+  match Eio.Fiber.first prepare interrupted with
+  | None -> true
+  | Some (Failed reason) -> finish t r (Refused reason)
+  | Some (Proposal draft) -> finish t r (Propose draft)
+  | Some (Authorized_effect (draft, issue)) ->
+    (match change t r (Begin_effect (draft, Authorized)) with
+     | Error error -> write_error t r error
+     | Ok sending ->
+       let update =
+         match issue () with
+         | Confirmed receipt -> Store.Applied receipt
+         | Not_applied reason -> Refused reason
+         | Unconfirmed reason -> Outcome_unknown reason
+         | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+         | exception exn -> Outcome_unknown (Printexc.to_string exn)
+       in
+       finish t sending update)
+;;
+
+let deliver t (r : Store.row) =
+  match Store.receipt r with
+  | None -> report t ~keeper:r.input.keeper "ready fork has no receipt"; false
+  | Some receipt ->
+    let result =
+      match t.hooks.deliver r ~receipt with
+      | result -> result
+      | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+      | exception exn -> Error (Printexc.to_string exn)
+    in
+    (match result with
+     | Ok proof when String.equal receipt proof -> finish t r (Acknowledge proof)
+     | Ok _ | Error _ ->
+       let detail = match result with
+         | Ok _ -> Store.describe Receipt_mismatch
+         | Error s -> s in
+       report t ~keeper:r.input.keeper detail;
+       (match r.last_delivery_failure with
+        | Some (_, previous) when String.equal previous detail -> ()
+        | None | Some _ -> ignore (finish t r (Delivery_failed detail) : bool));
+       false)
+;;
+
+let observe t r =
+  match t.hooks.observe r with
+  | None -> false
+  | Some evidence -> finish t r (Destination_closed evidence)
+;;
+
+let launch t ~sw ~keeper table key value f =
+  Eio.Switch.check sw;
+  Eio.Fiber.fork ~sw (fun () ->
+    Hashtbl.add table key value;
+    protect t ~keeper (fun () ->
+      let again = Fun.protect ~finally:(fun () -> Hashtbl.remove table key) (fun () ->
+        Eio.Fiber.yield ();
+        f ()) in
+      if again then pulse t))
+;;
+
+let rec fill t ~sw live keeper =
+  Eio.Switch.check sw;
+  if t.hooks.enabled ~keeper then (
+    let slots = t.hooks.slots ~keeper in
+    let now = t.hooks.now () in
+    match t.hooks.io.run (fun () -> Store.claim t.store ~keeper ~slots ~now) with
+    | Error error -> report t ~keeper (Store.describe error)
+    | Ok None -> ()
+    | Ok (Some r) ->
+      let stopped, stop = Eio.Promise.create () in
+      launch t ~sw ~keeper live.writers r.id stop (fun () -> compute t r stopped);
+      fill t ~sw live keeper)
+;;
+
+(* A scan runs to completion before another can claim. A writer absent
+   here has exited the previous process, or finished all child cleanup in
+   this supervisor. A stale scan racing settlement cannot override it. *)
+let reconcile t ~sw live (r : Store.row) =
+  let keeper = r.input.keeper in
+  match r.phase with
+  | Running | Stopping | Dispatching _ ->
+    (match Hashtbl.find_opt live.writers r.id with
+     | Some stop ->
+       (match r.phase with
+        | Stopping -> ignore (Eio.Promise.try_resolve stop () : bool)
+        | Running | Dispatching _ | Waiting | Ready _ | Joined _ -> ())
+     | None ->
+       if finish t r (Writer_exited "writer exited before settlement") then pulse t)
+  | Ready _ | Joined _ ->
+    if Store.held r && not (Hashtbl.mem live.observing r.id) && t.hooks.enabled ~keeper
+    then launch t ~sw ~keeper live.observing r.id () (fun () -> observe t r)
+  | Waiting -> ()
+;;
+
+let discover_keeper t ~sw live keeper =
+  match t.hooks.io.run (fun () -> Store.pending_for t.store ~keeper) with
+  | Error error -> report t ~keeper (Store.describe error)
+  | Ok rows ->
+    List.iter (fun r -> protect t ~keeper (fun () -> reconcile t ~sw live r)) rows;
+    (* Earliest ready result per Keeper. An unconfirmed delivery cannot
+       be overtaken. Other Keepers remain independent. *)
+    (match Store.ready_in_order rows with
+     | [] -> ()
+     | r :: _ ->
+       if not (Hashtbl.mem live.delivering keeper) && t.hooks.enabled ~keeper then
+         launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
+    if List.exists (fun (r : Store.row) -> r.phase = Waiting) rows then fill t ~sw live keeper
+;;
+
+let discover t ~sw live =
+  match t.hooks.io.run (fun () -> Store.owners t.store) with
+  | Error error -> report t (Store.describe error)
+  | Ok owners ->
+    List.iter (fun keeper ->
+      protect t ~keeper (fun () -> discover_keeper t ~sw live keeper)) owners
+;;
+
+let start ~sw store hooks =
+  let t = { store; hooks; requested = Atomic.make false; work = Eio.Semaphore.make 0 } in
+  Eio.Switch.check sw;
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Eio.Switch.run ~name:"keeper-forks" (fun sw ->
+      let live = { writers = Hashtbl.create 16; delivering = Hashtbl.create 16;
+                   observing = Hashtbl.create 16 } in
+      let rec loop () =
+        Eio.Semaphore.acquire t.work;
+        Atomic.set t.requested false;
+        protect t (fun () -> discover t ~sw live);
+        loop ()
+      in loop ()));
+  pulse t;
+  t
+;;

@@ -3101,6 +3101,8 @@
 
 (include stanzas/test_keeper_tool_progress_identity.inc)
 
+(include stanzas/test_keeper_fork.inc)
+
 (include stanzas/test_keeper_fs.inc)
 
 (include stanzas/test_keeper_fs_edit_containment.inc)

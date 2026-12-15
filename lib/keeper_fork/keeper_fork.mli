@@ -1,0 +1,71 @@
+(** Immutable input of one branch. No session handle, mutable Keeper metadata
+    or capability is copied. The caller authenticates the owner and source. *)
+module Laws = Keeper_fork_laws
+
+type request =
+  { turn : string
+  ; call : string
+  ; resource : string option
+  ; channel : Yojson.Safe.t option
+  }
+
+type invitation =
+  { installation : string
+  ; output : string
+  ; event : string
+  ; channel_id : string
+  ; thread : string
+  ; ask : string
+  ; revision : string
+  }
+
+type source = Thought of request | Panel of invitation
+
+type input =
+  { keeper : string
+  ; trace : string
+  ; parent : string
+  ; task : string option
+  ; basis : string option
+  ; persona : string
+  ; route : string
+  ; subject : string
+  ; context : string
+  ; source : source
+  }
+
+type draft =
+  { text : string
+  ; runtime : string
+  ; input_tokens : int option
+  ; output_tokens : int option
+  }
+
+type phase = (draft, string, string) Laws.phase
+type outcome = (draft, string, string) Laws.outcome
+
+type resource
+val same_resource : resource -> resource -> bool
+val resource : input -> resource
+val scope : input -> Laws.scope
+val panel_id : keeper:string -> event:string -> string
+(** A webhook is already a unique occurrence. A restart or a new lifetime
+    under the same name must not submit it a second time. The original
+    trace still owns the snapshot and result. *)
+
+val id : input -> string
+(** Stable across replays of the original invocation. A changed payload
+    under that identity is a conflict. *)
+
+val input_to_json : input -> Yojson.Safe.t
+val input_of_json : Yojson.Safe.t -> (input, string) result
+val draft_to_json : draft -> Yojson.Safe.t
+val draft_of_json : Yojson.Safe.t -> (draft, string) result
+val result_to_json : outcome -> Yojson.Safe.t
+val phase_name : phase -> string
+val digest : Yojson.Safe.t -> string
+
+val pocket :
+  input -> sequence:int64 -> basis:string option -> outcome -> Yojson.Safe.t
+(** Projection for the owner. A pocket never copies the private context or
+    persona, and carries no instructions to automatically apply a proposal. *)

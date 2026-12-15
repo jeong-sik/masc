@@ -1,0 +1,83 @@
+(** Blocking transaction boundary. Call through the service's I/O executor.
+    One database for the workspace. Every decision reads the authoritative
+    row, checks the observed version and commits under BEGIN IMMEDIATE. *)
+module Fork = Keeper_fork
+module Laws = Keeper_fork_laws
+
+type t
+type error =
+  | Invalid of string
+  | Unavailable of string
+  | Corrupt of string
+  | Input_conflict
+  | Stale_revision
+  | Invalid_transition
+  | Receipt_mismatch
+
+val describe : error -> string
+val open_store : directory:string -> (t, error) result
+(** Creates the private database under the existing workspace runtime
+    directory. An open handle refuses a replaced file. *)
+
+type row = private
+  { database : t
+  ; id : string
+  ; ticket : int64
+  ; input : Fork.input
+  ; created : float
+  ; revision : int64
+  ; phase : Fork.phase
+  ; started : float option
+  ; settled : (int64 * float) option
+  ; joined : float option
+  ; last_delivery_failure : (float * string) option
+  ; resolution : string option
+  }
+
+type admission = Created of row | Existing of row
+val submit : t -> now:float -> Fork.input -> (admission, error) result
+val get : t -> keeper:string -> id:string -> (row option, error) result
+(** None for an absent occurrence or another Keeper's occurrence. *)
+val panel_claimed :
+  t option -> directory:string -> keeper:string -> event:string -> (bool, error) result
+(** Read even when no supervisor is installed. Never creates a database.
+    A settled source stays claimed across Keeper and server restarts. *)
+
+val owners : t -> (string list, error) result
+val pending_for : t -> keeper:string -> (row list, error) result
+(** Read a single scheduling partition. Both active indexes must agree with
+    the input and journal, including the row's current revision. *)
+
+val pending : t -> (row list, error) result
+(** Unfinished rows and unresolved effects, in ticket order. *)
+val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result
+(** Newest tickets first. [before] is an exclusive ticket cursor. *)
+
+val claim : t -> keeper:string -> slots:int -> now:float -> (row option, error) result
+(** The sole path to [Running]. The pick, slot and key are one commit. *)
+
+type change =
+  | Cancel
+  | Worker_stopped
+  | Propose of Fork.draft
+  | Begin_effect of Fork.draft * Laws.clearance
+  | Applied of string
+  | Refused of string
+  | Outcome_unknown of string
+  | Writer_exited of string
+  | Delivery_failed of string
+  | Acknowledge of string
+  | Destination_closed of string
+(** [Writer_exited] needs evidence that the previous model/effect worker
+    cannot write again. [Destination_closed] names authoritative evidence
+    that the exact destination no longer accepts this action. It releases a
+    resource without changing the original uncertain outcome. *)
+
+val change : t -> now:float -> row -> change -> (row, error) result
+val receipt : row -> string option
+(** Digest over the exact input, fork id, immutable result and settlement
+    sequence. None until settlement. Only the destination's confirmation
+    of this identity permits [Acknowledge]. *)
+val held : row -> bool
+val ready_in_order : row list -> row list
+(** Ready results in settlement order, independent of unfinished siblings. *)

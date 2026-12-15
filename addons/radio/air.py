@@ -1219,12 +1219,12 @@ class AirEngine:
     def show_handover(self, ch: ChannelConfig, st: StationConfig, slot_start: float) -> dict | None:
         """What the programme before `slot_start` hands to the one starting then.
 
-        After a reading slot that is the slot's last book and song: the presenter
-        before the reading signed off hours earlier.
+        After a reading slot, with any empty hours after it, that is the slot's
+        last book and song: the presenter before the reading signed off hours earlier.
         """
-        prior, prior_start, _ = ch.current_show(slot_start - 1, st.tz())
-        if prior is not None and prior.format is SlotFormat.READING:
-            return self.store.reading_handover(ch.id, prior_start, slot_start)
+        prior = ch.previous_show(slot_start, st.tz())
+        if prior is not None and prior[0].format is SlotFormat.READING:
+            return self.store.reading_handover(ch.id, prior[1], slot_start)
         return self.store.previous_show_handover(ch.id, slot_start)
 
     def active_shift(self, host: str | None, now: float) -> dict | None:

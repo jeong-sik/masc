@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
 import logging
+import math
 import os
 from itertools import islice
 from pathlib import Path
@@ -3568,35 +3569,40 @@ class RadioStore:
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
+        last_track = self._last_song(cid, -math.inf, before_ts)
+        if voice_row is None and last_track is None:
+            return None
+        return {
+            "previous_host": voice_row["speaker"] if voice_row else None,
+            "previous_host_name": voice_row["speaker_name"] if voice_row else None,
+            "closing_words": (voice_row["text"] or "")[:240] if voice_row else None,
+            "last_track": last_track,
+        }
+
+    def _last_song(self, cid: str, since: float, before: float) -> str | None:
+        """The title of the last song that started in [since, before): a track or a station excerpt."""
         # A station excerpt counts once the music actually started. For
         # simultaneous starts keep the historical handover order, which
         # differs from the playlist's insertion order.
-        track_row = self.db.execute(
+        row = self.db.execute(
             """
             WITH tracks AS (
                 SELECT title, started_at AS aired, status, created_at, id FROM segments
-                WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at < ?5
+                WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at >= ?6 AND started_at < ?5
                 ORDER BY started_at DESC, status, created_at, id LIMIT 1
             ), originals AS (
                 SELECT s.title, i.music_at AS aired, s.status, s.created_at, s.id
                 FROM interludes AS i CROSS JOIN segments AS s ON s.id=i.segment_id
-                WHERE s.channel=?1 AND i.music_at < ?5
+                WHERE s.channel=?1 AND i.music_at >= ?6 AND i.music_at < ?5
                   AND s.started_at IS NOT NULL AND i.music_at < s.ends_at
                 ORDER BY i.music_at DESC, s.status, s.created_at, s.id LIMIT 1
             )
             SELECT * FROM tracks UNION ALL SELECT * FROM originals
             ORDER BY aired DESC, status, created_at, id LIMIT 1
             """,
-            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
+            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before, since),
         ).fetchone()
-        if voice_row is None and track_row is None:
-            return None
-        return {
-            "previous_host": voice_row["speaker"] if voice_row else None,
-            "previous_host_name": voice_row["speaker_name"] if voice_row else None,
-            "closing_words": (voice_row["text"] or "")[:240] if voice_row else None,
-            "last_track": track_row["title"] if track_row else None,
-        }
+        return row["title"] if row else None
 
     def reading_handover(self, channel: str, since: float, before: float) -> dict | None:
         """The book and song a reading slot ended with, shaped like `previous_show_handover`.
@@ -3604,30 +3610,23 @@ class RadioStore:
         No presenter speaks in a reading slot, so the handover names none.
         """
         cid = slug(channel, "channel")
-        # Reading plays are numbered in airing order; the latest in the slot is the book it ended on.
+        # The slot's pieces are found by airtime; reading plays are numbered in
+        # airing order, so the latest one is the book the slot ended on.
         book = self.db.execute(
             """
-            SELECT s.title FROM reading_plays r JOIN segments s ON s.id = r.segment_id
-            WHERE r.channel = ? AND r.role = ? AND r.started_at >= ? AND r.started_at < ?
+            SELECT s.title FROM segments AS s CROSS JOIN reading_plays AS r ON r.segment_id = s.id
+            WHERE s.channel = ? AND s.kind = ? AND s.started_at >= ? AND s.started_at < ? AND r.role = ?
             ORDER BY r.rowid DESC LIMIT 1
             """,
-            (cid, ReadingRole.BODY.value, since, before),
+            (cid, SegmentKind.SPOT.value, since, before, ReadingRole.BODY.value),
         ).fetchone()
-        track = self.db.execute(
-            """
-            SELECT title FROM segments
-            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at >= ? AND started_at < ?
-            ORDER BY started_at DESC, status, created_at, id LIMIT 1
-            """,
-            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value,
-             since, before),
-        ).fetchone()
-        if book is None and track is None:
+        last_track = self._last_song(cid, since, before)
+        if book is None and last_track is None:
             return None
         return {
             "previous_host": None, "previous_host_name": None, "closing_words": None,
             "last_reading": book["title"] if book else None,
-            "last_track": track["title"] if track else None,
+            "last_track": last_track,
         }
 
     # ---- Standby 1-Song Relief Failover ----

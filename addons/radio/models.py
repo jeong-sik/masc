@@ -46,6 +46,8 @@ AIR_TICK_SECONDS = 0.2
 TIMED_WINDOW_SECONDS = 8 * 60
 VOICE_LOOKAHEAD_SECONDS = 20
 TIMED_REST_SECONDS = 4 * 3600
+# A daily schedule repeats within 25 hours, the length of the day clocks fall back.
+SCHEDULE_REPEAT_HOURS = 25
 
 
 class TrackSource(StrEnum):
@@ -655,6 +657,16 @@ class ChannelConfig:
                 return show, st_ts, en_ts
         st_ts, en_ts = programme_window(day, hour, hour + 1)
         return None, st_ts, en_ts
+
+    def previous_show(self, before: float, tz: ZoneInfo) -> tuple[ShowSlot, int] | None:
+        """The scheduled slot that ended last by `before`, and its start. Empty hours are passed over."""
+        at = before - 1
+        for _ in range(SCHEDULE_REPEAT_HOURS):
+            show, start, _ = self.current_show(at, tz)
+            if show is not None:
+                return show, start
+            at = start - 1
+        return None
 
     def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str], *, for_keeper: bool = False) -> dict | None:
         if not self.enabled:

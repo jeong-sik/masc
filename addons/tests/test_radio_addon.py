@@ -4289,7 +4289,8 @@ models = ["runtime", "eleven_flash_v2_5"]
     def _add_breaks(self):
         clips = [
             StationClip("Station notice", "Station notice begins", "station-notice.mp3", 8, None),
-            StationClip("Our instrumental", "Station original begins", "station-original.mp3", 37, 6),
+            StationClip("Our instrumental", "Station original begins", "station-original.mp3", 37, 6,
+                        Rotation("original")),
         ]
         for clip in clips:
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
@@ -4359,6 +4360,189 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         self.assertEqual(self.store.current_segment("cinema")["ends_at"], cutoff)
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "played")
+
+    def _single_theme(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("[station]", "[station]\nrepeat_break_music = false"))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def _next_break(self):
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        return self.store.current_segment("main")
+
+    async def test_single_theme_survives_restart_and_resets_only_on_its_own_channel(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now,
+                             local_playback=LocalPlayback(enabled=False))
+        self.air.reconcile_on_boot(self.now)
+        self._add_breaks()
+        for _ in range(3):
+            self.assertEqual((await self._next_break())["title"], "Station notice")
+        await self.air.speak(actor="host-a", text="Back in the room", consent=True)
+        self.assertEqual((await self._next_break())["speaker"], "host-a")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual(self.store.current_segment("cinema")["title"], "Station notice")
+
+    async def test_single_theme_counts_music_only_after_the_first_note(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        interrupted = await self._next_break()
+        self.assertEqual(interrupted["title"], "Our instrumental")
+        self.now += 2
+        self.store.finish_segment(interrupted["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.now += 7
+        self.store.finish_segment(self.store.current_segment("main")["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_does_not_reset_for_skipped_speech_of_zero_length(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        for heard in [0, 1]:
+            await self.air.speak(actor="host-a", text="Back on air", consent=True)
+            voice = await self._next_break()
+            self.assertEqual(voice["speaker"], "host-a")
+            self.now += heard
+            self.store.finish_segment(voice["id"], SegmentStatus.SKIPPED, self.now)
+            await self.air.tick(self.now)
+            self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+            self.assertEqual((await self._next_break())["title"], "Our instrumental" if heard else "Station notice")
+
+    async def test_single_theme_keeps_the_clock_running_after_a_missing_start(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        await self.air.speak(actor="host-a", text="Back on air", consent=True)
+        voice = await self._next_break()
+        self.assertEqual(voice["speaker"], "host-a")
+        self.store.db.execute("UPDATE segments SET started_at=NULL WHERE id=?", (voice["id"],))
+        self.now += 1
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(voice["id"])["status"], "failed")
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_reconciles_an_unstarted_transition_on_boot(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        theme = await self._next_break()
+        self.assertEqual(theme["title"], "Our instrumental")
+        self.store.db.execute("UPDATE segments SET started_at=NULL WHERE id=?", (theme["id"],))
+        self.now += 1
+        self.air.reconcile_on_boot(self.now)
+        self.assertEqual(self.store.get_segment(theme["id"])["status"], "failed")
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
+    async def test_single_theme_still_covers_a_missing_announcement(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        (self.store.audio_dir / "station-notice.mp3").unlink()
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
+    async def test_single_theme_follows_playout_order_when_time_moves_back_past_the_previous_song(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        await self.air.speak(actor="host-a", text="Return to the studio", consent=True)
+        self.now -= 60
+        await self.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.store.db.execute("DELETE FROM meta WHERE key='break_music:main'")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        for _ in range(4):
+            self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_does_not_block_a_scheduled_ad_or_reset_after_it(self):
+        self._single_theme()
+        ad = StationClip("Ad", "Sponsor", "station-ad.mp3", 9, None,
+                         Rotation("ad", start=self.now, end=self.now + 120, minute=16))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, ad])
+        await self.air.tick(self.now)
+        self.assertEqual([(await self._next_break())["title"] for _ in range(5)],
+                         ["Our instrumental", "Station notice", "Station notice", "Ad", "Station notice"])
+
+    async def test_single_theme_belongs_to_one_occurrence_even_with_the_same_title(self):
+        self._single_theme()
+        self.now = _kst_ts(23, 59)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.now = _kst_ts(0, 0) + 86400
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
+    async def test_single_theme_recovers_an_existing_unmarked_gap_before_a_rolled_back_start(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        await self._next_break()
+        notice = await self._next_break()
+        self.assertEqual(notice["title"], "Station notice")
+        self.store.db.execute("DELETE FROM meta WHERE key IN ('break_music:main', 'playout_tail:main')")
+        with self.assertRaisesRegex(RuntimeError, "abandon"):
+            with self.store.transaction():
+                self.store.finish_segment(notice["id"], now=notice["ends_at"])
+                voice = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                                   duration=5, programme_key=notice["programme_key"], now=self.now)
+                self.assertIsNotNone(self.store.start_segment(voice["id"], notice["ends_at"]))
+                raise RuntimeError("abandon")
+        self.assertEqual(self.store.current_segment("main")["id"], notice["id"])
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_upgrade_prefers_the_recorded_handoffs_after_a_clock_correction(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        await self.air.speak(actor="host-a", text="First item", consent=True)
+        self.assertEqual((await self._next_break())["speaker"], "host-a")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.now += 2
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now -= 62
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        # Earlier clocks saved the last three starts but no theme decision.
+        self.store.db.execute("DELETE FROM meta WHERE key='break_music:main'")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_upgrade_after_three_notices_survives_clock_rollback(self):
+        self._add_breaks()
+        await self.air.speak(actor="host-a", text="First item", consent=True)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.now += 2
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now -= 152
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        (self.store.audio_dir / "station-original.mp3").unlink()
+        for _ in range(2):
+            self.assertEqual((await self._next_break())["title"], "Station notice")
+        # The old three-start history now contains notices only.
+        self.store.db.execute("DELETE FROM meta WHERE key='break_music:main'")
+        self._single_theme()
+        self.assertEqual((await self._next_break())["title"], "Station notice")
 
     async def test_empty_opening_survives_automatic_recordings_until_one_dj_submission(self):
         self._add_breaks()

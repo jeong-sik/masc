@@ -1311,7 +1311,8 @@ class RadioStore:
                       fill: FillSource | None = None) -> dict | None:
         with self.transaction():
             row = self.db.execute(
-                "SELECT channel, duration, status, kind, speaker, is_panel FROM segments WHERE id = ?", (seg_id,)
+                "SELECT channel, duration, status, kind, speaker, is_panel, programme_key FROM segments WHERE id = ?",
+                (seg_id,),
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
@@ -1324,6 +1325,10 @@ class RadioStore:
                 if until <= now:
                     return None
                 ends_at = min(ends_at, until)
+            # Read before advancing the clock, including the legacy lookup
+            # for stations without a saved playout tail.
+            previous = self._last_start(row["channel"])
+            heard = self._theme_played(row["channel"], row["programme_key"], previous)
             try:
                 cur = self.db.execute(
                     "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ?, standby_fill = ? "
@@ -1363,6 +1368,13 @@ class RadioStore:
                     (f"interval_rotation:{row['channel']}",),
                 )
             self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
+            # Only the previous segment has a final cut. Carry its decision
+            # with this actual start, atomically with the playout tail.
+            self.db.execute(
+                """INSERT INTO meta(key,value) VALUES(?,json_array(?,?))
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (f"break_music:{row['channel']}", seg_id, int(heard)),
+            )
             # A prepared answer can jump ahead of an earlier admission. A
             # wall-clock correction can also reverse started_at. Record the
             # actual start and its two possible handoffs in this transaction.
@@ -1406,11 +1418,11 @@ class RadioStore:
         """Close out expired or corrupt PLAYING segments left behind by a previous crash."""
         with self.transaction():
             cur1 = self.db.execute(
-                "UPDATE segments SET status = ? WHERE status = ? AND ends_at IS NOT NULL AND ends_at <= ?",
+                "UPDATE segments SET status = ? WHERE status = ? AND started_at IS NOT NULL AND ends_at <= ?",
                 (SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, now),
             )
             cur2 = self.db.execute(
-                "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND ends_at IS NULL",
+                "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND (started_at IS NULL OR ends_at IS NULL)",
                 (SegmentStatus.FAILED.value, now, SegmentStatus.PLAYING.value),
             )
             return cur1.rowcount + cur2.rowcount
@@ -1497,20 +1509,69 @@ class RadioStore:
                  WHERE i.segment_id=? AND i.music_at>=s.ends_at""", (segment_id,),
         ).fetchone() is not None
 
-    def follows_station_notice(self, channel: str, programme_key: str, *, playing_id: str | None = None) -> bool:
-        # Consult the very last start, even when it was a presenter or a song.
-        row = self.db.execute(
-            """SELECT s.id,s.programme_key,s.status,p.category FROM segments s
-                LEFT JOIN station_plays p ON p.segment_id=s.id
-                WHERE s.channel=? AND s.started_at IS NOT NULL
-                ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel,),
+    def _last_start(self, channel: str) -> sqlite3.Row | None:
+        # Playout order can differ from admission and wall-clock order.
+        return self.db.execute(
+            """SELECT s.id,s.programme_key,s.kind,s.started_at,s.ends_at,s.status,p.category,i.music_at,
+                      CASE WHEN json_extract(m.value,'$[0]')=s.id THEN json_extract(m.value,'$[1]') END AS before_start
+               FROM segments s
+               LEFT JOIN station_plays p ON p.segment_id=s.id
+               LEFT JOIN interludes i ON i.segment_id=s.id
+               LEFT JOIN meta m ON m.key='break_music:' || s.channel
+               WHERE s.channel=?1 AND s.id=coalesce(
+                 (SELECT json_extract(value,'$[0]') FROM meta WHERE key='playout_tail:' || ?1),
+                 (SELECT id FROM segments WHERE channel=?1 AND started_at IS NOT NULL
+                  ORDER BY started_at DESC,rowid DESC LIMIT 1))""", (channel,),
         ).fetchone()
-        if not row or row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
+
+    def break_music_due(self, channel: str, programme_key: str, *, repeat: bool,
+                        playing_id: str | None = None) -> bool:
+        row = self._last_start(channel)
+        if not row or row["started_at"] is None or row["ends_at"] is None:
+            return False
+        if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
             return False
         # A preview may project the natural end of exactly the current notice.
         if playing_id is not None:
-            return row["status"] == SegmentStatus.PLAYING and row["id"] == playing_id
-        return row["status"] == SegmentStatus.FINISHED
+            if row["status"] != SegmentStatus.PLAYING or row["id"] != playing_id:
+                return False
+        elif row["status"] != SegmentStatus.FINISHED:
+            return False
+        return repeat or not self._theme_played(channel, programme_key, row)
+
+    def _theme_played(self, channel: str, programme_key: str | None, row: sqlite3.Row | None) -> bool:
+        if not row or row["programme_key"] != programme_key:
+            return False
+        # A failed item with no start time cannot establish playback or
+        # erase the last audible theme that preceded it.
+        if row["started_at"] is not None and row["ends_at"] is not None:
+            if row["kind"] != SegmentKind.SPOT and row["ends_at"] > row["started_at"]:
+                return False
+            if row["music_at"] is not None and row["music_at"] < row["ends_at"]:
+                return True
+        if row["before_start"] is not None:
+            return bool(row["before_start"])
+        # A legacy clock kept three starts in actual order. Prefer a decisive
+        # entry there before consulting older admissions.
+        decisive = """ LEFT JOIN interludes i ON i.segment_id=s.id
+                        WHERE s.channel=? AND s.started_at IS NOT NULL
+                        AND (s.programme_key IS NOT ? OR (s.kind!='spot' AND s.ends_at>s.started_at)
+                             OR i.music_at<s.ends_at) """
+        marker = self.db.execute(
+            """SELECT s.programme_key, i.music_at < s.ends_at AS heard
+               FROM json_each((SELECT value FROM meta WHERE key=?)) tail
+               CROSS JOIN segments s ON s.id=tail.value""" + decisive + "ORDER BY tail.key LIMIT 1",
+            (f"playout_tail:{channel}", channel, programme_key),
+        ).fetchone()
+        if marker is None:
+            # A theme is inserted at its actual start with an empty queue.
+            # Reordering queued voices cannot move one across that boundary.
+            marker = self.db.execute(
+                "SELECT s.programme_key, i.music_at < s.ends_at AS heard FROM segments s"
+                + decisive + "ORDER BY s.rowid DESC LIMIT 1",
+                (channel, programme_key),
+            ).fetchone()
+        return bool(marker and marker["programme_key"] == programme_key and marker["heard"])
 
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(

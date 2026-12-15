@@ -137,6 +137,7 @@ class PreparedBreak:
     clip: StationClip
     timezone: str
     pending_request: bool
+    repeat_break_music: bool
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 

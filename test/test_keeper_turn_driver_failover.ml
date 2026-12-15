@@ -4753,16 +4753,50 @@ let attempt_failure : Runtime_candidate_backpressure.attempt_failure option Alco
     ( = )
 ;;
 
-let walk_once ?provider_answered ?read_usage_after_account_refusal ?on_attempt_error outcomes
+let walk_once ?provider_answered ?read_usage_after_account_refusal ?on_attempt_error
+    ?(emit_runtime_manifest = fun ?status:_ ?decision:_ _ -> ()) outcomes
     ids =
   Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
     ?provider_answered
     ?read_usage_after_account_refusal
     ?on_attempt_error
     ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id
-    ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+    ~emit_runtime_manifest
     ~run_attempt:(fun ~idx:_ ~runtime_id _ -> attempt_without_effect (outcomes runtime_id) None)
     ids
+;;
+
+(* The manifest sink may yield. An independent walk on the exact same
+   candidate can finish before this walk publishes its observation. *)
+let test_result_time_precedes_manifest_io () =
+  let module B = Runtime_candidate_backpressure in
+  with_runtime_config runtime_toml_quota_lane (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let id = "shared_a.test_model" in
+      let candidate = quota_lane_candidate id in
+      let run outcome =
+        let later = ref None in
+        let emit_runtime_manifest ?status ?decision:_ _ =
+          if status = Some "failed" || status = Some "completed" then (
+            (* A strictly later request even on a coarse clock. *)
+            let started_at = Float.succ (B.mark_attempt_started ()) in
+            later := Some started_at;
+            B.note_candidate_success_at ~candidate ~started_at ~answered_at:started_at)
+        in
+        let result = walk_once ~emit_runtime_manifest (fun _ -> outcome) [id] in
+        Alcotest.(check bool) "the original result" (Result.is_ok outcome) (Result.is_ok result);
+        Alcotest.(check bool) "the later attempt ran" true (Option.is_some !later);
+        let held, answered = B.standing_evidence ~candidate ~now:(Unix.gettimeofday ()) in
+        Alcotest.(check bool) "no delayed failure" true (Option.is_none held.failed_attempt);
+        Alcotest.(check bool) "no delayed 429" true (Option.is_none held.rate_limit);
+        Alcotest.(check (option (float 0.))) "the manifest cannot redate the prior answer"
+          !later (Option.map (fun (answer : B.answered) -> answer.at) answered)
+      in
+      run (Error (retryable_network_error "overlap"));
+      run (Error (rate_limit_error_from_a_429 ~retry_after_header:(Some 120.)
+        ~body:{|{"error":{"message":"limited"}}|} ()));
+      run (Ok ())))
 ;;
 
 (* A timeout, a server error and a network failure leave the
@@ -5972,7 +6006,7 @@ let run_probe_attempt ~scope ~probe_answers ~sent =
   in
   let result =
     Scope_probe.around_attempt
-      ~now:(fun () -> 1_000.)
+      ~now:(fun () -> 1_000.) ~result_time:(fun () -> 1_000.)
       ~scope
       ~candidate:(quota_lane_candidate "other.test_model")
       ~waiting_error:(fun ~release_at:_ -> Alcotest.fail "unexpected provider wait")
@@ -11975,6 +12009,8 @@ let () =
             test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback;
           Alcotest.test_case "a waiting candidate is not a remaining candidate" `Quick
             test_a_waiting_candidate_is_not_a_remaining_candidate;
+          Alcotest.test_case "a result keeps its time across manifest I/O" `Quick
+            test_result_time_precedes_manifest_io;
           Alcotest.test_case "failed attempts demote until the candidate answers" `Quick
             test_failed_attempts_demote_until_the_candidate_answers;
           Alcotest.test_case "a 529 head is demoted and the walk moves on (#38061)" `Quick

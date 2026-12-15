@@ -198,6 +198,19 @@ describe('per-account diagnostics in Settings', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
+  it('drops a default account detached after enumeration and keeps the named account usable', async () => {
+    const { post } = fixture({
+      accounts: keeper => ({ keeper, providers: [{
+        provider: 'googledrive', enabled: true, attached: false, accounts: [other, held],
+      }] }),
+    })
+    const view = await open('haru')
+    const check = await view.findByRole('button', { name: 'studio 목록 점검' })
+    expect(view.queryByRole('button', { name: '기본 계정 목록 점검' })).toBeNull()
+    fireEvent.click(check)
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(target))
+  })
+
   it('can check a held named sibling even when the default catalog is unreadable', async () => {
     const { post } = fixture({
       driveState: () => 'UNREADABLE',

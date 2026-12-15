@@ -28,7 +28,8 @@ function accountsFor(data: KeeperAttachedToolsSnapshot, keeper: string, provider
   }
   if (!row.enabled) return { issue: '이 Keeper에서 서비스 사용이 중지됐습니다.' }
   // The top-level attached flag only describes the default account.
-  const rows = row.accounts
+  const rows = row.attached || row.problem
+    ? row.accounts : row.accounts.filter(entry => entry.account !== DEFAULT_ACCOUNT)
   if (!rows.length) return { issue: '등록된 계정이 없습니다. Keeper 설정에서 다시 연결하세요.' }
   const names = rows.map(entry => entry.account)
   if (names.some(accountNameProblem) || new Set(names).size !== names.length) {

@@ -1661,7 +1661,7 @@ function videoReceiver(options = {}) {
     ...options.timers,
     location: { origin: "http://localhost" },
     YT: {
-      PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 },
+      PlayerState: { UNSTARTED: -1, PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 },
       Player: class {
         constructor(el, opts) {
           events = opts.events;
@@ -2158,6 +2158,92 @@ test("a genuine block acts immediately and an unchanged buffer still expires onc
     await r.expireNext();
     assert.deepEqual(r.audio.plays, outcome === "cut" ? [] : [0], outcome);
     assert.equal(r.radio.youtubePlayback(), null);
+    r.radio.stop();
+  }
+});
+
+test("YouTube state changes alone cannot reset a pending stall check", async () => {
+  for (const seek of [false, true]) {
+    for (const resumeBuffer of [false, true]) {
+      const r = await bufferingVideo({ seek });
+      r.loaded(0.25);
+      await r.expire();
+      r.unstarted();
+      if (resumeBuffer) r.buffer();
+      await r.expireNext();
+      assert.deepEqual(r.audio.plays, [0]);
+      assert.equal(r.stops.length, 1);
+      r.radio.stop();
+    }
+  }
+});
+
+test("a pause before first playback survives timeout, autoplay rejection and a tab return", async () => {
+  for (const blocked of [false, true]) {
+    const r = await bufferingVideo({ starting: true });
+    r.pause();
+    if (blocked) r.blocked();
+    await r.expire();
+    r.radio.onVisible();
+    r.radio.sync(announcedSong(50, { track: r.clip.playing.track }));
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    assert.deepEqual(r.loads, [60]);
+    assert.equal(r.elements.hear.hidden, !blocked);
+    r.playing(70);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    r.radio.stop();
+  }
+});
+
+test("a blocked, paused start needs an explicit retry and retires the previous iframe", async () => {
+  for (const muted of [false, true]) {
+    const r = await bufferingVideo({ starting: true });
+    const old = r.events;
+    if (muted) r.radio.toggleMute();
+    r.pause();
+    r.blocked();
+    await r.expire();
+    if (muted) {
+      assert.equal(r.elements.hear.hidden, true);
+      r.radio.toggleMute();
+      await flush();
+    }
+    assert.equal(r.elements.hear.hidden, false);
+    assert.deepEqual(r.loads, [60]);
+    r.radio.unmuteNow();
+    await flush();
+    assert.equal(r.loads.length, 2);
+    old.onAutoplayBlocked();
+    old.onError({ data: 150 });
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    r.playing(70);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    r.radio.stop();
+  }
+});
+
+test("a late YouTube result respects the new cut while first playback is still loading", async () => {
+  for (const result of ["blocked", "error", "resumed"]) {
+    const r = await bufferingVideo({ starting: true });
+    let ended = 0;
+    r.radio.setOnTrackEnded(() => { ended++; });
+    r.loaded(0.25);
+    await r.expire();
+    r.radio.onVisible();
+    r.radio.sync(announcedSong(1, { track: r.clip.playing.track }));
+    await flush();
+    assert.deepEqual(r.loads, [60]);
+    r.advance(2);
+    if (result === "blocked") r.blocked();
+    if (result === "error") r.failed(150);
+    if (result === "resumed") r.playing(60);
+    await r.expireNext();
+    assert.equal(ended, 1);
+    assert.equal(r.radio.youtubePlayback(), null);
+    assert.equal(r.elements.hear.hidden, true);
+    assert.deepEqual(r.audio.plays, []);
     r.radio.stop();
   }
 });

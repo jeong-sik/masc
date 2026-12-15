@@ -65,11 +65,13 @@ LOG = logging.getLogger("radio.store")
 MAX_SEED_BYTES = 4 * 1024 * 1024
 MAX_SIGNAL_ATTEMPTS = 20
 DEFAULT_MAX_PENDING_REQUESTS = 200
-LIVE_ONLY_SIGNALS = (
-    SignalKind.SCRIPT_REVIEW,
+LIVE_CALLS = (
     SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
     SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
-    SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
+    SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
+)
+LIVE_ONLY_SIGNALS = (
+    *LIVE_CALLS, SignalKind.SCRIPT_REVIEW, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
 )
 
 SCHEMA = """
@@ -590,6 +592,8 @@ class RadioStore:
 
         self._close_callbacks: list = []
         self._signal_listeners: list = []
+        self.controller_generation = 0
+        self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}
 
     def _migrate_schema(self):
@@ -3925,6 +3929,23 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
+    def controller_attached(self) -> None:
+        # Let the normal outbox run the query off the handshake path.
+        self.controller_generation += 1
+        self._notify_signal_listeners()
+
+    def recheck_live_calls(self, now: float) -> None:
+        """After reconnect, re-evaluate failed time-sensitive calls on their original wire."""
+        if self._checked_controller == self.controller_generation or self.mode() != PlaybackMode.LIVE:
+            return
+        self.db.execute(
+            """UPDATE signals SET next_attempt_at=?
+               WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at>?
+                 AND attempts>0 AND created_at<=? AND kind IN (SELECT value FROM json_each(?))""",
+            (now, now, now, json.dumps(LIVE_CALLS)),
+        )
+        self._checked_controller = self.controller_generation
+
     def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset(),
                     busy: frozenset[str] = frozenset(), prepare_panel: bool = False) -> list[dict]:
         # Filter before LIMIT so paused cues cannot hide human requests.
@@ -4088,11 +4109,11 @@ class RadioStore:
         )
 
     def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None,
-                    reserved_attempt: int | None = None):
+                    reserved_attempt: int | None = None, controller: int | None = None):
         """reserved_attempt names a claimed attempt that failed before sending."""
         with self.transaction():
             row = self.db.execute(
-                "SELECT attempts, live_retry_base FROM signals " + self._SETTLE_SIGNAL,
+                "SELECT kind, attempts, live_retry_base FROM signals " + self._SETTLE_SIGNAL,
                 (signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER),
             ).fetchone()
             if row is None:
@@ -4114,7 +4135,11 @@ class RadioStore:
                     (attempts, signal_id),
                 )
             else:
-                backoff = min(300.0, float(2 ** min(failures, 8)))
+                # A send can still be waiting for its receipt when the
+                # replacement controller attaches. Only retry after failure.
+                crossed_reconnect = (controller is not None and controller != self.controller_generation
+                                     and row["kind"] in LIVE_CALLS)
+                backoff = 0.0 if crossed_reconnect else min(300.0, float(2 ** min(failures, 8)))
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, next_attempt_at = ? WHERE id = ?",
                     (attempts, now + backoff, signal_id),

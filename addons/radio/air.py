@@ -862,6 +862,7 @@ class AirEngine:
     def controller_attached(self):
         """Scope new observations to this controller without invalidating an in-flight call."""
         self._incarnation.set(secrets.token_hex())
+        self.store.controller_attached()
 
     def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())

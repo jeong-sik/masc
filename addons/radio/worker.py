@@ -2307,6 +2307,7 @@ async def _deliver_one_signal(
     # committed wire only at the last step before signing the delivery.
     if sig.get("return_binding"):
         sig = dict(sig, binding=sig["return_binding"])
+    controller = store.controller_generation
     try:
         options = {"context": context} if context is not None else {}
         if sig.get("attempts", 0) > 0:
@@ -2319,13 +2320,14 @@ async def _deliver_one_signal(
     except NotSent:
         # Only undo a reservation made by this send. A previous timeout
         # still pins the original route even if the next connection fails.
-        store.fail_signal(sig["id"], clock(), reserved_attempt=sig["attempts"] if sig["reserved"] else None)
+        store.fail_signal(sig["id"], clock(), controller=controller,
+                          reserved_attempt=sig["attempts"] if sig["reserved"] else None)
         return
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         LOG.warning("Patchbay signal %s delivery error (%s)", sig["id"][:12], type(exc).__name__)
-        store.fail_signal(sig["id"], clock())
+        store.fail_signal(sig["id"], clock(), controller=controller)
         return
 
     if receipt:
@@ -2333,7 +2335,7 @@ async def _deliver_one_signal(
     elif terminal:
         store.fail_signal(sig["id"], clock(), terminal="rejected_or_unconfigured")
     else:
-        store.fail_signal(sig["id"], clock())
+        store.fail_signal(sig["id"], clock(), controller=controller)
 
 
 class _SignalDeliveries:
@@ -2386,6 +2388,7 @@ async def pump_signals_once(
     capacity = max(1, max_concurrency) - len(busy)
     if capacity <= 0:
         return 0
+    store.recheck_live_calls(ts)
     due = store.due_signals(ts, limit=limit, busy=busy, prepare_panel=bool(air and air.prepare_panel))
     if not due:
         return 0

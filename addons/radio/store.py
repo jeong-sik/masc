@@ -4846,7 +4846,8 @@ class RadioStore:
         with self.transaction():
             if self.db.execute("SELECT 1 FROM signals WHERE id=?",
                                (self._signal_id(other, kind, key),)).fetchone():
-                return
+                # A cancelled review may still need to restore that same delivery.
+                binding = other
             self.enqueue_signal(
                 binding=binding, kind=kind, payload=payload, dedup_key=key,
                 coalesce_key=f"break:{payload['channel']}:{payload['host']}", now=now,

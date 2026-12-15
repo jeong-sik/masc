@@ -951,9 +951,8 @@ class TrackSearcher:
                 if mixed and kind == "youtube":
                     # Ranking needs the whole batch, but refreshing an unseen
                     # upload could invalidate a script on a different channel.
-                    for cand in cands:
-                        pending_uploads[cand["id"]] = cand
-                        by_id[cand["id"]] = {**cand, "source": TrackSource.YOUTUBE}
+                    pending_uploads = {cand["id"]: cand for cand in cands}
+                    by_id.update(self.store.preview_uploads(pending_uploads))
                     continue
                 if kind == "spotify":
                     committed = self._commit_spotify_candidates(cands, actor)

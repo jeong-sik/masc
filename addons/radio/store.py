@@ -1017,6 +1017,25 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
         return self._row_to_track(row)
 
+    def preview_uploads(self, uploads: dict[str, dict]) -> dict[str, dict]:
+        """Rank uploads with the metadata upsert_track can actually commit."""
+        choices = {tid: {**t, "source": TrackSource.YOUTUBE} for tid, t in uploads.items()}
+        rows = self.db.execute(
+            """SELECT t.*, EXISTS (
+                     SELECT 1 FROM segments WHERE track_id=t.id AND status IN ('queued', 'playing')
+                   ) AS in_use
+               FROM tracks t WHERE t.id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(list(uploads)),),
+        )
+        for row in rows:
+            tid = row["id"]
+            if row["in_use"]:
+                # The queue on any channel pins the full version of this track.
+                choices[tid] = {k: row[k] for k in ("id", "source", "artist", "title", "seconds", "channel")}
+            elif not choices[tid].get("channel"):
+                choices[tid]["channel"] = row["channel"]
+        return choices
+
     def _tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
         if not ids:
             return {}

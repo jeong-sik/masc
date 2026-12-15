@@ -213,44 +213,53 @@ let test_agent_elicit_input_without_callback_pauses () =
     { (Types.default_config ~model:"test-model") with name = "human-reviewer" }
   in
   let agent = Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~net:env#net ~config ~options () in
-  (match Agent.run ~sw agent "deploy" with
-  | Error (Error.Agent (Error.InputRequired input)) ->
-    (match input.participant_name with
-     | Some participant ->
-       Alcotest.(check string) "participant" "human-reviewer" participant
-     | None -> Alcotest.fail "expected participant");
-    Alcotest.(check string) "question" "Which environment?" input.question;
-    Alcotest.(check bool) "schema preserved" true (Option.is_some input.schema);
-    Alcotest.(check bool) "timeout preserved" true (input.timeout_s = Some 20.0);
-    Alcotest.(check bool) "request_id non-empty" true (String.length input.request_id > 0);
-    let state_after_pause = Agent.state agent in
-    Alcotest.(check int) "prompt retained" 1 (List.length state_after_pause.messages);
-    let pending = Option.get (Agent.pending_input agent) in
-    Alcotest.(check string) "owned request identity" input.request_id pending.request.request_id;
-    let persisted = Checkpoint.to_string (Agent.checkpoint agent) in
-    let restored = (Agent.resume ~media_store:(Agent_core.History.Memory_store.create ()) ~net:env#net
-      ~checkpoint:(Result.get_ok (Checkpoint.of_string persisted))
-      ~options () |> Result.get_ok) in
-    Alcotest.(check bool) "pending survives checkpoint and Agent cleanup" true
-      (Agent.pending_input restored = Some pending);
-    let forged_question = {pending with request={pending.request with question="tampered"}} in
-    Alcotest.(check bool) "exact response accepted" true
-      (Agent.provide_input restored forged_question (Hooks.Answer (`Assoc [ "env", `String "prod" ])) = Ok ());
-    Alcotest.(check bool) "pending consumed" true (Agent.pending_input restored = None);
-    Alcotest.(check bool) "repeated response refused" true
-      (Agent.provide_input restored pending Hooks.Declined = Error (Agent.Input_not_current Agent_input_request.No_pending_request));
-    let agent = restored in
-    let state_after_input = Agent.state agent in
-    Alcotest.(check int) "input appended" 2 (List.length state_after_input.messages);
-    (match List.rev state_after_input.messages with
-     | { Types.role = Types.User; content = [ Types.Text text ]; _ } :: _ ->
-       Alcotest.(check string)
-         "input message"
-         "[User input] Which environment?: {\"env\":\"prod\"}"
-         text
-     | _ -> Alcotest.fail "expected user input message")
-  | Error err -> Alcotest.failf "expected InputRequired, got %s" (Error.to_string err)
-  | Ok _ -> Alcotest.fail "expected InputRequired");
+  let checkpoint_owner =
+    match Agent.run ~sw agent "deploy" with
+    | Error (Error.Agent (Error.InputRequired input)) ->
+      (match input.participant_name with
+       | Some participant ->
+         Alcotest.(check string) "participant" "human-reviewer" participant
+       | None -> Alcotest.fail "expected participant");
+      Alcotest.(check string) "question" "Which environment?" input.question;
+      Alcotest.(check bool) "schema preserved" true (Option.is_some input.schema);
+      Alcotest.(check bool) "timeout preserved" true (input.timeout_s = Some 20.0);
+      Alcotest.(check bool) "request_id non-empty" true (String.length input.request_id > 0);
+      let state_after_pause = Agent.state agent in
+      Alcotest.(check int) "prompt retained" 1 (List.length state_after_pause.messages);
+      let pending = Option.get (Agent.pending_input agent) in
+      Alcotest.(check string) "owned request identity" input.request_id pending.request.request_id;
+      let persisted = Checkpoint.to_string (Agent.checkpoint agent) in
+      let restored = (Agent.resume ~media_store:(Agent_core.History.Memory_store.create ()) ~net:env#net
+        ~checkpoint:(Result.get_ok (Checkpoint.of_string persisted))
+        ~options () |> Result.get_ok) in
+      Alcotest.(check bool) "pending survives checkpoint and Agent cleanup" true
+        (Agent.pending_input restored = Some pending);
+      let other_run = { pending with run_id = pending.run_id ^ "-other" } in
+      Alcotest.(check bool) "the same request id under a different run is refused" true
+        (Agent.provide_input restored other_run Hooks.Declined
+         = Error (Agent.Input_not_current Agent_input_request.Request_not_current));
+      Alcotest.(check bool) "a refused reply retains the pending request" true
+        (Agent.pending_input restored = Some pending);
+      let forged_question = {pending with request={pending.request with question="tampered"}} in
+      Alcotest.(check bool) "exact response accepted" true
+        (Agent.provide_input restored forged_question (Hooks.Answer (`Assoc [ "env", `String "prod" ])) = Ok ());
+      Alcotest.(check bool) "pending consumed" true (Agent.pending_input restored = None);
+      Alcotest.(check bool) "repeated response refused" true
+        (Agent.provide_input restored pending Hooks.Declined = Error (Agent.Input_not_current Agent_input_request.No_pending_request));
+      let agent = restored in
+      let state_after_input = Agent.state agent in
+      Alcotest.(check int) "input appended" 2 (List.length state_after_input.messages);
+      (match List.rev state_after_input.messages with
+       | { Types.role = Types.User; content = [ Types.Text text ]; _ } :: _ ->
+         Alcotest.(check string)
+           "input message"
+           "[User input] Which environment?: {\"env\":\"prod\"}"
+           text
+       | _ -> Alcotest.fail "expected user input message");
+      pending
+    | Error err -> Alcotest.failf "expected InputRequired, got %s" (Error.to_string err)
+    | Ok _ -> Alcotest.fail "expected InputRequired"
+  in
   let lifecycle_events =
     Event_bus.drain subscription
     |> List.filter (fun (event : Event_bus.event) ->
@@ -262,8 +271,13 @@ let test_agent_elicit_input_without_callback_pauses () =
     (List.map
        (fun (event : Event_bus.event) -> Event_bus.payload_kind event.payload)
        lifecycle_events);
-  (match List.rev lifecycle_events with
-   | { Event_bus.payload = Event_bus.AgentInputRequired { request; _ }; _ } :: _ ->
+  (match lifecycle_events with
+   | [ { Event_bus.payload = AgentStarted _; meta = started }
+     ; { Event_bus.payload = AgentInputRequired { task_id; request; _ }; meta } ] ->
+     Alcotest.(check string) "pending run matches the invocation" started.run_id checkpoint_owner.run_id;
+     Alcotest.(check string) "input event owner" checkpoint_owner.run_id task_id;
+     Alcotest.(check (option string)) "input event cause" (Some started.run_id) meta.caused_by;
+     Alcotest.(check string) "input event request" checkpoint_owner.request.request_id request.request_id;
      Alcotest.(check string) "event question" "Which environment?" request.question
    | _ -> Alcotest.fail "expected AgentInputRequired lifecycle event")
 ;;

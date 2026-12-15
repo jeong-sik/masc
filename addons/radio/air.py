@@ -73,7 +73,7 @@ from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
 from reading_clock import (
     BlockBody, PreparedReading, ReadingCue, ReadingEnd, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
-    SongReady, block_closed, next_cue, plan_programme, song_words,
+    SongReady, block_closed, next_cue, plan_origin, song_words,
 )
 from readings import Book, Readings
 from reserve_music import MusicReserve
@@ -2858,13 +2858,16 @@ class AirEngine:
         Without a recorded introduction that fits with its song, the next block starts at once.
         """
         plan = self._reading_songs.get(ch.id)
-        if plan is not None and plan_programme(plan) != key:
+        if plan is not None and plan_origin(plan)[0] != key:
             self._drop_song(ch.id)
             plan = None
         last = self.store.last_aired(ch.id, now)
         if isinstance(plan, SongAnnounced):
             self._drop_song(ch.id)
-            track = self._song_track(ch.id, plan.pick.track_id, now)
+            # The introduction has promised this song: a reservation made since does not take it back.
+            track = self.store.get_track(plan.pick.track_id)
+            if track is not None and track["seconds"] <= 0:
+                track = None
             intro = self.store.get_segment(plan.segment_id)
             # The song was admitted with its introduction, so it is measured from the
             # introduction's scheduled end: a late tick trims its tail at the cut
@@ -2932,7 +2935,7 @@ class AirEngine:
         True when the boundary after `current` belongs to the song break.
         """
         plan = self._reading_songs.get(ch.id)
-        if plan is not None and plan_programme(plan) != key:
+        if plan is not None and plan_origin(plan)[0] != key:
             self._drop_song(ch.id)
             plan = None
         if isinstance(plan, SongAnnounced):
@@ -2946,26 +2949,30 @@ class AirEngine:
         if not closing[1]:
             self._song_upcoming.pop(ch.id, None)
             return False
-        if plan is None:
-            plan = self._pick_song(ch, st, current, now, key, slot_end)
-        if isinstance(plan, SongReady):
+        if plan is None or plan_origin(plan)[1] != current["id"]:
+            self._drop_song(ch.id)
+            plan = self._pick_song(ch, st, key, current["id"], current["ends_at"], slot_end, now)
+        # Hint only an introduction that will air at this boundary: an ad due then goes first.
+        upcoming = (isinstance(plan, SongReady) and plan.pick.boundary - now <= VOICE_LOOKAHEAD_SECONDS
+                    and not self._timed_spot_due(ch, st, plan.pick.boundary, slot_end, key)
+                    and self._unit_fits(ch, st, plan.pick.boundary, plan.seconds + plan.pick.seconds, slot_end, key))
+        if upcoming:
             self._song_upcoming[ch.id] = current["id"]
-            return True
-        self._song_upcoming.pop(ch.id, None)
-        return False
+        else:
+            self._song_upcoming.pop(ch.id, None)
+        return upcoming
 
-    def _pick_song(self, ch: ChannelConfig, st: StationConfig, current: dict, now: float, key: str,
-                   slot_end: int) -> SongPlan:
+    def _pick_song(self, ch: ChannelConfig, st: StationConfig, key: str, after: str, boundary: float,
+                   slot_end: int, now: float, passed: frozenset[str] = frozenset()) -> SongPlan:
         """The least recently aired song a presenter played here this week that fits after the block.
 
-        The introduction is not recorded yet, so only the song is measured here;
-        the boundary adds the recorded introduction before it airs.
+        The introduction is not recorded yet, so only the song is measured here.
+        Once recorded, a song the introduction leaves no room for gives way to the next.
         """
-        boundary = current["ends_at"]
         reserved = self.scripts.reserved_tracks(ch.id, now)
-        plan: SongPlan = SongMissing(key)
+        plan: SongPlan = SongMissing(key, after)
         for track in self.store.hosted_tracks(ch.id, now - READING_SONG_LOOKBACK_SECONDS, now):
-            if track["id"] in reserved:
+            if track["id"] in reserved or track["id"] in passed:
                 continue
             try:
                 words = spoken(song_words(speech_label(track["artist"]), speech_label(track["title"])),
@@ -2974,13 +2981,16 @@ class AirEngine:
                 continue
             seconds = float(track["seconds"])
             if self._unit_fits(ch, st, boundary, seconds, slot_end, key):
-                plan = SongPick(key, track["id"], f"{track['artist']} - {track['title']}", seconds, words)
-                self._song_tasks[ch.id] = asyncio.create_task(self._record_song(ch.id, plan))
+                plan = SongPick(key, after, boundary, track["id"], f"{track['artist']} - {track['title']}",
+                                seconds, words, passed)
+                self._song_tasks[ch.id] = asyncio.create_task(self._record_song(ch, st, plan, slot_end))
                 break
         self._reading_songs[ch.id] = plan
         return plan
 
-    async def _record_song(self, channel: str, pick: SongPick) -> None:
+    async def _record_song(self, ch: ChannelConfig, st: StationConfig, pick: SongPick, slot_end: int) -> None:
+        channel = ch.id
+
         def wanted() -> bool:
             return self._reading_songs.get(channel) is pick
 
@@ -2995,11 +3005,14 @@ class AirEngine:
             return
         if self._song_tasks.get(channel) is asyncio.current_task():
             self._song_tasks.pop(channel)
-        if (name and math.isfinite(seconds) and seconds > 0
+        if not (name and math.isfinite(seconds) and seconds > 0
                 and voice_stamp(self.store.audio_dir, name) is not None):
+            self._reading_songs[channel] = SongMissing(pick.programme, pick.after)
+        elif self._unit_fits(ch, st, pick.boundary, float(seconds) + pick.seconds, slot_end, pick.programme):
             self._reading_songs[channel] = SongReady(pick, name, float(seconds))
         else:
-            self._reading_songs[channel] = SongMissing(pick.programme)
+            self._pick_song(ch, st, pick.programme, pick.after, pick.boundary, slot_end, float(self.clock()),
+                            pick.passed | {pick.track_id})
 
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int, *, reading: bool = False) -> None:

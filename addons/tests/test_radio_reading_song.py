@@ -128,12 +128,19 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.station.clock.now = ts
         await self.station.air.tick()
         # Let the introduction record off air, as it does between ticks.
-        for _ in range(3):
+        for _ in range(10):
             await asyncio.sleep(0)
         return self.station.store.current_segment("main")
 
     async def next(self) -> dict:
         return present(await self.at(present(self.station.store.current_segment("main"))["ends_at"]))
+
+    async def song_break(self) -> str:
+        """The next two segments are a song's introduction and that song. Returns the song."""
+        intro, song = await self.next(), await self.next()
+        self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"), intro["text"])
+        self.assertEqual(song["kind"], SegmentKind.TRACK)
+        return present(song["track_id"])
 
     async def read_block(self, start: float) -> list[str]:
         """The block's opening and pieces A, B and C: 180 seconds of finished pieces."""
@@ -192,6 +199,13 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         # Song 0 has waited longer, but 300 seconds do not fit before the programme ends.
         _, song = await self.near_the_end(177, longer=300)
         self.assertEqual(song["track_id"], "songaaaaaa1")
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_a_song_its_measured_introduction_leaves_no_room_for_gives_way(self):
+        # 183 seconds fit alone; with the 8-second introduction they do not, and 170 do.
+        intro, song = await self.near_the_end(170, longer=183)
+        self.assertEqual((intro["kind"], song["track_id"]), (SegmentKind.SPOT, "songaaaaaa1"))
+        self.assertEqual(len(self.voice.calls), 2)
 
     async def test_a_late_tick_after_the_introduction_still_plays_its_song(self):
         _, song = await self.near_the_end(177, late=0.5)
@@ -208,7 +222,7 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.voice.fail = False
         # The next block counts from D: D, E and F make 180 seconds.
         self.assertEqual([(await self.next())["text"] for _ in range(3)], ["D", "E", "F"])
-        self.assertEqual((await self.next())["kind"], SegmentKind.SPOT)
+        self.assertEqual(await self.song_break(), "songaaaaaa1")
         self.assertEqual(len(self.voice.calls), 2)
 
     async def test_one_play_per_day_keeps_the_next_block_from_repeating_the_song(self):
@@ -228,11 +242,31 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.station.air.scripts, "reserved_tracks", return_value={"songaaaaaa1"}):
             self.assertEqual((await self.next())["text"], "D")
 
+    async def test_a_reservation_made_during_the_introduction_does_not_take_its_song_back(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"))
+        with patch.object(self.station.air.scripts, "reserved_tracks", return_value={"songaaaaaa1"}):
+            self.assertEqual((await self.next())["track_id"], "songaaaaaa1")
+
+    async def test_a_closing_piece_read_again_chooses_its_song_afresh(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        self.voice.fail = True
+        c = (await self.read_block(kst(DAY, 0)), present(self.station.store.current_segment("main")))[1]
+        air = self.station.air
+        await air.control(actor=None, command=ControlCommand.PAUSE, channel="main", now=c["started_at"] + 10)
+        self.voice.fail = False
+        await air.control(actor=None, command=ControlCommand.RESUME, channel="main", now=c["started_at"] + 20)
+        again = present(await self.at(c["started_at"] + 20))
+        self.assertEqual((again["text"], again["id"] != c["id"]), ("C", True))
+        self.assertEqual(await self.song_break(), "songaaaaaa1")
+
     async def test_receivers_buffer_the_introduction_under_the_id_it_airs_with(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))
         await self.read_block(kst(DAY, 0))
         air, st = self.station.air, self.station.config.station
-        closing = present(await self.at(self.station.clock.now + 1))
+        closing = present(await self.at(present(self.station.store.current_segment("main"))["ends_at"] - 5))
         hint = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
         intro = await self.next()
         self.assertEqual(hint, (intro["id"], intro["audio_file"]))

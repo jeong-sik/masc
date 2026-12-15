@@ -164,10 +164,15 @@ def song_words(artist: str, title: str) -> str:
 class SongPick:
     """The song that closes this block. Its introduction is being recorded off air."""
     programme: str
+    # The block's closing piece and its end. A piece cut off and read again chooses afresh.
+    after: str
+    boundary: float
     track_id: str
     title: str
     seconds: float
     words: str
+    # Songs whose measured introduction left them no room before the next cut.
+    passed: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +188,7 @@ class SongReady:
 class SongMissing:
     """No song closes this block: none fits, or its introduction could not be recorded."""
     programme: str
+    after: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,11 +201,12 @@ class SongAnnounced:
 type SongPlan = SongPick | SongReady | SongMissing | SongAnnounced
 
 
-def plan_programme(plan: SongPlan) -> str:
+def plan_origin(plan: SongPlan) -> tuple[str, str]:
+    """The programme and the closing piece the plan was made for."""
     match plan:
         case SongPick() | SongMissing():
-            return plan.programme
+            return plan.programme, plan.after
         case SongReady() | SongAnnounced():
-            return plan.pick.programme
+            return plan.pick.programme, plan.pick.after
         case _:
             assert_never(plan)

@@ -21,9 +21,9 @@ class ConnectionPort:
         self.key, self.port = key, port
         self.installation = key.parent.parent.name
         self.binding = key.parent.name
-        if (not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", self.installation)
-                or len(self.installation) > 64
-                or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", self.binding)
+        # Lane_webhook_binding.safe_component applies to both path components.
+        if (any(name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)
+                for name in (self.installation, self.binding))
                 or key.name != "signing" or key.parents[2].name != "lane-webhooks"):
             raise ValueError("Use the selected installation's own lane-webhooks key")
 

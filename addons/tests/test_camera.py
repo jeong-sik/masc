@@ -161,6 +161,19 @@ class Changes(unittest.TestCase):
         self.path.write_bytes(self.key)
         self.path.chmod(0o600)
 
+    def test_identifiers_match_the_hosts_webhook_components(self):
+        for install, name in (("camera_2", "changes.v1"), ("camera", "Changes"),
+                              ("Camera.Studio", "active-1"), ("camera", "input_1")):
+            key = self.path.parents[2] / install / name / "signing"
+            port = changes.ConnectionPort(key, 9000)
+            self.assertEqual((port.installation, port.binding), (install, name))
+        for install, name in (("..", "change"), ("a", ".."), ("camera", "a?b"),
+                              ("camera#two", "status"), ("ca m", "port")):
+            with self.assertRaises(ValueError):
+                changes.ConnectionPort(self.path.parents[2] / install / name / "signing", 9000)
+        with self.assertRaises(ValueError):
+            changes.ConnectionPort(Path("/lane-webhooks/signing"), 9000)
+
     def test_only_a_private_file_for_the_selected_port(self):
         port = changes.ConnectionPort(self.path, 9000)
         self.path.chmod(0o644)

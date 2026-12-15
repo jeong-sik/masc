@@ -12,6 +12,7 @@ import hashlib
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 TESTS_DIR = Path(__file__).resolve().parent
 ADDONS_DIR = TESTS_DIR.parent
@@ -172,9 +173,11 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         await self.next()
         self.assertEqual((await self.next())["track_id"], "songaaaaaa2")
 
-    async def near_the_end(self, seconds: int, *, late: float = 0.0) -> list[dict]:
+    async def near_the_end(self, seconds: int, *, late: float = 0.0, longer: int | None = None) -> list[dict]:
         # The block's last piece ends 185 seconds before the programme does.
         await self.open(kst(DAY, 2) - 370)
+        if longer is not None:
+            self.aired("songaaaaaa0", kst(DAY - 3, 19), seconds=longer)
         self.aired("songaaaaaa1", kst(DAY - 1, 19), seconds=seconds)
         await self.read_block(kst(DAY, 2) - 370)
         intro = await self.next()
@@ -184,6 +187,11 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         intro, song = await self.near_the_end(177)
         self.assertEqual((intro["kind"], song["kind"]), (SegmentKind.SPOT, SegmentKind.TRACK))
         self.assertEqual(song["ends_at"], kst(DAY, 2))
+
+    async def test_a_song_too_long_for_the_time_left_gives_way_to_one_that_fits(self):
+        # Song 0 has waited longer, but 300 seconds do not fit before the programme ends.
+        _, song = await self.near_the_end(177, longer=300)
+        self.assertEqual(song["track_id"], "songaaaaaa1")
 
     async def test_a_late_tick_after_the_introduction_still_plays_its_song(self):
         _, song = await self.near_the_end(177, late=0.5)
@@ -212,6 +220,13 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(await self.next())["kind"] for _ in range(2)], [SegmentKind.SPOT, SegmentKind.TRACK])
         # D, E and F close the second block, and the only song has aired today.
         self.assertEqual([(await self.next())["text"] for _ in range(5)], ["unsu resume", "D", "E", "F", "unsu intro"])
+
+    async def test_a_song_a_script_reserves_after_it_was_chosen_is_not_introduced(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        self.assertEqual(len(self.voice.calls), 1)
+        with patch.object(self.station.air.scripts, "reserved_tracks", return_value={"songaaaaaa1"}):
+            self.assertEqual((await self.next())["text"], "D")
 
     async def test_receivers_buffer_the_introduction_under_the_id_it_airs_with(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))

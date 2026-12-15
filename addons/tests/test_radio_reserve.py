@@ -204,6 +204,136 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertIsNone(self.store.next_queued("main"))
 
+    async def reserve_different_song(self):
+        track = self.store.upsert_track(track_id="ZBCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                        artist="바다", title="먼 하늘", seconds=231)
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery="scripted",
+                                     text="다음 곡으로 골랐어요. {song}", track_id=track["id"])
+        self.assertEqual(draft["state"], "in_review")
+        self.assertTrue(self.air.scripts.next_song_reserved("main"))
+
+    async def test_pending_different_song_owns_the_single_slot_before_synthesis(self):
+        await self.history()
+        await self.reserve_different_song()
+        before = len(self.voice.calls)
+        await self.gap()
+        self.assertEqual(len(self.voice.calls), before)
+        self.assertFalse(self.air.reserve.prepared)
+
+    async def test_new_reservation_after_synthesis_keeps_the_only_song_slot(self):
+        await self.history()
+        await self.gap()
+        await self.reserve_different_song()
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_do_not_play_a_replaced_intro_even_at_the_same_path(self):
+        await self.history()
+        await self.gap()
+        clip = self.air.reserve.prepared["main"].clip
+        (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + bytes(1234))
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def linked_pick(self):
+        cfg = self.home / "station.toml"
+        cfg.write_text(cfg.read_text().replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+                       + '\n[[recordings]]\ntracks = ["apple:123456789", "ABCDEFGHIJK"]\n')
+        self.config.reload_strict()
+        self.track = self.store.upsert_track(track_id="apple:123456789", source=TrackSource.APPLE_MUSIC,
+                                             artist="하늘", title="먼 바다", seconds=221)
+        await self.history()
+        await self.gap()
+        self.assertEqual(self.air.reserve.prepared["main"].recording.track_id, self.track["id"])
+
+    def unlink_auto_source(self):
+        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=201)
+
+    async def test_loss_of_the_automatic_provider_before_the_intro(self):
+        await self.linked_pick()
+        self.unlink_auto_source()
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_loss_of_the_automatic_provider_during_the_intro(self):
+        await self.linked_pick()
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.unlink_auto_source()
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def late_music(self, *, reboot):
+        await self.history()
+        self.now = _kst_ts(23, 55) + 40 + 86400
+        await self.air.tick()
+        await self.gap()
+        intro = await self.boundary()
+        self.assertEqual(intro["kind"], "voice")
+        track = self.store.next_queued("main")
+        self.assertEqual(track["kind"], "track")
+        self.now = intro["ends_at"] + 8
+        if reboot:
+            self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+            self.addAsyncCleanup(self.air.shutdown)
+            self.reel()
+            self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(track["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+
+    async def test_missed_deadline_cannot_start_a_partial_song(self):
+        await self.late_music(reboot=False)
+
+    async def test_deadline_survives_a_restart_after_the_intro(self):
+        await self.late_music(reboot=True)
+
+    async def test_keep_an_announced_song_when_restarting_on_time_without_the_policy(self):
+        await self.history()
+        await self.gap()
+        intro = await self.boundary()
+        self.assertEqual(intro["kind"], "voice")
+        self.path.unlink()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.reel()
+        self.air.reconcile_on_boot()
+        song = await self.boundary()
+        self.assertEqual(song["track_id"], self.track["id"])
+        self.assertEqual(song["ends_at"] - song["started_at"], 221)
+
+    async def test_a_late_clock_cannot_consume_the_reserved_advertising_window(self):
+        await self.history()
+        self.now = _kst_ts(16, 55) + 40 + 86400
+        await self.air.tick()
+        ad = StationClip("Ad", "Ad", "station-ad.mp3", 12, None, Rotation("ad", minute=0))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, ad])
+        await self.gap()
+        intro = await self.boundary()
+        self.assertEqual(intro["kind"], "voice")
+        queued = self.store.next_queued("main")
+        self.now = intro["ends_at"] + 8
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+
+    async def test_rejected_pair_rolls_back_both_segments_and_resumes_the_reel(self):
+        from unittest.mock import patch
+        await self.history()
+        await self.gap()
+        with patch.object(self.store, "attach_intro", side_effect=ValueError("fixture failure")):
+            self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+        self.assertFalse(self.store.db.execute("SELECT 1 FROM station_plays WHERE category='reserve'").fetchone())
+
+    async def test_malformed_operator_settings_do_not_take_the_clock_down(self):
+        await self.history()
+        await self.gap()
+        self.configure(introductions=["{artist.upper} {title}"])
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
     async def test_changing_station_voice_settings_invalidates_an_unplayed_pick(self):
         await self.history()
         await self.gap()

@@ -924,7 +924,9 @@ positive integers. The station keeps playing while the new introduction
 renders. Hosts, listener requests, conversations, readings, stage work,
 timed spots and ready reports keep priority. The introduction and song must
 fit before programme change or local midnight. Removing the file withdraws
-unplayed introductions. Once the introduction starts, its song is committed.
+unplayed introductions. An announced song survives removal and restart unless
+it would now overrun the shift or a spot, or its required source is unavailable.
+With `one_song_ahead`, a different song in review also holds the only slot.
 
 Selection uses this channel's past broadcast days. A reviewer must have
 approved the exact external recording and its introduction, and both must

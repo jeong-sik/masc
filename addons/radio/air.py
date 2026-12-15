@@ -1971,7 +1971,9 @@ class AirEngine:
                     self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
                     self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
                     continue
-                if seg["kind"] == SegmentKind.TRACK and self.store.missing_intro(seg["id"]):
+                if seg["kind"] == SegmentKind.TRACK and (
+                        self.store.missing_intro(seg["id"])
+                        or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now))):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     continue
                 started = self.scripts.start_item(seg, now, until=end if ch.shows else None)
@@ -2563,7 +2565,7 @@ class AirEngine:
         if plan.clip.rotation.kind == "weather":
             return self.weather.fill(self.store, channel, plan.boundary, None) == plan.clip
         if plan.clip.rotation.kind == "reserve":
-            return self.reserve.hint(channel, plan.boundary) == plan.clip
+            return self.reserve.hint(self, channel, plan.boundary) == plan.clip
         return self.traffic.fill(self.store, channel, plan.boundary, None, request=False) == plan.clip
 
     # ---- Readings (RFC #59600) ----
@@ -2816,7 +2818,7 @@ class AirEngine:
                     if opening is None:
                         return report
                 else:
-                    reserve = self.reserve.hint(ch.id, now)
+                    reserve = self.reserve.hint(self, ch.id, now)
                     if reserve:
                         return reserve
         if reading:
@@ -2905,7 +2907,12 @@ class AirEngine:
                                               preferred=plan.clip if plan else None, reading=reading)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
-                started = self.reserve.take(self, ch, key, now, clip, sid)
+                try:
+                    started = self.reserve.take(self, ch, key, now, clip, sid)
+                except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+                    LOG.warning("Cannot take reserve music on %s (%s)", ch.id, type(exc).__name__)
+                    self.reserve.prepared.pop(ch.id, None)
+                    started = None
                 if started:
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,

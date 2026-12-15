@@ -15,7 +15,8 @@ from pathlib import Path
 import secrets
 from string import Formatter
 
-from models import (AIR_TICK_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
+from audio_files import AudioStamp
+from models import (AIR_TICK_SECONDS, TIMED_REST_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import used_today
 from station_breaks import Rotation, StationClip
@@ -104,6 +105,7 @@ class Pick:
     station_revision: str
     recording: Recording
     clip: StationClip
+    stamp: AudioStamp
 
 
 def _approved(store, channel, before, script=None):
@@ -189,6 +191,7 @@ class MusicReserve:
         turn = air._host_turns.get(ch.id)
         if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.store.next_queued(ch.id) or air.listener_has_priority(ch, now)
+                or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
                 or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, key)):
             return None
         day, midnight = st.broadcast_day(now)
@@ -202,6 +205,15 @@ class MusicReserve:
         return used_today(air.store, air.config.station, air.breaks, channel, now,
                           reserved=air.scripts.pending_tracks(channel, now)).catalog
 
+    @staticmethod
+    def _playable(air, ids):
+        if not ids or not air.config.station.prefer_auto_sources:
+            return set(ids)
+        tracks = air.store.tracks_by_id(list(ids))
+        sources = air.store.auto_sources(list(tracks.values()), air.config.recording_access,
+                                         file_ready=lambda *_: False)
+        return {k for k, options in sources.items() if TrackSource.YOUTUBE in options}
+
     def _choose(self, air, channel, now, day, deadline):
         blocked = self._held(air, channel, now)
         songs = {}
@@ -209,12 +221,8 @@ class MusicReserve:
             if (song.track_id not in blocked and self.plan.min_seconds <= song.seconds
                     and now + song.seconds + AIR_TICK_SECONDS < deadline):
                 songs.setdefault(song.track_id, song)
-        if air.config.station.prefer_auto_sources and songs:
-            tracks = air.store.tracks_by_id(list(songs))
-            sources = air.store.auto_sources(list(tracks.values()), air.config.recording_access,
-                                             file_ready=lambda *_: False)
-            songs = {k: song for k, song in songs.items() if TrackSource.YOUTUBE in sources.get(k, ())}
-        return secrets.choice(list(songs.values())) if songs else None
+        choices = self._playable(air, songs)
+        return songs[secrets.choice(list(choices))] if choices else None
 
     async def refresh(self, air, home):
         self.home = home
@@ -234,7 +242,7 @@ class MusicReserve:
             key, day, deadline = opening
             pick = self.prepared.get(ch.id)
             if (pick and (pick.programme, pick.day, pick.station_revision) == (key, day, st.revision)
-                    and self.hint(ch.id, now) and voice_stamp(air.store.audio_dir, pick.clip.filename)):
+                    and self.hint(air, ch.id, now)):
                 continue
             self.prepared.pop(ch.id, None)
             self.retry[ch.id] = now + min(plan.after_seconds, 60)
@@ -265,28 +273,57 @@ class MusicReserve:
             )
             if (not name or not math.isfinite(duration) or duration <= 0 or not eligible()
                     or air.clock() + duration + song.seconds + AIR_TICK_SECONDS > deadline
-                    or not voice_stamp(air.store.audio_dir, name)):
+                    or not (stamp := voice_stamp(air.store.audio_dir, name))):
                 continue
             clip = StationClip(st.name, text, name, duration, None, Rotation("reserve", end=deadline))
-            self.prepared[ch.id] = Pick(key, day, st.revision, song, clip)
+            self.prepared[ch.id] = Pick(key, day, st.revision, song, clip, stamp)
             air.report_ready(ch.id, "reserve")
 
-    def hint(self, channel, now):
+    def hint(self, air, channel, now):
         pick = self.prepared.get(channel)
-        if pick and now + pick.clip.duration + pick.recording.seconds + AIR_TICK_SECONDS <= pick.clip.rotation.end:
+        if (pick and now + pick.clip.duration + pick.recording.seconds + AIR_TICK_SECONDS <= pick.clip.rotation.end
+                and voice_stamp(air.store.audio_dir, pick.clip.filename) == pick.stamp):
             return pick.clip
         return None
+
+    @staticmethod
+    def _fits(air, ch, now, duration, deadline):
+        # A campaign can become eligible again *inside* its minute, e.g. as
+        # the rest between two plays ends. Check the entire uninterrupted pair.
+        st = air.config.station
+        tz = st.tz()
+        end = ch.current_show(now, tz)[2] if ch.shows else st.broadcast_day(now)[1]
+        if not air.breaks or deadline is None or now + duration > min(end, deadline):
+            return False
+        return not air.breaks.missed_opening(
+            StationClip("", "", "", duration, None), channel=ch.id, now=now, tz=tz, remaining=end - now,
+            last_slot=air.store.last_station_slot(ch.id),
+            recent_timed=air.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS),
+        )
+
+    def expired(self, air, ch, seg, now):
+        # The intro and the music can be separated by a late tick or a reboot.
+        # Persist the original cutoff with the intro. Never start a partial song.
+        row = air.store.db.execute("""
+            SELECT p.valid_until FROM track_intros i JOIN station_plays p ON p.segment_id=i.intro_segment_id
+             WHERE i.track_segment_id=? AND p.category='reserve'""", (seg["id"],)).fetchone()
+        if row is None:
+            return False
+        return (not self._fits(air, ch, now, seg["duration"], row[0])
+                or not self._playable(air, [seg["track_id"]]))
 
     def take(self, air, ch, key, now, clip, segment_id):
         self._configure()
         pick = self.prepared.pop(ch.id, None)
-        if not pick or pick.clip != clip or not voice_stamp(air.store.audio_dir, clip.filename):
+        if not pick or pick.clip != clip or voice_stamp(air.store.audio_dir, clip.filename) != pick.stamp:
             return None
         song = pick.recording
         opening = self._opening(air, ch, now)
         if (not opening or opening[:2] != (key, pick.day) or pick.programme != key
                 or pick.station_revision != air.config.station.revision
                 or now + clip.duration + song.seconds + AIR_TICK_SECONDS > opening[2]
+                or not self._fits(air, ch, now, clip.duration + song.seconds, opening[2])
+                or not self._playable(air, [song.track_id])
                 or song.track_id in self._held(air, ch.id, now)
                 or next(_approved(air.store, ch.id, pick.day, song.script), None) != song):
             return None
@@ -306,7 +343,7 @@ class MusicReserve:
             started = store.start_segment(intro["id"], now)
             if not started:
                 raise RuntimeError("Could not start the reserve introduction")
-            store.record_station_play(started, "reserve", None, None)
+            store.record_station_play(started, "reserve", None, opening[2])
         return started
 
 

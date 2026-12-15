@@ -60,7 +60,9 @@ export function ConnectorAgenda({ item, agenda }: { readonly item: ConnectorItem
             ${open ? '접기' : '일정 상세'}<${ChevronDown} size=${14} aria-hidden="true" /></button>
         </div>
         ${open && html`<div className="cg-details">
-          ${item.bodyText && html`<${ConnectorProse} source=${item.bodyText} format="html" />`}
+          ${item.bodyText && (item.bodyFormat
+            ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} />`
+            : html`<p className="cg-note" dir="auto">${item.bodyText}</p>`)}
           ${guests.length > 0 && html`<ul aria-label="참석자 응답">
             ${guests.map((guest, i) => html`<li key=${i}>
               <bdi>${guest.name}</bdi>${guest.optional && html`<small>선택</small>`}

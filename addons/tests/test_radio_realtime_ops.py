@@ -3523,6 +3523,8 @@ panelists = ["guest-d"]
         self.assertEqual(spot["ends_at"], boundary)
         self.assertFalse(spot["text"])
         self.assertEqual(self.store.recent_notices("main", boundary - 90), {last["audio_file"]})
+        # A restart restores the same notice rotation, without counting the cue.
+        self.assertEqual(self.store.recent_station_starts("main", music=False), [last["audio_file"]])
 
     async def test_wordless_cut_rechecks_the_actual_clock_and_rejects_a_replaced_buffer(self):
         from voice import _mp3_frame_duration

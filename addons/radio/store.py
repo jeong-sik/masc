@@ -1799,6 +1799,7 @@ class RadioStore:
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
                 LEFT JOIN interludes i ON i.segment_id=s.id
                 WHERE p.channel=? AND (p.category='original')=? AND s.started_at IS NOT NULL
+                  AND p.category!='handover'
                   AND (i.music_at IS NULL OR i.music_at<s.ends_at)
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
         ).fetchall()

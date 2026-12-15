@@ -2263,6 +2263,9 @@ Section Lifetime.
 Context {Token : Type}.
 Inductive holder := Free | Reserved (who : Token) | Busy.
 
+Definition during (who : Token) (active spent : bool) :=
+  if active && negb spent then Reserved who else Busy.
+
 Definition access (same : Token -> Token -> bool) (slot : holder)
     (caller : option Token) :=
   match slot, caller with
@@ -2282,6 +2285,13 @@ Proof.
   destruct slot, caller; simpl; rewrite ?exact;
     split; try solve [discriminate | eauto | intros [?|[? [? ?]]]; intuition congruence].
   intro H. subst. eauto.
+Qed.
+
+Theorem during_iff current active spent caller :
+  access same (during current active spent) caller = true <->
+    active = true /\ spent = false /\ caller = Some current.
+Proof.
+  destruct active, spent, caller; simpl; rewrite ?exact; intuition congruence.
 Qed.
 
 Theorem refuses_replacement previous current :

@@ -7983,6 +7983,75 @@ let operator_next_turn_goes_to_chat name run_next =
     (List.rev !order)
 ;;
 
+let test_run_next_revokes_an_unspent_claim () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let clock = Eio.Stdenv.clock env in
+  let started, start = Eio.Promise.create () in
+  let after_interrupt, resume = Eio.Promise.create () in
+  let attempted, record_attempt = Eio.Promise.create () in
+  let first = ref true and order = ref [] in
+  let execute ~sw:_ ~keeper_name:_ ~claim =
+    if !first then (
+      first := false;
+      Eio.Cancel.protect (fun () ->
+        Eio.Promise.resolve start ();
+        Eio.Promise.await after_interrupt;
+        Eio.Promise.resolve record_attempt (claim ()));
+      Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
+        detail="interrupted before claim";outcome_ref=None})
+    else (
+      let row : Chat_operation.t = Option.get (owner_ok (claim ())) in
+      order := Chat_operation.Operation_id.to_string row.operation_id :: !order;
+      Owner.Operation_succeeded {outcome_ref="live-chat-child"})
+  in
+  let name = "slot-revoke" in
+  let owner = start_owner_with_executor ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok in
+  submit_message owner "kmsg-previous";
+  within ~clock "first child starts" (fun () -> Eio.Promise.await started);
+  let observed = Owner.Observed_turn {interrupt_token=observed_token owner} in
+  submit_message owner "kmsg-promoted";
+  (match owner_ok (Owner.run_next_operation owner
+                    ~operation_id:(operation_id "kmsg-promoted") ~observed:(Some observed)) with
+   | Owner.Run_next_applied {signalled=true;interrupt_error=None} -> ()
+   | Owner.Run_next_applied _ | Owner.Run_next_paused -> fail "run-next failed to signal");
+  Eio.Promise.resolve resume ();
+  let retired = within ~clock "protected request answered" (fun () -> Eio.Promise.await attempted) in
+  check bool "a signalled executor cannot take the promoted operation" true
+    (owner_ok retired = None);
+  ignore (await_terminal owner (operation_id "kmsg-previous") 1_000);
+  check (list string) "live children receive the priority and the original"
+    ["kmsg-promoted";"kmsg-previous"] (List.rev !order)
+;;
+
+let test_teardown_cannot_claim_work () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let attempted, record_attempt = Eio.Promise.create () in
+  let first = ref true in
+  let execute ~sw ~keeper_name:_ ~claim =
+    if !first then (
+      first := false;
+      Eio.Switch.on_release sw (fun () -> Eio.Promise.resolve record_attempt (claim ()));
+      Owner.Operation_succeeded {outcome_ref="unclaimed"})
+    else (
+      ignore (Option.get (owner_ok (claim ())));
+      Owner.Operation_succeeded {outcome_ref="claimed"})
+  in
+  let name = "teardown-claim" in
+  let owner = start_owner_with_executor ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok in
+  submit_message owner "kmsg-teardown";
+  let result = within ~clock:env#clock "release hook" (fun () -> Eio.Promise.await attempted) in
+  check bool "returning without a claim closes it before release" true (owner_ok result = None);
+  match (await_terminal owner (operation_id "kmsg-teardown") 1_000).state with
+  | Chat_operation.Succeeded {outcome_ref;_} -> check string "live execution" "claimed" outcome_ref
+  | Chat_operation.Queued | Running _ | Failed _ | Cancelled _ -> fail "live executor did not finish"
+;;
+
 let test_run_next_gives_chat_the_next_turn () =
   operator_next_turn_goes_to_chat "slot-run-next" (fun owner target ->
     submit_message owner "kmsg-operator";
@@ -9060,6 +9129,10 @@ let () =
             "run-next gives chat the next turn"
             `Quick
             test_run_next_gives_chat_the_next_turn
+        ; test_case "run-next revokes a protected claim before signaling" `Quick
+            test_run_next_revokes_an_unspent_claim
+        ; test_case "switch teardown cannot claim an operation" `Quick
+            test_teardown_cannot_claim_work
         ; test_case
             "interrupting message gives chat the next turn"
             `Quick

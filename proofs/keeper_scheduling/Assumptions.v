@@ -34,3 +34,5 @@ Print Assumptions Composition.Handoff.one_claim.
 Print Assumptions Composition.Handoff.retired.
 Print Assumptions Composition.Handoff.answered_turn.
 Print Assumptions Composition.Handoff.rechecked.
+Print Assumptions Permit.during_iff.
+Print Assumptions Composition.Handoff.revoked.

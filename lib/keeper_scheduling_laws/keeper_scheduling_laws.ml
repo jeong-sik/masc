@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 type slot_line =
 | Sl_chat
 | Sl_autonomous
@@ -126,6 +134,11 @@ module Permit =
   | Free
   | Reserved of 'token
   | Busy
+
+  (** val during : 'a1 -> bool -> bool -> 'a1 holder **)
+
+  let during who active spent =
+    if (&&) active (negb spent) then Reserved who else Busy
 
   (** val access :
       ('a1 -> 'a1 -> bool) -> 'a1 holder -> 'a1 option -> bool **)

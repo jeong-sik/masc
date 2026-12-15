@@ -164,5 +164,16 @@ Proof.
   unfold take. cbn [P.access]. rewrite (proj2 (exact token token) eq_refl).
   repeat split; reflexivity.
 Qed.
+
+Theorem revoked current active spent :
+  active = false \/ spent = true ->
+  forall caller admitted running rows,
+  take (P.during current active spent) caller admitted running rows = None.
+Proof.
+  intro Revoked. intros caller admitted running rows.
+  unfold take. destruct (P.access _ _ _) eqn:Grant.
+  - apply P.during_iff in Grant; [intuition congruence|assumption].
+  - now destruct admitted.
+Qed.
 End Mapping.
 End Handoff.

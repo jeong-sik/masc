@@ -1874,16 +1874,17 @@ let start_impl
     (* Only the mailbox drain writes the publishing identity. A callback
        cannot take another row after deferral, during child teardown, or
        from the next executor, even if the old closure is still reachable. *)
+    let chat_claim_open = Atomic.make false in
+    let close_chat_claim () = Atomic.set chat_claim_open false in
     let may_claim caller =
       let module Permit = Keeper_scheduling_laws.Permit in
       let slot =
         match Atomic.get t.turn_in_flight with
         | None -> Permit.Free
-        | Some {lane = Chat_operation; interrupt_token; _}
-            when Option.is_none !publishing_chat_operation
-              && Option.is_some (Atomic.get t.child_cancel) ->
-          Permit.Reserved interrupt_token
-        | Some {lane = (Chat_operation | Autonomous | Maintenance); _} -> Permit.Busy in
+        | Some {lane = Chat_operation; interrupt_token; _} ->
+          Permit.during interrupt_token (Atomic.get chat_claim_open)
+            (Option.is_some !publishing_chat_operation)
+        | Some {lane = (Autonomous | Maintenance); _} -> Permit.Busy in
       Permit.access Keeper_interrupt_token.equal slot caller
     in
     let cancels_after_child
@@ -2155,11 +2156,13 @@ let start_impl
             let execution, runner_ended =
               try
                 Eio.Switch.run (fun child_sw ->
+                  Atomic.set chat_claim_open true;
                   Atomic.set t.child_cancel
                     (Some
-                       { stop = (fun () -> Eio.Switch.fail child_sw Stop_active_child)
+                       { stop = (fun () -> close_chat_claim (); Eio.Switch.fail child_sw Stop_active_child)
                        ; interrupt =
                            (fun () ->
+                              close_chat_claim ();
                               Atomic.set operator_interrupted true;
                               Eio.Switch.fail child_sw
                                 Keeper_registry_types.Operator_interrupt)
@@ -2169,14 +2172,20 @@ let start_impl
                      restart. A row whose process died without this commit
                      settles as the same kind at the next boot. *)
                   if (Atomic.get t.projection).Keeper_owner_reducer.stopping
-                  then
+                  then (
+                    close_chat_claim ();
                     ( Operation_failed
                         { kind = Chat_operation.Interrupted_by_restart
                         ; detail = "Keeper owner is stopping"
                         ; outcome_ref = None
                         }
-                    , Child_stopped_by_owner )
-                  else (runner.execute ~sw:child_sw ~keeper_name ~claim, Child_returned))
+                    , Child_stopped_by_owner ))
+                  else (
+                    (* Keep the stop handle through switch teardown, but
+                       expire the claim before any release callback runs. *)
+                    let result = Fun.protect ~finally:close_chat_claim (fun () ->
+                      runner.execute ~sw:child_sw ~keeper_name ~claim) in
+                    result, Child_returned))
               with
               | Stop_active_child ->
                 ( Operation_failed

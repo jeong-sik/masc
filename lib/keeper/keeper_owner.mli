@@ -243,8 +243,8 @@ type operation_executor =
 (** One Owner-owned child execution. The executor must not cache an operation
     body before [claim]: [claim] is the mailbox-linearized Queued-to-Running
     boundary and returns the latest edited input. The callback belongs to
-    this child only and can return at most one row. A callback used after
-    settlement or while another child holds the slot cannot take a row. *)
+    this child only and can return at most one row. Stop, interrupt or
+    return closes it before switch teardown. A later child gets its own. *)
 
 type operation_runner =
   { ready : keeper_name:string -> bool

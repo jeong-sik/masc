@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 type slot_line =
 | Sl_chat
 | Sl_autonomous
@@ -56,6 +60,8 @@ module Permit :
   | Free
   | Reserved of 'token
   | Busy
+
+  val during : 'a1 -> bool -> bool -> 'a1 holder
 
   val access : ('a1 -> 'a1 -> bool) -> 'a1 holder -> 'a1 option -> bool
  end

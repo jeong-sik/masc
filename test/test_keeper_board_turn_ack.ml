@@ -620,7 +620,7 @@ let test_board_source_is_acked_after_completed_turn () =
       Config_dir_resolver.reset ();
       Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
-      Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some base_path) @@ fun () ->
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       Masc_test_deps.with_process_env "MASC_CONFIG_DIR"
         (Some (Filename.concat (Filename.concat base_path Common.masc_dirname) "config"))
       @@ fun () ->

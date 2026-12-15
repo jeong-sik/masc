@@ -121,7 +121,7 @@ let batch env config meta recovery inputs =
 ;;
 
 let public_bundle ?(sourceful = true) env sw config meta recovery operation =
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some config.Workspace.base_path) @@ fun () ->
+  Masc_test_deps.with_workspace config.Workspace.base_path @@ fun () ->
   Config_dir_resolver.reset ();
   Eio.Switch.on_release sw Config_dir_resolver.reset;
   ignore (Workspace.init config ~agent_name:(Some "public-edit-operator") : string);

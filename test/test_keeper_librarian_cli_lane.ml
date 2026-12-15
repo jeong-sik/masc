@@ -83,7 +83,7 @@ let with_eio f =
   @@ fun () ->
   let base_path = Filename.temp_dir "librarian-cli-lane" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
     (Some (Filename.concat base_path "config"))

@@ -15,6 +15,9 @@ type outcome = private
       (** Wall time of the last protocol return in the final capacity
           attempt, before any client cleanup. A local refusal, a stopped
           ACP prompt or an exception can have no such observation. *)
+  ; quota_reset_at : float option
+      (** A typed absolute reset, in the same clock as [provider_returned_at].
+          Relative HTTP retry hints are handled separately. *)
   ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
   ; failed_execution : Runtime_observation.runtime_observation option
       (** Execution the client measured before returning its failure. *)
@@ -81,7 +84,7 @@ val fence_effect_capable_call :
 module Response_clock : sig
   type t
   val restart : t -> unit
-  val record : t -> float -> unit
+  val record : ?quota_reset_at:float -> t -> float -> unit
   val read : t -> float option
 end
 (** The start-history retry loop shares the recorder across attempts.

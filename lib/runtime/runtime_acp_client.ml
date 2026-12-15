@@ -3622,7 +3622,7 @@ let foreground_process_mgr ~clock ?(grace_seconds = default_reap_grace_seconds) 
   Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds
 ;;
 
-let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
+let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
     ?muse_home ?(remove_with_host = []) ?(on_host_event = ignore) () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
@@ -4030,8 +4030,8 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
         raise exn
     in
     match init_result with
-    | Error _ as err ->
-      close t;
+    | Error cause as err ->
+      Fun.protect ~finally:(fun () -> close t) (fun () -> on_initialize_error cause);
       err
     | Ok caps ->
       let init_ms =

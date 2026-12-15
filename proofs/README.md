@@ -78,7 +78,7 @@ module paths are excluded from the run.
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
 | `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 147 |
-| `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml` | 81 |
+| `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml` | 87 |
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 85 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` | 51 |
@@ -321,6 +321,16 @@ This requires the ordered wait frontier and nonnegative provider delays.
 publisher substitutes the cleanup time. A transport result does not
 establish that the caller accepted the answer. A failure before the
 protocol returns need not invoke the callback.
+
+Keeper preserves the response time from the selected attempt. A capacity
+retry clears both that timestamp and the optional Claude reset. A real
+ACP initialization error is observed before reaping. Recovering with a
+fresh session does not give the abandoned attempt control of the clock.
+`Dated.same_deadline` connects the dated CLI refusal to the release of a
+single candidate and to its account's next read. It assumes a newer reset
+than the stored key and no intervening write. Another path can extend the
+wait. `Dated.bounded_reset_mutant` shows why a one-day bound on relative
+retry hints cannot be applied to a weekly absolute reset.
 
 A credential refusal and an undated quota observation belong to the
 live account scope. Each store retains its own latest answer under its

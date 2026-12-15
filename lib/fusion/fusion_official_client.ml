@@ -621,9 +621,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        Ok { text = result.text; model = result.model; usage = final_usage result; media_outputs }
      | Error error -> Error (Codex_failure error)))
   | Runtime_execution.Acp execution ->
-    let acp_failed err =
+    let observe_acp_failure err =
       let now = Time_compat.now () in
-      Option.iter (observe_at ~now) (acp_standing_of_error ~now err);
+      Option.iter (observe_at ~now) (acp_standing_of_error ~now err) in
+    let acp_failed err =
+      observe_acp_failure err;
       Error (Acp_failure err)
     in
     let* () =
@@ -668,6 +670,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        let host = acp_host ~driver:execution.driver host_tools in
        match
          Runtime_acp_client.start
+           ~on_initialize_error:observe_acp_failure
            ~sw
            ~proc_mgr:mgr
            ~clock
@@ -677,7 +680,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
            ~grok_host_use:host.grok_host_use
            ()
        with
-       | Error err -> acp_failed err
+       | Error err -> Error (Acp_failure err)
        | Ok client ->
          Fun.protect
            ~finally:(fun () -> Runtime_acp_client.close client)

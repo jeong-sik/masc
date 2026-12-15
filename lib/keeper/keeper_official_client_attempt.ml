@@ -6,6 +6,7 @@ type invocation =
 type outcome =
   { invocation : invocation
   ; provider_returned_at : float option
+  ; quota_reset_at : float option
   ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
   ; failed_execution : Runtime_observation.runtime_observation option
   ; settled_session : Keeper_official_client_session_store.t option
@@ -22,6 +23,7 @@ let result_time ~now t =
 let refused_before_dispatch error =
   { invocation = Not_invoked
   ; provider_returned_at = None
+  ; quota_reset_at = None
   ; result = Error error
   ; failed_execution = None
   ; settled_session = None
@@ -134,11 +136,11 @@ let fence_effect_capable_call
 ;;
 
 module Response_clock = struct
-  type t = float option Atomic.t
+  type t = (float * float option) option Atomic.t
   let create () : t = Atomic.make None
   let restart t = Atomic.set t None
-  let record t at = Atomic.set t (Some at)
-  let read = Atomic.get
+  let record ?quota_reset_at t at = Atomic.set t (Some (at, quota_reset_at))
+  let read t = Option.map fst (Atomic.get t)
 end
 
 type recorder =
@@ -169,11 +171,13 @@ let run ~event_bus ~keeper_name attempt =
       Keeper_official_client_host.with_run_lifecycle_events ~event_bus ~keeper_name
         (fun () -> attempt ~result_scope recorder))
   in
+  let response = Atomic.get recorder.response_clock in
   { invocation =
       (if Atomic.get input_never_sent
        then Client_invoked_input_never_sent
        else Client_invoked)
-  ; provider_returned_at = Response_clock.read recorder.response_clock
+  ; provider_returned_at = Option.map fst response
+  ; quota_reset_at = Option.bind response snd
   ; result
   ; failed_execution = (match result with Error _ -> Atomic.get failed_execution | Ok _ -> None)
   ; settled_session = Atomic.get settled_session

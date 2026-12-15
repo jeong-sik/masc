@@ -169,6 +169,9 @@ module Publication :
   val latest :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a2 -> 'a2 option -> 'a2 option
 
+  val quota_deadline :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> 'a1 option
+
   val release :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option -> 'a1 option -> 'a1
 

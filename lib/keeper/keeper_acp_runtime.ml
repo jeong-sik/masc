@@ -980,6 +980,7 @@ let folders_made_for_host (cwd : Keeper_acp_pool.host_cwd) acp_cwd =
 ;;
 
 let spawn_persistent_entry
+      ~on_initialize_error
       ~root_sw
       ~env
       ~proc_mgr
@@ -1046,6 +1047,7 @@ let spawn_persistent_entry
              match
                start_unless_stopped ~stop:shutdown_promise (fun () ->
                  Acp.start
+                   ~on_initialize_error
                    ~sw:keeper_sw
                    ~proc_mgr
                    ~clock
@@ -1108,6 +1110,7 @@ let spawn_persistent_entry
 ;;
 
 let acquire_persistent_entry
+      ~on_initialize_error
       ~root_sw
       ~env
       ~proc_mgr
@@ -1136,6 +1139,7 @@ let acquire_persistent_entry
     Option.iter (evict_entry_if_same key) previous;
     let* fresh =
       spawn_persistent_entry
+        ~on_initialize_error
         ~root_sw
         ~env
         ~proc_mgr
@@ -3177,9 +3181,16 @@ let run_without_lifecycle
     fitted_start ~use_meta_append ~goal:goal_text ~prefer_handoff ~whole:None
   in
   let is_gate_continuation = Option.is_some official_client_continuation in
+  let module Response = Keeper_official_client_attempt.Response_clock in
   let execute_with_entry (entry : pool_entry) ~persistent =
     let evict_or_close () =
       if persistent then evict_entry_if_same key entry else Acp.close entry.client
+    in
+    let setup_failure err =
+      Response.record response_clock (Time_compat.now ());
+      if should_evict_on_session_setup_error err then evict_or_close ();
+      recovery_failure := recovery_failure_of_acp_error err;
+      acp_error_to_core_error err
     in
     let close_session_best_effort sid =
       if (Acp.capabilities entry.client).close_session && Acp.is_alive entry.client
@@ -3232,10 +3243,7 @@ let run_without_lifecycle
               ~model:config.model
               ?effort:effective_effort
               ())
-          |> Result.map_error (fun err ->
-            if should_evict_on_session_setup_error err then evict_or_close ();
-            recovery_failure := recovery_failure_of_acp_error err;
-            acp_error_to_core_error err)
+          |> Result.map_error setup_failure
         in
         Ok (session, false, fresh_prompt, msgs)
       in
@@ -3300,10 +3308,7 @@ let run_without_lifecycle
                    ~model:config.model
                    ?effort:effective_effort
                    ()
-                 |> Result.map_error (fun err ->
-                   if should_evict_on_session_setup_error err then evict_or_close ();
-                   recovery_failure := recovery_failure_of_acp_error err;
-                   acp_error_to_core_error err)
+                 |> Result.map_error setup_failure
                in
                Ok (session, true, active_resume_prompt, prepared.messages))
           | Some { session_id; _ }, _ ->
@@ -3389,6 +3394,7 @@ let run_without_lifecycle
                    ~system_prompt_append:fallback_sys
                    ~msgs:fallback_msgs)
              | `Failed err ->
+               let returned_at = Time_compat.now () in
                if should_evict_on_session_setup_error err then evict_or_close ();
                if is_gate_continuation
                then (
@@ -3400,6 +3406,9 @@ let run_without_lifecycle
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
                else if not (Acp.is_alive entry.client)
                then (
+                 (* A resume failure followed by a fresh start is no
+                    longer the turn's result. Adopt only the returned one. *)
+                 Response.record response_clock returned_at;
                  recovery_failure := recovery_failure_of_acp_error err;
                  Error (acp_error_to_core_error err))
                else (
@@ -3575,7 +3584,7 @@ let run_without_lifecycle
                 `Runtime (returned_at, res))
               ~watcher:(fun () ->
                 let stop = Runtime_official_client_mcp_http.await_host_stop entry.bridge in
-                host_stop_ref := Some stop;
+                host_stop_ref := Some (Time_compat.now (), stop);
                 clear_slot ();
                 Acp.cancel entry.client ~session_id;
                 if persistent && is_gate_pause stop && Acp.is_alive entry.client
@@ -3584,10 +3593,12 @@ let run_without_lifecycle
       in
       let outcome =
         match !host_stop_ref, outcome with
-        | Some stop, _ -> `Abort (stop, !cancel_settled)
+        | Some (stopped_at, stop), _ ->
+          Response.record response_clock stopped_at;
+          `Abort (stop, !cancel_settled)
         | None, `Abort stop -> `Abort (stop, false)
         | None, `Runtime (returned_at, res) ->
-          Keeper_official_client_attempt.Response_clock.record response_clock returned_at;
+          Response.record response_clock returned_at;
           `Runtime res
       in
       match outcome with
@@ -3747,10 +3758,23 @@ let run_without_lifecycle
   in
   let pinned_tool_specs = List.map tool_spec dynamic_tools in
   let run_client () =
+    (* The persistent start races a stop. Its initialization error is
+       observed before reaping, and adopted only if that start wins. *)
+    let initialization = Atomic.make None in
+    let on_initialize_error error =
+      Atomic.set initialization (Some (error, Time_compat.now ())) in
+    let start_failure err =
+      (match Atomic.get initialization with
+       | Some (observed, at) when observed == err -> Response.record response_clock at
+       | Some _ | None -> ());
+      recovery_failure := recovery_failure_of_acp_error err;
+      acp_error_to_core_error err
+    in
     match Eio_context.get_root_switch_opt () with
     | Some root_sw when Eio_context.root_switch_on_current_domain () ->
       let* entry =
         acquire_persistent_entry
+          ~on_initialize_error
           ~root_sw
           ~env
           ~proc_mgr
@@ -3763,9 +3787,7 @@ let run_without_lifecycle
           ~git_author_environment
           ~muse_home
           ~config
-        |> Result.map_error (fun err ->
-          recovery_failure := recovery_failure_of_acp_error err;
-          acp_error_to_core_error err)
+        |> Result.map_error start_failure
       in
       execute_with_entry entry ~persistent:true
     | _ ->
@@ -3809,6 +3831,7 @@ let run_without_lifecycle
         in
         let* client =
           Acp.start
+            ~on_initialize_error
             ~sw
             ~proc_mgr
             ~clock
@@ -3820,9 +3843,7 @@ let run_without_lifecycle
             ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
             ~on_host_event:(observe_host ~keeper_name)
             ()
-          |> Result.map_error (fun err ->
-            recovery_failure := recovery_failure_of_acp_error err;
-            acp_error_to_core_error err)
+          |> Result.map_error start_failure
         in
         let entry =
           { client

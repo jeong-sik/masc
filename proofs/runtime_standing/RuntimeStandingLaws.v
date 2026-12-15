@@ -1177,6 +1177,27 @@ Definition latest {A : Type} (at_time : A -> T) (new : A) (held : option A) :=
   | None => Some new
   end.
 
+(** A known absolute quota reset is a different input from the bounded
+    delay used to derive a fallback. An elapsed reset cannot override it. *)
+Definition quota_deadline (observed : T) (stated relative : option T) :=
+  match stated with
+  | Some reset => if lt observed reset then stated else relative
+  | None => relative
+  end.
+
+Theorem future_reset observed reset relative :
+  lt observed reset = true ->
+  quota_deadline observed (Some reset) relative = Some reset.
+Proof. intro H. unfold quota_deadline. now rewrite H. Qed.
+
+Theorem only_future_reset observed stated relative :
+  quota_deadline observed stated relative <> relative ->
+  exists reset, stated = Some reset /\ lt observed reset = true.
+Proof.
+  destruct stated as [reset|]; simpl; [|congruence].
+  destruct (lt observed reset) eqn:E; [eauto|congruence].
+Qed.
+
 (** Single or unresolved path, with no deferred suffix. The original
     response end replaces a reconstructed duration. A live path can
     extend it. A wait that elapsed during finalization costs no time. *)

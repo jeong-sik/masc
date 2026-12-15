@@ -917,7 +917,8 @@ type host_event =
           result. *)
 
 val start
-  :  sw:Eio.Switch.t
+  :  ?on_initialize_error:(error -> unit)
+  -> sw:Eio.Switch.t
   -> proc_mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t
   -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
   -> ?fs:Eio.Fs.dir_ty Eio.Path.t
@@ -931,7 +932,10 @@ val start
   -> unit
   -> (t, error) result
 (** Spawn the persistent ACP CLI child under [sw], register cleanup on [sw],
-    and complete the ACP v1 [initialize] handshake. The agent must select the
+    and complete the ACP v1 [initialize] handshake. [on_initialize_error]
+    observes a returned handshake error before closing the process.
+    Preparation errors and cancellation do not run the observer.
+    The agent must select the
     supported integer [protocolVersion]. A malformed or incompatible version
     closes the child and returns a [Protocol_error] at [initialize] before its
     capabilities are recorded. When [fs] is supplied, the

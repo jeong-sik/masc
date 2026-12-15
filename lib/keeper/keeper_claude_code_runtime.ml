@@ -519,16 +519,27 @@ let startup_refused_is_transient_unavailability ~reason ~api_error_status =
     , (None | Some _) -> false
 ;;
 
-let claude_error_to_core_error ?observed_at ?account = function
+let claude_error_to_core_error ?response_clock ?account = function
   | Runtime_claude_code.Invalid_config detail ->
     config_error ~field:"claude_code" detail
   | Runtime_claude_code.Subscription_required detail ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError { provider = "claude_code"; detail })
   | Runtime_claude_code.Quota_blocked ({ block; _ } as blocked) ->
+    let module Clock = Keeper_official_client_attempt.Response_clock in
+    let observed_at =
+      match Option.bind response_clock Clock.read with
+      | Some at -> at
+      | None -> Time_compat.now () in
+    (* Preserve the original absolute time alongside the route's relative
+       retry hint. Only this selected provider error carries a reset. *)
+    (match response_clock, block with
+     | Some clock, Runtime_claude_code.Quota_spent { resets_at = Some at; _ } ->
+       Clock.record ~quota_reset_at:(float_of_int at) clock observed_at
+     | None, _ | Some _, (Quota_spent { resets_at = None; _ } | Rate_throttled) -> ());
     Agent_core.Error.Provider
       (provider_error_of_quota_block
-         ~observed_at:(match observed_at with Some at -> at | None -> Time_compat.now ())
+         ~observed_at
          ~detail:(Runtime_claude_code.error_to_string (Quota_blocked blocked))
          block)
   (* When an account uses a registered API key and Claude reports 401/403,
@@ -2092,7 +2103,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                      ~agent_core_internal_runtime_allowed:false ())
             | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
            Error (claude_error_to_core_error
-             ?observed_at:(Keeper_official_client_attempt.Response_clock.read response_clock)
+             ~response_clock
              ~account error)
          | Ok turn ->
            natural_completion := true;

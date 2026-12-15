@@ -1578,12 +1578,10 @@ let test_serves_its_table_alone () =
           (let (_ : int), headers_again, (_ : string) =
              exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
            in
-           Alcotest.(check bool)
-             "each answer of the page draws its own nonce"
-             false
-             (Option.equal String.equal
-                (style_nonce policy)
-                (Option.bind (header "content-security-policy" headers_again) style_nonce)));
+           match style_nonce policy, Option.bind (header "content-security-policy" headers_again) style_nonce with
+           | Some first, Some second ->
+             Alcotest.(check bool) "each answer of the page draws its own nonce" false (String.equal first second)
+           | None, _ | _, None -> Alcotest.fail "an answer of the dashboard page names no style nonce");
           Alcotest.(check (option string))
             "a browser does not keep the dashboard page, nor does anything between rewrite it"
             (Some "no-store, no-transform")

@@ -564,6 +564,26 @@ describe('style nonce of a preview', () => {
     expect(styleNonces(prepareArtifactHtmlPreview(off, undefined, 'n0nce'))).toEqual(['n0nce', 'n0nce', 'n0nce'])
   })
 
+  it('puts it on the sheets of a declarative shadow root, inside template content', () => {
+    const shadow = '<div><template shadowrootmode="open"><style>p { color: red }</style><p>Card</p></template></div>'
+    const out = prepareArtifactHtmlPreview(shadow, undefined, 'n0nce')
+    const doc = new DOMParser().parseFromString(out, 'text/html')
+    const template = doc.querySelector('template') as HTMLTemplateElement
+    expect(template.content.querySelector('style')?.getAttribute('nonce')).toBe('n0nce')
+  })
+
+  it('keeps a leading blank line of <pre> and <textarea> across the parse the frame does again', () => {
+    for (const foundation of ['on', 'off']) {
+      const source = `<!DOCTYPE html><html data-masc-foundation="${foundation}"><body><pre>\n\nA</pre><textarea>\n\nB</textarea></body></html>`
+      const once = prepareArtifactHtmlPreview(source, undefined, 'n0nce')
+      const framed = new DOMParser().parseFromString(once, 'text/html')
+      const authored = new DOMParser().parseFromString(source, 'text/html')
+      expect(framed.querySelector('pre')?.textContent).toBe(authored.querySelector('pre')?.textContent)
+      expect(framed.querySelector('textarea')?.textContent).toBe(authored.querySelector('textarea')?.textContent)
+      expect(prepareArtifactHtmlPreview(once, undefined, 'n0nce')).toBe(once)
+    }
+  })
+
   it('leaves the sheets without one when no nonce is given, as for a download', () => {
     expect(styleNonces(prepareArtifactHtmlPreview(raw))).toEqual([null, null, null, null])
   })
@@ -574,6 +594,11 @@ describe('style nonce of a preview', () => {
       'text/html',
     )
     expect(readDashboardStyleNonce(page)).toBe('abc123')
+    // A browser hides the attribute of a page under a policy and keeps the property.
+    const meta = page.querySelector('meta[property="csp-nonce"]') as HTMLMetaElement
+    meta.removeAttribute('nonce')
+    Object.defineProperty(meta, 'nonce', { configurable: true, value: 'hidden-attr' })
+    expect(readDashboardStyleNonce(page)).toBe('hidden-attr')
     const bare = new DOMParser().parseFromString('<!DOCTYPE html><html><head></head></html>', 'text/html')
     expect(readDashboardStyleNonce(bare)).toBeUndefined()
   })

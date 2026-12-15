@@ -1515,14 +1515,32 @@ export function readDashboardStyleNonce(
 // A preview is an iframe srcdoc, and a srcdoc document runs under the policy
 // of the dashboard page. That policy lets in a <style> only when it carries the
 // nonce of the page's answer, so every sheet of the document gets it: the
-// foundation's and the author's own, in HTML and in SVG.
-function applyStyleNonce(doc: Document, nonce: string): void {
-  for (const styleEl of doc.querySelectorAll('style')) {
+// foundation's and the author's own, in HTML, in SVG, and in the content of a
+// <template> (a declarative shadow root), which querySelectorAll does not enter.
+function applyStyleNonce(root: Document | DocumentFragment, nonce: string): void {
+  for (const styleEl of root.querySelectorAll('style')) {
     styleEl.setAttribute('nonce', nonce)
+  }
+  for (const template of root.querySelectorAll('template')) {
+    applyStyleNonce(template.content, nonce)
+  }
+}
+
+// The parser drops a newline that comes right after a <pre>, <textarea> or
+// <listing> start tag, and outerHTML does not write one back. A text that
+// starts with a newline gets one more here, so the frame, which parses the
+// document again, reads the text the author wrote.
+function keepLeadingNewlines(doc: Document): void {
+  for (const el of doc.querySelectorAll('pre, textarea, listing')) {
+    const first = el.firstChild
+    if (first !== null && first.nodeType === Node.TEXT_NODE && first.textContent?.startsWith('\n')) {
+      first.textContent = `\n${first.textContent}`
+    }
   }
 }
 
 function serializeDocument(doc: Document, htmlEl: HTMLElement): string {
+  keepLeadingNewlines(doc)
   return serializeDoctype(doc.doctype) + htmlEl.outerHTML
 }
 

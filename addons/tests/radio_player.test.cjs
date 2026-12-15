@@ -1652,7 +1652,7 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
 
 function videoReceiver(options = {}) {
   const loads = [], seeks = [], stops = [], destroyed = [];
-  let at = 0, events, state = -1;
+  let at = 0, loaded = 0, events, state = -1;
   function signal(data) {
     state = data;
     events.onStateChange({ data });
@@ -1661,7 +1661,7 @@ function videoReceiver(options = {}) {
     ...options.timers,
     location: { origin: "http://localhost" },
     YT: {
-      PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 },
+      PlayerState: { UNSTARTED: -1, PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 },
       Player: class {
         constructor(el, opts) {
           events = opts.events;
@@ -1675,6 +1675,7 @@ function videoReceiver(options = {}) {
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() { stops.push(at); }
         getCurrentTime() { return at; }
+        getVideoLoadedFraction() { return loaded; }
         getPlayerState() { return state; }
         seekTo(seconds, ahead) {
           seeks.push([seconds, ahead]);
@@ -1689,6 +1690,8 @@ function videoReceiver(options = {}) {
     ready() { events.onReady(); },
     playing(seconds) { at = seconds; signal(1); },
     buffer() { signal(3); },
+    loaded(fraction) { loaded = fraction; },
+    unstarted() { signal(-1); },
     pause() { signal(2); },
     blocked() { events.onAutoplayBlocked(); },
     position(seconds) { at = seconds; },
@@ -1839,6 +1842,36 @@ test("a failed YouTube replacement waits through mute for a new choice or a live
     await flush();
     assert.deepEqual(r.loads, [2, 17, 42]);
     r.radio.stop();
+  }
+});
+
+test("retrying a paused replacement on tab return honors a newer player decision", async () => {
+  for (const click of ["hear", "choose"]) {
+    for (const outcome of ["retry", "pause", "playing"]) {
+      const r = videoReceiver();
+      const song = track("live", { video: "A".repeat(11) });
+      r.radio.sync(song);
+      await flush();
+      r.playing(2);
+      r.failed();
+      r.radio.sync({ ...song }, 15);
+      await flush();
+      r.unstarted();
+      r.pause();
+      r.blocked();
+      r.radio.onVisible();
+      if (click === "choose") r.listening.select("youtube");
+      else r.radio.unmuteNow();
+      await flush();
+      assert.deepEqual(r.loads, [2, 17]);
+      if (outcome === "pause") r.pause();
+      if (outcome === "playing") r.playing(42);
+      r.radio.sync({ ...song }, 40);
+      await flush();
+      assert.deepEqual(r.loads, outcome === "retry" ? [2, 17, 42] : [2, 17], click + " " + outcome);
+      if (outcome === "pause") assert.equal(r.radio.youtubePlayback(), "retry");
+      r.radio.stop();
+    }
   }
 });
 
@@ -2083,7 +2116,7 @@ test("a buffered seek offers retry without playing a backup over a manual pause"
   }
 });
 
-async function bufferingVideo({ seek = false, extra = {} } = {}) {
+async function bufferingVideo({ starting = false, seek = false, extra = {}, beforePause = null } = {}) {
   const pending = new Map();
   const r = videoReceiver({ seekEvents: seek ? [3] : [], timers: {
     setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
@@ -2092,7 +2125,14 @@ async function bufferingVideo({ seek = false, extra = {} } = {}) {
   const clip = announcedSong(60, { track: { video: "B".repeat(11) }, ...extra });
   r.radio.sync(clip);
   await flush();
-  if (seek) {
+  if (beforePause) {
+    if (beforePause === "unstarted") r.unstarted();
+    r.pause();
+  } else if (starting) {
+    // The iframe can report BUFFERING then UNSTARTED before the first PLAYING.
+    r.buffer();
+    r.unstarted();
+  } else if (seek) {
     r.playing(12);
     assert.deepEqual(r.seeks, [[60, true]]);
   } else {
@@ -2113,6 +2153,217 @@ async function bufferingVideo({ seek = false, extra = {} } = {}) {
   }
   return { ...r, clip, expire: () => expire(first), expireNext: () => expire() };
 }
+
+test("an automatic reload measures progress from the new request on the same iframe", async () => {
+  const timers = new Set();
+  const r = videoReceiver({ timers: {
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  } });
+  const song = track("live", { video: "A".repeat(11) });
+  r.radio.sync(song);
+  await flush();
+  r.playing(2);
+  r.loaded(1);
+  r.failed();
+  r.radio.sync(song);
+  await flush();
+  assert.deepEqual(r.loads, [2, 2]);
+  r.buffer();
+  r.loaded(0.25);
+  for (const fire of [...timers]) fire();
+  assert.equal(r.radio.youtubePlayback(), "waiting");
+  assert.equal(r.elements.hear.hidden, true);
+  r.radio.stop();
+});
+
+test("buffer progress keeps the selected recording through startup, a seek and mid-song", async () => {
+  for (const phase of [{ starting: true }, { seek: true }, {}]) {
+    const r = await bufferingVideo(phase);
+    r.loaded(0.25);
+    await r.expire();
+    assert.deepEqual(r.audio.plays, []);
+    assert.equal(r.radio.youtubePlayback(), "waiting");
+    assert.equal(r.elements.hear.hidden, true);
+    r.buffer();
+    r.loaded(0.5);
+    await r.expireNext();
+    assert.deepEqual(r.audio.plays, []);
+    r.playing(80);
+    await r.expireNext();
+    assert.deepEqual(r.loads, [60]);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
+  }
+});
+
+test("a genuine block acts immediately and an unchanged buffer still expires once", async () => {
+  for (const outcome of ["blocked", "stuck", "cut"]) {
+    const r = await bufferingVideo({ starting: true });
+    r.loaded(0.25);
+    if (outcome === "blocked") {
+      r.blocked();
+      await flush();
+      assert.deepEqual(r.audio.plays, [0]);
+    } else {
+      await r.expire();
+      assert.deepEqual(r.audio.plays, []);
+      if (outcome === "cut") r.radio.sync(announcedSong(1, { track: r.clip.playing.track }));
+    }
+    await r.expireNext();
+    assert.deepEqual(r.audio.plays, outcome === "cut" ? [] : [0], outcome);
+    assert.equal(r.radio.youtubePlayback(), null);
+    r.radio.stop();
+  }
+});
+
+test("YouTube state changes alone cannot reset a pending stall check", async () => {
+  for (const seek of [false, true]) {
+    for (const resumeBuffer of [false, true]) {
+      const r = await bufferingVideo({ seek });
+      r.loaded(0.25);
+      await r.expire();
+      r.unstarted();
+      if (resumeBuffer) r.buffer();
+      await r.expireNext();
+      assert.deepEqual(r.audio.plays, [0]);
+      assert.equal(r.stops.length, 1);
+      r.radio.stop();
+    }
+  }
+});
+
+test("a frame that goes idle after playback still has a deadline without a tab change", async () => {
+  for (const progress of ["none", "buffer", "data"]) {
+    const r = await bufferingVideo({ starting: true });
+    r.playing(60);
+    r.unstarted();
+    if (progress !== "none") {
+      if (progress === "buffer") r.buffer();
+      else r.loaded(0.5);
+      r.radio.onVisible();
+      r.radio.sync({ ...r.clip });
+      await flush();
+      assert.deepEqual(r.loads, [60], progress);
+    }
+    await r.expireNext();
+    if (progress === "data") {
+      assert.deepEqual(r.audio.plays, []);
+      await r.expireNext();
+    }
+    assert.deepEqual(r.audio.plays, [0], progress);
+    r.radio.stop();
+  }
+});
+
+test("a pause before first playback survives timeout, autoplay rejection and a tab return", async () => {
+  for (const blocked of [false, true]) {
+    const r = await bufferingVideo({ starting: true });
+    r.pause();
+    if (blocked) r.blocked();
+    await r.expire();
+    r.radio.onVisible();
+    r.radio.sync(announcedSong(50, { track: r.clip.playing.track }));
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    assert.deepEqual(r.loads, [60]);
+    assert.equal(r.elements.hear.hidden, !blocked);
+    r.playing(70);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    r.radio.stop();
+  }
+});
+
+test("an early pause followed by buffering or a block can offer retry without changing songs", async () => {
+  for (const beforePause of ["initial", "unstarted"]) {
+    for (const result of ["blocked", "error", "buffering"]) {
+      const r = await bufferingVideo({ beforePause });
+      if (result === "blocked") r.blocked();
+      else if (result === "error") r.failed(150);
+      else r.buffer();
+      await r.expireNext();
+      assert.deepEqual(r.audio.plays, []);
+      assert.equal(r.radio.youtubePlayback(), "retry");
+      assert.equal(r.elements.hear.hidden, false);
+      r.radio.stop();
+    }
+  }
+});
+
+test("an explicit retry during focus waits for the same live slot and honors a newer pause", async () => {
+  for (const action of ["return", "pause", "next", "resumed"]) {
+    const r = await bufferingVideo({ beforePause: "unstarted" });
+    r.blocked();
+    r.radio.onVisible();
+    r.radio.unmuteNow();
+    r.radio.sync(r.clip);
+    await flush();
+    assert.deepEqual(r.loads, [60]);
+    if (action === "pause") r.pause();
+    if (action === "resumed") r.playing(68);
+    const fresh = action === "next" ? { id: "next", track: { video: "C".repeat(11) } }
+      : { track: r.clip.playing.track };
+    r.radio.sync(announcedSong(51, fresh));
+    await flush();
+    const expected = action === "return" || action === "next" ? [60, 69] : [60];
+    assert.deepEqual(r.loads, expected, action);
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
+  }
+});
+
+test("a blocked, paused start needs an explicit retry and retires the previous iframe", async () => {
+  for (const muted of [false, true]) {
+    const r = await bufferingVideo({ starting: true });
+    const old = r.events;
+    if (muted) r.radio.toggleMute();
+    r.pause();
+    r.blocked();
+    await r.expire();
+    if (muted) {
+      assert.equal(r.elements.hear.hidden, true);
+      r.radio.toggleMute();
+      await flush();
+    }
+    assert.equal(r.elements.hear.hidden, false);
+    assert.deepEqual(r.loads, [60]);
+    r.radio.unmuteNow();
+    await flush();
+    assert.equal(r.loads.length, 2);
+    old.onAutoplayBlocked();
+    old.onError({ data: 150 });
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    r.playing(70);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    r.radio.stop();
+  }
+});
+
+test("a late YouTube result respects the new cut while first playback is still loading", async () => {
+  for (const result of ["blocked", "error", "resumed"]) {
+    const r = await bufferingVideo({ starting: true });
+    let ended = 0;
+    r.radio.setOnTrackEnded(() => { ended++; });
+    r.loaded(0.25);
+    await r.expire();
+    r.radio.onVisible();
+    r.radio.sync(announcedSong(1, { track: r.clip.playing.track }));
+    await flush();
+    assert.deepEqual(r.loads, [60]);
+    r.advance(2);
+    if (result === "blocked") r.blocked();
+    if (result === "error") r.failed(150);
+    if (result === "resumed") r.playing(60);
+    await r.expireNext();
+    assert.equal(ended, 1);
+    assert.equal(r.radio.youtubePlayback(), null);
+    assert.equal(r.elements.hear.hidden, true);
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
+  }
+});
 
 test("a YouTube song stuck mid-play switches once, starting at the station announcement", async () => {
   const r = await bufferingVideo();
@@ -6307,7 +6558,7 @@ test("silent YouTube errors fall through once while muted autoplay signals do no
   for (const fault of ["init", "error", "blocked", "no-backup"]) {
     const handlers = [];
     const loads = [];
-    const { radio, audio, elements, fire } = timedReceiver({
+    const { radio, audio, elements, timers } = timedReceiver({
       location: { origin: "http://localhost" },
       YT: { PlayerState: { PLAYING: 1 }, Player: class {
         constructor(el, options) { handlers.push(options.events); }
@@ -6325,8 +6576,9 @@ test("silent YouTube errors fall through once while muted autoplay signals do no
     const events = handlers[0];
     if (fault !== "init" && fault !== "no-backup") { events.onReady(); await flush(); }
     if (fault === "blocked") {
+      const startup = [...timers.keys()];
       events.onAutoplayBlocked();
-      fire(1800);
+      for (const expire of startup) expire();
       assert.equal(elements.hear.hidden, true);
       assert.deepEqual(audio.plays, []);
       radio.setVolume(60);

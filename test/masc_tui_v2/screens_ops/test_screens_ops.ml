@@ -1037,7 +1037,7 @@ let render_to_grid ~cols ~rows fn =
 
 (* --- Tests --- *)
 
-let test_keeper_dive_all_5_tabs () =
+let test_keeper_dive_all_tabs () =
   let viewports = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
   List.iter
@@ -1095,7 +1095,7 @@ let test_keeper_dive_all_5_tabs () =
         langs)
     viewports
 
-let test_work_all_4_subtabs () =
+let test_work_all_subtabs () =
   let viewports = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
   List.iter
@@ -3581,8 +3581,8 @@ let () =
             test_layer2_ops_cadence_outcomes_and_diagnostics;
           Alcotest.test_case "keeper schedules read earliest next wake first" `Quick
             test_keeper_cadence_by_next_due;
-          Alcotest.test_case "all 7 Keeper Dive tabs (KO/EN)"
-            `Quick test_keeper_dive_all_5_tabs;
+          Alcotest.test_case "all Keeper Dive tabs (KO/EN)"
+            `Quick test_keeper_dive_all_tabs;
           Alcotest.test_case "scope-mismatched Memory/Config & Field_secret masking"
             `Quick test_p1_scope_mismatch_memory_and_config;
           Alcotest.test_case "completed stream dedup & untyped Role_tool"
@@ -3620,8 +3620,8 @@ let () =
         ] );
       ( "work"
       , [
-          Alcotest.test_case "all 4 Work sub-tabs (KO/EN)"
-            `Quick test_work_all_4_subtabs;
+          Alcotest.test_case "all Work sub-tabs (KO/EN)"
+            `Quick test_work_all_subtabs;
           Alcotest.test_case "Inbox truncated/non-JSON secret scrubbing" `Quick
             test_p1_inbox_truncated_secrets_scrubbed;
           Alcotest.test_case "Tool approval card shows hidden characters as marks" `Quick

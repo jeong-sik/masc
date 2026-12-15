@@ -116,6 +116,35 @@ describe('the patch flowchart on screen', () => {
     expect(await drawnSource(rack.container)).toBe(fromRow)
   })
 
+  it('downloads the exact diagram being drawn, keeping the return path and individual ports available', async () => {
+    const multiple = {
+      ...HANDOFF,
+      cables: [...HANDOFF.cables, cable('more', 'keeper:k-0.out.task_claimed', 'group:crew.in.dispatch_one')],
+      layout: {
+        ...HANDOFF.layout!,
+        cables: [...HANDOFF.layout!.cables, { ...HANDOFF.layout!.cables[0]!, cableId: 'more' }],
+      },
+    }
+    const diagram = patchDiagram(multiple, multiple.layout, GROUP_NAMES)
+    if (diagram.kind !== 'text' || !diagram.overview) throw new Error('Expected a bundle for the parallel cables')
+    const props = { patch: multiple, layout: multiple.layout, groupNameById: GROUP_NAMES }
+    const view = render(h(PatchDiagram, props))
+    function exported() {
+      const anchor = view.container.querySelector<HTMLAnchorElement>('a[download]')!
+      return { filename: anchor.download, source: decodeURIComponent(anchor.href.slice(anchor.href.indexOf(',') + 1)) }
+    }
+    expect(await drawnSource(view.container)).toBe(diagram.overview.text)
+    expect(exported()).toEqual({ filename: 'masc-patch-handoff-overview.mmd', source: diagram.overview.text })
+    fireEvent.click(view.getByRole('button', { name: /개별 케이블/ }))
+    expect(await drawnSource(view.container)).toBe(diagram.text)
+    expect(exported()).toEqual({ filename: 'masc-patch-handoff.mmd', source: diagram.text })
+    view.rerender(h(PatchDiagram, { ...props, patch: HANDOFF, layout: HANDOFF.layout }))
+    expect(view.container.querySelector('[aria-pressed]')).toBeNull()
+    expect(exported().source).toBe(expectedText(HANDOFF))
+    view.rerender(h(PatchDiagram, { ...props, layout: undefined }))
+    expect(view.container.querySelector('a[download]')).toBeNull()
+  })
+
   it('draws an edited patch from the layout the server made of the edit', async () => {
     const edited: PatchbayPatch = { ...HANDOFF, cables: [HANDOFF.cables[0]!] }
     const answered: PatchbayPatch = { ...edited, layout: { ...HANDOFF.layout!, cables: [HANDOFF.layout!.cables[0]!] } }
@@ -174,6 +203,22 @@ describe('the patch flowchart on screen', () => {
     const ink = diagramInk(layout, new Map<string, CableFlowState>([['ab', 'live'], ['back', 'unknown'], ['gone', 'warm']]))
     expect(ink.edgeColors).toEqual(new Map([['c1', '--pb-orange']]))
     expect(ink.cables).toEqual(new Map([['unknown', ['back']], ['live', ['ab']]]))
+  })
+
+  it('colours an overview by its routed bundles without hiding mixed or missing states', () => {
+    const layout = { cables: ['ask', 'return', 'edit', 'more'].map((cableId) => ({ ...HANDOFF.layout!.cables[0]!, cableId })) }
+    const states = new Map<string, CableFlowState>([['ask', 'live'], ['return', 'blocked'], ['edit', 'warm']])
+    const overview = { cableIds: [['ask', 'edit'], ['return'], ['more']] }
+    const mixed = diagramInk(layout, states, overview)
+    expect(mixed.edgeColors).toEqual(new Map([['c1', '--pb-closed']]))
+    expect(mixed.mixed).toBe(1)
+    expect(mixed.cables).toEqual(diagramInk(layout, states).cables)
+    states.delete('edit')
+    expect(diagramInk(layout, states, overview).edgeColors.has('c0')).toBe(false)
+    states.set('edit', 'live')
+    const live = diagramInk(layout, states, overview)
+    expect(live.edgeColors).toEqual(new Map([['c0', '--pb-orange'], ['c1', '--pb-closed']]))
+    expect(live.mixed).toBe(0)
   })
 
   it('paints the rack picture with the cables\' states, and a change of state repaints it without Pele', async () => {

@@ -28,21 +28,27 @@ import {
   UNDELIVERED_WORD,
 } from './patchbay-model'
 
-/** The gate a cable passes: its own, or that of the GATE utility it leaves. Null when nothing gates it. */
-export function cableGateExpr(
-  cable: Pick<PatchbayCable, 'fromJack' | 'gate'>,
-  utilities: readonly PatchbayUtility[],
-): string | null {
-  if (cable.gate !== null && cable.gate.trim().length > 0) return cable.gate
-  const out = parseOutJack(cable.fromJack)
-  if (out?.owner.kind !== 'utility') return null
-  const utilityId = out.owner.id
-  const util = utilities.find((u) => u.id === utilityId)
-  return util?.kind === 'GATE' ? util.gate : null
+type GateCable = Pick<PatchbayCable, 'fromJack' | 'gate'>
+
+/** A GATE must fire before the output cable can apply its own condition. */
+function gateConditions(cable: GateCable, utilities: readonly PatchbayUtility[]): readonly string[] {
+  const owner = parseOutJack(cable.fromJack)?.owner
+  const source = owner?.kind === 'utility' ? utilities.find(u => u.id === owner.id) : undefined
+  const moduleGate = source?.kind === 'GATE' ? source.gate?.trim() : undefined
+  const cableGate = cable.gate?.trim()
+  const gates: string[] = []
+  if (moduleGate && moduleGate !== 'true') gates.push(moduleGate)
+  if (cableGate && cableGate !== 'true' && cableGate !== moduleGate) gates.push(cableGate)
+  return gates
+}
+
+export function cableGateExpr(cable: GateCable, utilities: readonly PatchbayUtility[]): string | null {
+  const gates = gateConditions(cable, utilities)
+  return gates.length > 1 ? `all(${gates.join(',')})` : gates[0] ?? null
 }
 
 export function cableGateState(
-  cable: Pick<PatchbayCable, 'fromJack' | 'gate'>,
+  cable: GateCable,
   utilities: readonly PatchbayUtility[],
   gateContext: GateEvalContext,
 ): PatchbayGateState {
@@ -171,7 +177,8 @@ export function patchStatusSentence(parts: PatchStatusParts): string {
 
 /** Why a cable drawn 차단됨 holds its signal: the gate it waits on, in words. */
 function blockedReason(cable: PatchbayCable, input: Pick<PatchStatusInput, 'utilities' | 'groupNameById'>): string {
-  return `통과 조건 닫힘: ${humanGateLabel(cableGateExpr(cable, input.utilities), input.groupNameById)}`
+  const conditions = gateConditions(cable, input.utilities).map(gate => humanGateLabel(gate, input.groupNameById))
+  return `통과 조건 닫힘: ${conditions.join(' ∧ ')}`
 }
 
 /** The reasons a chip's cables drawn 차단됨 give, for the chip's tooltip. */

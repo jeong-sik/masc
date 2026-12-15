@@ -20,9 +20,10 @@ import {
   type PatchbayPatch,
   type PatchbayPlacedModule,
   type PatchbayRackLayout,
-  type PatchbayRoutedCable,
   type PatchbayUtility,
 } from './patchbay-model'
+import { diagramLinks, type DiagramCable } from './patchbay-diagram-links'
+import { cableGateExpr } from './patchbay-rack-status'
 import { stageCardName } from './patchbay-stage-model'
 
 /** The ASCII characters a quoted Mermaid label keeps as they are. Every other ASCII character is written as a
@@ -86,26 +87,27 @@ const IN_MARK = '.in.'
 const jackModule = (jack: string, mark: string) => jack.slice(0, jack.lastIndexOf(mark))
 
 /** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
-function edgeLabel(cable: PatchbayCable, groupNameById: ReadonlyMap<string, string>): string {
+function edgeLabel(cable: PatchbayCable, count: number, groupNameById: ReadonlyMap<string, string>): string {
   const from = shortPortLabel(cable.fromJack.slice(jackModule(cable.fromJack, OUT_MARK).length + OUT_MARK.length))
   const to = shortPortLabel(cable.toJack.slice(jackModule(cable.toJack, IN_MARK).length + IN_MARK.length))
   const filter = cable.whenFilter.trim()
-  const parts = [`${from} → ${to}`]
+  const parts = [count === 1 ? `${from} → ${to}` : `케이블 ${count}개`]
   if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))
-  if (hasGate(cable)) parts.push(humanGateLabel(cable.gate, groupNameById))
+  if (hasGate(cable.gate)) parts.push(humanGateLabel(cable.gate, groupNameById))
+  if (cable.excludeActor) parts.push('행위자 제외')
   return parts.join(' · ')
 }
 
-function hasGate(cable: PatchbayCable): boolean {
-  const gate = cable.gate?.trim() ?? ''
+function hasGate(expr: string | null): boolean {
+  const gate = expr?.trim() ?? ''
   return gate !== '' && gate !== 'true'
 }
 
 type EdgeLine = 'solid' | 'dotted' | 'thick'
 
-function edgeLine(cable: PatchbayCable, routed: PatchbayRoutedCable): EdgeLine {
-  if (hasGate(cable)) return 'dotted'
-  switch (routed.geometry) {
+function edgeLine(wire: DiagramCable, utilities: readonly PatchbayUtility[]): EdgeLine {
+  if (hasGate(cableGateExpr(wire.cable, utilities))) return 'dotted'
+  switch (wire.geometry) {
     case 'FEEDBACK':
       return 'thick'
     case 'FORWARD':
@@ -136,10 +138,16 @@ export function diagramEdgeIds(layout: Pick<PatchbayRackLayout, 'cables'>): Read
   return new Map(layout.cables.map((routed, index) => [routed.cableId, diagramEdgeId(index)]))
 }
 
+/** In a compact view the k-th arrow belongs to the k-th set of cables. */
+export interface PatchDiagramOverview {
+  readonly text: string
+  readonly cableIds: readonly (readonly string[])[]
+}
+
 /** The text, or the first cable the layout and the patch disagree on: a layout made from another document than
  *  the cables, such as the server's layout of a patch edited since. */
 export type PatchDiagram =
-  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'text'; readonly text: string; readonly overview: PatchDiagramOverview | null }
   | { readonly kind: 'layout_mismatch'; readonly cableId: string }
 
 export function patchDiagram(
@@ -156,7 +164,11 @@ export function patchDiagram(
       nodeAt.set(slotKey(bay.index, module.slotIndex), { id, address: module.address })
       const name = stageCardName(module, groupNameById, patch.utilities)
       const label = name.sub === null ? name.title : `${name.title} · ${name.sub}`
-      lines.push(`    ${id}${nodeShape(module.kind, utilityOf(module, patch.utilities), label)}`)
+      const utility = utilityOf(module, patch.utilities)
+      const title = utility?.kind === 'GATE' && hasGate(utility.gate)
+        ? `${label} · ${humanGateLabel(utility.gate, groupNameById)}`
+        : label
+      lines.push(`    ${id}${nodeShape(module.kind, utility, title)}`)
     }
     lines.push('  end')
   })
@@ -169,7 +181,8 @@ export function patchDiagram(
   }
   const unrouted = patch.cables.find((cable) => !routedIds.has(cable.id))
   if (unrouted !== undefined) return { kind: 'layout_mismatch', cableId: unrouted.id }
-  for (const [index, routed] of layout.cables.entries()) {
+  const edges: DiagramCable[] = []
+  for (const routed of layout.cables) {
     const cable = cableById.get(routed.cableId)
     const from = nodeAt.get(slotKey(routed.fromBay, routed.fromSlot))
     const to = nodeAt.get(slotKey(routed.toBay, routed.toSlot))
@@ -179,8 +192,19 @@ export function patchDiagram(
     ) {
       return { kind: 'layout_mismatch', cableId: routed.cableId }
     }
-    const line = edgeText(diagramEdgeId(index), from.id, to.id, edgeLine(cable, routed), edgeLabel(cable, groupNameById))
-    lines.push(`  ${line}`)
+    edges.push({ from: from.id, to: to.id, geometry: routed.geometry, cable })
   }
-  return { kind: 'text', text: lines.join('\n') }
+
+  const draw = (wire: DiagramCable, index: number, count: number) => {
+    const label = edgeLabel(wire.cable, count, groupNameById)
+    const line = edgeLine(wire, patch.utilities)
+    return `  ${edgeText(diagramEdgeId(index), wire.from, wire.to, line, label)}`
+  }
+  const text = lines.concat(edges.map((edge, k) => draw(edge, k, 1))).join('\n')
+  const links = diagramLinks(edges)
+  const overview = links.length === edges.length ? null : {
+    text: lines.concat(links.map(({ first, cableIds }, k) => draw(first, k, cableIds.length))).join('\n'),
+    cableIds: links.map(link => link.cableIds),
+  }
+  return { kind: 'text', text, overview }
 }

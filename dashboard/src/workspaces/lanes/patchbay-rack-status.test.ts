@@ -10,6 +10,7 @@ import {
 } from './patchbay-model'
 import {
   cableGateExpr,
+  chipBlockedReasons,
   chipFlowState,
   drawnCableState,
   drawnCableStates,
@@ -86,10 +87,23 @@ const GATED = cable('gated', 'utility:g.out.fire', 'keeper:a.in.inbox', { lastSu
 const CLOSED_GATE = [gateUtility('g', 'group_has_idle:reviewers')]
 
 describe('cableGateExpr', () => {
-  it('reads the cable gate first, then the gate of the GATE utility the cable leaves', () => {
-    const gate = gateUtility('g', 'group_has_idle:reviewers')
-    expect(cableGateExpr(cable('a', 'utility:g.out.fire', 'keeper:a.in.inbox', { gate: 'false' }), [gate])).toBe('false')
-    expect(cableGateExpr(cable('a', 'utility:g.out.fire', 'keeper:a.in.inbox'), [gate])).toBe('group_has_idle:reviewers')
+  it('requires both the source utility and the cable to pass', () => {
+    for (const gate of [null, 'true', 'approval_clear', 'goal_phase:g=complete']) {
+      const output = { ...GATED, gate }
+      expect(drawnCableState(output, drawContext(CLOSED_GATE), false).flowState).toBe('blocked')
+    }
+    const open = drawContext([gateUtility('g', 'approval_clear')])
+    expect(drawnCableState({ ...GATED, gate: 'false' }, open, false).gateState).toBe('closed')
+    expect(drawnCableState({ ...GATED, gate: 'true' }, open, false).gateState).toBe('open')
+    expect(drawnCableState({ ...GATED, gate: 'goal_phase:g=complete' }, open, false).gateState).toBe('dynamic')
+  })
+
+  it('keeps both conditions legible on the blocked route', () => {
+    const output = { ...GATED, gate: 'approval_clear' }
+    const reasons = chipBlockedReasons([output.id], statusOf([output], { utilities: CLOSED_GATE }))
+    expect(reasons).toHaveLength(1)
+    expect(reasons[0]).toContain('리뷰어')
+    expect(reasons[0]).toContain('승인 대기 없을 때')
   })
 
   it('finds no gate on a plain cable or on one entering the GATE utility', () => {

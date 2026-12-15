@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { render } from 'pele'
 import { diagramEdgeId, mermaidLabel, patchDiagram, type PatchDiagram } from './patchbay-diagram'
 import {
+  humanGateLabel,
   parseInJack,
   parseOutJack,
   type ParsedModuleAddr,
@@ -154,7 +155,7 @@ describe('patchDiagram', () => {
     expect([...boxes.keys()]).toEqual(['b0', 'b1', 'b2'])
     // Cards sit in slot order, whatever order the layout lists them in.
     expect(nodes.get(boxes.get('b2')![0]!)).toContain('reviewers')
-    expect(edges.map((edge) => edge.line)).toEqual(['--', '-.', '--', '==', '--'])
+    expect(edges.map((edge) => edge.line)).toEqual(['--', '-.', '-.', '==', '--'])
     expect(edges[3]!.from).toBe(boxes.get('b2')![0])
     expect(edges[3]!.to).toBe(boxes.get('b1')![0])
   })
@@ -170,6 +171,47 @@ describe('patchDiagram', () => {
     expect(edges[0]!.label).toBe(mermaidLabel('작업 생성 → 구성원 1명'))
     expect(edges[1]!.label).toBe(mermaidLabel('작업 제출 → 입력 · 코드 리뷰에 쉬는 Keeper 있을 때'))
     expect(edges[3]!.label).toBe(mermaidLabel('검증 반려 → 원 작성자 · 반려 판정만'))
+  })
+
+  it('keeps the gate condition on the card and the cable condition on its own line', () => {
+    const names = new Map([['reviewers', '코드 리뷰']])
+    const outgoing = cables.map(wire => wire.id === 'c-review' ? { ...wire, gate: 'approval_clear' } : wire)
+    const { nodes, edges } = parse(textOf(patchDiagram({ cables: outgoing, utilities }, layout, names)))
+    expect(nodes.get('n2')).toContain(mermaidLabel('코드 리뷰에 쉬는 Keeper 있을 때'))
+    expect(edges[2]?.line).toEqual('-.')
+    expect(edges[2]?.label).toContain(mermaidLabel(humanGateLabel('approval_clear')))
+  })
+
+  it('retains a closed module gate on explicitly open cables in both views', () => {
+    const output = { ...cables[2]!, gate: 'true' }
+    const also = { ...output, id: 'also' }
+    const patch = { cables: [output, also], utilities }
+    const wire = layout.cables[2]!
+    const drawing = patchDiagram(patch, { ...layout, cables: [wire, { ...wire, cableId: also.id }] }, new Map())
+    if (drawing.kind !== 'text' || !drawing.overview) throw new Error('missing grouped route')
+    expect(parse(drawing.text).edges.map(edge => edge.line)).toEqual(['-.', '-.'])
+    expect(parse(drawing.overview.text).edges.map(edge => edge.line)).toEqual(['-.'])
+  })
+
+  it('keeps the complete source and the order and membership of the folded lines', () => {
+    const extra = cable('c-more', 'domain:tasks.out.task_submitted', 'group:builders.in.dispatch_one')
+    const patch = { cables: [extra, ...cables], utilities }
+    const routed = { ...layout, cables: [...layout.cables, { ...layout.cables[0]!, cableId: extra.id }] }
+    const result = patchDiagram(patch, routed, new Map())
+    if (result.kind !== 'text' || !result.overview) throw new Error('expected a compact drawing')
+    const full = parse(result.text)
+    const grouped = parse(result.overview.text)
+    expect(full.edges).toHaveLength(patch.cables.length)
+    expect(grouped.nodes).toEqual(full.nodes)
+    expect(grouped.boxes).toEqual(full.boxes)
+    expect(result.overview.cableIds).toEqual([
+      ['c-in', 'c-more'], ['c-done'], ['c-review'], ['c-back'], ['c-ok'],
+    ])
+    expect(grouped.edges.map(edge => edge.id)).toEqual(result.overview.cableIds.map((_, k) => diagramEdgeId(k)))
+    expect(grouped.edges[0]!.label).toContain('2')
+    expect(grouped.edges.slice(1)).toEqual(full.edges.slice(1, -1))
+    const svg = render(result.overview.text).svg
+    for (const edge of grouped.edges) expect(svg).toContain(`data-id="${edge.id}"`)
   })
 
   it('gives every module kind a shape', () => {

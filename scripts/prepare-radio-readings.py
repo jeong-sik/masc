@@ -6,6 +6,10 @@ readings.json, a `text_file` (UTF-8, relative to the plan) and the spoken
 `intro` and `resume` lines. Every book's rights, names and text are checked
 before any character is billed.
 
+One engine reads every text of a run: the ElevenLabs station voice, or a
+local Supertonic preset chosen with --supertonic-voice. A failed take stops
+the run instead of switching engines, so a book is never read in two voices.
+
 The result is written to readings.next.json: every approved book from
 readings.json, with a planned book of the same id replacing it in place and
 new books added at the end. An operator listens to it and replaces
@@ -13,8 +17,9 @@ readings.json to approve it. A book is removed by editing readings.json.
 """
 
 import argparse
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime
 import fcntl
 import hashlib
@@ -23,29 +28,86 @@ import math
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
+from typing import assert_never
 import unicodedata
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
-from models import MAX_CONFIG_BYTES, StationConfig, directory, identity, read_private_file, spoken
+from models import (
+    MAX_CONFIG_BYTES, DialogueModel, StationConfig, VoiceRoute, directory, identity, read_private_file, spoken,
+)
 from readings import (
     INDEX_NAME, MASTERS_DIR, NOTICE_TEXT_MAX_CHARS, PIECE_MAX_SECONDS, PIECE_TEXT_MAX_CHARS,
     READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, RefusalReason, check_names, check_rights,
     load_readings_document, split_pieces,
 )
 from spot_mix import probe_audio_duration
-from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
+from voice import MAX_MP3_BYTES, STDERR_TAIL_CHARS, VoiceSynthesizer, _atomic_write_mp3
 
 BOOK_FIELDS = ("id", "title", "author", "author_died", "source_url", "translation")
 PLAN_KEYS = frozenset({*BOOK_FIELDS, "text_file", "intro", "resume"})
 SPEAKER = "station"
+# Each take starts Supertonic cold. On 2026-12-15 a 769-character piece took
+# 262 s at a load average of about 100, and a 488-character piece took 438 s
+# at about 300. A piece holds at most PIECE_TEXT_MAX_CHARS (950), about 850 s
+# at the slower rate, so a recording run waits twice that.
+SUPERTONIC_TAKE_TIMEOUT_SECONDS = 1800.0
+# A 130 s WAV took 11-12 s to encode at a load average of about 520 on
+# 2026-12-15. A live line allows 20 s; a take that took minutes to read keeps
+# its audio unless the encode is far slower than that.
+SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS = 300.0
+# Reading the model's character rules loads no model weights.
+SUPERTONIC_CHECK_TIMEOUT_SECONDS = 300.0
+# Enough of a failed text to find it in the source file.
+FAILED_TEXT_PREVIEW_CHARS = 40
+
+
+@dataclass(frozen=True, slots=True)
+class StationVoice:
+    """ElevenLabs with the station voice from voices.json. Every request is billed."""
+
+
+@dataclass(frozen=True, slots=True)
+class LocalPreset:
+    """Local Supertonic with one preset from the model's voice_styles. Nothing is billed."""
+
+    preset: str
+
+
+type Reader = StationVoice | LocalPreset
+
+
+def speak(voice: VoiceSynthesizer, reader: Reader, text: str, take: Path, language: str) -> bool:
+    match reader:
+        case StationVoice():
+            return voice._synth_elevenlabs_sync(SPEAKER, text, take, language)
+        case LocalPreset():
+            return voice._synth_supertonic_sync(SPEAKER, text, take, language,
+                                                timeout_seconds=SUPERTONIC_TAKE_TIMEOUT_SECONDS,
+                                                encode_timeout_seconds=SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS)
+        case _:
+            assert_never(reader)
+
+
+def failure(reader: Reader, text: str) -> str:
+    piece = f"the piece starting {text[:FAILED_TEXT_PREVIEW_CHARS]!r}"
+    match reader:
+        case StationVoice():
+            return (f"ElevenLabs did not record {piece}; readings use no other voice. The failed request "
+                    "may already be billed. Run again later: finished takes are kept.")
+        case LocalPreset(preset):
+            return (f"Supertonic {preset} did not record {piece}; readings use no other voice. "
+                    "The warning above gives Supertonic's reason. Run again: finished takes are kept.")
+        case _:
+            assert_never(reader)
 
 
 class Budget:
-    """Characters the voice service may still bill in this run."""
+    """Characters this run may still record."""
 
     def __init__(self, limit: int):
         self.left = limit
@@ -64,9 +126,29 @@ class Takes:
     voice_id: str
     model: str
     language: str
+    pending: Path | None = None
 
     def path(self, text: str) -> Path:
-        return self.folder / f"{identity('radio-reading-take-v1', self.voice_id, self.model, self.language, text)}.mp3"
+        cached = self.folder / f"{identity('radio-reading-take-v1', self.voice_id, self.model, self.language, text)}.mp3"
+        return cached if self.pending is None or cached.is_file() else self.pending / cached.name
+
+
+@contextmanager
+def recording_takes(takes: Takes, reader: Reader, verify: Callable[[], None]) -> Iterator[Takes]:
+    """A failed local run can resume only from takes made by the same engine."""
+    if isinstance(reader, StationVoice):
+        yield takes
+        return
+    with tempfile.TemporaryDirectory(dir=takes.folder, prefix=".recording-") as folder:
+        pending = Path(folder)
+        try:
+            yield replace(takes, pending=pending)
+        finally:
+            # Keep finished pieces even after an ordinary recording failure.
+            # A failed engine check leaves the existing shared cache untouched.
+            verify()
+            for take in pending.glob("*.mp3"):
+                take.replace(takes.folder / take.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,23 +178,93 @@ def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str,
     return seconds, ()
 
 
-def record(voice: VoiceSynthesizer, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
+@dataclass(frozen=True, slots=True)
+class EngineCheck:
+    """What the installed Supertonic said before the first take."""
+
+    refused: tuple[str, ...]
+    engine: str
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceSnapshot:
+    cache_key: str
+    files: tuple[tuple[int, int, int], ...]
+
+
+def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path, engine: str) -> VoiceSnapshot:
+    """What decides how a preset sounds: the model files, the preset, say_live.py and the installed Supertonic.
+
+    A take is reused only while all four are unchanged, so an upgrade never leaves a
+    book with pieces in two voices. Hidden files, such as the .DS_Store and ._ copies
+    Finder leaves behind, are not part of the model.
+    """
+    onnx = model_dir / "onnx"
+    files = [(f"model/{f.relative_to(model_dir)}", f) for f in sorted(onnx.rglob("*"))
+             if f.is_file() and not any(part.startswith(".") for part in f.relative_to(onnx).parts)]
+    files += [(f"preset/{preset}", model_dir / "voice_styles" / f"{preset}.json"), ("say_live", say_live)]
+    digest = hashlib.sha256(b"engine\0" + engine.encode())
+    generations = []
+    for name, path in files:
+        with path.open("rb") as stream:
+            # A replacement restored before the last take can have identical
+            # bytes. Compare file generations within a run, not across reruns.
+            info = os.fstat(stream.fileno())
+            generations.append((info.st_dev, info.st_ino, info.st_ctime_ns))
+            digest.update(name.encode() + b"\0" + hashlib.file_digest(stream, "sha256").digest())
+    return VoiceSnapshot(digest.hexdigest(), tuple(generations))
+
+
+def check_texts(voice: VoiceSynthesizer, texts: list[str]) -> EngineCheck:
+    """Ask the installed Supertonic which characters it refuses and which version it is."""
+    try:
+        proc = subprocess.run(
+            [str(voice.voice_python), str(voice.say_live_script), "--model", str(voice.voice_model_dir), "--check"],
+            input="\n".join(texts).encode("utf-8"), capture_output=True,
+            timeout=SUPERTONIC_CHECK_TIMEOUT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"Supertonic could not check the texts: {exc}") from None
+    if proc.returncode != 0:
+        reason = proc.stderr.decode("utf-8", "replace").strip()[-STDERR_TAIL_CHARS:]
+        raise SystemExit(f"Supertonic could not check the texts: {reason}")
+    try:
+        answer = json.loads(proc.stdout)
+    except ValueError:
+        answer = None
+    match answer:
+        case {"refused": list() as refused, "supertonic": str() as version} if all(
+                isinstance(c, str) for c in refused):
+            return EngineCheck(tuple(refused), f"supertonic {version}")
+        case _:
+            shown = proc.stdout.decode("utf-8", "replace")[:STDERR_TAIL_CHARS]
+            raise SystemExit(f"Supertonic gave no check result: {shown!r}")
+
+
+def where_refused(books: list[PlannedBook], refused: tuple[str, ...]) -> list[str]:
+    """Name the line or file that holds a refused character, so the operator edits the right one."""
+    def holds(*texts: str) -> bool:
+        return any(c in t for t in texts for c in refused)
+    return [f"{b.row['id']} ({part})" for b in books
+            for part, found in (("intro", holds(b.intro)), ("resume", holds(b.resume)),
+                                (b.row["text_file"], holds(*b.pieces)))
+            if found]
+
+
+def record(voice: VoiceSynthesizer, reader: Reader, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
            budget: Budget) -> list[dict]:
     """Record one text. A take too long to prefetch is cut in two and both halves are recorded."""
     take = takes.path(text)
     if not take.is_file():
         budget.spend(text)
         started = time.monotonic()
-        # ElevenLabs only. Another engine would read the book in a different voice.
-        if not voice._synth_elevenlabs_sync(SPEAKER, text, take, takes.language):
-            raise SystemExit("ElevenLabs did not record a piece; readings use no other voice. The failed request "
-                             "may already be billed. Run again later: finished takes are kept.")
+        if not speak(voice, reader, text, take, takes.language):
+            raise SystemExit(failure(reader, text))
         print(f"  recorded {len(text)} characters in {time.monotonic() - started:.1f}s", flush=True)
     seconds, halves = measured_take(take, text, ffmpeg)
     if halves:
         print(f"  {seconds:.0f}s is too long to prefetch; recording it in {len(halves)} parts", flush=True)
         return [p for half in halves
-                for p in record(voice, half, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)]
+                for p in record(voice, reader, half, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)]
     data = read_private_file(take, max_bytes=MAX_MP3_BYTES)
     digest = hashlib.sha256(data).hexdigest()
     _atomic_write_mp3(masters / f"{digest}.mp3", data)
@@ -192,17 +344,33 @@ def main():
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--max-characters", type=int, required=True,
-                        help="Stop before the voice service bills more than this many characters")
+                        help="Stop before recording more than this many new characters")
     parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--supertonic-voice", metavar="PRESET",
+                        help="Read with this local Supertonic preset instead of the ElevenLabs station voice")
+    parser.add_argument("--voice-python", help="Python with Supertonic installed (with --supertonic-voice)")
+    parser.add_argument("--voice-model-dir", type=Path, help="Supertonic model directory (with --supertonic-voice)")
     parser.add_argument("--dry-run", action="store_true", help="Check the plan and count characters only")
     args = parser.parse_args()
+    local = (args.voice_python, args.voice_model_dir)
+    if args.supertonic_voice is None:
+        if any(local):
+            parser.error("--voice-python and --voice-model-dir only apply with --supertonic-voice")
+        reader: Reader = StationVoice()
+    elif not all(local):
+        parser.error("--supertonic-voice needs --voice-python and --voice-model-dir")
+    elif args.elevenlabs_key_file is not None:
+        parser.error("--elevenlabs-key-file does not apply with --supertonic-voice")
+    else:
+        reader = LocalPreset(args.supertonic_voice)
     root = args.data_dir
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not shutil.which("ffprobe"):
         raise SystemExit("ffmpeg and ffprobe required")
     # The station clock decides the year, as it does on air.
     station = StationConfig.load(root / "station.toml")
-    year = datetime.now(station.tz()).year
+    started = datetime.now(station.tz())
+    year = started.year
     active, staged = root / INDEX_NAME, root / STAGED_INDEX_NAME
     previous, reviewing = review_copy(active), review_copy(staged)
     approved = approved_books(root, previous, year, ffmpeg)
@@ -226,12 +394,44 @@ def main():
 
     masters = directory(root / MASTERS_DIR)
     takes_dir = directory(masters / "takes")
-    voice = VoiceSynthesizer(takes_dir, voices_path=root / "voices.json",
-                             elevenlabs_key_file=args.elevenlabs_key_file, ffmpeg=ffmpeg)
-    voice_id = voice._voice_id_for(SPEAKER)
-    if not voice_id:
-        raise SystemExit(f"voices.json names no voice for {SPEAKER}")
-    takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+    match reader:
+        case StationVoice():
+            voice = VoiceSynthesizer(takes_dir, voices_path=root / "voices.json",
+                                     elevenlabs_key_file=args.elevenlabs_key_file, ffmpeg=ffmpeg)
+            voice_id = voice._voice_id_for(SPEAKER)
+            if not voice_id:
+                raise SystemExit(f"voices.json names no voice for {SPEAKER}")
+            takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+
+            def same_voice() -> None:
+                return None
+        case LocalPreset(preset):
+            try:
+                route = VoiceRoute.parse({"model": DialogueModel.SUPERTONIC.value, "voice": preset}, {})
+            except ValueError as exc:
+                raise SystemExit(f"--supertonic-voice: {exc}") from None
+            if not (args.voice_model_dir / "voice_styles" / f"{preset}.json").is_file():
+                raise SystemExit(f"{args.voice_model_dir} has no Supertonic preset {preset}")
+            voice = VoiceSynthesizer(takes_dir, dialogue_model=route, voice_python=args.voice_python,
+                                     voice_model_dir=args.voice_model_dir, ffmpeg=ffmpeg)
+            texts = [t for b in books for t in b.texts()]
+            check = check_texts(voice, texts)
+            if check.refused:
+                raise SystemExit(f"Supertonic cannot read {' '.join(check.refused)} in "
+                                 f"{', '.join(where_refused(books, check.refused))}. Edit the texts first.")
+            fingerprint = supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script, check.engine)
+            takes = Takes(takes_dir, preset, f"{DialogueModel.SUPERTONIC.value}-{fingerprint.cache_key}", station.language)
+
+            def same_voice() -> None:
+                # Each take starts say_live.py afresh, so a change during a long
+                # run would store new-voice takes under the old key.
+                now = check_texts(voice, texts).engine
+                if supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script, now) != fingerprint:
+                    raise SystemExit(
+                        f"The Supertonic model, preset {preset}, say_live.py or the installed Supertonic changed "
+                        "during this run. Nothing was published. New takes were discarded. Run again.")
+        case _:
+            assert_never(reader)
     counted: set[Path] = set()
 
     def new_characters(text: str) -> int:
@@ -255,27 +455,28 @@ def main():
     if args.dry_run:
         return
 
-    if not voice._elevenlabs_key():
+    if isinstance(reader, StationVoice) and not voice._elevenlabs_key():
         raise SystemExit("No ElevenLabs key; readings use no other voice")
     budget = Budget(args.max_characters)
-    entries: dict[str, dict] = {}
-    for book in books:
-        def one(text):
-            return record(voice, text, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)
-        intro, resume = one(book.intro), one(book.resume)
-        if len(intro) != 1 or len(resume) != 1:
-            raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
-        entry = {k: book.row[k] for k in BOOK_FIELDS}
-        entry.update(intro=intro[0], resume=resume[0], pieces=[p for t in book.pieces for p in one(t)])
-        entries[entry["id"]] = entry
-        print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
+    with recording_takes(takes, reader, same_voice) as recording:
+        entries: dict[str, dict] = {}
+        for book in books:
+            def one(text):
+                return record(voice, reader, text, takes=recording, masters=masters, ffmpeg=ffmpeg, budget=budget)
+            intro, resume = one(book.intro), one(book.resume)
+            if len(intro) != 1 or len(resume) != 1:
+                raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
+            entry = {k: book.row[k] for k in BOOK_FIELDS}
+            entry.update(intro=intro[0], resume=resume[0], pieces=[p for t in book.pieces for p in one(t)])
+            entries[entry["id"]] = entry
+            print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
 
-    merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
-    candidate = {"version": READINGS_VERSION, "books": merged}
-    with tempfile.TemporaryDirectory() as scratch:
-        result = load_readings_document(candidate, root, Path(scratch), year=year, ffmpeg=ffmpeg)
-    if result.refused:
-        raise SystemExit("Refused after recording: " + "; ".join(r.detail for r in result.refused))
+        merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
+        candidate = {"version": READINGS_VERSION, "books": merged}
+        with tempfile.TemporaryDirectory() as scratch:
+            result = load_readings_document(candidate, root, Path(scratch), year=year, ffmpeg=ffmpeg)
+        if result.refused:
+            raise SystemExit("Refused after recording: " + "; ".join(r.detail for r in result.refused))
 
     def recheck():
         # A recording run is long. Neither the approved library nor a candidate

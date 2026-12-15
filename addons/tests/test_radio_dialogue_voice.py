@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import voice
-from models import LiveConfig, SpeechProfile
+from models import LiveConfig, SpeechProfile, VoiceRoute
 from voice import DialogueModel, DialogueVoices, VoiceSynthesizer
 
 try:
@@ -140,6 +140,50 @@ class RuntimeMasteringTests(unittest.TestCase):
             self.assertFalse(synth._synth_runtime_tts_sync("guest", LINE, dest))
             master.assert_not_called()
             self.assertFalse(dest.exists())
+
+
+class SupertonicTimeoutTests(unittest.TestCase):
+    def test_live_speech_keeps_its_limit_and_a_recording_run_sets_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            synth = VoiceSynthesizer(folder, dialogue_model=DialogueModel.SUPERTONIC, voice_python="/bin/true",
+                                     voice_model_dir=folder, ffmpeg="/bin/true")
+            failed = subprocess.CompletedProcess([], 1, b"", b"")
+            with patch.object(voice.subprocess, "run", return_value=failed) as run:
+                synth._synth_supertonic_sync("station", "안녕하세요.", folder / "live.mp3", "ko")
+                synth._synth_supertonic_sync("station", "안녕하세요.", folder / "book.mp3", "ko", timeout_seconds=600.0)
+        self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list],
+                         [voice.SUPERTONIC_LIVE_TIMEOUT_SECONDS, 600.0])
+
+    def test_a_preset_route_reads_with_that_preset_and_the_encode_gets_the_given_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            route = VoiceRoute.parse({"model": "supertonic", "voice": "M3"}, {})
+            synth = VoiceSynthesizer(folder, dialogue_model=route, voice_python="/bin/true",
+                                     voice_model_dir=folder, ffmpeg="ffmpeg")
+
+            def run(cmd, **_kwargs):
+                if cmd[0] == "ffmpeg":
+                    Path(cmd[-1]).write_bytes(b"ID3")
+                return subprocess.CompletedProcess(cmd, 0, b"RIFF", b"")
+            with patch.object(voice.subprocess, "run", side_effect=run) as calls:
+                ok = synth._synth_supertonic_sync("station", "안녕하세요.", folder / "book.mp3", "ko",
+                                                  timeout_seconds=600.0, encode_timeout_seconds=300.0)
+        self.assertTrue(ok)
+        speak, encode = calls.call_args_list
+        self.assertEqual(speak.args[0][speak.args[0].index("--style") + 1], "M3")
+        self.assertEqual((speak.kwargs["timeout"], encode.kwargs["timeout"]), (600.0, 300.0))
+
+    def test_a_refused_text_leaves_supertonic_s_reason_in_the_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            synth = VoiceSynthesizer(folder, dialogue_model=DialogueModel.SUPERTONIC, voice_python="/bin/true",
+                                     voice_model_dir=folder, ffmpeg="/bin/true")
+            failed = subprocess.CompletedProcess([], 1, b"", b"ValueError: unsupported characters: ['\xe2\x96\xa1']")
+            with patch.object(voice.subprocess, "run", return_value=failed), \
+                    self.assertLogs("radio.voice", "WARNING") as logs:
+                self.assertFalse(synth._synth_supertonic_sync("station", "□", folder / "x.mp3", "ko"))
+        self.assertIn("unsupported characters", logs.output[0])
 
 
 class SpeakerRouteTests(unittest.IsolatedAsyncioTestCase):

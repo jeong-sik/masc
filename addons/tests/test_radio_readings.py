@@ -6,10 +6,13 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 from pathlib import Path
 import sys
 import tempfile
+import textwrap
+from types import SimpleNamespace
 import unicodedata
 import unittest
 from unittest.mock import patch
@@ -242,6 +245,10 @@ def _fake_take(_self, _speaker: str, words: str, dest: Path, _language: str) -> 
     return True
 
 
+def _fake_local_take(_self, _speaker: str, words: str, dest: Path, _language: str, **_options) -> bool:
+    return _fake_take(_self, _speaker, words, dest, _language)
+
+
 def _fake_length(_ffmpeg, path: Path, **_options) -> float:
     """Eight characters a second, read back from the fake take."""
     return len(path.read_bytes()[3:].decode()) / 8
@@ -268,17 +275,24 @@ class PrepareScriptTest(unittest.TestCase):
     def write_text(self, name: str, text: str, encoding: str = "utf-8"):
         (self.root / name).write_text(text, encoding=encoding)
 
-    def run_plan(self, rows: dict | list[dict], *extra: str, take=_fake_take,
-                 loader_length=_fake_length) -> tuple[str, int]:
+    def run_plan(self, rows: dict | list[dict], *extra: str, take=_fake_take, local_take=_fake_local_take,
+                 loader_length=_fake_length, refused: tuple[str, ...] = (), key: str | None = "***",
+                 engines=None) -> tuple[str, int]:
         plan = self.root / "plan.json"
         plan.write_text(json.dumps(rows if isinstance(rows, list) else [rows], ensure_ascii=False))
         plan.chmod(0o600)
         argv = ["prepare", "--data-dir", str(self.root), "--plan", str(plan), *extra]
         out = io.StringIO()
         synth = self.script.VoiceSynthesizer
+        versions = iter(engines or itertools.repeat("supertonic 1.3.1"))
+
+        def checked(_voice, _texts):
+            return self.script.EngineCheck(tuple(refused), next(versions))
         with patch.object(sys, "argv", argv), patch.object(self.script.shutil, "which", return_value="/bin/true"), \
                 patch.object(synth, "_synth_elevenlabs_sync", autospec=True, side_effect=take) as voice, \
-                patch.object(synth, "_elevenlabs_key", return_value="***"), \
+                patch.object(synth, "_synth_supertonic_sync", autospec=True, side_effect=local_take) as local, \
+                patch.object(synth, "_elevenlabs_key", return_value=key), \
+                patch.object(self.script, "check_texts", side_effect=checked) as check, \
                 patch.object(self.script, "probe_audio_duration", side_effect=_fake_length), \
                 patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(loader_length(*a, **k))), \
                 contextlib.redirect_stdout(out):
@@ -286,7 +300,14 @@ class PrepareScriptTest(unittest.TestCase):
                 self.script.main()
             except SystemExit as exc:
                 out.write(f"\nexit: {exc}")
+        self.local, self.check = local, check
         return out.getvalue(), voice.call_count
+
+    def local_voice(self, preset: str = "M1") -> tuple[str, ...]:
+        styles = self.root / "model" / "voice_styles"
+        styles.mkdir(parents=True, exist_ok=True)
+        (styles / "M1.json").write_text("{}")
+        return ("--supertonic-voice", preset, "--voice-python", "/bin/true", "--voice-model-dir", str(self.root / "model"))
 
     def row(self, **overrides) -> dict:
         row = {"id": "book", "title": "책", "author": "현진건", "author_died": 1943,
@@ -404,6 +425,197 @@ class PrepareScriptTest(unittest.TestCase):
             output, takes = self.run_plan(self.row(), "--max-characters", "100000")
         self.assertIn("cannot be cut at a sentence or a space", output)
         self.assertEqual(takes, 3)
+
+    def test_a_local_preset_reads_every_text_without_the_station_voice(self):
+        (self.root / "voices.json").unlink()
+        row = self.row()
+        output, billed = self.run_plan(row, "--max-characters", str(self.characters(row)), *self.local_voice())
+        self.assertNotIn("exit:", output)
+        self.assertEqual((billed, self.local.call_count), (0, 3))
+        self.assertEqual({(c.kwargs["timeout_seconds"], c.kwargs["encode_timeout_seconds"])
+                          for c in self.local.call_args_list},
+                         {(self.script.SUPERTONIC_TAKE_TIMEOUT_SECONDS,
+                           self.script.SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS)})
+        # Once before the first take, once more before publishing.
+        self.assertEqual(self.check.call_count, 2)
+        with patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(_fake_length(*a, **k))):
+            result = load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR)
+        self.assertEqual(result.refused, ())
+
+    def test_a_local_preset_never_reuses_a_station_voice_take(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000")
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        self.assertIn(f"Total new characters: {self.characters(row)} ", output)
+
+    def test_a_local_failure_stops_the_run_without_another_engine(self):
+        output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(),
+                                       local_take=lambda *_, **__: False)
+        self.assertIn("readings use no other voice", output)
+        self.assertIn("the piece starting '오늘의 책입니다.'", output)
+        self.assertEqual((billed, self.local.call_count), (0, 1))
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_text_the_model_cannot_read_stops_before_any_recording(self):
+        self.write_text("book.txt", "첫 문장이다. □ 둘째 문장이다.")
+        for mode in ((), ("--dry-run",)):
+            with self.subTest(mode=mode):
+                output, billed = self.run_plan(self.row(), "--max-characters", "100000", *mode,
+                                               *self.local_voice(), refused=("□",))
+                self.assertIn("Supertonic cannot read □ in book (book.txt).", output)
+                self.assertEqual((billed, self.local.call_count), (0, 0))
+
+    def test_the_check_reads_every_intro_resume_and_piece(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        texts = self.check.call_args.args[1]
+        self.assertEqual(texts[:2], [row["intro"], row["resume"]])
+        self.assertEqual("".join(texts[2:]).replace(" ", ""), "첫문장이다.둘째문장이다.")
+
+    def test_a_refused_character_in_the_intro_names_the_intro(self):
+        output, billed = self.run_plan(self.row(intro="오늘의 책 □입니다."), "--max-characters", "100000",
+                                       *self.local_voice(), refused=("□",))
+        self.assertIn("Supertonic cannot read □ in book (intro).", output)
+        self.assertEqual((billed, self.local.call_count), (0, 0))
+
+    def test_a_changed_model_never_reuses_an_older_take(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000", *self.local_voice())
+        onnx = self.root / "model" / "onnx"
+        onnx.mkdir()
+        for hidden in (".DS_Store", "._tts.json"):
+            (onnx / hidden).write_text("Finder")
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        self.assertIn("Total new characters: 0 ", output)
+        (onnx / "tts.json").write_text('{"version": 2}')
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        self.assertIn(f"Total new characters: {self.characters(row)} ", output)
+
+    def test_another_supertonic_version_never_reuses_an_older_take(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000", *self.local_voice())
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice(),
+                                  engines=itertools.repeat("supertonic 1.4.0"))
+        self.assertIn(f"Total new characters: {self.characters(row)} ", output)
+
+    def test_a_change_during_the_run_publishes_nothing(self):
+        output, _ = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(),
+                                  engines=iter(("supertonic 1.3.1", "supertonic 1.4.0")))
+        self.assertIn("changed during this run. Nothing was published.", output)
+        self.assertEqual(self.local.call_count, 3)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_reverting_a_model_after_a_failed_run_does_not_publish_mixed_voices(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+        row = self.row()
+        model = self.root / "model" / "onnx" / "tts.json"
+        model.parent.mkdir()
+        model.write_text("original")
+
+        def switched(synth, speaker, words, dest, language, **_options):
+            if words == row["resume"]:
+                model.write_text("changed")
+            return _fake_take(synth, speaker, model.read_text() + words, dest, language)
+
+        output, _ = self.run_plan(row, *args, local_take=switched)
+        self.assertIn("changed during this run", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+        model.write_text("original")
+        output, _ = self.run_plan(row, *args)
+        self.assertNotIn("exit:", output)
+        resumed = self.staged()["books"][0]["resume"]
+        self.assertEqual(resumed["sha256"], hashlib.sha256(b"ID3" + row["resume"].encode()).hexdigest())
+
+    def test_a_preset_replaced_then_restored_during_recording_stops_publication(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+        preset = self.root / "model" / "voice_styles" / "M1.json"
+        row = self.row()
+
+        def switched(synth, speaker, words, dest, language, **_options):
+            if words == row["resume"]:
+                backup = preset.with_suffix(".old")
+                preset.rename(backup)
+                preset.write_text('{"version": 2}')
+                result = _fake_take(synth, speaker, "replacement " + words, dest, language)
+                preset.write_bytes(backup.read_bytes())
+                return result
+            return _fake_take(synth, speaker, words, dest, language)
+
+        output, _ = self.run_plan(row, *args, local_take=switched)
+        self.assertIn("changed during this run", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_model_change_during_candidate_validation_stops_publication(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+
+        def changing(*a, **k):
+            (self.root / "model" / "voice_styles" / "M1.json").write_text('{"version": 2}')
+            return _fake_length(*a, **k)
+
+        output, _ = self.run_plan(self.row(), *args, loader_length=changing)
+        self.assertIn("changed during this run", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_local_failure_keeps_completed_takes_when_the_engine_stays_the_same(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+        row = self.row()
+
+        def interrupted(synth, speaker, words, dest, language, **_options):
+            return words != row["resume"] and _fake_take(synth, speaker, words, dest, language)
+
+        output, _ = self.run_plan(row, *args, local_take=interrupted)
+        self.assertIn("exit:", output)
+        output, _ = self.run_plan(row, *args)
+        self.assertNotIn("exit:", output)
+        self.assertEqual(self.local.call_count, 2)
+        self.assertEqual(self.run_plan(row, "--max-characters", "0", *args[2:])[1], 0)
+        self.assertEqual(self.local.call_count, 0)
+
+    def fake_check(self, body: str):
+        say_live = self.root / "say_live.py"
+        say_live.write_text(textwrap.dedent(body))
+        voice = SimpleNamespace(voice_python=Path(sys.executable), say_live_script=say_live,
+                                voice_model_dir=self.root / "model")
+        return lambda: self.script.check_texts(voice, ["첫째 □", "둘째"])
+
+    def test_the_check_asks_say_live_and_reads_its_answer(self):
+        check = self.fake_check("""
+            import json, sys
+            assert sys.argv[1:] == ["--model", sys.argv[2], "--check"], sys.argv
+            words = sys.stdin.read()
+            print(json.dumps({"refused": sorted({c for c in words if c in "□\\n"}), "supertonic": "1.3.1"}))
+        """)
+        self.assertEqual(check(), self.script.EngineCheck(("\n", "□"), "supertonic 1.3.1"))
+
+    def test_a_check_without_an_answer_stops_with_a_message(self):
+        for name, body, message in (
+                ("failed", "import sys; sys.stderr.write('no model here'); sys.exit(1)", "no model here"),
+                ("silent", "pass", "Supertonic gave no check result: ''"),
+                ("old", "print('[]')", "Supertonic gave no check result: '[]"),
+                ("odd", "print('{\"refused\": [1], \"supertonic\": \"1\"}')", "gave no check result")):
+            with self.subTest(name=name):
+                with self.assertRaises(SystemExit) as stop:
+                    self.fake_check(body)()
+                self.assertIn(message, str(stop.exception))
+
+    def test_a_local_run_needs_no_elevenlabs_key(self):
+        output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(), key=None)
+        self.assertNotIn("exit:", output)
+        self.assertEqual((billed, self.local.call_count), (0, 3))
+
+    def test_a_preset_the_model_lacks_stops_before_any_recording(self):
+        output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice("M9"))
+        self.assertIn("has no Supertonic preset M9", output)
+        self.assertEqual((billed, self.local.call_count), (0, 0))
+
+    def test_local_voice_options_come_together(self):
+        local = self.local_voice()
+        key = self.root / "elevenlabs.key"
+        for extra in (local[2:], local[:4], (*local, "--elevenlabs-key-file", str(key))):
+            with contextlib.redirect_stderr(io.StringIO()):
+                output, billed = self.run_plan(self.row(), "--max-characters", "100000", *extra)
+            self.assertIn("exit: 2", output)
+            self.assertEqual((billed, self.local.call_count), (0, 0))
 
     def test_a_rerun_bills_nothing_it_already_recorded(self):
         row = self.row()

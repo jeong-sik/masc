@@ -206,12 +206,14 @@
     return listening ? listening.appleUnavailable(song) : standaloneFailures.has("apple:" + song);
   }
 
+  function alternateVideos(track) {
+    if (!Array.isArray(track?.alternatives)) return [];
+    return track.alternatives.filter(item => item?.source === "youtube"
+      && typeof item.video === "string" && VIDEO_RE.test(item.video)).map(item => item.video);
+  }
+
   function fallbackVideo(track) {
-    if (!Array.isArray(track?.alternatives)) return null;
-    const match = track.alternatives.find(item => item?.source === "youtube"
-      && typeof item.video === "string" && VIDEO_RE.test(item.video)
-      && !standaloneFailures.has(item.video));
-    return match?.video ?? null;
+    return alternateVideos(track).find(id => !standaloneFailures.has(id)) ?? null;
   }
 
   // A relay can alternate a break and silence while the origin is down.
@@ -474,21 +476,25 @@
   // Keep just the station cut, never the discarded playback snapshot.
   function songDrift(onAir, at, drift) {
     const part = onAir?.playing;
-    const video = part?.track?.video;
     if (part?.kind !== "track" || !part.id || !Number.isFinite(part.ends_at)) {
       songCut = null;
       return drift;
     }
     const channel = onAir.channel?.id ?? activeChannelId;
+    // A withheld embed or reordered alternatives can still play the same recording.
+    const videos = alternateVideos(part.track);
+    if (part.track?.video) videos.push(part.track.video);
     const same = !awaitingFirstSnapshot && songCut && songCut.channel === channel
-      && songCut.id === part.id && songCut.video === video;
+      && songCut.id === part.id && (videos.length ? videos.some(id => songCut.videos.has(id))
+        : !songCut.videos.size || onAir.continuity);
     // The relay omits promo offers. It cannot reset an observed song deadline.
-    if (!same && !video && !Array.isArray(part.station_promos)) {
+    if (!same && !videos.length && !Array.isArray(part.station_promos)) {
       songCut = null;
       return drift;
     }
     const clock = playbackClock(part, at, drift, same ? songCut : null);
-    songCut = { channel, id: part.id, video, cut: clock.cut, end: clock.end, deadline: clock.deadline };
+    const keys = same && !videos.length && onAir.continuity ? songCut.videos : new Set(videos);
+    songCut = { channel, id: part.id, videos: keys, cut: clock.cut, end: clock.end, deadline: clock.deadline };
     return clock.drift;
   }
 

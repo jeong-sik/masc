@@ -8559,6 +8559,39 @@ test("the first Tune In after focus cannot use an expired card in place of a fre
   }
 });
 
+test("alternate YouTube recordings respect the cut even if the station reorders them", async t => {
+  const primary = "A".repeat(11);
+  const first = "B".repeat(11);
+  const other = "C".repeat(11);
+  const card = (remaining, ends_at, videos) => ({
+    state: "live", channel: { id: "main" },
+    playing: {
+      id: "song", kind: "track", started_at: 100, ends_at, remaining, station_fallback: null,
+      elapsed: ends_at - 100 - remaining, duration: ends_at - 100,
+      track: { source: "youtube", id: primary, video: null, alternatives: videos.flatMap(declaredVideo) },
+    },
+  });
+  for (const [name, before, next, loads] of [
+    ["expired", [first], card(1, 220, [first]), [108]],
+    ["reordered", [first, other], card(1, 220, [other, first]), [108]],
+    ["second retained", [first, other], card(1, 220, [other]), [108]],
+    ["extended", [first], card(6, 225, [first]), [108, 120]],
+    ["new recording", [first], card(100, 220, [other]), [108, 20]],
+  ]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(card(12, 220, before));
+    await flush();
+    r.playing(108);
+    r.advance(10);
+    r.failed(5);
+    r.advance(2.25);
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(r.loads, loads, name);
+  }
+});
+
 test("a changed recording can recover in the same YouTube slot after an old error", async t => {
   const r = videoReceiver();
   t.after(() => r.radio.stop());

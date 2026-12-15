@@ -10,8 +10,13 @@
     {!Domain_pool_ref.submit_io_or_inline} without spawning external probe
     subprocesses or TCP sockets synchronously. *)
 
+type fleet_request
+val create_request : base_path:string -> fleet_request
+(** One lazy inventory reading per GraphQL request, shared by the list and
+    the Keeper selections that use it. Creating a request performs no I/O. *)
+
 type authorized =
-  { config : Workspace.config
+  { fleet : fleet_request
   ; caller : Auth_gate.authenticated
   ; authz_state : Authz_state.t option
   }

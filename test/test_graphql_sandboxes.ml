@@ -666,6 +666,31 @@ let test_server_reader_hook_states_and_decoding () =
         "KeeperSandboxUnavailable"
         (keeper |> member "data" |> member "keeperSandbox" |> member "__typename"
        |> to_string));
+  (* A completed refresh becomes visible on the next request, including when
+     the first and second selections name different fields. *)
+  let reads = ref 0 in
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some (fun ~base_path:_ ->
+       incr reads;
+       if !reads = 1 then Graphql_sandboxes.Server_probe_pending
+       else Graphql_sandboxes.Server_snapshot sample_server_envelope_json))
+    (fun () ->
+      let query () =
+        exec_ok ~config ~caller:admin_session ~authz_state
+          {|{
+              sandboxes { __typename }
+              named: keeperSandbox(keeper: "mv-live") { __typename }
+            }|}
+        |> member "data"
+      in
+      let first = query () in
+      Alcotest.(check int) "one reading per request" 1 !reads;
+      Alcotest.(check string) "detail shares pending inventory" "KeeperSandboxPending"
+        (first |> member "named" |> member "__typename" |> to_string);
+      let second = query () in
+      Alcotest.(check string) "next request sees completed refresh" "KeeperSandboxFound"
+        (second |> member "named" |> member "__typename" |> to_string);
+      Alcotest.(check int) "separate requests retain distinct readings" 2 !reads);
   (* 3. Full server snapshot decoding *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
     (Some

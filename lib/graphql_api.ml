@@ -876,6 +876,7 @@ type live_ctx = {
      from it then fails instead of reading no records. *)
   authz_state : Authz_state.t option;
   observer_instance_id : string;
+  sandbox_request : Graphql_sandboxes.fleet_request;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1552,6 +1553,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       board_reader;
       authz_state;
       observer_instance_id;
+      sandbox_request = Graphql_sandboxes.create_request ~base_path:config.base_path;
       criterion_review_lookup =
         lazy
           (project_criterion_review
@@ -15179,7 +15181,7 @@ let sandboxes_query_fields =
     | Error msg -> Error msg
     | Ok live ->
         Ok
-          { Graphql_sandboxes.config = live.workspace_config
+          { Graphql_sandboxes.fleet = live.sandbox_request
           ; caller = live.caller
           ; authz_state = live.authz_state
           })

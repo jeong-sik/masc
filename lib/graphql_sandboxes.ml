@@ -3,12 +3,6 @@ module Arg = Schema.Arg
 module Sandbox_profile = Keeper_types_profile_sandbox
 open Result.Syntax
 
-type authorized =
-  { config : Workspace.config
-  ; caller : Auth_gate.authenticated
-  ; authz_state : Authz_state.t option
-  }
-
 type server_fleet_observation =
   | Server_probe_pending
   | Server_unavailable of string
@@ -235,6 +229,14 @@ type fleet_result =
   | Fleet_pending
   | Fleet_ready of fleet_snapshot
   | Fleet_unavailable of string
+
+type fleet_request = fleet_result Lazy.t
+
+type authorized =
+  { fleet : fleet_request
+  ; caller : Auth_gate.authenticated
+  ; authz_state : Authz_state.t option
+  }
 
 type ssh_bound_keeper =
   { sbk_keeper : string
@@ -1218,6 +1220,9 @@ let read_fleet_internal ~base_path : fleet_result =
           in
           Fleet_ready { base_snap with fs_host_storage_json = host_storage_json })
 
+let create_request ~base_path : fleet_request =
+  lazy (read_fleet_internal ~base_path)
+
 let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
     keeper_sandbox_detail option =
   match
@@ -1287,7 +1292,7 @@ let read_keeper_sandbox ~(auth : authorized) ~keeper :
       (Gql_field_error.Forbidden
          (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
   else
-    match read_fleet_internal ~base_path:auth.config.base_path with
+    match Lazy.force auth.fleet with
     | Fleet_pending ->
         Ok
           (Ks_pending
@@ -2227,9 +2232,7 @@ let make_fields ~authorize =
       ~args:Arg.[]
       ~resolve:(fun info () ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"sandboxes" in
-        Ok
-          (inject_fleet_result
-             (read_fleet_internal ~base_path:auth.config.base_path)))
+        Ok (inject_fleet_result (Lazy.force auth.fleet)))
   ; Schema.io_field "keeperSandbox"
       ~typ:(Schema.non_null ks_result_union)
       ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]

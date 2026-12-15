@@ -711,13 +711,60 @@ class AirEngine:
             return not self.next_break(ch, now)["script_ready"]
         return True
 
+    def _fill_roster(self, channel: str, since: float) -> str:
+        """Only the other channels' regular assignments can affect eligibility."""
+        st = self.config.station
+        assignments = {
+            ch.id: (ch.default_host, [(slot.start_hour, slot.end_hour, slot.host) for slot in ch.shows])
+            for ch in st.channels if ch.enabled and ch.id != channel
+        }
+        return identity("fill-roster-v1", float(since), st.timezone, assignments)
+
+    def _continuous_presenters(self, channel: str, since: float, boundary: float, end: int, tz) -> set[str]:
+        """Who is committed elsewhere at every handover from the original call to the end of this show?"""
+        others = [c for c in self.config.station.channels if c.enabled and c.id != channel]
+        planned = self.store.get_meta(f"fill_roster:{channel}") == self._fill_roster(channel, since)
+        continuous = None
+        at = since
+        while at < end:
+            occupied = set()
+            next_change = end
+            for other in others:
+                host, row, _, until = self.effective_host(other, at, tz)
+                if until <= at:
+                    return set()
+                next_change = min(next_change, until)
+                if row and row["status"] == ShiftStatus.COMPLETED and until <= boundary:
+                    host = row["host"]
+                if not host:
+                    continue
+                # The scheduled presenter retains future unaccepted slots.
+                # Do not project a new timetable back over an unobserved gap.
+                if row is None or row["status"] == ShiftStatus.INVITED:
+                    if at >= boundary:
+                        occupied.add(host)
+                elif self.store.held_shift_at(row, host, at, planned=planned and row["slot_start"] > since):
+                    occupied.add(host)
+            continuous = occupied if continuous is None else continuous & occupied
+            if not continuous:
+                return set()
+            at = next_change
+        return continuous or set()
+
     def _standby_result_ready(self, channel: str, host: str, programme: str, reminder_id: str,
                               since: float, boundary: float) -> bool | None:
         st = self.config.station
         if not st.standby_failover_seconds:
             return False
-        # Being busy or cooling down is not evidence of declining an offer.
-        roster = st.standby_candidates(channel, boundary, exclude={host}, busy=set())
+        # A momentarily busy guest is still a candidate. A presenter
+        # assigned elsewhere for the whole break through handover cannot
+        # cover this show. Recheck the assignment again on delivery.
+        unavailable = {host}
+        tz = st.tz()
+        show, _, end = st.channel(channel).current_show(boundary, tz)
+        if show:
+            unavailable.update(self._continuous_presenters(channel, since, boundary, end, tz))
+        roster = st.standby_candidates(channel, boundary, exclude=unavailable, busy=set())
         return self.store.standby_result_ready(
             channel, host, programme, reminder_id=reminder_id, since=since, boundary=boundary, roster=set(roster),
         )
@@ -731,7 +778,7 @@ class AirEngine:
         cur = self.store.current_segment(ch.id)
         if (not key or key != payload.get("programme_key")
                 or (cur and (not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)))
-                or self.store.next_queued(ch.id) or self._covered_handover(ch, shift, cur, now)
+                or self._covered_handover(ch, shift, cur, now)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                 or (self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id))):
             return False
@@ -741,6 +788,9 @@ class AirEngine:
         notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
         if not notice or notice["binding"] != sig["binding"]:
             return False
+        if self.store.next_queued(ch.id):
+            # Keep the original delivery until the desk has finished reading.
+            return None if self.store.only_queued_bulletins(ch.id, host) else False
         waiting = self._waiting_for_notice(ch, now) if not cur else False
         if not cur and waiting is False:
             return False
@@ -1952,8 +2002,7 @@ class AirEngine:
                 cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
-                self._idle_since.pop(ch.id, None)
-                self._last_idle_call.pop(ch.id, None)
+                self._queued_start(cur, active_host, slot_start, now)
                 buffer.on_start(cur, idle_notice=self._idle_notice(cur))
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
@@ -2324,6 +2373,10 @@ class AirEngine:
                     )
                     if not reminder:
                         self._last_idle_call[ch.id] = (ikey, signal_id)
+                        if clip and show and st.standby_failover_seconds and called_at == now:
+                            # A roster slot can be recorded by a late tick or
+                            # after restart. Remember which timetable preceded it.
+                            self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, called_at))
                     elif notice_wait:
                         self._reminder_sent_key[ch.id] = reminder_key
                     elif self._standby_result_ready(ch.id, active_host, key, signal_id, called_at, cur["started_at"]):
@@ -3145,10 +3198,24 @@ class AirEngine:
             raise ValueError("The new item cannot take over the live channel")
         return started
 
-    async def _play_takeover(self, started: dict):
+    def _queued_start(self, started: dict, host: str | None, start: int, now: float):
         channel = started["channel"]
         self._idle_since.pop(channel, None)
+        if host and self.store.segment_role(started["id"]) == "newsroom":
+            if started["speaker"] == host:
+                self.record_host_response(channel, host, now, slot_start=start)
+                self._reset_host_wait(channel)
+                self.store.retire_host_calls(channel, host, now)
+            # A newsroom colleague covers the gap without answering the host's call.
+            return
         self._last_idle_call.pop(channel, None)
+
+    async def _play_takeover(self, started: dict):
+        channel = started["channel"]
+        st = self.config.station
+        now = started["started_at"]
+        host, _, start, _ = self.effective_host(st.channel(channel), now, st.tz())
+        self._queued_start(started, host, start, now)
         self._buffer(channel).on_start(started, idle_notice=self._idle_notice(started))
         self.notify_change(channel, "segment_start")
         if channel == self.local_channel:

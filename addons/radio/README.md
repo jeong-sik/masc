@@ -519,10 +519,14 @@ without that cable. The same break and script revision keep one reminder
 ID across clip changes and restarts, including a lost receipt or a rejected
 delivery. The reminder leaves the relief deadline and the audio queue intact.
 
-If the reminder reached Patchbay and every other registered presenter, guest
+If the reminder reached Patchbay and every eligible presenter, guest
 and relief host declined or had an offer expire during this break, the next
 station clip can report that outcome once. The same return route receives
 `radio_break_reminder` with `reason = "station_fill"` and `standby_unfilled = true`.
+For a scheduled show, exclude a presenter assigned elsewhere for the entire
+gap through handover. Check the timetable again before sending the result.
+A shorter assignment keeps the candidate on the list. A bulletin read by
+the newsroom keeps the original call open across a station restart.
 At least one offer must have closed after the reminder arrived. A candidate
 being busy elsewhere does not count as a refusal. The message contains no
 names or explanations. It leaves new offers and the current host's assignment

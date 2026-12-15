@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource
+from models import (FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus,
+                    ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -1083,6 +1084,234 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                      if s["kind"] == SignalKind.BREAK_REMINDER
                      and json.loads(s["payload_json"])["channel"] == "main"]
         return reminder
+
+    async def relief_while_other_channel_is_live(self, *, main_end: int):
+        self.now = _kst_ts(16, 12)
+        schedule = STATION.replace("end_hour = 24", f"end_hour = {main_end}")
+        with patch(__name__ + ".STATION", schedule):
+            await self.sent_fill_reminder()
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(guest["relief_host"], "guest-c")
+        return guest
+
+    async def test_unfilled_standby_does_not_wait_for_a_presenter_on_duty_until_handover(self):
+        last = await self.relief_while_other_channel_is_live(main_end=18)
+        outcome = await self.unfilled_standby_return(last)
+        self.assertEqual(outcome["return_binding"], "return-host-a")
+        self.assertTrue(json.loads(outcome["payload_json"])["standby_unfilled"])
+        self.assertNotIn("host-b", outcome["payload_json"])
+        self.assertNotIn("guest-c", outcome["payload_json"])
+        self.store.mark_signal_delivered(outcome["id"], "webhook:outcome", self.now)
+        await self.restart_filling(self.air.wired_outputs)
+        await self.assert_no_more_presenter_calls()
+
+    async def test_unfilled_standby_does_not_count_a_shorter_duty_as_a_refusal(self):
+        guest = await self.relief_while_other_channel_is_live(main_end=24)
+        self.now = guest["expires_at"]
+        await self.air.tick()
+        await self.assert_no_more_presenter_calls()
+        self.now = _kst_ts(18, 0)
+        await self.air.tick()
+        next_guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(next_guest["relief_host"], "host-b")
+
+    async def test_unfilled_standby_rechecks_the_other_show_on_return(self):
+        last = await self.relief_while_other_channel_is_live(main_end=18)
+        outcome = await self.unfilled_standby_return(last)
+        self.cfg.write_text(self.cfg.read_text().replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
+        self.cfg_live.reload_strict()
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", outcome)
+        send.assert_not_called()
+        self.assertTrue(self.store.signal_pending(outcome["id"]))
+        self.now += 1
+        await self.air.tick()
+        next_guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(next_guest["relief_host"], "host-b")
+
+    async def test_consecutive_duty_elsewhere_counts_until_handover(self):
+        split = STATION.replace('  end_hour = 18', '''  end_hour = 17
+  title = "Film talk"
+  host = "host-b"
+
+  [[channels.shows]]
+  start_hour = 17
+  end_hour = 18''')
+        with patch(__name__ + ".STATION", split):
+            last = await self.relief_while_other_channel_is_live(main_end=18)
+        await self.unfilled_standby_return(last)
+
+    async def test_later_booking_does_not_backdate_the_presenters_absence(self):
+        schedule = STATION.replace("end_hour = 24", "end_hour = 18")
+        with patch(__name__ + ".STATION", schedule.replace('id = "cinema"', 'id = "cinema"\nenabled = false')):
+            await self.sent_fill_reminder()
+        self.cfg.write_text(self.cfg.read_text().replace("enabled = false", "enabled = true"))
+        self.cfg_live.reload_strict()
+        self.store.upsert_shift(channel="cinema", slot_start=int(_kst_ts(16, 0)), slot_end=int(_kst_ts(18, 0)),
+                                show_title="Afternoon Cinema", host="host-b", now=self.now)
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(guest["relief_host"], "guest-c")
+        self.now = guest["expires_at"]
+        await self.air.tick()
+        await self.assert_no_more_presenter_calls()
+
+    async def queue_news(self, speaker=None):
+        await self.call(speaker, "radio_newsroom", action="submit", kind="bulletin", channel="main",
+                        title="주말 극장", body="새 영화가 개봉했습니다.", consent=True, air_now=True,
+                        delivery="ad_lib")
+
+    async def test_completed_cover_then_another_channel_still_counts_through_handover(self):
+        split = STATION.replace('  end_hour = 18', '  end_hour = 17')
+        schedule = split.replace('  host = "host-b"', '  host = "guest-c"') + """
+[[channels]]
+id = "evening"
+name = "After work"
+frequency = "FM 98.7"
+  [[channels.shows]]
+  start_hour = 17
+  end_hour = 18
+  title = "Evening"
+  host = "host-b"
+"""
+        start, handoff, end = [int(_kst_ts(h, 0)) for h in (16, 17, 18)]
+        self.store.upsert_shift(channel="cinema", slot_start=start, slot_end=handoff, host="host-b",
+                                show_title="Afternoon Cinema", status=ShiftStatus.ON_AIR, now=start)
+        with patch(__name__ + ".STATION", schedule):
+            await self.sent_fill_reminder()
+        st = self.cfg_live.station
+        since = self.air._host_silent_since["main"][2]
+        self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="guest-c",
+                                show_title="Evening", status=ShiftStatus.INVITED, now=start)
+        self.assertEqual(self.air._continuous_presenters("main", since, self.now, end, st.tz()), {"host-b"})
+        self.cfg.write_text(self.cfg.read_text().replace("Two signals, one engine", "Three signals"))
+        self.cfg_live.reload_strict()
+        self.assertNotEqual(st.revision, self.cfg_live.station.revision)
+        self.store.complete_expired_shifts("cinema", handoff)
+        self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="host-b",
+                                show_title="Evening", status=ShiftStatus.ON_AIR, roster_managed=True, now=handoff + 5)
+        self.assertEqual(self.air._continuous_presenters("main", since, handoff + 60, end, st.tz()), {"host-b"})
+
+    async def test_enabling_a_channel_does_not_backdate_its_roster(self):
+        with patch(__name__ + ".STATION", STATION.replace('id = "cinema"', 'id = "cinema"\nenabled = false')):
+            since = self.now
+            await self.sent_fill_reminder()
+        self.cfg.write_text(self.cfg.read_text().replace("enabled = false", "enabled = true"))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+        self.assertTrue(self.store.get_shift("cinema", int(_kst_ts(16, 0)))["roster_managed"])
+        busy = self.air._continuous_presenters("main", since, self.now, int(_kst_ts(18, 0)),
+                                               self.cfg_live.station.tz())
+        self.assertEqual(busy, set())
+
+    def test_accepted_invitation_is_counted_from_commitment(self):
+        shift = self.store.upsert_shift(
+            channel="cinema", slot_start=int(_kst_ts(16, 0)), slot_end=int(_kst_ts(18, 0)),
+            show_title="Afternoon Cinema", host="guest-c", status=ShiftStatus.INVITED, now=self.now - 20,
+        )
+        self.store.transition_shift(shift["id"], ShiftStatus.COMMITTED, now=self.now + 5)
+        row = self.store.transition_shift(shift["id"], ShiftStatus.ON_AIR, now=self.now + 10)
+        self.assertFalse(self.store.held_shift_at(row, "guest-c", self.now))
+        self.assertTrue(self.store.held_shift_at(row, "guest-c", self.now + 6))
+
+    def test_on_air_invitation_keeps_its_acceptance_time_after_a_miss(self):
+        start = int(_kst_ts(16, 0))
+        shift = self.store.upsert_shift(
+            channel="cinema", slot_start=start, slot_end=int(_kst_ts(18, 0)),
+            show_title="Afternoon Cinema", host="guest-c", status=ShiftStatus.INVITED, now=self.now - 20,
+        )
+        self.store.transition_shift(shift["id"], ShiftStatus.ON_AIR, now=self.now)
+        self.store.record_shift_programme(shift["id"], "programme", self.now)
+        self.store.record_shift_miss("cinema", start, self.now + 50, after_notice=True)
+        row = self.store.get_shift_by_id(shift["id"])
+        self.assertGreater(row["updated_at"], self.now)
+        self.assertTrue(self.store.held_shift_at(row, "guest-c", self.now + 1))
+        self.assertFalse(self.store.held_shift_at(row, "guest-c", self.now - 1))
+
+    async def test_private_news_holds_a_return_only_until_the_queue_has_programme_copy(self):
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        ref = await self.first_bulletin()
+        await self.review(EDITOR, **ref, decision="approve")
+        queued = self.store.next_queued("main")
+        self.assertIsNone(self.store.segment_news(queued["id"]))
+        self.assertTrue(self.store.only_queued_bulletins("main", "host-a"))
+        self.assertFalse(self.store.only_queued_bulletins("main", "writer"))
+        self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-a", duration=4,
+                                   text="노래 한 곡 듣고 왔습니다.", now=self.now)
+        self.assertFalse(self.store.only_queued_bulletins("main", "host-a"))
+
+    async def test_bulletin_reclaiming_an_auto_song_keeps_the_call_only_at_the_cut(self):
+        await self.sent_fill_reminder()
+        clip = self.store.current_segment("main")
+        key = clip["programme_key"]
+        original = self.air._current_fill_call("main", "host-a", key)
+        self.assertIsNotNone(original)
+        self.now = clip["ends_at"]
+        self.store.finish_segment(clip["id"], now=self.now)
+        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=self.track["id"], speaker="station",
+                                          programme_key=key, duration=181, now=self.now)
+        self.store.start_segment(song["id"], self.now, fill=FillSource.STANDBY)
+        self.now += 2
+        await self.queue_news()
+        async with self.air._host_turn("main", None) as turn:
+            turn.fill_id = song["id"]
+            with self.store.transaction():
+                bulletin = self.air._reclaim_fill(self.cfg_live.station.channel("main"), turn, self.now)
+            await self.air._play_takeover(bulletin)
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "skipped")
+        self.assertEqual(self.air._last_idle_call["main"][1], original[1])
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertEqual(self.air._current_fill_call("main", "host-a", key), original)
+        self.store.finish_segment(song["id"], SegmentStatus.SKIPPED, self.now - 1)
+        self.assertIsNone(self.air._current_fill_call("main", "host-a", key))
+
+    async def test_pending_outcome_waits_for_a_newsroom_bulletin(self):
+        result = await self.unfilled_standby_return()
+        await self.queue_news()
+        for _ in range(2):  # Both queued and on air.
+            with patch("worker.deliver") as send:
+                await deliver_signal(self.air, self.root, 8935, "radio", result)
+            send.assert_not_called()
+            self.assertTrue(self.store.signal_pending(result["id"]))
+            await self.next_station_clip()
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertTrue(self.air.return_ready(result, json.loads(result["payload_json"]), self.now))
+        self.assertTrue(self.store.signal_pending(result["id"]))
+
+    async def test_presenter_reading_the_news_ends_the_old_break(self):
+        last = await self.remaining_standby_offer()
+        await self.queue_news("host-a")
+        await self.next_station_clip()
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.assertEqual(self.store.get_standby_offer(last["id"])["state"], "cancelled")
+        self.assertNotIn("main", self.air._host_silent_since)
+
+    async def test_newsroom_bulletin_keeps_the_presenters_break_on_air(self):
+        await self.check_unanswered_break_after_news(restart=False)
+
+    async def test_newsroom_bulletin_keeps_the_presenters_break_through_restart(self):
+        await self.check_unanswered_break_after_news(restart=True)
+
+    async def check_unanswered_break_after_news(self, *, restart):
+        last = await self.remaining_standby_offer()
+        original = self.air._current_fill_call("main", "host-a", last["programme_key"])
+        self.assertIsNotNone(original)
+        await self.queue_news()
+        await self.next_station_clip()
+        bulletin = self.store.current_segment("main")
+        self.assertEqual(self.store.segment_role(bulletin["id"]), "newsroom")
+        self.assertEqual(bulletin["speaker"], "station")
+        await self.air.tick()
+        self.assertEqual(self.air._last_idle_call["main"][1], original[1])
+        await self.next_station_clip()
+        if restart:
+            await self.restart_filling(self.air.wired_outputs)
+        self.assertEqual(self.air._current_fill_call("main", "host-a", last["programme_key"]), original)
+        result = await self.unfilled_standby_return(last)
+        self.assertEqual(json.loads(result["payload_json"])["fill_call_id"], original[1])
 
     async def test_unfilled_standby_round_returns_one_outcome_without_speaking(self):
         result = await self.unfilled_standby_return()

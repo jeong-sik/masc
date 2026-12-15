@@ -118,9 +118,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_repeated_questions = true"))
         self.cfg_live.reload_strict()
 
+    async def presenter_holds_floor(self):
+        # The guest hands back to a quiet microphone. An actual presenter
+        # line keeps the approved callback queued until that line ends.
+        line = await self.call("host-a", "radio_speak", channel="main", consent=True,
+                               delivery="ad_lib", text="말씀하신 계단 소리를 잠시 떠올려 볼게요.")
+        self.assertEqual(self.store.current_segment()["id"], line["voice_segment"]["id"])
+
+    async def test_approved_repeat_can_start_on_an_idle_floor(self):
+        self.enable_repeat_review()
+        speech, prior, _ = await self.aired_panel_pair()
+        self.assertIsNone(self.store.current_segment())
+        pending = await self.call("host-a", "radio_speak", **speech)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        item = await self.review(EDITOR, decision="approve", script_id=pending["script_id"],
+                                 revision=pending["revision"])
+        self.assertEqual(item["voice_status"], "playing")
+        current, = self.store.open_panel_asks(channel="main")
+        self.assertNotEqual(current["id"], prior)
+        self.assertEqual(current["ask_segment_id"], self.store.current_segment()["id"])
+
     async def test_answered_panel_question_reaches_desk_before_another_invitation(self):
         self.enable_repeat_review()
         speech, prior, answer = await self.aired_panel_pair()
+        await self.presenter_holds_floor()
         status = await self.call("host-a", "radio_status", channel="main")
         self.assertTrue(status["channel"]["review_repeated_questions"])
         rendered = len(self.voice.calls)
@@ -301,6 +322,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     async def test_withdrawal_before_the_approved_callback_starts_retires_its_invitation(self):
         self.enable_repeat_review()
         speech, prior, _ = await self.aired_panel_pair()
+        await self.presenter_holds_floor()
         draft = await self.call("host-a", "radio_speak", **speech)
         ref = {k: draft[k] for k in ("script_id", "revision")}
         item = await self.review(EDITOR, **ref, decision="approve")
@@ -313,6 +335,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     async def test_skipping_a_later_turn_frees_the_desk_for_the_next_programme_line(self):
         self.enable_repeat_review()
         speech, _, _ = await self.aired_panel_pair()
+        await self.presenter_holds_floor()
         draft = await self.call("host-a", "radio_speak", **speech)
         later = await self.call("host-a", "radio_speak", **{**speech, "question": "다음 장면은요?", "text": "다음 장면은요?"})
         following = await self.draft(text="이어서 다른 이야기를 해 볼게요.", track_id=None)

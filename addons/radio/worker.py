@@ -191,7 +191,7 @@ TOOL_SPECS = {
     "radio_script_review": (
         "An independent Patchbay recipient can approve the exact revision and recording or request changes "
         "with feedback. If the last answer would also settle this question, identify one missing detail "
-        "or suggest a close. For prepared exchanges explain what the question opens or the answer adds. "
+        "or suggest a close. Prepared questions and panel replies require feedback on what they add. "
         "Check the revision against that feedback. Approval queues only this revision.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
@@ -1074,6 +1074,7 @@ class RadioWorker:
                 "prefer_auto_sources": st.prefer_auto_sources,
                 "review_repeated_questions": st.review_repeated_questions,
                 "explicit_panel_turns": st.explicit_panel_turns,
+                "review_prepared_replies": st.review_prepared_replies,
                 "active_shift": active_shift,
                 "next_break": channel_break,
                 "station_breaks_ready": calendar["ready"],
@@ -1151,7 +1152,7 @@ class RadioWorker:
             "id", "active_host", "show", "available_panelists", "panel_opening", "panel_recap",
             "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
             "script_delivery", "prefer_auto_sources", "review_repeated_questions", "explicit_panel_turns",
-            "next_break", "pending_request_count", "now_playing",
+            "review_prepared_replies", "next_break", "pending_request_count", "now_playing",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
         focus["preparable_panelists"] = (
@@ -1276,6 +1277,8 @@ class RadioWorker:
                 "thread_participants": participants,
                 "created_at": ask["created_at"],
             }
+            if draft := self.air.scripts.reply_revision(ask, actor):
+                entry["reply_script"] = draft
             if (self.air.panel_mix.available(ask) and actor == ask["guest"]
                     and (preparing or (source["ends_at"] or 0) > now)):
                 entry["backchannel"] = {
@@ -1313,8 +1316,9 @@ class RadioWorker:
             "outlet": st.outlet or st.name,
             "my_active_shift": my_shift,
             "disclosure": (
-                "Accepted panel replies and standby relief breaks are spoken live on air in your configured "
-                "voice and retained in transcript history. You may accept, decline, or withdraw. "
+                "You may accept, decline, or withdraw. Aired words use your configured voice and enter the transcript. "
+                "When reply_review_required, submit_for_review=true shares this draft with the assigned editor. "
+                "If reply_script is present, check radio_scripts for feedback and revise only on request. "
                 "Only opt in with share_for_review=true to share a queued answer with the assigned "
                 "editor of a follow-up question to you in this thread before air."
             ),
@@ -1896,6 +1900,7 @@ class RadioWorker:
                 "script_delivery": st.script_delivery.value,
                 "review_repeated_questions": st.review_repeated_questions,
                 "explicit_panel_turns": st.explicit_panel_turns,
+                "review_prepared_replies": st.review_prepared_replies,
                 "prefer_auto_sources": st.prefer_auto_sources,
                 "channels": [
                     {

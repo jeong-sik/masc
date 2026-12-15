@@ -343,15 +343,27 @@ class ScriptDesk:
                 out[f"{name}_status"] = seg["status"]
         return out
 
-    def _aired_dialogue(self, row: dict, copy: dict) -> dict | None:
+    def reply_revision(self, ask: dict, actor: str | None) -> dict | None:
+        """Let a guest resume the existing draft without disclosing its words in the inbox."""
+        if not ask["reply_review_id"] or actor != ask["guest"]:
+            return None
+        row = self.db.execute(
+            """SELECT script_id, revision, state FROM radio_scripts
+               WHERE script_id=? AND author=? AND state IN (?,?)""",
+            (ask["reply_review_id"], actor, State.REVIEW, State.CHANGES),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
         if not (copy.get("thread_id") or copy.get("break_note")):
             return None
         station = self.air.config.station
         ch = station.channel(row["channel"])
         now = float(self.air.clock())
         show, start, end = ch.current_show(now, station.tz())
-        if show and show.review_music_breaks and (key := self.air._programme_key(ch, now)):
-            return aired_dialogue(self.store, ch.id, start, end, key, row["author"], copy.get("thread_id"), now)
+        if (show and (show.review_music_breaks or "panel_reply" in copy)
+                and (key := self.air._programme_key(ch, now))):
+            return aired_dialogue(self.store, ch.id, start, end, key, host, copy.get("thread_id"), now)
         return None
 
     def _author_result(self, actor: str | None, grant: str) -> str | None:
@@ -479,9 +491,11 @@ class ScriptDesk:
             # Show the current options beside the submitted recording. A
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
+            host = row["author"]
             if reply := copy.get("panel_reply"):
                 ask = self.store.get_panel_ask(reply["ask_id"])
                 if ask and row["state"] != State.CANCELLED:
+                    host = ask["host"]
                     question = self.store.get_segment(ask["ask_segment_id"])
                     if question:
                         detail["panel_question"] = {"host": ask["host"], "text": question["text"]}
@@ -496,7 +510,7 @@ class ScriptDesk:
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             if grant and actor and actor != row["author"] and before_revision is None:
-                if dialogue := self._aired_dialogue(row, copy):
+                if dialogue := self._aired_dialogue(row, copy, host):
                     detail["aired_dialogue"] = dialogue
             return detail
         if before_revision is not None:
@@ -835,7 +849,7 @@ class ScriptDesk:
             return self._summary(self._get(script_id))
 
     def _withdraw(self, row: dict, reason: str = "withdrawn"):
-        copy = self._get(row["script_id"])
+        copy = row if "copy_json" in row.keys() else self._get(row["script_id"])
         if reply := json.loads(copy["copy_json"]).get("panel_reply"):
             self.store._withdraw_question(reply["ask_id"], reason, float(self.air.clock()))
         self.db.execute("UPDATE radio_scripts SET state=?, cancellation_reason=? WHERE script_id=?",
@@ -1220,11 +1234,11 @@ class ScriptDesk:
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
-            if reply and not note:
-                raise ValueError("Explain what the answer adds to the question, or what needs rewriting.")
+            if not note and (reply or (submitted.get("ask_guest") and self.air.config.station.review_prepared_replies)):
+                raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
             if verdict == Verdict.REVISE:
                 if not note:
-                    raise ValueError("Give the host a specific reason for the rewrite")
+                    raise ValueError("Give the author a specific reason for the rewrite")
                 example = spoken(suggestion, 480 if source or reply else 600) if suggestion is not None else None
                 self.db.execute(
                     """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, suggestion=?, reviewed_at=?

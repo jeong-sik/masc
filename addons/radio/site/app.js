@@ -912,8 +912,9 @@
           ? `Off schedule — Next: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`
           : "No broadcast scheduled at this hour";
       } else {
-        $("np-title").textContent = "Waiting for host or next track";
+        $("np-title").textContent = requestText("Preparing the next segment", "다음 방송을 준비하고 있습니다");
       }
+      npText.textContent = "";
       npText.hidden = true;
       delete extLink.dataset.video;
       extLink.hidden = true;

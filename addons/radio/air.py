@@ -2298,10 +2298,10 @@ class AirEngine:
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
-            if missed_answer and not books and not has_open_panel:
-                cur = self._start_station_break(ch, st, now, key, slot_end, music_only=True)
-            if cur is None:
-                cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended, reading=bool(books))
+            cur = self._start_station_break(
+                ch, st, now, key, slot_end, ended=ended, reading=bool(books),
+                missed_answer=missed_answer and not books and not has_open_panel,
+            )
             if cur:
                 buffer.clear()
             elif not has_open_panel:
@@ -2826,14 +2826,14 @@ class AirEngine:
                               programme: str, pending_request: bool, timed_only: bool = False,
                               playing_id: str | None = None,
                               preferred: StationClip | None = None, reading: bool = False,
-                              music_only: bool = False) -> StationClip | None:
+                              missed_answer: bool = False) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
         # A late follow-up may use one announced song while the host still
         # owes a response. A different open invitation always keeps priority.
         asking = self.store.count_open_panel_asks(ch.id)
-        if asking or (not music_only and self.store.panel_pickup_pending(ch.id, programme)):
-            if timed_only or music_only:
+        if asking or (not missed_answer and self.store.panel_pickup_pending(ch.id, programme)):
+            if timed_only or missed_answer:
                 return None
             if (not asking and not queued and not pending_request and not reel.suspended and not reading
                     and self._late_panel_report(ch, programme, now)):
@@ -2842,7 +2842,7 @@ class AirEngine:
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now))
         opening = None
-        if not music_only and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
+        if not missed_answer and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
             recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
@@ -2873,7 +2873,9 @@ class AirEngine:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
             try:
-                if st.repeat_break_music and ch.id in self._spot_streak:
+                if missed_answer:
+                    after_notice = True
+                elif st.repeat_break_music and ch.id in self._spot_streak:
                     after_notice = self._spot_streak[ch.id] > 0
                 else:
                     after_notice = self.store.break_music_due(ch.id, programme, repeat=st.repeat_break_music,
@@ -2885,7 +2887,7 @@ class AirEngine:
             # rotation (including deliberate rests) rather than add dead air.
             windows = (opening, None) if opening else (None,)
             for window in windows:
-                for music in ((True,) if music_only else (after_notice, not after_notice)):
+                for music in (after_notice, not after_notice):
                     played = held = None
                     if music and st.one_play_per_day:
                         played = used_today(self.store, st, reel, ch.id, now).originals
@@ -2907,7 +2909,7 @@ class AirEngine:
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
                              ended: dict | None = None, panel_lead: float = 0,
-                             reading: bool = False, music_only: bool = False) -> dict | None:
+                             reading: bool = False, missed_answer: bool = False) -> dict | None:
         reel = self.breaks
         if reel is None:
             return None
@@ -2947,7 +2949,7 @@ class AirEngine:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now),
                                               preferred=plan.clip if plan else None, reading=reading,
-                                              music_only=music_only)
+                                              missed_answer=missed_answer)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
                 try:
@@ -2966,11 +2968,17 @@ class AirEngine:
             if (self.store.current_segment(ch.id)
                     or (not timed_only and not panel_lead and self.store.next_queued(ch.id))):
                 return None
+            title = clip.title
+            if missed_answer and clip.music_after is None:
+                # Retain the approved notice and its credit. Listeners need the
+                # station's status, never the reason a private draft was held.
+                label = "방송 준비 중" if st.language.lower().startswith("ko") else "Preparing the next segment"
+                title = f"{label} · {title}"
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
                 seg_id=plan.segment_id if plan and plan.clip == clip else None,
                 duration=clip.duration, speaker="station", speaker_name=st.name,
-                text=clip.notice, title=clip.title, audio_file=clip.filename, now=now,
+                text=clip.notice, title=title, audio_file=clip.filename, now=now,
             )
             started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None,
                                                fill=FillSource.STATION if clip.rotation.minute is None else None)

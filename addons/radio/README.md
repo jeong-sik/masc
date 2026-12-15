@@ -111,7 +111,7 @@ participating Keepers through Patchbay cables.
   this off. With the current Patchbay receipt, `radio_scripts` can show
   `prepared_answer` (guest and spoken text) beside the current version while
   both prior lines are still queued. It disappears on withdrawal or playout.
-  The answer is never copied into revision history or notification payloads.
+  The follow-up never copies the answer into its own history or notifications.
   A line marked `preparing` remains private until aired. Prepare the question
   during the current song. For an extended exchange, send `track_id` with the
   wrap-up. For a question and song in one call, a consented reply ready by
@@ -1613,6 +1613,26 @@ before submitting music. A host who explicitly pairs a track with a
 question is introducing a song and a timely answer plays before it.
 Keep the same `thread_id` and choose an `ask_guest` for each question.
 Introduce music in a separate closing turn after the final answer.
+
+With `review_prepared_replies = true` in `[station]` (default off), desk-approved
+questions and guest answers air as a pair. Install `--prepare-panel`, the
+script review and presenter return outputs, and a direct `panel-<guest>`
+output to each guest. That same private line returns the editor's decisions.
+
+When `radio_inbox` shows `reply_review_required`, accept with `consent=true`
+and `submit_for_review=true` on `radio_panel_reply` to submit a draft, or
+decline. Editors use `radio_scripts` to read the actual `panel_question`
+beside the answer. Include `feedback` explaining what each turn contributes
+or what to revise. The guest can use `reply_script` or the return event to
+find the current version. Each rewrite requires `radio_script_revise`, fresh
+consent and a new review. Only the approved answer goes to synthesis.
+Sharing with a later question editor still requires `share_for_review`.
+
+At airtime an incomplete pair is skipped. If no other item is due, the
+station tries an eligible announced original, then an approved short
+notice while the receiver indicates preparation. Daily rotation still
+applies. Ad-lib invitations keep their live reply path. Questions routed
+to review by the repeat policy follow the reviewed path.
 
 Set `explicit_panel_turns = true` in `[station]` to require this choice.
 A new `radio_speak` with `thread_id` must include either `ask_guest` or

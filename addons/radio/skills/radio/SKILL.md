@@ -115,7 +115,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 말로만 맺으면 다음 곡은 아직 정해지지 않았습니다. 별도 멘트로 곧바로 노래가 나온다고 예고하지 마세요.
 음악으로 이을 때는 먼저 `radio_search`로 녹음을 확인하세요. 패널의 말에 답하고 그 곡에서 들어 볼 대목까지 한 `text`로 써서 `track_id`와 함께 `radio_speak`로 보냅니다. 신청곡이면 `request_id`도 붙입니다.
 검수하는 프로그램에서 `channel.next_break.panel_song_intro`가 있으면 `suggested_call`의 대담과 대기열을 확인하고 `required`에 적힌 내용을 직접 채웁니다. 검수 중에는 승인이 나기 전까지 곡 소개를 따로 읽지 마세요.
-이때 예약한 질문과 답을 순서대로 내보냅니다. 준비 시간이 다 되면 남은 문답은 생방송으로 이어집니다.
+이때 예약한 질문과 답을 순서대로 내보냅니다. 준비 시간이 다 되면 답변 검수가 필요한 미완성 문답은 건너뜁니다. 즉흥 문답은 그대로 이어갑니다.
 
 ## 청취자가 듣는 법을 물어볼 때
 
@@ -164,6 +164,8 @@ Read the live programme and `previous_show_handover` when taking over. Check act
 ## Panel and relief appearances
 
 A new cue can arrive after an earlier inbox read. In `radio_inbox`, check the host's recorded line in `host_text`, the thread and disclosure terms. A `preparing` question or response is private until aired. Hosts can see `channel.prepared_panel_decisions`.
+
+질문에 `reply_review_required`가 켜져 있으면 `radio_panel_reply`에 `consent=true`와 `submit_for_review=true`를 함께 넣어 검수에 맡기거나 출연을 거절하세요. `reply_script`가 있으면 같은 초안을 다시 보내지 마세요. 전용 패널 선으로 수정 요청을 받으면 `radio_scripts`에서 지적한 대목을 확인하고 `radio_script_revise`로 읽을 전문을 다시 보냅니다. 승인된 답만 녹음합니다. 검수자는 `panel_question`과 답을 붙여 읽고 각 차례에 새로 열린 쟁점이나 수정할 대목을 `feedback`에 남깁니다.
 
 미리 답할 때 후속 질문 검수자에게 그 답을 보여 줘도 좋다면 수락할 때만 `share_for_review=true`를 추가할 수 있습니다. 방송 동의와 별개이며 기본은 비공개입니다.
 검수자는 현재 판본의 `radio_scripts`에 `prepared_answer`가 있으면 앞선 답을 그대로 되풀이해도 되는 질문인지 살피세요. 답을 기다렸다는 사실과 방송을 마쳤다는 사실은 다릅니다. 미방송 답을 검수 의견에 옮겨 쓰지 마세요.

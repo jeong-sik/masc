@@ -5143,7 +5143,7 @@ frequency = "FM 98.7"
             await self.call("host-a", "radio_speak", **question, consent=True, delivery="ad_lib")
         else:
             ref = await self.draft(track_id=None, **question)
-            await self.review(EDITOR, decision="approve", **ref)
+            await self.review(EDITOR, decision="approve", feedback="같은 소리를 다르게 듣는 이유를 묻습니다.", **ref)
         ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.assertEqual(ask["reply_review_required"], not ad_lib)
         self.assertEqual(ask["phase"], "preparing")
@@ -5162,6 +5162,9 @@ frequency = "FM 98.7"
                         consent=True, text="피곤하니까요.", rejected=True)
         ref = await self.answer_draft(ask)
         self.assertEqual(await self.answer_draft(ask), ref)
+        entry, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(entry["reply_script"], {**ref, "state": "in_review"})
+        self.assertNotIn("피곤하니까요.", str(entry))
         self.assertFalse(self.air.scripts.pending_host_script("main", "host-a", self.now))
         self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
         self.assertNotIn("피곤하니까요.", str(self.store.due_signals(self.now, prepare_panel=True)))
@@ -5277,11 +5280,18 @@ frequency = "FM 98.7"
         self.review_music()
         more = await self.draft(track_id=None, text="쉬는 날이면 어떤가요?",
                                 thread_id=ask["thread_id"], ask_guest="guest-c")
-        await self.review(EDITOR, decision="approve", **more)
+        await self.review(EDITOR, decision="approve", feedback="평일에만 적용되는지 확인합니다.", **more)
         followup, = (await self.call("guest-c", "radio_inbox"))["questions"]
-        await self.answer_draft(followup)
+        edit = await self.answer_draft(followup)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(edit))
+        self.assertNotIn("aired_dialogue", detail)  # Still on air.
+        self.now = answer["ends_at"]
+        self.store.finish_segment(answer["id"], now=self.now)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(edit))
+        self.assertEqual(detail["aired_dialogue"]["latest"]["answer"], answer["text"])
         self.assertTrue(self.store.panel_pickup_pending("main", answer["programme_key"]))
-        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["audio_file"], "station-theme.mp3")
 
     async def test_guest_withdrawal_during_approval_rolls_back_the_recording(self):
         ask = await self.review_invitation()
@@ -5304,6 +5314,21 @@ frequency = "FM 98.7"
                         feedback="이미 늦은 검수", rejected=True)
         self.assertFalse(self.store.queued_segments("main"))
         self.assertNotIn("피곤하니까요.", str(await self.call("guest-c", "radio_scripts", script_id=ref["script_id"])))
+
+    async def test_late_answer_with_no_unplayed_music_uses_the_approved_notice(self):
+        ask = await self.review_invitation()
+        await self.answer_draft(ask)
+        # The only station theme is the recording now ending on the main channel.
+        self.daily_request_reel()
+        notice = await self.next_daily_item()
+        self.assertEqual(notice["audio_file"], "station-notice.mp3")
+        live = self.air.public_on_air("main")
+        self.assertEqual(live["playing"]["text"], "Stay tuned")
+        self.assertIsNone(live["playing"]["track"])
+        self.assertFalse(live["up_next"])
+        self.assertNotIn(ask["host_text"], str(live))
+        self.assertNotIn("피곤하니까요.", str(live))
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
 
     async def test_ad_lib_answer_stays_live_when_prepared_answer_review_is_on(self):
         ask = await self.review_invitation(ad_lib=True)

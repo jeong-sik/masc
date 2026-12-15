@@ -1,7 +1,7 @@
 /**
  * Infra > Sandboxes: MicroVM guests, SSH pools, Docker Keepers, host storage
- * and volume GC, from GET /api/v1/infra/sandboxes. The probe button posts to
- * /api/v1/infra/sandboxes/probe.
+ * and volume GC, from `Query.sandboxes` via Relay GraphQL. The probe button
+ * posts to `/api/v1/infra/sandboxes/probe`.
  *
  * What needs a hand comes first: a disk warning, a failed probe, a shim that
  * differs from the server, and SSH Keepers with no endpoint. The counts, the
@@ -12,8 +12,8 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchSandboxFleet } from '../../api/sandboxes-relay'
 import {
-  apiGetV2,
   apiMutate,
   authSession,
   canAccessAdmin,
@@ -29,7 +29,6 @@ import { DiskWarningLine } from './disk-warning'
 import { HostStorageCard } from './host-storage-card'
 import { Ago } from './repos-sections'
 import {
-  decodeSandboxFleet,
   type SandboxFleet,
   type SandboxFleetRead,
   type ShimParity,
@@ -281,11 +280,9 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
     return resourceCache.fetch<SandboxFleetRead>(
       SANDBOXES_KEY,
-      (signal) => apiGetV2<SandboxFleetRead>('/api/v1/infra/sandboxes', {
+      (signal) => fetchSandboxFleet({
         signal,
         timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-        cache: reason === 'manual' ? 'no-cache' : undefined,
-        decode: decodeSandboxFleet,
       }),
       {
         ttlMs: SANDBOXES_TTL_MS,

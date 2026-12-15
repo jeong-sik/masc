@@ -55,6 +55,7 @@ import {
   isRuntimeAccountsGqlUrl,
   runtimeAccountsForbiddenGqlBody,
   runtimeAccountsGqlBody,
+  isProviderUsageHistoryGqlUrl,
 } from '../../test-support/runtime-accounts-graphql'
 import { PulseWorkspace } from './index'
 import { ROUTE } from '../../routes/paths'
@@ -1068,7 +1069,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(JSON.parse(new URL(costsReq!, 'http://localhost').searchParams.get('variables') ?? '{}')).toEqual({
       windowMinutes: 1440,
     })
-    expect(requestedUrls.some((u) => u.includes('provider-usage-history'))).toBe(false)
+    expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.includes('provider-usage-history'))).toBe(false)
   })
 
   it('keeps the last Keeper costs in the Pulse bundle through a retryable refresh failure; a failed first read stays failed', async () => {
@@ -1217,7 +1218,7 @@ describe('PulseWorkspace DOM Integration', () => {
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
     expect(requestedUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.includes('/api/v1/runtime/accounts'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
     const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
     expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
   })

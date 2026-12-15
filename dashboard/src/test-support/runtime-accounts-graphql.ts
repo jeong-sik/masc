@@ -145,3 +145,116 @@ export function runtimeAccountsForbiddenGqlBody(message: string) {
     ],
   }
 }
+
+export const PROVIDER_USAGE_HISTORY_GQL_OP = 'ProviderUsageHistoryReadQuery'
+
+export function isProviderUsageHistoryGqlUrl(url: string, days?: number): boolean {
+  if (!url.includes('/graphql') || !url.includes(PROVIDER_USAGE_HISTORY_GQL_OP)) return false
+  if (days === undefined) return true
+  try {
+    const parsed = new URL(url, 'http://localhost')
+    const rawVars = parsed.searchParams.get('variables')
+    if (rawVars) {
+      const vars = JSON.parse(rawVars) as Record<string, unknown>
+      return vars.days === days
+    }
+  } catch {
+    // Fall through
+  }
+  return false
+}
+
+export function providerUsageHistoryDaysOfUrl(url: string): number | null {
+  try {
+    const parsed = new URL(url, 'http://localhost')
+    const rawVars = parsed.searchParams.get('variables')
+    if (!rawVars) return null
+    const vars = JSON.parse(rawVars) as Record<string, unknown>
+    return typeof vars.days === 'number' ? vars.days : null
+  } catch {
+    return null
+  }
+}
+
+export function providerUsageHistoryUnavailableGqlBody(reason: string) {
+  return {
+    data: {
+      providerUsageHistory: {
+        __typename: 'ProviderUsageHistoryUnavailable',
+        reason,
+      },
+    },
+  }
+}
+
+function historyUnitGql(unit: unknown): string {
+  switch (unit) {
+    case 'fraction':
+      return 'FRACTION'
+    case 'percent':
+      return 'PERCENT'
+    case 'usd':
+      return 'USD'
+    case 'credit_balance':
+      return 'CREDIT_BALANCE'
+    case 'credit_unlimited':
+      return 'CREDIT_UNLIMITED'
+    case 'credit_overage':
+      return 'CREDIT_OVERAGE'
+    default:
+      return typeof unit === 'string' ? unit.toUpperCase() : 'FRACTION'
+  }
+}
+
+/**
+ * Converts a legacy `/api/v1/dashboard/provider-usage-history` JSON payload
+ * into the GraphQL wire envelope of `ProviderUsageHistoryReadQuery`.
+ */
+export function providerUsageHistoryFromLegacy(raw: Record<string, unknown>) {
+  if (raw.state === 'unavailable') {
+    return providerUsageHistoryUnavailableGqlBody(
+      typeof raw.reason === 'string' ? raw.reason : 'unavailable',
+    )
+  }
+  const points = Array.isArray(raw.points) ? raw.points : []
+  const reportedNoWindows = Array.isArray(raw.reported_no_windows) ? raw.reported_no_windows : []
+  return {
+    data: {
+      providerUsageHistory: {
+        __typename: 'ProviderUsageHistoryReady',
+        days: typeof raw.days === 'number' ? raw.days : 7,
+        generatedAt: typeof raw.generated_at === 'number' ? raw.generated_at : 1_800_000_000,
+        sampling:
+          typeof raw.sampling === 'string'
+            ? raw.sampling
+            : 'latest_provider_report_per_utc_day',
+        unreadableReports: typeof raw.unreadable_reports === 'number' ? raw.unreadable_reports : 0,
+        reportedNoWindows: reportedNoWindows.map((r) => {
+          const rec = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>
+          return {
+            scopeId: typeof rec.scope_id === 'string' ? rec.scope_id : '',
+            observedAt: typeof rec.observed_at === 'number' ? rec.observed_at : 0,
+          }
+        }),
+        points: points.map((p) => {
+          const rec = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>
+          return {
+            scopeId: typeof rec.scope_id === 'string' ? rec.scope_id : '',
+            source: typeof rec.source === 'string' ? rec.source : '',
+            kind: typeof rec.kind === 'string' ? rec.kind : '',
+            limitId: typeof rec.limit_id === 'string' ? rec.limit_id : null,
+            observedAt: typeof rec.observed_at === 'number' ? rec.observed_at : 0,
+            resetsAt: typeof rec.resets_at === 'number' ? rec.resets_at : null,
+            unit: historyUnitGql(rec.unit),
+            value: typeof rec.value === 'number' ? rec.value : null,
+            limit: typeof rec.limit === 'number' ? rec.limit : null,
+            currency: typeof rec.currency === 'string' ? rec.currency : null,
+            total: typeof rec.total === 'number' ? rec.total : null,
+            remaining: typeof rec.remaining === 'number' ? rec.remaining : null,
+            inUse: typeof rec.in_use === 'boolean' ? rec.in_use : null,
+          }
+        }),
+      },
+    },
+  }
+}

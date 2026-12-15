@@ -22,6 +22,10 @@ import {
   type ActiveKeeperOAuthFlow,
 } from '../core'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
+import {
+  isProviderUsageHistoryGqlUrl,
+  providerUsageHistoryUnavailableGqlBody,
+} from '../test-support/runtime-accounts-graphql'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../test-support/runtime-resolved-graphql'
 import {
   buildLaneUnifiedDiff,
@@ -1083,7 +1087,7 @@ candidates = ["safe.model"]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/dashboard/provider-usage') return jsonResponse({ scopes: [] })
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'none' })
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('none'))
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
           config_path: null,
@@ -1347,8 +1351,8 @@ candidates = ["safe.model"]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/dashboard/provider-usage') return jsonResponse({ scopes: [] })
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'none' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('none'))
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ default_route: 'default', runtimes: [], lanes: [], assignments: [] }))
@@ -1431,8 +1435,8 @@ candidates = ["safe.model"]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/dashboard/provider-usage') return jsonResponse({ scopes: [] })
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'none' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('none'))
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ default_route: 'default', runtimes: [], lanes: [], assignments: [] }))

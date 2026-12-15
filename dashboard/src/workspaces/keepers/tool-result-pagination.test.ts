@@ -1,5 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { runFinished } from '../../test-support/keeper-run-frames'
+import {
+  isKeeperSandboxGqlUrl,
+  keeperSandboxFoundGqlBody,
+} from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { act, render, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
@@ -1427,8 +1431,8 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       if (url.includes('/operator-note')) {
         return jsonResponse({ keeper: 'code-reviewer-sister', pending: false, note: { text: '' } })
       }
-      if (url.includes('/infra/sandboxes')) {
-        return jsonResponse({ data: { keeper: 'code-reviewer-sister', probe_state: { kind: 'ready' }, sandbox: { backend: 'microvm' } } })
+      if (isKeeperSandboxGqlUrl(url, 'code-reviewer-sister')) {
+        return jsonResponse(keeperSandboxFoundGqlBody({ keeper: 'code-reviewer-sister', backend: 'microvm' }))
       }
       if (op === 'KeepersApiLinkedTasksQuery') {
         return jsonResponse({

@@ -69,6 +69,10 @@ import {
   isRuntimeAccountsGqlUrl,
   runtimeAccountsForbiddenGqlBody,
   runtimeAccountsGqlBody,
+  isProviderUsageHistoryGqlUrl,
+  providerUsageHistoryDaysOfUrl,
+  providerUsageHistoryFromLegacy,
+  providerUsageHistoryUnavailableGqlBody,
 } from '../../test-support/runtime-accounts-graphql'
 import { formatQuotaInstant } from './quotas-freshness'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
@@ -683,11 +687,11 @@ describe('workspaces/runtime', () => {
         }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({
           state: 'unavailable',
           reason: 'usage history sqlite store disabled',
-        })
+        }))
       }
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
         return emptySetupInventoryGql()
@@ -714,8 +718,8 @@ describe('workspaces/runtime', () => {
     })
 
     // Verify days=14 clamp on 30d window
-    expect(seenUrls).toContain('/api/v1/dashboard/provider-usage-history?days=14')
-    expect(seenUrls.some((u) => u.includes('days=30'))).toBe(false)
+    expect(seenUrls.some((u) => isProviderUsageHistoryGqlUrl(u, 14))).toBe(true)
+    expect(seenUrls.some((u) => providerUsageHistoryDaysOfUrl(u) === 30)).toBe(false)
 
     // Verify HTTP 200 { state: "unavailable", reason } explicit card
     const unavail = container.querySelector('[data-testid="provider-usage-unavailable"]')
@@ -856,8 +860,8 @@ describe('workspaces/runtime', () => {
         }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({
           days: 7,
           generated_at: nowSec,
           sampling: 'latest_provider_report_per_utc_day',
@@ -875,7 +879,7 @@ describe('workspaces/runtime', () => {
               value: 1.0,
             },
           ],
-        })
+        }))
       }
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
         return jsonResponse({
@@ -1012,7 +1016,7 @@ describe('workspaces/runtime', () => {
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
@@ -1167,8 +1171,8 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ days: 1, generated_at: 1_700_003_600, sampling: 'latest_provider_report_per_utc_day', unreadable_reports: 0, reported_no_windows: [], points: [] })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ days: 1, generated_at: 1_700_003_600, sampling: 'latest_provider_report_per_utc_day', unreadable_reports: 0, reported_no_windows: [], points: [] }))
       }
       if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) {
         return jsonResponse({
@@ -4507,13 +4511,8 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (isRuntimeAccountsGqlUrl(url) || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse(
-          isRuntimeAccountsGqlUrl(url)
-            ? runtimeAccountsForbiddenGqlBody('admin only')
-            : { error: 'admin only' },
-          isRuntimeAccountsGqlUrl(url) ? 200 : 403,
-        )
+      if (isRuntimeAccountsGqlUrl(url) || isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(runtimeAccountsForbiddenGqlBody('admin only'))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4555,7 +4554,7 @@ describe('workspaces/runtime', () => {
     expect(settingsBtns).toHaveLength(0)
     // The operator accounts and their history are Admin reads: no tab sent either request.
     expect(seenUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.startsWith('/api/v1/runtime/accounts'))).toBe(false)
-    expect(seenUrls.some((u) => u.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(seenUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
     // A worker has the now tab alone: no tab bar, and a link to limits or
     // usage opens now.
     expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
@@ -4628,8 +4627,8 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4722,8 +4721,8 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
         return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: 'oops', accountEmails: [] } } })
@@ -4820,8 +4819,8 @@ describe('workspaces/runtime', () => {
             },
           })
         }
-        if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-          return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+        if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
         }
         if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
           return emptyModelsMetricsGql()
@@ -4890,8 +4889,8 @@ describe('workspaces/runtime', () => {
         }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse(malformedRack ? { instances: [null], rows: [], coverage: [] } : browserRack())
@@ -5015,8 +5014,8 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
       if (isGraphqlOp(url, 'ToolsTabSkillsQuery')) {
         return jsonResponse({
@@ -5097,7 +5096,7 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(true)
+      expect(seenUrls.some((u) => isProviderUsageHistoryGqlUrl(u))).toBe(true)
       expect(seenUrls.some((u) => isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(true)
     })
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
@@ -5404,8 +5403,8 @@ describe('workspaces/runtime', () => {
           }),
         ]))
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
       }
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
@@ -5462,8 +5461,8 @@ describe('workspaces/runtime', () => {
     if (isRuntimeAccountsGqlUrl(url)) {
       return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
     }
-    if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-      return jsonResponse({ error: ACCOUNTS_REFUSAL }, 403)
+    if (isProviderUsageHistoryGqlUrl(url)) {
+      return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
     }
     if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
     if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
@@ -5507,7 +5506,7 @@ describe('workspaces/runtime', () => {
           expect(container.textContent).toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
         }
       })
-      expect(seen.some((u) => isRuntimeAccountsGqlUrl(u) || u.startsWith('/api/v1/dashboard/provider-usage-history')))
+      expect(seen.some((u) => isRuntimeAccountsGqlUrl(u) || isProviderUsageHistoryGqlUrl(u)))
         .toBe(true)
       expect(container.textContent).not.toContain(ACCOUNTS_REFUSAL)
       if (subroute === 'quotas') {
@@ -5537,7 +5536,7 @@ describe('workspaces/runtime', () => {
           windows: [],
         })]))
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
@@ -5591,7 +5590,7 @@ describe('workspaces/runtime', () => {
           state: 'not_reported_since_start', windows: [],
         })]))
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
@@ -5646,7 +5645,7 @@ describe('workspaces/runtime', () => {
       if (isRuntimeAccountsGqlUrl(url)) {
         return jsonResponse({ errors: [{ message: 'accounts body did not parse' }] }, 400)
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
@@ -5784,8 +5783,8 @@ describe('workspaces/runtime', () => {
             exact_lanes: { state: 'read', lanes: [] }, assignments: [],
           }))
         }
-        if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-          return jsonResponse({ state: 'unavailable', reason: 'no history' })
+        if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
         }
         if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
         if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
@@ -5857,8 +5856,8 @@ describe('workspaces/runtime', () => {
             exact_lanes: { state: 'read', lanes: [] }, assignments: [],
           }))
         }
-        if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-          return jsonResponse({ state: 'unavailable', reason: 'no history' })
+        if (isProviderUsageHistoryGqlUrl(url)) {
+        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
         }
         if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
         if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
@@ -6736,7 +6735,7 @@ describe('workspaces/runtime', () => {
     if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) return emptyToolSeriesGql()
     if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
     if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
-    if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ points: [] })
+    if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryFromLegacy({ points: [] }))
     if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
     return null
   }
@@ -7283,7 +7282,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {

@@ -20,6 +20,7 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { HOST_STORAGE_PATH } from '../../routes/paths'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-support/sandboxes-graphql'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -31,6 +32,10 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function isReposGql(url: string): boolean {
   return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoriesQuery')
+}
+
+function sandboxesGqlResponse(data: Record<string, unknown>, status = 200): Response {
+  return jsonResponse(sandboxesFleetFromLegacy(data), status)
 }
 
 function isPullsGql(url: string): boolean {
@@ -121,16 +126,13 @@ describe('workspaces/infra', () => {
         { headers: observerHeaders }) })
     globalThis.fetch = vi.fn(async () => !inventoryReady && initial === 'failed'
       ? jsonResponse({ error: { code: 'store_unavailable', message: 'probe failed' } }, 503)
-      : jsonResponse({
-      schema_version: 1, instance_id: 'cold', generated_at_unix: 1700000000,
-      data: inventoryReady
+      : sandboxesGqlResponse(inventoryReady
         ? { probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
             summary: { microvm_declared: 0, microvm_running: 0, microvm_sockets_present: 0,
               microvm_shim_mismatch: 0, ssh_pools: 0, ssh_keepers: 0, ssh_unbound_keepers: 0,
               ssh_active_sessions: null, ssh_max_sessions: 0, docker_keepers: 0 },
             shim_parity: { status: 'undeclared' } }
-        : { observation: 'pending' },
-    })) as typeof fetch
+        : { observation: 'pending' })) as typeof fetch
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     try {
       await vi.waitFor(() => {
@@ -158,15 +160,15 @@ describe('workspaces/infra', () => {
     await vi.waitFor(() => expect(observerConnected.value).toBe(true))
     const sandboxReads = vi.fn()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/v1/infra/sandboxes') sandboxReads()
-      return jsonResponse({
-        schema_version: 1, instance_id: 'disk', generated_at_unix: 1700000000,
-        data: { probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
-          summary: { microvm_declared: 0, microvm_running: 0, microvm_sockets_present: 0,
-            microvm_shim_mismatch: 0, ssh_pools: 0, ssh_keepers: 0, ssh_unbound_keepers: 0,
-            ssh_active_sessions: null, ssh_max_sessions: 0, docker_keepers: 0 },
-          shim_parity: { status: 'undeclared' } },
-      })
+      if (isSandboxesFleetGqlUrl(String(input))) {
+        sandboxReads()
+        return sandboxesGqlResponse({
+          probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
+          summary: { ssh_keepers: 0 },
+          shim_parity: { status: 'undeclared' },
+        })
+      }
+      return jsonResponse({})
     }) as typeof fetch
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     try {
@@ -190,12 +192,8 @@ describe('workspaces/infra', () => {
       const method = init?.method ?? 'GET'
       calls.push({ url, method })
 
-      if (url === '/api/v1/infra/sandboxes' && method === 'GET') {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1_700_000_000,
-          data: {
+      if (isSandboxesFleetGqlUrl(url) && method === 'GET') {
+        return sandboxesGqlResponse({
             probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },
             summary: {
               microvm_declared: 2,
@@ -241,8 +239,7 @@ describe('workspaces/infra', () => {
             },
             host_storage: { masc_root: '/srv/.masc', mode: 'observation_only', status: 'ok', health_status: 'healthy' },
             unobserved_reasons: [{ scope: 'ssh_active_sessions', reason: 'multiplexer telemetry disabled' }],
-          },
-        })
+          })
       }
       if (url === '/api/v1/infra/sandboxes/probe' && method === 'POST') {
         return jsonResponse({ ok: true })
@@ -307,12 +304,8 @@ describe('workspaces/infra', () => {
   it('renders authoritative OCaml sandboxes wire objects without [object Object] for microvm_guests, ssh_pools, and docker_keepers', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/infra/sandboxes') {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-2',
-          generated_at_unix: 1_700_000_100,
-          data: {
+      if (isSandboxesFleetGqlUrl(url)) {
+        return sandboxesGqlResponse({
             probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_100 },
             summary: {
               microvm_declared: 1,
@@ -388,8 +381,7 @@ describe('workspaces/infra', () => {
             volume_gc_report: null,
             host_storage: null,
             unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
-          },
-        })
+          })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -450,12 +442,8 @@ describe('workspaces/infra', () => {
       guest_size: { cpus: 2, memory_mib: 2048 },
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
-      return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-d5',
-        generated_at_unix: 1_700_000_300,
-        data: {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           summary: { ssh_keepers: 0 },
           shim_parity: { status: 'matched', build_identity: 'sha-1' },
@@ -484,8 +472,7 @@ describe('workspaces/infra', () => {
             },
           },
           unobserved_reasons: [],
-        },
-      })
+        })
     }) as typeof fetch
 
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
@@ -555,20 +542,17 @@ describe('workspaces/infra', () => {
     const pending = (status: number) => new Response(new ReadableStream(), { status, headers: { 'Content-Type': 'application/json' } })
     const calls = [
       pending(200),
-      jsonResponse({
-        schema_version: 1, instance_id: 'storage', generated_at_unix: 1_700_000_300,
-        data: {
+      sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           summary: { ssh_keepers: 0 }, shim_parity: { status: 'matched' },
           microvm_guests: [], ssh_pools: [], ssh_unbound_keepers: [], docker_keepers: [],
           volume_gc_report: null, unobserved_reasons: [],
           host_storage: { status: 'ok', filesystem: { capacity_percent: 40 } },
-        },
-      }),
+        }),
       pending(403),
     ]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
-      String(input) === '/api/v1/infra/sandboxes' ? calls.shift()! : jsonResponse({ data: { runtimeObservables: { stores: [] } } }))
+      isSandboxesFleetGqlUrl(String(input)) ? calls.shift()! : jsonResponse({ data: { runtimeObservables: { stores: [] } } }))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       resetRouterForTests(HOST_STORAGE_PATH)
@@ -596,12 +580,8 @@ describe('workspaces/infra', () => {
 
   it('says a value the server does not count yet in a quiet line, not in the warning box', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
-      return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-uncounted',
-        generated_at_unix: 1_700_000_300,
-        data: {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           summary: { ssh_keepers: 1 },
           shim_parity: { status: 'matched' },
@@ -617,8 +597,7 @@ describe('workspaces/infra', () => {
           volume_gc_report: null,
           host_storage: null,
           unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
-        },
-      })
+        })
     }) as typeof fetch
 
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -639,12 +618,8 @@ describe('workspaces/infra', () => {
       keeper_sessions: [],
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
-      return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-pools-apart',
-        generated_at_unix: 1_700_000_300,
-        data: {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           summary: { ssh_keepers: 0 },
           shim_parity: { status: 'matched' },
@@ -658,8 +633,7 @@ describe('workspaces/infra', () => {
           volume_gc_report: null,
           host_storage: null,
           unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
-        },
-      })
+        })
     }) as typeof fetch
 
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -678,12 +652,8 @@ describe('workspaces/infra', () => {
 
   it('reads the SSH counts as unknown when the server could not read the endpoint settings', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
-      return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-endpoints-unread',
-        generated_at_unix: 1_700_000_300,
-        data: {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           summary: { ssh_keepers: 0 },
           shim_parity: { status: 'matched' },
@@ -694,8 +664,7 @@ describe('workspaces/infra', () => {
           volume_gc_report: null,
           host_storage: null,
           unobserved_reasons: [{ scope: 'remote_ssh_endpoints', reason: 'endpoints file is not valid TOML' }],
-        },
-      })
+        })
     }) as typeof fetch
 
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -713,12 +682,8 @@ describe('workspaces/infra', () => {
     const navCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/infra/sandboxes') {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-3',
-          generated_at_unix: 1_700_000_200,
-          data: {
+      if (isSandboxesFleetGqlUrl(url)) {
+        return sandboxesGqlResponse({
             probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_200 },
             summary: {
               microvm_declared: 1,
@@ -753,8 +718,7 @@ describe('workspaces/infra', () => {
             volume_gc_report: null,
             host_storage: null,
             unobserved_reasons: [],
-          },
-        })
+          })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -786,12 +750,8 @@ describe('workspaces/infra', () => {
 
   it('names the endpoint a Keeper asks for when the endpoint settings do not have it', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
-      return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-endpoint-missing',
-        generated_at_unix: 1_700_000_300,
-        data: {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           summary: { ssh_keepers: 0 },
           shim_parity: { status: 'matched' },
@@ -802,8 +762,7 @@ describe('workspaces/infra', () => {
           volume_gc_report: null,
           host_storage: null,
           unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
-        },
-      })
+        })
     }) as typeof fetch
 
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -821,7 +780,7 @@ describe('workspaces/infra', () => {
     let payloadMode: 'absent' | 'malformed' = 'absent'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/infra/sandboxes') {
+      if (isSandboxesFleetGqlUrl(url)) {
         const base = {
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_250 },
           summary: {
@@ -850,11 +809,7 @@ describe('workspaces/infra', () => {
           host_storage: null,
           unobserved_reasons: [],
         }
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-4',
-          generated_at_unix: 1_700_000_250,
-          data: payloadMode === 'absent'
+        return sandboxesGqlResponse(payloadMode === 'absent'
             ? base
             : {
                 ...base,
@@ -862,8 +817,7 @@ describe('workspaces/infra', () => {
                   { keeper: '   ', binding_state: '', remote_endpoint: '' },
                   { keeper: ' valid-ssh ', binding_state: 'unbound', remote_endpoint: '' },
                 ],
-              },
-        })
+              })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1437,32 +1391,17 @@ describe('workspaces/infra', () => {
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({ ok: true, data: { repo_id: 'repo-masc', changes: {} } })
       }
-      if (url === '/api/v1/infra/sandboxes') {
+      if (isSandboxesFleetGqlUrl(url)) {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-bad',
-          generated_at_unix: 1_700_000_000,
           data: {
-            probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },
-            summary: {
-              microvm_declared: 0,
-              microvm_running: 0,
-              microvm_sockets_present: 0,
-              microvm_shim_mismatch: 0,
-              ssh_pools: 0,
-              ssh_keepers: 0,
-              ssh_unbound_keepers: 0,
-              ssh_active_sessions: null,
-              ssh_max_sessions: 0,
-              docker_keepers: 0,
+            sandboxes: {
+              ...sandboxesFleetFromLegacy({
+                probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },
+                summary: { ssh_keepers: 0 },
+                shim_parity: { status: 'matched' },
+              }).data.sandboxes,
+              microvmGuests: 'oops',
             },
-            shim_parity: { status: 'matched' },
-            microvm_guests: 'oops',
-            ssh_pools: [],
-            docker_keepers: [],
-            volume_gc_report: null,
-            host_storage: null,
-            unobserved_reasons: [],
           },
         })
       }
@@ -1481,36 +1420,21 @@ describe('workspaces/infra', () => {
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('샌드박스 조회 실패')
-      expect(container.textContent).toContain('microvm_guests')
+      expect(container.textContent).toContain('microvmGuests')
     })
     expect(container.textContent).not.toContain('선언된 게스트 없음')
 
     // Reject non-object elements inside sandbox arrays (e.g. microvm_guests: [null])
     globalThis.fetch = vi.fn(async () => jsonResponse({
-      schema_version: 1,
-      instance_id: 'inst-null-el',
-      generated_at_unix: 1_700_000_000,
       data: {
-        probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },
-        summary: {
-          microvm_declared: 1,
-          microvm_running: 0,
-          microvm_sockets_present: 0,
-          microvm_shim_mismatch: 0,
-          ssh_pools: 0,
-          ssh_keepers: 0,
-          ssh_unbound_keepers: 0,
-          ssh_active_sessions: null,
-          ssh_max_sessions: 0,
-          docker_keepers: 0,
+        sandboxes: {
+          ...sandboxesFleetFromLegacy({
+            probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },
+            summary: { ssh_keepers: 0 },
+            shim_parity: { status: 'matched' },
+          }).data.sandboxes,
+          microvmGuests: [null],
         },
-        shim_parity: { status: 'matched' },
-        microvm_guests: [null],
-        ssh_pools: [],
-        docker_keepers: [],
-        volume_gc_report: null,
-        host_storage: null,
-        unobserved_reasons: [],
       },
     })) as typeof fetch
     render(null, { container })
@@ -1518,7 +1442,7 @@ describe('workspaces/infra', () => {
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('샌드박스 조회 실패')
-      expect(container.textContent).toContain('microvm_guests[0]')
+      expect(container.textContent).toContain('microvmGuests[0]')
     })
 
     // Reject malformed null or missing-id/name rows in Query.repositories instead of silently filtering to 0
@@ -1673,12 +1597,8 @@ describe('workspaces/infra', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       calls.push(`${method} ${url}`)
-      if (url.startsWith('/api/v1/infra/sandboxes')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-note',
-          generated_at_unix: 1700000000,
-          data: {
+      if (isSandboxesFleetGqlUrl(url)) {
+        return sandboxesGqlResponse({
             probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
             summary: { microvm_running: 0, microvm_total: 0, docker_total: 0, ssh_pools: 1, ssh_keepers: 0, ssh_unbound_keepers: 0 },
             shim_parity: { status: 'matched' },
@@ -1700,8 +1620,7 @@ describe('workspaces/infra', () => {
             volume_gc_report: null,
             host_storage: null,
             unobserved_reasons: [],
-          },
-        })
+          })
       }
       if (url === '/api/v1/repositories/discover' && method === 'POST') {
         return jsonResponse({ repositories: repos })

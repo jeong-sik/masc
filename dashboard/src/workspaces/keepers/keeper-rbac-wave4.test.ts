@@ -4,6 +4,7 @@ import {
   makeKeepersRosterGqlEnvelope,
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
+import { isKeeperSandboxGqlUrl } from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { render, act, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -561,6 +562,7 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
           calledUrls.filter((u) =>
             u.includes('/api/v1/keepers/')
             || u.includes('/api/v1/config/')
+            || isKeeperSandboxGqlUrl(u)
             || u.includes('/api/v1/infra/sandboxes/')
             || u.includes('/execute-output/'),
           ),

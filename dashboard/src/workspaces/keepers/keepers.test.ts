@@ -12,6 +12,12 @@ import {
   makeKeepersTurnsGqlEnvelope,
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
+import {
+  isKeeperSandboxGqlUrl,
+  keeperSandboxForbiddenGqlBody,
+  keeperSandboxFoundGqlBody,
+  keeperSandboxNotFoundGqlBody,
+} from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { effect } from '@preact/signals-react'
 import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
@@ -4200,13 +4206,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         }
         return json({ keeper: 'code-reviewer-sister', pending: false, note: { text: 'Initial note', created_by: 'op', created_at: 100, consumed_turn: 5 } })
       }
-      if (url.includes('/api/v1/infra/sandboxes/code-reviewer-sister')) {
-        return json({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: { keeper: 'code-reviewer-sister', probe_state: { kind: 'fresh' }, sandbox: { backend: 'microvm', running: true } },
-        })
+      if (isKeeperSandboxGqlUrl(url, 'code-reviewer-sister')) {
+        return json(keeperSandboxFoundGqlBody({ keeper: 'code-reviewer-sister', backend: 'microvm' }))
       }
       return json({ entries: [], turns: [] })
     })
@@ -4271,12 +4272,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           },
         })
       }
-      if (url.includes('/infra/sandboxes')) {
+      if (isKeeperSandboxGqlUrl(url, keeper)) {
         if (++sandboxReads === 1) return firstSandbox
-        if (sandboxReads === 2) return json({ error: { code: 'not_found', message: 'Route unavailable' } }, 404)
-        if (sandboxReads === 3) return json({ error: { code: 'sandbox_telemetry_missing', message: 'No sandbox telemetry' } }, 404)
-        return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1,
-          data: { keeper, probe_state: { kind: 'fresh' }, sandbox: { backend: 'microvm' } } })
+        if (sandboxReads === 2) {
+          return json({
+            data: { keeperSandbox: { __typename: 'KeeperSandboxUnavailable', message: 'Route unavailable' } },
+          })
+        }
+        if (sandboxReads === 3) return json(keeperSandboxNotFoundGqlBody('No sandbox telemetry'))
+        return json(keeperSandboxFoundGqlBody({ keeper, backend: 'microvm' }))
       }
       if (url.endsWith('/operator-note')) {
         if (init?.method === 'POST') {
@@ -4445,9 +4449,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // ALLOWED sandbox telemetry + emergency shutdown (D4)
     authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin', csrfToken: 'csrf-admin' })
     const paths: string[] = []
+    const urls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       paths.push(url.pathname)
+      urls.push(url.toString())
       if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'KeepersApiLinkedTasksQuery') {
         return Response.json({
           data: {
@@ -4459,13 +4465,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           },
         })
       }
-      if (url.pathname === '/api/v1/infra/sandboxes/alice-personal') {
-        return Response.json({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: { keeper: 'alice-personal', probe_state: { kind: 'fresh' }, sandbox: { backend: 'docker' } },
-        })
+      if (isKeeperSandboxGqlUrl(url.toString(), 'alice-personal')) {
+        return Response.json(keeperSandboxFoundGqlBody({ keeper: 'alice-personal', backend: 'docker' }))
       }
       if (url.pathname === '/api/v1/keepers/alice-personal/shutdown') {
         return Response.json({ ok: true, action: 'shutdown', name: 'alice-personal' })
@@ -4498,7 +4499,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(work.getByTestId('keeper-work-owner-only')).toBeTruthy()
     expect(work.queryByRole('textbox', { name: '운영자 노트 입력' })).toBeNull()
     await waitFor(() => {
-      expect(paths).toContain('/api/v1/infra/sandboxes/alice-personal')
+      expect(urls.some((u) => isKeeperSandboxGqlUrl(u, 'alice-personal'))).toBe(true)
     })
     expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-calls') || p.includes('/operator-note'))).toBe(false)
     work.unmount()
@@ -4521,10 +4522,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     bobHdr.unmount()
 
     paths.length = 0
+    urls.length = 0
     const bobWork = render(html`<${KeeperWorkSandboxTab} keeperName="alice-personal" ownership=${otherPersonOwnership} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(bobWork.getByTestId('keeper-sandbox-access-denied')).toBeTruthy()
     expect(bobWork.queryByTestId('keeper-sandbox-terminal')).toBeNull()
-    expect(paths.some((p) => p.includes('/infra/sandboxes'))).toBe(false)
+    expect(urls.some((u) => isKeeperSandboxGqlUrl(u) || u.includes('/infra/sandboxes'))).toBe(false)
     bobWork.unmount()
 
     // 8. Owner (Alice, Worker): CAN trigger Emergency Shutdown & recover cut journal on her own Person Keeper;
@@ -5554,13 +5556,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/infra/sandboxes/')) {
-        return json({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: { keeper: 'wkbl/front', probe_state: { kind: 'fresh' }, sandbox: { backend: 'remote_ssh' } },
-        })
+      if (isKeeperSandboxGqlUrl(url, 'wkbl/front')) {
+        return json(keeperSandboxFoundGqlBody({ keeper: 'wkbl/front', backend: 'ssh_unbound' }))
       }
       return json({ tasks: [], entries: [], tools: [] })
     }))
@@ -6776,9 +6773,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (isKeepersTurnsGqlUrl(url)) {
         return new Response(JSON.stringify(makeKeepersTurnsGqlEnvelope({ keepers: [] })), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/api/v1/infra/sandboxes/other-keeper')) {
-        return new Response(JSON.stringify({ error: { code: 'forbidden', message: 'not owner' } }), {
-          status: 403,
+      if (isKeeperSandboxGqlUrl(url, 'other-keeper')) {
+        return new Response(JSON.stringify(keeperSandboxForbiddenGqlBody('not owner')), {
+          status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
       }

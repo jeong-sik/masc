@@ -638,7 +638,7 @@ let test_exit_controls_batch_and_announcement () =
   sample "absent" None Batch_no_action Turn_cycle_without_turn false;
   List.iter (fun (label, route) ->
     sample label (Some (failed_outcome route)) Batch_no_action Turn_cycle_turn_failed false)
-    observed_failure_routes
+    (observed_failure_routes @ unobserved_failure_routes)
 ;;
 
 let () =

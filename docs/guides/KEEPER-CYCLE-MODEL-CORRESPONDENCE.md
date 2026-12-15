@@ -58,13 +58,13 @@ follow-up work in section 4.3 and idle intervals in section 4.4.
 
 ## What happens when a turn ends?
 
-[Keeper_heartbeat_loop](../../lib/keeper/keeper_heartbeat_loop.ml) reads
-the cycle result once. The extracted `Exit.batch` selects which inputs
+[Keeper_heartbeat_loop](../../lib/keeper/keeper_heartbeat_loop.ml) classifies
+the cycle result once for the batch, continuation and final report. The extracted `Exit.batch` selects which inputs
 the turn may acknowledge. `Exit.continuation` determines how to record
 the outcome of an approval handed to that turn. `Exit.finish` reads the
 queue error flag after all attempts. An error reports a crashed cycle
-and suppresses the success announcement. Receipts already committed
-remain in the queue history.
+and suppresses the success announcement. The error does not roll back a receipt
+that was already committed.
 
 | Exit | Inputs eligible for ACK | Approval continuation | Cycle without a queue error |
 | --- | --- | --- | --- |
@@ -81,14 +81,27 @@ after the provider answered can settle the continuation without
 granting authority to remove a queue entry.
 
 [Service.provider_service](../../proofs/keeper_cycle/Composition.v)
-relates admission, tool rounds and the recorded turn phase to the
-receipt batch. It covers the modeled provider-return paths when the
-runtime stop reason survives finalization, including installed input
-waits. The adapter supplies matching observations of that turn, the
-ordered revalidated selections, honest per-entry results and the queue
-failure flag. The theorem does not establish whether a provider returned,
-whether finalization succeeded, or whether the announcement arrived.
-`Service.service_iff` includes roll-over, preemption and failed cycles.
+connects a served schedule to admission, provider return and the tool
+events observed for that turn. The accepted event stream starts with
+zero outstanding calls. The keys distinguish invocations and must cover
+every observed event. A missing return leaves the projected audit at
+`Awaiting_tool_result` even when the product turn completed and the
+schedule was served. `Service.outstanding_control` gives this history.
+At zero outstanding calls, a dropped event or an unmatched return can
+still leave coverage incomplete. `Service.balanced_provider_service`
+covers the corresponding phase plan for balanced tool rounds.
+
+The provider projection assumes a stop reason preserved through
+finalization, including installed input waits. The adapter supplies
+the observations of that turn, the revalidated selections in order,
+the results for each entry and the queue failure flag. Writing audit
+rows is best effort. The theorem describes the selected transitions
+and leaves their persistence and announcement delivery to the adapter.
+
+`Service.service_iff` includes roll-over, phase-gate cancellation,
+skipped turns and failures. A missing registry entry is a failure.
+Operator interruption bypasses the normal report and uses
+`Cadence.Interrupted`, which confers no schedule service.
 `Service.checkpoint_control` exhibits a successful checkpoint that
 releases the queue after withdrawal while leaving the schedule unserved.
 

@@ -72,3 +72,8 @@ Print Assumptions Composition.Service.service_iff.
 Print Assumptions Composition.Service.announcement_iff.
 Print Assumptions Composition.Service.provider_service.
 Print Assumptions Composition.Service.checkpoint_control.
+Print Assumptions Composition.Service.balanced_provider_service.
+Print Assumptions Composition.Service.service_audit.
+Print Assumptions Composition.Service.missing_entry.
+Print Assumptions Composition.Service.operator_interrupt.
+Print Assumptions Composition.Service.outstanding_control.

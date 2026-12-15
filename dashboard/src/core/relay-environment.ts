@@ -154,6 +154,10 @@ function fetchImplFromCacheConfig(cacheConfig: CacheConfig): typeof fetch | unde
   return typeof candidate === 'function' ? (candidate as typeof fetch) : undefined
 }
 
+function noStoreFromCacheConfig(cacheConfig: CacheConfig): boolean {
+  return cacheConfig.metadata?.noStore === true
+}
+
 function firstForbiddenGraphqlErrorMessage(payload: unknown): string | null {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null
   const errors = (payload as Record<string, unknown>).errors
@@ -282,6 +286,7 @@ function executeGraphqlOperation(
     const startEpoch = currentSessionEpoch()
     const timeoutMs = timeoutFromCacheConfig(cacheConfig)
     const fetchImpl = fetchImplFromCacheConfig(cacheConfig)
+    const noStore = noStoreFromCacheConfig(cacheConfig)
     const operationName = params.name || undefined
 
     const isQuery = params.operationKind === 'query'
@@ -291,7 +296,7 @@ function executeGraphqlOperation(
 
     const request = useGet
       ? apiGet<unknown>(getPath, {
-          cache: 'no-cache',
+          cache: noStore ? 'no-store' : 'no-cache',
           signal: controller.signal,
           timeoutMs,
           fetchImpl,
@@ -385,6 +390,17 @@ export interface FetchRelayQueryOptions {
   readonly environment?: Environment
 }
 
+export interface FetchRelaySnapshotOptions extends FetchRelayQueryOptions {
+  /**
+   * The answer stays out of the browser's HTTP cache and the transport's ETag
+   * cache, so private rows do not outlive the section that showed them. Only a
+   * snapshot read takes it: it runs on its own Relay environment, so the store
+   * does not keep the answer and no read in flight is joined. Without it a GET
+   * revalidates with its ETag (`no-cache`).
+   */
+  readonly noStore?: boolean
+}
+
 function abortedError(startEpoch: number): ApiError {
   if (!isEpochCurrent(startEpoch)) {
     return {
@@ -413,12 +429,15 @@ function abortedError(startEpoch: number): ApiError {
 export function fetchRelaySnapshot<TQuery extends OperationType>(
   query: GraphQLTaggedNode,
   variables: TQuery['variables'],
-  opts: FetchRelayQueryOptions,
+  opts: FetchRelaySnapshotOptions,
 ): Promise<Result<TQuery['response'], ApiError>> {
-  return fetchRelayQuery<TQuery>(query, variables, {
-    ...opts,
-    environment: opts.environment ?? createRelayEnvironment(),
-  })
+  const { noStore = false, ...queryOpts } = opts
+  return runRelayQuery<TQuery>(
+    query,
+    variables,
+    { ...queryOpts, environment: queryOpts.environment ?? createRelayEnvironment() },
+    noStore,
+  )
 }
 
 /**
@@ -431,6 +450,15 @@ export function fetchRelayQuery<TQuery extends OperationType>(
   variables: TQuery['variables'],
   opts: FetchRelayQueryOptions = {},
 ): Promise<Result<TQuery['response'], ApiError>> {
+  return runRelayQuery<TQuery>(query, variables, opts, false)
+}
+
+function runRelayQuery<TQuery extends OperationType>(
+  query: GraphQLTaggedNode,
+  variables: TQuery['variables'],
+  opts: FetchRelayQueryOptions,
+  noStore: boolean,
+): Promise<Result<TQuery['response'], ApiError>> {
   const startEpoch = currentSessionEpoch()
   if (opts.signal?.aborted) {
     return Promise.resolve(err(abortedError(startEpoch)))
@@ -440,6 +468,7 @@ export function fetchRelayQuery<TQuery extends OperationType>(
   const metadata: Record<string, unknown> = {}
   if (opts.timeoutMs !== undefined) metadata.timeoutMs = opts.timeoutMs
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
+  if (noStore) metadata.noStore = true
 
   return new Promise<Result<TQuery['response'], ApiError>>((resolvePromise) => {
     let settled = false

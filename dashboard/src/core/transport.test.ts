@@ -347,6 +347,28 @@ describe('core/transport', () => {
     expect(fetchImpl.mock.calls.filter(([, init]) => new Headers(init?.headers).has('if-none-match'))).toHaveLength(2)
   })
 
+  it('keeps no validator for a GET asked with cache no-store, and an ordinary read afterwards finds none', async () => {
+    const seen: Array<{ cache: RequestCache | undefined; ifNoneMatch: string | null }> = []
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const ifNoneMatch = new Headers(init?.headers).get('if-none-match')
+      seen.push({ cache: init?.cache, ifNoneMatch })
+      if (ifNoneMatch !== null) return new Response(null, { status: 304 })
+      return new Response(JSON.stringify({ private: true }), {
+        headers: { 'Content-Type': 'application/json', ETag: '"private"' },
+      })
+    })
+    const path = '/api/v1/private/read'
+    const answer = { ok: true, value: { private: true } }
+    expect(await apiGet(path, { fetchImpl, cache: 'no-store' })).toEqual(answer)
+    expect(await apiGet(path, { fetchImpl, cache: 'no-store' })).toEqual(answer)
+    expect(await apiGet(path, { fetchImpl })).toEqual(answer)
+    expect(seen).toEqual([
+      { cache: 'no-store', ifNoneMatch: null },
+      { cache: 'no-store', ifNoneMatch: null },
+      { cache: undefined, ifNoneMatch: null },
+    ])
+  })
+
   it('preserves ETag revalidation across unsafe mutations (304 on unchanged resource, 200 refresh on mutated resource)', async () => {
     const seenIfNoneMatch: Array<{ url: string; etag: string | null }> = []
     let gateRev = 1

@@ -8,7 +8,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  * - `/keepers/:k/memory-os-internals` (compaction, canonical_turns, memory_digest, librarian_molt)
  * - `POST /keepers/:k/memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * - `POST /keepers/:k/memory/retractions` cleanup CRUD with TargetLockedAction safety
- * - `/keepers/:k/memory/personal` per-account facts, read when opened (keeper-personal-memory.ts)
+ * - `Query.keeperPersonalMemory` per-account facts, read when opened (keeper-personal-memory.ts)
  */
 
 import { signal } from '@preact/signals-react'

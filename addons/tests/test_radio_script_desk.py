@@ -3325,6 +3325,34 @@ frequency = "FM 98.7"
             page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
             self.assertEqual(page["tracks"][0]["id"], ids[1])
 
+    async def test_unavailable_embed_does_not_win_mixed_search_or_replace_an_explicit_request(self):
+        self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=181, now=self.now - 1)
+        enabled = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        excluded = enabled.replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1,
+        )
+        self.cfg.write_text(excluded)
+        self.cfg_live.reload_strict()
+        page = await self.call("host-a", "radio_search", query="하늘", channel="main", limit=1)
+        self.assertEqual([(t["id"], t["auto_sources"]) for t in page["tracks"]], [("ZYXWVUTSRQP", ["youtube"])])
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        grant = self.event(ref)
+        item, = (await self.call("host-a", "radio_requests", channel="main"))["requests"]
+        self.assertEqual((item["track"]["id"], item["track"]["auto_sources"]), (self.track["id"], []))
+        detail = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual((detail["track_id"], detail["auto_sources"]), (self.track["id"], []))
+        self.cfg.write_text(excluded.replace("ABCDEFGHIJK", "invalid"))
+        detail = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertTrue(self.cfg_live.last_error)
+        self.assertEqual((detail["track_id"], detail["auto_sources"]), (self.track["id"], []))
+        self.cfg.write_text(enabled)
+        self.cfg_live.reload_strict()
+        detail = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual((detail["track_id"], detail["auto_sources"]), (self.track["id"], ["youtube"]))
+
     async def test_auto_preference_rechecks_approved_sources_after_live_discovery(self):
         self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
         cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)

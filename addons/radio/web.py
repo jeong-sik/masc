@@ -460,7 +460,7 @@ def build_app(
     if interval_checks is None:
         app.on_cleanup.append(lambda _: checks.close())
 
-    def _public_stage_cue(cid: str) -> dict | None:
+    def _public_stage_cue(cid: str, *, include_track: bool = False) -> dict | None:
         if hub is None or store.mode() != PlaybackMode.LIVE:
             return None
         cue = hub.stage.active_cue(cid, now=float(air.clock()))
@@ -474,7 +474,7 @@ def build_app(
                 visual_mime = meta[1]
                 visual_kind = "video" if visual_mime.startswith("video/") else "image"
         vid = video_id(cue["video_url"]) if cue.get("video_url") else None
-        return {
+        stage = {
             "id": cue["id"],
             "channel": cue["channel"],
             "mode": cue["mode"],
@@ -490,7 +490,7 @@ def build_app(
             "video": vid,
             "apple_music": cue["apple_music"],
             "spotify_uri": cue["spotify_uri"],
-            "show_video": bool(cue["show_video"]),
+            "show_video": bool(cue["show_video"]) and vid not in config.station.unavailable_youtube_embeds,
             "speakers": cue["speakers"],
             "chyron": cue["chyron"],
             "started": cue["started"],
@@ -498,6 +498,11 @@ def build_app(
             "elapsed": cue.get("elapsed", 0.0),
             "remaining": cue.get("remaining", 0.0),
         }
+        # Resolve the intended recording from the cue, before filtering its
+        # embed. The public stage retains a link and any approved alternatives.
+        if include_track and (track := stage_track(cue)):
+            stage["track"] = public_track(track)
+        return stage
 
     async def handle_static(request: web.Request) -> web.StreamResponse:
         entry = STATIC_FILES.get(request.path)
@@ -600,9 +605,6 @@ def build_app(
             return None
         return store.get_track(tid) or {"id": tid, "source": source, "title": cue["title"]}
 
-    def other_recordings(track: dict):
-        return store.other_recordings(track, config.approved_recordings)
-
     def music_slot(channel: str, item: dict) -> MusicSlot:
         if "started_at" in item:
             return MusicSlot(channel, item["id"], item["started_at"], item["ends_at"],
@@ -626,10 +628,10 @@ def build_app(
                     yield music_slot(ch.id, cue), tr
 
     def active_recordings():
-        pins = config.recording_access.local_pins
+        access = config.recording_access
         for _, track in active_music():
-            yield track, pins.get(track["id"])
-            yield from other_recordings(track)
+            yield track, access.local_pins.get(track["id"])
+            yield from store.other_recordings(track, access)
 
     async def selected_interval(slot: MusicSlot, *, snapshot=False):
         if not config.station.station_music or config.last_error or not config.data_dir:
@@ -656,12 +658,12 @@ def build_app(
             payload = air.public_on_air(cid)
         slot = payload.get("playing")
         if hub is not None:
-            stage = _public_stage_cue(cid)
+            standalone = payload["state"] in ("waiting", "off_schedule")
+            stage = _public_stage_cue(cid, include_track=standalone)
             payload["stage"] = stage
-            if stage is not None and payload["state"] in ("waiting", "off_schedule"):
+            if stage is not None and standalone:
                 payload["state"] = "live"
-                if tr := stage_track(stage):
-                    stage["track"] = public_track(tr)
+                if stage.get("track"):
                     slot = stage
         if not slot or not slot.get("track") or slot["remaining"] <= 0:
             return payload, None
@@ -698,7 +700,12 @@ def build_app(
                 payload, current = await snapshot(cid)
             if current:
                 track = current["track"]
-                alternatives = [public_track(candidate) for candidate, _ in other_recordings(track)]
+                access = config.recording_access
+                if track["id"] in access.unavailable_youtube_embeds:
+                    # The receiver uses video for playback and url for the
+                    # original link. Never change the selection or clock.
+                    track["video"] = None
+                alternatives = [public_track(t) for t, _ in store.other_recordings(track, access)]
                 if alternatives:
                     track["alternatives"] = alternatives
                 if config.station.station_music and config.data_dir and not config.last_error:

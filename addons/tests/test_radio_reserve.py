@@ -250,6 +250,36 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
                                 artist="하늘", title="먼 바다", seconds=201)
 
+    def exclude_video(self):
+        cfg = self.home / "station.toml"
+        cfg.write_text(cfg.read_text().replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1,
+        ))
+        self.config.reload_strict()
+
+    async def test_rejected_embed_is_not_announced_even_without_search_preference(self):
+        await self.history()
+        self.exclude_video()
+        await self.gap()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+
+    async def test_rejected_linked_embed_withdraws_a_prepared_reserve(self):
+        await self.linked_pick()
+        self.exclude_video()
+        self.assertIsNone(self.air.reserve.hint(self.air, "main", self.now))
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_excluding_an_embed_during_the_intro_does_not_swap_the_recording(self):
+        await self.linked_pick()
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.exclude_video()
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued("main"))
+
     async def test_loss_of_the_automatic_provider_before_the_intro(self):
         await self.linked_pick()
         self.unlink_auto_source()

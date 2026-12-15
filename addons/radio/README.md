@@ -62,6 +62,14 @@ participating Keepers through Patchbay cables.
   shown by `radio_status`. The default is off. Provider and catalog searches,
   direct links, requests and scheduled recordings keep their existing selection.
 
+  When you confirm an upload cannot play in the embedded player, list its
+  exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.
+  The default is `[]`. The station removes this upload from `auto_sources`, linked
+  alternatives, Auto-DJ and reserve picks. A request or scheduled selection keeps
+  its ID and YouTube link. In `/on-air`, its embedded `track.video` becomes null.
+  The receiver can play a declared equivalent or an allowed station interval.
+  Remove the ID after a successful retest. Changes take effect on reload.
+
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.

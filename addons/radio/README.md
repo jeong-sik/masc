@@ -965,8 +965,12 @@ The calendar rule uses each channel's actual starts between local midnights in t
 station timezone. A queue entry or pending script also reserves its song.
 Cancellation before playback releases the reservation. A request cannot
 override the rule. Presenters can read `recently_played` in `radio_search`.
-Matching track IDs, declared recording groups and identical catalog artist
-and title credits (ASCII case insensitive) count together for scheduling.
+The scheduler and the presenter's play counts group matching track IDs,
+declared recording groups and matching artist and title credits (ASCII case
+insensitive). They ignore video labels such as `[MV]`, `(Official Audio)`
+and `[Lyric Video Spanish / English] Subtitulado Español` at the edges of a
+title. A named performance, remix or guest credit remains part of the title.
+The playlist retains the original on-air text.
 These exclusions confer no rights to substitute a different recording.
 Different spellings and translations need explicit links in `[[recordings]]`.
 

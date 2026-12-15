@@ -627,6 +627,64 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             "[station]", f"[station]\n{rule}\nauto_dj_enabled = false", 1))
         self.cfg_live.reload_strict()
 
+    async def test_rotation_label_sees_the_same_song_under_different_subtitle_credits(self):
+        self.song_limit(30)
+        self.now = started = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 74 * 60
+        await self.air.tick()
+        title = "먼 바다 [LYRIC VIDEO Spanish / English] Subtitulado Español"
+        item = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                       artist="하늘", title=title, seconds=181)
+        hit = (await self.call("host-a", "radio_search", query=item["id"], channel="main"))["tracks"][0]
+        self.assertTrue(hit["recently_played"])
+        self.assertEqual(hit["airplay"]["starts"], 1)
+        self.assertEqual(hit["title"], title)
+        self.assertFalse(self.air.scripts.played_recently("cinema", item["id"], self.now))
+        await self.call("host-a", "radio_play", track_id=item["id"], rejected=True)
+        self.now = started + 30 * 3600
+        self.assertFalse(self.air.scripts.played_recently("main", item["id"], self.now))
+
+    async def test_rotation_label_survives_a_catalog_edit_without_publishing_an_upload(self):
+        self.song_limit()
+        self.now = _kst_ts(1)
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다 (Official Music Video)", seconds=181)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 3600
+        await self.air.tick()
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="새 표기", title="수정한 제목", seconds=181)
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        held = self.air.scripts.reserved_tracks("main", self.now, previews={
+            "JJJJJJJJJJJ": {"artist": "하늘", "title": "먼 바다 [한글 자막]"},
+            "KKKKKKKKKKK": {"artist": "하늘", "title": "먼 바다 (Live)"},
+        })
+        self.assertIn("JJJJJJJJJJJ", held)
+        self.assertNotIn("KKKKKKKKKKK", held)
+        self.assertIsNone(self.store.get_track("JJJJJJJJJJJ"))
+        item = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        hit = (await self.call("host-a", "radio_search", query=item["id"], channel="main"))["tracks"][0]
+        self.assertTrue(hit["recently_played"])
+        self.assertEqual(hit["airplay"]["starts"], 1)
+
+    def test_rotation_label_only_removes_unambiguous_presentation_tags(self):
+        variants = ["먼 바다", "[MV] 먼 바다", "먼 바다 (Official Audio)", "먼 바다 [가사]",
+                    "먼 바다 (Lyrics) [Official Video]"]
+        other = ["먼 바다 (Live)", "먼 바다 [Live Video]", "먼 바다 (Remix) [Lyrics]", "먼 바다 (feat. 바람)",
+                 "먼 바다 [2절]", "먼 바다 (영화)", "먼 바다 Lyrics", "먼 바다 (Official Live)",
+                 "먼 바다 (Live / Lyrics)", "먼 바다 [Lyrics] cover", "먼 바다 2"]
+        for n, title in enumerate(variants + other):
+            self.store.upsert_track(track_id=f"Song{n:07}", source=TrackSource.YOUTUBE,
+                                    artist="하늘", title=title, seconds=181)
+        self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                artist="다른 가수", title="먼 바다 [가사]", seconds=181)
+        self.assertEqual(self.store.same_song_ids({self.track["id"]}),
+                         {self.track["id"]} | {f"Song{n:07}" for n in range(len(variants))})
+
     async def test_song_cooldown_follows_actual_credits_across_midnights_and_services(self):
         self.song_limit()
         self.now = _kst_ts(1) + 0.375

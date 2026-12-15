@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 import json
 import logging
 import math
@@ -30,6 +31,7 @@ import stat
 import time
 
 from reading_clock import BlockBody, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
+from song_rotation import rotation_title
 from models import (
     APPLE_SONG_RE,
     KEY_RE,
@@ -630,6 +632,8 @@ class RadioStore:
         self._tx_depth = 0
         self.db = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
         self.db.row_factory = sqlite3.Row
+        # A station checks the same credits on every tick. Keep the cache local to this catalog.
+        self.db.create_function("radio_rotation_title", 1, lru_cache(maxsize=1024)(rotation_title), deterministic=True)
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -2408,17 +2412,18 @@ class RadioStore:
         return [self._row_to_segment(r) for r in rows]
 
     def same_song_ids(self, ids: set[str]) -> set[str]:
-        """Group identical catalog artist/title credits for rotation only, never for playback rights."""
+        """Group artist/title credits for rotation only, never for playback rights."""
         if not ids:
             return set()
         rows = self.db.execute(
             """WITH credits AS (
-                 SELECT DISTINCT t.artist COLLATE NOCASE AS artist,t.title COLLATE NOCASE AS title
+                 SELECT DISTINCT t.artist COLLATE NOCASE AS artist,radio_rotation_title(t.title) COLLATE NOCASE AS title
                    FROM json_each(?) wanted JOIN tracks t ON t.id=wanted.value
                    WHERE t.artist<>'' AND t.title<>''
                )
                SELECT other.id FROM credits c JOIN tracks other
-                 ON other.artist=c.artist COLLATE NOCASE AND other.title=c.title COLLATE NOCASE""", (json.dumps(sorted(ids)),),
+                 ON other.artist=c.artist COLLATE NOCASE
+                AND radio_rotation_title(other.title)=c.title COLLATE NOCASE""", (json.dumps(sorted(ids)),),
         )
         return ids.union(r[0] for r in rows)
 
@@ -2436,7 +2441,7 @@ class RadioStore:
                )
                SELECT DISTINCT u.key FROM json_each(?) u JOIN taken
                  ON taken.artist=json_extract(u.value,'$[0]') COLLATE NOCASE
-                AND taken.title=json_extract(u.value,'$[1]') COLLATE NOCASE
+                AND radio_rotation_title(taken.title)=radio_rotation_title(json_extract(u.value,'$[1]')) COLLATE NOCASE
                WHERE taken.artist<>'' AND taken.title<>''""",
             (json.dumps(sorted(used)), channel, since, until, json.dumps(credits)),
         )
@@ -2447,7 +2452,8 @@ class RadioStore:
         rows = self.db.execute(
             """SELECT s.track_id, t.id FROM segments s
                LEFT JOIN track_air_credits c ON c.segment_id=s.id
-               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE AND t.title=c.title COLLATE NOCASE AND t.id IS NOT ?
+               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE
+                AND radio_rotation_title(t.title)=radio_rotation_title(c.title) COLLATE NOCASE AND t.id IS NOT ?
                WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
                  AND s.started_at<s.ends_at""", (replacing, channel, since, until),
         )

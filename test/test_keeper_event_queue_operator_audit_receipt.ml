@@ -148,6 +148,33 @@ let with_transfer run =
     ; "target_keeper", `String to_keeper ]) in
   run ~base_path ~state ~sw ~config ~set_target ~request transfer
 
+(* Use the product ledger's retention rule, including its choice to keep
+   or drop the previous operation when the next receipt displaces it. *)
+let displace ~base_path ~keeper_name (sibling : Q.stimulus) =
+  ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name sibling));
+  let selection =
+    match S.pending_selections (ok (P.load_state_result ~base_path ~keeper_name)) with
+    | [entry] -> entry
+    | _ -> fail "expected only the sibling"
+  in
+  let receipt =
+    match ok (P.terminalize_pending_turn_completed_result
+                ~base_path ~keeper_name ~applied_at:4. ~selection ()) with
+    | Turn_terminal_committed (Transition_applied receipt) -> receipt
+    | _ -> fail "expected a fresh completion"
+  in
+  ok (Masc.Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+        ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id);
+  P.For_testing.reset_snapshot_cache_for_testing ()
+
+let cancel_json ~operator_operation_id ~source_ref ~source_incarnation ~reason =
+  Yojson.Safe.to_string (`Assoc
+    [ "schema", `String "keeper_event_queue.operator.request.v2"
+    ; "action", `String "cancel"; "reason", `String reason
+    ; "source_ref", `String source_ref
+    ; "source_incarnation", `String (Int64.to_string source_incarnation)
+    ; "operator_operation_id", `String operator_operation_id ])
+
 let fresh action () =
   with_transfer @@ fun ~base_path ~state ~sw ~config ~set_target:_ ~request
        (transfer : P.accepted_transfer) ->
@@ -169,6 +196,27 @@ let fresh action () =
     check bool "moved and projected" true
       (S.pending_selections (load from_keeper) = [] && S.transition_outbox (load from_keeper) = []
        && S.accepted_transfer_projections (load to_keeper) = [transfer])
+  | `Retained | `Reused ->
+    ignore (post state from_keeper request);
+    let selection = List.hd (S.pending_selections (load to_keeper)) in
+    ok (P.ack_pending_result ~base_path ~keeper_name:to_keeper ~selection ());
+    let sibling = { transfer.source with post_id = "sibling"; arrived_at = 3. } in
+    displace ~base_path ~keeper_name:from_keeper sibling;
+    let target = load to_keeper in
+    if action = `Retained then (
+      let result = post state from_keeper request in
+      check string "confirmed the consumed binding" "already_applied"
+        (member "status" result |> Yojson.Safe.Util.to_string))
+    else (
+      ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:from_keeper sibling));
+      let before = load from_keeper in
+      let next = List.hd (S.pending_selections before) in
+      let cancel = cancel_json ~operator_operation_id:transfer.operator_operation_id
+          ~source_ref:(S.source_snapshot_ref next.source)
+          ~source_incarnation:next.admitted_revision ~reason:"new operation" in
+      ignore (post ~committed:false state from_keeper cancel);
+      check bool "a different row survives reuse of a transfer id" true (before = load from_keeper));
+    check bool "no second delivery after a cache reset" true (target = load to_keeper)
   | `Locked ->
     ok (Intent.with_keeper_lock config ~keeper_name:from_keeper (fun _ ->
       ignore (post ~committed:false state from_keeper request)));
@@ -267,12 +315,7 @@ let compact_cancellation mutation () =
     ok (P.project_transition_outbox_result ~base_path ~keeper_name
           ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true)) in
   let cancel source_ref source_incarnation reason =
-    Yojson.Safe.to_string (`Assoc
-      [ "schema", `String "keeper_event_queue.operator.request.v2"
-      ; "action", `String "cancel"; "reason", `String reason
-      ; "source_ref", `String source_ref
-      ; "source_incarnation", `String (Int64.to_string source_incarnation)
-      ; "operator_operation_id", `String operator_operation_id ]) in
+    cancel_json ~operator_operation_id ~source_ref ~source_incarnation ~reason in
   let original = cancel source_ref source_incarnation reason in
   ignore (ok (P.cancel_pending_accepted_result ~base_path ~keeper_name ~applied_at:2.
     ~cancellation:{source; source_incarnation; operator_operation_id; reason} ()));
@@ -337,7 +380,7 @@ let compact evidence () =
   let other = {transfer with source = {transfer.source with post_id = "different"}} in
   (match evidence with
    | `Restore -> save_intent config ~at:2. transfer
-   | `Wrong_time -> save_intent config ~at:3. transfer
+   | `Wrong_time | `Wrong_time_consumed -> save_intent config ~at:3. transfer
    | `Wrong_payload -> save_intent config ~at:2. other
    | `Wrong_binding | `Missing | `Existing -> ());
   let first =
@@ -387,12 +430,12 @@ let compact evidence () =
     check bool "installed once" true
       (List.map (fun (s : S.pending_selection) -> s.source) (pending ()) = [transfer.source]
        && S.accepted_transfer_projections (load to_keeper) = [transfer])
-  | `Existing ->
+  | `Existing | `Wrong_time_consumed ->
     install transfer;
     let selection = List.hd (pending ()) in
     ok (P.ack_pending_result ~base_path ~keeper_name:to_keeper ~selection ());
     ignore (set_target "different-trace");
-    replay "already_applied";
+    replay (if evidence = `Existing then "already_applied" else "committed_followup_failed");
     check bool "consumed binding stays consumed" true (pending () = [])
   | (`Wrong_time | `Wrong_payload | `Wrong_binding) as mismatch ->
     if mismatch = `Wrong_binding then install other;
@@ -415,6 +458,8 @@ let () =
       ; test_case "changed transition reference" `Quick (compact_cancellation `Transition) ]
     ; "transfer",
       [ test_case "new move commits both owners" `Quick (fresh `Ready)
+      ; test_case "ordinary transfer survives real ledger projection" `Quick (fresh `Retained)
+      ; test_case "a compact transfer id cannot cancel a new row" `Quick (fresh `Reused)
       ; test_case "conflicting target id keeps the source" `Quick (fresh `Conflicting_id)
       ; test_case "HTTP cannot take over an unacknowledged paused intent" `Quick (fresh `Paused)
       ; test_case "writer busy before ordinary transfer" `Quick (fresh `Locked)
@@ -427,6 +472,8 @@ let () =
       ; test_case "restore a compact transfer from the exact intent" `Quick (compact `Restore)
       ; test_case "confirm a compact consumed binding" `Quick (compact `Existing)
       ; test_case "compact intent has another time" `Quick (compact `Wrong_time)
+      ; test_case "a consumed target does not excuse a conflicting intent" `Quick
+          (compact `Wrong_time_consumed)
       ; test_case "compact intent has another payload" `Quick (compact `Wrong_payload)
       ; test_case "compact binding has another payload" `Quick (compact `Wrong_binding)
       ; test_case "target changed before acceptance" `Quick (test_replay `Target)

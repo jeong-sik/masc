@@ -527,14 +527,10 @@ let event_queue_transition_reaction_json
        ])
 ;;
 
-(* #38527: the retention predicate for a retiring transition's prior receipt.
-   A durable paused-work disposition receipt keyed by the same operation id is
-   the standing asker that can still re-ask it by
-   [prior_disposition_by_operation_id]; anything else (every turn-completion
-   ack, every superseded-occurrence cancellation) has no asker and is dropped.
-   One existence stat per transition, under the owner lock, in the same layer
-   that already owns the outbox append -- the reaction ledger this module
-   writes is where a dropped receipt's delivery stays answerable. *)
+(* Ordinary transfers can be retried by HTTP after the target was
+   consumed. They share their operation id with cancellation and paused
+   work, even when no paused-work file was ever written. Only automatic
+   withdrawals and completions without a standing caller can retire. *)
 let transition_prior_receipt_has_standing_asker
       ~base_path
       ~keeper_name
@@ -546,11 +542,7 @@ let transition_prior_receipt_has_standing_asker
       (Keeper_event_queue_state.is_schedule_cancel_cancellation
          ~keeper_name
          cancellation)
-  | Transfer_accepted transfer ->
-    Keeper_paused_work_disposition_receipt.durable_receipt_exists
-      ~masc_root:(Common.masc_dir_from_base_path ~base_path)
-      ~keeper_name
-      ~operator_operation_id:transfer.operator_operation_id
+  | Transfer_accepted _ -> true
   | Ack_source_terminal terminal ->
     Keeper_paused_work_disposition_receipt.durable_receipt_exists
       ~masc_root:(Common.masc_dir_from_base_path ~base_path)

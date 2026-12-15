@@ -94,8 +94,8 @@
   let ytBlockTimer = null;
   let ytBufferWatch = null;
   let ytBufferPause = null;
-  let ytRetrySegId = null;
-  let ytRetryCount = 0;
+  let ytPlayedSeq = null;
+  let ytRetry = null;
 
   let spApiPromise = null;
   const spotifyPolicyError = new Error("Spotify controller blocked by policy");
@@ -810,7 +810,7 @@
     }
   }
 
-  function retireAudio(keepBuffer = false) {
+  function retireAudio(keepBuffer = false, pendingYouTubeRetry = null) {
     resumeProvider = false;
     seq += 1;
     activeSegId = null;
@@ -827,8 +827,7 @@
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
-    ytRetrySegId = null;
-    ytRetryCount = 0;
+    ytRetry = pendingYouTubeRetry;
     stopVoice();
     stopTrackDecks();
     if (hearBtn) hearBtn.hidden = true;
@@ -956,21 +955,36 @@
     }
   }
 
+  function currentYouTubeRetry() {
+    return ytRetry && ytRetry.channel === activeChannelId && ytRetry.id === activeSegId ? ytRetry : null;
+  }
+
+  function awaitingYouTubeClick() {
+    return activeSource === "youtube" && gestureSeq === seq && currentYouTubeRetry()?.replace;
+  }
+
+  function acceptYouTubeClick() {
+    if (!awaitingYouTubeClick()) return;
+    ytRetry = null;
+    ytLoadKey = null;
+    activeDeckKey = null;
+  }
+
   function youtubeFailed(mySeq, errorCode) {
     // A provider error can invalidate a recording even when the listener muted it.
     if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube"
         || !activeSegId || retryPlayer(mySeq)) return;
-    // Bound both initialization and playback retries for a slot without a backup.
-    if (ytRetrySegId !== activeSegId) {
-      ytRetrySegId = activeSegId;
-      ytRetryCount = 0;
-    }
-    if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || ytRetryCount >= 1)) {
+    const retried = currentYouTubeRetry();
+    if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
       return;
     }
-    if (!musicSilent() && ytRetryCount < 1) {
-      ytRetryCount += 1;
+    if (!musicSilent() && !retried) {
+      // A mid-play HTML5 failure can leave the iframe unusable. Let the
+      // next station snapshot replace it at the live clock, once per slot.
+      const replace = errorCode === 5 && ytPlayedSeq === mySeq;
+      ytRetry = { channel: activeChannelId, id: activeSegId, replace };
+      if (replace) ytLoadKey = null;
       activeDeckKey = null;
       activeSegId = null;
       activeKind = null;
@@ -1080,9 +1094,8 @@
             settled = true;
             window.clearTimeout(initTimer);
             ytPlayer = p;
-            // A completed initialization leaves one retry for loading this song.
-            ytRetrySegId = null;
-            ytRetryCount = 0;
+            // The replacement is itself the song's one playback retry.
+            if (!ytRetry?.replace) ytRetry = null;
             applyVolume();
             resolve(p);
           },
@@ -1129,6 +1142,7 @@
               ytBlockTimer = null;
             }
             if (ytPlaying) {
+              ytPlayedSeq = ytLoadSeq;
               gestureSeq = null;
               if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
                 hearBtn.hidden = false;
@@ -1745,8 +1759,14 @@
     }
     // Keep a mid-song stall on its own clock through refocus. Reloading
     // the same video would replace that watch with a startup timeout.
-    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && ytBufferPause?.seq !== seq
-      && (!ytLastSeek?.pending || gestureSeq === seq);
+    if (activeSource === "youtube") {
+      // Keep the replacement's first start and any explicit retry prompt.
+      // Once it plays, ordinary tab recovery applies again.
+      const starting = ytLoadSeq === seq && ytPlayedSeq !== seq;
+      if (currentYouTubeRetry()?.replace && (starting || gestureSeq === seq)) return false;
+      return !ytPlaying && !ytBufferWatch && ytBufferPause?.seq !== seq
+        && (!ytLastSeek?.pending || gestureSeq === seq);
+    }
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }
@@ -1763,6 +1783,7 @@
     if (outputSilent()) resumeProvider = false;
     if (!wasSilent || gestureSilent() || !tuned || !lastSyncOnAir) return;
     if (ytBufferPause?.seq === seq) return;
+    if (awaitingYouTubeClick()) return requestGesture();
     if (awaitingFirstSnapshot) {
       resumeProvider = gestureSeq === seq || providerNeedsStart();
       return;
@@ -2301,6 +2322,7 @@
 
   async function playYouTube(videoId, clock, mySeq) {
     if (!VIDEO_RE.test(videoId)) return;
+    ytRetry = currentYouTubeRetry();
     clearYouTubeBufferWatch();
     stopVoice();
     stopDirectAudio();
@@ -2630,6 +2652,7 @@
     },
     reselect() {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
+      acceptYouTubeClick();
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
       window.RadioPlayer.sync(lastSyncOnAir, drift);
     },
@@ -2712,7 +2735,9 @@
         if (retryDirect) pausedInterval = intervalPosition();
         // The successor may already be buffered. Its channel, ID and live
         // key are rechecked by updateVoiceBuffer on the next poll.
-        retireAudio(true);
+        // Cancel stale starts before onReady. The fresh poll may adopt
+        // the pending player, but it still counts as this slot's retry.
+        retireAudio(true, retryProvider ? currentYouTubeRetry() : null);
       }
       if (!suspended) return;
       if (audioCtx.state === "closed") {
@@ -2785,6 +2810,7 @@
       const resumeSeq = seq;
       const pause = ytBufferPause;
       const waiting = awaitingFirstSnapshot;
+      acceptYouTubeClick();
       if (waiting && providerNeedsStart()) resumeProvider = true;
       const resync = () => {
         if (!tuned || gestureSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;
@@ -2813,8 +2839,7 @@
           }
           return;
         }
-        ytRetrySegId = null;
-        ytRetryCount = 0;
+        ytRetry = null;
         activeSegId = null;
         activeKind = null;
         activeSource = null;

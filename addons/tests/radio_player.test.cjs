@@ -1651,7 +1651,7 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
 });
 
 function videoReceiver(options = {}) {
-  const loads = [], seeks = [], stops = [];
+  const loads = [], seeks = [], stops = [], destroyed = [];
   let at = 0, events, state = -1;
   function signal(data) {
     state = data;
@@ -1665,8 +1665,10 @@ function videoReceiver(options = {}) {
       Player: class {
         constructor(el, opts) {
           events = opts.events;
+          this.events = events;
           if (!options.delayReady) queueMicrotask(events.onReady);
         }
+        destroy() { destroyed.push(this.events); }
         isMuted() { return this.muted === true; }
         mute() { this.muted = true; }
         unMute() { this.muted = false; }
@@ -1683,7 +1685,7 @@ function videoReceiver(options = {}) {
     },
   }, options);
   return {
-    ...receiverState, loads, seeks, stops,
+    ...receiverState, loads, seeks, stops, destroyed,
     ready() { events.onReady(); },
     playing(seconds) { at = seconds; signal(1); },
     buffer() { signal(3); },
@@ -1694,6 +1696,170 @@ function videoReceiver(options = {}) {
     get events() { return events; },
   };
 }
+
+test("a mid-song YouTube HTML5 error gets one fresh player at the station position", async () => {
+  const r = videoReceiver();
+  const song = track("live", { video: "A".repeat(11) });
+  r.radio.sync(song);
+  await flush();
+  const first = r.events;
+  r.playing(2);
+  r.advance(56);
+  r.position(58);
+  r.buffer();
+  r.failed(5);
+  r.radio.onVisible();
+  r.radio.sync(song);
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 63 } });
+  await flush();
+  assert.notEqual(r.events, first);
+  assert.deepEqual(r.destroyed, [first]);
+  assert.deepEqual(r.loads, [2, 63]);
+  const second = r.events;
+  first.onError({ data: 5 });
+  first.onAutoplayBlocked();
+  r.playing(63);
+  assert.equal(r.radio.youtubePlayback(), "playing");
+  r.failed(5);
+  r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 68 } });
+  await flush();
+  assert.deepEqual(r.loads, [2, 63]);
+  assert.equal(r.events, second);
+  assert.equal(r.radio.youtubePlayback(), "retry");
+  r.radio.sync({ state: "live", playing: voice(12, 1) });
+  await flush();
+  assert.equal(r.decodes.length, 1);
+  r.radio.stop();
+});
+
+test("tab returns never renew a pending or exhausted YouTube retry", async () => {
+  for (const readyBeforePoll of [false, true]) {
+    const r = videoReceiver({ delayReady: true });
+    const song = track("live", { video: "A".repeat(11) });
+    const at = elapsed => ({ ...song, playing: { ...song.playing, elapsed } });
+    r.radio.sync(at(2));
+    await flush();
+    r.ready();
+    await flush();
+    r.playing(2);
+    r.failed(5);
+    r.radio.sync(at(20));
+    await flush();
+    r.radio.onVisible();
+    if (readyBeforePoll) r.ready();
+    await flush();
+    assert.deepEqual(r.loads, [2]);
+    r.radio.sync(at(22));
+    if (!readyBeforePoll) r.ready();
+    await flush();
+    assert.deepEqual(r.loads, [2, 22]);
+    r.radio.onVisible();
+    r.radio.sync(at(23));
+    await flush();
+    assert.deepEqual(r.loads, [2, 22]);
+    r.playing(23);
+    r.failed(5);
+    r.radio.sync(at(25));
+    await flush();
+    assert.equal(r.radio.youtubePlayback(), "retry");
+    for (const elapsed of [26, 30]) {
+      r.radio.onVisible();
+      r.radio.sync(at(elapsed));
+      await flush();
+      assert.equal(r.radio.youtubePlayback(), "retry");
+      assert.equal(r.destroyed.length, 1);
+      assert.deepEqual(r.loads, [2, 22]);
+    }
+    r.radio.unmuteNow();
+    await flush();
+    r.ready();
+    await flush();
+    assert.deepEqual(r.loads, [2, 22, 30]);
+    r.radio.stop();
+  }
+});
+
+test("tab return still recovers a YouTube replacement that had played and then stopped", async () => {
+  for (const [data, late] of [[-1, false], [-1, true], [5, false], [5, true]]) {
+    const r = videoReceiver();
+    const song = track("live", { video: "A".repeat(11) });
+    const at = elapsed => ({ ...song, playing: { ...song.playing, elapsed } });
+    r.radio.sync(song);
+    await flush();
+    r.playing(2);
+    r.failed();
+    r.radio.sync(at(20));
+    await flush();
+    r.playing(20);
+    if (!late) r.events.onStateChange({ data });
+    r.radio.onVisible();
+    if (late) r.events.onStateChange({ data });
+    r.radio.sync(at(40));
+    await flush();
+    assert.deepEqual(r.loads, [2, 20, 40]);
+    r.playing(40);
+    r.failed();
+    r.radio.onVisible();
+    r.radio.sync(at(45));
+    await flush();
+    assert.equal(r.radio.youtubePlayback(), "retry");
+    assert.deepEqual(r.loads, [2, 20, 40]);
+    r.radio.stop();
+  }
+});
+
+test("a failed YouTube replacement waits through mute for a new choice or a live retry", async () => {
+  for (const click of ["hear", "choose"]) {
+    const r = videoReceiver();
+    const song = track("slot", { video: "A".repeat(11) });
+    r.radio.sync(song);
+    await flush();
+    r.playing(2);
+    r.failed();
+    r.radio.sync(song, 15);
+    await flush();
+    r.playing(17);
+    r.failed();
+    r.mixer.toggleMute("music");
+    r.mixer.toggleMute("music");
+    r.radio.toggleMute();
+    r.radio.toggleMute();
+    await flush();
+    assert.deepEqual(r.loads, [2, 17]);
+    assert.equal(r.radio.youtubePlayback(), "retry");
+    assert.equal(r.elements.hear.hidden, false);
+    r.radio.onVisible();
+    if (click === "choose") r.listening.select("youtube");
+    else r.radio.unmuteNow();
+    await flush();
+    assert.deepEqual(r.loads, [2, 17]);
+    r.radio.sync({ ...song }, 40);
+    await flush();
+    assert.deepEqual(r.loads, [2, 17, 42]);
+    r.radio.stop();
+  }
+});
+
+test("YouTube recovery does not replace a blocked frame or start a song beyond its cut", async () => {
+  for (const action of ["embed", "initial", "stop", "expired", "mute"]) {
+    const r = videoReceiver();
+    const song = track("slot", { video: "A".repeat(11) });
+    r.radio.sync(song);
+    await flush();
+    const first = r.events;
+    if (action !== "initial") r.playing(2);
+    if (action === "mute") r.mixer.setLevel("music", 0);
+    r.failed(action === "embed" ? 150 : 5);
+    if (action === "stop") r.radio.toggleTune();
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: action === "expired" ? 123 : 40 } });
+    await flush();
+    assert.equal(r.events, first, action);
+    if (["stop", "expired", "mute"].includes(action)) assert.deepEqual(r.loads, [2], action);
+    r.radio.stop();
+  }
+});
 
 test("the music mute on YouTube is not reported as an autoplay error", async () => {
   const r = videoReceiver();

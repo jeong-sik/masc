@@ -19,7 +19,7 @@ const receipt = {
   label: 'orders', http_status: null, ts: delivery.first_at, receipt_id: 'webhook:' + key, delivery,
 }
 const raw = {
-  event_id: receipt.receipt_id, protocol: 'cloudevents_hmac_v1', delivery_id: 'ce:' + key, run_id: 'webhooks',
+  event_id: receipt.receipt_id, protocol: 'cloudevents_hmac_v1', delivery_id: 'ce:' + key, test_signal: false, run_id: 'webhooks',
   installation_id: 'studio', binding_id: 'orders', output_id: 'cloud_event', body_sha256: key,
   delivery, attempts: [{ number: 3, at: 7202 }, { number: 2, at: 7201 }, { number: 1, at: 7200 }],
   payload: { specversion: '1.0', type, source, id: 'event-1', data: { ok: false, total: 0, eta: null } },
@@ -51,7 +51,12 @@ describe('scoped delivery summaries and details', () => {
     const attempts = Array.from({ length: 100 }, (_, i) => ({ number: 105 - i, at: 7202 - i }))
     const bounded = decodeWebhookReceiptEvidence({ ...raw, attempts, delivery: { ...delivery, count: 105 } })
     expect(bounded.attempts?.at(-1)?.number).toBe(6)
+    expect(decodeWebhookReceiptEvidence(raw).source).toEqual({ kind: 'sender', deliveryId: 'ce:' + key })
+    expect(decodeWebhookReceiptEvidence({ ...raw, delivery_id: null }).source).toEqual({ kind: 'unnamed' })
+    expect(decodeWebhookReceiptEvidence({ ...raw, delivery_id: null, test_signal: true }).source)
+      .toEqual({ kind: 'test_signal' })
     for (const invalid of [
+      { ...raw, test_signal: true }, { ...raw, test_signal: undefined }, { ...raw, delivery_id: undefined },
       { ...raw, attempts: [raw.attempts[0], raw.attempts[2]] },
       { ...raw, delivery: { ...delivery, last_at: 7200 } },
       { ...raw, attempts: [...raw.attempts].reverse() },

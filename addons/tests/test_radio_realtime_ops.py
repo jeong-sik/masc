@@ -378,6 +378,67 @@ enabled = {str(lounge).lower()}''')
                 loop.cancel()
                 await asyncio.gather(loop, return_exceptions=True)
 
+    async def _incoming_during_question(self, guest):
+        self._handover_to()
+        cfg = self.data_dir / "station.toml"
+        self._write_station(cfg.read_text().replace('panelists = ["guest-c", "guest-d"]',
+                                                   'panelists = ["guest-c", "guest-d", "host-b"]'))
+        self.config.reload_strict()
+        self.air.wired_outputs.add("panel-host-b")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.air.tick()
+        with patch("worker.deliver", return_value=(None, False)):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.clock.advance(3)
+        waiting = asyncio.Event()
+        question = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def deliver(_ws, _port, _inst, binding, sig, kind, **options):
+            if kind == "radio_shift_prepare":
+                calls.append("prepare")
+                waiting.set()
+                try:
+                    await release.wait()
+                finally:
+                    calls.append("released")
+            if kind == "radio_panel_ask":
+                calls.append(binding)
+                question.set()
+            return "webhook:ok", False
+
+        with patch("worker.deliver", new=deliver):
+            loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
+            try:
+                await asyncio.wait_for(waiting.wait(), 2)
+                ask = await self._keeper("host-a", "radio_speak", {
+                    "channel": "main", "text": "What did you hear?", "ask_guest": guest, "consent": True,
+                })
+                self.assertFalse(ask.get("isError"), ask)
+                await self.air.tick()
+                await asyncio.wait_for(question.wait(), 2)
+                if guest == "host-b":
+                    self.assertEqual(calls, ["prepare", "released", "return-host-b"])
+                    row, = self._preparations()
+                    self.assertIsNone(row["delivered_at"])
+                    self.assertIsNotNone(row["terminal_error"])
+                    self.clock.advance(20)
+                    await self.air.tick()
+                    self.assertFalse(self.store.signal_pending(row["id"]))
+                else:
+                    self.assertEqual(calls, ["prepare", "return-guest-c"])
+            finally:
+                release.set()
+                loop.cancel()
+                await asyncio.gather(loop, return_exceptions=True)
+
+    async def test_incoming_shift_yields_to_an_actual_guest_on_the_same_wire(self):
+        await self._incoming_during_question("host-b")
+
+    async def test_incoming_shift_does_not_cancel_a_different_guests_wire(self):
+        await self._incoming_during_question("guest-c")
+
     async def test_incoming_shift_reboot_keeps_the_same_receipt(self):
         self._handover_to()
         await self.air.tick()

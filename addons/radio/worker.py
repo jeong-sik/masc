@@ -2665,17 +2665,36 @@ class _SignalDeliveries:
     def __init__(self, wake: asyncio.Event):
         self.wake = wake
         self.jobs: dict[str, asyncio.Task] = {}
+        self.preparing: dict[str, dict] = {}
 
     def start(self, destination, delivery):
         task = asyncio.create_task(delivery)
         self.jobs[destination] = task
         task.add_done_callback(lambda _: self.wake.set())
 
+    def yield_to_live_calls(self, air: AirEngine, now: float):
+        # One Keeper can be the current guest and the next presenter.
+        # An already sent preparation may still be awaiting its receipt.
+        for destination, preparation in self.preparing.items():
+            job = self.jobs[destination]
+            if job.done() or job.cancelling():
+                continue
+            for call in air.store.urgent_return_calls(destination, now):
+                payload = json.loads(call["payload_json"])
+                if (air.return_ready(call, payload, now) is True
+                        and air.signal_current(call, payload, now) is True):
+                    air.store.fail_signal(preparation["id"], now, terminal="preparation_preempted")
+                    # Keep the wire busy until the old transport has shut down.
+                    job.cancel()
+                    break
+
     def collect(self):
         failure = None
         for destination, task in list(self.jobs.items()):
             if task.done():
                 del self.jobs[destination]
+                if task.cancelled():
+                    continue
                 # Observe every finished delivery before entering the retry
                 # delay. A shared storage error needs only one pause.
                 error = task.exception()
@@ -2705,6 +2724,8 @@ async def pump_signals_once(
     """Send one due signal per route, sharing slots across the live loop's iterations."""
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
+    if deliveries and air:
+        deliveries.yield_to_live_calls(air, ts)
     busy = frozenset(deliveries.jobs) if deliveries else frozenset()
     capacity = max(1, max_concurrency) - len(busy)
     if capacity <= 0:
@@ -2740,7 +2761,14 @@ async def pump_signals_once(
                 if ready is not True:
                     store.hold_signal(item, when, expired=ready is False, outputs=air.wired_outputs)
                     return
-            if air is not None:
+            if air and deliveries and item["kind"] == SignalKind.SHIFT_PREPARE:
+                destination = item["return_binding"]
+                deliveries.preparing[destination] = item
+                try:
+                    await deliver_signal(air, workspace, port, installation, item)
+                finally:
+                    del deliveries.preparing[destination]
+            elif air is not None:
                 await deliver_signal(air, workspace, port, installation, item)
             else:
                 await _deliver_one_signal(store, workspace, port, installation, item)

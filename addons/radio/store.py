@@ -4453,6 +4453,14 @@ class RadioStore:
             self._notify_signal_listeners()
         return sig_id
 
+    def urgent_return_calls(self, destination: str, now: float) -> list[dict]:
+        rows = self.db.execute(
+            """SELECT * FROM signals WHERE return_binding=? AND priority>?
+               AND delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at<=?""",
+            (destination, _signal_priority(SignalKind.SHIFT_PREPARE), now),
+        )
+        return [dict(row) for row in rows]
+
     def pending_signals_count(self) -> int:
         row = self.db.execute(
             "SELECT COUNT(*) AS c FROM signals WHERE delivered_at IS NULL AND terminal_error IS NULL"

@@ -1680,6 +1680,9 @@ A pending offer does not replace the scheduled host. An accepted cover gets
 its own cue. The station waits for other live appearances and for the same
 return wire, then drops any unsent preparation at the start of the slot.
 The usual `radio_shift_start` remains separate.
+An outstanding preparation receipt yields the wire to a higher-priority
+live call on the same return or to the opening cue at the cut. The outcome
+of the interrupted attempt is unknown, so that preparation is not resent.
 
 Shift boundaries, preparing a break, a missing reply and active panel
 questions or answers can reach the current turn at its next tool boundary.

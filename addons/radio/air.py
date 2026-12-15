@@ -2543,8 +2543,6 @@ class AirEngine:
         last = playing or self.store.last_aired(ch.id)
         previous = self.store.reading_play(last["id"]) if last and last["programme_key"] == key else None
         if playing is not None:
-            if previous is not None:
-                previous = replace(previous, end=ReadingEnd.FINISHED)
             bodies = tuple(replace(b, end=ReadingEnd.FINISHED) if b.segment_id == playing["id"] else b
                            for b in bodies)
         return next_cue(books, bodies, previous)

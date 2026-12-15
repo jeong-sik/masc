@@ -273,6 +273,13 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.text(await self.finish()), "unsu resume")
         self.assertEqual(self.text(await self.finish()), "B")
 
+    async def test_the_next_night_opens_with_the_resume_line(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        self.assertEqual(self.text(await self.at(kst(DAY + 1, 0))), "unsu resume")
+        self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
+        self.assertEqual(self.text(await self.finish()), "B")
+
     async def test_an_hourly_ad_airs_first_and_no_unit_crosses_it(self):
         self.breaks(ad_minute=1)
         # The introduction and A need 65 seconds; only 60 remain before 00:01.
@@ -376,7 +383,10 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
         first = await reload_readings(air, self.station.data_dir, None)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
+        loaded = air.readings
+        # An unchanged file is not checked again, so refusals are not logged every three seconds.
         self.assertEqual(await reload_readings(air, self.station.data_dir, first), first)
+        self.assertIs(air.readings, loaded)
         self.write(f'{{"version": 1, "books": [{self.entry("unsu")}, {self.entry("other")}]}}')
         second = await reload_readings(air, self.station.data_dir, first)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu", "other"])

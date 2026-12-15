@@ -1640,7 +1640,8 @@ class AirEngine:
     def thread_current(self, thread: str, ch: ChannelConfig, now: float) -> bool:
         meta = self.store.thread_meta(thread)
         if (not meta or not meta["ask_segment_id"] or meta["channel"] != ch.id
-                or meta["state"] == AskState.WITHDRAWN):
+                or meta["state"] == AskState.WITHDRAWN
+                or not self.store.panel_thread_since_close(ch.id, thread, now)):
             return False
         key = self._programme_key(ch, now)
         for ref in ("ask_segment_id", "reply_segment_id"):

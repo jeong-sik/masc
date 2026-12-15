@@ -1492,6 +1492,7 @@ id = "lounge"''',
 
         prior = {"text": voice["text"], "ended_at": voice["ends_at"], "primary_spoke_since": False}
         self.assertEqual((await inbox())["previous_relief"], prior)
+        self.assertNotIn("last_host_line", await inbox())
         self.assertNotIn("previous_relief", await inbox(include_history=False))
         operator = await self._operator("radio_inbox", {"channel": "main"})
         self.assertNotIn("previous_relief", operator["structuredContent"]["result"]["standby_offers"][0])
@@ -1502,11 +1503,114 @@ id = "lounge"''',
 
         # The presenter returned with a question, followed by a guest reply.
         await self._panel_conversation()
+        question = self.store.current_segment("main")
         for _ in range(2):
             self.clock.now = self.store.current_segment("main")["ends_at"]
             await self.air.tick()
         self._cover_song()
         self.assertEqual((await inbox())["previous_relief"], {**prior, "primary_spoke_since": True})
+        self.assertEqual((await inbox())["last_host_line"], {
+            "text": question["text"], "ended_at": question["ends_at"],
+        })
+        self.assertNotIn("last_host_line", await inbox(include_history=False))
+        operator = await self._operator("radio_inbox", {"channel": "main"})
+        self.assertNotIn("last_host_line", operator["structuredContent"]["result"]["standby_offers"][0])
+        status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertNotIn("last_host_line", status["structuredContent"]["channel"]["standby_offers"][0])
+
+        # The completed panel exchange remains available but is no longer the latest link.
+        next_link = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "잠시 쉬어 갈게요. {song}.", "track_id": self.track["id"],
+            "consent": True,
+        })
+        self.assertFalse(next_link.get("isError"), next_link)
+        intro = self.store.current_segment("main")
+        for _ in range(2):
+            self.clock.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+        self._cover_song()
+        latest = await inbox(channel="main")
+        self.assertEqual(latest["last_host_line"], {"text": intro["text"], "ended_at": intro["ends_at"]})
+        self.assertEqual(latest["previous_relief"], {**prior, "primary_spoke_since": True})
+
+    async def test_relief_does_not_reopen_a_conversation_from_before_channel_close(self):
+        async def exchange():
+            question = await self._panel_conversation()
+            for _ in range(2):
+                self.clock.now = self.store.current_segment("main")["ends_at"]
+                await self.air.tick()
+            return question["thread_id"]
+
+        async def discussion():
+            status = await self._keeper("relief-e", "radio_status", {"channel": "main", "discussion": True})
+            return status["structuredContent"]["channel"]
+
+        old = await exchange()
+        self.assertEqual((await discussion())["panel_opening"]["thread_id"], old)
+        await self.air.close_channel_runtime("main")
+        self._cover_song()
+        inbox = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        self.assertNotIn("last_host_line", inbox["structuredContent"]["standby_offers"][0])
+        channel = await discussion()
+        self.assertFalse(channel["panel_thread"])
+        self.assertIsNone(channel["panel_opening"])
+        self.assertIsNone(channel["panel_recap"]["last_exchange"])
+        self.assertEqual(channel["panel_recap"]["answers_started"], 1)
+        reopen = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "왜 그렇게 들리죠?", "thread_id": old,
+            "ask_guest": "guest-c", "consent": True,
+        })
+        self.assertTrue(reopen.get("isError"), reopen)
+        # A fresh invitation at the very same clock time is eligible.
+        new = await exchange()
+        self.assertNotEqual(new, old)
+        self.assertEqual((await discussion())["panel_opening"]["thread_id"], new)
+        self.store.record_channel_closure("main", self.clock())
+        self.assertFalse((await discussion())["panel_thread"])
+
+    async def test_a_stopped_conversation_cannot_suggest_an_old_guest_callout(self):
+        ask = await self._panel_conversation(answer=False)
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["ask_id"], "decision": "accept", "consent": True,
+            "text": "델타 씨 생각은 어때요?", "callout_guest": "guest-d",
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        for _ in range(2):
+            self.clock.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+
+        async def callout():
+            status = await self._keeper("host-a", "radio_status", {"channel": "main", "discussion": True})
+            return status["structuredContent"]["channel"]["pending_panel_callout"]
+
+        self.assertEqual((await callout())["suggested_call"]["thread_id"], ask["thread_id"])
+        self.store.close_channel_asks("main", reason="stopped", now=self.clock())
+        self.assertIsNone(await callout())
+
+    async def test_first_relief_sees_the_last_completed_host_line_only_in_this_assignment(self):
+        line = "집으로 가기 전에 잠깐 앉아 쉬고 싶은 저녁이네요."
+        await self._keeper("host-a", "radio_speak", {"channel": "main", "text": line, "consent": True})
+        intro = self.store.current_segment("main")
+        self.clock.now = intro["ends_at"]
+        await self.air.tick()
+        self._cover_song()
+
+        async def last_line():
+            result = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+            offer, = result["structuredContent"]["standby_offers"]
+            self.assertNotIn("previous_relief", offer)
+            return offer.get("last_host_line")
+
+        self.assertEqual(await last_line(), {"text": line, "ended_at": intro["ends_at"]})
+        for key, bad in (("status", "skipped"), ("is_panel", 1), ("audio_file", None),
+                         ("ends_at", self.clock() + 1), ("programme_key", "another-show")):
+            with self.subTest(field=key):
+                self.store.db.execute(f"UPDATE segments SET {key}=? WHERE id=?", (bad, intro["id"]))
+                self.assertIsNone(await last_line())
+                original = "finished" if key == "status" else intro[key]
+                self.store.db.execute(f"UPDATE segments SET {key}=? WHERE id=?", (original, intro["id"]))
+        self.store.record_channel_closure("main", self.clock())
+        self.assertIsNone(await last_line())
 
     async def test_relief_history_does_not_cross_a_programme_or_revive_unheard_audio(self):
         voice = await self._finish_relief("The last train is gone.")

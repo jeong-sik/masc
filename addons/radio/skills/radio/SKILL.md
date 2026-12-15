@@ -81,7 +81,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 - **진행자**는 “그러니까 박수가 좋으시군요?”에서 멈추지 않고 혼자 친 박수를 왜 골랐는지 들었습니다. 패널이 되묻자 자기 답과 다음 질문을 한 번의 발언에 담았습니다. 웃음은 자기가 잘못 짚은 부분에서 나왔습니다. 진지한 사연은 그대로 듣습니다.
 - **패널**은 막연한 비유 대신 들리는 소리와 눈앞의 행동으로 답했습니다. 실제 자료라면 출처와 해당 대목부터 확인하세요. 들을 수 없을 때는 들었다고 하지 않습니다.
 - **검수자**는 직전 답으로 새 질문에도 답해 봅니다. 충분하다면 무엇이 빠졌는지 딱 한 곳을 가리킵니다. “더 깊게”보다 “첫 박수를 왜 남기려는지 아직 못 들었어요”가 고치기 쉽습니다. 수정본은 그 점부터 확인합니다.
-- **대타**는 `radio_status(channel=…, discussion=true)`에서 이번 회차의 `channel.panel_thread`를 읽습니다. 이미 편집할 지점을 이야기하는데 박수를 남길지부터 다시 묻지 마세요. 끝까지 방송된 말에 덧붙일 점이 없으면 사양해도 됩니다. 미방송 원고나 답은 인용하지 않습니다.
+- **대타**는 `radio_inbox`의 제안에 담긴 `last_host_line`과 `radio_status(channel=…, discussion=true)`의 `channel.panel_thread`를 함께 읽습니다. 진행자가 이미 실황 음반을 소개했다면 박수를 남길지 다시 묻지 마세요. 직전 대타 멘트에 비유만 바꿔 붙이기보다 새로 보탤 말이 없으면 사양합니다. 미방송 원고나 답은 인용하지 않습니다.
 
 다른 주제로도 해 보세요. 부탁을 앞둔 인사를 두고 “부탁의 문을 여는 예고편이네요”처럼
 비유를 겹쳐 썼다면 그 자리에서 무슨 말이 나올지 들어 봅니다.
@@ -169,6 +169,8 @@ Accept or decline with `radio_panel_reply` for that `ask_id`. Acceptance require
 A relief invitation covers one break. The presenter keeps the shift.
 `radio_inbox.standby_offers` identifies current offers for the notified channel
 with the programme, topic, presenter, `remaining_seconds` and `expires_at`.
+Compare `last_host_line.ended_at` with the `ends_at` of finished panel turns.
+The presenter may already have moved on, or a guest may have answered since.
 When `previous_relief` is present, read your last aired words and check
 `primary_spoke_since`. Build on what was said or decline if you have nothing to add.
 Use the row’s `id` as `offer_id` for `radio_standby_reply`. Decline if you

@@ -1216,6 +1216,28 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.get_segment(item["voice_segment_id"])["started_at"])
         self.assertEqual(self.store.check_listener_request(rid, "main", self.track["id"])["status"], "pending")
 
+    async def test_projected_legacy_approval_does_not_reserve_an_unplayable_pair(self):
+        self.now = _kst_ts(23, 59) + 60 - self.track["seconds"] - 18
+        for words in ("First line.", "Next line."):
+            await self.call("host-a", "radio_speak", text=words, consent=True, delivery="ad_lib")
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        accepted = await self.review(EDITOR, **ref, decision="approve")
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.now = self.store.current_segment("main")["ends_at"] + 0.5
+        await self.air.tick()
+        short = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="DJ", title="Shorter", seconds=self.track["seconds"] - 1)
+        other = self.store.add_listener_request(listener_name="M", query_text="short", track_id=short["id"], now=self.now)
+        await self.call("host-a", "radio_play", track_id=short["id"], request_id=other["id"],
+                        intro="A short song.", consent=True, delivery="ad_lib")
+        self.assertEqual(self.store.get_segment(accepted["voice_segment_id"])["status"], "queued")
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(accepted["voice_segment_id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_segment(accepted["track_segment_id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+
     async def test_restored_request_without_a_segment_link_needs_the_full_recording(self):
         end = _kst_ts(23, 59) + 60
         self.now = end - self.track["seconds"] - 6

@@ -3546,12 +3546,13 @@ class RadioStore:
         return dict(rows)
 
 
-    def has_queued_song_after(self, channel: str, intro_id: str) -> bool:
-        return self.db.execute(
-            """SELECT 1 FROM segments s JOIN track_intros t ON t.track_segment_id=s.id
+    def queued_song_after(self, channel: str, intro_id: str) -> str | None:
+        row = self.db.execute(
+            """SELECT s.id FROM segments s JOIN track_intros t ON t.track_segment_id=s.id
                WHERE s.channel=? AND s.status=? AND t.intro_segment_id=? LIMIT 1""",
             (channel, SegmentStatus.QUEUED.value, intro_id),
-        ).fetchone() is not None
+        ).fetchone()
+        return row["id"] if row else None
 
     def is_relief_segment(self, segment_id: str) -> bool:
         return self.db.execute(

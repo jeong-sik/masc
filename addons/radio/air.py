@@ -1647,7 +1647,7 @@ class AirEngine:
                 finish = now + seg["duration"]
                 late_relief = (ch.shows and seg["kind"] == SegmentKind.VOICE
                                and finish + AIR_TICK_SECONDS >= end and self.store.is_relief_segment(seg["id"])
-                               and (finish > end or self.store.has_queued_song_after(ch.id, seg["id"])))
+                               and (finish > end or self.store.queued_song_after(ch.id, seg["id"]) is not None))
                 late_panel = (ch.shows and seg["thread_id"] and now + seg["duration"] + AIR_TICK_SECONDS >= end
                               and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
                 # A delayed tick can consume the margin left at admission.
@@ -1741,7 +1741,7 @@ class AirEngine:
         if cur is not None:
             elapsed = cur["ends_at"] is not None and now >= cur["ends_at"]
             ended_song = elapsed and cur["kind"] == SegmentKind.TRACK and cur["programme_key"] == key
-            missing = not self._audio_ready(cur)
+            missing = cur["started_at"] is None or cur["ends_at"] is None or not self._audio_ready(cur)
             if elapsed or missing or not self._matches_programme(cur, ch, key, now):
                 ended = cur if elapsed and not missing else None
                 buffer.at_boundary = True
@@ -2367,17 +2367,16 @@ class AirEngine:
         # The public deck hides an ended recording before the next tick.
         # A voice finishing synthesis in that gap still has to fit.
         current = self.store.current_segment(ch.id)
-        key = self._programme_key(ch, now)
-        if current and not self._matches_programme(current, ch, key, now):
+        if current and (current["id"] == reclaim or current["started_at"] is None
+                        or current["ends_at"] is None or not self._audio_ready(current)
+                        or not self._matches_programme(current, ch, self._programme_key(ch, now), now)):
             current = None
-        notice = current and self._idle_notice(current)
-        if not notice:
+        if not (current and self._idle_notice(current)):
             # The script desk checks its own reservations. Other live turns
             # can still take the microphone, even without room for a song.
             if not requested_seconds or approved:
                 return
-            if current and (current["id"] == reclaim or not playing_at(current, now)
-                            or not self._audio_ready(current)):
+            if not playing_at(current, now):
                 current = None
         _, _, end = ch.current_show(now, self.config.station.tz())
         start = max(now, current["ends_at"]) if current else now
@@ -2390,28 +2389,46 @@ class AirEngine:
         latest = end - duration - requested_seconds
         if may_sign_off:
             latest = max(now, latest)
-        if notice:
-            start += reserved
-        elif start <= latest < start + reserved:
+
+        def fits(at: float) -> bool:
+            finish = at + duration
+            return (at < end and finish + requested_seconds <= end
+                    and (not handoff or finish + AIR_TICK_SECONDS < end))
+
+        if reserved and start <= latest and not fits(start + reserved):
             # Retired rows can survive until the next clock tick. Only
             # inspect the queue when it could change the answer.
             offset = 0
+            key = self._programme_key(ch, now)
+            skipped = set()
             while start <= latest and (batch := self.store.queued_segments(ch.id, limit=100, offset=offset)):
                 for item in batch:
+                    if item["id"] in skipped:
+                        continue
+                    # At its projected start an introduction can lose both parts.
+                    # Leave the queue intact in case the current song ends early.
+                    if item["kind"] == SegmentKind.VOICE:
+                        if song := self.scripts.late_request_after(item, start, end):
+                            skipped.add(song)
+                            continue
                     if (self._matches_programme(item, ch, key, now) and self._audio_ready(item)
-                            and not self._late_song_request(ch, item, now, end)
+                            and not self._late_song_request(ch, item, start, end)
                             and self.scripts.can_queue(item["id"], now, start_at=start)):
                         start += item["duration"]
+                    elif item["kind"] == SegmentKind.VOICE:
+                        # Playout cancels a song whose introduction never aired.
+                        if song := self.store.queued_song_after(ch.id, item["id"]):
+                            skipped.add(song)
                 offset += len(batch)
+        else:
+            start += reserved
         # A goodbye can end on the hour. An introduction or question needs
         # another clock tick for the song or the guest, as in ScriptDesk.
-        finish = start + duration
         if may_sign_off and start == now:
             # An immediate sign-off can fill the final seconds. Its paired
             # song never starts, so the request stays pending.
             return
-        if (start >= end or finish + requested_seconds > end
-                or (handoff and finish + AIR_TICK_SECONDS >= end)):
+        if not fits(start):
             raise Refusal("no_airtime", "There is no room for this turn before handover.")
 
     async def speak(

@@ -3,6 +3,7 @@ at all, and only what this script wrote is ever replaced."""
 
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -98,6 +99,27 @@ class Install(InstallCase):
         result = self.run_script("--player", "kiri", "--write", base=spaced)
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"--base-path '{spaced}' --name <keeper>", result.stderr)
+        self.assertEqual(self.written(), [])
+
+    def test_the_hint_names_the_planned_workspace_after_a_symlink_and_parent(self):
+        child = self.base / "child"
+        child.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(child, target_is_directory=True)
+        result = self.run_script("--player", "kiri", base=alias / "..")
+        self.assertEqual(result.returncode, 1)
+        command = result.stdout.split("masc keeper-create ", 1)[1].splitlines()[0]
+        words = shlex.split(command)
+        self.assertTrue(Path(words[words.index("--base-path") + 1]).samefile(self.base))
+        self.assertEqual(self.written(), [])
+
+    def test_the_command_ends_before_any_profile_notes(self):
+        result = self.run_script("--player", "kiri")
+        self.assertEqual(result.returncode, 1)
+        command = result.stdout.split("masc keeper-create ", 1)[1].splitlines()[0]
+        self.assertEqual(shlex.split(command)[-2:], ["--instructions", "<what this character is and does>"])
+        self.assertIn("--remote-endpoint", result.stdout)
+        self.assertIn("--microvm-backend", result.stdout)
         self.assertEqual(self.written(), [])
 
     def test_with_config_dir_no_command_is_named(self):

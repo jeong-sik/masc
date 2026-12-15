@@ -43,8 +43,7 @@ KEEPER_CREATE = (
     "masc keeper-create --base-path {workspace} --name <keeper> --activation-mode on_demand "
     "--sandbox-profile <docker|microvm|remote_ssh> --sandbox-image <image> "
     "--network-mode <none|inherit|policy> "
-    f"--skill {package.PLAYER_SKILL} --instructions \"<what this character is and does>\" "
-    "(remote_ssh also takes --remote-endpoint <name>; microvm on Linux takes --microvm-backend <backend>)"
+    f"--skill {package.PLAYER_SKILL} --instructions \"<what this character is and does>\""
 )
 KEEPER_CREATE_OTHER_CONFIG_DIR = (
     "Declare it under that config dir: masc keeper-create writes through the running server, "
@@ -181,8 +180,11 @@ def keeper_create(base_path: Path, config_from_flag: bool) -> str:
     workspace's config dir or MASC_CONFIG_DIR and never this script's --config-dir."""
     if config_from_flag:
         return KEEPER_CREATE_OTHER_CONFIG_DIR
-    return ("Create one first, with the server running: "
-            f"{KEEPER_CREATE.format(workspace=shlex.quote(os.path.abspath(base_path.expanduser())))}")
+    # A path through a symlink followed by ".." must reach the same workspace as install().
+    workspace = shlex.quote(str(base_path.expanduser().absolute()))
+    return ("For remote_ssh, add --remote-endpoint <name>. For microvm on Linux, add "
+            "--microvm-backend <backend>. With the server running, first run "
+            + KEEPER_CREATE.format(workspace=workspace))
 
 
 def declaration_text(manifest: Path, run_id: str) -> str:

@@ -2923,6 +2923,22 @@ let test_docker_preflight_classifies_image_inspect_timeout () =
       Alcotest.(check bool) "not misclassified as image missing" false
         (List.mem "image_missing" preflight.failure_classes)
 
+let test_read_backend_preserves_image_inspect_timeout () =
+  with_fake_docker fake_docker_preflight_image_timeout_script @@ fun () ->
+  let base, config, meta = setup_config "acme-sandbox" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  match
+    Keeper_sandbox_read_backend.run_command_with_status ~config ~meta
+      ~command_argv:[ "sh"; "-c"; "exit 0" ]
+      ~max_bytes:4096 ~timeout_sec:5.0 ()
+  with
+  | Ok _ -> Alcotest.fail "expected image inspect timeout to prevent the read"
+  | Error message ->
+    Alcotest.(check bool) message true
+      (String.starts_with ~prefix:"docker_sh_failed: image_inspect_timeout: " message)
+
 let test_run_command_nonzero_exit_errors_by_default () =
   with_fake_docker fake_docker_exit_1_script @@ fun () ->
   let base, config, meta = setup_config "acme-sandbox" in
@@ -4461,6 +4477,8 @@ let run_tests ~clock ~fs ~net () =
             test_docker_preflight_does_not_infer_daemon_state_from_stderr;
           Alcotest.test_case "image inspect timeout has distinct failure class" `Quick
             test_docker_preflight_classifies_image_inspect_timeout;
+          Alcotest.test_case "Read preserves the image inspect timeout" `Quick
+            test_read_backend_preserves_image_inspect_timeout;
         ] );
       ( "docker_cleanup",
         [

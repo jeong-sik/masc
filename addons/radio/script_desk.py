@@ -368,7 +368,7 @@ class ScriptDesk:
         )
         return [(row["guest"], dict(row)) for row in rows]
 
-    def reserved_tracks(self, channel: str, now: float) -> set[str]:
+    def pending_tracks(self, channel: str, now: float) -> set[str]:
         pending = self.db.execute(
             """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
@@ -381,6 +381,10 @@ class ScriptDesk:
             track = json.loads(row["copy_json"])["track_id"]
             if track and self._current(row, now):
                 result.add(track)
+        return result
+
+    def reserved_tracks(self, channel: str, now: float) -> set[str]:
+        result = self.pending_tracks(channel, now)
         station = self.air.config.station
         if station.one_play_per_day:
             return set(used_today(self.store, station, self.air.breaks, channel, now, reserved=result).catalog)

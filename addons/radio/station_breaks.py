@@ -227,11 +227,14 @@ class StationBreaks:
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, timed: bool = False, last_slot: float | None = None,
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
-               played: frozenset[str] | None = None) -> StationClip | None:
+               played: frozenset[str] | None = None, held: frozenset[str] | None = None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
             if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != timed:
+                continue
+            # A live reservation outlasts midnight on a continuous programme.
+            if music and held and clip.original_sha256 in held:
                 continue
             if music and played and (clip.filename in played or clip.original_sha256 in played):
                 # Only the music onset consumes today's turn. An introduction

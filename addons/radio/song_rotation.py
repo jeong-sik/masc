@@ -42,11 +42,14 @@ def used_today(store: RadioStore, station: StationConfig, reel: StationBreaks | 
                channel: str, now: float, *, reserved: set[str] | None = None) -> SongUse:
     start, end = station.broadcast_day(now)
     tracks = store.aired_tracks(channel, start, end)
+    music = store.station_music_since(channel, start, end, now)
     if reserved is not None:
         tracks.update(reserved)
         tracks.update(store.scheduled_tracks(channel))
+        if intro := store.announced_original(channel, now):
+            music.append(intro)
     originals, files = set(), set()
-    for filename, source in store.station_music_since(channel, start, end, now):
+    for filename, source in music:
         files.add(filename)
         # Resolve a pre-upgrade play by its exact approved audio digest.
         clip = reel.by_filename.get(filename) if reel else None

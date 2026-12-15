@@ -64,7 +64,7 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk
-from song_rotation import used_today
+from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
@@ -2266,10 +2266,16 @@ class AirEngine:
                 LOG.warning("No station history available on %s", ch.id)
                 after_notice = False
             for music in (after_notice, not after_notice):
-                played = (used_today(self.store, st, reel, ch.id, now).originals
-                          if music and st.one_play_per_day else None)
+                played = held = None
+                if music and st.one_play_per_day:
+                    played = used_today(self.store, st, reel, ch.id, now).originals
+                    pending = self.scripts.pending_tracks(ch.id, now)
+                    turn = self._host_turns.get(ch.id)
+                    if turn and turn.preparing_track:
+                        pending.add(turn.preparing_track)
+                    held = expand(self.store, st, pending, set()).originals
                 clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
-                                   played=played)
+                                   played=played, held=held)
                 if clip:
                     return clip
         return None

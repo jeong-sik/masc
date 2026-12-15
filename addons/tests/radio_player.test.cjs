@@ -737,6 +737,39 @@ test("a station break keeps the original tune-in time even if decoding was slow 
   }
 });
 
+test("a returning voice still checks its first sample if decoding crosses the natural cut", async () => {
+  for (const songFirst of [false, true]) {
+    for (const [join, finished, hear] of [[0.25, "intro", true], [3, "intro", false], [0.25, null, false]]) {
+      const r = receiver();
+      r.radio.sync(station(100 + join, voice(30, join)));
+      await flush();
+      const interrupted = r.decodes.shift();
+      r.radio.sync(bridge(104));
+      interrupted(speech(30));
+      await flush();
+      r.decodes.length = 0;
+      r.radio.sync(station(129.8, voice(30, 29.8)));
+      await flush();
+      const restored = r.decodes.shift();
+      const next = station(130.1, song(0.1), finished);
+      r.advance(0.3);
+      if (songFirst) r.radio.sync(next);
+      restored(speech(30));
+      await flush();
+      if (!songFirst) r.radio.sync(next);
+      await flush();
+      assert.equal(r.starts.length, Number(hear), JSON.stringify({ songFirst, join, finished }));
+      if (hear) {
+        assert.equal(r.starts[0].offset, 0.92);
+        assert.equal(r.audio.plays.length, 0);
+        r.starts[0].source.onended();
+      }
+      assert.equal(r.audio.plays.length, 1);
+      r.radio.stop();
+    }
+  }
+});
+
 test("a suspended station break remembers the spoken voice but retires its old clock", async () => {
   const r = receiver();
   r.radio.sync(station(95, song(20)));

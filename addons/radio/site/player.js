@@ -290,6 +290,7 @@
     return true;
   }
 
+  const SPEECH_SCAN_SECONDS = 4.5;
   function speechBounds(decoded, preserveQuiet) {
     const sr = decoded.sampleRate;
     const duration = decoded.duration;
@@ -299,7 +300,7 @@
       for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel++) {
         const samples = decoded.getChannelData(channel);
         if (!samples) continue;
-        const limit = Math.min(samples.length, Math.floor(sr * 4.5), first);
+        const limit = Math.min(samples.length, Math.floor(sr * SPEECH_SCAN_SECONDS), first);
         for (let i = 0; i < limit; i++) {
           if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
             first = i;
@@ -2022,10 +2023,12 @@
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    const newTurn = () => ({ seq: mySeq, id: activeSegId, channel: activeChannelId });
-    let turn = fromStart ? newTurn() : null;
-    const rejoin = observation?.recovered && observation.id === activeSegId
+    const rejoin = !fromStart && observation?.recovered && observation.id === activeSegId
       && observation.channel === activeChannelId ? observation.joined : null;
+    // Keep a confirmed successor while a possible silent lead is decoding.
+    // A skip, withdrawal or change of channel still cancels this turn.
+    const checkLead = Number.isFinite(rejoin) && rejoin >= 0 && rejoin < SPEECH_SCAN_SECONDS;
+    let turn = fromStart || checkLead ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
     continuousVoice = turn;
     const currentTurn = () => mySeq === seq && tuned && (!turn || turn === continuousVoice);
     async function decode(source, pending, sealed) {
@@ -2088,6 +2091,14 @@
       return;
     }
 
+    // The relay can take over before the first download has decoded. Only
+    // the returned recording can tell us whether the listener joined in silence.
+    const opening = checkLead ? speechBounds(decoded, true) : null;
+    if (checkLead && (restoring || !Number.isFinite(opening.firstSample)
+        || rejoin * decoded.sampleRate > opening.firstSample)) {
+      if (finishHandoff(turn)) return;
+      turn = null;
+    }
     const liveOffset = clock.position();
     if (liveOffset >= clock.end && !turn?.next) {
       if (!turn || !await confirmHandoff(turn)) return;
@@ -2096,17 +2107,8 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    // The relay can take over before the first download has decoded. Only
-    // the returned recording can tell us whether the listener joined in silence.
-    const opening = !turn && !restoring && Number.isFinite(rejoin) && current?.kind === "voice"
-      ? speechBounds(decoded, true) : null;
-    const unheard = Number.isFinite(opening?.firstSample) && rejoin * decoded.sampleRate <= opening.firstSample;
-    if (unheard) {
-      turn = newTurn();
-      continuousVoice = turn;
-    }
     const { onset, end: speechEnd, firstSample, lastSample } = musicIntro
-      ? { onset: null, end: decoded.duration } : unheard ? opening : speechBounds(decoded, Boolean(turn));
+      ? { onset: null, end: decoded.duration } : turn && opening ? opening : speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";

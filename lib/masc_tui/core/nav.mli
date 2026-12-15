@@ -36,7 +36,6 @@ type runtime_tab =
   | Runtime_quotas_credits
   | Runtime_efficiency_spend
   | Runtime_failover_lanes
-  | Runtime_fusion
   | Runtime_tools_usage
   | Runtime_connectors
   | Runtime_addons_browser
@@ -100,7 +99,6 @@ type inline_action_kind =
   | Goal_confirmation_proof
   | Memory_act_form
   | Wiki_edit_form
-  | Fusion_launch_form
   | Runtime_assign_form
   | Setup_account_key_form
   | Setup_login_start_form

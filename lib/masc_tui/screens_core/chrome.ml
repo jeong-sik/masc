@@ -712,7 +712,6 @@ let compact_runtime_tab_label ~(lang : Say.lang) ~compact tab =
     | Nav.Runtime_quotas_credits -> Say.resolve lang (Say.make ~ko:"할당" ~en:"Quotas")
     | Nav.Runtime_efficiency_spend -> Say.resolve lang (Say.make ~ko:"지출" ~en:"Spend")
     | Nav.Runtime_failover_lanes -> Say.resolve lang (Say.make ~ko:"레인" ~en:"Lanes")
-    | Nav.Runtime_fusion -> Say.resolve lang (Say.make ~ko:"퓨전" ~en:"Fusion")
     | Nav.Runtime_tools_usage -> Say.resolve lang (Say.make ~ko:"도구" ~en:"Tools")
     | Nav.Runtime_connectors -> Say.resolve lang (Say.make ~ko:"연동" ~en:"Conn")
     | Nav.Runtime_addons_browser -> Say.resolve lang (Say.make ~ko:"웹" ~en:"Addons")

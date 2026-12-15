@@ -9,15 +9,6 @@ module Connector_names_map = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
-type fusion_draft = {
-  keeper : string option;
-  prompt : string;
-  preset : string option;
-  topology : Wire_runtime.fusion_topology option;
-  web_tools : bool;
-  submitting : bool;
-}
-
 type partitioned_accounts = {
   exhausted_and_credits : Wire_runtime.account_usage list;
   active_subscriptions : Wire_runtime.account_usage list;
@@ -178,14 +169,6 @@ type t = {
   browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
-  fusion_runs : Wire_runtime.fusion_run list Observed.t;
-  fusion_replay : Wire_runtime.fusion_replay_status option;
-  fusion_historical_evidence : Wire_runtime.fusion_historical_evidence list;
-  fusion_detail : (string * Wire_runtime.fusion_run_detail) Observed.t;
-  fusion_board_evidence : (string * Wire_runtime.fusion_evidence_post) Observed.t;
-  fusion_config : Wire_runtime.fusion_config_options Observed.t;
-  fusion_config_auth_denied : bool;
-  fusion_launch_draft : fusion_draft;
   tool_series : Wire_runtime.tool_series Observed.t;
   tool_series_summary : Wire_runtime.tool_series_summary Observed.t;
   tool_detail_series : (string * Wire_runtime.tool_series_summary) Observed.t;
@@ -257,8 +240,6 @@ type t = {
   selected_index : int;
   scroll_offset : int;
   quota_scroll_offset : int;
-  fusion_selected_index : int;
-  fusion_scroll_offset : int;
   connector_selected_index : int;
   connector_scroll_offset : int;
   connector_binding_selected_index : int;
@@ -345,16 +326,6 @@ let tools_window_label = function
   | Tools_win_7d -> "7d"
   | Tools_win_14d -> "14d"
 
-let empty_fusion_draft =
-  {
-    keeper = None;
-    prompt = "";
-    preset = None;
-    topology = None;
-    web_tools = false;
-    submitting = false;
-  }
-
 let empty =
   {
     active_tab = Nav.Runtime_quotas_credits;
@@ -387,14 +358,6 @@ let empty =
     browser_scene = Observed.absent;
     browser_screenshot = Observed.absent;
     browser_last_receipt = Observed.absent;
-    fusion_runs = Observed.unreported;
-    fusion_replay = None;
-    fusion_historical_evidence = [];
-    fusion_detail = Observed.absent;
-    fusion_board_evidence = Observed.absent;
-    fusion_config = Observed.unreported;
-    fusion_config_auth_denied = false;
-    fusion_launch_draft = empty_fusion_draft;
     tool_series = Observed.unreported;
     tool_series_summary = Observed.unreported;
     tool_detail_series = Observed.absent;
@@ -463,8 +426,6 @@ let empty =
     selected_index = 0;
     scroll_offset = 0;
     quota_scroll_offset = 0;
-    fusion_selected_index = 0;
-    fusion_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
     connector_binding_selected_index = 0;
@@ -589,8 +550,6 @@ let set_tab active_tab t =
     selected_index = 0;
     scroll_offset = 0;
     quota_scroll_offset = 0;
-    fusion_selected_index = 0;
-    fusion_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
     connector_binding_selected_index = 0;
@@ -833,13 +792,6 @@ let apply_exact_lane_runs ~observed_at runs t =
     t with
     exact_lane_runs =
       Observed.settle (Observed.answer ~observed_at runs) t.exact_lane_runs;
-  }
-
-let apply_fusion_runs ~observed_at runs t =
-  {
-    t with
-    fusion_runs =
-      Observed.settle (Observed.answer ~observed_at runs) t.fusion_runs;
   }
 
 let apply_tool_series ~observed_at series t =
@@ -2333,17 +2285,6 @@ let company_spend_rollups t =
          let c = Float.compare b.cost_usd a.cost_usd in
          if c <> 0 then c else String.compare a.company b.company)
 
-let set_fusion_prompt prompt t =
-  { t with fusion_launch_draft = { t.fusion_launch_draft with prompt } }
-
-let set_fusion_keeper keeper t =
-  { t with fusion_launch_draft = { t.fusion_launch_draft with keeper } }
-
-let set_fusion_submitting submitting t =
-  { t with fusion_launch_draft = { t.fusion_launch_draft with submitting } }
-
-let clear_fusion_draft t = { t with fusion_launch_draft = empty_fusion_draft }
-
 let filtered_lanes t =
   let lanes =
     match Observed.to_option t.runtime_resolved with
@@ -2490,54 +2431,6 @@ let tools_catalog_display_entries t =
 let selected_tool_catalog_entry t =
   let xs = tools_catalog_display_entries t in
   List.nth_opt xs (clamp_index (List.length xs) t.tools_catalog_selected_index)
-
-let filtered_fusion_runs t =
-  let live_runs =
-    match Observed.to_option t.fusion_runs with Some xs -> xs | None -> []
-  in
-  let historical_only =
-    List.filter_map
-      (fun (h : Wire_runtime.fusion_historical_evidence) ->
-        if
-          List.exists
-            (fun (r : Wire_runtime.fusion_run) -> String.equal r.run_id h.run_id)
-            live_runs
-        then None
-        else
-          Some
-            {
-              Wire_runtime.run_id = h.run_id;
-              keeper = "board";
-              preset = "historical";
-              topology = Wire_runtime.Simple;
-              status = Wire_runtime.Fusion_completed;
-              stage = "evidence";
-              started_at_unix = h.created_at_unix;
-              finished_at_unix = None;
-              decision = None;
-              summary = Some h.title;
-            })
-      t.fusion_historical_evidence
-  in
-  let runs = live_runs @ historical_only in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then runs
-  else
-    List.filter
-      (fun (r : Wire_runtime.fusion_run) ->
-        contains_ci ~needle:q r.run_id
-        || contains_ci ~needle:q r.keeper
-        || contains_ci ~needle:q r.preset
-        || contains_ci ~needle:q r.stage
-        ||
-        match r.summary with
-        | Some s -> contains_ci ~needle:q s
-        | None -> false)
-      runs
-
-let selected_fusion_run t =
-  let xs = filtered_fusion_runs t in
-  List.nth_opt xs (clamp_index (List.length xs) t.fusion_selected_index)
 
 let mcp_client_read_failures t =
   match Observed.to_option t.mcp_clients with
@@ -3004,7 +2897,6 @@ let visual_row_for_selection t ~selected_index =
       in
       walk_dom 0 0 groups
   | Nav.Runtime_quotas_credits
-  | Nav.Runtime_fusion
   | Nav.Runtime_connectors
   | Nav.Runtime_addons_browser ->
       (selected_index, selected_index)
@@ -3082,35 +2974,6 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
           else 0
         in
         { t with selected_index; scroll_offset; detail_scroll_offset }
-  | Nav.Runtime_fusion ->
-      if pane_index = 1 then
-        let max_scroll =
-          match max_detail_scroll with Some ms -> max 0 ms | None -> 20
-        in
-        let detail_scroll_offset =
-          Store_scroll.clamp_scroll ~max_scroll (t.detail_scroll_offset + delta)
-        in
-        { t with detail_scroll_offset }
-      else
-        let len = List.length (filtered_fusion_runs t) in
-        let fusion_selected_index =
-          clamp_index len (t.fusion_selected_index + delta)
-        in
-        let fusion_scroll_offset =
-          Store_scroll.adjust_scroll ?viewport_rows
-            ~scroll:t.fusion_scroll_offset fusion_selected_index
-        in
-        let detail_scroll_offset =
-          if Int.equal fusion_selected_index t.fusion_selected_index then
-            t.detail_scroll_offset
-          else 0
-        in
-        {
-          t with
-          fusion_selected_index;
-          fusion_scroll_offset;
-          detail_scroll_offset;
-        }
   | Nav.Runtime_tools_usage -> (
       match t.tools_subview with
       | Tools_usage_calls ->
@@ -3449,8 +3312,6 @@ let set_filter filter_query t =
     selected_index = 0;
     scroll_offset = 0;
     quota_scroll_offset = 0;
-    fusion_selected_index = 0;
-    fusion_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
     connector_binding_selected_index = 0;
@@ -3497,11 +3358,6 @@ let mark_stale_all t =
     browser_scene = Observed.invalidate t.browser_scene;
     browser_screenshot = Observed.invalidate t.browser_screenshot;
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
-    fusion_runs = Observed.invalidate t.fusion_runs;
-    fusion_detail = Observed.invalidate t.fusion_detail;
-    fusion_board_evidence = Observed.invalidate t.fusion_board_evidence;
-    fusion_config = Observed.invalidate t.fusion_config;
-    fusion_config_auth_denied = false;
     tool_series = Observed.invalidate t.tool_series;
     tool_series_summary = Observed.invalidate t.tool_series_summary;
     tool_detail_series = Observed.invalidate t.tool_detail_series;
@@ -3544,87 +3400,6 @@ let mark_stale_all t =
     addon_package_catalog = Observed.invalidate t.addon_package_catalog;
     addon_package_preview = Observed.invalidate t.addon_package_preview;
     mcp_clients = Observed.invalidate t.mcp_clients;
-  }
-
-let apply_fusion_runs_snapshot ~observed_at
-    (snap : Wire_runtime.fusion_runs_snapshot) t =
-  let next =
-    {
-      t with
-      fusion_runs =
-        Observed.settle (Observed.answer ~observed_at snap.runs) t.fusion_runs;
-      fusion_replay = snap.replay;
-      fusion_historical_evidence = snap.historical_evidence;
-    }
-  in
-  match selected_fusion_run t with
-  | None -> next
-  | Some previous ->
-      (match
-         List.find_index
-           (fun (r : Wire_runtime.fusion_run) ->
-             String.equal r.run_id previous.run_id)
-           (filtered_fusion_runs next)
-       with
-      | None -> next
-      | Some index ->
-          let delta = index - t.fusion_selected_index in
-          { next with
-            fusion_selected_index = index;
-            fusion_scroll_offset = Int.max 0 (t.fusion_scroll_offset + delta) })
-
-let apply_fusion_detail ~observed_at ~run_id detail t =
-  {
-    t with
-    fusion_detail =
-      Observed.settle (Observed.answer ~observed_at (run_id, detail)) t.fusion_detail;
-  }
-
-let fusion_detail_for ~run_id t =
-  match Observed.to_option t.fusion_detail with
-  | Some (id, detail) when String.equal id run_id -> Some detail
-  | Some _ | None -> None
-
-let apply_fusion_board_evidence ~observed_at ~post_id post t =
-  {
-    t with
-    fusion_board_evidence =
-      Observed.settle
-        (Observed.answer ~observed_at (post_id, post))
-        t.fusion_board_evidence;
-  }
-
-let fusion_board_evidence_for ~post_id t =
-  match Observed.to_option t.fusion_board_evidence with
-  | Some (id, post) when String.equal id post_id -> Some post
-  | Some _ | None -> None
-
-let is_retained_fusion_run ~run_id t =
-  match Observed.to_option t.fusion_runs with
-  | Some runs ->
-      List.exists
-        (fun (r : Wire_runtime.fusion_run) -> String.equal r.run_id run_id)
-        runs
-  | None -> false
-
-let historical_evidence_for_run ~run_id t =
-  List.find_opt
-    (fun (h : Wire_runtime.fusion_historical_evidence) ->
-      String.equal h.run_id run_id)
-    t.fusion_historical_evidence
-
-let apply_fusion_config ~observed_at cfg t =
-  {
-    t with
-    fusion_config = Observed.settle (Observed.answer ~observed_at cfg) t.fusion_config;
-    fusion_config_auth_denied = false;
-  }
-
-let mark_fusion_config_denied ~at ~reason t =
-  {
-    t with
-    fusion_config = Observed.failed ~reason ~retryable:false ~at;
-    fusion_config_auth_denied = true;
   }
 
 let toggle_addon_catalog_mode t =

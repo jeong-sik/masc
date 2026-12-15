@@ -14,7 +14,7 @@
     names and is no rule about what a function does. The arms moved:
 
     [Ask_select_choice], [Refresh], [Draft_wardrobe_request],
-    [Context_primary_action], [Launch_fusion], [Unbind_connector],
+    [Context_primary_action], [Find_or_show_facts], [Unbind_connector],
     [Entity_approve_or_assign], [Configure_provider_key], [Account_login],
     [Poll_account_login], [Dismiss_errors], [Board_vote], [Ask_code_name],
     [Ask_code_question], [Ask_code_outline], [Probe_sandbox],
@@ -38,7 +38,7 @@ val draft_wardrobe_request : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val context_primary_action : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
-val launch_fusion : Model.t -> Model.t * Cmd.t list
+val find_or_show_facts : Model.t -> Model.t * Cmd.t list
 
 val unbind_connector : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

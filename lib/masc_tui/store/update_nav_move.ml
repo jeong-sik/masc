@@ -793,7 +793,6 @@ let apply_move (m : Model.t) dir =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Fusion_launch_form
                   | Nav.Runtime_assign_form
                   | Nav.Setup_account_key_form
                   | Nav.Setup_login_start_form
@@ -865,7 +864,6 @@ let apply_move (m : Model.t) dir =
               | Nav.Goal_confirmation_proof
               | Nav.Memory_act_form
               | Nav.Wiki_edit_form
-              | Nav.Fusion_launch_form
               | Nav.Runtime_assign_form
               | Nav.Setup_account_key_form
               | Nav.Setup_login_start_form
@@ -2483,11 +2481,6 @@ let apply_move (m : Model.t) dir =
                         (fun (c : Wire_runtime.browser_client_row) -> c.client_id)
                         (Runtime_store.selected_browser_client rt)
                     in
-                    let prev_fusion_id =
-                      Option.map
-                        (fun (r : Wire_runtime.fusion_run) -> r.run_id)
-                        (Runtime_store.selected_fusion_run rt)
-                    in
                     let prev_catalog_manifest =
                       match Runtime_store.selected_addon_catalog_entry rt with
                       | Some (Wire_runtime.Catalog_package { manifest_path; _ })
@@ -2505,8 +2498,7 @@ let apply_move (m : Model.t) dir =
                     let is_detail_scroll =
                       match rt.active_tab, pane_index with
                       | Nav.Runtime_quotas_credits, 0
-                      | Nav.Runtime_failover_lanes, 1
-                      | Nav.Runtime_fusion, 1 ->
+                      | Nav.Runtime_failover_lanes, 1 ->
                           true
                       | Nav.Runtime_addons_browser, 1 when rt.addon_catalog_mode
                         ->
@@ -2530,7 +2522,6 @@ let apply_move (m : Model.t) dir =
                       | ( ( Nav.Runtime_quotas_credits
                           | Nav.Runtime_efficiency_spend
                           | Nav.Runtime_failover_lanes
-                          | Nav.Runtime_fusion
                           | Nav.Runtime_tools_usage
                           | Nav.Runtime_connectors
                           | Nav.Runtime_addons_browser )
@@ -2858,7 +2849,6 @@ let apply_move (m : Model.t) dir =
                       | ( ( Nav.Runtime_quotas_credits
                           | Nav.Runtime_efficiency_spend
                           | Nav.Runtime_failover_lanes
-                          | Nav.Runtime_fusion
                           | Nav.Runtime_connectors )
                         , _ ) ->
                           viewport_rows
@@ -2932,26 +2922,6 @@ let apply_move (m : Model.t) dir =
                             | Wire_runtime.Catalog_issue _ )
                         | None ->
                             []
-                      else if
-                        Nav.equal_runtime_tab next_rt.active_tab
-                          Nav.Runtime_fusion
-                        && pane_index = 0
-                      then
-                        match Runtime_store.selected_fusion_run next_rt with
-                        | Some run
-                          when not
-                                 (Option.equal String.equal prev_fusion_id
-                                    (Some run.run_id)) ->
-                            [
-                              Cmd.Http_get
-                                {
-                                  epoch = m.epoch;
-                                  req =
-                                    Cmd.Get_fusion_run_detail
-                                      { run_id = run.run_id };
-                                };
-                            ]
-                        | Some _ | None -> []
                       else if
                         Nav.equal_runtime_tab next_rt.active_tab
                           Nav.Runtime_connectors

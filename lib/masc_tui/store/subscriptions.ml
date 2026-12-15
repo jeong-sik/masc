@@ -93,7 +93,6 @@ let view_scoped_stream (m : Model.t) : stream_id option =
           match m.runtime.active_tab with
           | Nav.Runtime_quotas_credits
           | Nav.Runtime_failover_lanes
-          | Nav.Runtime_fusion
           | Nav.Runtime_connectors ->
               None
           | Nav.Runtime_addons_browser ->

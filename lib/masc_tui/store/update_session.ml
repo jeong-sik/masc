@@ -118,7 +118,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           async_requests_auth_denied = false;
           skill_editor_sources_auth_denied = false;
           skill_editor_tools_auth_denied = false;
-          fusion_config_auth_denied = false;
         }
       else
         {
@@ -131,7 +130,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           (* The operator's account usage is an admin read (RFC
              operator-quota-under-accounts §4.2). *)
           usage_windows = Observed.unreported;
-          fusion_config = Observed.unreported;
           skill_editor_sources = Observed.unreported;
           skill_editor_tools = Observed.unreported;
           skill_editor_loaded = Observed.unreported;

@@ -1,5 +1,5 @@
 (** The forms the key and slash reducers of [Update_actions] open for the
-    operator to fill in or confirm: goal, task, wiki, memory act, fusion,
+    operator to fill in or confirm: goal, task, wiki, memory act,
     runtime lane, board comment, Keeper lifecycle, add-on attach and ask,
     harness overrule, connector, runtime assignment and setup forms.
 
@@ -25,8 +25,6 @@ val open_memory_act_modal :
 
 val open_wiki_edit_modal :
   now:Clock.Mono.t -> Model.t -> slug:string -> Model.t * Cmd.t list
-
-val open_fusion_launch_modal : Model.t -> Model.t * Cmd.t list
 
 val open_runtime_lane_create_modal : Model.t -> Model.t * Cmd.t list
 

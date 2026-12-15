@@ -22,8 +22,6 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make ~ko:"사서 기억 복구 (/memory/act)" ~en:"Memory Recovery Act")
   | Nav.Wiki_edit_form ->
       Say.resolve lang (Say.make ~ko:"위키 문서 편집" ~en:"Edit Wiki Page")
-  | Nav.Fusion_launch_form ->
-      Say.resolve lang (Say.make ~ko:"퓨전 패널 실행" ~en:"Launch Fusion Panel")
   | Nav.Runtime_assign_form ->
       Say.resolve lang
         (Say.make ~ko:"키퍼 런타임 배정 / 기본 경로"
@@ -449,7 +447,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Fusion_launch_form
     | Nav.Runtime_assign_form
     | Nav.Setup_account_key_form
     | Nav.Setup_login_start_form
@@ -568,7 +565,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
-      | Nav.Fusion_launch_form
       | Nav.Runtime_assign_form
       | Nav.Setup_account_key_form
       | Nav.Setup_login_start_form
@@ -770,7 +766,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
-      | Nav.Fusion_launch_form
       | Nav.Runtime_assign_form
       | Nav.Setup_account_key_form
       | Nav.Setup_login_start_form
@@ -836,7 +831,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Task_link_goal _
                 | Nav.Addon_invoke_action _
                 | Nav.Ma_keeper_assign_form _
-            | Nav.Fusion_launch_form
             | Nav.Board_new_post ->
                 if inner.h - status_rows >= 6 then 1 else 0
             | Nav.Skill_create_form ->
@@ -970,28 +964,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                             (Say.make ~ko:"[←→] 대상 선택" ~en:"[←→] Choose target") in
                           if page.has_more then cycle ^ " · " ^ shown ^ " · " ^ manual
                           else cycle ^ " · " ^ shown)
-                in
-                ignore
-                  (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
-                     ~style:whisper_st
-                     (Grapheme.truncate_to_width ~max_width:er.w hint))
-            | Nav.Fusion_launch_form ->
-                let hint =
-                  if model.runtime.fusion_config_auth_denied then
-                    Say.resolve lang
-                      (Say.make ~ko:"프리셋 목록은 CanAdmin 권한 필요 (직접 입력 가능)"
-                         ~en:"Presets require CanAdmin (manual preset entry supported)")
-                  else
-                    match Observed.to_option model.runtime.fusion_config with
-                    | Some cfg when cfg.presets <> [] ->
-                        let names =
-                          cfg.presets
-                          |> List.map (fun (p : Wire_runtime.fusion_preset_option) ->
-                                 p.name)
-                          |> String.concat ", "
-                        in
-                        "[←→] Presets: " ^ names
-                    | Some _ | None -> "[←→] Presets (loading...)"
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

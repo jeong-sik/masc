@@ -1074,21 +1074,6 @@ let make_rich_model ~lang ~cols ~rows =
              started_at_unix = now_unix -. 60.0;
            };
          ]
-    |> Runtime_store.apply_fusion_runs ~observed_at:now_mono
-         [
-           {
-             run_id = "fu-1";
-             keeper = "e-masc-the-leader";
-             preset = "council-3";
-             topology = Wire_runtime.Judge_of_judges;
-             started_at_unix = now_unix -. 180.0;
-             finished_at_unix = Some (now_unix -. 120.0);
-             status = Wire_runtime.Fusion_completed;
-             stage = "final";
-             decision = Some "Approve stack #54340";
-             summary = None;
-           };
-         ]
     |> Runtime_store.apply_tool_series ~observed_at:now_mono tool_series
     |> (fun (rt : Runtime_store.t) ->
          {
@@ -1663,79 +1648,6 @@ let test_knowledge_all_tabs_and_dives () =
             ])
         langs)
     sizes
-
-let test_fusion_tool_output_preview () =
-  let model = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
-  let run = Option.get (Runtime_store.selected_fusion_run model.runtime) in
-  let meta_json_str =
-    Yojson.Safe.to_string
-      (`Assoc
-         [
-           ( "tool_trace",
-             `Assoc
-               [
-                 ( "events",
-                   `List
-                     [
-                       `Assoc
-                         [
-                           ("event", `String "completed");
-                           ( "output",
-                             `Assoc
-                               [
-                                 ( "text",
-                                   `String
-                                     "/* **look** */\nBearer secret_tok_999" );
-                                 ("truncated", `Bool false);
-                               ] );
-                         ];
-                     ] );
-               ] );
-         ])
-  in
-  let post =
-    `Assoc
-      [
-        ( "data",
-          `Assoc
-            [
-              ( "boardPost",
-                `Assoc
-                  [
-                    ("__typename", `String "BoardPostFound");
-                    ( "post",
-                      `Assoc
-                        [
-                          ("postId", `String "fusion-post");
-                          ("title", `String "Fusion evidence");
-                          ("author", `String "fusion");
-                          ("body", `String "");
-                          ("metaJson", `String meta_json_str);
-                        ] );
-                  ] );
-            ] );
-      ]
-    |> Wire_runtime.decode_fusion_board_evidence
-    |> Result.get_ok
-  in
-  let detail : Wire_runtime.fusion_run_detail =
-    { run; evidence = Wire_runtime.Evidence_recorded post }
-  in
-  let runtime =
-    Runtime_store.apply_fusion_detail ~observed_at:now_mono ~run_id:run.run_id
-      detail model.runtime
-  in
-  let output =
-    Update_nav.fusion_detail_lines ~width:32 { model with runtime } ~run_id:run.run_id
-    |> List.map (fun (line : Update_nav.styled_line) -> line.text)
-    |> String.concat "\n"
-  in
-  Alcotest.(check bool) "literal comment" true
-    (contains_sub ~needle:"/* **look** */" ~haystack:output);
-  Alcotest.(check bool) "tool output uses the secret scrubber" true
-    (contains_sub ~needle:"Bearer [redacted]" ~haystack:output);
-  Alcotest.(check bool) "synthetic secret is absent" false
-    (contains_sub ~needle:"secret_tok_999" ~haystack:output)
 
 let test_infra_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
@@ -3438,8 +3350,6 @@ let () =
         ] );
       ( "runtime"
       , [
-          Alcotest.test_case "Fusion detail keeps literal tool output and scrubs secrets"
-            `Quick test_fusion_tool_output_preview;
           Alcotest.test_case
             "PR 2: #54848 P3 UTF-8 disambiguator"
             `Quick test_pr2_runtime_p3_invariants;

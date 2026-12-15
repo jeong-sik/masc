@@ -149,7 +149,7 @@ let submit_inline_modal ~now (m : Model.t) =
             }
           in
           (* Mutations whose replies route through Reply_work_mutation,
-             Reply_wiki_put, Reply_memory_act, or Reply_fusion_launch emit
+             Reply_wiki_put or Reply_memory_act emit
              toasts in Update_http without clearing inline_modal, so close the
              modal immediately with an honest in-flight toast to prevent hang. *)
           let close_with_inflight_toast ~msg (m_in : Model.t) =
@@ -647,56 +647,6 @@ let submit_inline_modal ~now (m : Model.t) =
                       req = Cmd.Put_wiki_page { page = slug; request };
                     };
                 ] )
-          | Nav.Fusion_launch_form -> (
-              let keeper =
-                Model.modal_field_value ~key:"fusion_keeper" modal
-              in
-              let prompt =
-                Model.modal_field_value ~key:"fusion_prompt" modal
-              in
-              let topo_raw =
-                String.lowercase_ascii
-                  (Model.modal_field_value ~key:"fusion_topology" modal)
-              in
-              let preset_raw =
-                Model.modal_field_value ~key:"fusion_preset" modal
-              in
-              let topology_res =
-                if String.equal topo_raw "" then Ok None
-                else
-                  match Wire_runtime.fusion_topology_of_string topo_raw with
-                  | Some topo -> Ok (Some topo)
-                  | None ->
-                      Error
-                        "Unknown topology (use: simple | refine | conditional \
-                         | judge_of_judges | staged_judge_of_judges)"
-              in
-              match topology_res with
-              | Error err -> set_modal_error err
-              | Ok topology ->
-                  let preset =
-                    if String.equal preset_raw "" then None
-                    else Some preset_raw
-                  in
-                  let request : Wire_runtime.fusion_launch_request =
-                    { prompt; preset; topology; web_tools = false }
-                  in
-                  let runtime =
-                    Runtime_store.set_fusion_submitting true m.runtime
-                  in
-                  ( close_with_inflight_toast
-                      ~msg:
-                        (Say.make
-                           ~ko:("퓨전 패널 실행 요청 중: " ^ keeper)
-                           ~en:("Launching fusion run for " ^ keeper))
-                      { m with runtime }
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req = Cmd.Post_fusion_launch { keeper; request };
-                        };
-                    ] ))
           | Nav.Runtime_assign_form -> (
               let keeper_raw =
                 String.trim (Model.modal_field_value ~key:"assign_keeper" modal)

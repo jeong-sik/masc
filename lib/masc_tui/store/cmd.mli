@@ -130,7 +130,6 @@ type get_request =
     }
   | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
-  | Get_fusion_runs
   | Get_tool_series of { bucket : [ `Hour | `Day ]; since_hours : int }
   | Get_tool_series_filtered of {
       bucket : [ `Hour | `Day ];
@@ -155,10 +154,7 @@ type get_request =
     }
   | Get_tui_preferences
   | Get_config_schema of Wire_config.config_target
-  (* Wave 3: Fusion, Harness, Verification Evidence, Activity/Trace, Code, Memory, Keeper Logs & Identity *)
-  | Get_fusion_run_detail of { run_id : string }
-  | Get_fusion_config
-  | Get_fusion_board_evidence of { post_id : string }
+  (* Wave 3: Harness, Verification Evidence, Activity/Trace, Code, Memory, Keeper Logs & Identity *)
   | Get_harness_health
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
@@ -288,10 +284,6 @@ type post_request =
   | Post_memory_act of {
       keeper : string;
       act : Wire_knowledge.memory_recovery_act;
-    }
-  | Post_fusion_launch of {
-      keeper : string;
-      request : Wire_runtime.fusion_launch_request;
     }
   | Post_runtime_assignment of {
       keeper_name : string;

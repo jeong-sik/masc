@@ -30,7 +30,6 @@ type runtime_tab =
   | Runtime_quotas_credits
   | Runtime_efficiency_spend
   | Runtime_failover_lanes
-  | Runtime_fusion
   | Runtime_tools_usage
   | Runtime_connectors
   | Runtime_addons_browser
@@ -94,7 +93,6 @@ type inline_action_kind =
   | Goal_confirmation_proof
   | Memory_act_form
   | Wiki_edit_form
-  | Fusion_launch_form
   | Runtime_assign_form
   | Setup_account_key_form
   | Setup_login_start_form
@@ -325,7 +323,6 @@ let all_runtime_tabs =
     Runtime_quotas_credits;
     Runtime_efficiency_spend;
     Runtime_failover_lanes;
-    Runtime_fusion;
     Runtime_tools_usage;
     Runtime_connectors;
     Runtime_addons_browser;
@@ -335,7 +332,6 @@ let runtime_tab_label = function
   | Runtime_quotas_credits -> Say.make ~ko:"할당 · 크레딧" ~en:"Quotas & Credits"
   | Runtime_efficiency_spend -> Say.make ~ko:"효율 · 지출" ~en:"Efficiency & Spend"
   | Runtime_failover_lanes -> Say.make ~ko:"페일오버 레인" ~en:"Failover Lanes"
-  | Runtime_fusion -> Say.make ~ko:"퓨전" ~en:"Fusion"
   | Runtime_tools_usage -> Say.make ~ko:"도구 · 사용량" ~en:"Tools & Usage"
   | Runtime_connectors -> Say.make ~ko:"커넥터 · 클라이언트" ~en:"Connectors"
   | Runtime_addons_browser -> Say.make ~ko:"애드온 · 브라우저" ~en:"Addons & Browser"
@@ -343,8 +339,7 @@ let runtime_tab_label = function
 let next_runtime_tab = function
   | Runtime_quotas_credits -> Runtime_efficiency_spend
   | Runtime_efficiency_spend -> Runtime_failover_lanes
-  | Runtime_failover_lanes -> Runtime_fusion
-  | Runtime_fusion -> Runtime_tools_usage
+  | Runtime_failover_lanes -> Runtime_tools_usage
   | Runtime_tools_usage -> Runtime_connectors
   | Runtime_connectors -> Runtime_addons_browser
   | Runtime_addons_browser -> Runtime_quotas_credits
@@ -353,8 +348,7 @@ let prev_runtime_tab = function
   | Runtime_quotas_credits -> Runtime_addons_browser
   | Runtime_efficiency_spend -> Runtime_quotas_credits
   | Runtime_failover_lanes -> Runtime_efficiency_spend
-  | Runtime_fusion -> Runtime_failover_lanes
-  | Runtime_tools_usage -> Runtime_fusion
+  | Runtime_tools_usage -> Runtime_failover_lanes
   | Runtime_connectors -> Runtime_tools_usage
   | Runtime_addons_browser -> Runtime_connectors
 
@@ -498,10 +492,9 @@ let runtime_tab_index = function
   | Runtime_quotas_credits -> 0
   | Runtime_efficiency_spend -> 1
   | Runtime_failover_lanes -> 2
-  | Runtime_fusion -> 3
-  | Runtime_tools_usage -> 4
-  | Runtime_connectors -> 5
-  | Runtime_addons_browser -> 6
+  | Runtime_tools_usage -> 3
+  | Runtime_connectors -> 4
+  | Runtime_addons_browser -> 5
 
 let equal_runtime_tab a b =
   Int.equal (runtime_tab_index a) (runtime_tab_index b)
@@ -618,7 +611,6 @@ let inline_action_tag = function
   | Goal_confirmation_proof -> 46
   | Memory_act_form -> 47
   | Wiki_edit_form -> 48
-  | Fusion_launch_form -> 49
   | Runtime_assign_form -> 50
   | Setup_account_key_form -> 51
   | Setup_login_start_form -> 52
@@ -644,7 +636,6 @@ let equal_inline_action_kind a b =
     | Goal_confirmation_proof, Goal_confirmation_proof
     | Memory_act_form, Memory_act_form
     | Wiki_edit_form, Wiki_edit_form
-    | Fusion_launch_form, Fusion_launch_form
     | Runtime_assign_form, Runtime_assign_form
     | Setup_account_key_form, Setup_account_key_form
     | Setup_login_start_form, Setup_login_start_form
@@ -762,7 +753,6 @@ let equal_inline_action_kind a b =
       | Goal_confirmation_proof
       | Memory_act_form
       | Wiki_edit_form
-      | Fusion_launch_form
       | Runtime_assign_form
       | Setup_account_key_form
       | Setup_login_start_form
@@ -1128,12 +1118,6 @@ let all_menu_items =
     };
     {
       section = Sec_runtime;
-      target = Menu_runtime Runtime_fusion;
-      label = runtime_tab_label Runtime_fusion;
-      shortcut = None;
-    };
-    {
-      section = Sec_runtime;
       target = Menu_runtime Runtime_tools_usage;
       label = runtime_tab_label Runtime_tools_usage;
       shortcut = None;
@@ -1228,19 +1212,18 @@ let menu_item_index = function
   | Menu_runtime Runtime_quotas_credits -> 18
   | Menu_runtime Runtime_efficiency_spend -> 19
   | Menu_runtime Runtime_failover_lanes -> 20
-  | Menu_runtime Runtime_fusion -> 21
-  | Menu_runtime Runtime_tools_usage -> 22
-  | Menu_runtime Runtime_connectors -> 23
-  | Menu_runtime Runtime_addons_browser -> 24
-  | Menu_infra Infra_sandboxes -> 25
-  | Menu_infra Infra_repos_changes -> 26
-  | Menu_infra Infra_code -> 27
-  | Menu_infra Infra_activity_logs -> 28
-  | Menu_account -> 29
-  | Menu_settings -> 30
-  | Menu_incidents -> 31
-  | Menu_queue_context -> 32
-  | Menu_help -> 33
+  | Menu_runtime Runtime_tools_usage -> 21
+  | Menu_runtime Runtime_connectors -> 22
+  | Menu_runtime Runtime_addons_browser -> 23
+  | Menu_infra Infra_sandboxes -> 24
+  | Menu_infra Infra_repos_changes -> 25
+  | Menu_infra Infra_code -> 26
+  | Menu_infra Infra_activity_logs -> 27
+  | Menu_account -> 28
+  | Menu_settings -> 29
+  | Menu_incidents -> 30
+  | Menu_queue_context -> 31
+  | Menu_help -> 32
 
 let menu_item_of_index idx = List.nth_opt all_menu_items idx
 

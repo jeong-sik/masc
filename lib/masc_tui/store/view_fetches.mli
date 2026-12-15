@@ -31,9 +31,9 @@ val sandbox_detail_fetch : ?keeper:string -> Model.t -> Cmd.t list
 
 val internal_agent_run_fetches : Model.t -> Cmd.t list
 (** The run-registry reads the screen shows and does not hold fresh: on the
-    Runtime Failover tab the run list and both verifier run lists; on the Fusion tab the run list; under an open run detail, that
-    detail. The run-registry push marks the slots it names stale and then asks
-    for these, so a slot it left fresh is not read. *)
+    Runtime Failover tab the run list and both verifier run lists. An open
+    run also needs its detail. The run-registry push marks the named slots
+    stale and then asks for these, so a slot it left fresh is not read. *)
 
 val overlay_fetches : Model.t -> Cmd.t list
 (** The open overlay's GETs that are not held fresh. An overlay opens over any

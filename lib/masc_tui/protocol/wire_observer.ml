@@ -146,7 +146,6 @@ type event =
   | Keeper_memory_journal_appended of { keeper : string; at_unix : float }
   | Board_changed of { post_id : string option }
   | Approval_changed of approval_event
-  | Fusion_run_status of { keeper : string; run_id : string; status : string }
   | Gate_connector_changed of { connector : string }
   | Schedule_store_changed
   | Pending_confirms_changed
@@ -481,12 +480,6 @@ let decode_typed_event type_name json =
     | "keeper_asks_changed" ->
         let* keeper = required_nonblank_string json "name" in
         Ok (Approval_changed (Keeper_asks_changed { keeper }))
-    | "fusion_run_status" ->
-        let* run = required_object_field json "run" in
-        let* run_id = required_nonblank_string run "run_id" in
-        let* keeper = required_nonblank_string run "keeper" in
-        let* status = required_nonblank_string run "status" in
-        Ok (Fusion_run_status { keeper; run_id; status })
     | "gate_connector_changed" ->
         let* connector = required_nonblank_string json "connector" in
         Ok (Gate_connector_changed { connector })

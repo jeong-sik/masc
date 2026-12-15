@@ -3075,7 +3075,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Fusion_launch_form
                         | Nav.Runtime_assign_form
                         | Nav.Setup_account_key_form
                         | Nav.Setup_login_start_form
@@ -3211,25 +3210,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         let choices = target_ids (Model.modal_field_value ~key:"connector" modal) in
                         if is_picker_id choices value then set_from_choices choices value
                         else None
-                    | Nav.Fusion_launch_form, Some { key = "fusion_preset"; value; _ } -> (
-                        let presets =
-                          match Observed.to_option m.runtime.fusion_config with
-                          | Some cfg ->
-                              List.map
-                                (fun (p : Wire_runtime.fusion_preset_option) ->
-                                  p.name)
-                                cfg.presets
-                          | None -> []
-                        in
-                        match cycle_in presets (String.trim value) with
-                        | Some next_p ->
-                            let next_modal =
-                              Model.modal_update_active_field
-                                (fun _ -> next_p)
-                                modal
-                            in
-                            Some ({ m with inline_modal = Some next_modal }, [])
-                        | None -> None)
                     | Nav.Runtime_lane_create, Some { key = "lane_kind"; value; _ } -> (
                         match
                           cycle_in [ "failover"; "exact_output" ]
@@ -3347,7 +3327,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             Some ({ m with inline_modal = Some next_modal }, [])
                         | None -> None)
                     | ( ( Nav.Connector_form
-                        | Nav.Fusion_launch_form
                         | Nav.Runtime_lane_create
                         | Nav.Task_transition_form _
                         | Nav.Goal_upsert_form _
@@ -4426,7 +4405,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Cycle_doc_tab _
                       | Keymap.Close_doc_tab
                       | Keymap.Step_context_item _
-                      | Keymap.Launch_fusion
+                      | Keymap.Find_or_show_facts
                       | Keymap.Toggle_unreported
                       | Keymap.Unbind_connector
                       | Keymap.Entity_approve_or_assign
@@ -4657,7 +4636,6 @@ let apply_paste ~now (m : Model.t) text =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Fusion_launch_form
                   | Nav.Runtime_assign_form
                   | Nav.Setup_account_key_form
                   | Nav.Setup_login_start_form

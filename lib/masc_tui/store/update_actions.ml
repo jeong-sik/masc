@@ -666,7 +666,6 @@ and execute_action ~now (m : Model.t) action =
                | Nav.Goal_confirmation_proof
                | Nav.Memory_act_form
                | Nav.Wiki_edit_form
-               | Nav.Fusion_launch_form
                | Nav.Runtime_assign_form
                | Nav.Setup_account_key_form
                | Nav.Setup_login_start_form
@@ -1076,8 +1075,7 @@ and execute_action ~now (m : Model.t) action =
                       | Runtime_store.Tools_quality_gate ->
                           (m, []))
                   | Nav.Runtime_quotas_credits
-                  | Nav.Runtime_efficiency_spend
-                  | Nav.Runtime_fusion ->
+                  | Nav.Runtime_efficiency_spend ->
                       (m, []))
               | Nav.Infra -> (
                   match m.infra.active_tab with
@@ -1156,7 +1154,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Cycle_doc_tab dir -> Update_action_views.cycle_doc_tab m dir
   | Keymap.Close_doc_tab -> Update_nav.close_knowledge_doc_tab m
   | Keymap.Step_context_item dir -> Update_action_views.step_context_item ~now m dir
-  | Keymap.Launch_fusion -> Update_action_requests.launch_fusion m
+  | Keymap.Find_or_show_facts -> Update_action_requests.find_or_show_facts m
   | Keymap.Toggle_unreported -> Update_action_views.toggle_unreported ~now m
   | Keymap.Unbind_connector -> Update_action_requests.unbind_connector ~now m
   | Keymap.Entity_approve_or_assign -> Update_action_requests.entity_approve_or_assign ~now m
@@ -1545,53 +1543,6 @@ and execute_action ~now (m : Model.t) action =
                   | Runtime_store.Tools_keeper_skills
                   | Runtime_store.Tools_quality_gate ->
                       (m, []))
-                else if
-                  Nav.equal_workspace m.nav.workspace Nav.Runtime
-                  && Nav.equal_runtime_tab m.runtime.active_tab
-                       Nav.Runtime_fusion
-                then (
-                  match Runtime_store.selected_fusion_run m.runtime with
-                  | Some run -> (
-                      let post_id_opt =
-                        match
-                          Runtime_store.fusion_detail_for ~run_id:run.run_id
-                            m.runtime
-                        with
-                        | Some { evidence = Wire_runtime.Evidence_recorded p; _ }
-                          ->
-                            Some p.post_id
-                        | Some
-                            {
-                              evidence =
-                                Wire_runtime.Evidence_pending
-                                | Wire_runtime.Evidence_absent;
-                              _;
-                            }
-                        | None -> (
-                            match
-                              Runtime_store.historical_evidence_for_run
-                                ~run_id:run.run_id m.runtime
-                            with
-                            | Some ev -> Some ev.post_id
-                            | None -> None)
-                      in
-                      match post_id_opt with
-                      | Some post_id ->
-                          ( Model.with_toast ~now ~level:Model.Toast_info
-                              (Say.make
-                                 ~ko:("보드 증거 불러오는 중: " ^ post_id)
-                                 ~en:("Loading board evidence: " ^ post_id))
-                              m
-                          , [
-                              Cmd.Http_get
-                                {
-                                  epoch = m.epoch;
-                                  req =
-                                    Cmd.Get_fusion_board_evidence { post_id };
-                                };
-                            ] )
-                      | None -> (m, []))
-                  | None -> (m, []))
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Work
                   && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline

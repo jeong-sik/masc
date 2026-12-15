@@ -124,7 +124,6 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
             | Nav.Runtime_assign_form
             | Nav.Setup_account_key_form
             | Nav.Setup_login_start_form
@@ -490,10 +489,6 @@ let copy_selected ~now (m : Model.t) =
                     Option.map
                       (fun (c : Wire_runtime.connector_row) -> c.connector_id)
                       (Runtime_store.selected_connector m.runtime)
-                | Nav.Runtime_fusion ->
-                    Option.map
-                      (fun (r : Wire_runtime.fusion_run) -> r.run_id)
-                      (Runtime_store.selected_fusion_run m.runtime)
                 | Nav.Runtime_quotas_credits ->
                     Option.map
                       (fun (a : Wire_runtime.account_usage) -> a.scope_id)
@@ -827,7 +822,6 @@ let open_external ~now (m : Model.t) =
                   open_url_or_notice m.runtime.setup_login_auth_url
               | Nav.Runtime_efficiency_spend
               | Nav.Runtime_failover_lanes
-              | Nav.Runtime_fusion
               | Nav.Runtime_tools_usage
               | Nav.Runtime_connectors ->
                   (m, []))

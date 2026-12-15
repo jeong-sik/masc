@@ -122,7 +122,7 @@ let decoder_cases =
       d2_unknown_registry_is_not_an_event;
   ]
 
-(* Failover and Fusion tabs *)
+(* Failover tab *)
 
 let failover () = initial () |> on_runtime_tab Nav.Runtime_failover_lanes
 
@@ -165,12 +165,6 @@ let u4_exact_lane_on_failover () =
   check_bool "no verification read" false (asks is_verification_runs cmds);
   check_bool "no goal read" false (asks is_goal_verification_runs cmds)
 
-let u5_exact_lane_on_fusion () =
-  let _, cmds =
-    push (initial () |> on_runtime_tab Nav.Runtime_fusion) Runs.Exact_lane
-  in
-  check_bool "reads run list" true (asks is_exact_runs cmds)
-
 let tab_cases =
   [
     Alcotest.test_case "verification on Failover" `Quick
@@ -180,7 +174,6 @@ let tab_cases =
     Alcotest.test_case "goal_verification on Failover" `Quick
       u3_goal_verification_on_failover;
     Alcotest.test_case "exact_lane on Failover" `Quick u4_exact_lane_on_failover;
-    Alcotest.test_case "exact_lane on Fusion" `Quick u5_exact_lane_on_fusion;
   ]
 
 (* Other screens *)
@@ -230,7 +223,6 @@ let runtime_tab_name = function
   | Nav.Runtime_quotas_credits -> "quotas_credits"
   | Nav.Runtime_efficiency_spend -> "efficiency_spend"
   | Nav.Runtime_failover_lanes -> "failover_lanes"
-  | Nav.Runtime_fusion -> "fusion"
   | Nav.Runtime_tools_usage -> "tools_usage"
   | Nav.Runtime_connectors -> "connectors"
   | Nav.Runtime_addons_browser -> "addons_browser"
@@ -322,7 +314,7 @@ let () =
   Alcotest.run "internal_agent_runs_push"
     [
       ("decoder", decoder_cases);
-      ("failover and fusion tabs", tab_cases);
+      ("failover tab", tab_cases);
       ("other screens", other_screen_cases);
       ("run detail", detail_cases);
     ]

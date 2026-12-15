@@ -1578,7 +1578,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Fusion_launch_form
     | Nav.Runtime_assign_form
     | Nav.Setup_account_key_form
     | Nav.Setup_login_start_form
@@ -4693,45 +4692,6 @@ let enter_plan (m : Model.t) : enter_plan =
               | Runtime_store.Tools_keeper_skills
               | Runtime_store.Tools_quality_gate ->
                   Enter_noop)
-          | Nav.Runtime_fusion -> (
-              match Runtime_store.selected_fusion_run m.runtime with
-              | None -> Enter_noop
-              | Some run ->
-                  if Model.is_zoomed_active m then
-                    let post_id_opt =
-                      match
-                        Runtime_store.fusion_detail_for ~run_id:run.run_id
-                          m.runtime
-                      with
-                      | Some { evidence = Wire_runtime.Evidence_recorded p; _ } ->
-                          Some p.post_id
-                      | Some
-                          {
-                            evidence =
-                              Wire_runtime.Evidence_pending
-                              | Wire_runtime.Evidence_absent;
-                            _;
-                          }
-                      | None -> (
-                          match
-                            Runtime_store.historical_evidence_for_run
-                              ~run_id:run.run_id m.runtime
-                          with
-                          | Some ev -> Some ev.post_id
-                          | None -> None)
-                    in
-                    match post_id_opt with
-                    | Some post_id ->
-                        Enter_dispatch
-                          [
-                            Cmd.Http_get
-                              {
-                                epoch = m.epoch;
-                                req = Cmd.Get_fusion_board_evidence { post_id };
-                              };
-                          ]
-                    | None -> Enter_toggle_zoom
-                  else Enter_toggle_zoom)
           | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
               (* The catalog lists installed packages only; there is no folder
                  to walk into (#56655). *)
@@ -5319,7 +5279,6 @@ let estimated_viewport_rows (m : Model.t) =
           match m.runtime.active_tab with
           | Nav.Runtime_efficiency_spend -> max 4 ((rows - 10) * 40 / 100)
           | Nav.Runtime_tools_usage -> max 4 (rows - 16)
-          | Nav.Runtime_fusion
           | Nav.Runtime_connectors
           | Nav.Runtime_addons_browser ->
               max 4 (rows - 14)
@@ -5758,262 +5717,6 @@ type styled_line = {
 }
 
 let styled_line ?(tone = Line_plain) text = { tone; text }
-
-let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
-  let w = max 1 width in
-  let lines = ref [] in
-  let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
-  let push_wrapped prefix text =
-    List.iter push (wrap_prefixed_lines ~width:w ~prefix text)
-  in
-  let detail_opt = Runtime_store.fusion_detail_for ~run_id m.runtime in
-  let registry_run =
-    Option.bind (Observed.to_option m.runtime.fusion_runs)
-      (List.find_opt
-         (fun (r : Wire_runtime.fusion_run) -> String.equal r.run_id run_id))
-  in
-  let run_opt =
-    let listed_run () =
-      List.find_opt
-        (fun (r : Wire_runtime.fusion_run) -> String.equal r.run_id run_id)
-        (Runtime_store.filtered_fusion_runs m.runtime)
-    in
-    match registry_run with
-    | Some ({ status = (Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _); _ } as run) ->
-        Some run
-    | Some ({ status = Wire_runtime.Fusion_running; _ } as run) ->
-        (match detail_opt with
-        | Some { run = ({ status = (Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _); _ } as terminal); _ } ->
-            Some terminal
-        | Some { run = { status = Wire_runtime.Fusion_running; _ }; _ }
-        | None -> Some run)
-    | None ->
-        (match listed_run () with
-        | Some _ as observed -> observed
-        | None -> Option.map (fun (d : Wire_runtime.fusion_run_detail) -> d.run) detail_opt)
-  in
-  (match m.runtime.fusion_replay with
-  | Some (Wire_runtime.Replay_incomplete { reason; lines_read; malformed_lines }) ->
-      push ~tone:Line_warn
-        (Printf.sprintf "[REPLAY WARNING] incomplete (%s) · %d lines · %d malformed"
-           reason lines_read malformed_lines)
-  | Some (Wire_runtime.Replay_complete { malformed_lines; dropped_running; _ })
-    when malformed_lines > 0 || dropped_running > 0 ->
-      push ~tone:Line_warn
-        (Printf.sprintf "[REPLAY NOTICE] %d malformed · %d dropped running"
-           malformed_lines dropped_running)
-  | Some (Wire_runtime.Replay_complete _ | Wire_runtime.Replay_not_replayed | Wire_runtime.Replay_absent)
-  | None -> ());
-  (match run_opt with
-  | None -> push ("Run " ^ run_id ^ " (loading...)")
-  | Some r ->
-      let st =
-        match r.status with
-        | Wire_runtime.Fusion_running ->
-            (match (registry_run, m.freshness.observer) with
-            | Some _, Health.Live _ when not (Observed.is_stale m.runtime.fusion_runs) ->
-                "running"
-            | None, Health.Live _
-            | Some _, Health.Live _
-            | (None | Some _),
-              (Health.Connecting | Health.Reconnecting _ | Health.Stale _
-              | Health.Disconnected _ | Health.Workspace_mismatch _) ->
-                "running (last observed)")
-        | Wire_runtime.Fusion_completed -> "completed"
-        | Wire_runtime.Fusion_failed { code; error } ->
-            Printf.sprintf "failed (%s: %s)" code
-              (Chat_transcript.scrub_secrets_in_text error)
-      in
-      push
-        (Printf.sprintf "Run: %s · Keeper: %s · Preset: %s · Topology: %s"
-           r.run_id r.keeper r.preset
-           (Wire_runtime.fusion_topology_to_string r.topology));
-      (match r.status with
-      | Wire_runtime.Fusion_running ->
-          push (Printf.sprintf "Status: %s · Stage: %s" st r.stage)
-      | Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _ ->
-          push_wrapped "Status: " st;
-          Option.iter
-            (fun finished ->
-              if finished >= r.started_at_unix then
-                push
-                  ("Duration: "
-                   ^ Format_val.format_duration_s (finished -. r.started_at_unix)))
-            r.finished_at_unix);
-      Option.iter
-        (fun dec -> push ("Decision: " ^ Chat_transcript.scrub_secrets_in_text dec))
-        r.decision;
-      Option.iter
-        (fun sum -> push_wrapped "Summary: " (Chat_transcript.scrub_secrets_in_text sum))
-        r.summary);
-  let evidence_post_opt, reloaded_board_post =
-    let detail_post_opt =
-      match detail_opt with
-      | Some { evidence = Wire_runtime.Evidence_recorded p; _ } -> Some p
-      | Some
-          {
-            evidence = Wire_runtime.Evidence_pending | Wire_runtime.Evidence_absent;
-            _;
-          }
-      | None -> None
-    in
-    let linked_post_id_opt =
-      match detail_post_opt with
-      | Some p when not (String.equal (String.trim p.post_id) "") ->
-          Some p.post_id
-      | Some _ | None ->
-          Option.map
-            (fun (h : Wire_runtime.fusion_historical_evidence) -> h.post_id)
-            (Runtime_store.historical_evidence_for_run ~run_id m.runtime)
-    in
-    let reloaded_opt =
-      Option.bind linked_post_id_opt (fun post_id ->
-          Runtime_store.fusion_board_evidence_for ~post_id m.runtime)
-    in
-    match reloaded_opt with
-    | Some p -> (Some p, true)
-    | None -> (detail_post_opt, false)
-  in
-  (match detail_opt, evidence_post_opt with
-  | _, Some ev ->
-      push ~tone:Line_section
-        "Pipeline: Question -> Panel -> Judge -> Evidence";
-      push
-        (Printf.sprintf "Board Evidence: %s (%s)%s" ev.post_id ev.title
-           (if reloaded_board_post then " [board]" else ""));
-      Option.iter
-        (fun q -> push_wrapped "Question: " (Chat_transcript.scrub_secrets_in_text q))
-        ev.question;
-      if ev.panel <> [] then (
-        push ~tone:Line_section
-          (Printf.sprintf "Panel (%d)" (List.length ev.panel));
-        List.iter
-          (fun (pe : Wire_runtime.fusion_panel_entry) ->
-            let st, tone =
-              match pe.status with
-              | `Answered -> ("OK", Line_ok)
-              | `Failed -> ("FAIL", Line_error)
-            in
-            let toks =
-              match pe.input_tokens, pe.output_tokens with
-              | Some i, Some o -> Printf.sprintf " (%di/%do tok)" i o
-              | _ -> ""
-            in
-            push ~tone (Printf.sprintf "  [%s] %s%s" st pe.model toks);
-            (match pe.answer with
-            | Some a when not (String.equal (String.trim a) "") ->
-                push_wrapped "    " (Chat_transcript.scrub_secrets_in_text a)
-            | Some _ | None -> ());
-            match pe.reason_code, pe.reason_detail with
-            | Some c, Some d ->
-                push_wrapped ("    err(" ^ c ^ "): ")
-                  (Chat_transcript.scrub_secrets_in_text d)
-            | Some c, None -> push ("    err: " ^ c)
-            | None, Some d ->
-                push_wrapped "    err: " (Chat_transcript.scrub_secrets_in_text d)
-            | None, None -> ())
-          ev.panel);
-      if ev.seat_routes <> [] then (
-        push ~tone:Line_section
-          (Printf.sprintf "Seat Routing (%d)"
-             (List.length ev.seat_routes));
-        List.iter
-          (fun (sr : Wire_runtime.fusion_seat_route) ->
-            let ans = Option.value ~default:"-" sr.answered_by in
-            let role =
-              match sr.judge_role with Some r -> "/" ^ r | None -> ""
-            in
-            push
-              (Printf.sprintf "  %s%s [%s] route=%s -> %s" sr.phase role sr.seat
-                 sr.route ans);
-            List.iter
-              (fun (att : Wire_runtime.fusion_seat_attempt) ->
-                push_wrapped
-                  (Printf.sprintf "    fallback fail %s [%s]: " att.runtime
-                     att.code)
-                  (Chat_transcript.scrub_secrets_in_text att.detail))
-              sr.failed_attempts)
-          ev.seat_routes);
-      push ~tone:Line_section "Judge Synthesis";
-      (match ev.judge_status, ev.judge_decision with
-      | Some st, Some dec ->
-          push (Printf.sprintf "  status=%s · decision=%s" st dec)
-      | Some st, None -> push ("  status=" ^ st)
-      | None, Some dec -> push ("  decision=" ^ dec)
-      | None, None -> ());
-      Option.iter
-        (fun f -> push_wrapped "  failure: " (Chat_transcript.scrub_secrets_in_text f))
-        ev.judge_failure;
-      Option.iter
-        (fun s -> push_wrapped "  synthesis: " (Chat_transcript.scrub_secrets_in_text s))
-        ev.judge_synthesis;
-      Option.iter
-        (fun a -> push_wrapped "  resolved: " (Chat_transcript.scrub_secrets_in_text a))
-        ev.judge_resolved_answer;
-      if ev.judges <> [] then
-        List.iter
-          (fun (j : Wire_runtime.fusion_judge_node) ->
-            let el =
-              match j.elapsed_s with
-              | Some s -> Printf.sprintf " %.1fs" s
-              | None -> ""
-            in
-            let to_s =
-              match j.timed_out with Some true -> " TIMEOUT" | _ -> ""
-            in
-            push
-              (Printf.sprintf "  judge[%s] %s: %s (%di/%do%s%s)" j.role
-                 j.identity j.status j.input_tokens j.output_tokens el to_s);
-            Option.iter
-              (fun s -> push_wrapped "    " (Chat_transcript.scrub_secrets_in_text s))
-              j.synthesis;
-            Option.iter
-              (fun e -> push_wrapped "    err: " (Chat_transcript.scrub_secrets_in_text e))
-              j.error)
-          ev.judges;
-      (match ev.tool_trace with
-      | Some tr ->
-          push ~tone:Line_section
-            (Printf.sprintf "Tool Trace (%s · %d events · %d dropped)"
-               tr.status tr.events_count tr.dropped_events);
-          if tr.observed_actors <> [] then
-            push ("  actors: " ^ String.concat ", " tr.observed_actors);
-          List.iter
-            (fun g -> push ("  gap: " ^ Chat_transcript.scrub_secrets_in_text g))
-            tr.gaps;
-          List.iter
-            (fun (event : Wire_runtime.fusion_tool_event_preview) ->
-              push ("  · " ^ Chat_transcript.scrub_secrets_in_text event.summary);
-              Option.iter
-                (fun (output : Wire_runtime.fusion_tool_output_preview) ->
-                  push_wrapped "    " (Chat_transcript.scrub_secrets_in_text output.text);
-                  if output.truncated then push "    (output preview truncated)")
-                event.output)
-            tr.events_preview
-      | None -> ());
-      if
-        ev.panel = []
-        && Option.is_none ev.judge_synthesis
-        && not (String.equal (String.trim ev.body) "")
-      then (
-        push ~tone:Line_section "Board Body";
-        List.iter (fun ln -> push ln)
-          (wrap_lines ~width:w (Chat_transcript.scrub_secrets_in_text ev.body)))
-  | Some { evidence = Wire_runtime.Evidence_pending; _ }, None ->
-      push "Evidence: Board publication pending"
-  | Some { evidence = Wire_runtime.Evidence_absent; _ }, None -> (
-      match Runtime_store.historical_evidence_for_run ~run_id m.runtime with
-      | Some hist ->
-          push
-            (Printf.sprintf
-               "Historical Board Evidence available: %s (%s) — press [e] or \
-                [Enter] to load"
-               hist.post_id hist.title)
-      | None -> push "Evidence: absent")
-  | Some { evidence = Wire_runtime.Evidence_recorded _; _ }, None
-  | None, None ->
-      ());
-  List.rev !lines
 
 let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
   let w = max 20 width in
@@ -8895,20 +8598,6 @@ let runtime_detail_max_scroll (m : Model.t) =
           in
           tool_series_buckets_max_scroll ~bp ~model:m ~rect:body_rect ~buckets_n
       | Runtime_store.Tools_catalog_tree -> 0)
-  | Nav.Runtime_fusion -> (
-      match Runtime_store.selected_fusion_run m.runtime with
-      | None -> 0
-      | Some run ->
-          let right_rect =
-            detail_rect_for ~left_ratio:0.44 ~top_ratio:0.46 body_rect
-          in
-          let rc = ui_card_inner right_rect |> ui_pad_content ~bp in
-          if Rect.is_empty rc then 0
-          else
-            let total =
-              List.length (fusion_detail_lines ~width:rc.w m ~run_id:run.run_id)
-            in
-            max 0 (total - max 1 rc.h))
   | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
       match Runtime_store.selected_addon_catalog_entry m.runtime with
       | Some (Wire_runtime.Catalog_package { manifest_path; _ }) -> (
@@ -9231,7 +8920,6 @@ let runtime_pane_max_scroll ~pane_index (m : Model.t) =
     | Nav.Runtime_quotas_credits
     | Nav.Runtime_efficiency_spend
     | Nav.Runtime_failover_lanes
-    | Nav.Runtime_fusion
     | Nav.Runtime_connectors
     | Nav.Runtime_addons_browser ->
         runtime_detail_max_scroll m

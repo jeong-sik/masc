@@ -1,5 +1,5 @@
-(** [[5] Runtime] workspace renderer (7 sub-tabs: Quotas & Credits, Efficiency
-    & Spend, Failover Lanes, Fusion, Tools & Usage, Connectors, Addons &
+(** [[5] Runtime] workspace renderer (6 sub-tabs: Quotas & Credits, Efficiency
+    & Spend, Failover Lanes, Tools & Usage, Connectors, Addons &
     Browser) plus Runtime inspector ([Tool] / [Skill] / [Exact Run]) renderer.
 
     Strictly observation-only ([constitution.xml#budget_gate]) and

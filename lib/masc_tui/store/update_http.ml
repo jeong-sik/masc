@@ -120,14 +120,6 @@ let refresh_sandboxes_fallback ~now (m : Model.t) =
     { m with infra = Model.sandboxes_from_roster ~now m }
   else m
 
-let fusion_detail_matches_active (m : Model.t) run_id =
-  match Model.active_inspector m with
-  | Some _ -> false
-  | None -> (
-      match Runtime_store.selected_fusion_run m.runtime with
-      | Some sel -> String.equal sel.run_id run_id
-      | None -> true)
-
 let addon_preview_matches_active (m : Model.t) manifest_path =
   match Runtime_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_runtime.Catalog_package { manifest_path = cur; _ }) ->
@@ -2987,24 +2979,6 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with exact_lane_runs = settle_failed_read x.exact_lane_runs })))
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
-  | Msg.Reply_fusion_launch (Ok ()) ->
-      let runtime = Runtime_store.clear_fusion_draft m.runtime in
-      let next =
-        { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_success
-             (Say.make ~ko:"퓨전 패널 실행 요청됨" ~en:"Fusion run launched")
-      in
-      (next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_fusion_runs } ])
-  | Msg.Reply_fusion_launch (Error err) ->
-      let runtime = Runtime_store.set_fusion_submitting false m.runtime in
-      let next, cmds =
-        record_http_incident ~now ~source:(Health.Source_runtime "fusion")
-          ~context:(Say.make ~ko:"퓨전 실행" ~en:"Fusion launch")
-          err { m with runtime }
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
   | Msg.Reply_tool_series (Ok series) ->
       let next =
         {
@@ -3539,160 +3513,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       Model.with_toast ~now ~level:Model.Toast_error summary { m with inline_modal; incidents }, []
   (* --- Wave 3 Replies --- *)
-  | Msg.Reply_fusion_runs_snapshot (Ok snap) ->
-      let runtime =
-        Runtime_store.apply_fusion_runs_snapshot ~observed_at:now snap m.runtime
-      in
-      let next = { m with runtime } in
-      let selected_run =
-        if Nav.equal_workspace next.nav.workspace Nav.Runtime
-           && Nav.equal_runtime_tab next.runtime.active_tab Nav.Runtime_fusion
-        then
-          match Model.active_inspector next with
-          | None -> Runtime_store.selected_fusion_run next.runtime
-          | Some _ ->
-            List.find_opt
-              (fun (run : Wire_runtime.fusion_run) ->
-                fusion_detail_matches_active next run.run_id)
-              snap.runs
-        else None
-      in
-      let detail_cmds =
-          match selected_run with
-          | Some run -> (
-              if
-                Runtime_store.is_retained_fusion_run ~run_id:run.run_id
-                  next.runtime
-              then
-                let need_detail =
-                  match
-                    Runtime_store.fusion_detail_for ~run_id:run.run_id
-                      next.runtime
-                  with
-                  | None -> true
-                  | Some detail ->
-                      (match (detail.run.status, run.status) with
-                      | Wire_runtime.Fusion_running,
-                        (Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _) ->
-                          true
-                      | Wire_runtime.Fusion_running, Wire_runtime.Fusion_running
-                      | (Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _),
-                        (Wire_runtime.Fusion_running | Wire_runtime.Fusion_completed
-                        | Wire_runtime.Fusion_failed _) ->
-                          false)
-                in
-                if need_detail then
-                  [
-                    Cmd.Http_get
-                      {
-                        epoch = next.epoch;
-                        req = Cmd.Get_fusion_run_detail { run_id = run.run_id };
-                      };
-                  ]
-                else []
-              else
-                match
-                  Runtime_store.historical_evidence_for_run ~run_id:run.run_id
-                    next.runtime
-                with
-                | Some hist
-                  when Option.is_none
-                         (Runtime_store.fusion_board_evidence_for
-                            ~post_id:hist.post_id next.runtime) ->
-                    [
-                      Cmd.Http_get
-                        {
-                          epoch = next.epoch;
-                          req =
-                            Cmd.Get_fusion_board_evidence
-                              { post_id = hist.post_id };
-                        };
-                    ]
-                | Some _ | None -> [])
-          | None -> []
-      in
-      (next, detail_cmds)
-  | Msg.Reply_fusion_runs_snapshot (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with fusion_runs = settle_failed_read x.fusion_runs })))
-        ~source:Health.Source_client_http ~ko:"퓨전 실행 목록 조회"
-        ~en:"Fusion runs fetch" err
-  | Msg.Reply_fusion_run_detail { run_id; result = Ok detail } ->
-      if not (fusion_detail_matches_active m run_id) then (m, [])
-      else
-        ( {
-            m with
-            runtime =
-              Runtime_store.apply_fusion_detail ~observed_at:now ~run_id detail
-                m.runtime;
-          }
-        , [] )
-  | Msg.Reply_fusion_run_detail { run_id; result = Error err } -> (
-      match err with
-      | Msg.Workspace_mismatch _ ->
-          err_reply ~fail:Fun.id ~source:Health.Source_client_http
-            ~ko:"퓨전 상세 조회" ~en:"Fusion detail fetch" err
-      | Msg.Http_error { status = 404; _ } -> (m, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
-          if not (fusion_detail_matches_active m run_id) then (m, [])
-          else
-            read_err_reply
-              ~fail:
-                (fun { settle_failed_read } ->
-                  (on_runtime (fun (x : Runtime_store.t) ->
-                     { x with fusion_detail = settle_failed_read x.fusion_detail })))
-              ~source:Health.Source_client_http ~ko:"퓨전 상세 조회"
-              ~en:"Fusion detail fetch" err)
-  | Msg.Reply_fusion_config (Ok cfg) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_fusion_config ~observed_at:now cfg m.runtime;
-        }
-      , [] )
-  | Msg.Reply_fusion_config (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          let runtime =
-            Runtime_store.mark_fusion_config_denied ~at:now
-              ~reason:(Msg.http_error_detail err) m.runtime
-          in
-          ({ m with runtime }, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with fusion_config = settle_failed_read x.fusion_config })))
-            ~source:Health.Source_client_http ~ko:"퓨전 설정 조회"
-            ~en:"Fusion config fetch" err)
-  | Msg.Reply_fusion_board_evidence { post_id; result = Ok post } ->
-      let runtime =
-        Runtime_store.apply_fusion_board_evidence ~observed_at:now ~post_id post
-          m.runtime
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:("보드 증거 로드됨: " ^ post_id)
-             ~en:("Loaded board evidence: " ^ post_id))
-          { m with runtime }
-      , [] )
-  | Msg.Reply_fusion_board_evidence { post_id = _; result = Error err } ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               {
-                 x with
-                 fusion_board_evidence =
-                   settle_failed_read x.fusion_board_evidence;
-               })))
-        ~source:Health.Source_client_http ~ko:"퓨전 보드 증거 조회"
-        ~en:"Fusion board evidence fetch" err
   | Msg.Reply_harness_health_started since_ns ->
       Update_http_work.harness_health_started since_ns m
   | Msg.Reply_harness_health result ->

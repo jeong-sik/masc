@@ -82,7 +82,7 @@ type route_access =
           mutations such as [POST /api/v1/tools/masc_schedule_create]. *)
   | Member_read
       (** Human Admin or Worker (Session or PAT); Service credentials denied
-          with {!Human_credential_required}. Covers Board, Fusion runs,
+          with {!Human_credential_required}. Covers Board,
           published artifacts, and keeper-scoped memory diff. *)
   | Keeper_operator_decision
       (** Keeper Ask and held tool decisions: account Admin with {!Session}. *)

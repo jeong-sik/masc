@@ -21,10 +21,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_artifact_detail _
   | Cmd.Get_board_feed _
   | Cmd.Get_board_hearths
-  | Cmd.Get_board_thread _
-  | Cmd.Get_fusion_runs
-  | Cmd.Get_fusion_run_detail _
-  | Cmd.Get_fusion_board_evidence _ ->
+  | Cmd.Get_board_thread _ ->
       Rbac.Member_read
   | Cmd.Get_memory_diff { keeper; _ } ->
       if Option.is_some keeper then Rbac.Member_read else Rbac.Workspace_read
@@ -60,7 +57,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* The operator's account usage (RFC operator-quota-under-accounts §4.2). *)
   | Cmd.Get_runtime_accounts
   | Cmd.Get_runtime_metrics
-  | Cmd.Get_fusion_config
   | Cmd.Get_skill_editor_sources
   | Cmd.Get_skill_editor_tools
   | Cmd.Get_async_requests
@@ -194,7 +190,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_board_vote _
   | Cmd.Post_board_comment_vote _
   | Cmd.Post_mcp_tools_list _
-  | Cmd.Post_fusion_launch _
   | Cmd.Post_keeper_turn_interrupt _
   | Cmd.Post_lane_addon_action _
   | Cmd.Post_lane_addon_observe _
@@ -336,7 +331,6 @@ let route_access_of_runtime_tab : Nav.runtime_tab -> Rbac.route_access =
   | Nav.Runtime_failover_lanes
   | Nav.Runtime_tools_usage
   | Nav.Runtime_efficiency_spend
-  | Nav.Runtime_fusion
   | Nav.Runtime_connectors
   | Nav.Runtime_addons_browser ->
       Rbac.Workspace_read
@@ -361,7 +355,6 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Task_transition_form _
   | Nav.Goal_upsert_form _
   | Nav.Goal_drop _
-  | Nav.Fusion_launch_form
   | Nav.Addon_invoke_action _
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
@@ -643,7 +636,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Context_primary_action
   | Keymap.Board_vote _
   | Keymap.Cycle_hearth_or_overrule
-  | Keymap.Launch_fusion
+  | Keymap.Find_or_show_facts
   | Keymap.Interrupt_turn ->
       Rbac.Workspace_write
   | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
@@ -711,7 +704,6 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
               if Option.is_some (Runtime_store.active_setup_login_id m.runtime)
               then Rbac.Provider_login
               else Rbac.Admin_only
-          | Nav.Runtime_fusion -> Rbac.Workspace_read
           | Nav.Runtime_connectors
           | Nav.Runtime_addons_browser
           | Nav.Runtime_tools_usage
@@ -732,7 +724,7 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
               Rbac.Admin_only)
       | Nav.Infra | Nav.Pulse -> Rbac.Admin_only)
 
-let launch_fusion_access (m : Model.t) : Rbac.route_access =
+let find_or_show_facts_access (m : Model.t) : Rbac.route_access =
   match Model.active_inspector m with
   | Some
       ( Nav.Verification_inspector _
@@ -863,7 +855,6 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           | Nav.Runtime_failover_lanes
           | Nav.Runtime_tools_usage
           | Nav.Runtime_efficiency_spend
-          | Nav.Runtime_fusion
           | Nav.Runtime_connectors ->
               Rbac.Workspace_write)
       | Nav.Pulse | Nav.Infra -> Rbac.Workspace_write)
@@ -1034,7 +1025,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   match act with
   | Keymap.Fast_approve_top | Keymap.Fast_deny_top -> snd (fast_approval_target m)
   | Keymap.Edit_or_export -> edit_or_export_access m
-  | Keymap.Launch_fusion -> launch_fusion_access m
+  | Keymap.Find_or_show_facts -> find_or_show_facts_access m
   | Keymap.Probe_sandbox -> probe_sandbox_access m
   | Keymap.Create_new -> create_new_access m
   | Keymap.Context_primary_action -> context_primary_action_access m

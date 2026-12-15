@@ -1160,7 +1160,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     drafts = Drafts.set_active_keeper "alpha" m0.drafts;
   }
 
-(* ---------- 1. Axis A x C: 34 Screen/Dive Contexts x 20 Keys = 680 Cases ---------- *)
+(* ---------- 1. Axis A x C: Screen/Dive Contexts x Keys ---------- *)
 
 let test_axis_a_screen_dive_matrix () =
   let base = populated_model ~cols:140 ~rows:40 () in
@@ -1261,11 +1261,6 @@ let test_axis_a_screen_dive_matrix () =
           (with_ws Nav.Runtime base) with
           runtime =
             Runtime_store.set_tab Nav.Runtime_failover_lanes base.runtime;
-        } );
-      ( "Runtime/Fusion/Wide"
-      , {
-          (with_ws Nav.Runtime base) with
-          runtime = Runtime_store.set_tab Nav.Runtime_fusion base.runtime;
         } );
       ( "Runtime/Tools/Wide"
       , {
@@ -1410,7 +1405,7 @@ let test_axis_a_screen_dive_matrix () =
       ("x", char_key "x");
     ]
   in
-  Alcotest.(check int) "Axis A contexts" 38 (List.length contexts);
+  Alcotest.(check int) "Axis A contexts" 37 (List.length contexts);
   Alcotest.(check int) "Axis C keys" 20 (List.length keys);
   List.iter
     (fun (ctx_name, (m : Model.t)) ->
@@ -1556,20 +1551,10 @@ let test_axis_a_screen_dive_matrix () =
                 true
                 (m'.runtime.browser_right_focus = m.runtime.browser_right_focus)
           end;
-          (* Invariant 6: Zero 'f' Fusion bleed outside Runtime_failover_lanes / Runtime_fusion *)
-          if String.equal kname "f" then begin
-            let is_failover_or_fusion =
-              Option.is_none dive_before
-              && Nav.equal_workspace m.nav.workspace Nav.Runtime
-              && (Nav.equal_runtime_tab m.runtime.active_tab
-                    Nav.Runtime_failover_lanes
-                  || Nav.equal_runtime_tab m.runtime.active_tab
-                       Nav.Runtime_fusion)
-            in
-            if not is_failover_or_fusion then
-              Alcotest.(check bool) (tag ^ " 'f' never bleeds Fusion modal") true
-                (Option.is_none m'.inline_modal)
-          end;
+          (* Invariant 6: [f] has no modal on Runtime tabs. *)
+          if String.equal kname "f" && Nav.equal_workspace m.nav.workspace Nav.Runtime then
+            Alcotest.(check bool) (tag ^ " Runtime [f] leaves modals closed") true
+              (Option.is_none m'.inline_modal);
           (* Invariant 7: Zero 'n' modal bleed onto invalid tabs *)
           if String.equal kname "n" then begin
             let is_valid_n =
@@ -2726,7 +2711,7 @@ let test_journeys_tab_multipane_dives_safety () =
     }
   in
   let m_rt_ko_f, _ = step m_rt_ko (char_key "ㄹ") in
-  Alcotest.(check bool) "J24 Korean 'ㄹ' replays 'f' -> opens Fusion modal" true
+  Alcotest.(check bool) "J24 Korean 'ㄹ' replays 'f' -> leaves Runtime modals closed" false
     (Option.is_some m_rt_ko_f.inline_modal);
 
   (* J25: Inline_action Up/Down/Tab cycle fields while Home/End/Left/Right do NOT hijack active_field + Queue_context '['/']' *)
@@ -6002,7 +5987,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
         - ALL 4 Knowledge tabs via '3' + ']'*n
         - ALL 3 Keepers fleet modes via '4' + ']'*n
         - ALL Keeper tabs in BOTH Split right pane ('4' + Tab + ']'*n) AND Focus Mode ('4' + Enter + ']'*n)
-        - ALL 7 Runtime tabs via '5' + ']'*n
+        - ALL 6 Runtime tabs via '5' + ']'*n
         - ALL 3 Infra tabs via '6' + ']'*n
         - ALL overlays: Settings (all 7 tabs via ',' + ']'*n), Incidents ('I'),
           Queue_context (all 3 tabs via Ctrl+T + ']'*n), Help ('?'), Palette (Ctrl+K) *)
@@ -6061,7 +6046,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
        ~count:(List.length Nav.all_keeper_tabs)
        ~extract:(fun m -> m.fleet.keeper_dive_tab)
        ~equal:Nav.equal_keeper_tab);
-  Alcotest.(check int) "100% of 7 Runtime tabs reachable via keyboard"
+  Alcotest.(check int) "100% of 6 Runtime tabs reachable via keyboard"
     (List.length Nav.all_runtime_tabs)
     (reach_subtabs ~start_key:[ char_key "5" ]
        ~count:(List.length Nav.all_runtime_tabs)
@@ -6105,7 +6090,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
   (* 2. Left Navigation Sidebar 100% reachability sweep: 'b' + Down*n + Enter for EVERY menu item! *)
   let menu_items = Nav.all_menu_items in
   let n_menu = List.length menu_items in
-  Alcotest.(check int) "Left Navigation Sidebar has all 34 unified targets" 34
+  Alcotest.(check int) "Left Navigation Sidebar has all 33 unified targets" 33
     n_menu;
   let has_menu_target pred =
     List.exists (fun (it : Nav.menu_item) -> pred it.target) menu_items
@@ -6830,89 +6815,6 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let valid_hash =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
-  (* 1. Surface 1: Fusion detail stale run_id guard + zoomed Runtime_fusion scroll bounds *)
-  let mk_fusion_run id : Wire_runtime.fusion_run =
-    {
-      run_id = id;
-      keeper = "alpha";
-      preset = "consensus";
-      topology = Wire_runtime.Judge_of_judges;
-      started_at_unix = 1795253000.0;
-      finished_at_unix = Some 1795253050.0;
-      status = Wire_runtime.Fusion_completed;
-      stage = "done";
-      decision = Some "adopt";
-      summary = Some "Converged";
-    }
-  in
-  let long_panel =
-    List.init 25 (fun i : Wire_runtime.fusion_panel_entry ->
-        {
-          model = Printf.sprintf "model-%d" i;
-          status = `Answered;
-          answer = Some (Printf.sprintf "Detailed answer paragraph #%d for scroll testing." i);
-          input_tokens = Some 500;
-          output_tokens = Some 120;
-          reason_code = None;
-          reason_detail = None;
-        })
-  in
-  let fusion_detail : Wire_runtime.fusion_run_detail =
-    {
-      run = mk_fusion_run "run-A";
-      evidence =
-        Wire_runtime.Evidence_recorded
-          {
-            post_id = "p-ev-A";
-            title = "Evidence A";
-            author = "alpha";
-            body = "Body A";
-            question = Some "Q?";
-            panel = long_panel;
-            judge_status = Some "completed";
-            judge_decision = Some "adopt";
-            judge_synthesis = Some "Synthesis A";
-            judge_resolved_answer = None;
-            judge_failure = None;
-            judges = [];
-            seat_routes = [];
-            tool_trace = None;
-          };
-    }
-  in
-  let rt_fus =
-    base.runtime
-    |> Runtime_store.set_tab Nav.Runtime_fusion
-    |> Runtime_store.apply_fusion_runs ~observed_at:t0
-         [ mk_fusion_run "run-A"; mk_fusion_run "run-B" ]
-    |> Runtime_store.apply_fusion_detail ~observed_at:t0 ~run_id:"run-A"
-         fusion_detail
-  in
-  Alcotest.(check bool) "Fusion detail matches run-A" true
-    (Option.is_some (Runtime_store.fusion_detail_for ~run_id:"run-A" rt_fus));
-  Alcotest.(check bool) "Stale run_id guard rejects run-A detail for run-B" true
-    (Option.is_none (Runtime_store.fusion_detail_for ~run_id:"run-B" rt_fus));
-  let m_fzoom =
-    {
-      base with
-      runtime = rt_fus;
-      nav =
-        {
-          base.nav with
-          workspace = Nav.Runtime;
-          zoomed = true;
-          pane_index = 0;
-        };
-    }
-  in
-  let m_fzoom_end, _ = step m_fzoom (mk_key Keymap.Input.End) in
-  let m_fzoom_extra, _ = step m_fzoom_end (mk_key Keymap.Input.Down) in
-  Alcotest.(check bool) "zoomed Runtime_fusion End scrolls > 0" true
-    (m_fzoom_end.runtime.detail_scroll_offset > 0);
-  Alcotest.(check int) "zoomed Runtime_fusion Down past End stays clamped"
-    m_fzoom_end.runtime.detail_scroll_offset
-    m_fzoom_extra.runtime.detail_scroll_offset;
-
   (* 2. Surface 2: Work_harness valid vs invalid notes_hash pre-seeding & Verification_inspector 4 tabs *)
   let hh_snap : Wire_work.harness_health =
     {
@@ -7534,28 +7436,6 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     (modal_value "channel" (switched [ ("channel", "999") ]));
 
   (* 6. Wave 3 adversarial review regressions (#416 & #417) *)
-  (* 6a. Disjoint historical_evidence is selectable in filtered_fusion_runs *)
-  let rt_hist =
-    Runtime_store.apply_fusion_runs_snapshot ~observed_at:t0
-      {
-        generated_at = "2026-11-23T08:00:00Z";
-        replay = None;
-        historical_evidence =
-          [
-            {
-              run_id = "hist-only-run-1";
-              post_id = "p-hist-1";
-              title = "Historical Board Evidence";
-              created_at_unix = 1795253000.0;
-            };
-          ];
-        runs = [];
-      }
-      base.runtime
-  in
-  Alcotest.(check int) "disjoint historical_evidence appears in Fusion list" 1
-    (List.length (Runtime_store.filtered_fusion_runs rt_hist));
-
   (* 6b. Activity backfill deduplicates by seq and orders newest-first *)
   let act_items : Wire_infra.activity_event_item list =
     [
@@ -7702,24 +7582,6 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     ((not kc_alpha_stale.oauth_auth_denied)
      && not kc_alpha_stale.github_auth_denied);
 
-  let ev_post : Wire_runtime.fusion_evidence_post =
-    {
-      post_id = "p-ev-1";
-      title = "Ev";
-      author = "alpha";
-      body = "body";
-      question = None;
-      panel = [];
-      judge_status = None;
-      judge_decision = None;
-      judge_synthesis = None;
-      judge_resolved_answer = None;
-      judge_failure = None;
-      judges = [];
-      seat_routes = [];
-      tool_trace = None;
-    }
-  in
   let pkg_prev : Wire_runtime.addon_package_preview =
     {
       manifest_path = "addons/browser/lane.toml";
@@ -7736,35 +7598,14 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       directory = None;
     }
   in
-  let rt_denied =
-    rt_fus
-    |> Runtime_store.mark_fusion_config_denied ~at:t0 ~reason:"403"
-    |> Runtime_store.apply_fusion_board_evidence ~observed_at:t0 ~post_id:"p-ev-1"
-         ev_post
+  let rt_preview =
+    base.runtime
     |> Runtime_store.apply_addon_package_preview ~observed_at:t0
          ~manifest_path:"addons/browser/lane.toml" pkg_prev
   in
-  let m_fus_denied =
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Runtime };
-      runtime = rt_denied;
-    }
-  in
-  Alcotest.(check bool) "fusion_config_auth_denied blocks force=false" false
-    (has_cmd
-       (function Cmd.Http_get { req = Cmd.Get_fusion_config; _ } -> true | _ -> false)
-       (View_fetches.fetches_for_current_view ~force:false m_fus_denied));
-  Alcotest.(check bool) "fusion_config_auth_denied bypassed when force=true" true
-    (has_cmd
-       (function Cmd.Http_get { req = Cmd.Get_fusion_config; _ } -> true | _ -> false)
-       (View_fetches.fetches_for_current_view ~force:true m_fus_denied));
-  let rt_stale = Runtime_store.mark_stale_all rt_denied in
-  Alcotest.(check bool) "Runtime_store.mark_stale_all clears fusion_config_auth_denied & marks preview/evidence stale"
-    true
-    ((not rt_stale.fusion_config_auth_denied)
-     && is_stale_value rt_stale.fusion_board_evidence
-     && is_stale_value rt_stale.addon_package_preview);
+  let rt_stale = Runtime_store.mark_stale_all rt_preview in
+  Alcotest.(check bool) "Runtime_store.mark_stale_all marks addon preview stale" true
+    (is_stale_value rt_stale.addon_package_preview);
 
   Alcotest.(check bool) "verification_evidence_auth_denied blocks force=false" false
     (has_cmd
@@ -7802,30 +7643,6 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
          | Cmd.Http_get { req = Cmd.Get_verification_evidence _; _ } -> true
          | _ -> false)
        (View_fetches.fetches_for_current_view ~force:false m_vdive_nr));
-  let m_fzoom_nr =
-    { m_fzoom with runtime = { m_fzoom.runtime with fusion_detail = non_retry_fail } }
-  in
-  Alcotest.(check bool) "zoomed Runtime_fusion non-retryable fail skips force=false refetch"
-    false
-    (has_cmd
-       (function
-         | Cmd.Http_get { req = Cmd.Get_fusion_run_detail _; _ } -> true
-         | _ -> false)
-       (View_fetches.fetches_for_current_view ~force:false m_fzoom_nr));
-  let m_rfus_nr =
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Runtime };
-      runtime = { rt_fus with fusion_detail = non_retry_fail };
-    }
-  in
-  Alcotest.(check bool) "Runtime_fusion non-retryable fail skips force=false refetch"
-    false
-    (has_cmd
-       (function
-         | Cmd.Http_get { req = Cmd.Get_fusion_run_detail _; _ } -> true
-         | _ -> false)
-       (View_fetches.fetches_for_current_view ~force:false m_rfus_nr));
   let m_rtrace_nr =
     {
       base with
@@ -10552,7 +10369,7 @@ let () =
         ] );
       ( "axis_a_screen_dive_x_keys"
       , [
-          Alcotest.test_case "38 contexts x 20 keys (760 cases)" `Quick
+          Alcotest.test_case "37 contexts x 20 keys (740 cases)" `Quick
             test_axis_a_screen_dive_matrix;
         ] );
       ( "axis_b_overlay_focus_x_isolation"

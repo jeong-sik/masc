@@ -273,7 +273,6 @@ let toggle_expand ~now (m : Model.t) =
                   (next, [])
               | Nav.Runtime_quotas_credits
               | Nav.Runtime_efficiency_spend
-              | Nav.Runtime_fusion
               | Nav.Runtime_tools_usage
               | Nav.Runtime_connectors ->
                   (m, []))

@@ -144,65 +144,6 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
             { epoch = m.epoch; req = Cmd.Get_wiki_page { page = slug } };
         ] )
 
-let open_fusion_launch_modal (m : Model.t) =
-  let draft = m.runtime.fusion_launch_draft in
-  let keeper_default =
-    match draft.keeper with
-    | Some k when not (String.equal (String.trim k) "") -> k
-    | Some _ | None ->
-        Option.value (Update_nav.resolve_target_keeper m) ~default:""
-  in
-  let topo_default =
-    match draft.topology with
-    | Some t -> Wire_runtime.fusion_topology_to_string t
-    | None -> ""
-  in
-  let preset_default =
-    match draft.preset with
-    | Some p when not (String.equal (String.trim p) "") -> p
-    | Some _ | None -> (
-        match Observed.to_option m.runtime.fusion_config with
-        | Some cfg when not (String.equal (String.trim cfg.default_preset) "")
-          ->
-            cfg.default_preset
-        | Some { presets = first :: _; _ } -> first.name
-        | Some { presets = []; _ } | None -> "")
-  in
-  open_custom_inline_modal ~kind:Nav.Fusion_launch_form m
-    [
-      {
-        key = "fusion_keeper";
-        label = Say.make ~ko:"실행 키퍼" ~en:"Keeper";
-        value = keeper_default;
-        required = true;
-        secret = false;
-      };
-      {
-        key = "fusion_prompt";
-        label = Say.make ~ko:"Fusion 프롬프트" ~en:"Fusion prompt";
-        value = draft.prompt;
-        required = true;
-        secret = false;
-      };
-      {
-        key = "fusion_topology";
-        label =
-          Say.make ~ko:"토폴로지 (선택: simple|refine|conditional|judge_of_judges)"
-            ~en:"Topology (optional: simple|refine|conditional|judge_of_judges)";
-        value = topo_default;
-        required = false;
-        secret = false;
-      };
-      {
-        key = "fusion_preset";
-        label =
-          Say.make ~ko:"프리셋 (선택 · [←→] 순환)" ~en:"Preset (optional · [←→] cycle)";
-        value = preset_default;
-        required = false;
-        secret = false;
-      };
-    ]
-
 let open_runtime_lane_create_modal (m : Model.t) =
   let m1, cmds1 = Update_nav.open_inline_modal m Nav.Runtime_lane_create in
   let rev_cmds =

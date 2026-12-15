@@ -3048,25 +3048,6 @@ let format_failover_reason (p : Wire_runtime.provider_probe_row) =
   | None, Some err -> err
   | None, None -> p.status
 
-let fusion_observation_is_stale (model : Model.t) =
-  Observed.is_stale model.runtime.fusion_runs
-  || match model.freshness.observer with
-     | Health.Live _ -> false
-     | Health.Connecting | Health.Reconnecting _ | Health.Stale _
-     | Health.Disconnected _ | Health.Workspace_mismatch _ -> true
-
-let fusion_elapsed ~now_unix ~stale (run : Wire_runtime.fusion_run) =
-  match run.status, run.finished_at_unix with
-  | Wire_runtime.Fusion_running, _ when not stale ->
-      H.format_age ~now_unix run.started_at_unix
-  | (Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _),
-    Some finished when finished >= run.started_at_unix ->
-      Format_val.format_duration_s (finished -. run.started_at_unix)
-  | Wire_runtime.Fusion_running, _
-  | (Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _),
-    (None | Some _) ->
-      Glyph.to_utf8 Glyph.Missing_unreported
-
 let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
@@ -3573,7 +3554,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp cascade_inner)
           ~theme ~lang obs
   end;
-  (* Right Column: Top = Selected Lane Inspector & Health, Bottom = Unified Exact + Fusion *)
+  (* Right Column: Top = Selected Lane Inspector & Health, Bottom = Exact Runs *)
   let insp_rect, runs_rect =
     match
       Layout.split_v_bp bp right_rect [ Layout.Ratio 0.52; Layout.Flex 1 ]
@@ -3855,17 +3836,17 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
             (Store_scroll.drop slot_skip lane.runtime_ids |> List.take avail_slot_rows)
         end
   end;
-  (* Bottom Right Card: Unified Exact Output + Fusion Panel Fan-Out *)
+  (* Bottom Right Card: Exact Output *)
   let runs_inner =
     Card.draw ~cache grid ~rect:runs_rect ~theme
       (H.card_spec
          ~hotkey:
            (Say.resolve lang
-              (Say.make ~ko:"[D] Exact 상세 · [f] 퓨전"
-                 ~en:"[D] Exact Detail · [f] Fusion"))
+              (Say.make ~ko:"[D] Exact 상세"
+                 ~en:"[D] Exact Detail"))
          (Say.resolve lang
-            (Say.make ~ko:"Exact · Fusion 실행 이력"
-               ~en:"Exact & Fusion Runs")))
+            (Say.make ~ko:"Exact 실행 이력"
+               ~en:"Exact Runs")))
   in
   let runs_content = H.pad_content ~bp runs_inner in
   if not (Rect.is_empty runs_content) then begin
@@ -3997,353 +3978,10 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
              ~rect:(Rect.make ~x:runs_content.x ~y:!y ~w:runs_content.w ~h:1)
              ~theme ~lang obs;
            incr y
-         end);
-    if !y < bot then begin
-      H.draw_divider ~grid ~rect:runs_content ~y:!y ~theme
-        ~label:(Say.resolve lang (Say.make ~ko:"Fusion 팬아웃" ~en:"Fusion Fan-Out"))
-        ();
-      incr y
-    end;
-    let stale = fusion_observation_is_stale model in
-    match rt.fusion_runs with
-    | Observed.Value { data = runs; _ } when runs <> [] ->
-        List.iter
-          (fun (f : Wire_runtime.fusion_run) ->
-            if !y < bot then begin
-              let g, tone, st_lbl =
-                match f.status with
-                | Wire_runtime.Fusion_running when stale ->
-                    (Glyph.Transport_stale, Theme.Status_attention, "Last observed")
-                | Wire_runtime.Fusion_running ->
-                    (Glyph.Live_working, Theme.Status_active, "Running · " ^ f.stage)
-                | Wire_runtime.Fusion_completed ->
-                    (Glyph.Live_healthy, Theme.Status_ok, "Completed")
-                | Wire_runtime.Fusion_failed { code; error } ->
-                    ( Glyph.Live_failing
-                    , Theme.Status_critical
-                    , Printf.sprintf "Failed (%s: %s)" code error )
-              in
-              let topo = Wire_runtime.fusion_topology_to_string f.topology in
-              let dec = match f.decision with Some d -> " · " ^ d | None -> "" in
-              let age = fusion_elapsed ~now_unix ~stale f in
-              let left_s =
-                Printf.sprintf "%s %s [%s/%s] %s%s" (Glyph.to_utf8 g) f.keeper
-                  f.preset topo st_lbl dec
-              in
-              H.put_left_right ~grid ~clip:runs_content ~x:runs_content.x
-                ~right_x:(Rect.right runs_content) ~y:!y ~min_left:6
-                ~left_style:(H.status_style ~theme tone)
-                ~right_style:(H.whisper_style ~theme ()) ~left:left_s ~right:age ();
-              incr y
-            end)
-          runs
-    | Observed.Value _ ->
-        if !y < bot then
-          ignore
-            (H.put_clipped ~grid ~clip:runs_content ~x:runs_content.x ~y:!y
-               ~max_w:runs_content.w ~style:(H.whisper_style ~theme ())
-               (Say.resolve lang
-                   (if stale then
-                      Say.make ~ko:"마지막으로 확인한 실행은 없습니다"
-                        ~en:"No runs in the last observation"
-                    else
-                      Say.make ~ko:"최근 Fusion 실행 없음" ~en:"No recent Fusion runs")))
-    | ( Observed.Loading _
-      | Observed.Absent
-      | Observed.Unreported
-      | Observed.Failed _ ) as obs ->
-        if !y < bot then
-          H.draw_observed_placeholder ~grid
-            ~rect:(Rect.make ~x:runs_content.x ~y:!y ~w:runs_content.w ~h:1)
-            ~theme ~lang obs
+         end)
   end
 
-(* --- 4. Sub-Tab 4: Fusion (1st-class sub-tab) --- *)
-
-let render_fusion ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~bp grid =
-  let lang = model.lang in
-  let rt = model.runtime in
-  let now_unix = model.freshness.last_wall_unix in
-  let runs = Runtime_store.filtered_fusion_runs rt in
-  let stale = fusion_observation_is_stale model in
-  let bar_rect, body_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ a; b ] -> (a, b)
-    | _ -> (Rect.empty, rect)
-  in
-  let running_n =
-    List.fold_left
-      (fun acc (f : Wire_runtime.fusion_run) ->
-        match f.status with
-        | Wire_runtime.Fusion_running -> acc + 1
-        | Wire_runtime.Fusion_completed | Wire_runtime.Fusion_failed _ -> acc)
-      0 runs
-  in
-  let preset_pill =
-    if rt.fusion_config_auth_denied then
-      [
-        {
-          H.label = "Presets: CanAdmin";
-          active = false;
-          tone = Some Theme.Status_attention;
-          glyph = Some Glyph.Warning_triangle;
-        };
-      ]
-    else
-      match Observed.to_option rt.fusion_config with
-      | Some cfg ->
-          [
-            {
-              H.label =
-                Printf.sprintf "Presets (%d · %s)" (List.length cfg.presets)
-                  cfg.default_preset;
-              active = false;
-              tone = Some Theme.Status_active;
-              glyph = None;
-            };
-          ]
-      | None -> []
-  in
-  let run_label, run_tone, run_glyph =
-    let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-    match rt.fusion_runs with
-    | Observed.Value _ when stale ->
-        (say ~ko:"Fusion 마지막 관측" ~en:"Fusion last observed",
-         Theme.Status_attention, Glyph.Transport_stale)
-    | Observed.Value _ ->
-        (Printf.sprintf "%s (%d · %d %s)"
-           (say ~ko:"퓨전 실행" ~en:"Fusion Runs")
-           (List.length runs) running_n (say ~ko:"진행 중" ~en:"active"),
-         (if running_n > 0 then Theme.Status_active else Theme.Status_ok),
-         (if running_n > 0 then Glyph.Live_working else Glyph.Live_healthy))
-    | Observed.Loading _ ->
-        (say ~ko:"Fusion 이력 조회 중" ~en:"Loading Fusion runs",
-         Theme.Status_historical, Glyph.Transport_reconnecting)
-    | Observed.Failed _ ->
-        (say ~ko:"Fusion 이력 조회 실패" ~en:"Fusion fetch failed",
-         Theme.Status_critical, Glyph.Live_failing)
-    | Observed.Absent | Observed.Unreported ->
-        (say ~ko:"Fusion 이력 미확인" ~en:"Fusion runs unobserved",
-         Theme.Status_historical, Glyph.Missing_unreported)
-  in
-  let exact_pill runs =
-    {
-      H.label =
-        Printf.sprintf "%s (%d)"
-          (Say.resolve lang (Say.make ~ko:"Exact 레인" ~en:"Exact Lanes"))
-          (List.length runs);
-      active = false;
-      tone = Some Theme.Status_historical;
-      glyph = None;
-    }
-  in
-  let pills =
-    [ { H.label = run_label; active = true; tone = Some run_tone;
-        glyph = Some run_glyph } ]
-    @ (Observed.to_option rt.exact_lane_runs |> Option.map exact_pill |> Option.to_list)
-    @ preset_pill
-  in
-  let zoomed_fusion = Model.is_zoomed_active model in
-  ignore
-    (H.draw_pills ~grid ~rect:bar_rect ~theme
-       ~right_hint:
-         (Say.resolve lang
-            (if zoomed_fusion then
-               Say.make ~ko:"[f] 실행" ~en:"[f] Launch"
-             else
-               Say.make ~ko:"[Tab] 전환" ~en:"[Tab] Switch"))
-       pills);
-  let left_rect, right_rect =
-    if zoomed_fusion then
-      (Rect.empty, body_rect)
-    else
-      let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.44
-          model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.46 bp body_rect
-  in
-  let left_inner =
-    Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
-         ~hotkey:(Say.resolve lang (Say.make ~ko:"[f] 실행" ~en:"[f] Launch"))
-         (Say.resolve lang (Say.make ~ko:"Fusion 팬아웃 목록" ~en:"Fusion Panel Runs")))
-  in
-  if not (Rect.is_empty left_inner) then begin
-    match rt.fusion_runs with
-    | Observed.Value _ when runs <> [] ->
-        let columns : Table.column list =
-          [
-            {
-              id = "st";
-              header = Say.make ~ko:"상태" ~en:"St";
-              priority = 0;
-              min_width = 7;
-              max_width = Some 10;
-              weight = 1;
-              align = Table.Left;
-            };
-            {
-              id = "keeper";
-              header = Say.make ~ko:"키퍼" ~en:"Keeper";
-              priority = 0;
-              min_width = 12;
-              max_width = Some 20;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "preset";
-              header = Say.make ~ko:"프리셋/토폴로지" ~en:"Preset/Topo";
-              priority = 1;
-              min_width = 12;
-              max_width = None;
-              weight = 3;
-              align = Table.Left;
-            };
-            {
-              id = "stage";
-              header = Say.make ~ko:"단계" ~en:"Stage";
-              priority = 2;
-              min_width = 8;
-              max_width = Some 14;
-              weight = 1;
-              align = Table.Left;
-            };
-            {
-              id = "age";
-              header = Say.make ~ko:"경과/소요" ~en:"Elapsed";
-              priority = 2;
-              min_width = 5;
-              max_width = Some 8;
-              weight = 1;
-              align = Table.Right;
-            };
-          ]
-        in
-        let rows =
-          List.map
-            (fun (f : Wire_runtime.fusion_run) ->
-              let g, tone, st_lbl =
-                match f.status with
-                | Wire_runtime.Fusion_running when stale ->
-                    (Glyph.Transport_stale, Theme.Status_attention, "Last")
-                | Wire_runtime.Fusion_running ->
-                    (Glyph.Live_working, Theme.Status_active, "Run")
-                | Wire_runtime.Fusion_completed ->
-                    (Glyph.Live_healthy, Theme.Status_ok, "Done")
-                | Wire_runtime.Fusion_failed _ ->
-                    (Glyph.Live_failing, Theme.Status_critical, "Fail")
-              in
-              let pt =
-                Printf.sprintf "%s / %s" f.preset
-                  (Wire_runtime.fusion_topology_to_string f.topology)
-              in
-              let elapsed = fusion_elapsed ~now_unix ~stale f in
-              {
-                Table.id = f.run_id;
-                cells =
-                  [
-                    ( "st"
-                    , Table.Badge
-                        { glyph = Some g; text = st_lbl; tone } );
-                    ("keeper", Table.text_cell f.keeper);
-                    ("preset", Table.text_cell pt);
-                    ( "stage"
-                    , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
-                        f.stage );
-                    ( "age"
-                    , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                        elapsed );
-                  ];
-              })
-            runs
-        in
-        let sel = H.clamp_index (List.length runs) rt.fusion_selected_index in
-        ignore
-          (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang
-             ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.fusion_scroll_offset
-             ~selected:sel ~focused:(Model.pane_focused model 0) ~columns rows)
-    | Observed.Value _ ->
-        H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp left_inner) ~theme
-          ~hint:
-            (Say.resolve lang
-               (Say.make ~ko:"[f] 키를 눌러 새 퓨전 패널을 실행하세요"
-                  ~en:"Press [f] to launch a new Fusion panel"))
-          (Say.resolve lang
-             (if stale then
-                Say.make ~ko:"마지막으로 확인한 실행은 없습니다"
-                  ~en:"No runs in the last observation"
-              else
-                Say.make ~ko:"최근 Fusion 실행 이력이 없습니다"
-                  ~en:"No recent Fusion runs"))
-    | ( Observed.Loading _
-      | Observed.Absent
-      | Observed.Unreported
-      | Observed.Failed _ ) as obs ->
-        H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp left_inner)
-          ~theme ~lang obs
-  end;
-  let det_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.detail_pane_focused ~detail_index:1 model)
-         ~hotkey:
-           (Say.resolve lang
-              (if zoomed_fusion then
-                 Say.make ~ko:"[Enter/e] 보드 증거 · [z/Esc] 확대 해제"
-                   ~en:"[Enter/e] Evidence · [z/Esc] Unzoom"
-               else
-                 Say.make ~ko:"[Enter/z] 확대 · [e] 증거"
-                   ~en:"[Enter/z] Zoom · [e] Evidence"))
-         (Say.resolve lang (Say.make ~ko:"Fusion 파이프라인 상세" ~en:"Fusion Pipeline Detail")))
-  in
-  if not (Rect.is_empty det_inner) then begin
-    let c = H.pad_content ~bp det_inner in
-    match Runtime_store.selected_fusion_run rt with
-    | None ->
-        H.draw_empty_notice ~grid ~rect:c ~theme
-          (Say.resolve lang
-             (Say.make ~ko:"Fusion 실행을 선택하세요" ~en:"Select a Fusion run"))
-    | Some f ->
-        let lines =
-          Update_nav.fusion_detail_lines ~width:c.w model ~run_id:f.run_id
-        in
-        let max_s = Int.max 0 (List.length lines - Int.max 1 c.h) in
-        let scroll = Int.min max_s (Int.max 0 rt.detail_scroll_offset) in
-        let bg = Color.of_rgb theme.surface_1 in
-        List.iteri
-          (fun i (ln : Update_nav.styled_line) ->
-            let py = c.y + i in
-            if py < Rect.bottom c then
-              let put st =
-                ignore
-                  (H.put_clipped ~grid ~clip:c ~x:c.x ~y:py ~max_w:c.w ~style:st
-                     ln.text)
-              in
-              match ln.tone with
-              | Update_nav.Line_section ->
-                  Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:c ~y:py
-                    ~theme
-              | Update_nav.Line_warn ->
-                  put
-                    (H.status_style ~theme ~attrs:Attr.bold
-                       Theme.Status_attention)
-              | Update_nav.Line_accent ->
-                  put (H.accent_style ~theme ~attrs:Attr.bold ())
-              | Update_nav.Line_error ->
-                  put
-                    (H.status_style ~theme ~attrs:Attr.bold
-                       Theme.Status_critical)
-              | Update_nav.Line_ok ->
-                  put (H.status_style ~theme ~attrs:Attr.bold Theme.Status_ok)
-              | Update_nav.Line_plain | Update_nav.Line_selected ->
-                  put (H.text_style ~theme ()))
-          (Store_scroll.drop scroll lines |> H.safe_take c.h)
-  end
-
-(* --- 5. Sub-Tab 5: Tools & Usage (3 Switchable Sub-Views + Live P0 Wire Fix) --- *)
+(* --- 4. Sub-Tab 4: Tools & Usage (3 Switchable Sub-Views + Live P0 Wire Fix) --- *)
 
 let format_bucket_ts ~tz_offset_sec ~bucket_width ts_unix =
   let secs = int_of_float (Float.floor (ts_unix +. float_of_int tz_offset_sec)) in
@@ -6025,7 +5663,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
           detail_lines
       end
 
-(* --- 6. Sub-Tab 6: Connectors, their Bindings & MCP Clients (3 panes) --- *)
+(* --- 5. Sub-Tab 5: Connectors, their Bindings & MCP Clients (3 panes) --- *)
 
 let connector_status_display ~lang = function
   | Wire_runtime.Connector_connected ->
@@ -7849,8 +7487,6 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             render_efficiency_spend ~model ~cache ~rect:body ~theme ~bp grid
         | Nav.Runtime_failover_lanes ->
             render_failover_lanes ~model ~cache ~rect:body ~theme ~bp grid
-        | Nav.Runtime_fusion ->
-            render_fusion ~model ~cache ~rect:body ~theme ~bp grid
         | Nav.Runtime_tools_usage ->
             render_tools_usage ~model ~cache ~rect:body ~theme ~bp grid
         | Nav.Runtime_connectors ->

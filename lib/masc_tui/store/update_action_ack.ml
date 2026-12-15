@@ -36,7 +36,6 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Goal_confirmation_proof
        | Nav.Memory_act_form
        | Nav.Wiki_edit_form
-       | Nav.Fusion_launch_form
        | Nav.Runtime_assign_form
        | Nav.Setup_account_key_form
        | Nav.Setup_login_start_form

@@ -1,7 +1,7 @@
 (** Runtime & Telemetry domain sub-store: Quotas & Subscription Windows vs API
     [Credit_balance], Efficiency & Prompt Cache % + Dual Token Velocity, fast
     [/runtime/resolved] Failover Lanes isolated from async [Query.runtimeProbe],
-    Exact lanes, Fusion runs + launch draft, and Tools/Connectors/Browser/
+    Exact lanes, and Tools/Connectors/Browser/
     Clients.
 
     Strictly observation-only and Provider/Model-Free. *)
@@ -13,15 +13,6 @@ open Masc_tui_protocol
 module String_map : Map.S with type key = string
 module String_set : Set.S with type elt = string
 module Connector_names_map : Map.S with type key = string * Wire_runtime.connector_name_scope
-
-type fusion_draft = {
-  keeper : string option;
-  prompt : string;
-  preset : string option;
-  topology : Wire_runtime.fusion_topology option;
-  web_tools : bool;
-  submitting : bool;
-}
 
 type partitioned_accounts = {
   exhausted_and_credits : Wire_runtime.account_usage list;
@@ -194,14 +185,6 @@ type t = {
   browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
-  fusion_runs : Wire_runtime.fusion_run list Observed.t;
-  fusion_replay : Wire_runtime.fusion_replay_status option;
-  fusion_historical_evidence : Wire_runtime.fusion_historical_evidence list;
-  fusion_detail : (string * Wire_runtime.fusion_run_detail) Observed.t;
-  fusion_board_evidence : (string * Wire_runtime.fusion_evidence_post) Observed.t;
-  fusion_config : Wire_runtime.fusion_config_options Observed.t;
-  fusion_config_auth_denied : bool;
-  fusion_launch_draft : fusion_draft;
   tool_series : Wire_runtime.tool_series Observed.t;
   tool_series_summary : Wire_runtime.tool_series_summary Observed.t;
   tool_detail_series : (string * Wire_runtime.tool_series_summary) Observed.t;
@@ -275,8 +258,6 @@ type t = {
   selected_index : int;
   scroll_offset : int;
   quota_scroll_offset : int;
-  fusion_selected_index : int;
-  fusion_scroll_offset : int;
   connector_selected_index : int;
   connector_scroll_offset : int;
   connector_binding_selected_index : int;
@@ -307,7 +288,6 @@ val step_tools_surface_keeper :
 val selected_tools_surface_keeper :
   keeper_names:string list -> t -> string option
 
-val empty_fusion_draft : fusion_draft
 val empty : t
 
 val set_tab : Nav.runtime_tab -> t -> t
@@ -367,8 +347,6 @@ val apply_runtime_probe :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_probe_snapshot -> t -> t
 val apply_exact_lane_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.exact_lane_run list -> t -> t
-val apply_fusion_runs :
-  observed_at:Clock.Mono.t -> Wire_runtime.fusion_run list -> t -> t
 val apply_tool_series :
   observed_at:Clock.Mono.t -> Wire_runtime.tool_series -> t -> t
 val apply_tool_series_summary :
@@ -597,19 +575,12 @@ val selected_keeper_spend_row : t -> keeper_spend_row option
 val company_spend_rollups : t -> company_spend_row list
 (** Company/group spend & call rollup derived from {!keeper_spend_rows}. *)
 
-val set_fusion_prompt : string -> t -> t
-val set_fusion_keeper : string option -> t -> t
-val set_fusion_submitting : bool -> t -> t
-val clear_fusion_draft : t -> t
-
 val filtered_lanes : t -> Wire_runtime.failover_lane list
 val filtered_tools : t -> Wire_runtime.tool_summary list
 val filtered_tool_catalog_entries : t -> Wire_runtime.tool_catalog_entry list
 val grouped_tools_catalog : t -> tool_domain_group list
 val tools_catalog_display_entries : t -> Wire_runtime.tool_catalog_entry list
 val selected_tool_catalog_entry : t -> Wire_runtime.tool_catalog_entry option
-val filtered_fusion_runs : t -> Wire_runtime.fusion_run list
-val selected_fusion_run : t -> Wire_runtime.fusion_run option
 val filtered_connectors : t -> Wire_runtime.connector_row list
 val filtered_mcp_clients : t -> Wire_runtime.mcp_client_row list
 val mcp_client_read_failures : t -> string list
@@ -667,29 +638,6 @@ val reset_detail_scroll : t -> t
 val set_filter : string -> t -> t
 val mark_stale_all : t -> t
 
-val apply_fusion_runs_snapshot :
-  observed_at:Clock.Mono.t -> Wire_runtime.fusion_runs_snapshot -> t -> t
-val apply_fusion_detail :
-  observed_at:Clock.Mono.t ->
-  run_id:string ->
-  Wire_runtime.fusion_run_detail ->
-  t ->
-  t
-val fusion_detail_for : run_id:string -> t -> Wire_runtime.fusion_run_detail option
-val apply_fusion_board_evidence :
-  observed_at:Clock.Mono.t ->
-  post_id:string ->
-  Wire_runtime.fusion_evidence_post ->
-  t ->
-  t
-val fusion_board_evidence_for :
-  post_id:string -> t -> Wire_runtime.fusion_evidence_post option
-val is_retained_fusion_run : run_id:string -> t -> bool
-val historical_evidence_for_run :
-  run_id:string -> t -> Wire_runtime.fusion_historical_evidence option
-val apply_fusion_config :
-  observed_at:Clock.Mono.t -> Wire_runtime.fusion_config_options -> t -> t
-val mark_fusion_config_denied : at:Clock.Mono.t -> reason:string -> t -> t
 val toggle_addon_catalog_mode : t -> t
 val apply_addon_package_catalog :
   observed_at:Clock.Mono.t -> Wire_runtime.addon_package_catalog -> t -> t

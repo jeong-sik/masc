@@ -225,7 +225,6 @@ let has_get_health cmds =
               | Cmd.Get_setup_login_status _
               | Cmd.Get_runtime_probe _
               | Cmd.Get_exact_lane_runs _
-              | Cmd.Get_fusion_runs
               | Cmd.Get_tool_series _
               | Cmd.Get_tool_series_filtered _
               | Cmd.Get_tools_catalog _
@@ -243,9 +242,6 @@ let has_get_health cmds =
               | Cmd.Get_system_logs _
               | Cmd.Get_tui_preferences
               | Cmd.Get_config_schema _
-              | Cmd.Get_fusion_run_detail _
-              | Cmd.Get_fusion_board_evidence _
-              | Cmd.Get_fusion_config
               | Cmd.Get_harness_health
               | Cmd.Get_verification_evidence _
               | Cmd.Get_verification_summary
@@ -1562,7 +1558,6 @@ let test_subscriptions_bounded_and_zero_polling () =
         match tab with
         | Nav.Runtime_quotas_credits
         | Nav.Runtime_failover_lanes
-        | Nav.Runtime_fusion
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
             0
@@ -2413,7 +2408,6 @@ let test_verifier_regressions () =
         | Cmd.Post_memory_act _
         | Cmd.Post_memory_scene _
         | Cmd.Post_keeper_personal_memory_retraction _
-        | Cmd.Post_fusion_launch _
         | Cmd.Post_runtime_assignment _
         | Cmd.Post_runtime_default_route _
         | Cmd.Post_runtime_lane_create _
@@ -5341,7 +5335,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_wext);
 
-  (* 4. Infra [p] -> Post_sandbox_probe; Runtime [f] -> Post_fusion_launch & [r] Quotas force=true *)
+  (* 4. Infra [p] -> Post_sandbox_probe; Runtime [r] Quotas force=true *)
   let m_infra =
     {
       m0 with
@@ -5362,9 +5356,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       nav = { m0.nav with workspace = Nav.Runtime };
       runtime =
         Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_quotas_credits
-        |> Runtime_store.set_fusion_keeper (Some "alpha")
-        |> Runtime_store.set_fusion_prompt "Investigate latency";
+        |> Runtime_store.set_tab Nav.Runtime_quotas_credits;
     }
   in
   let _, cmds_qref = step m_rt (char_key "r") in
@@ -5376,7 +5368,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_qref);
   let m_q_f, _ = step m_rt (char_key "f") in
-  Alcotest.(check bool) "Runtime Quotas [f] does NOT bleed Fusion modal" true
+  Alcotest.(check bool) "Runtime Quotas [f] leaves modals closed" true
     (Option.is_none m_q_f.inline_modal);
   let m_rt_failover =
     {
@@ -5385,19 +5377,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     }
   in
   let m_fmod, _ = step m_rt_failover (char_key "f") in
-  let m_fmod_done, cmds_flaunch = step m_fmod (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Runtime Failover [f] modal submit emits Post_fusion_launch" true
-    (has_cmd
-       (function
-         | Cmd.Http_post
-             { req = Cmd.Post_fusion_launch { keeper = "alpha"; _ }; _ } ->
-             true
-         | _ -> false)
-       cmds_flaunch);
-  Alcotest.(check bool) "Fusion modal closes cleanly on submit (no hang)" true
-    (Option.is_none m_fmod_done.inline_modal
-     && Option.is_none m_fmod_done.nav.overlay);
-  (* Runtime Failover Enter with non-empty fusion_launch_draft zooms selected lane detail, NEVER fires Post_fusion_launch *)
+  Alcotest.(check bool) "Runtime Failover [f] leaves modals closed" true
+    (Option.is_none m_fmod.inline_modal);
   let rt_with_lane =
     m_rt_failover.runtime
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0
@@ -5422,10 +5403,10 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     (Option.is_none (Model.active_inspector m_rt_q_enter) && not m_rt_q_enter.nav.zoomed);
   let m_rt_lane = { m_rt_failover with runtime = rt_with_lane } in
   let m_rt_enter, cmds_rt_enter = step m_rt_lane (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Runtime Enter does NOT hijack with Post_fusion_launch" false
+  Alcotest.(check bool) "Runtime Enter does not submit a write" false
     (has_cmd
        (function
-         | Cmd.Http_post { req = Cmd.Post_fusion_launch _; _ } -> true
+         | Cmd.Http_post _ -> true
          | _ -> false)
        cmds_rt_enter);
   Alcotest.(check bool) "Runtime Failover Enter zooms lane detail in place" true
@@ -15626,88 +15607,6 @@ let test_single_slot_dive_error_target_guards () =
     | Observed.Value _ ->
         false
   in
-  (* (a) Runtime_fusion selected run-B ignores delayed Reply_fusion_run_detail Error for A,
-     still routes Workspace_mismatch, and records matching B error. *)
-  let mk_fusion_run run_id : Wire_runtime.fusion_run =
-    {
-      run_id;
-      keeper = "alpha";
-      preset = "consensus";
-      topology = Wire_runtime.Judge_of_judges;
-      started_at_unix = 1795253000.0;
-      finished_at_unix = None;
-      status = Wire_runtime.Fusion_running;
-      stage = "panel";
-      decision = None;
-      summary = None;
-    }
-  in
-  let m_fusion_b =
-    let base = Model.initial ~auth_session:Rbac.admin_session () in
-    let rt =
-      base.runtime
-      |> Runtime_store.set_tab Nav.Runtime_fusion
-      |> Runtime_store.apply_fusion_runs ~observed_at:t0
-           [ mk_fusion_run "run-A"; mk_fusion_run "run-B" ]
-    in
-    {
-      base with
-      nav =
-        {
-          base.nav with
-          workspace = Nav.Runtime;
-          zoomed = true;
-          pane_index = 0;
-        };
-      runtime = { rt with fusion_selected_index = 1 };
-    }
-  in
-  let m_f_stale, cmds_f_stale =
-    Update.step ~now:t1 m_fusion_b
-      (Msg.Http_reply
-         {
-           epoch = m_fusion_b.epoch;
-           reply =
-             Msg.Reply_fusion_run_detail
-               { run_id = "run-A"; result = Error (err_500 "stale run-A boom") };
-         })
-  in
-  Alcotest.(check bool)
-    "Runtime_fusion run-B ignores stale run-A Error (slot not Failed)" false
-    (is_failed m_f_stale.runtime.fusion_detail);
-  Alcotest.(check int) "Runtime_fusion run-B ignores stale run-A Error (0 cmds)" 0
-    (List.length (Cmd.flatten cmds_f_stale));
-  let m_f_ws, cmds_f_ws =
-    Update.step ~now:t1 m_fusion_b
-      (Msg.Http_reply
-         {
-           epoch = m_fusion_b.epoch;
-           reply =
-             Msg.Reply_fusion_run_detail
-               { run_id = "run-A"; result = Error ws_mismatch_err };
-         })
-  in
-  Alcotest.(check bool)
-    "Runtime_fusion run-B still handles Workspace_mismatch even for run-A" true
-    ((not (Epoch.equal m_f_ws.epoch m_fusion_b.epoch))
-     && List.exists
-          (function
-            | Cmd.Http_get { req = Cmd.Get_health; _ } -> true
-            | _ -> false)
-          (Cmd.flatten cmds_f_ws));
-  let m_f_match, _ =
-    Update.step ~now:t1 m_fusion_b
-      (Msg.Http_reply
-         {
-           epoch = m_fusion_b.epoch;
-           reply =
-             Msg.Reply_fusion_run_detail
-               { run_id = "run-B"; result = Error (err_500 "run-B boom") };
-         })
-  in
-  Alcotest.(check bool)
-    "Runtime_fusion run-B records matching run-B Error on fusion_detail" true
-    (is_failed m_f_match.runtime.fusion_detail);
   (* (b) Verification_inspector B ignores delayed 401/403/500 Error for A without
      poisoning verification_evidence or verification_evidence_auth_denied,
      still routes Workspace_mismatch, and applies matching B errors. *)
@@ -17899,9 +17798,6 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     |> Config_store.mark_dry_run_loading
     |> Config_store.mark_save_in_flight
   in
-  let locked_runtime =
-    Runtime_store.empty |> Runtime_store.set_fusion_submitting true
-  in
   let locked_kc =
     Keeper_context_store.empty
     |> Keeper_context_store.start_github_login ~keeper:"alpha"
@@ -17945,7 +17841,6 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
         };
       config = locked_config;
       knowledge = locked_knowledge;
-      runtime = locked_runtime;
       keeper_context = locked_kc;
     }
   in
@@ -17982,8 +17877,6 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       (match m.config.save_state with
        | Config_store.Save_idle -> true
        | _ -> false);
-    Alcotest.(check bool) (label ^ ": fusion submitting reset") false
-      m.runtime.fusion_launch_draft.submitting;
     Alcotest.(check bool) (label ^ ": github_login.running reset") false
       (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context)
         .github_login.running;
@@ -24912,7 +24805,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
          (Knowledge_store.Window_revs { from_rev = 1; to_rev = 4 }));
 
   (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Model.active_menu_target *)
-  Alcotest.(check int) "#17: Nav.all_menu_items has 34 items" 34
+  Alcotest.(check int) "#17: Nav.all_menu_items has 33 items" 33
     (List.length Nav.all_menu_items);
   List.iter
     (fun kt ->
@@ -32775,15 +32668,6 @@ let () =
               in
               Alcotest.(check bool) "Work_candle_scorecard stays non-zoomable"
                 false (Model.can_zoom_current_view m_work_candle);
-              let m_rt_fusion =
-                {
-                  base with
-                  nav = { base.nav with workspace = Nav.Runtime };
-                  runtime = Runtime_store.set_tab Nav.Runtime_fusion base.runtime;
-                }
-              in
-              Alcotest.(check bool) "Runtime_fusion can zoom" true
-                (Model.can_zoom_current_view m_rt_fusion);
               let m_rt_lanes =
                 {
                   base with
@@ -32945,7 +32829,7 @@ let () =
                 "Esc clears stale zoomed on non-zoomable empty Work_inbox" false
                 m_stale_esc.nav.zoomed);
           Alcotest.test_case
-            "Layer 2: remove Fusion/Lane/Log/Sandbox dives, [Space] Json_tree & Incidents [o] jump"
+            "Layer 2: remove Lane/Log/Sandbox dives, [Space] Json_tree & Incidents [o] jump"
             `Quick
             (fun () ->
               let step m msg = Update.step ~now:t0 m msg in

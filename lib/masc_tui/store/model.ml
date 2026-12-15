@@ -960,7 +960,7 @@ let can_zoom_current_view m =
             | Nav.Work_candle_scorecard -> false)
         | Nav.Runtime -> (
             match m.runtime.active_tab with
-            | Nav.Runtime_failover_lanes | Nav.Runtime_fusion -> true
+            | Nav.Runtime_failover_lanes -> true
             | Nav.Runtime_tools_usage -> (
                 match m.runtime.tools_subview with
                 | Runtime_store.Tools_keeper_skills
@@ -1601,7 +1601,6 @@ let detail_visible m =
                 false)
         | Nav.Runtime_quotas_credits
         | Nav.Runtime_failover_lanes
-        | Nav.Runtime_fusion
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
             true)
@@ -1841,7 +1840,6 @@ let focusable_pane_count m =
               | Nav.Runtime_connectors -> 3
               | Nav.Runtime_quotas_credits
               | Nav.Runtime_failover_lanes
-              | Nav.Runtime_fusion
               | Nav.Runtime_addons_browser ->
                   2)
           | Nav.Infra -> (
@@ -2153,7 +2151,6 @@ let pane_rects m =
               | Nav.Runtime_quotas_credits -> (0.46, 0.48)
               | Nav.Runtime_efficiency_spend -> (0.48, 0.48)
               | Nav.Runtime_failover_lanes -> (0.56, 0.54)
-              | Nav.Runtime_fusion -> (0.44, 0.46)
               | Nav.Runtime_tools_usage -> (
                   match m.runtime.tools_subview with
                   | Runtime_store.Tools_prompts_presets -> (0.46, 0.48)
@@ -2179,7 +2176,6 @@ let pane_rects m =
             | Nav.Runtime_quotas_credits
             | Nav.Runtime_efficiency_spend
             | Nav.Runtime_failover_lanes
-            | Nav.Runtime_fusion
             | Nav.Runtime_tools_usage
             | Nav.Runtime_addons_browser ->
                 [ a; b ])
@@ -2655,11 +2651,6 @@ let active_focus_label m =
                     else if m.nav.pane_index = 1 then
                       pane_prefix ~ko:"레인 상세" ~en:"Lane Health"
                     else pane_prefix ~ko:"페일오버" ~en:"Lanes"
-                | Nav.Runtime_fusion ->
-                    if zoomed then Say.make ~ko:"확대 · 퓨전 상세" ~en:"ZOOM · Fusion Detail"
-                    else if m.nav.pane_index = 1 then
-                      pane_prefix ~ko:"퓨전 상세" ~en:"Fusion Detail"
-                    else pane_prefix ~ko:"퓨전 실행" ~en:"Fusion"
                 | Nav.Runtime_tools_usage ->
                     if zoomed then Say.make ~ko:"확대 · 도구 상세" ~en:"ZOOM · Tool Detail"
                     else if m.nav.pane_index = 1 then
@@ -3087,7 +3078,6 @@ let inline_modal_for kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Fusion_launch_form
     | Nav.Runtime_assign_form
     | Nav.Setup_account_key_form
     | Nav.Setup_login_start_form ->
@@ -3834,7 +3824,6 @@ let inline_modal_for kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Fusion_launch_form
     | Nav.Runtime_assign_form
     | Nav.Setup_account_key_form
     | Nav.Setup_login_start_form
@@ -3936,11 +3925,6 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"선택 인자: observed / turn_log:line / offset"
            ~en:"Optional arg: observed / turn_log:line / offset")
-  | "fusion_topology" ->
-      Some
-        (Say.make
-           ~ko:"선택: simple | refine | conditional | judge_of_judges"
-           ~en:"Optional: simple | refine | conditional | judge_of_judges")
   | "assign_keeper" ->
       Some
         (Say.make
@@ -3997,7 +3981,7 @@ let modal_field_help ~key =
   | "goal_procedure" ->
       Some
         (Say.make
-           ~ko:"필수: 기준을 어떻게 측정·확인할지 (URL, board:<id>, fusion:<id> 등)"
+           ~ko:"필수: 기준을 어떻게 측정·확인할지 (URL, board:<id> 등)"
            ~en:"Required: how to observe/verify the measure (URL, board:<id>, etc.)")
   | "confirm_post_delete" ->
       Some
@@ -5217,7 +5201,6 @@ let rest_live_view_observed_at m =
             ]
       | Nav.Runtime_quotas_credits
       | Nav.Runtime_failover_lanes
-      | Nav.Runtime_fusion
       | Nav.Runtime_connectors
       | Nav.Runtime_addons_browser ->
           None)
@@ -5260,7 +5243,6 @@ let active_view_ssot_mode m =
                 fleet_allowed
             | Nav.Runtime_quotas_credits
             | Nav.Runtime_failover_lanes
-            | Nav.Runtime_fusion
             | Nav.Runtime_connectors
             | Nav.Runtime_addons_browser ->
                 false)
@@ -5589,17 +5571,6 @@ let active_view_ssot_mode m =
                       [
                         observed_at_opt m.runtime.runtime_resolved;
                         observed_at_opt m.runtime.runtime_probe;
-                      ];
-                }
-          | Nav.Runtime_fusion ->
-              Synced_snapshot
-                {
-                  observer = m.freshness.observer;
-                  observed_at =
-                    latest_observed_at
-                      [
-                        observed_at_opt m.runtime.fusion_runs;
-                        observed_at_opt m.runtime.exact_lane_runs;
                       ];
                 }
           | Nav.Runtime_connectors ->

@@ -23,7 +23,7 @@ Usage: scripts/searxng-local.sh <start|status|smoke|logs|stop> [args]
 
 Commands:
   start          Create settings.yml if needed and start the Docker container.
-                 Needs MASC_SEARXNG_CONFIG_DIR or MASC_BASE_PATH.
+                 Needs a config directory; see MASC_SEARXNG_CONFIG_DIR below.
   status         Print container status and probe /healthz when running.
   smoke [query]  Run a JSON search request. Defaults to "Tortoise Glass Museum".
   logs [lines]   Show recent container logs. Defaults to 80 lines.

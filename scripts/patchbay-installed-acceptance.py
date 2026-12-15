@@ -185,7 +185,7 @@ try:
                            'XDG_STATE_HOME': home / 'state', 'TMPDIR': run / 'tmp'}.items():
             value.mkdir(parents=True, exist_ok=True)
             env[key] = str(value)
-        env.update(MASC_BASE_PATH=str(workspace), MASC_HOST='127.0.0.1',
+        env.update(MASC_HOST='127.0.0.1',
                    MASC_KEEPER_AUTONOMOUS_ENABLED='0', MASC_OTEL_ENABLED='0',
                    PLAYWRIGHT_BROWSERS_PATH=str(args.browser_cache.resolve()))
         for relative in inputs:

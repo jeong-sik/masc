@@ -22,7 +22,7 @@ ONCE=0
 NOTIFY=1
 PRINT_PRESSURE_PATHS=0
 INTERVAL="${MASC_SYSMON_INTERVAL:-60}"
-BASE_PATH="${MASC_BASE_PATH:-}"
+BASE_PATH=""
 LOG_DIR="${MASC_SYSMON_LOG_DIR:-}"
 
 FD_PCT_WARN="${MASC_SYSMON_FD_PCT_WARN:-30}"
@@ -47,8 +47,7 @@ Usage:
   scripts/monitor-system-health.sh --base-path DIR [--once] [--interval SEC] [--no-notify] [--log-dir DIR]
 
 Options:
-  --base-path DIR Base path used by the running MASC server. Required unless
-                  MASC_BASE_PATH is set.
+  --base-path DIR Base path used by the running MASC server. Required.
   --once          Run a single iteration and exit (for debug/cron).
   --interval SEC  Sleep between iterations. Default: 60. Env: MASC_SYSMON_INTERVAL
   --no-notify     Skip macOS notifications (still writes log + alert log).
@@ -103,7 +102,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$BASE_PATH" ]; then
-  echo "monitor-system-health.sh: --base-path or MASC_BASE_PATH is required" >&2
+  echo "monitor-system-health.sh: --base-path is required" >&2
   exit 2
 fi
 case "$BASE_PATH" in
@@ -180,7 +179,8 @@ fd_top5() {
 docker_playground_summary() {
   local helper="$REPO_ROOT/scripts/docker-playground-fd-status.sh"
   [ -x "$helper" ] || return 0
-  "$helper" --limit 3 2>/dev/null | sed -n '1,20p' | tr '\n' ' ' || true
+  "$helper" --root "$BASE_PATH/.masc/playground/docker" --limit 3 2>/dev/null \
+    | sed -n '1,20p' | tr '\n' ' ' || true
 }
 
 json_string_escape() {

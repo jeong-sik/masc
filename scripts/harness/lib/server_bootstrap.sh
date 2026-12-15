@@ -172,7 +172,6 @@ harness_issue_operator_pat() {
 
   if ! config="$(
     env -u MCP_TOKEN -u MASC_TOKEN \
-      MASC_BASE_PATH="$base_path" \
       "$server_exe" mcp-config \
       --base-path "$base_path" \
       --host 127.0.0.1 \
@@ -206,7 +205,6 @@ harness_login_operator() {
     return 1
   fi
   if ! env -u MCP_TOKEN -u MASC_TOKEN \
-      MASC_BASE_PATH="$base_path" \
       "$server_exe" login --base-path "$base_path" --port "$port" >/dev/null; then
     echo "masc login failed for base_path=$base_path" >&2
     return 1
@@ -231,7 +229,6 @@ harness_start_server() {
   mkdir -p "$base_path"
   harness_seed_server_config "$repo_root" "$base_path"
   (
-    export MASC_BASE_PATH="$base_path"
     unset MCP_TOKEN
     unset MASC_TOKEN
     # Connector credentials stay out too: a harness server joining the real

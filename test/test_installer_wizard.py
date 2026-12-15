@@ -129,8 +129,7 @@ if os.environ.get('SETUP_CANCEL') == '1':
 Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
     'argv': sys.argv[1:],
     'env': {key: os.environ.get(key) for key in (
-        'MASC_ASSETS_DIR', 'MASC_BASE_PATH', 'AGENT_CORE_MODEL_CATALOG',
-        'MASC_RUNTIME_EVENTS')},
+        'MASC_ASSETS_DIR', 'AGENT_CORE_MODEL_CATALOG', 'MASC_RUNTIME_EVENTS')},
 }))
 ''')
             binary.chmod(0o755)
@@ -174,7 +173,7 @@ Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
                         observed = json.loads(receipt.read_text())
                         self.assertEqual(observed['argv'], expected_argv)
                         self.assertEqual(observed['env'], {
-                            'MASC_ASSETS_DIR': assets, 'MASC_BASE_PATH': base,
+                            'MASC_ASSETS_DIR': assets,
                             'AGENT_CORE_MODEL_CATALOG': catalog,
                             'MASC_RUNTIME_EVENTS': runtime_events,
                         })

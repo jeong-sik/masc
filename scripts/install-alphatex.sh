@@ -285,6 +285,4 @@ if [ -n "$base_paths" ]; then
     [ -n "$ws" ] || continue
     sync_workspace_lane "$ws" yes
   done
-elif [ -n "${MASC_BASE_PATH:-}" ]; then
-  sync_workspace_lane "$MASC_BASE_PATH" no
 fi

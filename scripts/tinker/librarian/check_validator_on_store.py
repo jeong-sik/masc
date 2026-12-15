@@ -8,8 +8,8 @@
 Reads `<base>/.masc/lane-addons` read-only and prints counts only: no prompt,
 memory or answer text and no ids. Run from the repository root:
 
-    MASC_BASE_PATH=<base> uv run --quiet --python 3.12 python -I \
-        scripts/tinker/librarian/check_validator_on_store.py
+    uv run --quiet --python 3.12 python -I \
+        scripts/tinker/librarian/check_validator_on_store.py --base <base>
 
 Checks:
 1. `render(parse(text)) == text` for every retained admission prompt, parsed
@@ -319,7 +319,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
+    parser.add_argument("--base", default=None, help="MASC base path")
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
     args = parser.parse_args()
     base = E.base_path(cast(str | None, args.base))

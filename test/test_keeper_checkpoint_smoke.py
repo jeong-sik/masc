@@ -316,7 +316,7 @@ def check_real_fixture(binary, root, *, expect_open=False):
         checkpoint_keeper='checkpoint-inspection-fixture', call_id='call', tool_name='Execute',
         final='finished', marker='marker',
         proof={'marker': 'marker', 'cwd': '/sandbox', 'hostname': 'guest', 'uid': 1000},
-        checkpoint_env={'HOME': root, 'MASC_BASE_PATH': root, 'PATH': str(Path(sys.executable).parent)})
+        checkpoint_env={'HOME': root, 'PATH': str(Path(sys.executable).parent)})
     answer = smoke.checkpoint_proof(base, fixture, 30)
     if expect_open:
         if answer is not None:

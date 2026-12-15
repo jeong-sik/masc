@@ -120,8 +120,6 @@ ensure_server() {
     export MASC_TRANSPORT_AUTH_TOKEN
   fi
 
-  # shellcheck disable=SC2031
-  export MASC_BASE_PATH="${TRANSPORT_SERVER_BASE_PATH}"
   export MASC_HOST="${MASC_HOST:-127.0.0.1}"
   export MASC_HTTP_PORT
 

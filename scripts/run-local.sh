@@ -547,7 +547,6 @@ if lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
   exit 1
 fi
 
-export MASC_BASE_PATH="$TARGET_DIR"
 set_default_env MASC_CONFIG_DIR "$LOCAL_CONFIG_DIR"
 
 echo "Starting MASC MCP local-dev server..." >&2

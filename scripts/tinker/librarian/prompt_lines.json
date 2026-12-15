@@ -1,6 +1,6 @@
 {
  "schema": "masc.tinker.librarian.prompt_lines.v3",
- "pass_lines_sha256": "b76887a0898d5b9be61054bd1cf61eb252bf35d783ac411e61c0a4dc9098f97c",
+ "pass_lines_sha256": "6b90b996fb88ddb465024b4f783a74c47121a44b72d3122e69b4455822a63fb3",
  "baseline_template_sha256": "ffa870b91c6d6be84fad57e4eb01b59584ad0e7a3b574fc0567d3b38e7460f20",
  "worse_sigmas": 2.5,
  "better_sigmas": 2.0,

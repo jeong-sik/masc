@@ -689,13 +689,12 @@ let run_install_status ?(extra_env = "") ?(seed_config = false) ?existing_versio
   let quoted_args = String.concat " " (List.map Filename.quote args) in
   let cmd =
     Printf.sprintf
-      "%s%sMASC_RELEASE_BASE_URL=%s MASC_PREFIX=%s MASC_VERSION=%s MASC_BASE_PATH=%s bash %s --allow-unverified %s --base-path %s %s 2>&1"
+      "%s%sMASC_RELEASE_BASE_URL=%s MASC_PREFIX=%s MASC_VERSION=%s bash %s --allow-unverified %s --base-path %s %s 2>&1"
       extra_env
       (if String.equal extra_env "" then "" else " ")
       (Filename.quote release_base_url)
       (Filename.quote prefix)
       (Filename.quote (release_tag ()))
-      (Filename.quote base_path)
       (Filename.quote script)
       (if seed_config then "" else "--no-seed")
       (Filename.quote base_path)

@@ -192,7 +192,7 @@ xdg_dir = root / 'xdg'
 home_dir.mkdir(mode=0o700, exist_ok=True)
 xdg_dir.mkdir(mode=0o700, exist_ok=True)
 env.update(HOME=str(home_dir), XDG_CONFIG_HOME=str(xdg_dir),
-           MASC_BASE_PATH=str(base), MASC_ASSETS_DIR=str(dashboard.parent),
+           MASC_ASSETS_DIR=str(dashboard.parent),
            MASC_HOST='127.0.0.1', MASC_CONFIG_BOOTSTRAP='skip',
            MASC_KEEPER_AUTONOMOUS_ENABLED='0',
            MASC_OTEL_ENABLED='0')

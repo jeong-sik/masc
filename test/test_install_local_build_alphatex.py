@@ -10,18 +10,16 @@ import unittest
 import test_install_local_build as local_build
 
 # Stands in for scripts/install-alphatex.sh, which needs Node.js and pnpm: it
-# appends its arguments and the MASC_BASE_PATH it was given, as one JSON
-# object per line, to alphatex-calls at the checkout root, and exits with the
-# status the case names.
+# appends its arguments, as one JSON object per line, to alphatex-calls at the
+# checkout root, and exits with the status the case names.
 FAKE_INSTALLER = ('#!/bin/sh\n'
                   'printf "%s\\n" "$@" > "$(dirname "$0")/../alphatex-args"\n'
-                  'python3 - "$(dirname "$0")/.." "${{MASC_BASE_PATH-}}" "${{MASC_BASE_PATH+set}}" <<"PY"\n'
+                  'python3 - "$(dirname "$0")/.." <<"PY"\n'
                   'import json, pathlib, sys\n'
                   'root = pathlib.Path(sys.argv[1])\n'
                   'args = (root / "alphatex-args").read_text().splitlines()\n'
-                  'base = sys.argv[2] if sys.argv[3] else None\n'
                   'with open(root / "alphatex-calls", "a") as calls:\n'
-                  '    calls.write(json.dumps({{"args": args, "MASC_BASE_PATH": base}}) + "\\n")\n'
+                  '    calls.write(json.dumps({{"args": args}}) + "\\n")\n'
                   'PY\n'
                   'exit {status}\n')
 
@@ -55,12 +53,12 @@ def checkout(root, installer_status=0, lane_status=0):
     return repo, build
 
 
-def install(root, repo, build, prefix, base_path, env=None):
+def install(root, repo, build, prefix, base_path):
     return subprocess.run(
         ["bash", str(repo / "scripts" / local_build.SCRIPT.name), "--skip-build",
          "--build-dir", str(build), "--prefix", str(prefix),
          "--base-path", str(base_path)],
-        env=env or local_build.unnamed_env(root), capture_output=True, text=True)
+        env=local_build.unnamed_env(root), capture_output=True, text=True)
 
 
 def calls(repo, name):
@@ -101,8 +99,7 @@ class MusicCompanionRefresh(unittest.TestCase):
             workspace = configured_workspace(root)
             result = install(root, repo, build, prefix, workspace)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls(repo, "alphatex-calls"),
-                             [{"args": ["--prefix", str(prefix)], "MASC_BASE_PATH": None}])
+            self.assertEqual(calls(repo, "alphatex-calls"), [{"args": ["--prefix", str(prefix)]}])
             self.assertEqual(calls(repo, "lane-calls"), [lane_call(workspace, prefix)])
 
     # The link is the record of an install, so one whose bundle was removed
@@ -118,21 +115,15 @@ class MusicCompanionRefresh(unittest.TestCase):
             self.assertEqual(len(calls(repo, "alphatex-calls")), 1)
             self.assertEqual(calls(repo, "lane-calls"), [lane_call(workspace, prefix)])
 
-    # A workspace that does not exist yet holds no declaration to refresh,
-    # and the MASC_BASE_PATH the install was started with names a workspace
-    # it did not resolve, so the bundle install is not given that either.
+    # A workspace that does not exist yet holds no declaration to refresh.
     def test_a_workspace_that_does_not_exist_yet_refreshes_no_declaration(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             repo, build = checkout(root)
             prefix = prefix_with_companion(root)
-            other = configured_workspace(root)
-            env = local_build.unnamed_env(root)
-            env["MASC_BASE_PATH"] = str(other)
-            result = install(root, repo, build, prefix, root / "new workspace", env=env)
+            result = install(root, repo, build, prefix, root / "new workspace")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls(repo, "alphatex-calls"),
-                             [{"args": ["--prefix", str(prefix)], "MASC_BASE_PATH": None}])
+            self.assertEqual(calls(repo, "alphatex-calls"), [{"args": ["--prefix", str(prefix)]}])
             self.assertEqual(calls(repo, "lane-calls"), [])
 
     # A directory without .masc has no declaration either.

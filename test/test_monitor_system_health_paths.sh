@@ -7,8 +7,7 @@ fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 
 resolved="$(
-  env -u MASC_BASE_PATH \
-    "$monitor" \
+  "$monitor" \
     --base-path "$fixture" \
     --print-pressure-paths
 )"
@@ -26,9 +25,9 @@ fi
 
 custom_state="$fixture/custom/state.json"
 resolved="$(
-  MASC_BASE_PATH="$fixture" \
   MASC_HOST_FD_PRESSURE_STATE_FILE="$custom_state" \
     "$monitor" \
+    --base-path "$fixture" \
     --print-pressure-paths
 )"
 expected="$(
@@ -43,7 +42,7 @@ if [ "$resolved" != "$expected" ]; then
   exit 1
 fi
 
-if env -u MASC_BASE_PATH "$monitor" --print-pressure-paths >/dev/null 2>&1; then
+if "$monitor" --print-pressure-paths >/dev/null 2>&1; then
   echo "missing base path unexpectedly succeeded" >&2
   exit 1
 fi

@@ -275,8 +275,7 @@ class RemoteWorkspaceFixture(ModelFixture):
 
 def command(argv, env, timeout=90):
     try:
-        result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout,
-                                cwd=env.get("MASC_BASE_PATH"))
+        result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise SmokeError(f'{argv[:2]} timed out after {timeout}s; stdout={error.stdout!r}; stderr={error.stderr!r}') from error
     if result.returncode:
@@ -284,9 +283,9 @@ def command(argv, env, timeout=90):
     return result.stdout
 
 
-def lifecycle_hook(path, keeper, env, timeout):
+def lifecycle_hook(path, keeper, env, cwd, timeout):
     path = Path(path).resolve(strict=True)
-    with subprocess.Popen([path, keeper], env=env, cwd=env['MASC_BASE_PATH'],
+    with subprocess.Popen([path, keeper], env=env, cwd=cwd,
                           text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           start_new_session=True) as child:
         try:
@@ -740,7 +739,7 @@ def prove_remote_workspace(args, fixture, base, output, server, url, credential,
                     lifecycle_output = transition(guest_root / fixture.filename, args.lifecycle_timeout)
                 else:
                     lifecycle_output = lifecycle_hook(args.between_turns, keeper, fixture.checkpoint_env,
-                                                      args.lifecycle_timeout)
+                                                      base, args.lifecycle_timeout)
                 transition_ms = (time.monotonic() - start) * 1000
                 (output / 'between-turns.txt').write_text(lifecycle_output)
                 if expected_guest is not None:
@@ -815,7 +814,7 @@ def run(args, transition=None, expected_guest=None):
             env.pop('DOCKER_CONFIG', None)
             if docker_host:
                 env['DOCKER_HOST'] = docker_host
-            env.update(HOME=str(home), MASC_BASE_PATH=str(base), MASC_KEEPER_AUTONOMOUS_ENABLED='true')
+            env.update(HOME=str(home), MASC_KEEPER_AUTONOMOUS_ENABLED='true')
             fixture.checkpoint_env = env
             require_checkpoint_inspector(fixture)
             command([binary, 'init', '--base-path', str(base)], env)

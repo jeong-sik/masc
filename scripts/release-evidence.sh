@@ -213,8 +213,7 @@ copy_install_smoke() {
 capture_installed_version() {
   : >"$install_version_stdout"
   : >"$install_version_stderr"
-  if ! MASC_BASE_PATH="$base_path" \
-    "$installed_bin" --version >"$install_version_stdout" 2>"$install_version_stderr"; then
+  if ! "$installed_bin" --version >"$install_version_stdout" 2>"$install_version_stderr"; then
     echo "release-evidence: installed binary --version failed" >&2
     cat "$install_version_stderr" >&2 || true
     exit 1
@@ -251,7 +250,6 @@ fi
 # Note: --record-default is intentionally omitted so temporary release workspaces
 # never pollute the developer's default base path (~/.config/masc/default-base-path).
 (cd "$base_path" && exec env \
-  MASC_BASE_PATH="$base_path" \
   MASC_TOKEN= \
   MASC_KEEPER_AUTONOMOUS_ENABLED=false \
   "$installed_bin" --base-path "$base_path" --port "$PORT") >"$server_log" 2>&1 &

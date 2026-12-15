@@ -460,6 +460,7 @@
 - Radio Lane에서 지난 방송의 미처리 사연은 계속 보관하고, 다음 순서를 기다릴 필요가 있는 신청과 현재 검수 중인 진행자 선곡을 구분해 보여 줍니다. (#60057)
 - 라디오를 재시작하면 이전 버전에서 검수를 마친 답변도 대기열에서 찾아 표시합니다. 소개와 신청곡이 함께 예약됐다면 곡이 시작되기 전까지 진행자에게 다시 답변을 요청하지 않습니다. (#60059)
 - Release installation checks now verify the served dashboard against the installed bundle while allowing the exact per-response CSP nonce used by artifact previews (#60063).
+- 라디오 청취를 시작한 직후 탭을 뒤로 보내도 허용된 방송국 대체 음원과 음성 코너가 첫 로딩에서 멈추지 않도록 했습니다. (#60060)
 
 ### Performance
 

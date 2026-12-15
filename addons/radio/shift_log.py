@@ -109,15 +109,13 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
               "now": now, "floor": int(store.get_meta(f"host_lines_through:{channel}", "0"))}
+    # Only the newest three lines can survive. A later interruption rules
+    # out the line and everything older, so look no further back than those three.
     rows = store.db.execute(
         """WITH lines AS (
                SELECT id, text, ends_at, duration, start_seq FROM segments s
                 WHERE channel=:channel AND programme_key=:key AND speaker=:host AND kind='voice'
                   AND started_at>=:start AND started_at<:end AND start_seq>:floor
-                  AND start_seq>COALESCE((SELECT MAX(last.start_seq) FROM channel_closures c
-                      JOIN segments last ON last.id=c.segment_id WHERE c.channel=:channel),0)
-                  AND start_seq>COALESCE((SELECT MAX(start_seq) FROM segments INDEXED BY idx_segments_start_seq
-                      WHERE start_seq>0 AND start_seq>:floor AND channel=:channel AND programme_key IS NOT :key),0)
                   AND status='finished' AND duration>0 AND ends_at>=started_at+duration AND ends_at<=:now
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
@@ -134,6 +132,14 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
            )
            SELECT l.text AS aired_text, l.ends_at AS ended_at, l.duration AS seconds, s.artist, s.title
              FROM lines l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
+            WHERE l.start_seq > COALESCE((
+               SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
+                WHERE later.start_seq>0 AND later.start_seq>=(SELECT MIN(start_seq) FROM lines)
+                  AND later.channel=:channel
+                  AND (later.programme_key IS NOT :key OR EXISTS (
+                      SELECT 1 FROM channel_closures c WHERE c.segment_id=later.id AND c.channel=:channel
+                  ))
+            ), 0)
             ORDER BY l.start_seq DESC""", params)
     lines = []
     for row in rows:

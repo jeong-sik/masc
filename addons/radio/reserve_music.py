@@ -24,15 +24,6 @@ from voice import voice_stamp
 
 LOG = logging.getLogger("radio.reserve")
 
-# Station announcements that fill a presenter's absence. Each one airs while
-# the presenter is being called back, so its time counts toward the wait.
-FILL_ANNOUNCEMENTS = frozenset({"bumper", "promo", "traffic", "weather"})
-# A booked advert airs at its minute whether or not the presenter is away.
-# It neither calls the presenter nor brings them back, so the run passes over
-# it without counting its time. Music (a station original or a reserve song)
-# and every presenter, guest or newsroom line end the run.
-BOOKED_SPOTS = frozenset({"ad", "campaign"})
-
 
 @dataclass(frozen=True)
 class Credit:
@@ -146,28 +137,6 @@ def _approved(store, channel, before, script=None):
         yield Recording(*row)
 
 
-def _long_enough(store, channel, programme, now, seconds):
-    # Count actual announcement audio. A stopped clock or a slow tick contributes
-    # no extra time. The run can include the current announcement.
-    rows = store.db.execute("""
-        SELECT s.programme_key,s.started_at,s.ends_at,s.status,p.category
-        FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
-        WHERE s.channel=? AND s.started_at IS NOT NULL
-        ORDER BY s.started_at DESC,s.rowid DESC""", (channel,))
-    for key, start, end, state, category in rows:
-        if (key != programme or state not in ("playing", "finished")
-                or end is None or not start <= now or end <= start):
-            return False
-        if category in BOOKED_SPOTS:
-            continue
-        if category not in FILL_ANNOUNCEMENTS:
-            return False
-        seconds -= min(end, now) - start
-        if seconds <= 0:
-            return True
-    return False
-
-
 class MusicReserve:
     def __init__(self):
         self.home = None
@@ -199,7 +168,7 @@ class MusicReserve:
                                       or not shift or shift["status"] != ShiftStatus.ON_AIR))):
             return None
         key = air._programme_key(ch, now)
-        if not key or not _long_enough(air.store, ch.id, key, now, plan.after_seconds):
+        if not key or air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds:
             return None
         turn = air._host_turns.get(ch.id)
         if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))

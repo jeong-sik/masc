@@ -1613,12 +1613,13 @@ class RadioStore:
                 "DELETE FROM meta WHERE key IN (?, ?)",
                 (f"stopped_at:{row['channel']}", f"missed_answer:{row['channel']}"),
             )
-            # Only the previous segment has a final cut. Carry its decision
-            # with this actual start, atomically with the playout tail.
+            # Only the previous segment has a final cut. Append the announcement
+            # time to the existing [start id, theme heard] pair in playout order.
+            elapsed = self._announcement_seconds(previous, row["programme_key"], now)
             self.db.execute(
-                """INSERT INTO meta(key,value) VALUES(?,json_array(?,?))
+                """INSERT INTO meta(key,value) VALUES(?,json_array(?,?,?))
                    ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
-                (f"break_music:{row['channel']}", seg_id, int(heard)),
+                (f"break_music:{row['channel']}", seg_id, int(heard), elapsed),
             )
             # A prepared answer can jump ahead of an earlier admission. A
             # wall-clock correction can also reverse started_at. Record the
@@ -1894,17 +1895,46 @@ class RadioStore:
     def _last_start(self, channel: str) -> sqlite3.Row | None:
         # Playout order can differ from admission and wall-clock order.
         return self.db.execute(
-            """SELECT s.id,s.programme_key,s.kind,s.started_at,s.ends_at,s.status,p.category,i.music_at,
-                      CASE WHEN json_extract(m.value,'$[0]')=s.id THEN json_extract(m.value,'$[1]') END AS before_start
+            """WITH latest(id) AS (
+                 SELECT json_extract(value,'$[0]') FROM meta WHERE key='playout_tail:' || ?1
+               )
+               SELECT s.id,s.programme_key,s.kind,s.started_at,s.ends_at,s.status,p.category,i.music_at,
+                      json_extract(m.value,'$[1]') AS before_start,
+                      CASE WHEN s.id=(SELECT id FROM latest)
+                           THEN coalesce(json_extract(m.value,'$[2]'),0) END AS prior_seconds
                FROM segments s
                LEFT JOIN station_plays p ON p.segment_id=s.id
                LEFT JOIN interludes i ON i.segment_id=s.id
-               LEFT JOIN meta m ON m.key='break_music:' || s.channel
+               LEFT JOIN meta m ON m.key='break_music:' || s.channel AND json_extract(m.value,'$[0]')=s.id
                WHERE s.channel=?1 AND s.id=coalesce(
-                 (SELECT json_extract(value,'$[0]') FROM meta WHERE key='playout_tail:' || ?1),
+                 (SELECT id FROM latest),
                  (SELECT id FROM segments WHERE channel=?1 AND started_at IS NOT NULL
                   ORDER BY started_at DESC,rowid DESC LIMIT 1))""", (channel,),
         ).fetchone()
+
+    @staticmethod
+    def _announcement_seconds(last: sqlite3.Row | None, programme_key: str | None, now: float) -> float:
+        # The legacy wall-clock fallback cannot establish what aired last.
+        # With a known start but no saved total, count only that one segment.
+        if not last or last["programme_key"] != programme_key or last["prior_seconds"] is None:
+            return 0.0
+        start, end = last["started_at"], last["ends_at"]
+        if (last["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
+                or start is None or end is None or end <= start):
+            return 0.0
+        if last["status"] == SegmentStatus.PLAYING:
+            if now < start:
+                return 0.0
+            end = min(end, now)
+        if last["category"] in ("ad", "campaign"):
+            return last["prior_seconds"]
+        if last["category"] in ("bumper", "promo", "traffic", "weather"):
+            return last["prior_seconds"] + (end - start)
+        return 0.0
+
+    def announcement_seconds(self, channel: str, programme_key: str, now: float) -> float:
+        """Consecutive station speech during this gap, excluding booked spots and silence."""
+        return self._announcement_seconds(self._last_start(channel), programme_key, now)
 
     def break_music_due(self, channel: str, programme_key: str, *, repeat: bool,
                         playing_id: str | None = None, missed_answer: bool = False) -> bool:

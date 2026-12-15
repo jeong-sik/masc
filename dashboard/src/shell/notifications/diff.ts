@@ -1,12 +1,16 @@
 /**
- * Snapshot diffs that turn four existing dashboard feeds — Board, Tasks,
- * Keeper asks, schedules — into shell notifications.
+ * Snapshot diffs that turn five existing dashboard feeds — Board, Tasks,
+ * Keeper asks, schedules, the operator's runtime alerts — into shell
+ * notifications.
  *
  * The feeds are re-read and compared; no event stream is the source. One
  * `NotificationDiffer` keeps the last accepted snapshot per feed, so:
  *
  * - the first accepted snapshot only primes the baseline. What was already
- *   there when the page opened is history, not news, and is never replayed;
+ *   there when the page opened is history, not news, and is never replayed.
+ *   Runtime alerts are the exception: an alert is a block that still holds
+ *   and waits for a person, so the first list read from a server and
+ *   workspace is told once, together;
  * - a failed read leaves the baseline untouched. A partial schedule page
  *   updates only the rows it actually observed.
  * - every seed id is derived from the source's own identity (post id + comment
@@ -64,6 +68,36 @@ const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
   'Todo', 'Claimed', 'InProgress',
 ])
 
+/** Why an account needs a person, as `GET /api/v1/runtime/alerts` names it. */
+export type RuntimeAccountCause = 'credential_rejected' | 'every_request_refused' | 'key_unreadable'
+
+/** The server sends a subject's names only when there is at least one. */
+export type NonEmptyNames = readonly [string, ...string[]]
+
+/** One alert of the operator's runtime alert list. */
+export type RuntimeAlertRow =
+  | {
+    readonly kind: 'account_needs_person'
+    readonly scopeId: string
+    /** The runtimes that use the account: the scope id is opaque. */
+    readonly runtimeIds: NonEmptyNames
+    readonly cause: RuntimeAccountCause
+  }
+  | {
+    readonly kind: 'no_callable_candidate'
+    readonly assignmentId: string
+    /** Epoch milliseconds: the earliest release a provider stated. */
+    readonly releaseAt: number
+    readonly releaseRuntimeId: string
+    readonly keepers: NonEmptyNames
+  }
+
+export interface RuntimeAlertsFeed {
+  /** Which server and workspace the list is about; a new one is a new list. */
+  readonly instanceId: string
+  readonly alerts: readonly RuntimeAlertRow[]
+}
+
 /** Keeps the ask memory bounded; ids are only used to tell "seen" from "new". */
 const MAX_ASK_MEMORY = 500
 
@@ -102,6 +136,58 @@ function scheduleTitle(row: Pick<ScheduleRow, 'summary' | 'scheduleId'>): string
   return row.summary?.trim() || row.scheduleId
 }
 
+/** What an alert is about. One whose cause, release or Keepers moved is the same alert. */
+function runtimeAlertSubject(alert: RuntimeAlertRow): string {
+  switch (alert.kind) {
+    case 'account_needs_person': return `account:${alert.scopeId}`
+    case 'no_callable_candidate': return `assignment:${alert.assignmentId}`
+  }
+}
+
+const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> = {
+  credential_rejected: 'provider가 자격 증명을 거절했습니다. 키나 로그인을 확인하세요.',
+  every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
+  key_unreadable: '설정한 키를 읽을 수 없습니다. 키 파일이나 환경 변수를 확인하세요.',
+}
+
+/** `MM-DD HH:MM` in the viewer's zone: a stated release can be days away. */
+function formatRuntimeRelease(epochMs: number): string {
+  const d = new Date(epochMs)
+  if (!Number.isFinite(d.getTime())) return '--'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function runtimeAlertHref(alert: RuntimeAlertRow): string {
+  switch (alert.kind) {
+    case 'account_needs_person': return ROUTE.runtimeQuotas
+    case 'no_callable_candidate': return ROUTE.runtimeLanes
+  }
+}
+
+function runtimeAlertTitle(alert: RuntimeAlertRow): string {
+  switch (alert.kind) {
+    case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
+    case 'no_callable_candidate': return `부를 후보 없음 · ${alert.assignmentId}`
+  }
+}
+
+function runtimeAlertBody(alert: RuntimeAlertRow): string {
+  switch (alert.kind) {
+    case 'account_needs_person': return RUNTIME_ACCOUNT_CAUSE_TEXT[alert.cause]
+    case 'no_callable_candidate':
+      return `모든 후보가 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
+  }
+}
+
+/** The list does not say what cleared an alert: a candidate back, or Keepers moved or stopped. */
+function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
+  switch (alert.kind) {
+    case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
+    case 'no_callable_candidate': return `배정 알림 풀림 · ${alert.assignmentId}`
+  }
+}
+
 export class NotificationDiffer {
   private board: Map<string, number> | null = null
   private boardNewestCreatedAt = 0
@@ -109,6 +195,7 @@ export class NotificationDiffer {
   private taskRejections: Map<string, boolean> | null = null
   private asks: Map<string, OpenAskFeedRow> | null = null
   private schedules: Map<string, ScheduleBaseline> | null = null
+  private runtime: { readonly instanceId: string; readonly alerts: Map<string, RuntimeAlertRow> } | null = null
 
   /** Forgets every baseline; the next accepted snapshot per feed primes again. */
   reset(): void {
@@ -118,6 +205,60 @@ export class NotificationDiffer {
     this.taskRejections = null
     this.asks = null
     this.schedules = null
+    this.runtime = null
+  }
+
+  /**
+   * The first list read from a server and workspace tells what holds, once and
+   * together; its id names the alerts, so reading the same list again after a
+   * reset adds no row. After that an alert is told when it appears and when it
+   * goes, by its subject.
+   */
+  ingestRuntimeAlerts(feed: RuntimeAlertsFeed, observedAt: number): ShellNotificationSeed[] {
+    const next = new Map<string, RuntimeAlertRow>()
+    for (const alert of feed.alerts) next.set(runtimeAlertSubject(alert), alert)
+    const prev = this.runtime
+    this.runtime = { instanceId: feed.instanceId, alerts: next }
+    if (prev === null || prev.instanceId !== feed.instanceId) {
+      if (next.size === 0) return []
+      const subjects = Array.from(next.keys()).sort()
+      const first = feed.alerts[0]!
+      return [{
+        id: `runtime:open:${feed.instanceId}:${subjects.join('\u0000')}`,
+        kind: 'runtime',
+        title: `런타임 알림 ${next.size}건`,
+        body: clipNotificationText(
+          feed.alerts.map((alert) => `${runtimeAlertTitle(alert)} — ${runtimeAlertBody(alert)}`).join(' / '),
+          280,
+        ),
+        at: observedAt,
+        href: runtimeAlertHref(first),
+      }]
+    }
+    const seeds: ShellNotificationSeed[] = []
+    for (const [subject, alert] of next) {
+      if (prev.alerts.has(subject)) continue
+      seeds.push({
+        id: `runtime:raised:${feed.instanceId}:${subject}:${observedAt}`,
+        kind: 'runtime',
+        title: runtimeAlertTitle(alert),
+        body: clipNotificationText(runtimeAlertBody(alert), 280),
+        at: observedAt,
+        href: runtimeAlertHref(alert),
+      })
+    }
+    for (const [subject, alert] of prev.alerts) {
+      if (next.has(subject)) continue
+      seeds.push({
+        id: `runtime:cleared:${feed.instanceId}:${subject}:${observedAt}`,
+        kind: 'runtime',
+        title: runtimeAlertClearedTitle(alert),
+        body: '런타임 알림이 풀렸습니다.',
+        at: observedAt,
+        href: runtimeAlertHref(alert),
+      })
+    }
+    return seeds
   }
 
   ingestBoard(posts: readonly BoardFeedPost[], observedAt: number): ShellNotificationSeed[] {

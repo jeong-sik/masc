@@ -1,0 +1,127 @@
+# Runtime alerts: what only a person can clear
+
+The server keeps one list of runtime blocks that wait for a person
+([RFC](../rfc/RFC-a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told.md)).
+The list holds two kinds of alert.
+
+- `account_needs_person`: the provider refused the account's credential,
+  refused even the smallest request, or the account's configured key cannot
+  be read. It clears when the key can be read and no refusal holds, or when
+  no runtime uses the account any more. A refusal holds until a call on the
+  account gets an answer after it.
+- `no_callable_candidate`: every candidate that an operator Keeper's walk on
+  an assignment may call, spare candidates included, rests until a time its
+  provider stated. It clears when a candidate can be called again or when the
+  Keepers move to another assignment.
+
+The server computes the list from what it holds in memory and does not store
+it. After a restart, refusals and rests learned before are unknown until the
+server sees them again. The list does not report them as cleared.
+
+## Where the list is shown
+
+| Where | What it shows | What it needs |
+|---|---|---|
+| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. | macOS with `terminal-notifier` or `osascript` on the server's `PATH` |
+| Dashboard | **Runtime** rows in the top bar's notifications, and a browser notification when the browser allows it | An Admin session |
+| A watcher you run | `GET /api/v1/runtime/alerts` | An Admin session |
+
+## The list
+
+```json
+{
+  "instance_id": "…",
+  "alerts": [
+    {
+      "kind": "account_needs_person",
+      "scope_id": "…",
+      "runtime_ids": ["…"],
+      "cause": "credential_rejected"
+    },
+    {
+      "kind": "no_callable_candidate",
+      "assignment_id": "…",
+      "release_at": 1797000000.0,
+      "release_runtime_id": "…",
+      "keepers": ["…"]
+    }
+  ]
+}
+```
+
+- `cause` is `credential_rejected`, `every_request_refused` or `key_unreadable`.
+- `runtime_ids` names the runtimes that use the account, as `runtime.toml`
+  names them. `scope_id` is an opaque id.
+- `release_at` is Unix seconds: the earliest release a provider stated.
+  `release_runtime_id` names the candidate that releases then.
+- An alert is named by its subject: `scope_id` or `assignment_id`. When the
+  cause, the release or the Keepers change, it is still the same alert.
+- `instance_id` names the server process and workspace that answered. A new
+  value means the server restarted or the workspace changed. Treat that list
+  as new and report what it holds once.
+- The server answers `503` when its authorization records have stopped. It
+  then cannot tell which running Keepers belong to the operator, and that
+  lasts until a restart reads the records again. Keep the last list you read.
+
+## Watching an unattended install
+
+A host with no desktop and no open dashboard still needs someone told. Run a
+watcher on the server's host on a schedule. It reads the list with the local
+operator's session ([Sign in](sign-in.md)) and prints what appeared or cleared
+since its last run. Send its output to whatever pages the person on call.
+
+The watcher exits with an error when it cannot read the list, so your
+scheduler reports a failed run, and the last list stands. That covers an
+expired session, a server that does not answer within 30 seconds and a
+`503`. The watcher prints the server's reason with the status.
+
+```sh
+#!/bin/sh
+# Prints the runtime alerts that appeared or cleared since the last run.
+set -eu
+MASC=${MASC:-http://127.0.0.1:8935}
+BASE=${BASE:?set BASE to the workspace the server runs}
+SEEN=${SEEN:-${XDG_STATE_HOME:-$HOME/.local/state}/masc-runtime-alerts.json}
+
+session=$(cat "$BASE/.masc/auth/local-operator.session")
+mkdir -p "$(dirname "$SEEN")"
+# The list is read into a file beside SEEN, and the last step renames it over
+# SEEN: a run cut short leaves the last list whole.
+body=$(mktemp "$SEEN.XXXXXX")
+trap 'rm -f "$body"' EXIT
+trap 'exit 1' HUP INT TERM
+# curl reads the session from its standard input: on its command line any
+# user of the host could read it with ps.
+code=$(printf 'header = "Cookie: __Host-masc_session=%s"\n' "$session" |
+  curl -sS --max-time 30 -K - -o "$body" -w '%{http_code}' \
+    "$MASC/api/v1/runtime/alerts")
+if [ "$code" != 200 ]; then
+  reason=$(jq -r '.error // empty' "$body" 2>/dev/null || true)
+  echo "runtime alerts: the server answered $code${reason:+: $reason}" >&2
+  exit 1
+fi
+
+[ -f "$SEEN" ] || echo '{"instance_id": null, "alerts": []}' > "$SEEN"
+# jq reads both lists from their files: on its command line any user of the
+# host could read them with ps.
+jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
+  def key: if .kind == "account_needs_person"
+           then "account:" + .scope_id else "assignment:" + .assignment_id end;
+  def line: if .kind == "account_needs_person"
+            then "account \(.runtime_ids | join(", ")): \(.cause)"
+            else "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))" end;
+  $seen[0] as $before | $read[0] as $after |
+  if $before.instance_id != $after.instance_id then
+    $after.alerts[] | "open: " + line
+  else
+    [$before.alerts[] | key] as $old | [$after.alerts[] | key] as $new
+    | ($after.alerts[] | select((key | IN($old[])) | not) | "raised: " + line),
+      ($before.alerts[] | select((key | IN($new[])) | not) | "cleared: " + line)
+  end'
+mv "$body" "$SEEN"
+```
+
+- The local operator's session lasts seven days. Renew it on the same
+  schedule, for example once a day, with `masc login --base-path "$BASE"`.
+- An alert that appears and clears between two runs is not seen. Run the
+  watcher more often to make that window smaller.

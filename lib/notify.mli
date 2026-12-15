@@ -1,4 +1,5 @@
-(** Notify — macOS desktop notification for a keeper mention.
+(** Notify — macOS desktop notifications: a keeper mention, and a notice
+    for the server's operator.
 
     Posted through terminal-notifier when it is on [PATH], otherwise through
     osascript; a host with neither posts nothing and starts no process. The
@@ -35,6 +36,13 @@ val notify_mention :
     {!Process_eio.child_exit_grace_seconds}, so the call returns within the
     bound plus two of those. Every failure is a log line and none reaches the
     caller, except Eio cancellation, which is re-raised. *)
+
+val notify_operator : group:string -> subtitle:string -> message:string -> sound:bool -> unit
+(** Post a notice titled "MASC" for the operator of the server's host. It runs
+    no click action. [group] names the notice's slot: terminal-notifier
+    replaces an earlier notice in the same group, so a notice that a block
+    cleared takes the place of the notice that raised it; osascript keeps
+    both. Bounded and logged as {!notify_mention} is. *)
 
 (** {1 Helpers} *)
 

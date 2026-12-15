@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { decodeSchedulesResponse, type ScheduleRow } from '../../workspaces/work/schedule-observation'
-import type { BoardFeedPost, TaskFeedItem } from './diff'
+import type { BoardFeedPost, RuntimeAlertRow, TaskFeedItem } from './diff'
 import { NotificationDiffer, askSeed } from './diff'
 
 const OBSERVED = Date.parse('2026-12-11T07:05:00Z')
@@ -322,5 +322,71 @@ describe('NotificationDiffer · schedules', () => {
     differ.ingestSchedules(schedules([lane]), OBSERVED)
     const seeds = differ.ingestSchedules(schedules([{ ...lane, last_wake: wake() }]), OBSERVED)
     expect(seeds[0]?.title).toBe('예약 실행 · Lane')
+  })
+})
+
+describe('NotificationDiffer · runtime alerts', () => {
+  const account: RuntimeAlertRow = {
+    kind: 'account_needs_person',
+    scopeId: 'scope-a',
+    runtimeIds: ['own_a.model', 'own_a.small'],
+    cause: 'credential_rejected',
+  }
+  const assignment: RuntimeAlertRow = {
+    kind: 'no_callable_candidate',
+    assignmentId: 'lane-a',
+    releaseAt: Date.parse('2026-12-20T15:00:00Z'),
+    releaseRuntimeId: 'own_a.model',
+    keepers: ['alpha', 'beta'],
+  }
+  const read = (differ: NotificationDiffer, instanceId: string, alerts: readonly RuntimeAlertRow[], at = OBSERVED) =>
+    differ.ingestRuntimeAlerts({ instanceId, alerts }, at)
+
+  it('tells what holds on the first read from a server once, together, and stays quiet on the same list', () => {
+    const differ = new NotificationDiffer()
+    const seeds = read(differ, 'inst-1', [account, assignment])
+    expect(seeds).toHaveLength(1)
+    expect(seeds[0]).toMatchObject({
+      id: 'runtime:open:inst-1:account:scope-a\u0000assignment:lane-a',
+      kind: 'runtime',
+      title: '런타임 알림 2건',
+    })
+    expect(read(differ, 'inst-1', [account, assignment])).toEqual([])
+  })
+
+  it('primes silently on an empty first list', () => {
+    const differ = new NotificationDiffer()
+    expect(read(differ, 'inst-1', [])).toEqual([])
+    expect(read(differ, 'inst-1', [account]).map((seed) => seed.title)).toEqual(['계정 확인 필요 · own_a.model, own_a.small'])
+  })
+
+  it('tells an alert when it appears and when it goes, by its subject', () => {
+    const differ = new NotificationDiffer()
+    read(differ, 'inst-1', [account])
+    const raised = read(differ, 'inst-1', [account, assignment], OBSERVED + 1)
+    expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
+      [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/observability/model-lanes'],
+    ])
+    expect(raised[0]!.body).toContain('alpha, beta')
+    const moved: RuntimeAlertRow = { ...assignment, releaseAt: assignment.releaseAt + 60_000, keepers: ['alpha'] }
+    const otherCause: RuntimeAlertRow = { ...account, cause: 'every_request_refused' }
+    expect(read(differ, 'inst-1', [otherCause, moved], OBSERVED + 2)).toEqual([])
+    expect(read(differ, 'inst-1', [moved], OBSERVED + 3).map((seed) => [seed.id, seed.title, seed.href])).toEqual([
+      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · own_a.model, own_a.small', '/observability/quotas'],
+    ])
+  })
+
+  it('reads a list from a new server or workspace as a new list', () => {
+    const differ = new NotificationDiffer()
+    read(differ, 'inst-1', [account])
+    const seeds = read(differ, 'inst-2', [account])
+    expect(seeds.map((seed) => seed.id)).toEqual(['runtime:open:inst-2:account:scope-a'])
+  })
+
+  it('names the same list with the same id after a reset', () => {
+    const differ = new NotificationDiffer()
+    const before = read(differ, 'inst-1', [account])
+    differ.reset()
+    expect(read(differ, 'inst-1', [account], OBSERVED + 5).map((seed) => seed.id)).toEqual(before.map((seed) => seed.id))
   })
 })

@@ -1,5 +1,5 @@
 /**
- * Wires the notification engine into the shell: says when the four feeds are
+ * Wires the notification engine into the shell: says when the five feeds are
  * re-read, and what "seen" and "opened" mean for a notification.
  *
  * The engine (feed reads and diffs) is loaded on first use, so the shell's
@@ -53,6 +53,8 @@ export const NOTIFICATION_TOPIC_FEEDS: Readonly<Record<string, readonly Notifica
   schedule_store_changed: ['schedules'],
   scheduled_automation_changed: ['schedules'],
   schedule_failure: ['schedules'],
+  // The operator's runtime alerts: the server announces when the list moves.
+  runtime_alerts: ['runtime'],
 }
 
 /** Topics whose data a notification is derived from. Unknown ones are ignored. */

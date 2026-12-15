@@ -11,7 +11,7 @@ import { graphql } from 'relay-runtime'
 import { readKeeperAskResolutionRelay, readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import type { ApiError } from '../../core/transport'
+import { apiGet, type ApiError } from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { readInstantMs } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
@@ -22,7 +22,11 @@ import type { ScheduleRow } from '../../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationFeedPage } from '../../workspaces/work/schedule-relay'
 import { taskTopics } from '../../workspaces/work/task-sources'
 import type { RejectionDelivery, TaskStatus, UnansweredRejection } from '../../workspaces/work/types'
-import type { AskResolutionFeed, BoardFeedPost, OpenAskFeedRow, TaskFeedItem } from './diff'
+import type {
+  AskResolutionFeed, BoardFeedPost, NonEmptyNames, OpenAskFeedRow, RuntimeAccountCause, RuntimeAlertRow,
+  RuntimeAlertsFeed,
+  TaskFeedItem,
+} from './diff'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
 export const NOTIFICATION_FEED_TTL_MS = 15_000
@@ -31,6 +35,9 @@ const boardKey = 'shell:notifications:board'
 const tasksKey = 'shell:notifications:tasks'
 const asksKey = 'shell:notifications:asks'
 const schedulesKey = 'shell:notifications:schedules'
+const runtimeKey = 'shell:notifications:runtime'
+/** The dataset the server names when the runtime alert list moves. */
+const runtimeAlertsTopics = ['runtime_alerts'] as const
 
 /** The Board tab's default view (signal-only, system posts out), shorter. */
 const feedBoardPostsQuery = graphql`
@@ -203,6 +210,66 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
       )
     },
     options(reason),
+  ))
+}
+
+function isRuntimeAccountCause(value: unknown): value is RuntimeAccountCause {
+  return value === 'credential_rejected' || value === 'every_request_refused' || value === 'key_unreadable'
+}
+
+function isNames(value: unknown): value is NonEmptyNames {
+  return Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')
+}
+
+function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
+  if (!isRecord(raw)) throw new Error('a runtime alert is unreadable')
+  if (raw.kind === 'account_needs_person') {
+    const runtimeIds = raw.runtime_ids
+    if (typeof raw.scope_id !== 'string' || !isNames(runtimeIds) || !isRuntimeAccountCause(raw.cause)) {
+      throw new Error('an account alert is unreadable')
+    }
+    return { kind: 'account_needs_person', scopeId: raw.scope_id, runtimeIds, cause: raw.cause }
+  }
+  if (raw.kind === 'no_callable_candidate') {
+    const keepers = raw.keepers
+    if (
+      typeof raw.assignment_id !== 'string'
+      || typeof raw.release_at !== 'number' || !Number.isFinite(raw.release_at)
+      || typeof raw.release_runtime_id !== 'string'
+      || !isNames(keepers)
+    ) {
+      throw new Error('an assignment alert is unreadable')
+    }
+    return {
+      kind: 'no_callable_candidate',
+      assignmentId: raw.assignment_id,
+      releaseAt: Math.round(raw.release_at * 1000),
+      releaseRuntimeId: raw.release_runtime_id,
+      keepers,
+    }
+  }
+  throw new Error('a runtime alert names a kind this dashboard does not know')
+}
+
+/**
+ * Reads `GET /api/v1/runtime/alerts`. A list that does not decode whole is a
+ * failed read: an alert left out would read as cleared.
+ */
+export function decodeRuntimeAlerts(raw: unknown): RuntimeAlertsFeed {
+  if (!isRecord(raw) || typeof raw.instance_id !== 'string' || raw.instance_id === '' || !Array.isArray(raw.alerts)) {
+    throw new Error('the runtime alert list is unreadable')
+  }
+  return { instanceId: raw.instance_id, alerts: raw.alerts.map(decodeRuntimeAlert) }
+}
+
+/** Admin only: the server refuses every other session. */
+export async function readRuntimeAlertsFeed(reason: FetchReason): Promise<RuntimeAlertsFeed | null> {
+  return valueOf(await resourceCache.fetch<RuntimeAlertsFeed>(
+    runtimeKey,
+    (signal) => apiGet('/api/v1/runtime/alerts', { signal, decode: decodeRuntimeAlerts }),
+    // The server's notice invalidates the list, so the read it starts is not
+    // answered from the cache.
+    { ...options(reason), topics: runtimeAlertsTopics },
   ))
 }
 

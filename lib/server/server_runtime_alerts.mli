@@ -63,3 +63,28 @@ val to_json : instance_id:string -> alert list -> Yojson.Safe.t
 (** [{"instance_id": ..., "alerts": [...]}]. [instance_id] tells a reader
     which server and workspace the list is about, so a reader that sees a new
     one reads the list as new. *)
+
+(** What the operator's desktop is told. An alert is named by its subject,
+    the account scope or the assignment: one whose cause, release time or
+    Keepers moved is the alert it was and is not told again. *)
+type change =
+  | Open_at_start of alert list
+      (** The first list read since the server started, when it holds any
+          alert. Told once, one notice per subject in the subject's slot.
+          A start never tells that an alert cleared: the server does not
+          know what held before it. *)
+  | Raised of alert  (** a read holds an alert the read before did not *)
+  | Cleared of alert  (** the read before held an alert this read does not *)
+
+val changes : before:alert list -> after:alert list -> change list
+(** [Raised] for each alert of [after] whose subject [before] lacks, in
+    [after]'s order, then [Cleared] for each alert of [before] whose subject
+    [after] lacks, in [before]'s order. *)
+
+val tell_operator : change -> unit
+(** Post the change as a desktop notice through {!Notify.notify_operator}.
+    It names the fact and the runtimes that use the account or the
+    assignment, with the Keepers and the release for an assignment, and
+    carries no provider text. [Cleared] names the subject alone: the read
+    does not say what cleared it. A subject's notices share one slot, so
+    its [Cleared] takes the place of the notice that told it. *)

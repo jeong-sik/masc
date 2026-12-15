@@ -1987,6 +1987,102 @@ let test_usage_cache_write_reasoning_and_upstream_provider () =
   | None -> ()
 ;;
 
+let gateway_spend_testable = Alcotest.testable pp_reported_gateway_spend ( = )
+
+let gateway_response opencode =
+  `Assoc
+    [ "id", `String "chatcmpl-gateway"
+    ; "model", `String "deepseek-v4.1-flash"
+    ; ( "choices"
+      , `List
+          [ `Assoc
+              [ "finish_reason", `String "stop"
+              ; "message", `Assoc [ "role", `String "assistant"; "content", `String "ok" ]
+              ]
+          ] )
+    ; ( "usage"
+      , `Assoc
+          ([ "prompt_tokens", `Int 37; "completion_tokens", `Int 16; "cost", `Int 0 ]
+           @ opencode) )
+    ]
+;;
+
+let test_parse_gateway_reported_spend () =
+  let spend opencode =
+    (* Standard JSON cannot encode the non-finite amount tested below. *)
+    match Parse.parse_openai_response_result_json (gateway_response opencode) with
+    | Ok { telemetry = Some tel; _ } -> tel.reported_gateway_spend
+    | Ok { telemetry = None; _ } -> None
+    | Error error -> Alcotest.fail (Parse.parse_error_to_string error)
+  in
+  let expect label expected opencode =
+    Alcotest.(check (option gateway_spend_testable)) label expected (spend opencode)
+  in
+  (* The shape the OpenCode Go gateway returned for one real request. *)
+  expect
+    "reported values are kept as the gateway sent them"
+    (Some
+       { Types.billing_source = Some "go-plus"
+       ; list_cost_usd = Some 3.03e-05
+       ; allowance_usd = Some 3.636e-05
+       })
+    [ ( "opencode"
+      , `Assoc
+          [ "billing_source", `String "go-plus"
+          ; "list_cost", `Float 3.03e-05
+          ; "allowance", `Float 3.636e-05
+          ] )
+    ];
+  expect "no opencode object means no reported spend" None [];
+  expect
+    "a billing source label this code has never seen is kept as written"
+    (Some
+       { Types.billing_source = Some "future-plan"
+       ; list_cost_usd = None
+       ; allowance_usd = None
+       })
+    [ "opencode", `Assoc [ "billing_source", `String "future-plan" ] ];
+  expect
+    "a negative amount is dropped alone and the rest stays"
+    (Some
+       { Types.billing_source = Some "go"
+       ; list_cost_usd = Some 0.5
+       ; allowance_usd = None
+       })
+    [ ( "opencode"
+      , `Assoc
+          [ "billing_source", `String "go"
+          ; "list_cost", `Float 0.5
+          ; "allowance", `Float (-1.0)
+          ] )
+    ];
+  expect
+    "an object with nothing usable is no reported spend"
+    None
+    [ ( "opencode"
+      , `Assoc
+          [ "billing_source", `String "  "
+          ; "list_cost", `String "x"
+          ; "allowance", `Float Float.infinity
+          ] )
+    ];
+  (* The streaming parser reads the same usage object. *)
+  match
+    Parse.delta_usage_of_openai_json
+      (gateway_response [ "opencode", `Assoc [ "billing_source", `String "byok" ] ])
+  with
+  | Some d ->
+    Alcotest.(check (option gateway_spend_testable))
+      "the stream usage parser carries it too"
+      (Some
+         { Types.billing_source = Some "byok"
+         ; list_cost_usd = None
+         ; allowance_usd = None
+         })
+      d.gateway_spend
+  | None -> Alcotest.fail "expected delta usage"
+;;
+
 let test_parse_text_list_reasoning_and_reported_telemetry () =
   let json =
     response_json
@@ -5194,6 +5290,10 @@ let () =
             "usage cache_write, reasoning_tokens, and upstream_provider"
             `Quick
             test_usage_cache_write_reasoning_and_upstream_provider
+        ; Alcotest.test_case
+            "gateway-reported spend in usage.opencode"
+            `Quick
+            test_parse_gateway_reported_spend
         ; Alcotest.test_case
             "text list reasoning and reported telemetry"
             `Quick

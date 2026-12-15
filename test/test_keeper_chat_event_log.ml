@@ -30,6 +30,7 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
   ; cost_usd = None
   ; reasoning_tokens = Some 42
   ; cache_write_lifetime = None
+  ; gateway_spend = None
   ; cache_write_breakdown =
       Some
         { provider_default_input_tokens = 30

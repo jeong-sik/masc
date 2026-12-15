@@ -141,6 +141,7 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
           Option.bind
             (json |> member "cache_write_lifetime" |> to_string_option)
             Agent_core.Types.cache_write_lifetime_of_string
+      ; gateway_spend = None
       ; cache_write_breakdown = cache_write_breakdown_of_json (json |> member "cache_write_breakdown")
       }
   with

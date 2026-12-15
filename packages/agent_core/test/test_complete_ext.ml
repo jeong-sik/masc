@@ -193,6 +193,12 @@ let test_cache_hit_clears_latency_telemetry () =
     ; ttfrc_ms = Some 1.5
     ; prefill_ms = Some 2.5
     ; reasoning_tokens = Some 3
+    ; reported_gateway_spend =
+        Some
+          { Types.billing_source = Some "go-plus"
+          ; list_cost_usd = Some 3.03e-05
+          ; allowance_usd = Some 3.636e-05
+          }
     }
   in
   let stored =
@@ -218,6 +224,11 @@ let test_cache_hit_clears_latency_telemetry () =
        check (option int) "hit clears request latency" None t.request_latency_ms;
        check (option (float 0.)) "hit clears ttfrc" None t.ttfrc_ms;
        check (option (float 0.)) "hit clears prefill" None t.prefill_ms;
+       check
+         bool
+         "hit does not replay the original request's gateway spend"
+         true
+         (Option.is_none t.reported_gateway_spend);
        check (option int) "hit keeps non-latency telemetry" (Some 3) t.reasoning_tokens)
 
 let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =

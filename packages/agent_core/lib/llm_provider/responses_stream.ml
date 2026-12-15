@@ -94,6 +94,7 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
       ; cost_usd = None
       ; reasoning_tokens
       ; cache_write_lifetime = None
+      ; gateway_spend = None
       ; cache_write_breakdown = cache_write_breakdown_of_usage usage
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None

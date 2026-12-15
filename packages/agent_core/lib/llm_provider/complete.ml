@@ -207,7 +207,10 @@ let complete_prepared_sync
                  latency fields describe a network round trip this call
                  never made. Clear them so latency consumers do not bill
                  the hit as a slow call; the stored entry keeps the
-                 original numbers for provenance. *)
+                 original numbers for provenance. The gateway-reported
+                 spend is the same kind of fact: the original request spent
+                 it, this hit spent nothing, so a ledger that sums it would
+                 count the one request twice. *)
               let telemetry =
                 Option.map
                   (fun t ->
@@ -215,6 +218,7 @@ let complete_prepared_sync
                        Types.request_latency_ms = None
                      ; Types.ttfrc_ms = None
                      ; Types.prefill_ms = None
+                     ; Types.reported_gateway_spend = None
                      })
                   resp.Types.telemetry
               in

@@ -1984,6 +1984,7 @@ let test_stream_acc_text () =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = None
+              ; gateway_spend = None
               ; cache_write_breakdown = None
               }
         }

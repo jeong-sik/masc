@@ -190,6 +190,7 @@ let parse_frame event_type data_str =
                ; cost_usd = None
                ; reasoning_tokens = None
                ; cache_write_lifetime = cache_breakdown.inferred_write_lifetime
+               ; gateway_spend = None
                ; cache_write_breakdown = cache_breakdown.cache_write_breakdown
                })
          in
@@ -239,6 +240,7 @@ let parse_events event_type raw =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = frame.cache_write_lifetime
+              ; gateway_spend = None
               ; cache_write_breakdown = frame.cache_write_breakdown
               }
         }

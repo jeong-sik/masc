@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { parseStudio, updateStudio, type StudioState, type StudioTurn } from './radio-studio'
-import { mixdown, planMix, renderMix } from './radio-studio-mix'
+import { mixdown, planMix, renderMix, selectedSpeech, selectRecording } from './radio-studio-mix'
 import type { RadioVoiceSession, RadioVoices } from './radio-voices'
 
 const port = { role: 'field', label: '공연장', installed: true, output: 'addon:odd-fm/odd-fm.out.studio-field' }
@@ -67,6 +67,18 @@ it('leaves private notes, passes and missing actors silent and follows the store
   expect(manual.stems.some(s => s.paid)).toBe(false)
 })
 
+it('uses explicit recording choices and never moves an overlap onto another speaker', () => {
+  const last = { ...first, id: 3, backchannel: { text: '아하', at_ms: 3 } }
+  const group = [first, second, last]
+  const stems = (...omit: number[]) =>
+    planMix(selectedSpeech(group, new Set(omit)), catalog, new Map()).stems.map(s => [s.turn, s.at])
+  expect(stems(2)).toEqual([[1, null], [3, null]])
+  expect(stems(1)).toEqual([[2, null], [3, 3], [3, null]])
+  expect(stems(3)).toEqual([[1, null], [2, 1], [2, null]])
+  expect(stems(1, 2, 3)).toEqual([])
+  expect(stems()).toEqual([[1, null], [2, 1], [2, null], [3, 3], [3, null]])
+})
+
 it('shortens only zero padding between lines, preserving cues, quiet samples and the original take', async () => {
   const { stems } = planMix([first, second, { ...first, id: 3 }], catalog, new Map())
   const host = new Float32Array(240)
@@ -108,6 +120,17 @@ it('shortens only zero padding between lines, preserving cues, quiet samples and
     expect((await pcm(0)).length).toBe(191)
     expect((await pcm(3)).length).toBe(442)
     expect(await pcm(tape.longestPauseMs)).toEqual(original)
+    const trimmed = selectRecording(tape, new Set([second.id]))
+    expect(trimmed.tracks.map(t => [t.stem.turn, t.offset])).toEqual([[1, 0], [3, 240]])
+    const cut = new Int16Array(await mixdown(trimmed, new Map(), new Set()).arrayBuffer(), 44)
+    expect(cut.length).toBe(320)
+    expect(cut[49]).toBe(0)
+    expect(cut[240]).toBe(original[480])
+    const firstCut = selectRecording(tape, new Set([first.id]))
+    expect(firstCut.tracks.map(t => [t.stem.turn, t.offset])).toEqual([[2, 0], [3, 240]])
+    expect(selectRecording(tape, new Set([1, 2, 3])).length).toBe(0)
+    expect(selectRecording(tape, new Set())).toBe(tape)
+    expect(await pcm()).toEqual(original)
     expect(start).toHaveBeenCalledTimes(4)
   } finally {
     vi.unstubAllGlobals()

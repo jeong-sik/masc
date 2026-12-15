@@ -37,6 +37,9 @@
 .rs-erase, .rs-levels { font-size: var(--fs-12); color: var(--fg-2); }
 .rs-erase button { margin-inline-end: var(--sp-2); }
 .rs-erase p { margin-block-end: var(--sp-2); }
-.rs-levels input { accent-color: var(--brass-1); }
+.rs-levels input, .rs-selection input { accent-color: var(--brass-1); }
+.rs-selection > div { max-height: 16rem; overflow-y: auto; display: grid; gap: var(--sp-2); }
+.rs-selection span { overflow-wrap: anywhere; }
+.rs-selection > * + * { margin-block-start: var(--sp-2); }
 .rs-levels > * + * { margin-block-start: var(--sp-2); }
 .rs-levels input[type=range] { width: 100%; min-width: 0; }

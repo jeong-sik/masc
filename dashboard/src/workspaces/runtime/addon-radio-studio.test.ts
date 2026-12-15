@@ -278,6 +278,39 @@ it('keeps a draft on the same take but never carries a handoff choice to a repla
   expect([role().value, handoff().checked, invite().disabled]).toEqual(['', false, true])
 })
 
+it('excludes the chosen speech and dependent cues before authorizing a paid preview', async () => {
+  vi.stubGlobal('OfflineAudioContext', class {})
+  const source = { ...active, pending: null, turns: [
+    { ...turn, id: 1, actor: 'unassigned' }, { ...turn, backchannel: { text: '앗', at_ms: 0 } },
+  ] }
+  const { audio } = stub(() => source, req => {
+    if (req.action === 'status') return voices
+    return Response.json({}, { status: 503 })
+  })
+  const view = await mount()
+  const play = view.getByRole('button', { name: '대화 합성' }) as HTMLButtonElement
+  fireEvent.click(view.getByText(/합성할 발언/))
+  const first = view.getByLabelText(/#1 unassigned/)
+  const last = view.getByLabelText(/#2 resident/)
+  fireEvent.click(first)
+  expect(view.queryByLabelText('unassigned 청음 화자')).toBeNull()
+  expect(view.queryByLabelText(/맞장구도 합성/)).toBeNull()
+  fireEvent.click(view.getByLabelText(/유료 음성/))
+  expect(play.disabled).toBe(false)
+  fireEvent.click(last)
+  expect(play.disabled).toBe(true)
+  expect(view.queryByLabelText(/유료 음성/)).toBeNull()
+  fireEvent.click(last)
+  expect(play.disabled).toBe(true)
+  fireEvent.click(view.getByLabelText(/유료 음성/))
+  fireEvent.click(play)
+  await view.findByRole('alert')
+  expect(audio.filter(r => r.action === 'preview')).toEqual([
+    expect.objectContaining({ backchannel: false, allow_paid: true,
+      studio_line: { revision: source.revision, turn_id: turn.id } }),
+  ])
+})
+
 it('keeps approved audio through a transient rack failure and retries only the missing result by ID', async () => {
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recording')
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)

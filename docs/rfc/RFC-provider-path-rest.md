@@ -195,10 +195,16 @@ type next_dispatch =
 
 | 증거 | 풀리는 시각 | 시각을 정한 쪽 |
 |---|---|---|
-| 429, provider 가 시간을 말함 (`retry_after = Some h`) | `noted_at + max h 1초` | provider |
+| 429, provider 가 시간을 말함 (`retry_after = Some h`) | `noted_at + h` | provider |
 | 429, 시간을 말하지 않음 | `noted_at + rate_limit_backoff_floor_sec` (60초) | masc |
 | 402·HardQuota, 리셋 시각을 말함 (`Until t`) | `t` | provider |
 | 402·HardQuota, 말하지 않음 (`Observed`) | `noted_at + rate_limit_backoff_cap_sec` (900초) | masc |
+
+단일 후보에서 후속 경로 없이 429로 끝난 턴은 재시도 간격을 최소 1초로 둔다.
+0.25초 후에는 제공자가 요청한 대기가 끝나고 그 경로를 다시 호출할 수 있다.
+실패한 Keeper의 다음 주기는 원래 응답에서 1초를 기다린다. 이때 제공자
+대기의 자연 만료만으로 주기를 깨우지 않는다. 거절 시각 이후에 시작한 요청이
+성공하고 경로가 열렸다면 그 전에 재평가한다.
 
 `Until t` 에는 사용량 조회(usage read)가 찾은 리셋 시각도 들어간다. 그 시각도 provider 의
 답이다.

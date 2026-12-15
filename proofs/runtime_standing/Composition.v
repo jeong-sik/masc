@@ -444,5 +444,33 @@ Proof.
     Return.displayed, Return.effective, Return.step. simpl.
   rewrite Past, Pending. repeat split.
 Qed.
+
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+(** On a stable dispatch with a serving path, the retry minimum still
+    binds exactly when no later-started successful attempt exists. *)
+Theorem retry_pending_iff {R : Type} (events : list (@Return.event time R)) n now floor :
+  lt now floor = true ->
+  W.floor_released lt now floor n
+    (Return.boundary (Return.run lt events Return.initial)) = false <->
+  Forall (fun s => W.eligible lt s n = true) (map Return.start events).
+Proof.
+  intro Pending. unfold W.floor_released. rewrite Pending, Return.boundary_of_run.
+  simpl. rewrite Bool.negb_false_iff, W.all_starts by assumption. simpl. intuition.
+Qed.
+
+Theorem answer_releases_floor {R : Type} (x : @Return.state time R)
+    before after r s t n now floor :
+  D.needs_input r = false -> lt n s = true ->
+  W.floor_released lt now floor n
+    (Return.boundary (Return.run lt (before ++ Return.Result r s t :: after) x)) = true.
+Proof.
+  intros Answer Later. unfold W.floor_released.
+  rewrite Return.boundary_of_run, map_app. simpl. unfold Return.start at 1. rewrite Answer.
+  rewrite (W.older_stays_cleared lt trans cotrans _ _ _ s n Later).
+  rewrite Bool.andb_false_r. reflexivity.
+Qed.
+
 End Replay.
 End Finalize.

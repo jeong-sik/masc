@@ -171,6 +171,9 @@ module Publication :
 
   val release :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option -> 'a1 option -> 'a1
+
+  val floor_released :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> 'a1 option -> bool
  end
 
 module Waits :

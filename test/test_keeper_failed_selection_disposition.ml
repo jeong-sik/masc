@@ -204,6 +204,7 @@ let test_a_stall_retries_at_the_interval_up_to_the_limit () =
            ( Loop.Wait_for_path_release
                { basis =
                    ( Masc.Keeper_turn_driver.Observed_path_rest
+                   | Masc.Keeper_turn_driver.Retry_floor _
                    | Masc.Keeper_turn_driver.Stated_walk_wait )
                ; _
                }

@@ -583,7 +583,7 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
           200.0
           release_at;
         Alcotest.(check string) "waiting_on preserved" "provider:a" waiting_on
-      | KTD.Failure_response | KTD.Observed_path_rest ->
+      | KTD.Failure_response | KTD.Observed_path_rest | KTD.Retry_floor _ ->
         Alcotest.fail "expected Stated_walk_wait basis")
    | KUF.Seat_contention_rest _ | KUF.Not_a_rest ->
      Alcotest.fail "expected zero-duration Quota_rest for expired K3 wait");

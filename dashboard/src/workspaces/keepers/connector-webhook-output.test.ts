@@ -6,8 +6,8 @@ import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-
 const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload })
 
 function show(payload: unknown) {
-  return render(html`<${WebhookOutput} evidence=${slack(payload)}
-    preview=${formatPayloadPreview(payload).preview} className="ct-receipt-json" />`)
+  return render(html`<${WebhookOutput} evidence=${{ ...slack(payload), outputId: 'slack', deliveryId: 'sample', bodySha256: 'a'.repeat(64) }}
+    className="ct-receipt-json" />`)
 }
 
 afterEach(cleanup)

@@ -98,7 +98,7 @@ import {
   type WebhookTunnelStatus,
 } from '../runtime/addon-webhooks'
 import { fetchWebhookReceipt, type WebhookReceiptEvidence } from '../keepers/external-activity'
-import { formatPayloadPreview, WebhookOutput } from '../keepers/connector-webhook-output'
+import { WebhookOutput } from '../keepers/connector-webhook-output'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
@@ -3221,26 +3221,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         </div>
       `}
       ${pokeEvidenceError !== null && html`<div className="ap-error" role="alert">${pokeEvidenceError}</div>`}
-      ${pokeEvidence !== null && (() => {
-        const { preview, full } = formatPayloadPreview(pokeEvidence.payload)
-        return html`
-          <div className="pb-wiz-box" data-testid="pb-wiz-poke-evidence">
-            <div className="pb-wiz-box-head">
-              <span className="pb-log-receipt-meta mono">
-                protocol=${pokeEvidence.protocol} · out.${pokeEvidence.outputId} · sha256=${pokeEvidence.bodySha256.slice(0, 12)}…
-              </span>
-              <button
-                type="button"
-                className="pb-btn pb-btn--sm pb-btn--quiet"
-                onClick=${() => void copyText('수신 원문 JSON', full)}
-              >
-                <${Copy} size=${12} aria-hidden="true" /> JSON 복사
-              </button>
-            </div>
-            <${WebhookOutput} evidence=${pokeEvidence} preview=${preview} className="pb-receipt-pre" />
-          </div>
-        `
-      })()}
+      ${pokeEvidence !== null && html`
+        <div className="pb-wiz-box" data-testid="pb-wiz-poke-evidence">
+          <${WebhookOutput} evidence=${pokeEvidence} className="pb-receipt-pre" />
+        </div>`}
       ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}
 
       ${endpointUrl !== null && html`

@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { decodeActivity, decodeWebhookReceiptEvidence } from './external-activity'
+import { onEventClock, receiptRow, timelineOptions } from './connector-timeline-model'
+import { rememberedScope, useTimelinePreferences } from './connector-timeline-preferences'
+import { ConnectorTimeline } from './connector-timeline'
+import { WebhookOutput, webhookResult } from './connector-webhook-output'
+
+const key = 'a'.repeat(64)
+const source = '/team/orders'
+const type = 'studio.order.updated'
+const event = { mode: 'structured', source, type, source_key: key, occurred_at: 0 }
+const delivery = { first_at: 7200, last_at: 7202, count: 3, cloud_event: event }
+const receipt = {
+  id: key, service: 'webhook', keeper: null, kind: 'webhook_in', state: 'received', installation: 'studio',
+  label: 'orders', http_status: null, ts: delivery.first_at, receipt_id: 'webhook:' + key, delivery,
+}
+const raw = {
+  event_id: receipt.receipt_id, protocol: 'cloudevents_hmac_v1', delivery_id: 'ce:' + key, run_id: 'webhooks',
+  installation_id: 'studio', binding_id: 'orders', output_id: 'cloud_event', body_sha256: key,
+  delivery, attempts: [{ number: 3, at: 7202 }, { number: 2, at: 7201 }, { number: 1, at: 7200 }],
+  payload: { specversion: '1.0', type, source, id: 'event-1', data: { ok: false, total: 0, eta: null } },
+}
+const other = {
+  ...receipt, ts: 3600, installation: 'lab', id: 'b'.repeat(64), receipt_id: 'webhook:' + 'b'.repeat(64),
+  delivery: { first_at: 3600, last_at: 3600, count: 1, cloud_event: { ...event, source_key: 'c'.repeat(64), occurred_at: null } },
+}
+function rows(...entries: unknown[]) {
+  return decodeActivity({ schema: 'masc.external_activity.v1', entries, next: null }).entries.map(receiptRow)
+}
+function Feed() {
+  const prefs = useTimelinePreferences('events')
+  return html`<${ConnectorTimeline} sources=${[]} rows=${rows(receipt, other)} preferences=${prefs} renderResult=${() => null} />`
+}
+
+afterEach(() => {
+  cleanup()
+  window.localStorage.removeItem('events')
+  vi.unstubAllGlobals()
+})
+
+describe('scoped delivery summaries and details', () => {
+  it('allows legacy, non-CloudEvents and bounded recent history while rejecting mixed identities and gaps', () => {
+    expect(rows({ ...receipt, delivery: undefined })).toHaveLength(1)
+    expect(decodeWebhookReceiptEvidence({ ...raw, attempts: undefined, delivery: undefined }).delivery).toBeUndefined()
+    expect(decodeWebhookReceiptEvidence({ ...raw, protocol: 'slack_v1', delivery: { ...delivery, cloud_event: undefined } })
+      .attempts).toEqual(raw.attempts)
+    const attempts = Array.from({ length: 100 }, (_, i) => ({ number: 105 - i, at: 7202 - i }))
+    const bounded = decodeWebhookReceiptEvidence({ ...raw, attempts, delivery: { ...delivery, count: 105 } })
+    expect(bounded.attempts?.at(-1)?.number).toBe(6)
+    for (const invalid of [
+      { ...raw, attempts: [raw.attempts[0], raw.attempts[2]] },
+      { ...raw, delivery: { ...delivery, last_at: 7200 } },
+      { ...raw, attempts: [...raw.attempts].reverse() },
+      { ...raw, attempts: undefined }, { ...raw, protocol: 'github_v1' },
+      { ...raw, delivery: { ...delivery, cloud_event: { ...event, mode: 'binary' } } },
+    ]) expect(() => decodeWebhookReceiptEvidence(invalid)).toThrow()
+    for (const invalid of [
+      { ...receipt, receipt_id: null }, { ...receipt, kind: 'webhook_out', state: 'confirmed', http_status: 200 },
+      { ...receipt, ts: 4 }, { ...receipt, delivery: { ...delivery, count: 0 } },
+      ...[{ occurred_at: Infinity }, { mode: 'batch' }, { source_key: 'wrong' }].map(extra =>
+        ({ ...receipt, delivery: { ...delivery, cloud_event: { ...event, ...extra } } })),
+    ]) expect(() => rows(invalid)).toThrow()
+  })
+
+  it('retains the original cursor order and receipt time, indexing the selected clock including zero', () => {
+    const events = rows(receipt, other)
+    const byEvent = events.map(onEventClock)
+    expect(timelineOptions(events, {}).results[0]?.id).toBe(events[0]?.id)
+    expect(timelineOptions(byEvent, {}).results[0]?.id).toBe(events[1]?.id)
+    expect(timelineOptions(byEvent, { oldest: true }).results[0]?.instant?.getTime()).toBe(0)
+    expect(timelineOptions(byEvent, { hour: new Date(0).getHours() }).results).toEqual([byEvent[0]])
+    expect(timelineOptions(events, { query: 'order updated' }).results).toHaveLength(2)
+    expect(events[0]?.receipt.ts).toBe(7200)
+    expect(byEvent[1]).toBe(events[1])
+    expect(() => rows(other, receipt)).toThrow()
+  })
+
+  it('remembers a scoped opaque source key and clock but no receipt payload, URL, or arbitrary key', async () => {
+    const first = render(html`<${Feed} />`)
+    fireEvent.change(first.getByLabelText('이벤트 시간 기준'), { target: { value: 'occurred' } })
+    await waitFor(() => expect(first.container.querySelector('.ct-row')?.textContent).toContain('lab'))
+    fireEvent.click(first.getByRole('button', { name: /studio \/ orders \/ \/team\/orders 범위만/ }))
+    await waitFor(() => expect(first.container.querySelectorAll('.ct-row')).toHaveLength(1))
+    const stored = window.localStorage.getItem('events')!
+    expect(stored).not.toContain(source)
+    expect(stored).not.toContain(type)
+    expect(JSON.parse(stored)).toMatchObject({ clock: 'occurred', filters: {
+      scopes: [JSON.stringify(['eventSource', 'webhook', key])],
+    } })
+    expect(rememberedScope(JSON.stringify(['eventSource', 'webhook', source]))).toBeUndefined()
+    expect(rememberedScope(JSON.stringify(['eventSource', 'slack', key]))).toBeUndefined()
+    first.unmount()
+    const next = render(html`<${Feed} />`)
+    expect(next.container.querySelectorAll('.ct-row')).toHaveLength(1)
+    expect(next.container.querySelector('article time')?.getAttribute('datetime')).toBe(new Date(0).toISOString())
+  })
+
+  it('uses verified formats, shows accepted attempts and masks both the display and the copied payload', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const evidence = decodeWebhookReceiptEvidence({ ...raw, payload: {
+      ...raw.payload, source: 'https://example.test/evt?sig=private', data: { ...raw.payload.data, api_key: 'private' },
+    } })
+    const view = render(html`<${WebhookOutput} evidence=${evidence} className="json" />`)
+    expect(view.container.textContent).not.toContain('private')
+    expect(view.container.querySelectorAll('.wh-receipts li')).toHaveLength(3)
+    expect(Array.from(view.container.querySelectorAll('.ck-fields dd'), el => el.textContent)).toEqual(['false', '0', 'null'])
+    fireEvent.click(view.getByRole('button', { name: 'JSON 복사' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const text = writeText.mock.calls[0]?.[0]
+    expect(text).toEqual(view.container.querySelector('.json')?.textContent)
+    expect(text).not.toContain('private')
+    expect(JSON.parse(text).data.api_key).toBe('[REDACTED]')
+    expect(webhookResult({ ...evidence, protocol: 'bearer_v1' })).toBeNull()
+  })
+
+  it('renders explicit Markdown, patch and opaque bytes without executing an extension or fetching a schema', () => {
+    const base = { ...raw.payload, dataschema: 'https://offsite.example/schema' }
+    const item = (payload: unknown) => {
+      const result = webhookResult({ payload, protocol: 'cloudevents_v1' })
+      return result?.kind === 'list' ? result.items[0] : undefined
+    }
+    const data = '## Notes\n\n**done**\n\n<img src="https://offsite.example/pixel">'
+    expect(item({ ...base, data })?.bodyFormat).toBeUndefined()
+    const evidence = decodeWebhookReceiptEvidence({ ...raw, payload: { ...base, datacontenttype: 'text/markdown', data } })
+    const view = render(html`<${WebhookOutput} evidence=${evidence} className="json" />`)
+    expect(view.getByText('done', { selector: 'strong' })).toBeTruthy()
+    expect(view.container.querySelector('img, iframe, a[href]')).toBeNull()
+    expect(item({ ...base, datacontenttype: 'text/x-diff', data: '--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n' })
+      ?.changes?.files).toHaveLength(1)
+    expect(item({ ...base, data_base64: 'AP8=' })).toBeUndefined()
+    const { data: _data, ...header } = base
+    expect(item({ ...header, data_base64: 'AP8=' })?.excerpt).toContain('2 B')
+  })
+})

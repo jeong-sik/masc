@@ -1450,10 +1450,10 @@ export function validateWebhookKey(protocol: WebhookProtocol, rawKey: string): s
     return rawKey.length === 0 ? '서명 키를 입력해 주세요.' : null
   }
   const trimmed = rawKey.endsWith('\n') ? rawKey.slice(0, -1) : rawKey
-  if (protocol === 'bearer_v1') {
+  if (protocol === 'bearer_v1' || protocol === 'cloudevents_v1') {
     if (trimmed.length === 0) return '공유 토큰을 입력해 주세요.'
     if (!/^[\x21-\x7e]+$/.test(trimmed)) {
-      return 'bearer_v1 토큰은 공백·줄바꿈·제어문자가 없는 출력 가능한 ASCII 문자열이어야 합니다.'
+      return `${protocol} 토큰은 공백·줄바꿈·제어문자가 없는 출력 가능한 ASCII 문자열이어야 합니다.`
     }
     return null
   }
@@ -1737,6 +1737,20 @@ export function buildWebhookCurlExample(
         '  -H "webhook-id: $ID" \\',
         '  -H "webhook-timestamp: $TS" \\',
         '  -H "webhook-signature: v1,$SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    }
+    case 'cloudevents_v1':
+    case 'cloudevents_hmac_v1': {
+      const signed = protocol === 'cloudevents_hmac_v1'
+      return [
+        `SECRET=${quotedSecret(signed ? '<저장한-키>' : '<저장한-토큰>')}`,
+        '# 새 이벤트를 보내려면 id를 바꾸세요.',
+        'BODY=\'{"specversion":"1.0","source":"urn:masc:demo","id":"evt-001","type":"demo.ping","data":{"ok":true}}\'',
+        ...(signed ? ['SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"'] : []),
+        `curl -sS -X POST ${safeUrl} \\`,
+        '  -H "Content-Type: application/cloudevents+json" \\',
+        signed ? '  -H "X-Signature-256: $SIG" \\' : '  -H "Authorization: Bearer $SECRET" \\',
         '  --data-binary "$BODY"',
       ].join('\n')
     }

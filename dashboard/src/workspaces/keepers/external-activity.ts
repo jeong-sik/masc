@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch } from '../../core/auth'
 import { apiGet } from '../../core/transport'
+import { isSecretJsonValue } from '../../components/primitives/structured-payload'
+import { isCloudEventProtocol } from '../runtime/webhook-protocols'
 import { isRecord } from '../../lib/type-guards'
 import { sanitizeConnectorLabel } from './keepers-api'
 
@@ -42,7 +44,7 @@ export type Receipt = Common & (
   | { readonly service: 'webhook'; readonly installation: string; readonly keeper: string | null
       readonly http: number | null; readonly receiptId: string | null; readonly detail: ActivityDetailCode | null }
     & (
-      | (Inbound & { kind: 'webhook_in' })
+      | (Inbound & { kind: 'webhook_in'; readonly delivery?: WebhookDelivery })
       | { readonly kind: 'webhook_rejected'; readonly state: 'rejected'; readonly http: number }
       | (Outbound & { kind: 'webhook_out' })
     )
@@ -50,7 +52,22 @@ export type Receipt = Common & (
     & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' }))
 )
 
+export interface WebhookDelivery {
+  readonly count: number
+  readonly firstAt: number
+  readonly lastAt: number
+  readonly cloudEvent?: {
+    readonly mode: 'structured' | 'binary'
+    readonly source: string | null
+    readonly sourceKey: string
+    readonly type: string | null
+    readonly occurredAt: number | null
+  }
+}
+
 export interface WebhookReceiptEvidence {
+  readonly delivery?: WebhookDelivery
+  readonly attempts?: readonly { readonly number: number; readonly at: number }[]
   readonly eventId: string
   readonly deliveryId: string
   readonly protocol: string
@@ -87,10 +104,53 @@ function decodeReceiptId(value: unknown): string | null {
   return invalid()
 }
 
+const ACTIVITY_PAGE_SIZE = 100
+
+function seconds(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(new Date(value * 1000).getTime())) return invalid()
+  return value
+}
+
+function eventLabel(value: unknown) {
+  if (value === null) return null
+  const displayed = label(value)
+  return displayed && displayed === value && !isSecretJsonValue(displayed) ? displayed : null
+}
+
+function decodeDelivery(raw: unknown): WebhookDelivery {
+  if (!isRecord(raw) || typeof raw.count !== 'number' || !Number.isSafeInteger(raw.count) || raw.count < 1) return invalid()
+  const delivery = { count: raw.count, firstAt: seconds(raw.first_at), lastAt: seconds(raw.last_at) }
+  if (delivery.count === 1 && delivery.firstAt !== delivery.lastAt) return invalid()
+  const event = raw.cloud_event
+  if (event === undefined) return delivery
+  if (!isRecord(event) || (event.mode !== 'binary' && event.mode !== 'structured')) return invalid()
+  return { ...delivery, cloudEvent: {
+    mode: event.mode, source: eventLabel(event.source), sourceKey: id(event.source_key), type: eventLabel(event.type),
+    occurredAt: event.occurred_at === null ? null : seconds(event.occurred_at),
+  } }
+}
+
+function decodeHistory(raw: Record<string, unknown>, protocol: string) {
+  if (raw.delivery === undefined && raw.attempts === undefined) return {}
+  const delivery = decodeDelivery(raw.delivery)
+  if (!!delivery.cloudEvent !== isCloudEventProtocol(protocol)
+    || (protocol === 'cloudevents_hmac_v1' && delivery.cloudEvent?.mode !== 'structured')) return invalid()
+  if (!Array.isArray(raw.attempts) || raw.attempts.length !== Math.min(delivery.count, ACTIVITY_PAGE_SIZE)) return invalid()
+  const attempts = raw.attempts.map((item, index) => {
+    const number = delivery.count - index
+    if (!isRecord(item) || item.number !== number) return invalid()
+    const at = seconds(item.at)
+    if ((index === 0 && at !== delivery.lastAt) || (number === 1 && at !== delivery.firstAt)) return invalid()
+    return { number, at }
+  })
+  return { delivery, attempts }
+}
+
 function decodeReceipt(value: unknown): Receipt {
   if (!isRecord(value)) return invalid()
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
-  if (typeof ts !== 'number' || ts <= 0 || !Number.isFinite(new Date(ts * 1000).getTime())) return invalid()
+  if (typeof ts !== 'number' || seconds(ts) <= 0) return invalid()
+  if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
   if (value.tenant_id != null && service !== 'slack' && service !== 'discord') return invalid()
@@ -104,7 +164,10 @@ function decodeReceipt(value: unknown): Receipt {
     const detail = decodeDetail(value.detail)
     const port = { ...base, service, keeper, installation: label(installation) ?? invalid(), detail } as const
     if (kind === 'webhook_in' && state === 'received' && http === null) {
-      return { ...port, kind, state, http, receiptId }
+      if (value.delivery === undefined) return { ...port, kind, state, http, receiptId }
+      const delivery = decodeDelivery(value.delivery)
+      if (!receiptId || delivery.firstAt !== ts) return invalid()
+      return { ...port, kind, state, http, receiptId, delivery }
     }
     if (receiptId !== null) return invalid()
     if (kind === 'webhook_rejected' && state === 'rejected') {
@@ -128,17 +191,19 @@ function decodeReceipt(value: unknown): Receipt {
   return invalid()
 }
 
-function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEvidence {
+export function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEvidence {
   if (!isRecord(raw) || !('payload' in raw)) throw new Error('수신 영수증 형식을 확인할 수 없습니다.')
   const str = (key: string) => {
     const v = raw[key]
     if (typeof v !== 'string') throw new Error(`수신 영수증 ${key} 형식이 올바르지 않습니다.`)
     return v
   }
+  const protocol = str('protocol')
   return {
+    ...decodeHistory(raw, protocol),
     eventId: str('event_id'),
     deliveryId: str('delivery_id'),
-    protocol: str('protocol'),
+    protocol,
     runId: str('run_id'),
     installationId: str('installation_id'),
     bindingId: str('binding_id'),
@@ -173,7 +238,7 @@ interface Page {
 
 export function decodeActivity(raw: unknown): Page {
   if (!isRecord(raw) || raw.schema !== 'masc.external_activity.v1' || !Array.isArray(raw.entries)
-    || raw.entries.length > 100) return invalid()
+    || raw.entries.length > ACTIVITY_PAGE_SIZE) return invalid()
   const entries = raw.entries.map(decodeReceipt)
   const next = raw.next === null ? null : id(raw.next)
   if (next !== null && next !== entries.at(-1)?.id) return invalid()

@@ -10,14 +10,14 @@
  */
 
 import { html } from '../../lib/html'
-import { formatPayloadPreview, WebhookOutput } from '../keepers/connector-webhook-output'
+import { DeliverySummary } from '../keepers/connector-webhook-delivery'
+import { WebhookOutput } from '../keepers/connector-webhook-output'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
-import { Copy, FileJson, Sparkles } from 'lucide-react'
+import { FileJson, Sparkles } from 'lucide-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { apiGet } from '../../core'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { pushShellToast } from '../../shell/shell-state'
 import {
   ACTIVITY_DETAIL_LABELS,
   decodeActivity,
@@ -104,19 +104,6 @@ function formatLogTimestamp(tsSeconds: number): { readonly display: string; read
     display: LOG_TIME_FORMATTER !== null ? LOG_TIME_FORMATTER.format(date) : date.toISOString(),
     iso: date.toISOString(),
   }
-}
-
-async function copyText(label: string, text: string): Promise<void> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      pushShellToast(`${label} 복사됨`, 'success')
-      return
-    }
-  } catch {
-    // Fall through to toast below.
-  }
-  pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
 export interface PatchbayTriggerLogsPanelProps {
@@ -487,12 +474,13 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                         onClick=${() => void handleToggleReceipt(row)}
                       >
                         <${FileJson} size=${13} aria-hidden="true" />
-                        ${isOpen ? '원문 닫기' : '원문 보기'}
+                        ${isOpen ? '내용 닫기' : '내용 보기'}
                       </button>
                     `}
                   </div>
                 </div>
 
+                ${row.kind === 'webhook_in' && row.delivery && html`<${DeliverySummary} delivery=${row.delivery} showSource />`}
                 ${isOpen && receiptState.kind === 'loading' && html`
                   <div className="pb-log-receipt-box" role="status">수신 원문을 불러오는 중...</div>
                 `}
@@ -501,27 +489,10 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                   <div className="ap-error" role="alert">${receiptState.message}</div>
                 `}
 
-                ${isOpen && receiptState.kind === 'loaded' && (() => {
-                  const ev = receiptState.evidence
-                  const { preview, full } = formatPayloadPreview(ev.payload)
-                  return html`
-                    <div className="pb-log-receipt-box" data-testid=${`pb-log-receipt-body-${row.id}`}>
-                      <div className="pb-wiz-box-head">
-                        <span className="pb-log-receipt-meta mono">
-                          protocol=${ev.protocol} · out.${ev.outputId} · delivery=${ev.deliveryId} · sha256=${ev.bodySha256.slice(0, 12)}…
-                        </span>
-                        <button
-                          type="button"
-                          className="pb-btn pb-btn--sm pb-btn--quiet"
-                          onClick=${() => void copyText('수신 원문 JSON', full)}
-                        >
-                          <${Copy} size=${12} aria-hidden="true" /> JSON 복사
-                        </button>
-                      </div>
-                      <${WebhookOutput} evidence=${ev} preview=${preview} className="pb-receipt-pre" />
-                    </div>
-                  `
-                })()}
+                ${isOpen && receiptState.kind === 'loaded' && html`
+                  <div className="pb-log-receipt-box" data-testid=${`pb-log-receipt-body-${row.id}`}>
+                    <${WebhookOutput} evidence=${receiptState.evidence} className="pb-receipt-pre" />
+                  </div>`}
               </li>
             `
           })}

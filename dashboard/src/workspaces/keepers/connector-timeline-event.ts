@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Cable, Copy, FileCode2, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Cable, FileCode2, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -11,7 +11,8 @@ import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
 import { ACTIVITY_DETAIL_LABELS, fetchWebhookReceipt, type WebhookReceiptEvidence } from './external-activity'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
-import { formatPayloadPreview, WebhookOutput } from './connector-webhook-output'
+import { DeliverySummary } from './connector-webhook-delivery'
+import { WebhookOutput } from './connector-webhook-output'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
 
 export const outcomes = {
@@ -60,9 +61,6 @@ const WebhookReceiptPanel = memo(function WebhookReceiptPanel({ receiptId }: { r
     | { readonly kind: 'loaded'; readonly data: WebhookReceiptEvidence }
     | { readonly kind: 'error'; readonly message: string }
   >({ kind: 'loading' })
-  const [copied, setCopied] = useState(false)
-  const copyTimerRef = useRef<number | null>(null)
-
   useEffect(() => {
     const controller = new AbortController()
     setState({ kind: 'loading' })
@@ -76,44 +74,18 @@ const WebhookReceiptPanel = memo(function WebhookReceiptPanel({ receiptId }: { r
         }
       },
     )
-    return () => {
-      controller.abort()
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-    }
+    return () => controller.abort()
   }, [receiptId])
 
   if (state.kind === 'loading') {
-    return html`<div className="ct-receipt-body" role="status">서명된 Webhook 영수증 원문을 불러오는 중…</div>`
+    return html`<div className="ct-receipt-body" role="status">Webhook 수신 원문을 불러오는 중…</div>`
   }
   if (state.kind === 'error') {
     return html`<div className="ct-receipt-body ct-receipt-error" role="alert">${state.message}</div>`
   }
-  const { data } = state
-  const { full, preview } = formatPayloadPreview(data.payload)
-  const copyPayload = () => {
-    void navigator.clipboard?.writeText(full).then(
-      () => {
-        setCopied(true)
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
-      },
-      () => {},
-    )
-  }
-  return html`
-    <div className="ct-receipt-body">
-      <div className="ct-receipt-meta">
-        <span>프로토콜 <code>${data.protocol}</code></span>
-        <span>출력 포트 <code>out.${data.outputId}</code></span>
-        <span>전달 ID <code>${data.deliveryId}</code></span>
-        <span>SHA-256 <code>${data.bodySha256.slice(0, 12)}…</code></span>
-        <button type="button" className="ct-receipt-copy" onClick=${copyPayload}>
-          <${Copy} size=${13} aria-hidden="true" /> ${copied ? '복사됨' : 'JSON 복사'}
-        </button>
-      </div>
-      <${WebhookOutput} evidence=${data} preview=${preview} className="ct-receipt-json" />
-    </div>
-  `
+  return html`<div className="ct-receipt-body">
+    <${WebhookOutput} evidence=${state.data} className="ct-receipt-json" />
+  </div>`
 })
 
 interface EventProps {
@@ -129,21 +101,24 @@ interface EventProps {
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
+  byOccurrence: boolean
   open: boolean
   toggle: (id: string) => void
 }
 
 export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult,
-  patch, onKeeper, onService, inKeeperColumn, open, toggle }: EventProps) {
+  patch, onKeeper, onService, inKeeperColumn, byOccurrence, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
   const keeperLabel = keeper !== null ? names?.get(keeper) ?? keeper : null
   const receipt = row.flow === 'in' || row.flow === 'out' ? row.receipt : null
+  const delivery = receipt?.kind === 'webhook_in' ? receipt.delivery : undefined
   const label = connection.providerLabel
   const settings = personal ? null : row.flow === 'tool' && isOperatorKeeper(row.source.ownership)
     ? keeperToolsPath(row.source.name, connection.providerId)
-    : receipt && receipt.service !== 'webhook'
-      ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
+    : receipt?.service === 'webhook' ? addonSettingsPath(receipt.installation)
+      : receipt ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
+  const settingsTitle = row.flow === 'tool' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
   const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
     : row.flow === 'decision' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
   const request = row.flow === 'decision' ? row.request : undefined
@@ -182,7 +157,16 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ${receipt?.label && receipt.service !== 'webhook' && html`
           <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
         ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
-        ${outcome !== 'signal' && html`<span className="ct-outcome" data-state=${outcome}>${status}</span>`}
+        ${outcome !== 'signal' && html`<div className="ct-status">
+          <span className="ct-outcome" data-state=${outcome}>${status}</span>
+          ${settings && html`<a className="ct-settings" href=${'#' + settings}
+            aria-label=${receipt?.service === 'webhook'
+              ? 'Webhook 설정 · ' + receipt.installation + ' / ' + receipt.label
+              : label + ' · ' + keeper + ' ' + settingsTitle}
+            title=${settingsTitle}>
+            <${Settings2} size=${15} aria-hidden="true" />
+          </a>`}
+        </div>`}
         ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
           aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`}
         ${receipt?.service === 'webhook' && receipt.detail && html`
@@ -197,12 +181,8 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
             onClick=${() => toggle(row.id)}
           >
             <${FileCode2} size=${14} aria-hidden="true" />
-            ${open ? '원문 닫기' : '원문 보기'}
+            ${open ? '내용 닫기' : '내용 보기'}
           </button>
-        `}
-        ${!personal && receipt?.service === 'webhook' && html`
-          <a className="ct-webhook-link" href=${'#' + addonSettingsPath(receipt.installation)}
-            aria-label=${'Webhook 설정 · ' + receipt.installation + ' / ' + receipt.label}>Webhook 설정</a>
         `}
         ${row.flow === 'tool' && !row.summary && row.scopes.some(s => s.group === 'task') && row.entry.task_id && html`
           <a className="ct-webhook-link" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
@@ -217,14 +197,10 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ${compact && row.flow === 'tool' && !row.summary && html`
           <button type="button" className="ct-go" aria-expanded=${open}
             onClick=${() => toggle(row.id)}>${open ? '결과 닫기' : '결과 보기'}</button>`}
-        ${settings && html`<a className="ct-settings" href=${'#' + settings}
-          aria-label=${label + ' · ' + keeper + (row.flow === 'tool' ? ' 도구 설정' : ' 메신저 설정')}
-          title=${row.flow === 'tool' ? '도구 설정' : '메신저 설정'}>
-          <${Settings2} size=${15} aria-hidden="true" />
-        </a>`}
         ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
         ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
       </div>
+      ${delivery && html`<${DeliverySummary} delivery=${delivery} byOccurrence=${byOccurrence} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`

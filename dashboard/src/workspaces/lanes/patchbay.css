@@ -3849,12 +3849,6 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   color: var(--fg-2);
   min-width: 0;
 }
-.pb-log-receipt-meta {
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
 .pb-receipt-pre {
   margin: 0;
   padding: var(--sp-2);

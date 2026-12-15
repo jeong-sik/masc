@@ -231,6 +231,19 @@ describe('addon-webhooks wire decoding and validation', () => {
     expect(save.ok && save.value.spec).toMatchObject({ protocol: 'vercel_v1', direction: 'inbound', outputId: 'deploy' })
     expect(validateWebhookDraft({ ...vercel, direction: 'outbound', destination: 'https://example.org/test' }, [], null).ok).toBe(false)
     expect(buildWebhookCurlExample('vercel_v1', 'https://example.org/test')).toContain('X-Vercel-Signature')
+    for (const protocol of ['cloudevents_v1', 'cloudevents_hmac_v1'] as const) {
+      const event = { ...vercel, protocol }
+      expect(validateWebhookDraft(event, [], null).ok).toBe(true)
+      expect(validateWebhookDraft({ ...event, direction: 'outbound', destination: 'https://example.org/test' }, [], null).ok).toBe(false)
+      const switched = validateWebhookDraft({ ...event, timestampToleranceSeconds: '30' }, [], null)
+      expect(switched.ok && !('timestampToleranceSeconds' in switched.value.spec)).toBe(true)
+      const send = buildWebhookCurlExample(protocol, 'https://example.org/test')
+      expect(send).toContain('application/cloudevents+json')
+      expect(send).toContain('"specversion":"1.0"')
+      expect(send.includes('X-Signature-256')).toBe(protocol === 'cloudevents_hmac_v1')
+      expect(send.includes('Authorization: Bearer')).toBe(protocol === 'cloudevents_v1')
+    }
+    expect(validateWebhookKey('cloudevents_v1', 'not a token')).not.toBeNull()
     // Discord is outbound-only.
     const discordIn = validateWebhookDraft({
       id: 'dc-in',

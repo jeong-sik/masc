@@ -356,6 +356,24 @@ class SignalTriggersTests(unittest.TestCase):
             sender = MascWebhookSender(url="http://127.0.0.1:8935/api/v1/lane-webhooks/s/b", secret=sec, protocol=proto)
             body, headers = sender.build_request({"trigger_kind": "udp", "ok": True}, delivery_id="deliv-1")
             self.assertGreater(len(body), 0)
+            if proto in ("cloudevents_v1", "cloudevents_hmac_v1"):
+                self.assertEqual(headers["Content-Type"], "application/cloudevents+json")
+                self.assertEqual(json.loads(body), {
+                    "specversion": "1.0", "source": "urn:masc:signal-triggers",
+                    "id": "deliv-1", "type": "masc.signal.udp", "data": {"trigger_kind": "udp", "ok": True},
+                })
+                event = {"trigger_kind": "fs_watch", "observed_at": 0, "id": "file"}
+                again = sender.build_request(event, "same")
+                self.assertEqual(again, sender.build_request(event, "same"))
+                self.assertEqual(json.loads(again[0])["time"], "1970-01-01T00:00:00+00:00")
+                self.assertEqual(json.loads(again[0])["data"]["id"], "file")
+                if proto == "cloudevents_v1":
+                    self.assertEqual(headers["Authorization"], "Bearer " + sec)
+                    self.assertNotIn("X-Signature-256", headers)
+                else:
+                    self.assertEqual(headers["X-Signature-256"], "sha256=" + hmac.new(sec.encode(), body, hashlib.sha256).hexdigest())
+                    self.assertNotIn("Authorization", headers)
+                continue
             self.assertEqual(headers["Content-Type"], "application/json")
             if proto == "standard_v1":
                 self.assertEqual(headers["webhook-id"], "deliv-1")

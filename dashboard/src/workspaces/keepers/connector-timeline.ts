@@ -14,7 +14,7 @@ import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
 import { providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { onEventClock, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import './connector-timeline.css'
@@ -114,7 +114,7 @@ interface TimelineViewProps extends TimelineProps {
   readonly setCompact: (compact: boolean) => void
 }
 
-function TimelineView({ target, sources, rows: received, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+function TimelineView({ target, sources, rows: loaded, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook, personal, summaries, decisions, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
@@ -125,6 +125,10 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
   const workLink = target?.kind === 'task' || target?.kind === 'goal'
   const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
   const [scale, setScale] = useState<TimeScale>(() => preferences?.view.scale ?? 'minute')
+  const [timeBasis, setTimeBasis] = useState(() => preferences?.view.clock ?? 'received')
+  const hasEventTimes = loaded.some(r => r.flow === 'in' && r.receipt.kind === 'webhook_in'
+    && r.receipt.delivery?.cloudEvent?.occurredAt != null)
+  const received = useMemo(() => timeBasis === 'occurred' ? loaded.map(onEventClock) : loaded, [loaded, timeBasis])
   const [entry] = useState(() => timelineEntry(target))
   // A patch or tools link shows its own records whatever the saved choice.
   const directPatch = target?.kind === 'patch'
@@ -178,7 +182,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
     const pane = node?.closest('.ct-pane')
     if (pane) pane.scrollTop = 0
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
-  }, [filters, panel, preferences?.view.webhooks, preferences?.view.patches, preferences?.view.rawTools])
+  }, [filters, panel, timeBasis, preferences?.view.webhooks, preferences?.view.patches, preferences?.view.rawTools])
   const patch = (values: TimelineFilters, { stayOnLink = false } = {}) => {
     if (focused) setFocused(false)
     setBeforeWaiting(null)
@@ -332,18 +336,18 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
   const selectionKey = work.active ? work.choice?.key : null
   const shown = useMemo(() => matching.slice(0, limit), [matching, limit])
   useLayoutEffect(() => setLimit(batch), [selectionKey])
-  const lastChoice = useRef<{ later: TimelineFilters; group?: string | null; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
+  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; group?: string | null; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
   useEffect(() => {
     const prior = lastChoice.current
-    if (!onFilter || (prior?.later === later && prior.group === selectionKey && prior.compact === compact && prior.expanded === expanded)) return
+    if (!onFilter || (prior?.later === later && prior.timeBasis === timeBasis && prior.group === selectionKey && prior.compact === compact && prior.expanded === expanded)) return
     // A route change remounts this list but keeps the result reader. Hand it
     // the first matching rows once, without cancelling on each arriving page.
     const visible = shown.filter((row): row is TimelineCall =>
       row.flow === 'tool' && !row.summary && (!compact || expanded.has(row.id)))
     if (!prior && busy && !visible.length) return
-    lastChoice.current = { later, group: selectionKey, compact, expanded }
+    lastChoice.current = { later, timeBasis, group: selectionKey, compact, expanded }
     onFilter(visible)
-  }, [later, compact, expanded, shown, onFilter, busy, selectionKey])
+  }, [later, timeBasis, compact, expanded, shown, onFilter, busy, selectionKey])
   const remaining = matching.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
@@ -380,7 +384,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
     const { group, service } = scope ?? rememberedScope(key) ?? {}
     const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
     const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
-    return { key, label, channel, webhook: group === 'installation' || group === 'binding' }
+    return { key, label, channel, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
   const canMatchReceipts = filters.flow !== 'decision' && filters.flow !== 'tool' && filters.flow !== 'patch'
     && (!filters.tool || filters.tool.startsWith('receipt:'))
@@ -397,6 +401,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
+    || (pickedScopes.length > 0 && pickedScopes.every(s => s.event))
   const webhookConflict = !onlyWebhooks ? null
     : visibility === 'hidden' ? 'Webhook 숨김 설정으로 선택한 기록을 볼 수 없습니다.'
     : visibility === 'problems' && successfulOnly ? 'Webhook 문제만 표시하면 완료된 기록은 보이지 않습니다.'
@@ -419,7 +424,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
-    inKeeperColumn=${mode === 'keeper'} open=${expanded.has(row.id)} toggle=${toggleRow} />`
+    byOccurrence=${timeBasis === 'occurred'} inKeeperColumn=${mode === 'keeper'} open=${expanded.has(row.id)} toggle=${toggleRow} />`
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${() => setLimit(n => n + batch)}>
     더 보기 · ${remaining}건 남음
   </button>`
@@ -648,6 +653,22 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
               <option value="hidden">Webhook 숨김</option>
             </select>
           </label>`}
+        ${hasEventTimes && html`
+          <label className="ct-webhook-mode" data-quiet=${timeBasis === 'occurred'}
+            title="불러온 CloudEvents의 정렬, 날짜, 시간대 필터에 적용합니다. 발생 시각이 없으면 수신 시각을 씁니다.">
+            <${Clock3} size=${14} aria-hidden="true" />
+            <select value=${timeBasis} aria-label="이벤트 시간 기준"
+              onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                const clock = input(e) === 'occurred' ? 'occurred' : 'received'
+                setTimeBasis(clock)
+                preferences?.update({ clock })
+                returnToStart()
+              }}>
+              <option value="received">수신 시각</option>
+              <option value="occurred">발생 시각</option>
+            </select>
+          </label>`}
+        ${hasEventTimes && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
         ${preferences && directPatch && preferences.view.patches !== 'all' && html`
           <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
         ${preferences && !personal && !directPatch && html`

@@ -415,6 +415,18 @@ A queued question from a previous version waits for its actual start, and
 a stopped question releases the guest. Retry attempts keep the original
 webhook ID and payload format.
 
+When the station fills an unattended break, the first microphone call goes
+to the presenter's regular input. If that call reached Patchbay and the
+station is still filling the break, the next clip starting at least
+`break_reminder_seconds` after delivery can send one `radio_break_reminder`
+with reason `station_fill`. A configured return cable can steer a presenter
+who is already working. The normal microphone input remains the destination
+without that cable. The same break and script revision keep one reminder
+ID across clip changes and restarts, including a lost receipt or a rejected
+delivery. The reminder leaves the relief deadline and the audio
+queue intact. Set `break_reminder_seconds = 0` to disable both this reminder
+and the existing song reminder.
+
 For a station with its own continuity library, prepare a private JSON array.
 Each item needs a title and the actual spoken notice. Put the disclosure at
 the beginning of each ad. An original requires an approved master named

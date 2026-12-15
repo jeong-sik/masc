@@ -496,6 +496,14 @@ class AirEngine:
             return specific
         return "cue"
 
+    def _current_fill_call(self, channel: str, host: str, programme: str) -> tuple[str, str, float] | None:
+        # Resolve the current revision once for all the clips in a long break.
+        revision = self.scripts.host_call_key(channel, host, "")
+        return self.store.current_fill_call(
+            channel, programme, host,
+            lambda clip: f"station_fill:{channel}:{host}:{programme}:{clip}{revision}",
+        )
+
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
         if self.store.mode() != PlaybackMode.LIVE:
@@ -537,7 +545,11 @@ class AirEngine:
             if (payload.get("host") != host or payload.get("slot_start", start) != start
                     or payload.get("slot_end", end) != end):
                 return False
-            if kind == SignalKind.BREAK_REMINDER or payload.get("reason") in ("prepare_script", "pre_break"):
+            if kind == SignalKind.BREAK_REMINDER and payload.get("reason") == "station_fill":
+                current = self.signal_current(sig, payload, now)
+                if current is not True:
+                    return current
+            elif kind == SignalKind.BREAK_REMINDER or payload.get("reason") in ("prepare_script", "pre_break"):
                 playing = self.store.current_segment(ch.id)
                 if (not playing or playing["kind"] != SegmentKind.TRACK or playing["ends_at"] <= now
                         or playing["started_at"] > sig["created_at"] or self.store.next_queued(ch.id)):
@@ -665,7 +677,7 @@ class AirEngine:
             # dismissed while an older request still needs the presenter.
             return (self.store.count_pending_requests(ch.id) > 0
                     and self._requests_binding(host) == sig["binding"])
-        if not host or sig["binding"] != self._host_binding(host) or host != payload.get("host"):
+        if not host or host != payload.get("host"):
             return False
         if ch.shows:
             if (not row or sig["created_at"] < start or payload.get("slot_start", start) != start
@@ -673,9 +685,13 @@ class AirEngine:
                 return False
         elif "programme_key" in payload and payload["programme_key"] != self._programme_key(ch, now):
             return False
+        if kind in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER) and payload.get("reason") == "station_fill":
+            return self._fill_call_current(ch, host, row, sig, payload, now)
+        if sig["binding"] != self._host_binding(host):
+            return False
         if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
             return True
-        if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle", "station_fill"):
+        if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
             cur = self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
                 return False
@@ -683,12 +699,40 @@ class AirEngine:
                 return False
             if self._covered_handover(ch, row, cur, now):
                 return False
-            if payload.get("reason") == "station_fill" and (
-                    not cur or not cur["is_fill"] or payload.get("segment_id") != cur["id"]):
-                return False
             if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
                 return False
             return not self.next_break(ch, now)["script_ready"]
+        return True
+
+    def _fill_call_current(self, ch: ChannelConfig, host: str, shift: dict | None,
+                           sig: dict, payload: dict, now: float) -> bool | None:
+        reminder = sig["kind"] == SignalKind.BREAK_REMINDER
+        if reminder and not self.config.station.break_reminder_seconds:
+            return False
+        key = self._programme_key(ch, now)
+        cur = self.store.current_segment(ch.id)
+        if (not key or key != payload.get("programme_key") or not cur
+                or not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)
+                or self.store.next_queued(ch.id) or self._covered_handover(ch, shift, cur, now)
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+                or (self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id))):
+            return False
+        call = self._current_fill_call(ch.id, host, key)
+        if not call or call[1] != payload.get("fill_call_id", sig["id"]):
+            return False
+        notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
+        if not notice or notice["binding"] != sig["binding"]:
+            return False
+        # Only station material can intervene in the same call above. A
+        # scheduled spot or an automatic song has its own clock and cues.
+        if not cur["is_fill"] or (shift and cur["kind"] == SegmentKind.TRACK):
+            return None
+        # The outbox may run after the end but before the clock advances.
+        # Preserve an outstanding receipt or reminder until the next tick.
+        if not playing_at(cur, now):
+            return None if reminder or sig["attempts"] else False
+        if sig["binding"] != self._host_binding(host):
+            return None
         return True
 
     def _newsroom_binding(self, member: str) -> str:
@@ -2019,38 +2063,57 @@ class AirEngine:
         in_fill = (cur is not None and cur["is_fill"]
                    and (cur["kind"] == SegmentKind.SPOT or not shift_row))
         previous_call = self._last_idle_call.get(ch.id)
-        # A deferred notice may end before its call is delivered. Reissue
-        # against the next clip without restarting the standby deadline.
-        needs_host = in_fill and (
-            ch.id not in self._host_silent_since
-            or (started_fill and previous_call is not None
-                and self.store.needs_fill_call(previous_call[1], ch.id, active_host, key))
-        )
-        if (cur is None or needs_host) and not has_queued:
+        restored = False
+        if (in_fill and active_host and not previous_call and ch.id not in self._host_silent_since
+                and not has_queued and not has_open_panel and not panel_just_closed):
+            saved = self._current_fill_call(ch.id, active_host, key)
+            if saved:
+                clip, original, sent = saved
+                previous_call = (f"station_fill:{ch.id}:{active_host}:{key}:{clip}", original)
+                self._last_idle_call[ch.id] = previous_call
+                self._host_silent_since[ch.id] = (active_host, key, sent)
+                self._pending_wake_at[(ch.id, active_host)] = (slot_start, sent)
+                restored = True
+        # Revisit delivery on a clip boundary, without resetting standby or
+        # treating a Patchbay receipt as the presenter's return to the mic.
+        call = None
+        if active_host and (cur is None or (in_fill and ch.id not in self._host_silent_since)):
+            call = SignalKind.BREAK_DUE, self._host_binding(active_host)
+        elif in_fill and (started_fill or restored) and previous_call and active_host:
+            call = self.store.reconcile_fill_call(
+                previous_call[1], ch.id, active_host, key, now=cur["started_at"],
+                reminder_seconds=st.break_reminder_seconds,
+            )
+        if call and not has_queued:
+            call_kind, binding = call
             idle_start = self._idle_since.get(ch.id, now)
             if active_host and not has_open_panel and not panel_just_closed:
                 reason = "station_fill" if in_fill else "idle"
                 episode = cur["id"] if in_fill else int(now // 60)
                 ikey = f"{reason}:{ch.id}:{active_host}:{key}:{episode}"
-                if not previous_call or previous_call[0] != ikey:
+                reminder = call_kind == SignalKind.BREAK_REMINDER
+                if reminder or restored or not previous_call or previous_call[0] != ikey:
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     if not in_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     signal_id = self.store.enqueue_signal(
-                        binding=self._host_binding(active_host),
-                        kind=SignalKind.BREAK_DUE,
+                        binding=binding,
+                        kind=call_kind,
                         payload={
                             **break_context,
                             "reason": reason,
                             **({"segment_id": cur["id"]} if in_fill else {}),
+                            **({"fill_call_id": previous_call[1]} if reminder else {}),
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
-                        dedup_key=self.scripts.host_call_key(ch.id, active_host, ikey),
+                        dedup_key=(f"fill-reminder:{previous_call[1]}" if reminder
+                                   else self.scripts.host_call_key(ch.id, active_host, ikey)),
                         coalesce_key=None if in_fill else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
-                    self._last_idle_call[ch.id] = (ikey, signal_id)
+                    if not reminder:
+                        self._last_idle_call[ch.id] = (ikey, signal_id)
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         silent_info = self._host_silent_since.get(ch.id)

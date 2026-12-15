@@ -65,7 +65,11 @@ let test_bodyless_get_framing () =
           (send ~headers:[ "Content-Length", "0" ] `GET);
         Alcotest.(check string) "explicit payload keeps its length" "4|absent|data"
           (send ~body:"data" `POST);
-        Alcotest.(check string) "a subsequent GET on the same connection" "absent|absent|" (send `GET);
+        Alcotest.(check string) "GET after POST has no framing from the previous request"
+          "absent|absent|" (send `GET);
+        let stats = Pool.stats pool in
+        Alcotest.(check int) "one pooled client serves the sequence" 1 stats.create_count_total;
+        Alcotest.(check int) "the remaining requests reuse the client" 3 stats.reuse_count_total;
         Pool.shutdown pool)));
   match stream ~retention:Pool.Keep_body "/framing" with
   | Ok (Pool.Streamed { body; _ }), _ ->

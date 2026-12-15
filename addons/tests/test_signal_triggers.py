@@ -590,7 +590,7 @@ class SignalTriggersTests(unittest.TestCase):
 
             with self.assertRaises(HTTPError) as ctx:
                 urlopen(
-                    Request(url2, data=b"{}", headers={"Authorization": f"Bearer {token}"}, method="POST"),
+                    Request(url2, headers={"Authorization": f"Bearer {token}"}, method="POST"),
                     timeout=2.0,
                 )
             self.assertEqual(ctx.exception.code, 503)

@@ -341,27 +341,13 @@ let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scope
   if String.equal trimmed ""
   then Error "a client id is required"
   else
-    let given_secret =
-      Option.map
-        (fun secret ->
-          match String.trim secret with
-          | "" -> None
-          | secret -> Some secret)
-        client_secret
-    in
-    let given_scopes =
-      Option.map
-        (fun scopes ->
-          List.filter
-            (fun scope -> not (String.equal scope ""))
-            (String.split_on_char ' ' (String.trim scopes)))
-        scopes
-    in
     let dir = identity_dir ~base_path in
-    let* client_secret, scopes =
-      match given_secret, given_scopes with
-      | Some secret, Some scopes -> Ok (secret, scopes)
-      | None, (Some (_ : string list) | None) | Some (_ : string option), None ->
+    (* The app this client id names, read only when the save leaves a field
+       out: a save that gives both says everything the app is. *)
+    let* same_app =
+      match client_secret, scopes with
+      | Some (_ : string), Some (_ : string) -> Ok None
+      | None, (Some (_ : string) | None) | Some (_ : string), None ->
         (match Store.load_app ~identity_dir:dir ~provider ~account with
          | Error problem ->
            (* What is left out is kept, and what cannot be read cannot be
@@ -372,24 +358,25 @@ let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scope
                 "the app on file could not be read (%s), so what this save leaves out cannot \
                  be kept; nothing was saved"
                 problem)
-         | Ok on_file ->
-           let same_app =
-             match on_file with
-             | Some (app : Store.App.t) when String.equal app.client_id trimmed -> Some app
-             | Some (_ : Store.App.t) | None -> None
-           in
-           let secret =
-             match given_secret with
-             | Some secret -> secret
-             | None -> Option.bind same_app (fun (app : Store.App.t) -> app.client_secret)
-           in
-           let scopes =
-             match given_scopes, same_app with
-             | Some scopes, (Some (_ : Store.App.t) | None) -> scopes
-             | None, Some app -> app.scopes
-             | None, None -> []
-           in
-           Ok (secret, scopes))
+         | Ok (Some (app : Store.App.t)) when String.equal app.client_id trimmed -> Ok (Some app)
+         | Ok (Some (_ : Store.App.t) | None) -> Ok None)
+    in
+    let client_secret =
+      match client_secret with
+      | Some secret ->
+        (match String.trim secret with
+         | "" -> None
+         | secret -> Some secret)
+      | None -> Option.bind same_app (fun (app : Store.App.t) -> app.client_secret)
+    in
+    let scopes =
+      match scopes, same_app with
+      | Some scopes, (Some (_ : Store.App.t) | None) ->
+        List.filter
+          (fun scope -> not (String.equal scope ""))
+          (String.split_on_char ' ' (String.trim scopes))
+      | None, Some app -> app.scopes
+      | None, None -> []
     in
     let* () =
       Store.save_app ~identity_dir:dir ~provider ~account

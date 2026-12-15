@@ -1075,6 +1075,36 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.includes('provider-usage-history'))).toBe(false)
   })
 
+  it('asks for fresh Keeper rows on every read, including the read after a change notice', async () => {
+    const keeperReads: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        const body = url.startsWith('/graphql') && url.includes('PulseDataKeepersQuery')
+          ? (keeperReads.push(url), makeKeepersRosterGqlEnvelope({ keepers: [] }))
+          : { keepers: [], pending: [], asks: [], tree: [], posts: [], data: {} }
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+    const freshAsked = (url: string): unknown =>
+      (JSON.parse(new URL(url, 'http://localhost').searchParams.get('variables') ?? '{}') as { fresh?: unknown }).fresh ?? null
+
+    await loadPulseBundle('mount')
+    expect(readPulseBundle().keepers.kind).toBe('value')
+    // Nothing changed: the rows Pulse holds answer.
+    await loadPulseBundle('sse')
+    expect(keeperReads).toHaveLength(1)
+    resourceCache.invalidateTopic('keeper_turn')
+    await loadPulseBundle('sse')
+    await loadPulseBundle('manual')
+
+    expect(keeperReads.map(freshAsked)).toEqual([true, true, true])
+  })
+
   it('keeps the last Keeper costs in the Pulse bundle through a retryable refresh failure; a failed first read stays failed', async () => {
     let costsDown = false
     vi.stubGlobal(

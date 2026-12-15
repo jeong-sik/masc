@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7cea51ed901444264cef4e5dcf058268>>
+ * @generated SignedSource<<a040b3234272373923e66d0c44fa99ba>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,9 @@ import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
 export type KeeperContextProvenance = "ESTIMATED" | "MEASURED" | "UNAVAILABLE" | "%future added value";
 export type KeeperPathRestStatus = "RESTING" | "SERVING" | "%future added value";
-export type PulseDataKeepersQuery$variables = Record<PropertyKey, never>;
+export type PulseDataKeepersQuery$variables = {
+  fresh?: boolean | null | undefined;
+};
 export type PulseDataKeepersQuery$data = {
   readonly keepers: {
     readonly keepers: ReadonlyArray<{
@@ -109,42 +111,49 @@ export type PulseDataKeepersQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = {
+var v0 = [
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "fresh"
+  }
+],
+v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "name",
   "storageKey": null
 },
-v1 = {
+v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "status",
   "storageKey": null
 },
-v2 = {
+v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "phase",
   "storageKey": null
 },
-v3 = {
+v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "keepaliveRunning",
   "storageKey": null
 },
-v4 = {
+v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "runtimeId",
   "storageKey": null
 },
-v5 = [
+v6 = [
   {
     "alias": null,
     "args": null,
@@ -153,7 +162,7 @@ v5 = [
     "storageKey": null
   }
 ],
-v6 = {
+v7 = {
   "alias": null,
   "args": null,
   "concreteType": "KeeperAttention",
@@ -178,17 +187,23 @@ v6 = {
   ],
   "storageKey": null
 },
-v7 = {
+v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "candleBalanceMilli",
   "storageKey": null
 },
-v8 = [
+v9 = [
   {
     "alias": null,
-    "args": null,
+    "args": [
+      {
+        "kind": "Variable",
+        "name": "fresh",
+        "variableName": "fresh"
+      }
+    ],
     "concreteType": "KeeperRosterPage",
     "kind": "LinkedField",
     "name": "keepers",
@@ -212,9 +227,9 @@ v8 = [
           {
             "kind": "InlineFragment",
             "selections": [
-              (v0/*:: as any*/),
               (v1/*:: as any*/),
               (v2/*:: as any*/),
+              (v3/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -229,8 +244,8 @@ v8 = [
                 "name": "paused",
                 "storageKey": null
               },
-              (v3/*:: as any*/),
               (v4/*:: as any*/),
+              (v5/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -238,7 +253,7 @@ v8 = [
                 "kind": "LinkedField",
                 "name": "meta",
                 "plural": false,
-                "selections": (v5/*:: as any*/),
+                "selections": (v6/*:: as any*/),
                 "storageKey": null
               },
               {
@@ -301,7 +316,7 @@ v8 = [
                 "name": "nextAction",
                 "storageKey": null
               },
-              (v6/*:: as any*/),
+              (v7/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -324,8 +339,8 @@ v8 = [
                 "name": "runtimePathRest",
                 "plural": false,
                 "selections": [
-                  (v1/*:: as any*/),
-                  (v4/*:: as any*/),
+                  (v2/*:: as any*/),
+                  (v5/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -513,7 +528,7 @@ v8 = [
                 ],
                 "storageKey": null
               },
-              (v7/*:: as any*/)
+              (v8/*:: as any*/)
             ],
             "type": "KeeperRosterReady",
             "abstractKey": null
@@ -521,12 +536,12 @@ v8 = [
           {
             "kind": "InlineFragment",
             "selections": [
-              (v0/*:: as any*/),
               (v1/*:: as any*/),
               (v2/*:: as any*/),
               (v3/*:: as any*/),
-              (v6/*:: as any*/),
-              (v7/*:: as any*/)
+              (v4/*:: as any*/),
+              (v7/*:: as any*/),
+              (v8/*:: as any*/)
             ],
             "type": "KeeperRosterDeclared",
             "abstractKey": null
@@ -534,8 +549,8 @@ v8 = [
           {
             "kind": "InlineFragment",
             "selections": [
-              (v0/*:: as any*/),
-              (v3/*:: as any*/),
+              (v1/*:: as any*/),
+              (v4/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -561,10 +576,10 @@ v8 = [
                 "kind": "LinkedField",
                 "name": "persistedMeta",
                 "plural": false,
-                "selections": (v5/*:: as any*/),
+                "selections": (v6/*:: as any*/),
                 "storageKey": null
               },
-              (v7/*:: as any*/)
+              (v8/*:: as any*/)
             ],
             "type": "KeeperRosterUnreadable",
             "abstractKey": null
@@ -578,32 +593,32 @@ v8 = [
 ];
 return {
   "fragment": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
     "name": "PulseDataKeepersQuery",
-    "selections": (v8/*:: as any*/),
+    "selections": (v9/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "PulseDataKeepersQuery",
-    "selections": (v8/*:: as any*/)
+    "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "e9cd23212d6730e0d3678d2d68e1c009",
+    "cacheID": "51666a7d7458298bf3776b2b9de26496",
     "id": null,
     "metadata": {},
     "name": "PulseDataKeepersQuery",
     "operationKind": "query",
-    "text": "query PulseDataKeepersQuery {\n  keepers {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        status\n        phase\n        health\n        paused\n        keepaliveRunning\n        runtimeId\n        meta {\n          sandboxProfile\n        }\n        context {\n          contextRatio\n          contextTokens\n          contextMax\n          provenance\n          estimatedContextRatio\n          metricsUnavailableReason\n        }\n        nextAction\n        attention {\n          state\n          summary\n        }\n        runtimeBlockerSummary\n        runtimeBlockerSignature\n        runtimePathRest {\n          status\n          runtimeId\n          releaseAt\n          releaseBasis\n        }\n        operatorDisposition\n        operatorDispositionReason\n        failingSince\n        turnFailureStreak {\n          count\n          since\n        }\n        runtimeLaneObservationJson\n        lastFailure {\n          cause\n          atUnix\n        }\n        recentTurns {\n          knownSince\n          slots {\n            startsAt\n            ok\n            rested\n            failed\n            scheduled\n            reacted\n            chat\n            own\n            unknown\n          }\n        }\n        candleBalanceMilli\n      }\n      ... on KeeperRosterDeclared {\n        name\n        status\n        phase\n        keepaliveRunning\n        attention {\n          state\n          summary\n        }\n        candleBalanceMilli\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        keepaliveRunning\n        effectiveMetaError {\n          message\n        }\n        persistedMeta {\n          sandboxProfile\n        }\n        candleBalanceMilli\n      }\n    }\n  }\n}\n"
+    "text": "query PulseDataKeepersQuery(\n  $fresh: Boolean\n) {\n  keepers(fresh: $fresh) {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        status\n        phase\n        health\n        paused\n        keepaliveRunning\n        runtimeId\n        meta {\n          sandboxProfile\n        }\n        context {\n          contextRatio\n          contextTokens\n          contextMax\n          provenance\n          estimatedContextRatio\n          metricsUnavailableReason\n        }\n        nextAction\n        attention {\n          state\n          summary\n        }\n        runtimeBlockerSummary\n        runtimeBlockerSignature\n        runtimePathRest {\n          status\n          runtimeId\n          releaseAt\n          releaseBasis\n        }\n        operatorDisposition\n        operatorDispositionReason\n        failingSince\n        turnFailureStreak {\n          count\n          since\n        }\n        runtimeLaneObservationJson\n        lastFailure {\n          cause\n          atUnix\n        }\n        recentTurns {\n          knownSince\n          slots {\n            startsAt\n            ok\n            rested\n            failed\n            scheduled\n            reacted\n            chat\n            own\n            unknown\n          }\n        }\n        candleBalanceMilli\n      }\n      ... on KeeperRosterDeclared {\n        name\n        status\n        phase\n        keepaliveRunning\n        attention {\n          state\n          summary\n        }\n        candleBalanceMilli\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        keepaliveRunning\n        effectiveMetaError {\n          message\n        }\n        persistedMeta {\n          sandboxProfile\n        }\n        candleBalanceMilli\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5ee5508ebb17f619169cbc546eb1bcdc";
+(node as any).hash = "68aff4bd15e39b223ab64519d0e73326";
 
 export default node;

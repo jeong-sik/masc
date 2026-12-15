@@ -1113,7 +1113,7 @@ test("muting the music cancels an old controller and only the live song can resu
   assert.equal(events.at(-1)[0], "pause");
 });
 
-function nativeReceiver({ rejectRetry = false } = {}) {
+function nativeReceiver({ rejectRetry = false, lostRetry = false } = {}) {
   const display = { "listening-status": {}, "np-title": {}, "np-kind": {}, "np-text": {} };
   const calls = [];
   const events = {};
@@ -1121,6 +1121,8 @@ function nativeReceiver({ rejectRetry = false } = {}) {
     calls.push(path);
     if (path.startsWith("/voice/")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
     if (rejectRetry && calls.length === 2) return { ok: false };
+    if (lostRetry && calls.length === 2) return { ok: true, async json() { throw new TypeError("lost response"); } };
+    if (lostRetry && path === "/spotify/sync" && calls.length === 3) return { ok: false };
     const uri = JSON.parse(options.body).uri;
     const attempt_id = "attempt-" + calls.length;
     return { ok: true, json: async () => ({ synced: true, mode: "native", uri, attempt_id }) };
@@ -1279,6 +1281,38 @@ test("a denied restart of an ended Soloist leaves the official card usable until
   assert.deepEqual(r.calls, Array(3).fill("/spotify/sync"));
   assert.equal(r.elements["spotify-stage"].inert, true);
   assert.equal(r.radio.soloistEnded("A"), false);
+});
+
+test("a lost Soloist restart response retains stop responsibility through refocus and a refused sync", async () => {
+  for (const action of ["stop", "mute", "voice", "choose"]) {
+    const r = nativeReceiver({ lostRetry: true });
+    const idle = r.signal();
+    r.radio.sync(spotify("A"));
+    await flush();
+    r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+    r.listening.select("spotify");
+    await flush();
+    r.radio.onVisible();
+    r.radio.sync(spotify("A"), 0, { force: true });
+    await flush();
+    assert.equal(r.signal(), idle);
+    assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"]);
+    assert.match(r.elements["listening-status"].textContent, /Sync Spotify/);
+    if (action === "voice") {
+      await r.radio.syncSoloist();
+      r.radio.sync({ state: "live", playing: voice(12, 1) });
+    } else if (action === "choose") {
+      r.listening.select("spotify");
+      await flush();
+      r.radio.stop();
+    } else if (action === "mute") r.radio.toggleMute();
+    else r.radio.stop();
+    await flush();
+    assert.equal(r.calls.filter(x => x === "/spotify/stop").length, 1, action);
+    r.radio.stop();
+    await flush();
+    assert.equal(r.calls.filter(x => x === "/spotify/stop").length, 1, action);
+  }
 });
 
 test("an earlier Soloist exit cannot release a later manual sync or a different recording", async () => {

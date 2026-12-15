@@ -467,7 +467,10 @@
       note = language ? "YouTube 재생이 멈췄어요. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."
         : "YouTube playback stopped. Retry or choose a different player. Speech will resume automatically.";
     }
-    if (route.provider === "spotify" && window.RadioPlayer?.soloistEnded?.(seg.id)) {
+    if (route.provider === "spotify" && window.RadioPlayer?.soloistUncertain?.(seg.id)) {
+      note = language ? "이 Mac에서 재생이 시작됐는지 확인할 수 없어요. 소리가 없으면 Sync Spotify를 눌러 주세요."
+        : "Playback on this Mac is unconfirmed. If you hear nothing, press Sync Spotify.";
+    } else if (route.provider === "spotify" && window.RadioPlayer?.soloistEnded?.(seg.id)) {
       note = language ? "이 Mac의 Soloist 재생이 끝났어요. Spotify에서 재생 버튼을 눌러 주세요. 다음 멘트는 자동으로 이어집니다."
         : "Soloist stopped on this Mac. Press Play in Spotify. Speech will resume automatically.";
     }

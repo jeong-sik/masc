@@ -995,10 +995,6 @@ class TrackSearcher:
         pending_uploads: dict[str, dict] = {}
         if fetch_plan:
             fetched = await asyncio.gather(*(coro for _, coro in fetch_plan))
-            if mixed and check_files:
-                # A newly approved file may be attached to a provider result
-                # that was outside the first shortlist.
-                await check_files(matches, [])
             for (kind, _), cands in zip(fetch_plan, fetched):
                 if not cands:
                     continue
@@ -1020,27 +1016,31 @@ class TrackSearcher:
                     discovered[tr["id"]] = tr
             recently = self.store.recently_played_track_ids(channel)
 
-        # Revisit the cutoff only if discovery changed which recordings qualify.
-        # Run new direct sources through the same local/vault checks as the first pass.
-        if mixed and fetch_plan and prefer_auto:
+        # Even an offline sort can yield while a file or grant changes.
+        # Check every linked recording before deciding whether to reopen the cutoff.
+        missing = set()
+        if mixed and check_files:
+            missing = await check_files(matches, [*catalog, *discovered.values()])
+        if mixed and (fetch_plan or check_files) and prefer_auto:
             current = prefer_auto(matches)
             if current != preferred:
                 preferred = current
                 used = rotation(previews) if rotation else None
                 excluded = recently if preferred is not None and used is None else used
-                catalog = await self._mixed_catalog(matches, norm_q, shortlist, vault, excluded, preferred)
+                available = [row for row in matches if row["id"] not in missing]
+                catalog = await self._mixed_catalog(available, norm_q, shortlist, vault, excluded, preferred)
+                if check_files:
+                    missing.update(await check_files(matches, [*catalog, *discovered.values()]))
         by_id = {tr["id"]: tr for tr in catalog}
         by_id.update(discovered)
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
         if mixed and check_files:
-            # Even an offline sort can yield while a file is being replaced. Refill
-            # from the unexamined catalog. A rejected ID cannot enter the page again.
+            # Refill from the unexamined catalog. Rejected IDs stay out.
             seen = set(by_id)
             while True:
                 rows = list(by_id.values())
-                missing = await check_files(matches, rows)
                 lost = by_id.keys() & missing
                 if not lost:
                     # The file can still exist after the station withdraws its
@@ -1062,9 +1062,10 @@ class TrackSearcher:
                     # The last read yielded even if it found nothing. Verify
                     # survivors once more without retrying the exhausted rows.
                     seen.update(row["id"] for row in remaining)
-                    continue
-                by_id.update((row["id"], row) for row in more)
-                seen.update(by_id)
+                else:
+                    by_id.update((row["id"], row) for row in more)
+                    seen.update(by_id)
+                missing = await check_files(matches, list(by_id.values()))
             # Another channel can reserve an upload during the last disk read.
             # Project the metadata upsert will retain, with no wait before commit.
             if pending_uploads:

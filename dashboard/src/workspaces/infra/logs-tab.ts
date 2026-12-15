@@ -24,7 +24,6 @@ import {
 import { fetchWithTimeout } from '../../api/core'
 import {
   acquireViewStream,
-  apiGet,
   authSession,
   canAccessAdmin,
   isEpochCurrent,
@@ -41,7 +40,8 @@ import { isRecord } from '../../lib/type-guards'
 import { LANE_ADDONS_CACHE_KEY } from '../runtime/types'
 import { readLaneAddons } from '../runtime/addon-address'
 import type { LaneAddonsPayload } from '../runtime/types'
-import { installationIdsOf, installationLogsPath } from './logs-installation'
+import { INSTALLATION_LOGS_LIMIT, installationIdsOf, trimmedInstallation } from './logs-installation'
+import { LOGS_SNAPSHOT_LIMIT, readLogsSnapshot } from './logs-read'
 import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -159,23 +159,18 @@ function InstallationRows({ epoch }: { epoch: number }) {
 
   const read = (raw: string) => {
     abortRef.current?.abort()
-    const installation = raw.trim()
-    if (installation === '') {
+    const installation = trimmedInstallation(raw)
+    if (installation === null) {
       setState({ kind: 'idle' })
       return
     }
     const controller = new AbortController()
     abortRef.current = controller
     setState({ kind: 'loading', installation })
-    void apiGet(installationLogsPath(installation), {
-      signal: controller.signal,
-      decode: (payload) => {
-        if (!isRecord(payload) || !Array.isArray(payload.entries)) {
-          throw new Error('서버가 로그 목록을 반환하지 않았습니다.')
-        }
-        return parseLogEntriesFromPayload(payload).entries
-      },
-    }).then((res) => {
+    void readLogsSnapshot(
+      { limit: INSTALLATION_LOGS_LIMIT, installation },
+      { signal: controller.signal },
+    ).then((res) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       setState(res.ok
         ? { kind: 'ready', installation, entries: res.value }
@@ -342,15 +337,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     snapshotAbortRef.current = controller
     const { signal } = controller
     setSnapshot({ kind: 'loading' })
-    void apiGet('/api/v1/dashboard/logs?limit=200', {
-      signal,
-      decode: (raw) => {
-        if (!isRecord(raw) || !Array.isArray(raw.entries)) {
-          throw new Error('서버가 로그 목록을 반환하지 않았습니다.')
-        }
-        return parseLogEntriesFromPayload(raw).entries
-      },
-    }).then((res) => {
+    void readLogsSnapshot({ limit: LOGS_SNAPSHOT_LIMIT }, { signal }).then((res) => {
       if (!mountedRef.current || signal.aborted || !isEpochCurrent(epoch)) return
       if (!resetOnLoad && streamObserved.current) return
       if (res.ok) {

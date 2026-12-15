@@ -4925,6 +4925,60 @@ function announcedSong(remaining, extra = {}) {
     announced_interval: { ...original, manual_only: false, music_after: 6 }, ...extra } };
 }
 
+test("a disconnected receiver can finish only the announced interval already playing", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  let ends = 0;
+  r.radio.setOnTrackEnded(() => { ends++; });
+  const first = announcedSong(58);
+  r.radio.sync(first);
+  await flush();
+  r.audio.currentTime = 15;
+  r.advance(15);
+  assert.equal(r.radio.keepStationAudio(), true);
+  assert.equal(r.radio.keepStationAudio(), true);
+  assert.deepEqual(r.audio.plays, [0]);
+  r.listening.select("apple_music");
+  assert.equal(r.embed.children.length, 0);
+  r.advance(43);
+  r.fire(58000);
+  assert.equal(ends, 1);
+  assert.equal(r.audio.onended, null);
+  assert.equal(r.radio.keepStationAudio(), false);
+  r.radio.sync(apple("222"));
+  await flush();
+  assert.match(r.embed.children[0].src, /song\/222/);
+});
+
+test("recovery refreshes the cut without replaying the station announcement", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(announcedSong(90));
+  await flush();
+  r.advance(20);
+  r.audio.currentTime = 20;
+  assert.ok(r.radio.keepStationAudio());
+  r.radio.sync(announcedSong(70), 0, { force: true });
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.radio.sync({ state: "off_air" });
+  assert.equal(r.audio.onended, null);
+  assert.equal(r.radio.keepStationAudio(), false);
+});
+
+test("a missing station snapshot never grants a new start or preserves other decks", async t => {
+  for (const item of [announcedSong(68), withOriginal(apple("111")),
+    track("local", { audio_url: "/track/local:" + "e".repeat(64) }), apple("111")]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(item);
+    assert.equal(r.radio.keepStationAudio(), false);
+    await flush();
+    if (item.playing.announced_interval) r.audio.paused = true;
+    assert.equal(r.radio.keepStationAudio(), false);
+  }
+});
+
 test("a revised cut controls the pending disclosure and retires the previous timer", async () => {
   for (const pending of ["metadata", "play", "none"]) {
     const timers = new Map();

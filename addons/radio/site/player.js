@@ -2042,7 +2042,8 @@
     applyVolume();
     directAudioActive = true;
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
-      directAnnounced = { id: activeSegId, channel: activeChannelId, key: activeRoute, at: route.resume || 0 };
+      directAnnounced = { id: activeSegId, channel: activeChannelId, key: activeRoute, at: route.resume || 0,
+        withinSlot: () => Number.isFinite(clock.end) && clock.position() < clock.end };
     }
     function clearStartup() {
       if (directStartup) window.clearTimeout(directStartup);
@@ -2067,6 +2068,7 @@
     }
     function failed(error) {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();
       directAudioPlaying = false;
@@ -2568,6 +2570,18 @@
     },
     stop() {
       stopAll();
+    },
+    keepStationAudio() {
+      // Only the already-started, credited file has its own broadcast cut.
+      // Forget the poll so a gesture cannot launch another source from it.
+      if (!tuned || !directAnnounced?.withinSlot() || intervalTimer === null ||
+          !directAudioPlaying || directAudio.paused || directAudio.ended || directAudio.error) return false;
+      lastSyncOnAir = null;
+      observation = null;
+      discardNextVoice();
+      stopVoice();
+      stopVaultVideo();
+      return true;
     },
     setVolume(pct) {
       const wasSilent = outputSilent();

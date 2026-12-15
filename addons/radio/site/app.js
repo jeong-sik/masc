@@ -238,9 +238,10 @@
     return "Open link";
   }
 
-  function clearNowPlaying() {
+  function clearNowPlaying(keepStationCredit = false) {
     $("np-kind").classList.remove("is-panel", "is-standby", "is-newsroom");
     for (const id of ["np-kind", "np-speaker", "np-title", "np-text", "up-next"]) {
+      if (keepStationCredit && (id === "np-kind" || id === "np-title")) continue;
       $(id).textContent = "";
     }
     for (const id of ["up-next-wrap", "np-text", "ext-link"]) $(id).hidden = true;
@@ -942,7 +943,7 @@
         configureRequests(data.station.language);
         window.RadioListening?.configure(data.station.language);
         window.RadioMixer?.configure(data.station.language);
-        window.RadioListening?.render(window.RadioListening.slot(lastOnAir));
+        if (lastOnAir) window.RadioListening?.render(window.RadioListening.slot(lastOnAir));
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
       }
@@ -996,9 +997,11 @@
     }
     const ctrl = new AbortController();
     onAirAbort = ctrl;
+    let fetching = true;
     try {
       const qs = channelQuery();
       const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, ctrl.signal);
+      fetching = false;
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
       // A missed snapshot leaves the current deck playing until the stop threshold.
       const recovery = onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD ? { force: true }
@@ -1021,8 +1024,10 @@
         forgetPlayback();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();
-        if (window.RadioPlayer) window.RadioPlayer.stop();
-        clearNowPlaying();
+        const interrupted = fetching && (err instanceof TypeError || err?.status >= 500);
+        const finishing = interrupted && window.RadioPlayer?.keepStationAudio?.();
+        if (!finishing) window.RadioPlayer?.stop();
+        clearNowPlaying(finishing);
         const pill = $("live-pill");
         const stateEl = $("live-state");
         if (pill) {
@@ -1161,6 +1166,7 @@
     btn.classList.toggle("is-tuned", isNowTuned);
     if (!latestSnapshot) {
       if (isNowTuned) refreshOnAir();
+      else clearNowPlaying();
       return;
     }
     const { data, receivedAt } = latestSnapshot;
@@ -1502,6 +1508,7 @@
   activeAbort = new AbortController();
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
     window.RadioPlayer.setOnTrackEnded((event) => {
+      if (!latestSnapshot && onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) clearNowPlaying();
       if (event?.discardSnapshot) {
         latestSnapshot = null;
         lastOnAir = null;

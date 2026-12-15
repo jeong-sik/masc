@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import inspect
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -1673,6 +1674,63 @@ class AirEngine:
         return bool(ch.shows and seg["kind"] == SegmentKind.TRACK and now + seg["duration"] > end
                     and self.scripts.has_pending_song_request(ch.id, seg["id"]))
 
+    def _panel_lead(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
+                    key: str, now: float, end: int) -> float:
+        """Time available to finish a private conversation before its first question."""
+        if (not st.panel_buffer_seconds or not self.prepare_panel or not self.breaks
+                or first["created_at"] > now or not first["thread_id"]
+                or first["is_panel"] or first["speaker"] != host
+                or binding_id("mic", host) not in self.wired_outputs
+                or self.scripts.needs_previous_song(first["id"])
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+            return 0
+        # Use the original admission, including time spent behind a song. A
+        # restart or another turn must never renew the room's time budget.
+        left = first["created_at"] + st.panel_buffer_seconds - now
+        if left <= 0 or (ch.shows and end - now <= HANDOVER_SECONDS):
+            return 0
+        opening = self.store.question_for_segment(first["id"])
+        if not opening or opening["turn_index"] != 1:
+            return 0
+        queue = self.store.queued_ownership(ch.id)
+        reserved = self.store.reserved_seconds(ch.id) + (len(queue) + 1) * AIR_TICK_SECONDS
+        if ch.shows:
+            left = min(left, end - now - reserved, end - now - HANDOVER_SECONDS)
+        if left <= 0:
+            return 0
+        replies = set()
+        guests = set()
+        latest = opening
+        for line in queue:
+            if (line["thread_id"] != first["thread_id"] or line["kind"] != SegmentKind.VOICE
+                    or line["programme_key"] != key or not self._matches_programme(line, ch, key, now)
+                    or self.store.has_pending_request(ch.id, line["id"])):
+                return 0
+            source = self.store.get_segment(line["id"])
+            if not source or not self._voice_ready(source):
+                return 0
+            if line["is_panel"]:
+                continue
+            ask = self.store.question_for_segment(line["id"])
+            # A presenter returning without another invitation is the close.
+            if (not ask or not self._preparation_wired(ask["guest"])
+                    or ask["state"] not in (AskState.OPEN, AskState.ANSWERED)):
+                return 0
+            guests.add(ask["guest"])
+            latest = ask
+            if ask["state"] == AskState.OPEN:
+                if not self.question_preparing(ask, now):
+                    return 0
+            else:
+                replies.add(ask["reply_segment_id"])
+        if not self.store.preparation_cued(latest, self.wired_outputs, now + left):
+            return 0
+        # A guest may take the microphone on another channel before this
+        # programme ends. Leave enough time for every recorded line to air.
+        if any(self.shift_conflict(g, ch.id, int(now), math.ceil(now + left + reserved)) for g in guests):
+            return 0
+        return left if replies == {s["id"] for s in queue if s["is_panel"]} else 0
+
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
         with self.store.transaction():
@@ -1801,8 +1859,13 @@ class AirEngine:
             cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
             if cur and ch.id == self.local_channel:
                 local_action = ("play", cur)
-        if cur is None and self.store.next_queued(ch.id) is not None:
-            cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
+        if cur is None and (head := self.store.next_queued(ch.id)) is not None:
+            if key and active_host:
+                lead = self._panel_lead(ch, st, head, active_host, key, now, slot_end)
+                if lead > 0:
+                    cur = self._start_station_break(ch, st, now, key, slot_end, panel_lead=lead)
+            if cur is None:
+                cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
                 self._idle_since.pop(ch.id, None)
@@ -2301,7 +2364,7 @@ class AirEngine:
 
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
-                             ended: dict | None = None) -> dict | None:
+                             ended: dict | None = None, panel_lead: float = 0) -> dict | None:
         reel = self.breaks
         if reel is None:
             return None
@@ -2325,13 +2388,20 @@ class AirEngine:
                            or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
-        clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
-                                          pending_request=self.store.has_pending_listener_request(ch.id),
-                                          preferred=plan.clip if plan else None)
+        if panel_lead:
+            # Only a complete, untimed station notice can precede the opening.
+            clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz)
+            if not clip or clip.duration > panel_lead:
+                return None
+        else:
+            clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
+                                              pending_request=self.store.has_pending_listener_request(ch.id),
+                                              preferred=plan.clip if plan else None)
         if clip is None:
             return None
         with self.store.transaction():
-            if self.store.current_segment(ch.id) or (not timed_only and self.store.next_queued(ch.id)):
+            if (self.store.current_segment(ch.id)
+                    or (not timed_only and not panel_lead and self.store.next_queued(ch.id))):
                 return None
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,

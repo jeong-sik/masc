@@ -1201,6 +1201,20 @@ prepared with that line in their private history. If withdrawal interrupts
 recording, read the open invitation again before replying. An independent
 question already queued before that line can still play.
 
+### Preparing an interview before the first question airs
+
+Set `panel_buffer_seconds` in `[station]` to allow up to 900 seconds of
+private preparation. The default is 0. This requires `--prepare-panel`,
+dedicated guest and presenter outputs and a station reel. Start an
+unpaired question, let each guest reply and follow up in the same thread.
+A final presenter line without an invitation releases the sequence at
+the next boundary. The budget starts when the opening enters the queue,
+includes time spent behind a song and survives restarts. It never renews
+on a follow-up. Only an untimed notice that fits may precede the opening.
+When time runs out, a route disappears, other programming joins the
+queue or handover approaches, normal live rules apply. Guest consent and
+the live response deadline still apply.
+
 For several quick turns, send the first question with `ask_guest`, continue
 on the returned `thread_id`, and attach the song to the closing line. Each
 guest still decides whether to reply. A reply ready by the question's end

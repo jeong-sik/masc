@@ -188,7 +188,7 @@ class MusicReserve:
         if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.listener_has_priority(ch, now, for_fill=True)
                 or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
-                or air.store.panel_pickup_pending(ch.id, key)):
+                or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
         deadline = min(end if ch.shows else midnight, midnight)

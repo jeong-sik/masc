@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
@@ -477,6 +478,28 @@ sha256="{digest}"
                                 title=self.track["title"], seconds=221)
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["ends_at"], signal["ends_at"])
+
+    async def test_pickup_hold_limit_frees_the_reserve_song_for_an_absent_presenter(self):
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]",
+            "[station]\nstation_music = false\none_song_ahead = true\none_play_per_day = true"
+            "\npanel_pickup_hold_seconds = 100", 1,
+        ))
+        self.config.reload_strict()
+        await self.history()
+        spoken = len(self.voice.calls)
+        reply = {"status": SegmentStatus.FINISHED, "ends_at": self.now}
+        with patch.object(self.store, "panel_pickup", side_effect=lambda *_: reply):
+            await self.prepare()
+            await self.boundary()
+            await self.prepare()
+            await self.boundary()
+            await self.prepare()
+            self.assertEqual(len(self.voice.calls), spoken)
+            reply["ends_at"] = self.now - 100
+            await self.prepare()
+            self.assertEqual(len(self.voice.calls), spoken + 1)
+            self.assertEqual(self.voice.calls[-1][0], "station")
 
     async def test_one_fresh_station_intro_and_reviewed_external_song_after_real_notices(self):
         await self.history()

@@ -257,6 +257,27 @@ class ModelAndConfigTests(unittest.TestCase):
                 store.close()
 
 
+class PickupHoldSettingTests(unittest.TestCase):
+    def _load(self, line):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "station.toml"
+            cfg_path.write_text(MULTI_CHANNEL_TOML.replace("[station]", f"[station]\n{line}", 1), encoding="utf-8")
+            os.chmod(cfg_path, 0o600)
+            return StationConfig.load(cfg_path)
+
+    def test_default_waits_for_the_presenter_without_a_limit(self):
+        self.assertEqual(self._load("").panel_pickup_hold_seconds, 0)
+
+    def test_limit_is_read_in_seconds(self):
+        self.assertEqual(self._load("panel_pickup_hold_seconds = 90").panel_pickup_hold_seconds, 90)
+
+    def test_limit_outside_zero_to_an_hour_is_refused(self):
+        for line in ("panel_pickup_hold_seconds = -1", "panel_pickup_hold_seconds = 3601",
+                     'panel_pickup_hold_seconds = "90"', "panel_pickup_hold_seconds = true"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                self._load(line)
+
+
 class RadioStoreLookupTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -8428,6 +8449,87 @@ models = ["runtime", "eleven_flash_v2_5"]
                                      thread_id=turn["panel_ask"]["thread_id"], no_reply=True)
         self.assertEqual((await self.finish_current())["id"], close["voice_segment"]["id"])
         self.assertFalse(self.store.panel_pickup_pending("main", report["programme_key"]))
+
+    def _limit_pickup_hold(self, seconds):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\npanel_pickup_hold_seconds = {seconds}", 1,
+        ))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def _signed_off_reply(self):
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["id"])
+        current = await self.finish_current()
+        return reply, self.store.get_segment(reply["id"])["ends_at"], current
+
+    async def test_pickup_hold_limit_gives_the_air_to_music_when_the_presenter_stays_away(self):
+        limit = 20
+        self._limit_pickup_hold(limit)
+        reply, signoff, current = await self._signed_off_reply()
+        key = reply["programme_key"]
+        while self.now - signoff < limit:
+            self.assertEqual(current["audio_file"], "station-notice.mp3")
+            self.assertTrue(self.store.panel_pickup_pending("main", key))
+            current = await self.finish_current()
+        self.assertNotEqual(current["audio_file"], "station-notice.mp3")
+        self.assertTrue(current["kind"] == SegmentKind.TRACK or current["audio_file"] == "station-original.mp3")
+
+    async def test_pickup_hold_limit_lets_the_auto_dj_take_over_a_station_without_notices(self):
+        limit = 20
+        self._limit_pickup_hold(limit)
+        self.air.breaks = None
+        answer = await self.answer_panel(await self.ask_without_track())
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["id"])
+        signoff = self.store.get_segment(reply["id"])["ends_at"]
+        self.assertIsNone(await self.finish_current())
+        self.now = signoff + limit - 1
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertTrue(self.store.panel_pickup_pending("main", reply["programme_key"]))
+        self.now = signoff + limit + self.config.station.idle_spot_delay_seconds
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
+        self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
+
+    async def test_pickup_hold_without_a_limit_waits_for_the_presenter_however_long_it_takes(self):
+        self._add_breaks()
+        reply, _, current = await self._signed_off_reply()
+        self.assertEqual(self.config.station.panel_pickup_hold_seconds, 0)
+        self.now += 3600
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["audio_file"], "station-notice.mp3")
+        self.assertTrue(self.store.panel_pickup_pending("main", reply["programme_key"]))
+
+    async def test_pickup_hold_limit_counts_from_the_guests_sign_off(self):
+        limit = 20
+        self._limit_pickup_hold(limit)
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["id"])
+        key = reply["programme_key"]
+        # A reply still on air holds the floor, however late the clock is.
+        self.assertTrue(self.air.pickup_holds_floor("main", key, self.now + 10 * limit))
+        await self.finish_current()
+        signoff = self.store.get_segment(reply["id"])["ends_at"]
+        self.assertTrue(self.air.pickup_holds_floor("main", key, signoff + limit - 1))
+        self.assertFalse(self.air.pickup_holds_floor("main", key, signoff + limit))
+
+    async def test_presenter_returning_inside_the_limit_still_closes_the_exchange(self):
+        self._limit_pickup_hold(600)
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["id"])
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        close = await self.air.speak(actor="host-a", channel="main", consent=True, text="Now I hear it.",
+                                     thread_id=turn["panel_ask"]["thread_id"], no_reply=True)
+        self.assertEqual((await self.finish_current())["id"], close["voice_segment"]["id"])
+        self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
 
     async def test_panel_report_cannot_replace_a_live_guests_turn_after_a_long_wait(self):
         self._add_breaks()

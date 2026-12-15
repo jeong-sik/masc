@@ -2170,6 +2170,14 @@ takes the microphone again. A withdrawal, programme change or channel
 stop releases that turn. A declined or expired invitation returns the
 microphone to the host.
 
+When the presenter does not return after the guest speaks and only
+station notices air, set `panel_pickup_hold_seconds` under `[station]` to
+end that wait. Once that many seconds have passed since the guest signed
+off, station originals, automatic songs and the reserve song air in their
+usual order. The default 0 waits for the presenter without a limit. The
+maximum is 3,600 seconds. The wait while an invitation is live is not
+affected.
+
 The `--dialogue-chime` option prepares a wordless station cue in the background. When
 the last spoken ID cannot fit before a programme change, the station plays
 only the part of the cue needed for that gap. A notice that fits still

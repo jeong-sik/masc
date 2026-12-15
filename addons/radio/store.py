@@ -4956,6 +4956,15 @@ class RadioStore:
                                 dedup_key=f"ask:{payload['ask_id']}", now=now)
         return True
 
+    # These calls can resume after a script review. Match the original
+    # payload both when accepting late results and when restoring a retry.
+    _RESUMABLE_BREAK_SQL = f"""(
+        json_extract(signals.payload_json,'$.reason')='station_fill'
+        OR (signals.kind='{SignalKind.BREAK_DUE.value}'
+            AND json_extract(signals.payload_json,'$.reason')='prepare_script'
+            AND json_type(signals.payload_json,'$.voice_segment_id')='text')
+    )"""
+
     def enqueue_signal(
         self,
         *,
@@ -4996,13 +5005,13 @@ class RadioStore:
             private_ask = kind == SignalKind.PANEL_ASK and binding != "cue"
             live_base = 0 if private_ask and not payload.get("prepare") else None
             cur = self.db.execute(
-                """
+                f"""
                 INSERT INTO signals(
                     id, binding, kind, priority, coalesce_key, payload_json,
                     created_at, attempts, next_attempt_at, reserved, live_retry_base
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET terminal_error=NULL,
-                    next_attempt_at=CASE WHEN json_extract(signals.payload_json,'$.reason')='station_fill'
+                    next_attempt_at=CASE WHEN {self._RESUMABLE_BREAK_SQL}
                         THEN max(signals.next_attempt_at,excluded.next_attempt_at)
                         ELSE excluded.next_attempt_at END
                 WHERE delivered_at IS NULL AND terminal_error=?
@@ -5271,14 +5280,14 @@ class RadioStore:
             return SignalKind.BREAK_REMINDER, notice["binding"]
         return None
 
-    # Suspending an unanswered fill during review does not recall a request
+    # Suspending a fill or solo cue during review does not recall a request
     # already on the wire. Only that delivery can settle its own ID. A
     # withdrawn review invitation or guest request remains closed. Settle
     # a superseded preparation only if its original outcome is definitive.
-    _SETTLE_SIGNAL = """
+    _SETTLE_SIGNAL = f"""
         WHERE id=? AND delivered_at IS NULL AND (terminal_error IS NULL OR (
             terminal_error='primary_returned' AND kind IN (?, ?)
-            AND json_extract(payload_json,'$.reason')='station_fill')
+            AND {_RESUMABLE_BREAK_SQL})
             OR (terminal_error='superseded' AND kind=?))
     """
 

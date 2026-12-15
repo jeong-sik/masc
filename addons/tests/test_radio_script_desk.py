@@ -2012,6 +2012,45 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("신발 끈", next_line["text"])
         self.assertNotEqual(self.solo_script_wakes()[0][0]["id"], event["id"])
 
+    async def solo_review_during_delivery(self, receipt):
+        await self.solo_opening()
+        (event, _), = self.solo_script_wakes()
+        ref = {}
+
+        async def send(*args, **kwargs):
+            if args[4] == event["id"]:
+                self.now += 1
+                ref.update(await self.draft(text="다음은 처음 출근하는 길이에요.", track_id=None))
+                self.assertFalse(self.store.signal_pending(event["id"]))
+                return receipt, False
+            return "other", False
+
+        with patch("worker.deliver", side_effect=send):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.now += 1
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.air.tick()
+        return event
+
+    async def test_solo_followup_late_receipt_survives_a_cancelled_review(self):
+        event = await self.solo_review_during_delivery("received")
+        with patch("worker.deliver", return_value=("duplicate", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
+        row = self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (event["id"],)).fetchone()
+        self.assertEqual(row["receipt_id"], "received")
+
+    async def test_solo_followup_late_failure_keeps_backoff_across_a_cancelled_review(self):
+        event = await self.solo_review_during_delivery(None)
+        self.assertEqual(self.solo_script_wakes(), [])
+        self.now += 1
+        (retry, _), = self.solo_script_wakes()
+        self.assertEqual((retry["id"], retry["attempts"]), (event["id"], 1))
+        with patch("worker.deliver", return_value=("received", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        attempts = [call for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual([call.kwargs.get("retry") for call in attempts], [True])
+
     async def test_solo_followup_checks_a_late_call_even_before_the_next_tick(self):
         line = await self.solo_opening()
         (event, payload), = self.solo_script_wakes()
@@ -2071,6 +2110,36 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.solo_opening(ask_guest="guest-c")
         self.assertTrue(self.store.open_panel_asks(channel="main"))
         self.assertEqual(self.solo_script_wakes(), [])
+
+    async def solo_during_recording(self, *, steer, fail):
+        self.now = _kst_ts(14, 59) + 57
+        await self.solo_opening(steer=steer, continuous=fail)
+        (event, _), = self.solo_script_wakes()
+        original = self.voice.synthesize
+
+        async def render(*args, **kwargs):
+            self.now += 3.1  # The continuous show crosses the hour during recording.
+            with patch("worker.deliver", return_value=("duplicate", False)) as send:
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
+            self.assertTrue(self.store.signal_pending(event["id"]))
+            return (None, 0.0) if fail else await original(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", render):
+            await self.call("host-a", "radio_speak", channel="main", delivery="ad_lib", consent=True,
+                            text="양말을 찾아 침대 아래까지 들여다봤어요.", rejected=fail)
+        self.now += 1
+        with patch("worker.deliver", return_value=("received", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        sent = [call.args[4] for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual(sent, [event["id"]] if fail else [])
+        self.assertFalse(self.store.signal_pending(event["id"]))
+
+    async def test_solo_followup_waits_for_an_ad_lib_in_the_booth(self):
+        await self.solo_during_recording(steer=True, fail=False)
+
+    async def test_solo_followup_returns_if_the_ad_lib_fails(self):
+        await self.solo_during_recording(steer=False, fail=True)
 
     async def test_solo_followup_yields_to_shift_closing(self):
         self.now = _kst_ts(23, 59)

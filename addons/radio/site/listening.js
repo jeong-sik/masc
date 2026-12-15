@@ -322,7 +322,9 @@
     const promoKey = ready.announced?.promoKey;
     const deckFinished = promoKey ? promoCompleted(ready.channel, seg.id, promoKey) : completed;
     const pending = seg.station_fallback_pending === true || (ready.relayFallback && !deckFinished);
-    const once = pending || Object.hasOwn(seg, "station_fallback") || (ready.continuity && completed);
+    const heardFeature = completedPromos.get(ready.channel)?.id === seg.id;
+    const once = pending || Object.hasOwn(seg, "station_fallback")
+      || (ready.continuity && (completed || heardFeature));
     const introduced = once ? seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);

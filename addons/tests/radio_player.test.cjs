@@ -7756,6 +7756,33 @@ test("listener promos keep only the playing feature when the relay takes over af
   }
 });
 
+test("listener promos wait for the origin after a feature ends on a relay without a master", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const data = left => withPromos(left, { station_fallback: null });
+  const [first, second] = data(90).playing.station_promos;
+  r.audio.readyState = 4;
+  r.audio.duration = first.seconds;
+  r.radio.sync(data(90));
+  await flush();
+  r.advance(5);
+  r.audio.currentTime = 5;
+  r.radio.sync(relaySong(85));
+  await flush();
+  r.advance(first.seconds - 5);
+  r.audio.currentTime = first.seconds;
+  r.audio.onended();
+  await flush();
+  r.radio.sync(relaySong(65));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.embed.children.length, 0, "do not open an unconnected provider on the relay");
+  r.audio.duration = second.seconds;
+  r.radio.sync(data(64));
+  await flush();
+  assert.equal(r.audio.src, second.audio_url);
+});
+
 test("listener promos wait for connected recordings and continue at their playhead on focus", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());

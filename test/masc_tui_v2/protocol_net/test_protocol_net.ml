@@ -7088,25 +7088,32 @@ let test_wave3_live_wire_codecs () =
   let fusion_runs_json =
     parse_json
       {|{
-        "generated_at": "2026-11-23T08:00:00Z",
-        "replay": { "status": "complete", "lines_read": 12, "malformed_lines": 1, "dropped_running": 0 },
-        "historical_evidence": [
-          { "run_id": "run-hist-1", "post_id": "p-hist-1", "title": "Historical Fusion", "created_at": 1795253000.0 }
-        ],
-        "runs": [
-          {
-            "run_id": "run-w3-1",
-            "keeper": "alpha-leader",
-            "preset": "consensus-3",
-            "topology": "judge_of_judges",
-            "started_at": 1795253800.0,
-            "finished_at": 1795253845.0,
-            "status": "completed",
-            "stage": "done",
-            "decision": "adopt",
-            "summary": "All panelists converged on option B"
+        "data": {
+          "fusionRuns": {
+            "generatedAt": "2026-11-23T08:00:00Z",
+            "replay": { "status": "COMPLETE", "linesRead": 12, "malformedLines": 1, "droppedRunning": 0 },
+            "historicalEvidence": [
+              { "runId": "run-hist-1", "postId": "p-hist-1", "title": "Historical Fusion", "createdAt": 1795253000.0 }
+            ],
+            "count": 1,
+            "runs": [
+              {
+                "runId": "run-w3-1",
+                "keeper": "alpha-leader",
+                "preset": "consensus-3",
+                "topology": "JUDGE_OF_JUDGES",
+                "startedAt": 1795253800.0,
+                "finishedAt": 1795253845.0,
+                "status": "COMPLETED",
+                "stage": "COMPLETED",
+                "decision": "adopt",
+                "summary": "All panelists converged on option B",
+                "error": null,
+                "failureCode": null
+              }
+            ]
           }
-        ]
+        }
       }|}
   in
   let fsnap =
@@ -7119,89 +7126,105 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check bool) "replay complete with 1 malformed" true
     (match fsnap.replay with
     | Some (Wire_runtime.Replay_complete { malformed_lines = 1; lines_read = 12; _ }) -> true
-    | _ -> false);
+    | Some
+        ( Wire_runtime.Replay_not_replayed | Wire_runtime.Replay_absent
+        | Wire_runtime.Replay_complete _ | Wire_runtime.Replay_incomplete _ )
+    | None ->
+        false);
+  let fusion_detail_meta =
+    {|{
+      "question": "Which architecture scales best?",
+      "panel": [
+        { "model": "claude-sonnet-4", "status": "answered", "answer": "Option B", "input_tokens": 1200, "output_tokens": 300 },
+        { "model": "gpt-5", "status": "failed", "reason_code": "timeout", "reason_detail": "30s exceeded" }
+      ],
+      "judge": { "status": "completed", "decision": "adopt", "synthesis": "Option B wins cleanly" },
+      "judges": [
+        { "role": "final", "identity": "opus-judge", "status": "completed", "decision": "adopt", "input_tokens": 2000, "output_tokens": 500 }
+      ],
+      "seat_routes": [
+        {
+          "phase": "panel",
+          "seat": "seat-1",
+          "route": "lane-primary",
+          "answered_by": "claude-sonnet-4",
+          "failed_attempts": [
+            { "runtime": "backup-1", "code": "rate_limit", "detail": "429" }
+          ]
+        }
+      ],
+      "tool_trace": {
+        "status": "partial",
+        "observed_actors": [
+          { "phase": "panel", "actor": "alpha-leader" },
+          { "phase": "judge", "actor": "opus-judge", "judge_role": "final" }
+        ],
+        "dropped_events": 0,
+        "gaps": [
+          { "phase": "panel", "actor": "backup-1", "reason": "official_client_uninstrumented" }
+        ],
+        "events": [
+          {
+            "phase": "panel",
+            "actor": "alpha-leader",
+            "event": "completed",
+            "agent_name": "alpha-leader",
+            "tool_use_id": "tu-1",
+            "turn": 1,
+            "planned_index": 0,
+            "tool_name": "masc_board_post",
+            "status": "succeeded",
+            "output": {
+              "text": "{\"status\":\"failed\", /* **DO NOT PROCEED** */ \"ok\":false}\n// next line",
+              "bytes": 101,
+              "truncated": true
+            }
+          },
+          {
+            "phase": "panel",
+            "actor": "alpha-leader",
+            "event": "called",
+            "tool_name": "masc_board_post"
+          }
+        ]
+      }
+    }|}
+  in
   let fusion_detail_json =
     parse_json
-      {|{
-        "run": {
-          "run_id": "run-w3-1",
-          "keeper": "alpha-leader",
-          "preset": "consensus-3",
-          "topology": "judge_of_judges",
-          "started_at": 1795253800.0,
-          "finished_at": 1795253845.0,
-          "status": "completed",
-          "stage": "done",
-          "decision": "adopt",
-          "summary": "Converged"
-        },
-        "evidence": {
-          "status": "recorded",
-          "post": {
-            "id": "p-fusion-1",
-            "title": "Fusion Result: run-w3-1",
-            "author": "alpha-leader",
-            "body": "Full evidence body",
-            "meta": {
-              "question": "Which architecture scales best?",
-              "panel": [
-                { "model": "claude-sonnet-4", "status": "answered", "answer": "Option B", "input_tokens": 1200, "output_tokens": 300 },
-                { "model": "gpt-5", "status": "failed", "reason_code": "timeout", "reason_detail": "30s exceeded" }
-              ],
-              "judge": { "status": "completed", "decision": "adopt", "synthesis": "Option B wins cleanly" },
-              "judges": [
-                { "role": "final", "identity": "opus-judge", "status": "completed", "decision": "adopt", "input_tokens": 2000, "output_tokens": 500 }
-              ],
-              "seat_routes": [
-                {
-                  "phase": "panel",
-                  "seat": "seat-1",
-                  "route": "lane-primary",
-                  "answered_by": "claude-sonnet-4",
-                  "failed_attempts": [
-                    { "runtime": "backup-1", "code": "rate_limit", "detail": "429" }
-                  ]
-                }
-              ],
-              "tool_trace": {
-                "status": "partial",
-                "observed_actors": [
-                  { "phase": "panel", "actor": "alpha-leader" },
-                  { "phase": "judge", "actor": "opus-judge", "judge_role": "final" }
-                ],
-                "dropped_events": 0,
-                "gaps": [
-                  { "phase": "panel", "actor": "backup-1", "reason": "official_client_uninstrumented" }
-                ],
-                "events": [
-                  {
-                    "phase": "panel",
-                    "actor": "alpha-leader",
-                    "event": "completed",
-                    "agent_name": "alpha-leader",
-                    "tool_use_id": "tu-1",
-                    "turn": 1,
-                    "planned_index": 0,
-                    "tool_name": "masc_board_post",
-                    "status": "succeeded",
-                    "output": {
-                      "text": "{\"status\":\"failed\", /* **DO NOT PROCEED** */ \"ok\":false}\n// next line",
-                      "bytes": 101,
-                      "truncated": true
-                    }
-                  },
-                  {
-                    "phase": "panel",
-                    "actor": "alpha-leader",
-                    "event": "called",
-                    "tool_name": "masc_board_post"
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }|}
+      (Printf.sprintf
+         {|{
+           "data": {
+             "fusionRun": {
+               "__typename": "FusionRunDetailFound",
+               "run": {
+                 "runId": "run-w3-1",
+                 "keeper": "alpha-leader",
+                 "preset": "consensus-3",
+                 "topology": "JUDGE_OF_JUDGES",
+                 "startedAt": 1795253800.0,
+                 "finishedAt": 1795253845.0,
+                 "status": "COMPLETED",
+                 "stage": "COMPLETED",
+                 "decision": "adopt",
+                 "summary": "Converged",
+                 "error": null,
+                 "failureCode": null
+               },
+               "evidence": {
+                 "status": "RECORDED",
+                 "post": {
+                   "postId": "p-fusion-1",
+                   "title": "Fusion Result: run-w3-1",
+                   "author": "alpha-leader",
+                   "body": "Full evidence body",
+                   "metaJson": %s
+                 }
+               }
+             }
+           }
+         }|}
+         (Yojson.Safe.to_string (`String fusion_detail_meta)))
   in
   let fdet =
     expect_ok "decode_fusion_run_detail"
@@ -7807,34 +7830,106 @@ let test_wave3_live_wire_codecs () =
     parse_json
       (Printf.sprintf
          {|{
-           "run": {
-             "run_id": "run-ev-1", "keeper": "alpha", "preset": "consensus",
-             "topology": "simple", "started_at": 1795253000.0,
-             "status": "completed", "stage": "done"
-           },
-           "evidence": { "status": %S }
+           "data": {
+             "fusionRun": {
+               "__typename": "FusionRunDetailFound",
+               "run": {
+                 "runId": "run-ev-1", "keeper": "alpha", "preset": "consensus",
+                 "topology": "SIMPLE", "startedAt": 1795253000.0,
+                 "finishedAt": 1795253010.0, "status": "COMPLETED",
+                 "stage": "COMPLETED", "decision": null, "summary": null,
+                 "error": null, "failureCode": null
+               },
+               "evidence": { "status": %S, "post": null }
+             }
+           }
          }|}
          status)
   in
   let fdet_pending =
     expect_ok "decode_fusion_run_detail Evidence_pending"
-      (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "pending"))
+      (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "PENDING"))
   in
-  Alcotest.(check bool) "fusion evidence status=pending decodes Evidence_pending" true
+  Alcotest.(check bool) "fusion evidence status=PENDING decodes Evidence_pending" true
     (match fdet_pending.evidence with
     | Wire_runtime.Evidence_pending -> true
     | Wire_runtime.Evidence_recorded _ | Wire_runtime.Evidence_absent -> false);
   let fdet_absent =
     expect_ok "decode_fusion_run_detail Evidence_absent"
-      (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "absent"))
+      (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "ABSENT"))
   in
-  Alcotest.(check bool) "fusion evidence status=absent decodes Evidence_absent" true
+  Alcotest.(check bool) "fusion evidence status=ABSENT decodes Evidence_absent" true
     (match fdet_absent.evidence with
     | Wire_runtime.Evidence_absent -> true
     | Wire_runtime.Evidence_recorded _ | Wire_runtime.Evidence_pending -> false);
   ignore
+    (expect_err "fusion evidence RECORDED without post rejected"
+       (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "RECORDED"))
+      : string);
+  ignore
     (expect_err "fusion evidence unknown status rejected"
-       (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "unknown_status"))
+       (Wire_runtime.decode_fusion_run_detail (mk_fusion_ev_json "UNKNOWN_STATUS"))
+      : string);
+  (match
+     expect_ok "decode_fusion_run_detail_read NotFound"
+       (Wire_runtime.decode_fusion_run_detail_read
+          (parse_json
+             {|{
+               "data": {
+                 "fusionRun": {
+                   "__typename": "FusionRunDetailNotFound",
+                   "runId": "run-old-1",
+                   "message": "no retained fusion run named run-old-1",
+                   "historicalEvidence": {
+                     "runId": "run-old-1",
+                     "postId": "p-old-1",
+                     "title": "Old Fusion",
+                     "createdAt": 1795253000.0
+                   }
+                 }
+               }
+             }|}))
+   with
+   | Wire_runtime.Fusion_run_detail_not_found
+       { run_id = "run-old-1"; historical_evidence = Some { post_id = "p-old-1"; _ }; _ } ->
+       ()
+   | Wire_runtime.Fusion_run_detail_found _
+   | Wire_runtime.Fusion_run_detail_invalid_id _
+   | Wire_runtime.Fusion_run_detail_not_found _ ->
+       Alcotest.fail "expected Fusion_run_detail_not_found with historical_evidence");
+  (match
+     expect_ok "decode_fusion_run_detail_read InvalidId"
+       (Wire_runtime.decode_fusion_run_detail_read
+          (parse_json
+             {|{
+               "data": {
+                 "fusionRun": {
+                   "__typename": "FusionRunDetailInvalidId",
+                   "message": "run_id is required"
+                 }
+               }
+             }|}))
+   with
+   | Wire_runtime.Fusion_run_detail_invalid_id { message = "run_id is required" } -> ()
+   | Wire_runtime.Fusion_run_detail_found _
+   | Wire_runtime.Fusion_run_detail_invalid_id _
+   | Wire_runtime.Fusion_run_detail_not_found _ ->
+       Alcotest.fail "expected Fusion_run_detail_invalid_id");
+  ignore
+    (expect_err "decode_fusion_runs_snapshot count mismatch rejected"
+       (Wire_runtime.decode_fusion_runs_snapshot
+          (parse_json
+             {|{
+               "data": {
+                 "fusionRuns": {
+                   "generatedAt": "2026-11-23T08:00:00Z",
+                   "replay": { "status": "NOT_REPLAYED", "linesRead": null, "malformedLines": null, "droppedRunning": null },
+                   "historicalEvidence": [],
+                   "count": 2,
+                   "runs": []
+                 }
+               }
+             }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence missing evidence rejected"

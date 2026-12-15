@@ -1,0 +1,105 @@
+(* TUI read model for GraphQL [Query.fusionRun].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [fusion_run_detail_graphql_query.ml] and
+   [fusion_run_detail_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type fusion_run_topology = [
+  | Frt_simple <json name="SIMPLE">
+  | Frt_refine <json name="REFINE">
+  | Frt_conditional <json name="CONDITIONAL">
+  | Frt_judge_of_judges <json name="JUDGE_OF_JUDGES">
+  | Frt_staged_judge_of_judges <json name="STAGED_JUDGE_OF_JUDGES">
+] <ocaml repr="classic">
+
+type fusion_run_status = [
+  | Frs_running <json name="RUNNING">
+  | Frs_completed <json name="COMPLETED">
+  | Frs_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type fusion_run_stage = [
+  | Frst_accepted <json name="ACCEPTED">
+  | Frst_panel <json name="PANEL">
+  | Frst_judge <json name="JUDGE">
+  | Frst_computed <json name="COMPUTED">
+  | Frst_recording_evidence <json name="RECORDING_EVIDENCE">
+  | Frst_completed <json name="COMPLETED">
+  | Frst_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type fusion_run_evidence_status = [
+  | Fres_recorded <json name="RECORDED">
+  | Fres_pending <json name="PENDING">
+  | Fres_absent <json name="ABSENT">
+] <ocaml repr="classic">
+
+type fusion_run_row = {
+  fr_run_id <json name="runId"> : string;
+  fr_keeper <json name="keeper"> : string;
+  fr_preset <json name="preset"> : string;
+  fr_topology <json name="topology"> : fusion_run_topology;
+  fr_started_at <json name="startedAt"> : float;
+  fr_finished_at <json name="finishedAt"> : float nullable;
+  fr_status <json name="status"> : fusion_run_status;
+  fr_stage <json name="stage"> : fusion_run_stage;
+  fr_decision <json name="decision"> : string nullable;
+  fr_summary <json name="summary"> : string nullable;
+  fr_error <json name="error"> : string nullable;
+  fr_failure_code <json name="failureCode"> : string nullable;
+}
+
+type fusion_run_evidence_post = {
+  ep_post_id <json name="postId"> : string;
+  ep_title <json name="title"> : string;
+  ep_author <json name="author"> : string;
+  ep_body <json name="body"> : string;
+  ep_meta_json <json name="metaJson"> : string nullable;
+}
+
+type fusion_run_evidence = {
+  ev_status <json name="status"> : fusion_run_evidence_status;
+  ev_post <json name="post"> : fusion_run_evidence_post nullable;
+}
+
+type fusion_run_historical_evidence = {
+  he_run_id <json name="runId"> : string;
+  he_post_id <json name="postId"> : string;
+  he_title <json name="title"> : string;
+  he_created_at <json name="createdAt"> : float;
+}
+
+type fusion_run_detail_found = {
+  found_run <json name="run"> : fusion_run_row;
+  found_evidence <json name="evidence"> : fusion_run_evidence;
+}
+
+type fusion_run_detail_invalid_id = {
+  inv_message <json name="message"> : string;
+}
+
+type fusion_run_detail_not_found = {
+  nf_run_id <json name="runId"> : string;
+  nf_message <json name="message"> : string;
+  nf_historical_evidence <json name="historicalEvidence"> : fusion_run_historical_evidence nullable;
+}
+
+type fusion_run_detail_result = [
+  | FusionRunDetailFound <json name="FusionRunDetailFound"> of fusion_run_detail_found
+  | FusionRunDetailInvalidId <json name="FusionRunDetailInvalidId"> of fusion_run_detail_invalid_id
+  | FusionRunDetailNotFound <json name="FusionRunDetailNotFound"> of fusion_run_detail_not_found
+] <ocaml repr="classic">
+
+type query_variables = {
+  run_id <json name="runId"> : string;
+}
+
+type query_root = {
+  fusion_run <json name="fusionRun"> : fusion_run_detail_result;
+}

@@ -1545,6 +1545,15 @@ type fusion_run_detail = {
   evidence : fusion_evidence_status;
 }
 
+type fusion_run_detail_read =
+  | Fusion_run_detail_found of fusion_run_detail
+  | Fusion_run_detail_invalid_id of { message : string }
+  | Fusion_run_detail_not_found of {
+      run_id : string;
+      message : string;
+      historical_evidence : fusion_historical_evidence option;
+    }
+
 type fusion_preset_option = {
   name : string;
   panels : string list;
@@ -1562,8 +1571,17 @@ type fusion_config_options = {
 
 val decode_fusion_runs_snapshot :
   Yojson.Safe.t -> (fusion_runs_snapshot, string) result
+(** Decodes a GraphQL [Query.fusionRuns] response from {!fusion_runs_path} via
+    {!Planning_graphql_normalize} and {!Fusion_runs_graphql_j}. *)
+val decode_fusion_run_detail_read :
+  Yojson.Safe.t -> (fusion_run_detail_read, string) result
+(** Decodes a GraphQL [Query.fusionRun] response from {!fusion_run_detail_path}
+    via {!Planning_graphql_normalize} and {!Fusion_run_detail_graphql_j},
+    preserving typed [InvalidId] and [NotFound] outcomes. *)
 val decode_fusion_run_detail :
   Yojson.Safe.t -> (fusion_run_detail, string) result
+(** Convenience wrapper over {!decode_fusion_run_detail_read} returning [Error]
+    for [InvalidId] and [NotFound]. *)
 val decode_fusion_board_evidence :
   Yojson.Safe.t -> (fusion_evidence_post, string) result
 (** Decodes a GraphQL [Query.boardPost] Fusion board evidence response from

@@ -1,0 +1,11 @@
+(rule
+ (targets fusion_runs_graphql_t.ml fusion_runs_graphql_t.mli)
+ (deps fusion_runs_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets fusion_runs_graphql_j.ml fusion_runs_graphql_j.mli)
+ (deps fusion_runs_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

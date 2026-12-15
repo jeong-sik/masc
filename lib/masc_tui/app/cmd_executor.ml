@@ -1025,6 +1025,18 @@ let keeper_sandbox_read_result ~keeper = function
   | Ok (Wire_infra.Keeper_sandbox_unavailable { message }) ->
       Error (Msg.Http_error { status = 503; body = message; api_error = None })
 
+let fusion_run_detail_read_result ~run_id = function
+  | Error err -> Error err
+  | Ok (Wire_runtime.Fusion_run_detail_found detail) ->
+      if String.equal detail.run.run_id (String.trim run_id) then Ok detail
+      else Error (Msg.Decode_error "fusionRun response belongs to another run")
+  | Ok (Wire_runtime.Fusion_run_detail_invalid_id { message }) ->
+      Error (Msg.Http_error { status = 400; body = message; api_error = None })
+  | Ok (Wire_runtime.Fusion_run_detail_not_found { run_id = resp_run_id; message; _ }) ->
+      if String.equal resp_run_id (String.trim run_id) then
+        Error (Msg.Http_error { status = 404; body = message; api_error = None })
+      else Error (Msg.Decode_error "fusionRun response belongs to another run")
+
 let preset_detail_read_result = function
   | Error err -> Error err
   | Ok (Wire_runtime.Preset_detail_found detail) -> Ok detail
@@ -2470,7 +2482,8 @@ let rec execute_get t ~epoch req =
                   run_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_fusion_run_detail;
+                      ~decode:Wire_runtime.decode_fusion_run_detail_read
+                    |> fusion_run_detail_read_result ~run_id;
                 }
             in
             Msg.Http_reply { epoch; reply }

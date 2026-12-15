@@ -4128,6 +4128,7 @@
 (include stanzas/test_tui_graphql_keepers_roster.inc)
 (include stanzas/test_tui_graphql_preset_and_lane_runs.inc)
 (include stanzas/test_tui_graphql_sandboxes_and_tools.inc)
+(include stanzas/test_tui_graphql_fusion_runs.inc)
 
 (include stanzas/test_tui_graphql_rocq.inc)
 

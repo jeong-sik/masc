@@ -133,7 +133,7 @@ let runtime_param_clear_path = "/api/v1/runtime/params/clear"
 let connector_unbind_path ~connector =
   "/api/v1/gate/connector/unbind?name=" ^ percent_encode (String.trim connector)
 
-let fusion_runs_path = "/api/v1/dashboard/fusion-runs"
+let fusion_runs_path = Fusion_runs_graphql_query.get_path
 
 let fusion_launch_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/fusion" (percent_encode keeper)
@@ -2512,41 +2512,6 @@ let fusion_topology_to_string = function
   | Conditional -> "conditional"
   | Judge_of_judges -> "judge_of_judges"
   | Staged_judge_of_judges -> "staged_judge_of_judges"
-
-let decode_fusion_run json =
-  let* run_id = required_nonblank_string json "run_id" in
-  let* keeper = required_nonblank_string json "keeper" in
-  let* preset = required_nonblank_string json "preset" in
-  let* topology = decode_enum ~field:"topology" fusion_topology_of_string json in
-  let* started_at_unix = required_finite_float json "started_at" in
-  let* finished_at_unix = optional_finite_float json "finished_at" in
-  let* status_str = required_nonblank_string json "status" in
-  let* status =
-    match status_str with
-    | "running" -> Ok Fusion_running
-    | "completed" -> Ok Fusion_completed
-    | "failed" ->
-        let* code = required_nonblank_string json "failure_code" in
-        let* error = required_string_field json "error" in
-        Ok (Fusion_failed { code; error })
-    | other -> Error (Printf.sprintf "unknown fusion status %S" other)
-  in
-  let* stage = required_nonblank_string json "stage" in
-  let* decision = optional_nonblank_string json "decision" in
-  let* summary = optional_nonblank_string json "summary" in
-  Ok
-    {
-      run_id;
-      keeper;
-      preset;
-      topology;
-      started_at_unix;
-      finished_at_unix;
-      status;
-      stage;
-      decision;
-      summary;
-    }
 
 let encode_fusion_launch req =
   `Assoc
@@ -5500,7 +5465,7 @@ let extract_device_code raw =
 (* --- Wave 3: Fusion Detail, Config Presets, Addon Package Catalog & Connector Names --- *)
 
 let fusion_run_detail_path ~run_id =
-  "/api/v1/dashboard/fusion-runs/" ^ percent_encode run_id
+  Fusion_run_detail_graphql_query.get_path ~run_id
 
 let fusion_config_path = "/api/v1/runtime/config/fusion"
 
@@ -5638,6 +5603,15 @@ type fusion_run_detail = {
   evidence : fusion_evidence_status;
 }
 
+type fusion_run_detail_read =
+  | Fusion_run_detail_found of fusion_run_detail
+  | Fusion_run_detail_invalid_id of { message : string }
+  | Fusion_run_detail_not_found of {
+      run_id : string;
+      message : string;
+      historical_evidence : fusion_historical_evidence option;
+    }
+
 type fusion_preset_option = {
   name : string;
   panels : string list;
@@ -5656,73 +5630,238 @@ type fusion_config_options = {
 let int_or_zero json key =
   match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
 
-let decode_fusion_replay_opt body =
-  match optional_object_field body "replay" with
-  | Error _ as err -> err
-  | Ok None -> Ok None
-  | Ok (Some r) -> (
-      let* status = required_nonblank_string r "status" in
-      match status with
-      | "not_replayed" -> Ok (Some Replay_not_replayed)
-      | "absent" -> Ok (Some Replay_absent)
-      | "complete" ->
-          Ok
-            (Some
-               (Replay_complete
-                  {
-                    lines_read = int_or_zero r "lines_read";
-                    malformed_lines = int_or_zero r "malformed_lines";
-                    dropped_running = int_or_zero r "dropped_running";
-                  }))
-      | "incomplete" ->
-          let reason =
-            match optional_nonblank_string r "reason" with
-            | Ok (Some s) -> s
-            | Ok None | Error _ -> "incomplete replay"
-          in
-          Ok
-            (Some
-               (Replay_incomplete
-                  {
-                    reason;
-                    lines_read = int_or_zero r "lines_read";
-                    malformed_lines = int_or_zero r "malformed_lines";
-                  }))
-      | other -> Error (Printf.sprintf "unknown fusion replay status %S" other))
+let nonblank_opt = function
+  | None -> None
+  | Some s ->
+      let t = String.trim s in
+      if String.equal t "" then None else Some t
 
-let decode_fusion_historical_evidence_row json =
-  let* run_id = required_nonblank_string json "run_id" in
-  let* post_id = required_nonblank_string json "post_id" in
-  let* title =
-    match optional_string_field json "title" with
-    | Ok (Some s) -> Ok s
-    | Ok None -> Ok run_id
-    | Error _ as err -> err
+let require_nonblank field s =
+  let t = String.trim s in
+  if String.equal t "" then
+    Error (Printf.sprintf "field %S must not be blank" field)
+  else Ok t
+
+let require_finite field f =
+  if Float.is_finite f then Ok f
+  else Error (Printf.sprintf "field %S must be a finite float" field)
+
+let require_optional_finite field = function
+  | None -> Ok None
+  | Some f ->
+      if Float.is_finite f then Ok (Some f)
+      else Error (Printf.sprintf "field %S must be a finite float" field)
+
+let require_nonneg_int field n =
+  if n >= 0 then Ok n
+  else Error (Printf.sprintf "field %S must be non-negative" field)
+
+let decode_fusion_run_common ~prefix ~run_id ~keeper ~preset ~topology
+    ~started_at ~finished_at ~status ~stage ~decision ~summary ~error
+    ~failure_code =
+  let* run_id = require_nonblank (prefix ^ ".runId") run_id in
+  let* keeper = require_nonblank (prefix ^ ".keeper") keeper in
+  let* preset = require_nonblank (prefix ^ ".preset") preset in
+  let* started_at_unix = require_finite (prefix ^ ".startedAt") started_at in
+  let* finished_at_unix =
+    require_optional_finite (prefix ^ ".finishedAt") finished_at
   in
-  let* created_at_unix =
-    match optional_finite_float json "created_at" with
-    | Ok (Some f) -> Ok f
-    | Ok None -> Ok 0.0
-    | Error _ as err -> err
+  let* status =
+    match status with
+    | `Running -> (
+        match failure_code, error with
+        | None, None -> Ok Fusion_running
+        | Some _, _ ->
+            Error
+              (Printf.sprintf "field %S must be null for RUNNING run"
+                 (prefix ^ ".failureCode"))
+        | None, Some _ ->
+            Error
+              (Printf.sprintf "field %S must be null for RUNNING run"
+                 (prefix ^ ".error")))
+    | `Completed -> (
+        match failure_code, error with
+        | None, None -> Ok Fusion_completed
+        | Some _, _ ->
+            Error
+              (Printf.sprintf "field %S must be null for COMPLETED run"
+                 (prefix ^ ".failureCode"))
+        | None, Some _ ->
+            Error
+              (Printf.sprintf "field %S must be null for COMPLETED run"
+                 (prefix ^ ".error")))
+    | `Failed -> (
+        match nonblank_opt failure_code, error with
+        | Some code, Some err -> Ok (Fusion_failed { code; error = err })
+        | None, _ ->
+            Error
+              (Printf.sprintf "field %S must not be blank for FAILED run"
+                 (prefix ^ ".failureCode"))
+        | Some _, None ->
+            Error
+              (Printf.sprintf "field %S is required for FAILED run"
+                 (prefix ^ ".error")))
   in
+  Ok
+    {
+      run_id;
+      keeper;
+      preset;
+      topology;
+      started_at_unix;
+      finished_at_unix;
+      status;
+      stage;
+      decision = nonblank_opt decision;
+      summary = nonblank_opt summary;
+    }
+
+let decode_historical_evidence_common ~prefix ~run_id ~post_id ~title
+    ~created_at =
+  let* run_id = require_nonblank (prefix ^ ".runId") run_id in
+  let* post_id = require_nonblank (prefix ^ ".postId") post_id in
+  let* created_at_unix = require_finite (prefix ^ ".createdAt") created_at in
+  let title = if String.equal title "" then run_id else title in
   Ok { run_id; post_id; title; created_at_unix }
 
 let decode_fusion_runs_snapshot json =
-  let* _, body = unwrap_v2_or_raw json in
-  let generated_at =
-    match optional_string_field body "generated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Fusion_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Fusion_runs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("fusionRuns GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("fusionRuns GraphQL JSON error: " ^ msg)
   in
-  let* replay = decode_fusion_replay_opt body in
-  let* hist_items = optional_list_field body "historical_evidence" in
+  let snap = root.Fusion_runs_graphql_t.fusion_runs in
+  let* generated_at =
+    require_nonblank "fusionRuns.generatedAt" snap.generated_at
+  in
+  let* replay =
+    let r = snap.replay in
+    let req_nonneg field = function
+      | None -> Error (Printf.sprintf "field %S is required for replayed status" field)
+      | Some n -> require_nonneg_int field n
+    in
+    let require_no_counts status_name =
+      match r.lines_read, r.malformed_lines, r.dropped_running with
+      | None, None, None -> Ok ()
+      | Some _, _, _ | None, Some _, _ | None, None, Some _ ->
+          Error
+            (Printf.sprintf
+               "fusionRuns.replay counts must be null when status is %s"
+               status_name)
+    in
+    match r.replay_status with
+    | Fusion_runs_graphql_t.Frr_not_replayed ->
+        let* () = require_no_counts "NOT_REPLAYED" in
+        Ok (Some Replay_not_replayed)
+    | Fusion_runs_graphql_t.Frr_absent ->
+        let* () = require_no_counts "ABSENT" in
+        Ok (Some Replay_absent)
+    | Fusion_runs_graphql_t.Frr_complete ->
+        let* lines_read =
+          req_nonneg "fusionRuns.replay.linesRead" r.lines_read
+        in
+        let* malformed_lines =
+          req_nonneg "fusionRuns.replay.malformedLines" r.malformed_lines
+        in
+        let* dropped_running =
+          req_nonneg "fusionRuns.replay.droppedRunning" r.dropped_running
+        in
+        Ok
+          (Some
+             (Replay_complete { lines_read; malformed_lines; dropped_running }))
+    | Fusion_runs_graphql_t.Frr_incomplete ->
+        let* lines_read =
+          req_nonneg "fusionRuns.replay.linesRead" r.lines_read
+        in
+        let* malformed_lines =
+          req_nonneg "fusionRuns.replay.malformedLines" r.malformed_lines
+        in
+        let* _dropped_running =
+          req_nonneg "fusionRuns.replay.droppedRunning" r.dropped_running
+        in
+        Ok
+          (Some
+             (Replay_incomplete
+                { reason = "incomplete replay"; lines_read; malformed_lines }))
+  in
   let* historical_evidence =
-    decode_list "historical_evidence" decode_fusion_historical_evidence_row
-      hist_items
+    decode_list "fusionRuns.historicalEvidence"
+      (fun (h : Fusion_runs_graphql_t.fusion_run_historical_evidence) ->
+        decode_historical_evidence_common
+          ~prefix:"fusionRuns.historicalEvidence" ~run_id:h.he_run_id
+          ~post_id:h.he_post_id ~title:h.he_title ~created_at:h.he_created_at)
+      snap.historical_evidence
   in
-  let* run_items = required_list_field body "runs" in
-  let* runs = decode_list "runs" decode_fusion_run run_items in
-  Ok { generated_at; replay; historical_evidence; runs }
+  let* runs =
+    decode_list "fusionRuns.runs"
+      (fun (r : Fusion_runs_graphql_t.fusion_run_row) ->
+        let topology =
+          match r.fr_topology with
+          | Fusion_runs_graphql_t.Frt_simple -> Simple
+          | Fusion_runs_graphql_t.Frt_refine -> Refine
+          | Fusion_runs_graphql_t.Frt_conditional -> Conditional
+          | Fusion_runs_graphql_t.Frt_judge_of_judges -> Judge_of_judges
+          | Fusion_runs_graphql_t.Frt_staged_judge_of_judges ->
+              Staged_judge_of_judges
+        in
+        let status =
+          match r.fr_status with
+          | Fusion_runs_graphql_t.Frs_running -> `Running
+          | Fusion_runs_graphql_t.Frs_completed -> `Completed
+          | Fusion_runs_graphql_t.Frs_failed -> `Failed
+        in
+        let stage =
+          match r.fr_stage with
+          | Fusion_runs_graphql_t.Frst_accepted -> "accepted"
+          | Fusion_runs_graphql_t.Frst_panel -> "panel"
+          | Fusion_runs_graphql_t.Frst_judge -> "judge"
+          | Fusion_runs_graphql_t.Frst_computed -> "computed"
+          | Fusion_runs_graphql_t.Frst_recording_evidence ->
+              "recording_evidence"
+          | Fusion_runs_graphql_t.Frst_completed -> "completed"
+          | Fusion_runs_graphql_t.Frst_failed -> "failed"
+        in
+        decode_fusion_run_common ~prefix:"fusionRuns.runs" ~run_id:r.fr_run_id
+          ~keeper:r.fr_keeper ~preset:r.fr_preset ~topology
+          ~started_at:r.fr_started_at ~finished_at:r.fr_finished_at ~status
+          ~stage ~decision:r.fr_decision ~summary:r.fr_summary
+          ~error:r.fr_error ~failure_code:r.fr_failure_code)
+      snap.runs
+  in
+  let* () =
+    let seen = Hashtbl.create (List.length runs) in
+    let rec check_unique = function
+      | [] -> Ok ()
+      | (row : fusion_run) :: rest ->
+          if Hashtbl.mem seen row.run_id then
+            Error
+              (Printf.sprintf "fusionRuns.runs contains duplicate runId %S"
+                 row.run_id)
+          else (
+            Hashtbl.add seen row.run_id ();
+            check_unique rest)
+    in
+    check_unique runs
+  in
+  if snap.count <> List.length runs then
+    Error
+      (Printf.sprintf "fusionRuns count %d does not match %d runs" snap.count
+         (List.length runs))
+  else
+    Ok
+      {
+        generated_at;
+        replay;
+        historical_evidence;
+        runs;
+      }
 
 let decode_fusion_panel_entry json =
   let* model = required_nonblank_string json "model" in
@@ -6030,26 +6169,135 @@ let decode_fusion_evidence_post post =
       tool_trace;
     }
 
-let decode_fusion_run_detail json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* run_obj = required_object_field body "run" in
-  let* run = decode_fusion_run run_obj in
-  let* ev_obj = required_object_field body "evidence" in
-  let* status = required_nonblank_string ev_obj "status" in
-  let* evidence =
-    match status with
-    | "recorded" -> (
-        match optional_object_field ev_obj "post" with
-        | Ok (Some post_obj) ->
-            let* post = decode_fusion_evidence_post post_obj in
-            Ok (Evidence_recorded post)
-        | Ok None -> Ok Evidence_absent
-        | Error _ as err -> err)
-    | "pending" -> Ok Evidence_pending
-    | "absent" -> Ok Evidence_absent
-    | other -> Error (Printf.sprintf "unknown fusion evidence status %S" other)
+let decode_fusion_run_detail_read json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Fusion_run_detail_graphql_t.query_root) =
+    try
+      Ok
+        (Fusion_run_detail_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("fusionRun GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("fusionRun GraphQL JSON error: " ^ msg)
   in
-  Ok { run; evidence }
+  match root.Fusion_run_detail_graphql_t.fusion_run with
+  | Fusion_run_detail_graphql_t.FusionRunDetailInvalidId { inv_message } ->
+      let* message = require_nonblank "fusionRun.message" inv_message in
+      Ok (Fusion_run_detail_invalid_id { message })
+  | Fusion_run_detail_graphql_t.FusionRunDetailNotFound
+      { nf_run_id; nf_message; nf_historical_evidence } ->
+      let* run_id = require_nonblank "fusionRun.runId" nf_run_id in
+      let* message = require_nonblank "fusionRun.message" nf_message in
+      let* historical_evidence =
+        match nf_historical_evidence with
+        | None -> Ok None
+        | Some h ->
+            let* decoded =
+              decode_historical_evidence_common
+                ~prefix:"fusionRun.historicalEvidence" ~run_id:h.he_run_id
+                ~post_id:h.he_post_id ~title:h.he_title
+                ~created_at:h.he_created_at
+            in
+            if String.equal decoded.run_id run_id then Ok (Some decoded)
+            else
+              Error
+                (Printf.sprintf
+                   "fusionRun.historicalEvidence.runId %S does not match %S"
+                   decoded.run_id run_id)
+      in
+      Ok
+        (Fusion_run_detail_not_found
+           {
+             run_id;
+             message;
+             historical_evidence;
+           })
+  | Fusion_run_detail_graphql_t.FusionRunDetailFound
+      { found_run = r; found_evidence = ev } ->
+      let topology =
+        match r.fr_topology with
+        | Fusion_run_detail_graphql_t.Frt_simple -> Simple
+        | Fusion_run_detail_graphql_t.Frt_refine -> Refine
+        | Fusion_run_detail_graphql_t.Frt_conditional -> Conditional
+        | Fusion_run_detail_graphql_t.Frt_judge_of_judges -> Judge_of_judges
+        | Fusion_run_detail_graphql_t.Frt_staged_judge_of_judges ->
+            Staged_judge_of_judges
+      in
+      let status =
+        match r.fr_status with
+        | Fusion_run_detail_graphql_t.Frs_running -> `Running
+        | Fusion_run_detail_graphql_t.Frs_completed -> `Completed
+        | Fusion_run_detail_graphql_t.Frs_failed -> `Failed
+      in
+      let stage =
+        match r.fr_stage with
+        | Fusion_run_detail_graphql_t.Frst_accepted -> "accepted"
+        | Fusion_run_detail_graphql_t.Frst_panel -> "panel"
+        | Fusion_run_detail_graphql_t.Frst_judge -> "judge"
+        | Fusion_run_detail_graphql_t.Frst_computed -> "computed"
+        | Fusion_run_detail_graphql_t.Frst_recording_evidence ->
+            "recording_evidence"
+        | Fusion_run_detail_graphql_t.Frst_completed -> "completed"
+        | Fusion_run_detail_graphql_t.Frst_failed -> "failed"
+      in
+      let* run =
+        decode_fusion_run_common ~prefix:"fusionRun.run" ~run_id:r.fr_run_id
+          ~keeper:r.fr_keeper ~preset:r.fr_preset ~topology
+          ~started_at:r.fr_started_at ~finished_at:r.fr_finished_at ~status
+          ~stage ~decision:r.fr_decision ~summary:r.fr_summary
+          ~error:r.fr_error ~failure_code:r.fr_failure_code
+      in
+      let* evidence =
+        match ev.ev_status, ev.ev_post with
+        | Fusion_run_detail_graphql_t.Fres_recorded, Some post ->
+            let* post_id =
+              require_nonblank "fusionRun.evidence.post.postId" post.ep_post_id
+            in
+            let* meta_json =
+              match post.ep_meta_json with
+              | None -> Ok `Null
+              | Some raw -> (
+                  try
+                    match Yojson.Safe.from_string raw with
+                    | (`Assoc _ | `Null) as obj -> Ok obj
+                    | bad ->
+                        field_type_error "fusionRun.evidence.post.metaJson"
+                          "a JSON object or null" bad
+                  with Yojson.Json_error msg ->
+                    Error
+                      ("fusionRun.evidence.post.metaJson invalid JSON: " ^ msg))
+            in
+            let post_obj =
+              `Assoc
+                [
+                  ("id", `String post_id);
+                  ("title", `String post.ep_title);
+                  ("author", `String post.ep_author);
+                  ("body", `String post.ep_body);
+                  ("meta", meta_json);
+                ]
+            in
+            let* decoded_post = decode_fusion_evidence_post post_obj in
+            Ok (Evidence_recorded decoded_post)
+        | Fusion_run_detail_graphql_t.Fres_recorded, None ->
+            Error "fusionRun.evidence status RECORDED requires post"
+        | Fusion_run_detail_graphql_t.Fres_pending, None -> Ok Evidence_pending
+        | Fusion_run_detail_graphql_t.Fres_pending, Some _ ->
+            Error "fusionRun.evidence status PENDING must not carry a post"
+        | Fusion_run_detail_graphql_t.Fres_absent, None -> Ok Evidence_absent
+        | Fusion_run_detail_graphql_t.Fres_absent, Some _ ->
+            Error "fusionRun.evidence status ABSENT must not carry a post"
+      in
+      Ok (Fusion_run_detail_found { run; evidence })
+
+let decode_fusion_run_detail json =
+  let* read = decode_fusion_run_detail_read json in
+  match read with
+  | Fusion_run_detail_found detail -> Ok detail
+  | Fusion_run_detail_invalid_id { message } -> Error message
+  | Fusion_run_detail_not_found { message; _ } -> Error message
 
 let decode_fusion_board_evidence json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in

@@ -1,0 +1,78 @@
+(* TUI read model for GraphQL [Query.fusionRuns].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [fusion_runs_graphql_query.ml] and
+   [fusion_runs_graphql_query.mli]. *)
+
+type fusion_run_topology = [
+  | Frt_simple <json name="SIMPLE">
+  | Frt_refine <json name="REFINE">
+  | Frt_conditional <json name="CONDITIONAL">
+  | Frt_judge_of_judges <json name="JUDGE_OF_JUDGES">
+  | Frt_staged_judge_of_judges <json name="STAGED_JUDGE_OF_JUDGES">
+] <ocaml repr="classic">
+
+type fusion_run_status = [
+  | Frs_running <json name="RUNNING">
+  | Frs_completed <json name="COMPLETED">
+  | Frs_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type fusion_run_stage = [
+  | Frst_accepted <json name="ACCEPTED">
+  | Frst_panel <json name="PANEL">
+  | Frst_judge <json name="JUDGE">
+  | Frst_computed <json name="COMPUTED">
+  | Frst_recording_evidence <json name="RECORDING_EVIDENCE">
+  | Frst_completed <json name="COMPLETED">
+  | Frst_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type fusion_run_replay_status = [
+  | Frr_not_replayed <json name="NOT_REPLAYED">
+  | Frr_absent <json name="ABSENT">
+  | Frr_complete <json name="COMPLETE">
+  | Frr_incomplete <json name="INCOMPLETE">
+] <ocaml repr="classic">
+
+type fusion_run_replay = {
+  replay_status <json name="status"> : fusion_run_replay_status;
+  lines_read <json name="linesRead"> : int nullable;
+  malformed_lines <json name="malformedLines"> : int nullable;
+  dropped_running <json name="droppedRunning"> : int nullable;
+}
+
+type fusion_run_historical_evidence = {
+  he_run_id <json name="runId"> : string;
+  he_post_id <json name="postId"> : string;
+  he_title <json name="title"> : string;
+  he_created_at <json name="createdAt"> : float;
+}
+
+type fusion_run_row = {
+  fr_run_id <json name="runId"> : string;
+  fr_keeper <json name="keeper"> : string;
+  fr_preset <json name="preset"> : string;
+  fr_topology <json name="topology"> : fusion_run_topology;
+  fr_started_at <json name="startedAt"> : float;
+  fr_finished_at <json name="finishedAt"> : float nullable;
+  fr_status <json name="status"> : fusion_run_status;
+  fr_stage <json name="stage"> : fusion_run_stage;
+  fr_decision <json name="decision"> : string nullable;
+  fr_summary <json name="summary"> : string nullable;
+  fr_error <json name="error"> : string nullable;
+  fr_failure_code <json name="failureCode"> : string nullable;
+}
+
+type fusion_runs_snapshot = {
+  generated_at <json name="generatedAt"> : string;
+  replay : fusion_run_replay;
+  historical_evidence <json name="historicalEvidence"> : fusion_run_historical_evidence list;
+  count : int;
+  runs : fusion_run_row list;
+}
+
+type query_root = {
+  fusion_runs <json name="fusionRuns"> : fusion_runs_snapshot;
+}

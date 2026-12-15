@@ -3779,7 +3779,7 @@ class RadioStore:
             (signal_id,),
         ).fetchone() is not None
 
-    def current_fill_call(self, channel: str, programme: str, binding: str,
+    def current_fill_call(self, channel: str, programme: str, host: str,
                           call_key: Callable[[str], str]) -> tuple[str, str, float] | None:
         """Recover the original call even when several clips passed before a restart."""
         # Walk actual starts backwards only through this break. Scheduled
@@ -3790,6 +3790,7 @@ class RadioStore:
                WHERE s.channel=? AND s.started_at IS NOT NULL ORDER BY s.started_at DESC, s.rowid DESC""",
             (channel,),
         )
+        mic = binding_id("mic", host)
         for row in rows:
             if row["programme_key"] != programme or row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED):
                 break
@@ -3797,17 +3798,22 @@ class RadioStore:
                 if row["category"] is not None:
                     continue
                 break
-            signal_id = self._signal_id(binding, SignalKind.BREAK_DUE, call_key(row["id"]))
-            call = self.db.execute("SELECT created_at FROM signals WHERE id=?", (signal_id,)).fetchone()
+            # A reinstall can remove the dedicated mic or add it in place
+            # of the shared cue. The original wire still owns its receipts.
+            key = call_key(row["id"])
+            call = self.db.execute(
+                "SELECT id, created_at FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1",
+                (self._signal_id(mic, SignalKind.BREAK_DUE, key),
+                 self._signal_id("cue", SignalKind.BREAK_DUE, key)),
+            ).fetchone()
             if call:
-                return row["id"], signal_id, call["created_at"]
+                return row["id"], call["id"], call["created_at"]
         return None
 
-    def next_fill_call(self, signal_id: str, channel: str, host: str, programme: str,
-                       *, now: float, reminder_seconds: int) -> SignalKind | None:
-        """Replace a missed clip cue or remind the presenter once after actual delivery."""
-        notice = self.db.execute(
-            """SELECT notice.delivered_at, notice.terminal_error FROM signals AS notice
+    def uncovered_fill_call(self, signal_id: str, channel: str, host: str, programme: str) -> sqlite3.Row | None:
+        """A later song cue that reached this presenter covers the break."""
+        return self.db.execute(
+            """SELECT notice.binding, notice.delivered_at, notice.terminal_error FROM signals AS notice
                WHERE notice.id=? AND notice.kind=?
                  AND json_extract(notice.payload_json, '$.reason')='station_fill'
                  AND NOT EXISTS (
@@ -3819,6 +3825,11 @@ class RadioStore:
                  )""",
             (signal_id, SignalKind.BREAK_DUE.value, f"break:{channel}:{host}", programme),
         ).fetchone()
+
+    def next_fill_call(self, signal_id: str, channel: str, host: str, programme: str,
+                       *, now: float, reminder_seconds: int) -> tuple[SignalKind, str] | None:
+        """Replace a missed clip cue or remind the presenter once after actual delivery."""
+        notice = self.uncovered_fill_call(signal_id, channel, host, programme)
         if notice is None:
             return None
         received = notice["delivered_at"]
@@ -3826,10 +3837,10 @@ class RadioStore:
             # A pending receipt can still arrive. Only replace a cue known
             # to have expired or withdrawn by a failed review dispatch.
             if notice["terminal_error"] in ("superseded", "primary_returned"):
-                return SignalKind.BREAK_DUE
+                return SignalKind.BREAK_DUE, notice["binding"]
             return None
         if reminder_seconds > 0 and now >= received + reminder_seconds:
-            return SignalKind.BREAK_REMINDER
+            return SignalKind.BREAK_REMINDER, notice["binding"]
         return None
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):

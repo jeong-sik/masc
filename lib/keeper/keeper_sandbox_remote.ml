@@ -229,6 +229,9 @@ type t =
   }
 
 let name t = t.name
+let same_endpoint a b =
+  a.identity = b.identity && String.equal a.keeper_name b.keeper_name
+  && String.equal a.gh_config_dir b.gh_config_dir
 let transport t = t.transport
 
 let keeper_root ~remote_root ~keeper_name =

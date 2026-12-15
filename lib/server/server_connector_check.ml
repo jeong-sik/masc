@@ -189,7 +189,7 @@ let check clients target =
           "keeper", Option.fold ~none:`Null ~some:(fun n -> `String n) (keeper target);
           "checked_at", `String checked_at; "status", `String (code verdict)]
 
-let handle clients _state _actor request reqd =
+let handle ~parse ~target_keeper ~run engine _actor request reqd =
   let respond status json =
     Server_auth.respond_no_store_json_value ~cors:(Server_auth.admitted_cors_headers request)
       ~status request reqd json in
@@ -198,7 +198,7 @@ let handle clients _state _actor request reqd =
   match Access.current () with
   | Some {caller; state} when Access.is_admin_session caller ->
       let allowed target = Option.fold ~none:true
-        ~some:(fun keeper -> Access.can_read_keeper_private ~state caller ~keeper) (keeper target) in
+        ~some:(fun keeper -> Access.can_read_keeper_private ~state caller ~keeper) (target_keeper target) in
       Http_server_eio.Request.read_body_async_with_limit reqd
         ~max_bytes:Http_server_eio.Request.max_body_bytes
         ~on_error:(function
@@ -209,12 +209,25 @@ let handle clients _state _actor request reqd =
           | None -> fail `Bad_request "invalid connector check"
           | Some target when not (allowed target) -> denied ()
           | Some target ->
-              match Channel_gate_connector.find (name target) with
-              | None -> fail `Not_found "connector is not registered"
-              | Some _ -> respond `OK (check clients target))
+              match run engine caller target with
+              | Ok answer -> respond `OK answer
+              | Error `Not_registered -> fail `Not_found "connector is not registered"
+              | Error `Forbidden -> denied ())
   | None | Some _ -> denied ()
 
 let add_routes ~clock router =
+  let module Catalog = Server_mcp_catalog_check in
+  let clients = live ~clock in
+  let messenger _engine _caller target =
+    match Channel_gate_connector.find (name target) with
+    | None -> Error `Not_registered
+    | Some _ -> Ok (check clients target) in
+  let tools engine caller target =
+    let config = Mcp_server.workspace_config engine in
+    Catalog.check ~clock ~config ~caller target
+    |> Option.to_result ~none:`Forbidden in
+  let post = Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin) in
   router
-  |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
-       "/api/v1/gate/connector/check" (handle (live ~clock))
+  |> post "/api/v1/gate/connector/check" (handle ~parse ~target_keeper:keeper ~run:messenger)
+  |> post "/api/v1/keepers/oauth/check-tools"
+       (handle ~parse:Catalog.parse ~target_keeper:(fun t -> Some (Catalog.keeper t)) ~run:tools)

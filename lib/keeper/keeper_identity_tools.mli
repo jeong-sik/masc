@@ -177,6 +177,36 @@ val refresh :
     read on this host, or, for a Remote_ssh Keeper, a session whose every
     request is sent from its endpoint. *)
 
+type catalog_check_error =
+  | Check_changed
+  | Check_disabled
+  | Check_unattached
+  | Check_storage
+  | Check_credential
+  | Check_expired
+  | Check_protocol of Mcp_client.error
+
+type catalog_check = {
+  protocol : string;
+  stored : int;
+  live : int;
+  added : int;
+  removed : int;
+}
+
+val check_catalog :
+  attachment:Keeper_oauth_pending.attachment ->
+  transports:transports ->
+  config:Workspace.config ->
+  provider:Keeper_oauth_provider.t ->
+  admitted:(unit -> bool) ->
+  now:(unit -> float) ->
+  unit -> (catalog_check, catalog_check_error) result
+(** Read the live tool list for one attached, enabled account. [admitted]
+    rechecks the caller's authority and declaration. Counts compare names
+    only. A complete empty list is a successful response. The catalog and
+    login are never written and no tool is called. *)
+
 (** Which of the Keeper's accounts a call to an offered tool reaches. *)
 type account_choice =
   | Only of Keeper_oauth_account.t

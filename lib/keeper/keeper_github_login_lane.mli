@@ -35,6 +35,11 @@ type endpoint
 (** A Remote_ssh Keeper's resolved endpoint, holding its GitHub login for one
     hostname. Only {!credential} makes one. *)
 
+val watch_endpoint_login : config:Workspace.config -> endpoint -> (unit -> bool) option
+(** Capture one read-only account observation. The returned function checks
+    the same route, GitHub login and reported scopes on the endpoint again.
+    An unidentified login cannot start a check. No token leaves the endpoint. *)
+
 type github_credential =
   | Host_token of string
       (** The token the Keeper's gh CLI holds on this host, which a caller

@@ -139,6 +139,9 @@ let stub_main () =
          exit 255);
        (* What real gh prints under [--include]: status line, headers, a CRLF
           blank line, then the login [--jq] selected. *)
+       let probe_login =
+         if Sys.file_exists (Filename.concat dir "changed-login") then "different-account"
+         else probe_login in
        write_all
          Unix.stdout
          ("HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n" ^ probe_login ^ "\n");
@@ -718,8 +721,22 @@ let test_a_remote_keeper_credential_is_its_endpoint_login () =
    with
    | Ok () -> ()
    | Error detail -> failf "keeper meta persistence failed: %s" detail);
+  let dir = temp_dir () in
+  with_stub_ssh ~dir
+  @@ fun () ->
   match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
-  | Ok (Keeper_github_login_lane.Endpoint_login _) -> ()
+  | Ok (Keeper_github_login_lane.Endpoint_login endpoint) ->
+    (match Keeper_github_login_lane.watch_endpoint_login ~config endpoint with
+     | None -> fail "expected a read-only GitHub observation"
+     | Some current ->
+       check bool "same resolved endpoint and login" true (current ());
+       let changed = Filename.concat dir "changed-login" in
+       save changed "yes";
+       check bool "login changed on the same endpoint" false (current ());
+       Sys.remove changed;
+       check bool "original login observed again" true (current ());
+       save (Filename.concat dir "fail-transport") "yes";
+       check bool "unreachable endpoint" false (current ()))
   | Ok (Keeper_github_login_lane.Host_token _) ->
     fail "a Remote_ssh Keeper's token was read on this host"
   | Error error ->

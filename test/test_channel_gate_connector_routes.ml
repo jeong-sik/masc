@@ -1569,6 +1569,28 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                   apply edit Slack_gateway_state.Mention_only;
                   expect "superseded edit cannot clear newer override" "all")))))))
 
+let test_check_session_expiry () =
+  let module Check = Server_mcp_catalog_check in
+  let module Fx = Masc_test_rbac_fixture in
+  let now = ref Fx.default_now_ms in
+  Eio_main.run (fun env ->
+    Fx.with_fixture ~now_ms:(fun () -> !now) ~operator_keepers:["probe-fixture"] (fun fx ->
+      let trusted = Result.get_ok (Authz_zone.read fx.zone) in
+      let session = Result.get_ok (Authz_browser_session.authenticate trusted ~now_ms:!now fx.admin_session) in
+      let caller =
+        { Masc.Auth_gate.principal = Authz_types.Principal.Human fx.admin_user_id
+        ; binding = Masc.Auth_gate.Session session.session_id
+        ; pat_binding = Authz_types.Pat_binding.Not_pat
+        ; role = Masc_domain.Admin
+        ; narrowing = Auth.Unnarrowed } in
+      let config = Workspace.default_config fx.base_path in
+      let target = Option.get (Check.parse {|{"account":"default","keeper":"probe-fixture","provider":"github"}|}) in
+      let run () = Check.check ~clock:(Eio.Stdenv.clock env) ~config ~caller target in
+      let response = Option.get (run ()) in
+      check string "no stored account, no remote check" "not_attached" U.(member "status" response |> to_string);
+      now := !now + Authz_session_state.lifetime_ms + 1;
+      check bool "same caller snapshot after expiry cannot return a result" true (Option.is_none (run ()))))
+
 let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config () =
   init_runtime_default_for_tests ();
   let prev_slack = Env_config_slack.connector_state () in
@@ -1657,7 +1679,9 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                     req ~meth ~headers:worker_pat ~body path
                                   in
                                   check int (meth ^ " " ^ path ^ " worker 403") 403 worker_code)
-                               [ "POST", "/api/v1/gate/connector/check", {|{"name":"discord"}|}
+                               [ "POST", "/api/v1/keepers/oauth/check-tools",
+                                 {|{"keeper":"alpha","provider":"github","account":"default"}|}
+                               ; "POST", "/api/v1/gate/connector/check", {|{"name":"discord"}|}
                                ; "POST", "/api/v1/gate/connector/discord/enabled", {|{"enabled":true}|}
                                ; "POST", "/api/v1/gate/connector/telegram/enabled", {|{"enabled":true}|}
                                ; "POST", "/api/v1/gate/connector/imessage/enabled", {|{"enabled":true}|}
@@ -1669,6 +1693,14 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                ; "DELETE", "/api/v1/gate/connector/slack/shared-credentials", "{}"
                                ; "POST", "/api/v1/gate/connector/imessage/config", {|{"reply_mode":"self-chat"}|}
                                ];
+                             let catalog body = req ~meth:"POST" ~body "/api/v1/keepers/oauth/check-tools" in
+                             List.iter (fun body ->
+                               let code, _, _ = catalog body in
+                               check int "a catalog check requires one declared account" 400 code)
+                               [{|{"keeper":"alpha","provider":"github"}|};
+                                {|{"keeper":"alpha","provider":"github","account":"work"}|};
+                                {|{"keeper":"alpha","provider":"atlassian","account":"default","account":"work"}|};
+                                {|{"keeper":"alpha","provider":"atlassian","account":"work","tool":"run"}|}];
                              let probe body = req ~meth:"POST" ~body "/api/v1/gate/connector/check" in
                              let code, result, raw = probe {|{"name":"discord"}|} in
                              check int "operator can diagnose a disabled bot" 200 code;
@@ -2225,6 +2257,7 @@ let () =
             test_slack_enabled_route_persists_bool_and_hot_toggles;
           test_case "Discord/Telegram/iMessage/Slack-shared admin routes enforce RBAC, 0600 credentials, 409 conflicts, and iMessage config hot-reload" `Quick
             test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config;
+          test_case "MCP check rechecks the session" `Quick test_check_session_expiry;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

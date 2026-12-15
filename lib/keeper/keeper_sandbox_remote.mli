@@ -120,6 +120,10 @@ val name : t -> string
 (** Endpoint name for logs and error codes: the registry key for OpenSSH,
     the container name for a guest. *)
 
+val same_endpoint : t -> t -> bool
+(** Same resolved transport, policy, workspace, Keeper and login location.
+    Does not compare or read credentials held by the remote host. *)
+
 val workspace_root : t -> string
 (** The exact request jail/default cwd used by ordinary payloads. *)
 

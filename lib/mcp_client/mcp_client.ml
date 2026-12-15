@@ -147,13 +147,20 @@ type t = {
   session : string option;
   protocol_version : string;
   era : era;
-  tools : tool list option Atomic.t;
+  (* Each verified list-change notification rotates this cell. An
+     enumeration started earlier can only publish to the retired cell,
+     including when it started with an empty cache. *)
+  tools : tool list option Atomic.t Atomic.t;
   request_ids : request_ids;
+  changes : Mcp_client_listen.capabilities;
 }
 
 let negotiated_protocol_version t = t.protocol_version
 let session_id t = t.session
-let cached_tools t = Atomic.get t.tools
+let cached_tools t =
+  let generation = Atomic.get t.tools in
+  let cached = Atomic.get generation in
+  if generation == Atomic.get t.tools then cached else None
 
 open Result.Syntax
 
@@ -310,13 +317,7 @@ let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_he
 let client_info =
   `Assoc [ "name", `String "masc"; "version", `String Build_version.current ]
 
-let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
-  let name =
-    match method_ with
-    | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
-    | "resources/read" -> (match member "uri" params with Some (`String uri) -> Some uri | _ -> None)
-    | _ -> None
-  in
+let rpc_body t ~capabilities ~id ~method_ ~params =
   let params =
     match t.era, params with
     | Modern, `Assoc fields ->
@@ -328,15 +329,42 @@ let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_pr
           ] ])
     | (Legacy, _) | (Modern, _) -> params
   in
-  let body =
-    Yojson.Safe.to_string
+  Yojson.Safe.to_string
       (`Assoc
         [ "jsonrpc", `String "2.0"
         ; "id", `Int id
         ; "method", `String method_
         ; "params", params
         ])
+
+let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
+  let module Feed = Mcp_client_listen in
+  let requested = Feed.select t.changes ~resources in
+  match t.era, t.authorization with
+  | Legacy, _ | Modern, By_transport -> Feed.Unsupported
+  | Modern, Bearer _ ->
+    if requested = Mcp_transport_protocol.empty_subscription_filter then Feed.Unsupported else
+    let id = Atomic.fetch_and_add t.request_ids.next 1 in
+    let method_ = Mcp_transport_protocol.Method.(to_string Subscriptions_listen) in
+    let headers = headers_for t ~include_protocol_version:true ~method_ ~name:None ~extra_headers:[] in
+    let params = `Assoc ["notifications", Mcp_transport_protocol.subscription_filter_to_json requested] in
+    let body = rpc_body t ~capabilities:(`Assoc []) ~id ~method_ ~params in
+    let deliver event =
+      (match event with
+       | Feed.Tools_changed -> Atomic.set t.tools (Atomic.make None)
+       | Acknowledged _ | Resources_changed | Prompts_changed | Resource_updated _ -> ());
+      on_event event
+    in
+    Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_closing ~on_event:deliver
+
+let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+  let name =
+    match method_ with
+    | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
+    | "resources/read" -> (match member "uri" params with Some (`String uri) -> Some uri | _ -> None)
+    | _ -> None
   in
+  let body = rpc_body t ~capabilities ~id ~method_ ~params in
   match request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body with
   | Ok response ->
     let* json =
@@ -382,8 +410,9 @@ let connect_legacy ~post ~url ~authorization () =
     ; session = None
     ; protocol_version = offered
     ; era = Legacy
-    ; tools = Atomic.make None
+    ; tools = Atomic.make (Atomic.make None)
     ; request_ids = request_ids ()
+    ; changes = Mcp_client_listen.none
     }
   in
   let* response, result =
@@ -429,7 +458,7 @@ let connect_with ~post ~url ~authorization () =
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
-    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; tools = Atomic.make None; request_ids = request_ids () } in
+    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none } in
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
@@ -445,7 +474,7 @@ let connect_with ~post ~url ~authorization () =
                   (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok { opening with protocol_version }
+          | Some protocol_version -> Ok { opening with protocol_version; changes = Mcp_client_listen.offered result }
           | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
           | None -> Error (Malformed "the server offers no supported MCP version"))
        | Some _ | None -> fallback ())
@@ -675,6 +704,11 @@ let tool_of_json ~era json =
   | (Error _ | Ok _), _ -> None
 
 let list_tools_with_deadline ~post ~deadline t =
+  let generation = Atomic.get t.tools in
+  let current () =
+    if generation == Atomic.get t.tools then Ok ()
+    else Error (Transport "the remote tool list changed during discovery")
+  in
   (* tools/call carries only a name. Count names before filtering out app-only
      and malformed entries, including earlier pages of this enumeration. *)
   let names = Hashtbl.create 32 in
@@ -685,6 +719,7 @@ let list_tools_with_deadline ~post ~deadline t =
           | _ -> ()) fields
     | _ -> () in
   let rec pages cursor acc =
+    let* () = current () in
     let params =
       match cursor with
       | None -> `Assoc []
@@ -721,7 +756,8 @@ let list_tools_with_deadline ~post ~deadline t =
   let* tools = pages None [] in
   let tools = List.filter (fun tool -> Hashtbl.find_opt names tool.name = Some true) tools in
   let* () = check_deadline deadline in
-  Atomic.set t.tools (Some tools);
+  Atomic.set generation (Some tools);
+  let* () = current () in
   Ok tools
 
 let list_tools ~post t =
@@ -745,11 +781,12 @@ let text_of_content content =
 let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_state
     ?input_responses ?(forms = false)
     ~refresh_catalog ~observe_tool t ~name ~arguments =
+  let generation = Atomic.get t.tools in
   let headers_result =
     let* () = check_deadline deadline in
     match t.era, catalog_authority with
     | Legacy, Unbound ->
-      (match Atomic.get t.tools with
+      (match Atomic.get generation with
        | None -> Ok ([], Mcp_output_contract.empty)
        | Some tools ->
          (match List.find_opt (fun item -> String.equal item.name name) tools with
@@ -762,7 +799,7 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
         | Bound None -> Error (Malformed "the approval does not bind a tool schema")
       in
       let* tools =
-        match refresh_catalog, Atomic.get t.tools with
+        match refresh_catalog, Atomic.get generation with
         | false, Some tools -> Ok tools
         | true, (Some _ | None) | false, None -> list_tools_with_deadline ~post ~deadline t
       in
@@ -790,7 +827,9 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
   let* extra_headers, contract = Result.map_error (fun error -> Before_tool_call error) headers_result in
   let* () = Result.map_error (fun error -> Before_tool_call error) (check_deadline deadline) in
   let* () =
-    if claim_send () then Ok ()
+    if generation != Atomic.get t.tools then
+      Error (Before_tool_call (Unsent "the remote tool list changed before the tool request"))
+    else if claim_send () then Ok ()
     else Error (Before_tool_call (Malformed "the continuation was already consumed"))
   in
   let id = next_request_id t.request_ids ~slot:t.request_ids.call_used ~primary:3 in

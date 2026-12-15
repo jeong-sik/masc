@@ -270,6 +270,8 @@ let empty_subscription_filter =
   ; resource_subscriptions = []
   }
 
+let subscription_acknowledged = "notifications/subscriptions/acknowledged"
+
 let subscription_id_meta_key = "io.modelcontextprotocol/subscriptionId"
 
 (* Every notification on the stream carries the id of the listen request that

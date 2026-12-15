@@ -231,7 +231,7 @@ let acknowledgement ~subscription_id filter =
   Mcp_transport_protocol.tag_notification_with_subscription
     ~subscription_id
     (Mcp_transport_protocol.jsonrpc_notification
-       "notifications/subscriptions/acknowledged"
+       Mcp_transport_protocol.subscription_acknowledged
        ~params:
          (`Assoc
            [ ( "notifications"

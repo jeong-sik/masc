@@ -6,6 +6,7 @@
 #   bash proofs/verify.sh          # check proofs, axioms, Obj.magic, warnings, and diff
 #   bash proofs/verify.sh --with-tests # also run verifier tests under the pinned compilers
 #   bash proofs/verify.sh --json   # emit a receipt to stdout after a successful check
+#   bash proofs/verify.sh --composition # include the cross-suite dependency evidence
 #   bash proofs/verify.sh --bless  # re-verify and overwrite committed lib/ extractions
 #
 # Execution environment:
@@ -20,11 +21,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BLESS=0
 JSON=0
+COMPOSITION=0
 WITH_TESTS=0
 for arg in "$@"; do
   case "$arg" in
     --bless) BLESS=1 ;;
     --json) JSON=1 ;;
+    --composition) COMPOSITION=1 ;;
     --with-tests) WITH_TESTS=1 ;;
     --capture-stage)
       # Internal handoff to the parent that owns a disposable snapshot.
@@ -34,7 +37,7 @@ for arg in "$@"; do
       fi
       ;;
     -h|--help)
-      sed -n '2,17p' "$0"
+      sed -n '2,18p' "$0"
       exit 0
       ;;
     *)
@@ -43,6 +46,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [[ "$COMPOSITION" == 1 && ( "$BLESS" == 1 || "$JSON" == 1 ) ]]; then
+  echo "verify.sh: --composition is a separate read-only JSON report" >&2
+  exit 2
+fi
 
 if [[ "$BLESS" == 1 && "$JSON" == 1 ]]; then
   echo "verify.sh: a receipt requires a separate byte comparison after --bless" >&2
@@ -78,7 +86,7 @@ fi
 
 # Direct and container checks use the same compiler flags and local Python modules.
 unset OCAMLPARAM COQPATH COQFLAGS COQEXTRAFLAGS OCAMLFIND_CONF OCAMLLIB CAMLLIB PYTHONPATH PYTHONHOME
-for control in suites.tsv verify.sh proof_inventory.py verification_report.py; do
+for control in suites.tsv verify.sh proof_inventory.py verification_report.py composition_report.py; do
   if [[ -L "$ROOT/proofs" || -L "$ROOT/proofs/$control" || ! -f "$ROOT/proofs/$control" ]]; then
     echo "verify.sh: expected a regular verifier input: $control" >&2
     exit 1
@@ -108,14 +116,22 @@ fi
 
 if [[ "$WITH_TESTS" == 1 ]]; then
   # Keep the real extraction fixture on the same toolchain as this run.
-  python3 -I -B -m unittest discover -s "$ROOT/scripts/ci/tests" -p 'test_rocq_*.py' >&2
+  # -B prevents writes but still reads existing caches in a local checkout.
+  (
+    cache="$(mktemp -d)"
+    trap 'rm -rf "$cache"' EXIT
+    python3 -I -B -X "pycache_prefix=$cache" -m unittest discover \
+      -s "$ROOT/scripts/ci/tests" -p 'test_rocq_*.py' >&2
+  )
 fi
 
 REPORT="$ROOT/proofs/verification_report.py"
-if [[ "$JSON" == 1 ]]; then
+if [[ "$JSON" == 1 || "$COMPOSITION" == 1 ]]; then
   # Run the complete verifier from the same snapshot as the proof inputs.
   # A concurrent edit to this script must not affect a later shell read.
-  exec python3 -I -B "$REPORT" run "${SUITES[@]}"
+  operation=run
+  if [[ "$COMPOSITION" == 1 ]]; then operation=composition; fi
+  exec python3 -I -B "$REPORT" "$operation" "${SUITES[@]}"
 fi
 
 if [[ "${1:-}" == "--capture-stage" ]]; then

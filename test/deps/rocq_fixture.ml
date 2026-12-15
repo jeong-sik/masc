@@ -1,9 +1,9 @@
 let registry = "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n"
-let digest = "ac33f49c3e0485615f0e363fd57af79a9d491ac24aefe1681846208442afbe14"
+let digest = "156d165d6fb9a7e8c98d451338f2cf4a579a7fc464cc511f5fd66dc8fc2c0297"
 let files =
   [ "lib/demo/demo_laws.ml"; "lib/demo/demo_laws.mli"; "proofs/demo/Assumptions.v"
   ; "proofs/demo/Composition.v"; "proofs/demo/Demo.v"; "proofs/demo/Extract.v"
-  ; "proofs/proof_inventory.py"; "proofs/verification_report.py"; "proofs/verify.sh" ]
+  ; "proofs/composition_report.py"; "proofs/proof_inventory.py"; "proofs/verification_report.py"; "proofs/verify.sh" ]
 ;;
 
 let entry =

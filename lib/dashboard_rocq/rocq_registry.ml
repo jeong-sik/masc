@@ -96,7 +96,8 @@ let decode bytes =
 
 let registry_path = "proofs/suites.tsv"
 let control_files =
-  [registry_path; "proofs/verify.sh"; "proofs/proof_inventory.py"; "proofs/verification_report.py"]
+  [ registry_path; "proofs/verify.sh"; "proofs/proof_inventory.py"
+  ; "proofs/verification_report.py"; "proofs/composition_report.py" ]
 ;;
 
 let manifest suites files =

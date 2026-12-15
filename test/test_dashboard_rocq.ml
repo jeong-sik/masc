@@ -138,7 +138,7 @@ let full_registry () =
     [ "suite", `String "two"; "namespace", `String "Other"; "proof", `String "proofs/two/Demo.v"
     ; "extraction", `String "lib/demo/other_laws"; "listed", `Int 1; "closed", `Int 7 ] in
   let report entries =
-    let hash = "09818897b991edf01c37d2f536bd8e00eb36f88930b1175a0afe06b83260bf45" in
+    let hash = "4d174bbbb41d06282a99765f374534e44370d00e6edb01586eb31bbc474ae276" in
     receipt |> change "inputs_sha256" (`String hash)
             |> change "suites" (`List (List.map (fun row -> `Assoc row) entries))
             |> publish
@@ -249,7 +249,7 @@ let changed_during_verification () =
   List.iter (fun name ->
     require_problem "inputs_changed" (race (fun () -> replace name));
     Fs_compat.save_file (file name) name)
-    ["proofs/demo/Demo.v"; "lib/demo/demo_laws.ml"; "proofs/verify.sh"];
+    ["proofs/demo/Demo.v"; "lib/demo/demo_laws.ml"; "proofs/verify.sh"; "proofs/composition_report.py"];
   let added = file "proofs/demo/Late.v" in
   require_problem "inventory_changed" (race (fun () -> Fs_compat.save_file added "Proof."));
   Unix.unlink added;

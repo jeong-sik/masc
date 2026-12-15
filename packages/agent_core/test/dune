@@ -81,6 +81,7 @@
   test_capabilities
   test_agent_card
   test_agent_lifecycle
+  test_invocation_ownership
   test_agent_pipeline
   test_agent_periodic_cleanup
   test_agent_race
@@ -195,6 +196,7 @@
   test_capabilities
   test_agent_card
   test_agent_lifecycle
+  test_invocation_ownership
   test_agent_pipeline
   test_agent_periodic_cleanup
   test_agent_race

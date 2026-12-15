@@ -261,3 +261,49 @@ module Fork =
     | Some before -> before
     | None -> read_locked ()
  end
+
+module Authority =
+ struct
+  type use =
+  | Pipeline
+  | Reply
+  | Delegate
+
+  (** val permitted :
+      ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> bool **)
+
+  let permitted same purpose active calling =
+    match active with
+    | Some expected ->
+      (match calling with
+       | Some current -> same expected current
+       | None -> false)
+    | None ->
+      (match calling with
+       | Some _ -> false
+       | None ->
+         (match purpose with
+          | Pipeline -> true
+          | Reply -> false
+          | Delegate -> false))
+
+  type ('sink, 'journal) target =
+  | Memory
+  | Caller of 'sink
+  | Durable of 'journal
+
+  (** val destination :
+      ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> 'a2 option
+      -> 'a3 option -> ('a2, 'a3) target **)
+
+  let destination same purpose active calling sink journal =
+    match sink with
+    | Some explicit -> Caller explicit
+    | None ->
+      (match journal with
+       | Some scope ->
+         if permitted same purpose active calling
+         then Durable scope
+         else Memory
+       | None -> Memory)
+ end

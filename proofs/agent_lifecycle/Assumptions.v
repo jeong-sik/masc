@@ -68,3 +68,8 @@ Print Assumptions Fork.fresh.
 Print Assumptions Fork.evidence_iff.
 Print Assumptions Fork.during_save.
 Print Assumptions Fork.after_save.
+Print Assumptions Authority.explicit_only.
+Print Assumptions Authority.durable_iff.
+Print Assumptions Authority.public_use_iff.
+Print Assumptions Authority.reply_requires_owner.
+Print Assumptions Authority.foreign_or_expired.

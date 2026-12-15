@@ -27,3 +27,8 @@ val with_bus_observer : bus_observer -> (unit -> 'a) -> 'a
 val bus_observer : unit -> bus_observer option
 val flush_bus_observations : unit -> unit
 val settle_tool_observers : Tool_contract.Invocation.t -> unit
+
+(** Hide a caller's turn, provider and resume flag on entry to a nested
+    agent. Only an explicit child factory can attach the new run to the
+    caller's execution tree. *)
+val without_parent_run : (unit -> 'a) -> 'a

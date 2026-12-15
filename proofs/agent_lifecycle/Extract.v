@@ -13,4 +13,5 @@ Extraction "agent_lifecycle_laws.ml"
   Input.settle Input.commit
   Slot.change
   Handoff.validate
-  Fork.evidence Fork.view.
+  Fork.evidence Fork.view
+  Authority.permitted Authority.destination.

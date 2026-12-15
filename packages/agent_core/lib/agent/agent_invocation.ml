@@ -12,11 +12,20 @@ let rec change cell command =
   else change cell command
 ;;
 
+let key : Agent_types.invocation Eio.Fiber.key = Eio.Fiber.create_key ()
+let calling () = Eio.Fiber.get key
+
 let with_scope (agent : Agent_types.t) ~busy f =
   let token : Agent_types.invocation = {
     worker_run = Atomic.make None; handoffs = Atomic.make Tool_set.empty
   } in
-  if not (change agent.invocation (Enter token)) then busy ()
+  let isolated run =
+    match calling () with
+    | None -> run ()
+    | Some _ -> Execution_context.without_parent_run run
+  in
+  if not (change agent.invocation (Enter token)) then
+    isolated (fun () -> Eio.Fiber.without_binding key busy)
   else
     Fun.protect
       ~finally:(fun () -> ignore (change agent.invocation (Leave token)))
@@ -26,7 +35,9 @@ let with_scope (agent : Agent_types.t) ~busy f =
         Eio.Mutex.use_rw ~protect:true agent.mu (fun () ->
           agent.lifecycle <- None;
           Atomic.set agent.completed_trace None);
-        f (fun () -> Atomic.get token.worker_run))
+        isolated (fun () ->
+          Eio.Fiber.with_binding key token (fun () ->
+            f (fun () -> Atomic.get token.worker_run))))
 ;;
 
 let install_handoffs (agent : Agent_types.t) targets ~delegate =
@@ -55,7 +66,9 @@ let install_handoffs (agent : Agent_types.t) targets ~delegate =
     let make target =
       Handoff.make_handoff_tool target ~delegate:(fun prompt ->
         match Atomic.get agent.invocation with
-        | Some current when current == owner -> delegate target prompt
+        | Some current when current == owner &&
+            Agent_lifecycle_laws.Authority.permitted ( == ) Delegate (Some current) (calling ()) ->
+          delegate target prompt
         | Some _ | None ->
           Error { message = "handoff invocation has ended"
                 ; recoverable = false

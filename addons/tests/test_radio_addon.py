@@ -1968,6 +1968,31 @@ id = "cinema" """))
         self.assertEqual(self.store.count_pending_requests("main"), 2)
         self.assertEqual(self.store.open_panel_asks(), [])
 
+    async def test_pending_panel_page_keeps_the_current_show_ahead_of_older_requests(self):
+        ch = self.config.station.channel("cinema")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+
+        def request(when):
+            return self.store.add_listener_request(
+                channel=ch.id, listener_name="L", query_text="Soundtrack", now=when,
+            )["id"]
+
+        async def page(**opts):
+            res = await self._call_keeper("host-b", "radio_requests", {"channel": ch.id, **opts})
+            return [row["request_id"] for row in res["structuredContent"]["requests"]]
+
+        backlog = [request(start - i) for i in range(51, 0, -1)]
+        reserved = request(start)
+        fresh = [request(start), request(start + 1)]
+        await self.air.speak(actor="host-b", text="One question", consent=True)
+        await self.air.play_track(actor="host-b", track_id=self.track["id"], request_id=reserved)
+        self.assertEqual(await page(limit=2), backlog[:2])
+        self.air.prepare_panel = True
+        self.assertEqual(await page(), fresh + backlog[:18])
+        self.assertEqual(await page(limit=50), fresh + backlog[:48])
+        self.assertEqual(await page(status="all", limit=2), backlog[:2])
+        self.assertEqual(self.store.count_pending_requests(ch.id, since=start), len(fresh))
+
     async def test_music_wake_offers_preparation_only_with_an_available_private_guest(self):
         self.air.prepare_panel = True
         await self.air.play_track(actor="host-a", track_id=self.track["id"])

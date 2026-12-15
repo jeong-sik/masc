@@ -142,7 +142,8 @@ participating Keepers through Patchbay cables.
   `radio_break_due` during music can include `prepare_panel=true`. This
   suggests an opportunity to prepare, without naming or inviting anyone.
   A `check_requests=true` hint asks the presenter to read `radio_requests`.
-  Pending requests from this programme take priority. If only older ones
+  The pending list on these panel shows puts unreserved requests from
+  the current programme first in arrival order. If only older ones
   remain, both hints may arrive together. Use the matching `request_id`
   with the song or spoken reply. Keep unverified requests pending while
   preparing the next question. The cue carries no listener details.

@@ -1320,7 +1320,18 @@
       return;
     }
 
-    const request = { current: () => spotifyRequest === request && current() };
+    // A delayed script, READY or policy event can outlive the cut seen
+    // on a newer poll. Updating the clock never replays an active player.
+    let observed = lastSyncOnAir?.now;
+    const request = {
+      current: () => spotifyRequest === request && current(),
+      observe(part) {
+        const at = lastSyncOnAir?.now;
+        if (Number.isFinite(observed) && Number.isFinite(at) && at <= observed) return;
+        observed = at;
+        clock = playbackClock(part);
+      },
+    };
     spotifyRequest = request;
     try {
       spPlaying = false;
@@ -3002,6 +3013,7 @@
 
       if (!seg) {
         activeStageYtId = null;
+        const previousDeck = activeDeckKey;
         activeDeckKey = null;
         activeFallbackMeta = null;
         if (stageAudioUrl) {
@@ -3026,7 +3038,11 @@
         }
         if (stageSpId) {
           const spKey = `stage-sp:${stage.id}`;
-          if (!force && spKey === activeSegId) return;
+          activeDeckKey = `sp:${stageSpId}`;
+          if (!force && spKey === activeSegId && previousChannel === activeChannelId && previousDeck === activeDeckKey) {
+            if (fresh) spotifyRequest?.observe(stage);
+            return;
+          }
           seq += 1;
           activeSegId = spKey;
           activeKind = "track";
@@ -3106,9 +3122,10 @@
       const retrySoloist = route?.retrySoloist && sameSoloistExit(`seg:${seg.id}`, `spotify:track:${spId}`);
       if (!retrySoloist && !retryDirect && (!force || continuing || paused || keepStation)
           && (!directAnnounced || directAnnounced.channel === activeChannelId)
-          && seg.id === activeSegId && stageYtKey === activeStageYtId
+          && sameSong && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
+        if (fresh && activeSource === "spotify") spotifyRequest?.observe(seg);
         if (fresh && refreshInterval) refreshInterval(playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;

@@ -4375,6 +4375,75 @@ test("a blocked Spotify script offers the current song without waiting through t
   assert.equal(r.spotifyFrame.children.length, 0);
 });
 
+function spotifyCut(kind, elapsed, remaining, song = "A", channel = "main") {
+  const timing = { id: "slot", elapsed, remaining, duration: elapsed + remaining };
+  const poll = { state: "live", channel: { id: channel }, now: 1200 + elapsed };
+  if (kind === "segment") {
+    return { ...poll, playing: { ...spotify(song).playing, ...timing,
+      started_at: 1200, ends_at: poll.now + remaining } };
+  }
+  const stage = { ...timing, started: 1200, spotify_uri: "spotify:track:" + song.repeat(22) };
+  if (kind === "track") stage.track = spotify(song).playing.track;
+  return { ...poll, stage };
+}
+
+test("a pending Spotify card and controller follow a closer cut for the same recording", async () => {
+  for (const kind of ["segment", "track", "stage"]) {
+    for (const block of [true, false]) {
+      const r = block ? spotifyScriptReceiver() : spotifySetup();
+      r.radio.sync(spotifyCut(kind, 118, 2));
+      await flush();
+      r.advance(0.2);
+      r.radio.sync(spotifyCut(kind, 119.8, 0.2));
+      // A delayed older sample must not move the cut back.
+      r.radio.sync(spotifyCut(kind, 119, 1));
+      r.advance(0.5);
+      if (block) r.block();
+      else r.connect();
+      await flush();
+      assert.equal(r.spotifyFrame.children.length, 0, kind);
+      assert.equal(r.radio.manualSpotify("slot"), false);
+      if (!block) assert.deepEqual(r.events.filter(([k]) => k !== "pause"), []);
+      r.radio.stop();
+    }
+  }
+});
+
+test("a Spotify card awaiting its script follows a changed channel or cue URI", async () => {
+  for (const kind of ["segment", "track", "stage"]) {
+    for (const change of ["channel", "recording"]) {
+      const r = spotifyScriptReceiver();
+      const song = change === "recording" ? "B" : "A";
+      const channel = change === "channel" ? "cinema" : "main";
+      r.radio.sync(spotifyCut(kind, 119, 1));
+      await flush();
+      r.advance(1.1);
+      r.radio.sync(spotifyCut(kind, 20, 100, song, channel));
+      r.block();
+      await flush();
+      const [frame] = r.spotifyFrame.children;
+      assert.ok(frame?.src.includes("/embed/track/" + song.repeat(22)), kind + change);
+      r.radio.stop();
+    }
+  }
+});
+
+test("a fresh Spotify observation updates the first seek without restarting an active controller", async () => {
+  for (const kind of ["segment", "track", "stage"]) {
+    const r = spotifySetup();
+    r.radio.sync(spotifyCut(kind, 2, 118));
+    await flush();
+    r.radio.sync(spotifyCut(kind, 47, 73), 0.5);
+    r.advance(2);
+    r.connect();
+    await flush();
+    r.radio.sync(spotifyCut(kind, 51, 69));
+    await flush();
+    assert.deepEqual(r.events, [["seek", 49], ["play", "spotify:track:" + "A".repeat(22)]]);
+    r.radio.stop();
+  }
+});
+
 test("a Spotify policy error following a stop never brings the old record back", async () => {
   const r = spotifyScriptReceiver();
   r.radio.sync(spotify("A"));

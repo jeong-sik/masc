@@ -199,6 +199,31 @@ describe('timeline subscriptions', () => {
     expect(renderHook(() => useConnectorChanges([studio], true)).result.current.choices.size).toBe(0)
   })
 
+  it.each(['retained', 'removed', 'only'] as const)('rechecks the selected account without changing it (%s)', async mode => {
+    const remains = mode === 'retained'
+    const other = { ...available, account: 'another' }
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ ...picker, accounts: mode === 'only' ? [available] : [available, other] }))
+      .mockResolvedValueOnce(Response.json({ ...picker, accounts: remains ? [other, available] : [other] }))
+    vi.stubGlobal('fetch', fetcher)
+    const sources = [studio]
+    function Harness() {
+      const changes = useConnectorChanges(sources, false)
+      return html`<${ConnectorTimeline} sources=${sources} rows=${changes.rows} sourcesReady
+        renderResult=${() => null} changes=${changes} />`
+    }
+    const view = render(html`<${Harness} />`)
+    fireEvent.click(view.getByRole('button', { name: '변경 구독' }))
+    const label = { name: '연결 계정' }
+    const initial = await view.findByRole('combobox', label) as HTMLSelectElement
+    if (mode !== 'only') fireEvent.change(initial, { target: { value: 'work' } })
+    expect(initial.value).toBe('work')
+    fireEvent.click(view.getByRole('button', { name: '다시 확인' }))
+    const checked = await view.findByRole('combobox', label) as HTMLSelectElement
+    expect(checked.value).toBe(remains ? 'work' : '')
+    if (!remains) expect(view.queryByRole('button', { name: '구독 시작' })).toBeNull()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it('starts only on click, shows a partial grant, preserves filters and forgets resource drafts', async () => {
     const stream = socket(), secondary = socket()
     const fetcher = vi.fn(async (url: string, init: RequestInit) => {

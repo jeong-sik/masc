@@ -76,7 +76,8 @@ function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; t
   }, [keeper, provider, version, changes.observerInstance])
   if (read === undefined) return html`<p role="status">연결 계정을 확인하고 있습니다…</p>`
   function retry() {
-    setChosen('')
+    // Recheck the displayed account, even when it was the only choice.
+    if (!chosen && !preferred && read?.accounts.length === 1) setChosen(read.accounts[0]!.account)
     setDraft('')
     setRead(undefined)
     setVersion(previous => previous + 1)
@@ -85,8 +86,9 @@ function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; t
     <span role="status">${read ? '연결된 계정이 없습니다.' : '계정 목록을 읽지 못했습니다.'}</span>
     <button type="button" onClick=${retry}>다시 확인</button>
   </div>`
-  const retired = !!preferred && !read.accounts.some(entry => entry.account === preferred)
-  const selection = chosen || (retired ? '' : preferred || (read.accounts.length === 1 ? read.accounts[0]!.account : ''))
+  const wanted = chosen || preferred
+  const retired = !!wanted && !read.accounts.some(entry => entry.account === wanted)
+  const selection = retired ? '' : wanted || (read.accounts.length === 1 ? read.accounts[0]!.account : '')
   const selected = read.accounts.find(row => row.account === selection)
   const item = selected && 'revision' in selected ? selected : null
   const previous = changes.feeds.find(feed => serviceKey(feed) === target && feed.account === selection)
@@ -116,7 +118,7 @@ function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; t
       </select>
       <button type="button" onClick=${retry}>다시 확인</button>
     </div>
-    ${retired && !chosen && html`<small role="status">필터에 저장한 계정이 없습니다. 다른 계정을 선택하세요.</small>`}
+    ${retired && html`<small role="status">${chosen ? '선택한' : '필터에 저장한'} 계정이 없습니다. 다른 계정을 선택하세요.</small>`}
     ${missing && html`<small role="alert">${unavailable}</small>`}
     ${current ? html`<p>이미 구독 중인 계정입니다.</p>` : item && html`
       <details key=${item.account}>

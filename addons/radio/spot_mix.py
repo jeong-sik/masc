@@ -128,6 +128,12 @@ def probe_audio(ffmpeg: str | Path, audio_path: Path, *, ffprobe: str | Path | N
         )
     except (OSError, subprocess.SubprocessError):
         return ProbeUnavailable()
+    except ValueError:
+        # Output that is not text, or a path ffprobe cannot be given: the same file gives the same answer.
+        return Unreadable()
+    if proc.returncode < 0:
+        # Killed by a signal (memory, shutdown): the file may be fine.
+        return ProbeUnavailable()
     try:
         seconds = float(proc.stdout.strip()) if proc.returncode == 0 else math.nan
     except ValueError:

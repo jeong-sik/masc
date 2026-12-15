@@ -492,13 +492,10 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         with patch("worker.load_readings", side_effect=OSError("disk")):
             revision = await reload_readings(air, self.station.data_dir, None)
         self.assertIsNone(air.readings)
-        self.assertEqual(air.readings_retry_at, self.station.clock.now + radio_worker.READING_RETRY_SECONDS)
-        self.assertEqual(await reload_readings(air, self.station.data_dir, revision), revision)
-        self.assertIsNone(air.readings)
-        self.station.clock.now += radio_worker.READING_RETRY_SECONDS
+        self.assertTrue(air.readings_error)
         await reload_readings(air, self.station.data_dir, revision)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
-        self.assertIsNone(air.readings_retry_at)
+        self.assertFalse(air.readings_error)
 
 
 class BootTest(unittest.IsolatedAsyncioTestCase):

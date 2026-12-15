@@ -3035,37 +3035,27 @@ def _reading_revision(air: AirEngine, data_dir: Path | None):
     return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, year
 
 
-READING_POLL_SECONDS = 3
-READING_RETRY_SECONDS = 30
-
-
 async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
     """Swap in a validated reading list. Without one the reading programme airs station clips.
 
-    An unchanged file is read again READING_RETRY_SECONDS after a failed load or
-    a recording that could not be measured, and at once when the air engine
-    finds a listed recording without its playback copy.
+    An unchanged file is checked again after a failed load or a recording that
+    could not be measured, and when the air engine finds a listed recording
+    without its playback copy.
     """
     revision = None
-    now = float(air.clock())
     try:
         revision = _reading_revision(air, data_dir)
-        if (revision == previous and not air.readings_stale
-                and (air.readings_retry_at is None or now < air.readings_retry_at)):
+        if revision == previous and not air.readings_error and not air.readings_stale:
             return previous
         air.readings_stale = False
         if revision is None or data_dir is None:
-            air.readings, air.readings_retry_at = None, None
+            air.readings, air.readings_error = None, False
             return None
         try:
             measurements = air.store.reading_measurements()
         except sqlite3.Error as exc:
-            if revision == previous:
-                # The file has not changed: the list on air stays until the lengths can be read.
-                LOG.error("Reading lengths unavailable (%s). The list on air stays.", type(exc).__name__)
-                air.readings_retry_at = now + READING_RETRY_SECONDS
-                return previous
-            # An edited list is checked in full rather than kept from before the edit.
+            # The file is not at fault. Without the cached lengths every recording
+            # is measured again, as the station clips are.
             LOG.warning("Reading lengths unavailable (%s). Measuring every recording.", type(exc).__name__)
             measurements = {}
         replacement = await asyncio.to_thread(load_readings, data_dir, air.store.audio_dir,
@@ -3073,13 +3063,13 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
         changed = revision != _reading_revision(air, data_dir)
     except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError) as exc:
         LOG.error("Reading list unavailable (%s). The reading programme airs station clips.", type(exc).__name__)
-        air.readings, air.readings_retry_at = None, now + READING_RETRY_SECONDS
+        air.readings, air.readings_error = None, True
         return revision
     if changed:
         return previous
     refused = replacement.refused if replacement else ()
-    unmeasured = any(r.reason is RefusalReason.UNMEASURED for r in refused)
-    air.readings_retry_at = now + READING_RETRY_SECONDS if unmeasured else None
+    # A recording ffprobe could not measure is measured again on the next retry.
+    air.readings_error = any(r.reason is RefusalReason.UNMEASURED for r in refused)
     for refusal in refused:
         LOG.warning("Reading list entry %s refused: %s", refusal.book_id or refusal.position, refusal.reason.value)
     if replacement:
@@ -3095,7 +3085,7 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
 
 async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
     while True:
-        await asyncio.sleep(READING_POLL_SECONDS)
+        await asyncio.sleep(30 if air.readings_error else 3)
         revision = await reload_readings(air, data_dir, revision)
 
 

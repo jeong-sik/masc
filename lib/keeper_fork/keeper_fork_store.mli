@@ -15,6 +15,9 @@ type error =
   | Receipt_mismatch
 
 val describe : error -> string
+val exists : directory:string -> (bool, error) result
+(** Detect a journal to recover without creating files for an unused workspace. *)
+
 val open_store : directory:string -> (t, error) result
 (** Creates the private database under the existing workspace runtime
     directory. An open handle refuses a replaced file. *)

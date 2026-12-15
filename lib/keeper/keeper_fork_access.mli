@@ -2,6 +2,7 @@
     grants the right to read or act as a different Keeper. *)
 type t = private
   { meta : Keeper_meta_contract.keeper_meta
+  ; profile : Keeper_types_profile.keeper_profile_defaults
   ; trace : string
   ; route : string
   ; policy : Keeper_fork_policy.t
@@ -12,6 +13,10 @@ val current_entry : base_path:string -> keeper:string -> (Keeper_registry.regist
 val current_trace : base_path:string -> keeper:string -> (string, string) result
 (** Requires a live, active operator Keeper. Result delivery stays available
     after the operator stops new starts. *)
+
+val current_profile : base_path:string -> keeper:string ->
+  (Keeper_meta_contract.keeper_meta * Keeper_types_profile.keeper_profile_defaults, string) result
+(** Current tool authority without permission to start a new fork. *)
 
 val capture : base_path:string -> keeper:string -> (t, string) result
 val recheck : base_path:string -> Keeper_fork.input -> (t, string) result

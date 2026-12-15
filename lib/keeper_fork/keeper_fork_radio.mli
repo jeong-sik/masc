@@ -1,0 +1,38 @@
+(** Protocol for one invited guest at one station. The host obtains the
+    event under the current Keeper principal before calling this module.
+    A question and an eventual acknowledgement come from the worker. *)
+type wire
+val wire :
+  keeper:string -> installation:string -> output:string -> event:string ->
+  body:string -> wire option
+(** Only a panel question. The authenticated webhook contains no script. *)
+
+val inbox : wire -> Yojson.Safe.t
+
+type snapshot = private
+  { invitation : Keeper_fork.invitation
+  ; context : string
+  ; review : bool
+  }
+
+val snapshot : wire -> Yojson.Safe.t -> (snapshot, string) result
+(** Requires the exact recipient, an open invitation and the worker's
+    whole question. A pending script is not a fresh invitation. *)
+
+type rejection = Before_effect of string | Unknown of string
+
+val prepare :
+  wire -> Keeper_fork_store.row ->
+  read:(unit -> (Yojson.Safe.t, string) result) ->
+  compute:(unit -> (Keeper_fork.draft, string) result) ->
+  send:(Yojson.Safe.t -> (Yojson.Safe.t, rejection) result) ->
+  Keeper_fork_runner.plan
+(** Recheck the invitation before using the isolated model. Only a
+    well-formed decision can produce an effect closure. [send] must
+    revalidate live authority after the supervisor persists intent. *)
+
+val closure_evidence :
+  wire -> Keeper_fork_store.row -> Yojson.Safe.t -> string option
+(** A read can establish that the old invitation no longer admits a reply,
+    including a handoff to the script desk. It cannot establish who sent
+    a particular answer or overwrite the original outcome. *)

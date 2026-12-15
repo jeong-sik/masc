@@ -464,6 +464,33 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   Lane_addon_runtime.register_github_reader
     (Server_repository_pulls.lane_addon_github ~now:Time_compat.now
        ~http_post:Server_repository_pulls.default_http_post ~config);
+  (* The engine owns the BasePath lease and switch. Register before
+     recovering webhook deliveries. No journal for an unused workspace.
+     A prior journal still needs recovery when enrollment was removed. *)
+  let reconcile_forks () =
+    let base_path = config.Workspace.base_path in
+    let failed why = Log.Server.warn "keeper fork supervisor unavailable: %s" why in
+    match Keeper_fork_workspace.find ~base_path with
+    | Some runner -> Keeper_fork_runner.pulse runner
+    | None ->
+      let start () =
+        let panel = Server_keeper_fork_radio.panel ~config in
+        match Keeper_fork_service.start ~sw ~base_path ~panel with
+        | Ok _ -> ()
+        | Error why -> failed why in
+      let directory = Common.masc_dir_from_base_path ~base_path in
+      match Systhread_host.run ~label:"keeper-fork-presence"
+              (fun () -> Keeper_fork_store.exists ~directory) with
+      | Error error -> failed (Keeper_fork_store.describe error)
+      | Ok true -> start ()
+      | Ok false ->
+        match Keeper_fork_policy.load ~base_path with
+        | Error why -> failed why
+        | Ok policy -> if not (Keeper_fork_policy.is_empty policy) then start ()
+  in
+  Server_bootstrap_loops_fiber.run_steps
+    ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
+    ["keeper_forks", reconcile_forks];
   Lane_addon_runtime.start_configuration_service ~config ~sw ~clock;
   Lane_addon_runtime.start_fleet_service ~config ~sw ~clock;
   (* A receipt left open by the previous server names a request no worker of
@@ -882,6 +909,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         ; "broadcast_mentions", reconcile_broadcast_mentions
         ; "goal_events", reconcile_goal_events
         ; "owned_job_completions", reconcile_owned_job_completions
+        ; "keeper_forks", reconcile_forks
         ; "discord_passive_replay", replay_discord_passive
         ; "unread_tool_results", reconcile_unread_tool_results
         ; "memory_writers", pulse_memory_writers

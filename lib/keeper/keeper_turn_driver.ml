@@ -969,6 +969,20 @@ let isolated_sessions_stay_in_server_home
   | Keeper_request_source.(Keeper_history _ | Sessionless Completion_review), _ -> false
 ;;
 
+let can_run_fork ~keeper_name ~runtime_id =
+  match Runtime.resolve_assignment runtime_id with
+  | `Missing | `Unavailable _ -> false
+  | `Lane lane ->
+    Runtime_lane.ordered_candidates_for ~keeper_name lane
+    |> List.exists (fun id ->
+      match Runtime.get_runtime_by_id id with
+      | None -> false
+      | Some candidate ->
+        let execution = candidate.Runtime_instance.execution in
+        Runtime_execution.supports_native_none execution
+        && not (isolated_sessions_stay_in_server_home (Sessionless Fork_snapshot) execution))
+;;
+
 let lane_should_retry
     ~is_last
     ~allow_retry

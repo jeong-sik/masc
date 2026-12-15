@@ -81,6 +81,8 @@ let load ~base_path =
     Error (operation ^ ": " ^ Unix.error_message error)
 ;;
 
+let is_empty = List.is_empty
+
 let enrolled policy ~keeper = List.mem_assoc keeper policy
 
 let slots policy ~keeper =

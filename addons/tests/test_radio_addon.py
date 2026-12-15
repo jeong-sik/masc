@@ -2320,6 +2320,47 @@ id = "cinema" """))
         result = await self.worker.call("lane_call", reply)
         self.assertFalse(result["isError"], result)
         self.assertEqual(result["structuredContent"]["state"], "answered")
+        delivery = result["structuredContent"]["panel_delivery"]
+        for field in ("webhook_event_id", "question_revision", "ask_id"):
+            self.assertEqual(delivery[field], reply["arguments"][field])
+        self.assertEqual(delivery["guest"], "guest-c")
+        self.assertEqual(delivery["thread_id"], result["structuredContent"]["segment"]["thread_id"])
+
+    async def test_fork_answer_survives_the_question_going_live(self):
+        turn = await self._question_during_music()
+        reply = await self._live_fork(turn)
+        playing = await self.finish_current()
+        self.assertEqual(playing["id"], turn["voice_segment"]["id"])
+        current = await self.worker.dispatch("guest-c", "radio_inbox",
+                                             {"webhook_event_id": reply["webhook_event_id"]},
+                                             lambda: None, grant=reply["webhook_event_id"])
+        self.assertEqual(current["question"]["phase"], "live")
+        self.assertEqual(current["question_revision"], reply["arguments"]["question_revision"])
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+
+    async def test_fork_answer_survives_the_question_going_live_during_synthesis(self):
+        turn = await self._question_during_music()
+        reply = await self._live_fork(turn)
+
+        def play_question():
+            song = self.store.current_segment("main")
+            self.now = song["ends_at"]
+            self.store.finish_segment(song["id"], now=self.now)
+            self.assertTrue(self.store.start_segment(turn["voice_segment"]["id"], self.now))
+
+        self.voice.on_before_finish = play_question
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["state"], "answered")
+
+    async def test_fork_does_not_keep_an_interrupted_question(self):
+        turn = await self._question_during_music()
+        reply = await self._live_fork(turn)
+        line = await self.finish_current()
+        self.store.finish_segment(line["id"], SegmentStatus.SKIPPED, now=self.now)
+        self.assertTrue((await self.worker.call("lane_call", reply))["isError"])
+        self.assertIsNone(self.store.get_panel_ask(reply["arguments"]["ask_id"])["reply_segment_id"])
 
     async def test_fork_keeps_all_recent_voices_when_music_starts(self):
         self.disable_auto_dj()

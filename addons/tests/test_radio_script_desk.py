@@ -7506,6 +7506,10 @@ frequency = "FM 98.7"
             await self.call("guest-c", "radio_panel_reply", grant=grant, **(answer | mutation), rejected=True)
         await self.call("guest-c", "radio_panel_reply", **answer, rejected=True)
         submitted = await self.call("guest-c", "radio_panel_reply", grant=grant, **answer)
+        self.assertEqual(submitted["panel_delivery"], {key: invitation[key] for key in (
+            "webhook_event_id", "question_revision", "installation", "output",
+            "ask_id", "guest", "channel", "thread_id",
+        )})
         ref = {k: submitted[k] for k in ("script_id", "revision")}
         self.assertEqual(submitted["state"], "in_review")
         self.assertEqual(len(self.voice.calls), before)
@@ -7521,6 +7525,18 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.get_segment(recorded["reply_segment_id"])["text"], answer["text"])
         await self.call("guest-c", "radio_panel_reply", grant=grant, **answer, rejected=True)
         self.assertEqual(len(self.voice.calls), before + 1)
+
+    async def test_fork_does_not_carry_editor_consent_beyond_preparation(self):
+        ask = await self.review_invitation()
+        _, grant = self.reserve_invitation(ask)
+        first = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertTrue(first["question"]["reply_review_required"])
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        await self.call("guest-c", "radio_panel_reply", grant=grant, ask_id=ask["ask_id"],
+                        question_revision=first["question_revision"], decision="accept",
+                        consent=True, text="박자가 다릅니다.", submit_for_review=True, rejected=True)
+        self.assertIsNone(self.store.get_panel_ask(ask["ask_id"])["reply_segment_id"])
 
     async def test_fork_rechecks_evidence_after_synthesis(self):
         ask = await self.review_invitation(ad_lib=True)

@@ -1545,8 +1545,16 @@ class RadioWorker:
         # can begin without changing what anyone said.
         evidence = [{k: row[k] for k in ("id", "speaker", "text", "started_at")}
                     for row in question["thread_history"] if row["kind"] == SegmentKind.VOICE]
-        revision = identity("panel-invitation-v1", event, ask["ask_segment_id"],
-                            {**question, "thread_history": evidence})
+        basis = {**question, "thread_history": evidence}
+        # The same recorded question can start playing while the guest is
+        # answering it. Only an unreviewed answer remains eligible across
+        # that boundary. Keep the start of every earlier private source.
+        if not question["reply_review_required"]:
+            basis.pop("phase")
+            for row in evidence:
+                if row["id"] == ask["ask_segment_id"]:
+                    row.pop("started_at")
+        revision = identity("panel-invitation-v1", event, ask["ask_segment_id"], basis)
         return {**result, "question_revision": revision, "question": question}
 
     def _handle_shifts(self, actor: str | None, args: dict, mark_effect) -> dict:
@@ -2479,6 +2487,7 @@ class RadioWorker:
             case "radio_panel_reply":
                 ask_id = token(require_str(args["ask_id"], "ask_id", max_len=64))
                 validate_delivery = None
+                identity_fields = None
                 if grant is not None:
                     fields(args, ("webhook_event_id", "question_revision", "ask_id", "decision"),
                            ("text", "consent", "reason", "submit_for_review"))
@@ -2488,8 +2497,12 @@ class RadioWorker:
                         current = self._panel_delivery(actor, grant)
                         if current["ask_id"] != ask_id or current.get("question_revision") != expected:
                             raise Refusal("invitation_changed", "Read the same invitation again before answering")
+                        return {key: current[key] for key in (
+                            "webhook_event_id", "question_revision", "installation", "output",
+                            "ask_id", "guest", "channel", "thread_id",
+                        )}
 
-                    validate_delivery()
+                    identity_fields = validate_delivery()
                 elif "question_revision" in args:
                     raise Refusal("unverified_delivery", "A question revision requires its verified delivery")
                 decision = ReplyDecision(require_enum(args["decision"], "decision", {"accept", "decline"}))
@@ -2498,13 +2511,16 @@ class RadioWorker:
                 reason = require_str(args["reason"], "reason", max_len=160) if "reason" in args else None
                 callout_guest = handle(require_str(args["callout_guest"], "callout_guest", max_len=63)) if "callout_guest" in args else None
                 cue = fields(args["backchannel"], ("text", "at_ms")) if "backchannel" in args else None
-                return await self.air.panel_reply(
+                response = await self.air.panel_reply(
                     actor=actor, ask_id=ask_id, decision=decision, consent=consent,
                     revalidate_invitation=validate_delivery,
                     share_for_review=require_bool(args.get("share_for_review", False), "share_for_review"),
                     submit_for_review=require_bool(args.get("submit_for_review", False), "submit_for_review"),
                     text=text, reason=reason, callout_guest=callout_guest, backchannel=cue, mark_effect=mark_effect,
                 )
+                if identity_fields is not None:
+                    return {**response, "panel_delivery": identity_fields}
+                return response
 
             case "radio_panel_withdraw":
                 ask_id = token(require_str(args["ask_id"], "ask_id", max_len=64))

@@ -546,12 +546,13 @@ let test_panel_claim_survives_ordinary_redelivery () =
       {post_id="webhook:" ^ event; urgency=Immediate; arrived_at=1.;
        payload=Patchbay_event {pe_event_id=event; pe_sentence="one invitation"; pe_cue=None;
                               pe_operator_authority=false; pe_outcome=None}} in
-    let source = panel "one" and regular = panel "two" in
+    let event = "webhook:" ^ String.make 64 'a' in
+    let source = panel event and regular = panel ("webhook:" ^ String.make 64 'b') in
     let claim () =
       let request : Keeper_fork.input =
         {keeper=keeper_name; trace=Keeper_id.Trace_id.to_string meta.runtime.trace_id; parent="one";
          task=None; basis=None; persona="host"; route="lane"; subject="guest"; context="prompt";
-         source=Panel {installation="station"; output="panel"; event="one"; channel_id="fm";
+         source=Panel {installation="station"; output="panel"; event; channel_id="fm";
                        thread="topic"; ask="ask"; revision="revision"}} in
       Store.submit store ~now:2. request |> Result.map Option.some |> Result.map_error Store.describe in
     let deliver claim = R.enqueue_or_claim_once_durable_result
@@ -565,7 +566,16 @@ let test_panel_claim_survives_ordinary_redelivery () =
     let must_not_run () = fail "existing event was claimed twice" in
     List.iter (fun s ->
       check bool "no route change on replay" true
-        (deliver must_not_run s = Ordinary Stimulus_already_present)) [source;regular])
+        (deliver must_not_run s = Ordinary Stimulus_already_present)) [source;regular];
+    Unix.rename (Filename.concat directory "keeper-forks.sqlite3")
+      (Filename.concat directory "keeper-forks.retired");
+    let damaged = Filename.concat directory "keeper-forks.sqlite3" in
+    Unix.close (Unix.openfile damaged [O_CREAT; O_EXCL; O_WRONLY] 0o600);
+    check bool "unrelated non-webhook still delivers" true
+      (ordinary (panel "goal:one") = Stimulus_enqueued);
+    match ordinary source with
+    | Stimulus_storage_error _ -> ()
+    | _ -> fail "unreadable ownership must not create another panel turn")
 ;;
 
 let test_unrouted_schedule_does_not_take_a_connector_reply_route () =

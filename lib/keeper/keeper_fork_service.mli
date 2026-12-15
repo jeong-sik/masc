@@ -2,7 +2,8 @@
     request available to an effect-bearing branch is the same isolated
     request used for private work. *)
 type panel =
-  { prepare :
+  { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
+  ; prepare :
       Keeper_fork_store.row ->
       compute:(unit -> (Keeper_fork.draft, string) result) -> Keeper_fork_runner.plan
   ; observe : Keeper_fork_store.row -> string option

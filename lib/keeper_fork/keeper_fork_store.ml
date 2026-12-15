@@ -275,24 +275,63 @@ let use t ~write f =
 
 let store_path directory = Filename.concat directory "keeper-forks.sqlite3"
 
+let exists ~directory =
+  guard (fun () ->
+    match Unix.lstat (store_path directory) with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+    | _ -> Ok true)
+;;
+
+let initialize staged =
+  let db = Sql.db_open ~mode:`NO_CREATE staged in
+  let journal mode =
+    Sqlite_file.set_journal db mode
+    |> Result.map_error (fun e -> Unavailable (Sqlite_file.journal_error_to_string e)) in
+  let build () =
+    let* () = journal Delete in
+    let* () = exec db "PRAGMA synchronous=FULL" in
+    let* () = transact db ~write:true (fun db -> exec db schema) in
+    (* Only a closed main file can be published. Switch modes after
+       committing the schema, with no writes destined for a sidecar. *)
+    journal Wal in
+  match build () with
+  | result when Sql.db_close db -> result
+  | _ -> Error (Unavailable "fork journal initialization did not close")
+  | exception exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    ignore (Sql.db_close db : bool);
+    Printexc.raise_with_backtrace exn bt
+;;
+
+let publish ~directory path =
+  (* SQLite owns the only lock on this file until close. A second
+     descriptor holding a flock would block SQLite itself on macOS. *)
+  let staged = Filename.temp_file ~temp_dir:directory ".keeper-forks-init-" ".sqlite3" in
+  Fun.protect ~finally:(fun () ->
+    try Unix.unlink staged with Unix.Unix_error (Unix.ENOENT, _, _) -> ())
+    (fun () ->
+       let* () = initialize staged in
+       let fd = Unix.openfile staged [O_RDWR; O_CLOEXEC] 0 in
+       Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd);
+       (try Fs_compat.rename_noreplace staged path
+        with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+       let parent = Unix.openfile directory [O_RDONLY;O_CLOEXEC] 0 in
+       Fun.protect ~finally:(fun () -> Unix.close parent) (fun () -> Unix.fsync parent);
+       Ok ())
+;;
+
 let open_store ~directory =
   guard (fun () ->
     let path = store_path directory in
-    let fresh =
-      match Unix.openfile path Unix.[O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 with
-      | fd -> Unix.close fd; true
-      | exception Unix.Unix_error (Unix.EEXIST, _, _) -> false in
+    let* present = exists ~directory in
+    let* () = if present then Ok () else publish ~directory path in
     let stat = Unix.lstat path in
     let t = { path; device = stat.st_dev; inode = stat.st_ino } in
     use t ~write:true (fun db ->
-      let* () = Sqlite_file.set_journal db Wal
-                |> Result.map_error (fun e -> Unavailable (Sqlite_file.journal_error_to_string e)) in
-      transact db ~write:true (fun db ->
-        let* versions = query db "PRAGMA user_version" [] in
-        if versions = [[|Data.INT 1L|]] then Ok t
-        else if fresh && versions = [[|Data.INT 0L|]] then
-          let* () = exec db schema in Ok t
-        else Error (Corrupt "missing or unrecognized fork schema"))))
+      let* versions = query db "PRAGMA user_version" [] in
+      let* journal = query db "PRAGMA journal_mode" [] in
+      if versions = [[|Data.INT 1L|]] && journal = [[|Data.TEXT "wal"|]]
+      then Ok t else Error (Corrupt "missing or unrecognized fork schema or journal mode")))
 ;;
 
 let read t f = use t ~write:false (fun db -> transact db ~write:false f)

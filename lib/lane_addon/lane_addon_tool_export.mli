@@ -13,6 +13,10 @@ val configured_owner :
 (** Enrol a shared operator installation only after a successful private
     read-only handshake. Retains the owner's generation and no callback. *)
 val replacement_check : owner -> Lane_addon_types.replacement_check option
+val belongs_to : owner -> run_id:string -> installation_id:string -> package_id:string -> bool
+(** A host-configured shared worker enrolled by the read handshake,
+    matching the installation and run that supplied an incoming event. *)
+
 val same_installation : owner -> owner -> bool
 (** Only two enrolled workers of the same installation, run, package, source,
     binding, hooks and replacement contract may start a fresh status read. *)

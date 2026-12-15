@@ -135,16 +135,42 @@ let rec forward stock points = function
     | Some next -> forward next (add_point entry (Inventory.count next) points) rest
 ;;
 
-let replay t snap commit entry =
+let replay snap commit entry =
   let before = inventory snap in
   match Librarian_snapshot_replay.verified ~previous:snap commit, Evidence.advance before entry.evidence with
   | Some (image, _), Some changed ->
     let stock = inventory image in
     let counts = Stock.counts entry.movement in
     (match Balance.Pending.confirm Int.max_int (Inventory.count before) counts (Some (Inventory.count stock)) with
-     | Some _ when Inventory.same_ids changed stock -> backward t [image; snap] stock
-     | Some _ | None -> [])
-  | None, _ | Some _, None -> []
+     | Some _ when Inventory.same_ids changed stock -> Some ([image; snap], stock)
+     | Some _ | None -> None)
+  | None, _ | Some _, None -> None
+;;
+
+let closing c entry file plan successor =
+  match (plan : Hour.plan), file with
+  | (From_zero | Uncertain), _ | (Snapshot | Apply_tail | Inspect_successor), None -> None
+  | Snapshot, Some (snap, _) -> Some ([snap], inventory snap)
+  | Apply_tail, Some (snap, _) -> replay snap c entry
+  | Inspect_successor, Some (snap, _) ->
+    match successor () with
+    | Some next when
+        Projection.successor (c.seq, c.revision) (observe next file)
+          (reset next.cause) (edge (Some (Log.Committed c)) next) ->
+      (match undo [snap] (inventory snap) (row next) with
+       | Some (_, previous) -> Some ([], previous)
+       | None -> None)
+    | Some _ | None -> None
+;;
+
+let closing_count (c : Log.commit) ~snapshot ~successor =
+  match snapshot () with
+  | None -> Ok None
+  | Some _ as file ->
+    let plan = Hour.choose false c.revision (observe c file) in
+    match closing c (row c) file plan successor with
+    | Some (_, stock) -> Ok (Some (Inventory.count stock))
+    | None -> Error "memory snapshot does not confirm the scanned journal tail"
 ;;
 
 let points t ~snapshot ~successor =
@@ -152,18 +178,10 @@ let points t ~snapshot ~successor =
   | (None | Some (Started _)), _ | Some (Committed _), [] -> []
   | Some (Committed c), last :: _ ->
     let file = snapshot () in
-    match Hour.choose t.zero c.revision (observe c file), file with
-    | From_zero, _ -> forward Inventory.empty [] (List.rev t.newest)
-    | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
-    | Snapshot, Some (snap, _) -> backward t [snap] (inventory snap)
-    | Apply_tail, Some (snap, _) -> replay t snap c last
-    | Inspect_successor, Some (snap, _) ->
-      match successor () with
-      | Some next when
-          Projection.successor (c.seq, c.revision) (observe next file)
-            (reset next.cause) (edge t.last next) ->
-        (match undo [snap] (inventory snap) (row next) with
-         | Some (_, previous) -> backward t [] previous
-         | None -> [])
-      | Some _ | None -> []
+    match Hour.choose t.zero c.revision (observe c file) with
+    | From_zero -> forward Inventory.empty [] (List.rev t.newest)
+    | (Uncertain | Snapshot | Apply_tail | Inspect_successor) as plan ->
+      match closing c last file plan successor with
+      | Some (images, stock) -> backward t images stock
+      | None -> []
 ;;

@@ -66,3 +66,13 @@ val within : now:float -> facts_at_hour list -> facts_at_hour list
 
 val facts_by_hour_to_json : facts_at_hour list -> Yojson.Safe.t
 (** An array of [{"recorded_at", "facts"}] objects in the order given. *)
+
+val recent_inline
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> limit:int
+  -> ((int * (Librarian_log.commit * int, Librarian_log_store.undecodable) result) list, string) result
+(** Read the last [limit] committed or undecodable records in journal order
+    on the caller's I/O worker. Each pair holds its byte offset and either
+    the decode error or a commit with ordinary effects and the number of
+    ordinary facts retained through that change. *)

@@ -995,6 +995,79 @@ type DashboardGateSummaryPending {
 
 union DashboardGateSummaryStatus = DashboardGateSummaryAvailable | DashboardGateSummaryFailed | DashboardGateSummaryNotRequested | DashboardGateSummaryPending
 
+type DashboardLogEntry {
+  seq: Int!
+  ts: String!
+  level: DashboardLogLevel!
+  source: String!
+  module: String!
+  keeperName: String!
+  turnId: Int
+  message: String!
+  detailsJson: String!
+  category: String
+  diagnosticKindJson: String
+  diagnosticRecorded: Boolean!
+}
+
+enum DashboardLogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+type DashboardLogs {
+  generatedAtIso: String!
+  dashboardSurface: String!
+  source: DashboardLogsSource!
+  retention: DashboardLogsRetention!
+  query: DashboardLogsQuery!
+  returned: Int!
+  total: Int!
+  latestSeq: Int
+  oldestSeq: Int
+  latestTsIso: String
+  ring: DashboardLogsRing!
+  entries: [DashboardLogEntry!]!
+}
+
+type DashboardLogsQuery {
+  limit: Int!
+  level: String!
+  appliedLevel: DashboardLogLevel!
+  minLevel: Int!
+  module: String!
+  sinceSeq: Int
+  beforeSeq: Int
+  category: [String!]
+  excludeCategory: [String!]
+  installation: String
+  unreadableRows: Int
+}
+
+type DashboardLogsRetention {
+  scope: String!
+  workspaceRoot: String!
+  buffer: String!
+  capacity: Int!
+  durableStore: String!
+  filePattern: String!
+  keepDays: Int!
+  cachePolicy: String!
+}
+
+type DashboardLogsRing {
+  startSeq: Int!
+  total: Int!
+  droppedBefore: Boolean!
+}
+
+enum DashboardLogsSource {
+  MASC_LOG_RING
+  SYSTEM_LOG_DAILY_FILES
+}
+
 type DashboardShell {
   generatedAt: String!
   light: Boolean!
@@ -2796,6 +2869,431 @@ enum KeeperLateApprovalUnavailableReason {
   JOURNAL_UNAVAILABLE
 }
 
+type KeeperMemoryActivity {
+  limit: Int!
+  journalLines: Int!
+  events: [KeeperMemoryActivityEvent!]!
+  notes: [String!]!
+}
+
+type KeeperMemoryActivityEvent {
+  identity: String!
+  recordedAt: Float!
+  revision: Int!
+  kind: KeeperMemoryActivityKind!
+  before: [KeeperMemoryActivityFact!]!
+  after: [KeeperMemoryActivityFact!]!
+  reason: String
+}
+
+type KeeperMemoryActivityFact {
+  memoryId: String!
+  claim: String
+}
+
+enum KeeperMemoryActivityKind {
+  CREATED
+  REOBSERVED
+  REVISED
+  ABSORBED
+  RETRACTED
+  REMOVED
+  INVALIDATED
+  RELATION_UNAVAILABLE
+}
+
+type KeeperMemoryBasisDerived {
+  kind: String!
+  derivations: [KeeperMemoryDerivation!]!
+}
+
+type KeeperMemoryBasisObserved {
+  kind: String!
+}
+
+type KeeperMemoryBasisObservedBoard {
+  kind: String!
+  board: KeeperMemoryBoardRef!
+}
+
+type KeeperMemoryBasisPersonal {
+  kind: String!
+  scope: KeeperMemoryPersonalScope!
+  messageIds: [String!]!
+}
+
+type KeeperMemoryBoardRef {
+  postId: String!
+  commentId: String
+}
+
+type KeeperMemoryCanonicalTurnsStats {
+  present: Boolean!
+  turnCount: Int!
+  latestTurnId: String
+  latestRuntimeKind: String
+  latestRuntimeId: String
+  latestCreatedAt: Float
+  compactionWatermarkSeq: Int
+  compactionWatermarkEpoch: Int
+  historyResetsCount: Int!
+  latestResetAt: Float
+  readError: String
+}
+
+type KeeperMemoryChangesSinceStart {
+  admission: KeeperMemoryPassChanges!
+  durable: KeeperMemoryPassChanges!
+  continuity: KeeperMemoryPassChanges!
+  cleanup: KeeperMemoryPassChanges!
+  keeperWrite: KeeperMemoryPassChanges!
+  keeperDelete: KeeperMemoryPassChanges!
+  operatorDelete: KeeperMemoryPassChanges!
+}
+
+type KeeperMemoryCompactionStats {
+  present: Boolean!
+  epochCount: Int!
+  archivedTurnsCount: Int!
+  anchorBytes: Int!
+  latestEpochId: Int
+  coversThroughTurn: String
+  archivedEpochsThrough: Int
+  observationsCount: Int!
+  readError: String
+}
+
+type KeeperMemoryDerivation {
+  ruleId: String!
+  premiseIds: [String!]!
+}
+
+type KeeperMemoryDigestMeta {
+  present: Boolean!
+  revision: Int
+  digestSha256: String
+  bytes: Int!
+  factCount: Int!
+  derivedCount: Int!
+}
+
+type KeeperMemoryDroppedFact {
+  memoryId: String!
+  reason: String!
+}
+
+union KeeperMemoryFactBasis = KeeperMemoryBasisDerived | KeeperMemoryBasisObserved | KeeperMemoryBasisObservedBoard | KeeperMemoryBasisPersonal
+
+type KeeperMemoryFactEvents {
+  searchTurns: [KeeperMemorySearchTurn!]!
+  retrievedCount: Int!
+  retrievedDistinctDays: Int!
+  lastRetrievedAt: Float
+  retractedCount: Int!
+  revisedFrom: [String!]!
+}
+
+enum KeeperMemoryFactOrigin {
+  AUTHORED
+  INJECTED
+}
+
+type KeeperMemoryFacts {
+  keeper: String!
+  dashboardSurface: String!
+  ordinary: KeeperMemoryOrdinaryBranch!
+  sourceBound: KeeperMemorySourceBoundBranch!
+  searchHistory: KeeperMemorySearchHistory!
+  eventsUnreadableLines: Int!
+  eventsReadError: String
+}
+
+type KeeperMemoryFactsAtHour {
+  recordedAt: Float!
+  facts: Int!
+}
+
+type KeeperMemoryHealth {
+  schema: String!
+  generatedAt: Float!
+  keepers: [KeeperMemoryHealthRow!]!
+  keeper: KeeperMemoryHealthRow
+  totals: KeeperMemoryHealthTotals!
+  alertSummary: KeeperMemoryHealthAlertSummary!
+}
+
+type KeeperMemoryHealthAlert {
+  code: String!
+  severity: KeeperMemoryHealthAlertSeverity!
+  target: String!
+  label: String!
+  message: String!
+}
+
+enum KeeperMemoryHealthAlertSeverity {
+  WARN
+  ERROR
+}
+
+type KeeperMemoryHealthAlertSummary {
+  totalAlerts: Int!
+  warnAlerts: Int!
+  errorAlerts: Int!
+  keepersWithAlerts: Int!
+  snapshotReadErrorKeepers: Int!
+  sourceSnapshotReadErrorKeepers: Int!
+  librarianStarvingKeepers: Int!
+}
+
+type KeeperMemoryHealthRow {
+  keeperId: String!
+  revision: Int!
+  updatedAt: Float
+  facts: Int!
+  observedFacts: Int!
+  derivedFacts: Int!
+  supportInvalidations: Int!
+  snapshotBytes: Int!
+  added: Int!
+  removed: Int!
+  snapshotPresent: Boolean!
+  ageBins: [Int!]
+  factsByHour: [KeeperMemoryFactsAtHour!]!
+  changesSinceStart: KeeperMemoryChangesSinceStart!
+  writerKind: String!
+  writerJson: String!
+  librarianFailures: Int!
+  visionIngestErrors: Int!
+  visionIngestErrorReasons: [KeeperMemoryVisionErrorReason!]!
+  readError: String
+  sourceRevision: Int!
+  sourceFacts: Int!
+  sourceInvalidations: Int!
+  sourceSnapshotBytes: Int!
+  sourceSnapshotPresent: Boolean!
+  sourceReadError: String
+  alerts: [KeeperMemoryHealthAlert!]!
+}
+
+type KeeperMemoryHealthTotals {
+  facts: Int!
+  observedFacts: Int!
+  derivedFacts: Int!
+  supportInvalidations: Int!
+  snapshotBytes: Int!
+  added: Int!
+  removed: Int!
+  sourceFacts: Int!
+  sourceInvalidations: Int!
+  sourceSnapshotBytes: Int!
+  librarianFailures: Int!
+  visionIngestErrors: Int!
+  readErrors: Int!
+  sourceReadErrors: Int!
+}
+
+type KeeperMemoryJournalChange {
+  added: [KeeperMemorySnapshotFact!]!
+  removed: [KeeperMemorySnapshotFact!]!
+  retained: Int!
+  invalidated: [KeeperMemoryJournalInvalidation!]!
+}
+
+type KeeperMemoryJournalCommittedEntry {
+  structuralId: String!
+  ok: Boolean!
+  outcome: String!
+  recordedAt: Float!
+  revision: Int!
+  source: KeeperMemoryUpdateSource!
+  change: KeeperMemoryJournalChange!
+  dropped: [KeeperMemoryDroppedFact!]!
+}
+
+union KeeperMemoryJournalEntry = KeeperMemoryJournalCommittedEntry | KeeperMemoryJournalUndecodableEntry
+
+type KeeperMemoryJournalInvalidation {
+  fact: KeeperMemorySnapshotFact!
+  missingPremiseIds: [String!]!
+}
+
+type KeeperMemoryJournalReadError {
+  keeper: String!
+  readError: String!
+}
+
+union KeeperMemoryJournalResult = KeeperMemoryJournalReadError | KeeperMemoryJournalSnapshot
+
+type KeeperMemoryJournalSnapshot {
+  keeper: String!
+  dashboardSurface: String!
+  returned: Int!
+  undecodableLines: Int!
+  entries: [KeeperMemoryJournalEntry!]!
+  activity: KeeperMemoryActivity
+}
+
+type KeeperMemoryJournalUndecodableEntry {
+  structuralId: String!
+  ok: Boolean!
+  error: String!
+}
+
+type KeeperMemoryLibrarianMolt {
+  writerKind: String!
+  writerState: String
+  pendingMoltJson: String
+  pendingMoltCategories: [String!]!
+  availableActs: [String!]!
+}
+
+type KeeperMemoryOrdinaryAbsent {
+  present: Boolean!
+}
+
+union KeeperMemoryOrdinaryBranch = KeeperMemoryOrdinaryAbsent | KeeperMemoryOrdinaryPresent | KeeperMemoryOrdinaryReadError
+
+type KeeperMemoryOrdinaryFact {
+  memoryId: String!
+  claim: String!
+  category: String!
+  origin: KeeperMemoryFactOrigin!
+  firstSeen: Float!
+  lastSeen: Float!
+  basis: KeeperMemoryFactBasis!
+  mergedFrom: [String!]!
+  events: KeeperMemoryFactEvents!
+}
+
+type KeeperMemoryOrdinaryPresent {
+  present: Boolean!
+  revision: Int!
+  snapshotSha256: String!
+  updatedAt: Float!
+  facts: [KeeperMemoryOrdinaryFact!]!
+  supportInvalidations: [KeeperMemorySupportInvalidation!]!
+}
+
+type KeeperMemoryOrdinaryReadError {
+  readError: String!
+}
+
+type KeeperMemoryOsInternals {
+  keeper: String!
+  dashboardSurface: String!
+  compaction: KeeperMemoryCompactionStats!
+  canonicalTurns: KeeperMemoryCanonicalTurnsStats!
+  memoryDigest: KeeperMemoryDigestMeta!
+  librarianMolt: KeeperMemoryLibrarianMolt!
+}
+
+type KeeperMemoryPassChanges {
+  added: Int!
+  absorbed: Int!
+  superseded: Int!
+  dropped: Int!
+}
+
+type KeeperMemoryPersonalScope {
+  connector: String!
+  accountKind: String!
+  accountVersion: Int!
+  accountUserId: String!
+  guildId: String
+  channelId: String!
+}
+
+type KeeperMemorySearchHistory {
+  source: String!
+  scope: String!
+  status: KeeperMemorySearchHistoryStatus!
+  unreadableRows: Int!
+  unlinkedSearches: Int!
+}
+
+enum KeeperMemorySearchHistoryStatus {
+  AVAILABLE
+  PARTIAL
+  ABSENT
+  UNAVAILABLE
+}
+
+type KeeperMemorySearchTurn {
+  turnRef: String!
+  recordedAt: Float!
+  count: Int!
+}
+
+type KeeperMemorySnapshotFact {
+  memoryId: String!
+  claim: String!
+  category: String!
+  firstSeen: Float!
+  lastSeen: Float!
+  originKind: KeeperMemoryFactOrigin!
+  originTraceId: String!
+  basis: KeeperMemoryFactBasis!
+}
+
+type KeeperMemorySourceBoundAbsent {
+  present: Boolean!
+}
+
+union KeeperMemorySourceBoundBranch = KeeperMemorySourceBoundAbsent | KeeperMemorySourceBoundPresent | KeeperMemorySourceBoundReadError
+
+type KeeperMemorySourceBoundPresent {
+  present: Boolean!
+  revision: Int!
+  updatedAt: Float!
+  facts: [KeeperMemorySourceFact!]!
+  invalidations: [KeeperMemorySourceInvalidation!]!
+}
+
+type KeeperMemorySourceBoundReadError {
+  readError: String!
+}
+
+type KeeperMemorySourceFact {
+  claim: String!
+  firstSeen: Float!
+  path: String!
+  sha256: String!
+}
+
+type KeeperMemorySourceInvalidation {
+  sourcePath: String!
+  invalidatedAt: Float!
+  reason: KeeperMemorySourceInvalidationReason!
+}
+
+enum KeeperMemorySourceInvalidationReason {
+  SOURCE_CHANGED
+  SOURCE_UNAVAILABLE
+}
+
+enum KeeperMemorySourceKind {
+  LIBRARIAN
+  EXPLICIT_WRITE
+  EXPLICIT_RETRACT
+}
+
+type KeeperMemorySupportInvalidation {
+  memoryId: String!
+  claim: String!
+  basis: KeeperMemoryFactBasis!
+  missingPremiseIds: [String!]!
+}
+
+type KeeperMemoryUpdateSource {
+  kind: KeeperMemorySourceKind!
+  traceId: String!
+}
+
+type KeeperMemoryVisionErrorReason {
+  reason: String!
+  count: Int!
+}
+
 type KeeperMetrics {
   keeper: String!
   summary: KeeperMetricsSummary!
@@ -2852,6 +3350,50 @@ enum KeeperPathRestStatus {
   SERVING
   RESTING
 }
+
+type KeeperPersonalMemoryAbsent {
+  keeper: String!
+  present: Boolean!
+}
+
+type KeeperPersonalMemoryAccount {
+  kind: String!
+  version: Int!
+  userId: String!
+}
+
+type KeeperPersonalMemoryConversation {
+  kind: String!
+  guildId: String
+  channelId: String!
+}
+
+type KeeperPersonalMemoryFact {
+  memoryId: String!
+  account: KeeperPersonalMemoryAccount!
+  accountName: String
+  conversation: KeeperPersonalMemoryConversation!
+  serverName: String
+  channelName: String
+  claim: String!
+  firstSeen: Float!
+  lastSeen: Float!
+  evidenceMessageIds: [String!]!
+}
+
+type KeeperPersonalMemoryPresent {
+  keeper: String!
+  present: Boolean!
+  revision: Int!
+  facts: [KeeperPersonalMemoryFact!]!
+}
+
+type KeeperPersonalMemoryReadError {
+  keeper: String!
+  readError: String!
+}
+
+union KeeperPersonalMemoryResult = KeeperPersonalMemoryAbsent | KeeperPersonalMemoryPresent | KeeperPersonalMemoryReadError
 
 type KeeperPortraitEquipment {
   face: String!
@@ -2992,6 +3534,55 @@ type KeeperSandboxFound {
 type KeeperSandboxInvalidName {
   keeper: String!
   message: String!
+}
+
+enum KeeperSandboxKataAlignment {
+  SELECTORS_MATCH
+  SELECTORS_DIFFER
+  SELECTORS_UNAVAILABLE
+}
+
+type KeeperSandboxLogInstance {
+  instanceId: String!
+  instanceName: String!
+  running: Boolean
+  stdout: String!
+  stderr: String!
+  error: String
+}
+
+type KeeperSandboxLogsBackendFailed {
+  keeper: String!
+  message: String!
+}
+
+type KeeperSandboxLogsMetaReadFailed {
+  keeper: String!
+  message: String!
+}
+
+type KeeperSandboxLogsNotFound {
+  keeper: String!
+  message: String!
+}
+
+union KeeperSandboxLogsResult = KeeperSandboxLogsBackendFailed | KeeperSandboxLogsMetaReadFailed | KeeperSandboxLogsNotFound | KeeperSandboxLogsSnapshot
+
+type KeeperSandboxLogsSnapshot {
+  keeper: String!
+  backend: String
+  state: KeeperSandboxLogsState!
+  reason: String
+  reasonCode: String
+  kataHostEnvironmentAlignment: KeeperSandboxKataAlignment
+  tail: Int!
+  instances: [KeeperSandboxLogInstance!]!
+}
+
+enum KeeperSandboxLogsState {
+  AVAILABLE
+  NO_INSTANCE
+  NO_LOCAL_STREAM
 }
 
 type KeeperSandboxNotFound {
@@ -4895,6 +5486,13 @@ type Query {
   providerUsageHistory(days: Int): ProviderUsageHistoryResult!
   fusionRuns: FusionRunsSnapshot!
   fusionRun(runId: String!): FusionRunDetailResult!
+  dashboardLogs(beforeSeq: Int, category: [String!], excludeCategory: [String!], installation: String, level: String, limit: Int, module: String, sinceSeq: Int): DashboardLogs!
+  keeperSandboxLogs(keeper: String!, tail: Int): KeeperSandboxLogsResult!
+  keeperMemoryFacts(keeper: String!): KeeperMemoryFacts!
+  keeperMemoryJournal(includeActivity: Boolean, keeper: String!, limit: Int): KeeperMemoryJournalResult!
+  keeperMemoryOsInternals(keeper: String!): KeeperMemoryOsInternals!
+  keeperPersonalMemory(keeper: String!): KeeperPersonalMemoryResult!
+  keeperMemoryHealth(keeper: String): KeeperMemoryHealth!
 }
 
 type Repository {

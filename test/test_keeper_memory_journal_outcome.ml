@@ -102,6 +102,33 @@ let test_advancing h =
   expect "snapshot advanced between reads" h [1; 2]
 ;;
 
+let test_recent_retained h =
+  let read limit = Outcome.recent_inline ~keepers_dir:h.keepers_dir ~keeper_id ~limit in
+  let retained limit =
+    match read limit with
+    | Error detail -> fail detail
+    | Ok rows ->
+      List.map (function _, Ok (_, n) -> n | _, Error _ -> fail "undecodable commit") rows
+  in
+  check (list int) "empty page" [] (retained 0);
+  check (list int) "reobservation retains both facts" [1; 2] (retained 2);
+  write_log h.journal [h.start; Committed h.first; Committed h.second];
+  replace h.snapshot (bytes h.one);
+  check (list int) "pending addition retains one earlier fact" [1] (retained 1);
+  check (list int) "same counts on the longer page" [0; 1] (retained 2);
+  check string "reading a pending commit does not publish it" (bytes h.one)
+    (Fs_compat.load_file h.snapshot);
+  replace h.snapshot (bytes h.one ^ " ");
+  check bool "mismatched bytes cannot anchor a replay" true (Result.is_error (read 1));
+  let saved = Fs_compat.load_file h.journal in
+  replace h.journal (saved ^ "{\n");
+  check bool "a page with only an unreadable line needs no snapshot" true
+    (match read 1 with Ok [_, Error _] -> true | Ok _ | Error _ -> false);
+  replace h.journal saved;
+  Sys.remove h.snapshot;
+  check (list int) "missing snapshot counts rows before the page" [1] (retained 1)
+;;
+
 let test_divergent_replay h =
   replace h.snapshot (bytes h.one);
   let corrupt = { h.second with after = h.third.after } in
@@ -514,6 +541,7 @@ let () =
   run "Keeper memory journal outcome"
     [ "hourly",
       [ case "write order" test_advancing
+      ; case "retained counts around pending publication" test_recent_retained
       ; case "replay result" test_divergent_replay
       ; case "snapshot races a suffix" test_published_after_scan
       ; case "wrong addition" test_wrong_addition

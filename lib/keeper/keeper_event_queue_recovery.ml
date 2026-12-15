@@ -256,6 +256,31 @@ let outbox_entry_id (entry : Persistence.outbox_entry) =
   entry.receipt.transition_id
 ;;
 
+(* The direct ACK path owns the disposition lock. A maintenance pass
+   instead confirms the immutable intent without waiting for that lock
+   while holding intake. Only the exact confirmed request can retire. *)
+let confirm_paused_ack ~base_path ~keeper_name (row : Persistence.transition_receipt)
+      (ack : Persistence.accepted_source_terminal) =
+  let module Intent = Keeper_paused_work_disposition_receipt in
+  let config = Workspace.default_config base_path in
+  match Intent.confirm_if_present config ~keeper_name
+          ~operator_operation_id:ack.operator_operation_id with
+  | Error detail -> Error (Outbox_unavailable detail)
+  | Ok None -> Error (Outbox_unavailable "source ACK lacks its paused-work intent")
+  | Ok (Some receipt) ->
+    match receipt.operation with
+    | Intent.Ack_source_terminal operation
+      when Float.equal receipt.requested_at row.applied_at
+           && Int64.equal operation.source_incarnation ack.source_incarnation
+           && operation.source_receipt = ack.source_receipt
+           && operation.source = ack.source
+           && String.equal (Keeper_event_queue_state.source_snapshot_ref operation.source)
+                (Keeper_event_queue_state.source_snapshot_ref ack.source) ->
+      Ok ()
+    | Intent.Ack_source_terminal _ | Transfer_owner _ | Resume_owner ->
+      Error (Outbox_unavailable "source ACK conflicts with its paused-work intent")
+;;
+
 let project_claimed_owner owner ~unvisited =
   let base_path = Persistence.owner_identity_base_path owner in
   let keeper_name = Persistence.owner_identity_keeper_name owner in
@@ -282,7 +307,11 @@ let project_claimed_owner owner ~unvisited =
              Error
                (Outbox_unavailable
                   "transfer recovery entered without its ordered target intake fence")
-           | (Persistence.Cancel_accepted _ | Persistence.Ack_source_terminal _), _ ->
+           | Persistence.Ack_source_terminal
+               ({source_receipt = Fusion_terminal _ | Hitl_terminal _; _} as ack), _ ->
+             confirm_paused_ack ~base_path ~keeper_name entry.receipt ack
+           | (Persistence.Cancel_accepted _
+             | Persistence.Ack_source_terminal {source_receipt = Turn_completed; _}), _ ->
              Ok ()
          in
          let project_source () =

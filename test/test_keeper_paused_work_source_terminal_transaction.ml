@@ -384,6 +384,16 @@ let test_projection_repair mode () =
     write_text dir "unwritable ledger directory";
     let first = attempt () in
     let pending = reload () in
+    let module Recovery = Keeper_event_queue_recovery in
+    let recover () = Recovery.project_owner_result ~base_path ~keeper_name in
+    let blocked () =
+      (match recover () with
+       | Error (Outbox_unavailable _) -> ()
+       | Error err -> Alcotest.fail (Recovery.projection_error_to_string err)
+       | Ok _ -> Alcotest.fail "unconfirmed paused ACK reached the ledger");
+      Alcotest.(check bool) "recovery keeps the original outbox" true (pending = reload ());
+      Alcotest.(check bool) "recovery did not append" false (Sys.file_exists dir)
+    in
     let entry = match State.transition_outbox pending with
       | [entry] -> entry
       | _ -> Alcotest.fail "expected one pending ledger entry" in
@@ -412,7 +422,33 @@ let test_projection_repair mode () =
          {first.receipt with requested_at = changed});
        assert_projection ~complete:false (attempt ());
        Alcotest.(check bool) "conflict leaves outbox intact" true (pending = reload ());
-       Alcotest.(check bool) "no reaction on mismatch" false (Sys.file_exists dir)
+       Alcotest.(check bool) "no reaction on mismatch" false (Sys.file_exists dir);
+       blocked ()
+     | `Recover ->
+       Sys.remove dir;
+       let file = receipt_path config ~keeper_name
+           ~operator_operation_id:request.operator_operation_id in
+       Sys.remove file;
+       blocked ();
+       let change = match first.receipt.operation with
+         | Receipt.Ack_source_terminal a ->
+           {first.receipt with operation = Ack_source_terminal
+             {a with source_incarnation = Int64.succ a.source_incarnation}}
+         | Resume_owner | Transfer_owner _ -> Alcotest.fail "expected ACK" in
+       write_json file (Receipt.to_yojson change);
+       blocked ();
+       write_json file (Receipt.to_yojson first.receipt);
+       Receipt.with_keeper_lock config ~keeper_name (fun _ -> blocked ())
+       |> require_ok "hold paused writer";
+       (match recover () with
+        | Ok Transition_converged -> ()
+        | Ok _ -> Alcotest.fail "unchanged outbox after the exact receipt was restored"
+        | Error err -> Alcotest.fail (Recovery.projection_error_to_string err));
+       let settled = reload () in
+       Alcotest.(check int) "automatic retry retires the ACK" 0
+         (List.length (State.transition_outbox settled));
+       assert_projection ~complete:true (attempt ());
+       Alcotest.(check bool) "manual retry sees the automatic projection" true (settled = reload ())
      | `Repair ->
        Sys.remove dir;
        let repaired = attempt () in
@@ -430,7 +466,16 @@ let test_projection_repair mode () =
        match Ledger.event_queue_reaction_evidence_result ~base_path ~keeper_name ~stimulus_id with
        | Ok (Evidence_complete e) ->
          Alcotest.(check bool) "ACK is visible" true e.event_queue_ack_seen;
-         Alcotest.(check int) "only one ledger row" 1 e.matched_record_count
+         Alcotest.(check int) "one distinct event" 1 e.matched_record_count;
+         let store = Dated_jsonl.open_store (Ledger.location ~base_path ~keeper_name) in
+         let rows = Dated_jsonl.read_recent_result store 2
+             |> Result.map_error Dated_jsonl.read_error_to_string |> require_ok "raw ledger" in
+         (match rows with
+          | [Dated_jsonl.Parsed row] ->
+            let open Yojson.Safe.Util in
+            Alcotest.(check string) "single physical ACK row" entry.receipt.transition_id
+              (member "reaction" row |> member "transition_id" |> to_string)
+          | _ -> Alcotest.fail "expected one physical ledger row")
        | Ok (Evidence_quarantined _) | Error _ -> Alcotest.fail "ledger is not readable"))
 ;;
 
@@ -1081,6 +1126,8 @@ let () =
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.run @@ fun sw ->
   test_switch := Some sw;
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool) @@ fun () ->
   Alcotest.run
     "keeper paused-work source-terminal transaction"
     [ ( "ACK recovery"
@@ -1088,6 +1135,8 @@ let () =
             (test_projection_repair `Failure)
         ; Alcotest.test_case "exact replay repairs missing ledger once" `Quick
             (test_projection_repair `Repair)
+        ; Alcotest.test_case "recovery needs the exact available durable intent" `Quick
+            (test_projection_repair `Recover)
         ; Alcotest.test_case "wrong clock cannot consume pending outbox" `Quick
             (test_projection_repair `Wrong_time) ] )
     ; ( "Ack_source_terminal"

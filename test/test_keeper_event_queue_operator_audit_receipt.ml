@@ -392,8 +392,14 @@ let operation_namespace scenario () =
     let move = {transfer with operator_operation_id = id} in
     ignore (ok (P.transfer_pending_accepted_result ~base_path ~keeper_name
                   ~applied_at:2. ~transfer:move ()));
-    ignore (ok (S.project_accepted_transfer move S.empty));
+    (match Masc.Keeper_registry_event_queue.project_accepted_transfer_durable_result
+             ~base_path transfer.to_keeper ~transfer:move with
+     | Transfer_projection_committed -> ()
+     | _ -> fail "recipient claimed the sender's reserved namespace");
     P.For_testing.reset_snapshot_cache_for_testing ();
+    let restored = ok (P.load_state_result ~base_path ~keeper_name:transfer.to_keeper) in
+    check bool "target reloads the exact sender and operation" true
+      (S.accepted_transfer_projections restored = [move]);
     check bool "the sender owns the operation" true
       (Option.is_some (S.prior_disposition_by_operation_id id (load ())))
   | `Paused ->

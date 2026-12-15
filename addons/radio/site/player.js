@@ -136,6 +136,14 @@
   // Only a controller that actually played this selection can hold it.
   // Neither a cold widget nor a pending desktop sync owns a pause.
   let heldWidget = null;
+  let awaitingWidgetPause = false;
+
+  function holdWidget(owner, buffering = false) {
+    // A hidden tab can deliver its first pause after it becomes visible.
+    // A later play or buffer followed by a pause is a new listener choice.
+    heldWidget = { owner, buffering, awaitingOffer: awaitingWidgetPause };
+    awaitingWidgetPause = false;
+  }
 
   let meterRaf = null;
   let lastMeterFrame = -Infinity;
@@ -513,7 +521,7 @@
     const widgets = [track, ...alternatives].map(embeddedRecording).filter(Boolean);
     const trackId = track?.id ?? track?.apple_song ?? widgets[0];
     // Replacing an unused video cannot grant a retained widget a new cut.
-    const retained = heldWidget && widgets.includes(activeDeckKey);
+    const retained = trackId && trackId === songCut?.trackId && widgets.includes(activeDeckKey);
     const same = songCut && songCut.channel === channel
       && songCut.id === part.id && (retained || sameRecording(songCut, videos, trackId, onAir.continuity));
     if (!same && !widgets.length && !videos.length && !Array.isArray(part.station_promos)) {
@@ -942,6 +950,7 @@
 
   function retireAudio(keepBuffer = false, pendingYouTubeRetry = null) {
     resumeProvider = false;
+    awaitingWidgetPause = false;
     seq += 1;
     activeSegId = null;
     activeKind = null;
@@ -1559,13 +1568,13 @@
             const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
             if (playing || finished) heldWidget = null;
             else if (spPlaying && (data.isPaused || data.isBuffering)) {
-              heldWidget = { owner: request, buffering: Boolean(data.isBuffering) };
+              holdWidget(request, Boolean(data.isBuffering));
             } else if (heldWidget?.owner === request && data.isBuffering) {
               heldWidget.buffering = true;
             } else if (heldWidget?.owner === request && heldWidget.buffering && data.isPaused) {
               // A pause after the initial buffering event supersedes a
               // queued rejoin. Repeated buffering alone leaves it intact.
-              heldWidget = { owner: request };
+              holdWidget(request);
             }
             spPlaying = playing;
           };
@@ -1966,7 +1975,7 @@
         widget.bind(event, () => {
           if (widget !== scWidget) return;
           if (event !== PAUSE) heldWidget = null;
-          else if (scPlaying && owns()) heldWidget = { owner: widget };
+          else if (scPlaying && owns()) holdWidget(widget);
           scPlaying = false;
         });
       }
@@ -3420,6 +3429,8 @@
       expireOfflineInterval();
       mixer?.stopCue();
       if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir ?? observation?.idle ?? null;
+      awaitingWidgetPause = !heldWidget;
+      if (heldWidget) heldWidget.awaitingOffer = true;
       awaitingFirstSnapshot = true;
       // An outro timer belongs to the poll that queued it. Only a fresh
       // snapshot can authorize a handover after the tab returns.
@@ -3710,7 +3721,8 @@
       // A relay or a pending check cannot establish whether a speech
       // alternative exists. Only a fresh origin poll can settle this return.
       let rejoinWidget = false;
-      if (heldWidget && fresh && (restoring || heldWidget.awaitingOffer)) {
+      if (fresh) awaitingWidgetPause = false;
+      if (fresh && heldWidget?.awaitingOffer) {
         heldWidget.awaitingOffer = Boolean(onAir.continuity || seg?.station_fallback_pending || seg?.station_music_pending);
         if (!heldWidget.awaitingOffer && !Object.hasOwn(seg || {}, "station_fallback")) {
           heldWidget = null;

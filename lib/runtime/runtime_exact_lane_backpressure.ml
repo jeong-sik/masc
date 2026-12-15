@@ -61,9 +61,8 @@ let order resolved =
   order_at ~now:(Unix.gettimeofday ()) resolved
 ;;
 
-(* Advances carry immutable snapshots. Terminal visits carry the
-   corresponding attempt receipt. Neither flow finalization nor validation
-   can supply a missing provider finish time. *)
+(* Snapshot the attempt at the handoff. Neither flow finalization nor
+   validation can supply a missing provider finish time. *)
 let with_return receipt publish =
   match Exact.generation_receipt_snapshot_execution_finished_at receipt with
   | Some now when Float.is_finite now -> publish ~now
@@ -127,59 +126,43 @@ let note_failure ~resolved (candidate : Exact.flow_attempt_receipt) cause =
     note_cause ~now ~resolved ~slot_id:candidate.visit.identity.candidate_id cause)
 ;;
 
-(* A refusal that advanced the flow is kept in its evidence; the one that
-   ended it, or that a callback stopped before the advance, is not. *)
-let note_advances ~resolved (evidence : Exact.flow_evidence) =
-  List.iter
-    (fun (advance : Exact.flow_advance_receipt) ->
-       match advance.failed with
-       | Exact.Flow_advance_execution_failed { candidate; cause; _ } ->
-         with_return candidate.receipt (fun ~now ->
-           note_cause ~now ~resolved ~slot_id:candidate.visit.identity.candidate_id cause)
-       | Exact.Flow_advance_candidate_rejected _ -> ())
-    evidence.advances
+(* Each finished visit has one owner. The flow calls [validate] on every
+   answer, including one that the consumer rejects. It calls [before_advance]
+   only on failures with a successor. The last failure has no callback. *)
+let execute_flow_once ~resolved ?seat ~net ~clock ~before_measurement_dispatch
+    ~on_measurement_terminal ~before_dispatch ~before_advance ~validate attempt =
+  let result =
+    Exact.execute_flow_once ?seat ~net ~clock ~before_measurement_dispatch
+      ~on_measurement_terminal ~before_dispatch
+      ~before_advance:(fun ~failed ~next ->
+        (match failed with
+         | Exact.Flow_candidate_execution_failed { candidate; cause } ->
+           note_failure ~resolved candidate cause.cause
+         | Exact.Flow_candidate_rejected _ -> ());
+        before_advance ~failed ~next)
+      ~validate:(fun success ->
+        note_answered ~resolved success;
+        validate success)
+      attempt
+  in
+  (match result with
+   | Error (Exact.Flow_execution_terminal {
+       cause = Exact.Flow_exact_execution_failed { candidate; cause; _ }; _ }) ->
+     note_failure ~resolved candidate cause.cause
+   | Error (Exact.Flow_execution_terminal {
+       cause = (Exact.Flow_before_advance_callback_failed _
+              | Exact.Flow_attempt_already_started _
+              | Exact.Flow_attempt_start_failed _
+              | Exact.Flow_measurement_start_failed _
+              | Exact.Flow_before_measurement_dispatch_callback_failed _
+              | Exact.Flow_measurement_terminal_callback_failed _
+              | Exact.Flow_before_dispatch_callback_failed _
+              | Exact.Flow_candidates_exhausted _); _ })
+   | Error (Exact.Flow_semantic_candidates_exhausted _)
+   | Ok _ -> ());
+  result
 ;;
 
-let note_candidate_failure ~resolved = function
-  | Exact.Flow_candidate_execution_failed { candidate; cause } ->
-    note_failure ~resolved candidate cause.cause
-  | Exact.Flow_candidate_rejected _ -> ()
-;;
-
-let note_rejections ~resolved rejections =
-  List.iter
-    (fun (rejection : _ Exact.semantic_rejection_receipt) ->
-       note_answered ~resolved rejection.transport_success)
-    rejections
-;;
-
-let note_terminal ~resolved (cause : _ Exact.flow_execution_error) =
-  match cause with
-  | Exact.Flow_exact_execution_failed { candidate; cause; evidence } ->
-    note_advances ~resolved evidence;
-    note_failure ~resolved candidate cause.cause
-  | Exact.Flow_before_advance_callback_failed { failed; evidence; _ } ->
-    note_advances ~resolved evidence;
-    note_candidate_failure ~resolved failed
-  | Exact.Flow_attempt_already_started evidence
-  | Exact.Flow_attempt_start_failed { evidence; _ }
-  | Exact.Flow_measurement_start_failed { evidence; _ }
-  | Exact.Flow_before_measurement_dispatch_callback_failed { evidence; _ }
-  | Exact.Flow_measurement_terminal_callback_failed { evidence; _ }
-  | Exact.Flow_before_dispatch_callback_failed { evidence; _ }
-  | Exact.Flow_candidates_exhausted { evidence; _ } ->
-    note_advances ~resolved evidence
-;;
-
-let observe ~resolved = function
-  | Ok (success : (_, _) Exact.validated_flow_success) ->
-    note_advances ~resolved (Exact.flow_success_evidence success.transport_success);
-    note_rejections ~resolved success.prior_rejections;
-    note_answered ~resolved success.transport_success
-  | Error (Exact.Flow_execution_terminal { cause; prior_rejections }) ->
-    note_rejections ~resolved prior_rejections;
-    note_terminal ~resolved cause
-  | Error (Exact.Flow_semantic_candidates_exhausted { rejections; evidence }) ->
-    note_advances ~resolved evidence;
-    note_rejections ~resolved (rejections.first :: rejections.rest)
-;;
+module For_testing = struct
+  let note_failure = note_failure
+end

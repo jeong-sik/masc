@@ -134,7 +134,7 @@ type ('accepted, 'rejection, 'record_error) walk_result =
     [requirement] under the seat the walk took, with the lane's
     measurement and dispatch callbacks and [validate_http]. Its outcome is
     recorded on the slot's frozen runtime observation
-    ({!Runtime_exact_lane_backpressure.observe}). A flow that ended on a
+    ({!Runtime_exact_lane_backpressure.execute_flow_once}). A flow that ended on a
     failure another candidate could have served moves on; one that ended
     on masc's own failure stops the walk. A slot that could not become a
     flow candidate at all is [Http_unfit] and the walk moves on.

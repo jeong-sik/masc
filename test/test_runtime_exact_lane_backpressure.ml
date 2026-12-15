@@ -280,13 +280,12 @@ let test_rebound_account_observation env ~rate_limited () =
   if not rate_limited then (
     Backpressure.note_rate_limit ~candidate:old_candidate ~retry_after:(Some 30.0);
     Backpressure.note_rate_limit ~candidate:new_candidate ~retry_after:(Some 30.0));
-  let result = Exact.execute_flow_once ~net:env#net ~clock:env#clock
+  let result = Lane.execute_flow_once ~resolved ~net:env#net ~clock:env#clock
     ~before_measurement_dispatch:(fun _ -> Ok ())
     ~on_measurement_terminal:(fun _ -> Ok ()) ~before_dispatch:(fun _ -> Ok ())
     ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
     ~validate:(fun _ -> Exact.Accept ()) attempt in
   check bool "fixture returned expected outcome" (not rate_limited) (Result.is_ok result);
-  Lane.observe ~resolved result;
   let limited candidate =
     match Backpressure.candidate_backpressure ~now:(Unix.gettimeofday ()) ~candidate with
     | Some { Backpressure.rate_limit = Some _; _ } -> true
@@ -296,7 +295,7 @@ let test_rebound_account_observation env ~rate_limited () =
   check bool "old result preserves new account" (not rate_limited) (limited new_candidate);
   check int "one real generation request" 1 (Atomic.get server.posts)
 
-let execute_first_slot ?(advance = false) ?(before_advance = fun ~failed:_ ~next:_ -> Ok ())
+let execute_first_slot ?(before_dispatch = fun _ -> Ok ()) ?(advance = false) ?(before_advance = fun ~failed:_ ~next:_ -> Ok ())
     env (resolved : Registry.resolved_lane) ~validate =
   let module Exact = Agent_core.Exact_output in
   let freeze (slot : Registry.selected_slot) =
@@ -311,9 +310,9 @@ let execute_first_slot ?(advance = false) ?(before_advance = fun ~failed:_ ~next
     |> require_ok "freeze actual HTTP flow" in
   let attempt = Exact.start_flow ~admission_class:Llm_provider.Admission_class.Standard snapshot
     |> require_ok "start actual HTTP flow" in
-  Exact.execute_flow_once ~net:env#net ~clock:env#clock
+  Lane.execute_flow_once ~resolved ~net:env#net ~clock:env#clock
     ~before_measurement_dispatch:(fun _ -> Ok ())
-    ~on_measurement_terminal:(fun _ -> Ok ()) ~before_dispatch:(fun _ -> Ok ())
+    ~on_measurement_terminal:(fun _ -> Ok ()) ~before_dispatch
     ~before_advance ~validate attempt
 
 let with_http_observation_fixture ?(unreachable=false) env behavior f =
@@ -326,6 +325,55 @@ let with_http_observation_fixture ?(unreachable=false) env behavior f =
   Runtime_quota_window.reset_for_testing ();
   Fun.protect ~finally:Runtime_quota_window.reset_for_testing @@ fun () ->
   f ~server resolved
+
+let test_cancel_after_advance env () =
+  let module Exact = Agent_core.Exact_output in
+  let behavior = Exact_output_fixture.Reply_with (fun _ _ ->
+    `Too_many_requests, {|{"error":{"message":"limited"}}|}) in
+  with_http_observation_fixture env behavior @@ fun ~server resolved ->
+  let second () =
+    Backpressure.standing_evidence ~now:(Unix.gettimeofday ()) ~candidate:(candidate secondary)
+  in
+  let before = second () in
+  let entering_second, release = Eio.Promise.create () in
+  let before_dispatch (attempt : Exact.flow_attempt_receipt) =
+    if String.equal attempt.visit.identity.candidate_id secondary then (
+      Eio.Promise.resolve release ();
+      Eio.Fiber.await_cancel ())
+    else Ok () in
+  Eio.Fiber.first
+    (fun () ->
+       ignore (execute_first_slot ~advance:true ~before_dispatch env resolved
+           ~validate:(fun _ -> Exact.Accept ()));
+       fail "the second visit should be cancelled before dispatch")
+    (fun () -> Eio.Promise.await entering_second);
+  check int "only the refused visit reached HTTP" 1 (Atomic.get server.posts);
+  let now = Unix.gettimeofday () in
+  check bool "the first visit's refusal survives cancellation" true
+    (match Backpressure.candidate_backpressure ~now ~candidate:(candidate primary) with
+     | Some { rate_limit = Some _; _ } -> true
+     | _ -> false);
+  check bool "cancellation leaves all evidence for the second slot unchanged" true
+    (before = second ())
+
+let test_raising_consumer env () =
+  let module Fixture = Exact_output_fixture in
+  let exception Consumer_stopped in
+  let behavior = Fixture.Reply (Fixture.openai_response (`Assoc ["ok", `Bool true])) in
+  with_http_observation_fixture env behavior @@ fun ~server resolved ->
+  let candidate = candidate primary in
+  Backpressure.note_rate_limit_at ~noted_at:(Unix.gettimeofday () -. 1.) ~candidate
+    ~retry_after:None;
+  check bool "the candidate starts marked" true
+    (Option.is_some (Backpressure.candidate_backpressure ~now:(Unix.gettimeofday ()) ~candidate));
+  (match execute_first_slot env resolved ~validate:(fun _ -> raise Consumer_stopped) with
+   | exception Consumer_stopped -> ()
+   | _ -> fail "the consumer exception must escape unchanged");
+  check int "one HTTP answer" 1 (Atomic.get server.posts);
+  let now = Unix.gettimeofday () in
+  check bool "the transport answered before its consumer raised" true
+    (Option.is_none (Backpressure.candidate_backpressure ~now ~candidate)
+     && Option.is_some (snd (Backpressure.standing_evidence ~now ~candidate)))
 
 let test_advance_cannot_republish_an_old_refusal env () =
   let module Exact = Agent_core.Exact_output in
@@ -349,6 +397,8 @@ let test_advance_cannot_republish_an_old_refusal env () =
       let at = match failed_at with
         | None -> fail "expected a finished HTTP attempt"
         | Some at -> Float.succ at in
+      check bool "the advance callback sees the refusal" true
+        (Option.is_some (Backpressure.candidate_backpressure ~now:at ~candidate:(candidate primary)));
       seen := Some at;
       Backpressure.note_candidate_success_at ~candidate:(candidate primary)
         ~started_at:at ~answered_at:at;
@@ -358,7 +408,6 @@ let test_advance_cannot_republish_an_old_refusal env () =
     check bool "the callback observed the first refusal" true (Option.is_some !seen);
     check bool "callback controls the advance" (not stop) (Result.is_ok result);
     check int "each actual generation ran once" (if stop then 1 else 2) (Atomic.get server.posts);
-    Lane.observe ~resolved result;
     let now = Unix.gettimeofday () in
     check bool "the old refusal cannot reappear at flow completion" true
       (Option.is_none (Backpressure.candidate_backpressure ~now ~candidate:(candidate primary)));
@@ -386,7 +435,6 @@ let test_http_payment_records_account_and_provider_reset env () =
         let result = execute_first_slot env resolved
           ~validate:(fun _ -> Agent_core.Exact_output.Accept ()) in
         check bool "actual payment refusal ends the single-candidate flow" true (Result.is_error result);
-        Lane.observe ~resolved result;
         let after = Unix.gettimeofday () in
         let scope = runtime_scope primary in
         check bool "the declared slots share account quota authority" true
@@ -424,27 +472,23 @@ let test_http_structured_403_records_quota env () =
     (fun ~server resolved ->
       let result = execute_first_slot env resolved
         ~validate:(fun _ -> Agent_core.Exact_output.Accept ()) in
-      let check_quota result =
-        Lane.observe ~resolved result;
+      let check_quota () =
         let scope = runtime_scope secondary in
         match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
         | Some { cause = Refused Provider_quota_refused; rest = Observed_until _ } -> ()
         | _ -> fail "a structured 403 should record provider quota"
       in
-      check_quota result;
+      check_quota ();
       (* The transport promotes structured 403 to a typed Hard_quota.
          Also exercise a direct refusal with the same dispatch evidence. *)
       Runtime_quota_window.reset_for_testing ();
       let module Exact = Agent_core.Exact_output in
       (match result with
        | Error (Exact.Flow_execution_terminal
-           { cause = Exact.Flow_exact_execution_failed { candidate; cause; evidence }
-           ; prior_rejections }) ->
-         let cause = { cause with Exact.cause = Exact.Provider_response_refused
-           { refusal = Exact.Payment_required; http_status = 403; retry_after_s = None } } in
-         check_quota (Error (Exact.Flow_execution_terminal
-           { cause = Exact.Flow_exact_execution_failed { candidate; cause; evidence }
-           ; prior_rejections }))
+           { cause = Exact.Flow_exact_execution_failed { candidate; _ }; _ }) ->
+         Lane.For_testing.note_failure ~resolved candidate (Exact.Provider_response_refused
+           { refusal = Exact.Payment_required; http_status = 403; retry_after_s = None });
+         check_quota ()
        | _ -> fail "expected an HTTP failure receipt");
       check int "one HTTP refusal" 1 (Atomic.get server.posts))
 
@@ -464,7 +508,6 @@ let test_http_answer_clears_undated_account_before_semantic_validation env () =
           if reject then Agent_core.Exact_output.Reject_and_advance "domain rejected the answer"
           else Agent_core.Exact_output.Accept ()) in
         check bool "actual response has the expected semantic result" (not reject) (Result.is_ok result);
-        Lane.observe ~resolved result;
         let now = Unix.gettimeofday () in
         check bool "actual answer clears candidate rate and old Fleet mark" true
           (Option.is_none (Backpressure.candidate_backpressure ~now ~candidate:(candidate primary)));
@@ -486,27 +529,24 @@ let test_typed_quota_uses_actual_generation_dispatch_receipt env () =
       (fun ~server resolved ->
         let module Exact = Agent_core.Exact_output in
         let result = execute_first_slot env resolved ~validate:(fun _ -> Exact.Accept ()) in
-        let substituted = match result with
+        (match result with
           | Error (Exact.Flow_execution_terminal
-              {cause=Exact.Flow_exact_execution_failed {candidate;cause;evidence};prior_rejections}) ->
+              {cause=Exact.Flow_exact_execution_failed {candidate;cause;evidence};_}) ->
             let dispatch = Exact.flow_evidence_generation_dispatch evidence in
             check bool "actual evidence has the expected dispatch fact" (not unreachable)
               (match dispatch with Exact.Generation_dispatch_started -> true | Exact.No_generation_dispatch -> false);
             check int "the actual receipt retains its generation count" (if unreachable then 0 else 1)
               (Exact.receipt_dispatch_count cause.receipt);
-            let cause = {cause with Exact.cause=Exact.Completion_failed
+            Lane.For_testing.note_failure ~resolved candidate (Exact.Completion_failed
               {error=Llm_provider.Http_client.ProviderFailure
-                 {kind=Hard_quota {retry_after=None};message="typed quota fixture port"};dispatch}} in
-            Error (Exact.Flow_execution_terminal
-              {cause=Exact.Flow_exact_execution_failed {candidate;cause;evidence};prior_rejections})
+                 {kind=Hard_quota {retry_after=None};message="typed quota fixture port"};dispatch})
           | Ok _ | Error (Exact.Flow_execution_terminal
               {cause=(Exact.Flow_attempt_already_started _ | Exact.Flow_attempt_start_failed _
                 | Exact.Flow_measurement_start_failed _ | Exact.Flow_before_measurement_dispatch_callback_failed _
                 | Exact.Flow_measurement_terminal_callback_failed _ | Exact.Flow_before_dispatch_callback_failed _
                 | Exact.Flow_before_advance_callback_failed _ | Exact.Flow_candidates_exhausted _);_})
           | Error (Exact.Flow_semantic_candidates_exhausted _) ->
-            fail "fixture did not produce an actual generation failure receipt" in
-        Lane.observe ~resolved substituted;
+            fail "fixture did not produce an actual generation failure receipt");
         check bool "only dispatched typed quota records account authority" (not unreachable)
           (Runtime_quota_window.is_exhausted ~scope:(runtime_scope primary) ~now:(Unix.gettimeofday ()));
         check bool "typed quota creates no ownerless Fleet failure" true
@@ -527,7 +567,7 @@ let test_http_credential_refusal_records_operator_observation env () =
           (Runtime_credential_refusal.refused_at ~scope);
         let before = Unix.gettimeofday () in
         let result = execute_first_slot env resolved ~validate:(fun _ -> Agent_core.Exact_output.Accept ()) in
-        Lane.observe ~resolved result;
+        check bool "the provider refused generation" true (Result.is_error result);
         let after = Unix.gettimeofday () in
         (match Runtime_credential_refusal.refused_at ~scope with
          | Some at ->
@@ -564,6 +604,10 @@ let () =
         test_case "old success does not clear new account rest" `Quick
           (test_rebound_account_observation env ~rate_limited:false) ];
       "HTTP account observations", [
+        test_case "a refusal survives cancellation of the next dispatch" `Quick
+          (test_cancel_after_advance env);
+        test_case "an answer survives a raising consumer" `Quick
+          (test_raising_consumer env);
         test_case "a completed refusal cannot cross an intervening success" `Quick
           (test_advance_cannot_republish_an_old_refusal env);
         test_case "actual payment refusal records account and provider reset" `Quick

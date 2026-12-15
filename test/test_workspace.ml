@@ -113,7 +113,7 @@ let backlog_recovery_path config =
   Workspace.backlog_path config ^ ".last-good"
 
 let workspace_config tmp_dir =
-  Unix.putenv "MASC_BASE_PATH" tmp_dir;
+  Masc_test_deps.adopt_workspace tmp_dir;
   Workspace.default_config tmp_dir
 
 let test_init_creates_folder () =
@@ -3026,10 +3026,11 @@ let test_backlog_commit_uses_its_own_workspace_lease () =
   with_test_env (fun outer ->
     ignore (Workspace.add_task outer ~title:"scoped" ~priority:1
       ~description:"initial");
-    let saved_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
     let inner_dir = temp_workspace_dir () in
-    let inner = workspace_config inner_dir in
-    Option.iter (Unix.putenv "MASC_BASE_PATH") saved_base_path;
+    let inner =
+      Masc_test_deps.with_workspace inner_dir (fun () ->
+        Workspace.default_config inner_dir)
+    in
     let _ = Workspace.init inner ~agent_name:None in
     Fun.protect
       ~finally:(fun () ->
@@ -3074,11 +3075,11 @@ let test_backlog_commit_through_an_alias_path_uses_the_held_lease () =
     Fun.protect
       ~finally:(fun () -> try Unix.unlink link with Unix.Unix_error _ -> ())
       (fun () ->
-        let saved_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
         let alias =
-          { (workspace_config link) with Workspace_utils.lock_expiry_minutes = 0 }
+          Masc_test_deps.with_workspace link (fun () ->
+            { (Workspace.default_config link) with
+              Workspace_utils.lock_expiry_minutes = 0 })
         in
-        Option.iter (Unix.putenv "MASC_BASE_PATH") saved_base_path;
         ignore (backlog_lock_backend alias : Backend.FileSystem.t);
         Alcotest.(check string) "the link names the same backlog lock key"
           (backlog_lock_key config) (backlog_lock_key alias);

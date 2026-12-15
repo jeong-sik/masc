@@ -14,11 +14,14 @@ type for_person =
 let refusals : (Runtime_quota_window.scope, refusal * float) Hashtbl.t = Hashtbl.create 4
 
 (* The scopes a refusal only a person can clear holds, beside [refusals] and
-   under the same lock, with the time of that refusal. It is written only with
-   a refusal the table keeps, so it is never newer than the last refusal. A
-   later reasonless refusal replaces the last refusal and leaves the hold, so
-   an answer releases the hold by the hold's own time: an answer noted late,
-   after a newer reasonless refusal, still releases the older 401. *)
+   under the same lock, with the time of that refusal. A hold is the latest
+   such refusal noted after the last answer. It reads the answers as the table
+   does, but not the table's last refusal, which a newer reasonless refusal
+   may be: a 401 reported late, behind that refusal, still holds. So the hold
+   ends the same whatever order the reports arrive in. Its time is never later
+   than the last refusal's, so an answer that releases the last refusal
+   releases the hold; an answer between a 401 and a newer reasonless refusal
+   releases the hold alone. *)
 let held : (Runtime_quota_window.scope, for_person * float) Hashtbl.t = Hashtbl.create 4
 let mu = Stdlib.Mutex.create ()
 
@@ -34,19 +37,22 @@ module Settled = Runtime_scope_answers.Make (Scope)
    so a note reports to the rest observer as the other standing stores do. *)
 let note_refused ~scope ~at refusal =
   Stdlib.Mutex.protect mu (fun () ->
-    let kept =
-      match refusal, Hashtbl.find_opt refusals scope with
-      | _, _ when not (Answers.after_answer scope at && Settled.eligible scope at) -> false
-      | _, Some (_, held_at) when Float.compare at held_at < 0 -> false
-      | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> false
-      | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
-      | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
-        Hashtbl.replace refusals scope (refusal, at);
-        true
+    let admitted = Answers.after_answer scope at && Settled.eligible scope at in
+    (match refusal, Hashtbl.find_opt refusals scope with
+     | _, _ when not admitted -> ()
+     | _, Some (_, held_at) when Float.compare at held_at < 0 -> ()
+     | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
+     | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
+     | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
+       Hashtbl.replace refusals scope (refusal, at));
+    let hold cause =
+      match Hashtbl.find_opt held scope with
+      | Some (_, hold_at) when Float.compare at hold_at < 0 -> ()
+      | Some (_ : for_person * float) | None -> Hashtbl.replace held scope (cause, at)
     in
-    match kept, refusal with
-    | true, Credential_rejected -> Hashtbl.replace held scope (Rejected_credential, at)
-    | true, Every_request_refused -> Hashtbl.replace held scope (Refused_smallest_request, at)
+    match admitted, refusal with
+    | true, Credential_rejected -> hold Rejected_credential
+    | true, Every_request_refused -> hold Refused_smallest_request
     | true, Refused_without_reason
     | false, (Credential_rejected | Refused_without_reason | Every_request_refused) -> ());
   Runtime_candidate_backpressure.notify_rest_recorded ()

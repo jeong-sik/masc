@@ -84,12 +84,14 @@ type for_person =
 
 val held_for_person : scope:Runtime_quota_window.scope -> for_person option
 (** Whether [scope] needs a person. A [Credential_rejected] or
-    [Every_request_refused] that {!note_refused} keeps, or a refused smallest
-    request, holds the scope, and the kind follows the latest of them. A
-    refusal the table ignores as delayed holds nothing. An answer noted at or
-    after the refusal that set the hold ({!note_answered_at},
-    {!note_answered}) releases it, and so does a probe answer
-    ({!probe_answered}). A [Refused_without_reason] neither holds nor
+    [Every_request_refused] noted after the scope's last answer, or a refused
+    smallest request, holds the scope; the latest of them holds it and names
+    the kind. A refusal noted before the last answer holds nothing. The hold
+    does not follow the last refusal: a 401 reported after a newer reasonless
+    refusal still holds, so the hold ends the same whatever order the reports
+    arrive in. An answer noted at or after the refusal that holds
+    ({!note_answered_at}, {!note_answered}) releases it, and so does a probe
+    answer ({!probe_answered}). A [Refused_without_reason] neither holds nor
     releases: a 400 after a 401 leaves the scope held until an answer after
     the 401, and a 400 alone does not hold it. The last refusal alone cannot
     tell these apart once several changes are read at once, which is why the

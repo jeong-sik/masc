@@ -20,7 +20,8 @@ type alert =
       { scope_id : string
       ; runtime_ids : string list
             (** The runtimes that use the account, as the operator named
-                them: [scope_id] is opaque, so these say which account. *)
+                them, sorted: [scope_id] is opaque, so these say which
+                account. *)
       ; cause : account_cause
       }
       (** One per account scope, however many runtimes share it. *)
@@ -53,7 +54,8 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
     ({!Keeper_registry.is_running}); a stopped Keeper does not dispatch. A
     Keeper's start, stop or restart wakes no reader: the list a reader reads
     then counts it, and the server's notice of the change waits for the next
-    rest, commit or stated release. *)
+    rest, commit or stated release. A key file removed or restored with no
+    commit is read the same way. *)
 
 val equal : alert -> alert -> bool
 

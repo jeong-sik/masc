@@ -189,6 +189,36 @@ let test_a_hold_goes_with_the_time_of_its_own_refusal () =
   check accounts "a 401 noted before the last answer" [] (accounts_needing_a_person ~config)
 ;;
 
+(* Reports can reach the table in any order, and the hold ends the same: the
+   latest 401 that no answer has met holds the account, here the one at 15. *)
+let test_a_hold_ends_the_same_whatever_order_the_reports_arrive_in () =
+  let module R = Runtime_credential_refusal in
+  let in_time_order =
+    [ `Refused (10., R.Credential_rejected); `Answered 12.
+    ; `Refused (15., R.Credential_rejected); `Refused (20., R.Refused_without_reason) ]
+  and out_of_order =
+    [ `Refused (10., R.Credential_rejected); `Refused (20., R.Refused_without_reason)
+    ; `Refused (15., R.Credential_rejected); `Answered 12. ]
+  in
+  List.iter
+    (fun (name, reports) ->
+       with_runtime @@ fun ~config ->
+       let scope = scope_of own_id in
+       List.iter
+         (function
+           | `Refused (at, refusal) -> R.note_refused ~scope ~at refusal
+           | `Answered at -> R.note_answered_at ~answered_at:at ~scope)
+         reports;
+       let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ] in
+       check accounts (name ^ ": the 401 at 15 holds it") held (accounts_needing_a_person ~config);
+       R.note_answered_at ~answered_at:14. ~scope;
+       check accounts (name ^ ": an answer before 15 leaves it") held
+         (accounts_needing_a_person ~config);
+       R.note_answered_at ~answered_at:15. ~scope;
+       check accounts (name ^ ": an answer at 15 releases it") [] (accounts_needing_a_person ~config))
+    [ "in time order", in_time_order; "out of order", out_of_order ]
+;;
+
 (* The cases a last-refusal read cannot tell apart once several changes reach
    the reader in one wake. *)
 let test_a_reasonless_refusal_holds_no_account_by_itself () =
@@ -314,6 +344,8 @@ let () =
             test_a_probe_answer_releases_only_the_refusal_it_observed
         ; test_case "a hold goes with the time of its own refusal" `Quick
             test_a_hold_goes_with_the_time_of_its_own_refusal
+        ; test_case "a hold ends the same whatever order the reports arrive in" `Quick
+            test_a_hold_ends_the_same_whatever_order_the_reports_arrive_in
         ; test_case "a reasonless refusal holds no account by itself" `Quick
             test_a_reasonless_refusal_holds_no_account_by_itself
         ; test_case "a payment refusal raises no alert" `Quick

@@ -102,6 +102,7 @@
   (re_export masc.json_field)
   (re_export masc.keeper_cost_coverage)
   (re_export masc.keeper_efficiency)
+  (re_export masc.keeper_fork)
   (re_export masc.keeper_hooks_agent_core_types)
   (re_export masc.keeper_sandbox_image)
   (re_export masc.lockfree_atomic)

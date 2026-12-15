@@ -262,6 +262,8 @@ val reconcile_spent_selection
     terminal operations continue individually. The first incompatible ready
     HITL input fences later HITL inputs for this turn; unready inputs do not.
     Each member keeps its own exact grant and continuation receipt.
+    A readable fork completion gets one turn on its exact original route.
+    An unreadable fork remains pending and does not reserve the batch.
     Scheduled requests without result delivery share the unrouted general batch;
     they cannot remove another source's captured reply route. Requests
     with result delivery share a batch only with scheduled requests for the same

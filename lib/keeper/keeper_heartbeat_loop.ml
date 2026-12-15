@@ -994,7 +994,9 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
       | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None)
     stimuli in
   match resolutions with
-  | [] when not proactive_warmup_elapsed -> Ok Keeper_hitl_resolution_batch.empty
+  | [] when not proactive_warmup_elapsed
+            || List.exists (fun s -> Option.is_some (Keeper_event_queue.fork_completion s)) stimuli ->
+    Ok Keeper_hitl_resolution_batch.empty
   | [] -> Ok (Option.fold ~none:Keeper_hitl_resolution_batch.empty
       ~some:Keeper_hitl_resolution_batch.singleton (peek ()))
   | _ :: _ -> Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions

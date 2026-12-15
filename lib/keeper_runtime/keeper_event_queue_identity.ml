@@ -747,11 +747,13 @@ let admission_identity (stimulus : stimulus) =
   (* A cable chooses when its event wakes the Keeper, and two cables or two
      passes can deliver one event with different wakes. The event is still one
      row: the first admitted row stays, with its wake. *)
-  | Patchbay_event _ -> { identity with id_urgency = Normal }
+  (* The operator can change a queued result's urgency before the producer
+     receives its ACK. A replay preserves that decision. *)
+  | Patchbay_event _ | Fork_completed _ -> { identity with id_urgency = Normal }
   | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Fork_completed _
+  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _
   | Task_outcome _ -> identity
 ;;
 

@@ -10,6 +10,13 @@ let find ~base_path =
   Option.bind (Paths.find_opt (key base_path) (Atomic.get cells)) Atomic.get
 ;;
 
+let panel_claimed ~base_path ~keeper ~event =
+  let store = Option.map Keeper_fork_runner.store (find ~base_path) in
+  Keeper_fork_store.panel_claimed store ~directory:(Common.masc_dir_from_base_path ~base_path)
+    ~keeper ~event
+  |> Result.map_error Keeper_fork_store.describe
+;;
+
 let start ~sw ~base_path store hooks =
   Eio.Switch.check sw;
   let path = key base_path in

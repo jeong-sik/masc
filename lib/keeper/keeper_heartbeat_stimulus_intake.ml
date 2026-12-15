@@ -910,11 +910,13 @@ let reconcile_spent_selection ~config ~keeper_name selection =
 type intake_source_scope =
   | General_sources
   | Routed_attention
+  | Fork_delivery
   | Unrouted_scheduled_work
   | Scheduled_delivery of Keeper_continuation_channel.t
 
 let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   match selection.source.payload with
+  | Keeper_event_queue.Fork_completed _ -> Fork_delivery
   | Keeper_event_queue.Schedule_due { result_delivery = None; _ } -> Unrouted_scheduled_work
   | Keeper_event_queue.Schedule_due { result_delivery = Some channel; _ } ->
     Scheduled_delivery channel
@@ -931,12 +933,18 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ ->
+  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ ->
     match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
     | None -> General_sources
     | Some _ -> Routed_attention
 
 let merge_source_scope left right = match left,right with
+  (* A successful read admits just this pocket. Two occurrences can name
+     the same destination yet belong to different source turns. *)
+  | Fork_delivery, (General_sources | Routed_attention | Unrouted_scheduled_work
+                   | Scheduled_delivery _ | Fork_delivery)
+  | (General_sources | Routed_attention | Unrouted_scheduled_work | Scheduled_delivery _),
+    Fork_delivery -> None
   | General_sources, General_sources -> Some General_sources
   | General_sources, Routed_attention | Routed_attention, General_sources
   | Routed_attention, Routed_attention -> Some Routed_attention
@@ -1317,12 +1325,7 @@ let intake
                  , Some (selection, Pending_selection_failed
                      ("failed to acknowledge obsolete completion rejection: " ^ message)) ))
             | Stimulus_fork_unavailable (id,detail) ->
-              let error = Fork_result_unavailable (id,detail) in
-              Log.Keeper.warn "turn entry: retaining unavailable fork result keeper=%s: %s"
-                keeper_name (event_queue_intake_error_to_string error);
-              let first_withdrawn = match first_withdrawn with
-                | None -> Some (selection,error) | Some _ as kept -> kept in
-              loop remaining observations_rev selections_rev first_withdrawn rest
+              retain_for_retry (Fork_result_unavailable (id,detail))
             | Stimulus_job_unavailable (job_id,error) ->
               let error = Job_result_unavailable (job_id,error) in
               Log.Keeper.warn "turn entry: retaining unavailable job result keeper=%s: %s"

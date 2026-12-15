@@ -33,6 +33,10 @@ let roundtrip () =
   (match ok (State.plan_admission Unique_post_id {source with arrived_at=3.} state) with
    | Accounted_for -> ()
    | Admit _ -> Alcotest.fail "replay made a second pocket");
+  let reprioritized = insert {source with urgency=Low} State.empty in
+  (match ok (State.plan_admission Unique_post_id source reprioritized) with
+   | Accounted_for -> ()
+   | Admit _ -> Alcotest.fail "priority change split one receipt");
   let other = {completion with fk_channel = Keeper_continuation_channel.unrouted "changed"} in
   check "changed destination conflicts"
     (Result.is_error (State.plan_admission Unique_post_id (stimulus other) state));

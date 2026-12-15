@@ -62,4 +62,10 @@ val add_routes :
 (** Register the [GET /api/v1/artifacts/<sha256>] route on
     [router], plus binary-safe [GET /api/v1/artifact-bytes/<sha256>]. Exact
     bytes require a token-bound operator credential; a content digest is not
-    an authorization capability. Returns the augmented router. *)
+    an authorization capability. Also registers
+    [GET /api/v1/keeper-tool-result-artifacts/<keeper>?execution_id=…], which
+    pages the artifact a Keeper's recorded tool result names, without a digest
+    in the request. It needs the operator permission and also the right to
+    read that Keeper's private records ([Private_read]), because the body is
+    not redacted. The response is [private, no-store]. Returns the augmented
+    router. *)

@@ -2562,7 +2562,13 @@ export function parseKeeperLiveObserverEvent(
 export interface FetchKeeperToolResultOptions {
   readonly offset?: number
   readonly sourceId?: string
+  /** `artifact` asks the operator route for the artifact a recorded stored
+   *  reference names. The request still names only the execution. */
+  readonly original?: 'artifact'
 }
+
+const KEEPER_TOOL_RESULT_ROUTE = '/tool-result'
+const KEEPER_TOOL_RESULT_ARTIFACT_ROUTE = '/api/v1/keeper-tool-result-artifacts/'
 
 export function fetchKeeperToolResultApi(
   keeper: string,
@@ -2582,8 +2588,11 @@ export function fetchKeeperToolResultApi(
   if (opts?.sourceId && opts.sourceId.trim().length > 0) {
     params.set('source_id', opts.sourceId.trim())
   }
+  const route = opts?.original === 'artifact'
+    ? `${KEEPER_TOOL_RESULT_ARTIFACT_ROUTE}${encodeURIComponent(keeper)}`
+    : `/api/v1/keepers/${encodeURIComponent(keeper)}${KEEPER_TOOL_RESULT_ROUTE}`
   return apiGet<KeeperToolResultResponse>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-result?${params.toString()}`,
+    `${route}?${params.toString()}`,
     {
       signal,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,

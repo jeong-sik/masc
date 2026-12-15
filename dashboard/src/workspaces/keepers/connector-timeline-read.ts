@@ -1,6 +1,6 @@
 import { currentSessionEpoch } from '../../core/auth'
 import { err } from '../../lib/result'
-import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
+import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keepers-api'
 import { connectorCalls, type TimelineCall, type TimelineCallSummary, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 
 export interface KeeperCalls {
@@ -78,7 +78,9 @@ export async function readConnectorCalls(
 }
 
 type FirstPage = Awaited<ReturnType<typeof fetchKeeperToolResultApi>>
-export type ReadTimelinePage = (keeper: string, execution: string, bytes: number, signal: AbortSignal) => Promise<FirstPage>
+export type ReadTimelinePage = (
+  keeper: string, execution: string, bytes: number, signal: AbortSignal, opts?: FetchKeeperToolResultOptions,
+) => Promise<FirstPage>
 
 export interface TimelineReader {
   readonly read: ReadTimelinePage
@@ -110,9 +112,11 @@ export function timelinePageReader(scope: AbortSignal, read = fetchKeeperToolRes
       task.controller.abort()
     }
   }
-  async function original(keeper: string, execution: string, bytes: number, signal: AbortSignal): Promise<FirstPage> {
+  async function original(
+    keeper: string, execution: string, bytes: number, signal: AbortSignal, opts?: FetchKeeperToolResultOptions,
+  ): Promise<FirstPage> {
     try {
-      const response = await read(keeper, execution, bytes, signal)
+      const response = await read(keeper, execution, bytes, signal, opts)
       if (ended() || signal.aborted) return cancelled
       if (response.ok && response.value.executionId !== execution) {
         return failure('decode', '호출과 결과의 실행 ID가 다릅니다.')
@@ -122,10 +126,10 @@ export function timelinePageReader(scope: AbortSignal, read = fetchKeeperToolRes
       return ended() || signal.aborted ? cancelled : failure('network', '원본 결과를 읽지 못했습니다.')
     }
   }
-  const request: ReadTimelinePage = async (keeper, execution, bytes, signal) => {
+  const request: ReadTimelinePage = async (keeper, execution, bytes, signal, opts) => {
     const stale = () => signal.aborted || ended()
     if (stale()) return cancelled
-    const key = JSON.stringify([keeper, execution, bytes])
+    const key = JSON.stringify([keeper, execution, bytes, opts?.original ?? null])
     const receive = async (page: Promise<FirstPage>) => {
       const response = await page
       return stale() ? cancelled : response
@@ -153,7 +157,7 @@ export function timelinePageReader(scope: AbortSignal, read = fetchKeeperToolRes
       if (started) return receive(started)
       const controller = new AbortController()
       pending.set(key, { keeper, execution, controller })
-      const page = original(keeper, execution, bytes, AbortSignal.any([scope, controller.signal]))
+      const page = original(keeper, execution, bytes, AbortSignal.any([scope, controller.signal]), opts)
       pages.set(key, page)
       const response = await page
       if (pages.get(key) !== page) return cancelled

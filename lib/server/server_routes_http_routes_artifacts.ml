@@ -87,6 +87,10 @@ let blob_response ~base_path ~sha256 =
           ]
       , `Service_unavailable )
 
+(* Pages the artifact a Keeper's recorded tool result names. The request names
+   the Keeper and the execution; the digest comes from the server's record. *)
+let keeper_tool_result_artifact_prefix = "/api/v1/keeper-tool-result-artifacts/"
+
 let add_routes router =
   router
   |> Server_route.prefix_get (Server_route.Token_permission artifact_read_permission) "/api/v1/artifacts/" (fun state _agent_name request reqd ->
@@ -153,3 +157,24 @@ let add_routes router =
                      sha256 (Tool_blob_store.fetch_error_to_string error);
                    respond_json_value_with_cors ~status:`Service_unavailable request reqd
                      (`Assoc [ "error", `String "tool blob read failed" ]))))
+  |> Server_route.prefix_get (Server_route.Token_permission artifact_read_permission)
+       keeper_tool_result_artifact_prefix (fun state _agent_name request reqd ->
+         let config = Mcp_server.workspace_config state in
+         match extract_path_param ~prefix:keeper_tool_result_artifact_prefix
+                 (Http.Request.path request) with
+         | None ->
+           respond_json_value_with_cors ~status:`Bad_request request reqd
+             (`Assoc [ "error", `String "keeper path parameter required" ])
+         | Some keeper ->
+           (* The operator permission opens the artifact routes. The body here
+              is a Keeper's private record, so the caller must also be allowed
+              to read that Keeper's private records, as on the redacted view. *)
+           Server_auth_gate_wrappers.with_keeper_access reqd
+             ~scope:Server_auth_context.Private_read ~keeper (fun () ->
+               let status, json =
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   Server_keeper_tool_result.artifact_response ~config ~keeper request)
+               in
+               respond_no_store_json_value
+                 ~cors:(admitted_cors_headers request)
+                 ~status:(status :> Httpun.Status.t) request reqd json))

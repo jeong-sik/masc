@@ -19,7 +19,8 @@ import { asRecord } from '../../lib/json-coerce'
 import { isWorkspaceMediaSha256 } from '../../lib/keeper-media'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { prettyFormatPayload } from './chat-blocks'
-import { fetchKeeperToolResultApi } from './keepers-api'
+import type { Result } from '../../lib/result'
+import { fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keepers-api'
 import type { KeeperToolResultResponse } from './types'
 import { continuedPresentation, type ToolPresentationPage } from './tool-result-presentation'
 
@@ -48,6 +49,11 @@ export interface ToolResultState {
   readonly loadingMore?: boolean
   readonly loadMoreError?: string | null
   readonly loadMoreConflict?: boolean
+  /** The pages come from the operator route for the artifact a stored
+   *  reference names; continuations must use the same route. */
+  readonly original?: 'artifact'
+  /** The recorded page is a stored reference whose artifact could not be read. */
+  readonly storedError?: string
 }
 
 export function formatByteSize(bytes: number): string {
@@ -73,6 +79,46 @@ export function storedResultLabel(value: unknown): string | undefined {
   }
   return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0
     ? '저장 참조 · ' + formatByteSize(bytes) : undefined
+}
+
+/** One first-page read. The timeline's reader and the plain fetch both fit. */
+export type ToolResultRead = (
+  keeper: string, execution: string, bytes: number, signal: AbortSignal, opts?: FetchKeeperToolResultOptions,
+) => Promise<Result<KeeperToolResultResponse, ApiError>>
+
+/** A recorded original that is exactly one stored-result reference stands for
+ *  the artifact it names. Ask the operator route for it through `read`, so a
+ *  timeline's limiter and cache apply. The request names the execution only:
+ *  a digest inside a result grants no read. Any other recorded page, and any
+ *  failure, leaves the recorded page in place, with the reason when the
+ *  artifact could not be read. */
+export async function readStoredOriginal(params: {
+  readonly read: ToolResultRead
+  readonly keeperName: string
+  readonly executionId: string
+  readonly recorded: ToolResultState
+  readonly signal: AbortSignal
+}): Promise<ToolResultState> {
+  const { read, keeperName, executionId, recorded, signal } = params
+  if (recorded.status !== 'loaded' || recorded.eof !== true || recorded.original !== undefined
+    || storedResultLabel(recorded.rawContent) === undefined) return recorded
+  const res = await read(keeperName, executionId, TOOL_RESULT_PAGE_BYTES, signal, { original: 'artifact' })
+  if (!res.ok) {
+    if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return recorded
+    return { ...recorded, storedError: `저장된 원본을 불러오지 못했습니다 (${res.error.message})` }
+  }
+  const next = applyToolResultPage(undefined, res.value, { original: 'artifact' })
+  if (next.status === 'pending') {
+    return { ...recorded, storedError: '이 호출이 속한 턴이 끝나면 저장된 원본을 읽을 수 있습니다.' }
+  }
+  if (next.status !== 'loaded') {
+    return { ...recorded, storedError: `저장된 원본을 읽을 수 없습니다 (${next.detail ?? next.status})` }
+  }
+  // A page that is still a reference means the server did not resolve it.
+  if (storedResultLabel(next.rawContent) !== undefined) {
+    return { ...recorded, storedError: '서버가 저장 참조를 풀지 못했습니다.' }
+  }
+  return next
 }
 
 export function formatToolResultProgress(state: ToolResultState | undefined): string | null {
@@ -102,7 +148,7 @@ export function isLongToolOutput(text: string | undefined): boolean {
 export function applyToolResultPage(
   prev: ToolResultState | undefined,
   response: KeeperToolResultResponse,
-  opts?: { readonly append?: boolean },
+  opts?: { readonly append?: boolean; readonly original?: 'artifact' },
 ): ToolResultState {
   const append = opts?.append === true
 
@@ -176,6 +222,7 @@ export function applyToolResultPage(
         eof: response.eof,
         encoding: response.encoding,
         isBinary: true,
+        original: prev.original,
         pagesLoaded: (prev.pagesLoaded ?? 1) + 1,
         loadingMore: false,
         loadMoreError: null,
@@ -202,6 +249,7 @@ export function applyToolResultPage(
       eof: response.eof,
       encoding: response.encoding,
       isBinary: false,
+      original: prev.original,
       pagesLoaded: (prev.pagesLoaded ?? 1) + 1,
       loadingMore: false,
       loadMoreError: null,
@@ -229,6 +277,7 @@ export function applyToolResultPage(
     eof: response.eof,
     encoding: response.encoding,
     isBinary,
+    original: opts?.original,
     pagesLoaded: 1,
     loadingMore: false,
     loadMoreError: null,
@@ -328,7 +377,7 @@ export async function fetchToolResultContinuation(params: {
       executionId,
       TOOL_RESULT_PAGE_BYTES,
       signal,
-      { offset: nextOffset, sourceId: state.sourceId },
+      { offset: nextOffset, sourceId: state.sourceId, original: state.original },
     )
     if (signal.aborted || !isCurrent()) return state
     if (!res.ok) {

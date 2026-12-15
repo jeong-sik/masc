@@ -1,0 +1,11 @@
+(rule
+ (targets candle_ledger_graphql_t.ml candle_ledger_graphql_t.mli)
+ (deps candle_ledger_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets candle_ledger_graphql_j.ml candle_ledger_graphql_j.mli)
+ (deps candle_ledger_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

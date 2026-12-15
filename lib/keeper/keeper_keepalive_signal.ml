@@ -121,7 +121,7 @@ let format_since_last_scheduled_autonomous = function
 (* ── KeeperHeartbeatLaws.v runtime guards (Cycle 43) ──────────────────
 
    Runtime guard helpers that mirror the honest actions of
-   [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] ([tla_hb_step]).
+   [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] ([hb_step]).
    Each helper routes its assertion through
    [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"], so an [Assert_failure]
    increments the [Otel_metric_store] violation counter and re-raises. The

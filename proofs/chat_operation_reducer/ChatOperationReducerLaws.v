@@ -1,7 +1,6 @@
 (** Formally verified laws for MASC [Keeper_chat_operation] and
     [Keeper_chat_operation_reducer], paired with constructive single-Keeper
-    and 2-Keeper / 3-operation fleet mechanizations replacing the former
-    [KeeperOwnerOperation.tla].
+    and two-Keeper models for scheduling and restart.
 
     Scope of extracted OCaml code:
     - [failure_kind] (8 closed kinds) and [all_failure_kinds]
@@ -16,21 +15,21 @@
     Proof-only models (not extracted):
     - Symbolic operation record transition [sym_apply] proving immutable field
       preservation and terminal input scrubbing.
-    - Composite 2-operation single-Keeper [tla_koo_step] driven directly by
+    - Composite 2-operation single-Keeper [koo_step] driven directly by
       [decide_command Role_standalone] and [effect_next_state], proving
       [SingleRunning], [TerminalImmutable], [RestartNoRequeue],
       [FifoExceptMove], and [ExecutionUsesLatestInput] over unbounded [nat]
       sequence and version numbers, plus non-vacuous refutations of
       [StartBuggy] (stale prepared input), FIFO inversion (missing [IsHead]),
       and double-start (missing [NoRunning]).
-    - Full 2-Keeper / 3-operation fleet [tla_koo_fleet_step] ([O1, O2] on [K1]
+    - Full 2-Keeper / 3-operation fleet [koo_fleet_step] ([O1, O2] on [K1]
       and [O3] on [K2], synchronized unbounded [nextSequence], and exclusively
       fleet-wide [Restart]), proving all 5 safety invariants across the fleet
       plus concurrent cross-Keeper [Running] reachability and simultaneous
       fleet-wide [Restart] failure.
     - [Cmd_requeue_continuation] is proved in the reducer decision laws (1-10)
       and symbolic record law (11) for multi-turn live continuation; it is
-      intentionally absent from [tla_koo_step] / [tla_koo_fleet_step] because
+      intentionally absent from [koo_step] / [koo_fleet_step] because
       crash [Restart] is modeled as terminal [Failed] ([RestartNoRequeue]). *)
 
 From Coq Require Import Bool List Arith Lia.
@@ -734,7 +733,7 @@ Proof.
       inversion Hdec; reflexivity.
 Qed.
 
-(** * 5. Composite 2-operation [KeeperOwnerOperation.tla] model (Theorems 12-15, proof-only) *)
+(** * 5. Two operations on one Keeper (Theorems 12-15, proof-only) *)
 
 Inductive slot_id : Type :=
 | Slot_a
@@ -809,13 +808,12 @@ Definition koo_restart_slot (sl : koo_slot) : koo_slot :=
     end
   end.
 
-(** Valid per-Keeper scheduling steps mirroring [KeeperOwnerOperation.tla]
-    [Next], with every non-absent status transition delegated through the
+(** Per-Keeper scheduling delegates every existing operation transition to the
     extracted [decide_command Role_standalone] and [effect_next_state]. *)
-Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
+Inductive koo_step : koo_state -> koo_state -> Prop :=
 | Koo_submit : forall s id,
     ks_status (koo_get s id) = Koo_absent ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op St_queued)
@@ -830,7 +828,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
 | Koo_edit : forall s id cur eff,
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_edit_queued true) = Outcome_ok eff ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -845,7 +843,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
 | Koo_move_to_end : forall s id cur eff,
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_move_queued true) = Outcome_ok eff ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -860,7 +858,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
 | Koo_cancel : forall s id cur eff,
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_cancel_queued true) = Outcome_ok eff ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -875,7 +873,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
 | Koo_prepare : forall s id,
     koo_is_head s id ->
     koo_no_running s ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (ks_status (koo_get s id))
@@ -892,7 +890,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
     koo_no_running s ->
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_start true) = Outcome_ok eff ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -907,7 +905,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
 | Koo_finish_succeed : forall s id cur eff,
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_succeed_running true true) = Outcome_ok eff ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -922,7 +920,7 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
 | Koo_finish_fail : forall s id cur eff,
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_fail_running true true) = Outcome_ok eff ->
-    tla_koo_step s
+    koo_step s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -936,20 +934,20 @@ Inductive tla_koo_step : koo_state -> koo_state -> Prop :=
          (koo_next_seq s))
 | Koo_restart : forall s id,
     ks_status (koo_get s id) = Koo_op St_running ->
-    tla_koo_step s
+    koo_step s
       (mk_koo_state
          (koo_restart_slot (koo_a s))
          (koo_restart_slot (koo_b s))
          (koo_next_seq s)).
 
-Inductive tla_koo_reachable : koo_state -> koo_state -> Prop :=
-| Koo_reach_refl : forall s, tla_koo_reachable s s
+Inductive koo_reachable : koo_state -> koo_state -> Prop :=
+| Koo_reach_refl : forall s, koo_reachable s s
 | Koo_reach_step : forall s1 s2 s3,
-    tla_koo_step s1 s2 ->
-    tla_koo_reachable s2 s3 ->
-    tla_koo_reachable s1 s3.
+    koo_step s1 s2 ->
+    koo_reachable s2 s3 ->
+    koo_reachable s1 s3.
 
-(** The 5 TLA+ safety invariants from [KeeperOwnerOperation.tla]. *)
+(** Five safety invariants for owner operations. *)
 
 Definition koo_single_running (s : koo_state) : Prop :=
   forall id1 id2,
@@ -1050,7 +1048,7 @@ Ltac by_slot2 H hyp1 hyp2 :=
 
 Lemma koo_strong_inv_step : forall s1 s2,
   koo_strong_inv s1 ->
-  tla_koo_step s1 s2 ->
+  koo_step s1 s2 ->
   koo_strong_inv s2.
 Proof.
   intros s1 s2 [Hsr [Hti [Hrnr [Hfifo [Hexec [Hlt Hdist]]]]]] Hstep.
@@ -1383,7 +1381,7 @@ Qed.
 
 Lemma koo_strong_inv_reachable : forall s1 s2,
   koo_strong_inv s1 ->
-  tla_koo_reachable s1 s2 ->
+  koo_reachable s1 s2 ->
   koo_strong_inv s2.
 Proof.
   intros s1 s2 Hinv Hreach.
@@ -1392,9 +1390,9 @@ Proof.
   - exact (IH (koo_strong_inv_step _ _ Hinv Hstep)).
 Qed.
 
-Theorem tla_owner_operation_safety_invariants :
+Theorem owner_operation_safety_invariants :
   forall s,
-    tla_koo_reachable koo_init s ->
+    koo_reachable koo_init s ->
     koo_single_running s /\
     koo_terminal_immutable s /\
     koo_restart_no_requeue s /\
@@ -1407,16 +1405,16 @@ Proof.
   exact (conj H1 (conj H2 (conj H3 (conj H4 H5)))).
 Qed.
 
-(** Bug model 1: [StartBuggy] from [KeeperOwnerOperation.tla] executes the
+(** The stale-start counterexample executes the
     stale [preparedVersion] cached before a queued [Edit]. *)
-Inductive tla_koo_step_buggy_start : koo_state -> koo_state -> Prop :=
+Inductive koo_step_buggy_start : koo_state -> koo_state -> Prop :=
 | Koo_start_buggy : forall s id cur eff,
     koo_is_head s id ->
     koo_no_running s ->
     ks_prepared_version (koo_get s id) > 0 ->
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_start true) = Outcome_ok eff ->
-    tla_koo_step_buggy_start s
+    koo_step_buggy_start s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -1430,12 +1428,12 @@ Inductive tla_koo_step_buggy_start : koo_state -> koo_state -> Prop :=
          (koo_next_seq s)).
 
 (** Bug model 2: Dropping [IsHead] permits FIFO inversion. *)
-Inductive tla_koo_step_buggy_no_head : koo_state -> koo_state -> Prop :=
+Inductive koo_step_buggy_no_head : koo_state -> koo_state -> Prop :=
 | Koo_start_no_head : forall s id cur eff,
     koo_no_running s ->
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_start true) = Outcome_ok eff ->
-    tla_koo_step_buggy_no_head s
+    koo_step_buggy_no_head s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -1450,12 +1448,12 @@ Inductive tla_koo_step_buggy_no_head : koo_state -> koo_state -> Prop :=
 
 (** Bug model 3: Dropping [NoRunning] alone (while keeping [IsHead]) permits
     two concurrent Running ops. *)
-Inductive tla_koo_step_buggy_double_start : koo_state -> koo_state -> Prop :=
+Inductive koo_step_buggy_double_start : koo_state -> koo_state -> Prop :=
 | Koo_start_double : forall s id cur eff,
     koo_is_head s id ->
     ks_status (koo_get s id) = Koo_op cur ->
     decide_command Role_standalone cur (Cmd_start true) = Outcome_ok eff ->
-    tla_koo_step_buggy_double_start s
+    koo_step_buggy_double_start s
       (koo_set s id
          (mk_koo_slot
             (Koo_op (effect_next_state eff))
@@ -1519,14 +1517,14 @@ Ltac koo_step_restart id :=
 
 Theorem bug_start_uses_stale_prepared_input_refuted :
   (exists s_pre s_bad s_good,
-     tla_koo_reachable koo_init s_pre /\
-     tla_koo_step_buggy_start s_pre s_bad /\
+     koo_reachable koo_init s_pre /\
+     koo_step_buggy_start s_pre s_bad /\
      ~ koo_execution_uses_latest_input s_bad /\
-     tla_koo_step s_pre s_good /\
+     koo_step s_pre s_good /\
      ks_status (koo_a s_good) = Koo_op St_running /\
      ks_execution_version (koo_a s_good) = 2 /\
      ks_input_version (koo_a s_good) = 2) /\
-  (forall s, tla_koo_reachable koo_init s -> koo_execution_uses_latest_input s).
+  (forall s, koo_reachable koo_init s -> koo_execution_uses_latest_input s).
 Proof.
   split.
   - set (s_pre :=
@@ -1568,21 +1566,21 @@ Proof.
     + reflexivity.
     + reflexivity.
   - intros s Hr.
-    destruct (tla_owner_operation_safety_invariants s Hr) as [_ [_ [_ [_ Hexec]]]].
+    destruct (owner_operation_safety_invariants s Hr) as [_ [_ [_ [_ Hexec]]]].
     exact Hexec.
 Qed.
 
 Theorem bug_fifo_inversion_and_double_start_refuted :
   (exists s_pre s_bad,
-     tla_koo_reachable koo_init s_pre /\
-     tla_koo_step_buggy_no_head s_pre s_bad /\
+     koo_reachable koo_init s_pre /\
+     koo_step_buggy_no_head s_pre s_bad /\
      ~ koo_fifo_except_move s_bad) /\
   (exists s_pre s_bad,
-     tla_koo_reachable koo_init s_pre /\
-     tla_koo_step_buggy_double_start s_pre s_bad /\
+     koo_reachable koo_init s_pre /\
+     koo_step_buggy_double_start s_pre s_bad /\
      ~ koo_single_running s_bad) /\
   (forall s,
-     tla_koo_reachable koo_init s ->
+     koo_reachable koo_init s ->
      koo_fifo_except_move s /\ koo_single_running s).
 Proof.
   split; [| split].
@@ -1632,27 +1630,27 @@ Proof.
       specialize (Hsr Slot_a Slot_b eq_refl eq_refl).
       discriminate.
   - intros s Hr.
-    destruct (tla_owner_operation_safety_invariants s Hr) as [Hsr [_ [_ [Hfifo _]]]].
+    destruct (owner_operation_safety_invariants s Hr) as [Hsr [_ [_ [Hfifo _]]]].
     exact (conj Hfifo Hsr).
 Qed.
 
 Theorem koo_composite_reachability_guards :
   (exists s,
-     tla_koo_reachable koo_init s /\
+     koo_reachable koo_init s /\
      ks_status (koo_a s) = Koo_op St_succeeded /\
      ks_status (koo_b s) = Koo_op St_succeeded /\
      ks_sequence (koo_b s) < ks_sequence (koo_a s)) /\
   (exists s,
-     tla_koo_reachable koo_init s /\
+     koo_reachable koo_init s /\
      ks_status (koo_a s) = Koo_op St_cancelled /\
      ks_terminal_seen (koo_a s) = true) /\
   (exists s,
-     tla_koo_reachable koo_init s /\
+     koo_reachable koo_init s /\
      ks_status (koo_a s) = Koo_op St_failed /\
      ks_interrupted (koo_a s) = true /\
      ks_terminal_seen (koo_a s) = true) /\
   (exists s,
-     tla_koo_reachable koo_init s /\
+     koo_reachable koo_init s /\
      ks_status (koo_a s) = Koo_op St_failed /\
      ks_interrupted (koo_a s) = false /\
      ks_execution_version (koo_a s) = 2).
@@ -1704,7 +1702,7 @@ Proof.
     + reflexivity.
 Qed.
 
-(** * 6. Multi-Keeper 3-Operation [KeeperOwnerOperation.tla] Fleet Model (Theorems 16-17, proof-only) *)
+(** * 6. Three operations on two Keepers (Theorems 16-17, proof-only) *)
 
 Record koo_fleet_state : Type := mk_koo_fleet {
   kf_k1 : koo_state;
@@ -1721,44 +1719,43 @@ Definition koo_restart_all (s : koo_state) : koo_state :=
   mk_koo_state (koo_restart_slot (koo_a s)) (koo_restart_slot (koo_b s)) (koo_next_seq s).
 
 (** Per-operation step on one Keeper (excludes [Koo_restart], which is
-    exclusively fleet-wide via [Kf_global_restart_*] matching the retired
-    [KeeperOwnerOperation.tla]). *)
+    exclusively fleet-wide via [Kf_global_restart_*]). *)
 Definition koo_is_local_op_step (s s' : koo_state) : Prop :=
-  tla_koo_step s s' /\
+  koo_step s s' /\
   forall id, ks_interrupted (koo_get s id) = ks_interrupted (koo_get s' id).
 
-Inductive tla_koo_fleet_step : koo_fleet_state -> koo_fleet_state -> Prop :=
+Inductive koo_fleet_step : koo_fleet_state -> koo_fleet_state -> Prop :=
 | Kf_step_k1 : forall k1 k1' k2,
     koo_is_local_op_step k1 k1' ->
-    tla_koo_fleet_step
+    koo_fleet_step
       (mk_koo_fleet k1 k2)
       (mk_koo_fleet k1' (koo_with_next_seq k2 (koo_next_seq k1')))
 | Kf_step_k2 : forall k1 k2 k2',
     koo_is_local_op_step k2 k2' ->
     ks_status (koo_b k2') = Koo_absent ->
-    tla_koo_fleet_step
+    koo_fleet_step
       (mk_koo_fleet k1 k2)
       (mk_koo_fleet (koo_with_next_seq k1 (koo_next_seq k2')) k2')
 | Kf_global_restart_k1 : forall k1 k2 id,
     ks_status (koo_get k1 id) = Koo_op St_running ->
-    tla_koo_fleet_step
+    koo_fleet_step
       (mk_koo_fleet k1 k2)
       (mk_koo_fleet (koo_restart_all k1) (koo_restart_all k2))
 | Kf_global_restart_k2 : forall k1 k2 id,
     ks_status (koo_get k2 id) = Koo_op St_running ->
-    tla_koo_fleet_step
+    koo_fleet_step
       (mk_koo_fleet k1 k2)
       (mk_koo_fleet (koo_restart_all k1) (koo_restart_all k2)).
 
-Inductive tla_koo_fleet_reachable : koo_fleet_state -> koo_fleet_state -> Prop :=
-| Kf_reach_refl : forall f, tla_koo_fleet_reachable f f
+Inductive koo_fleet_reachable : koo_fleet_state -> koo_fleet_state -> Prop :=
+| Kf_reach_refl : forall f, koo_fleet_reachable f f
 | Kf_reach_step : forall f1 f2 f3,
-    tla_koo_fleet_reachable f1 f2 ->
-    tla_koo_fleet_step f2 f3 ->
-    tla_koo_fleet_reachable f1 f3.
+    koo_fleet_reachable f1 f2 ->
+    koo_fleet_step f2 f3 ->
+    koo_fleet_reachable f1 f3.
 
 Lemma koo_step_next_seq_monotone :
-  forall s s', tla_koo_step s s' -> koo_next_seq s <= koo_next_seq s'.
+  forall s s', koo_step s s' -> koo_next_seq s <= koo_next_seq s'.
 Proof.
   intros s s' Hstep.
   inversion Hstep; subst; destruct id; simpl; lia.
@@ -1833,7 +1830,7 @@ Definition koo_fleet_strong_inv (f : koo_fleet_state) : Prop :=
 Lemma koo_fleet_strong_inv_step :
   forall f1 f2,
     koo_fleet_strong_inv f1 ->
-    tla_koo_fleet_step f1 f2 ->
+    koo_fleet_step f1 f2 ->
     koo_fleet_strong_inv f2.
 Proof.
   intros f1 f2 [Hk1 [Hk2 [Hseq Hb2]]] Hstep.
@@ -1860,9 +1857,9 @@ Proof.
     exact Hb2.
 Qed.
 
-Theorem tla_koo_fleet_safety_invariants :
+Theorem koo_fleet_safety_invariants :
   forall f,
-    tla_koo_fleet_reachable koo_fleet_init f ->
+    koo_fleet_reachable koo_fleet_init f ->
     (koo_single_running (kf_k1 f) /\
      koo_terminal_immutable (kf_k1 f) /\
      koo_restart_no_requeue (kf_k1 f) /\
@@ -1888,19 +1885,19 @@ Proof.
   repeat split; assumption.
 Qed.
 
-Theorem tla_koo_fleet_cross_keeper_independence :
+Theorem koo_fleet_cross_keeper_independence :
   exists f_concurrent f_restarted,
-    tla_koo_fleet_reachable koo_fleet_init f_concurrent /\
+    koo_fleet_reachable koo_fleet_init f_concurrent /\
     ks_status (koo_a (kf_k1 f_concurrent)) = Koo_op St_running /\
     ks_status (koo_a (kf_k2 f_concurrent)) = Koo_op St_running /\
-    tla_koo_fleet_step f_concurrent f_restarted /\
+    koo_fleet_step f_concurrent f_restarted /\
     ks_status (koo_a (kf_k1 f_restarted)) = Koo_op St_failed /\
     ks_status (koo_a (kf_k2 f_restarted)) = Koo_op St_failed.
 Proof.
   eexists. eexists.
   split.
   - assert (H1 : exists f1,
-      tla_koo_fleet_reachable koo_fleet_init f1 /\
+      koo_fleet_reachable koo_fleet_init f1 /\
       f1 = mk_koo_fleet
              (koo_set koo_init Slot_a (mk_koo_slot (Koo_op St_queued) 0 1 0 0 false Koo_absent false) 1)
              (koo_with_next_seq koo_init 1)).

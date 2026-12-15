@@ -23,7 +23,7 @@ Module R  := WriterRecoveryLaws.
 Module P  := WriterProgressLaws.
 
 (** =====================================================================
-    1. ReadsAllOnceRunning (LibrarianWriter-live.cfg liveness)
+    1. ReadsAllOnceRunning under weak fairness
     =====================================================================
     A weak-fairness trace theorem over the Running Writer cycle:
     - Idle / Asking / Resting (plus Non_running before Running stabilizes)
@@ -842,7 +842,6 @@ End Drain.
 
 (** =====================================================================
     2. Operator-act / ticket coupling
-       (refused-act-cancels-buggy.cfg, skip-keeps-ask-buggy.cfg)
     =====================================================================
     Couples WriterQuestionLaws.Session + WriterQuestionLaws.follow +
     TurnDeliveryLaws.move + WriterProgressLaws.Head across refused and
@@ -977,8 +976,8 @@ Proof.
     + rewrite D.on_restart in Dm. injection Dm as <-. cbn. split; reflexivity.
 Qed.
 
-(** Negative control for refused-act-cancels-buggy.cfg (Bug = "refused_act_cancels"):
-    a refused operator act that overwrites active with a cancelled sentinel (0)
+(** Cancelling a ticket on refusal breaks the ownership invariant.
+    A refused operator act that overwrites active with a cancelled sentinel (0)
     while the live fiber holds ticket 1 violates AskingHasAnAsk. *)
 Definition active_sample : state :=
   WState (Q.Session.execute 10 [Q.Session.Begin])
@@ -1006,8 +1005,8 @@ Proof.
   intro H. unfold asking_has_an_ask in H. cbn in H. discriminate.
 Qed.
 
-(** Negative control for skip-keeps-ask-buggy.cfg (Bug = "skip_keeps_ask"):
-    an accepted Skip_item advancing offset 0 -> 2 that leaves ticket 1 active
+(** Keeping a ticket after a skip allows an obsolete answer.
+    An accepted Skip_item advancing offset 0 -> 2 that leaves ticket 1 active
     still accepts ticket 1's pre-skip answer (line=1, next=2), which then
     violates PositionMoves (D.progression 2 1 2 Complete = false). *)
 Definition buggy_skip_keeps_ask (s : state) (next_cursor : @D.position nat nat unit unit) : state :=
@@ -1534,7 +1533,7 @@ Proof.
   destruct ask; lia.
 Qed.
 
-Theorem no_ask_loop_tla_bound n w_s R V D W C l0 t :
+Theorem no_ask_loop_initial_bound n w_s R V D W C l0 t :
   LW.safe 0 w_s ->
   let s0 := CState w_s R B.With_memory None 0 V
                    (P.LaneChange.Account l0 None 0 0) D true (repeat 0 C) W in
@@ -1556,11 +1555,10 @@ End JointInvariants.
 
 (** =====================================================================
     4. Negative Controls & Constructive Reachability Witnesses
-       (all remaining -buggy and -reachable-buggy cfgs from board #4)
     ===================================================================== *)
 Module Controls.
 
-(** 4.1 adopt-at-end-buggy.cfg (AdoptPos = "end" -> violates PassedAccounted). *)
+(** 4.1 Adopting at the end loses coverage of passed rows. *)
 Definition buggy_adopt_at_end (src : list D.Coverage.duty) (limit : nat) : D.Coverage.state :=
   (* Adopts at the end of the turn log: drops unread duties without recording them. *)
   D.Coverage.State src [] [] D.Coverage.Current 1 limit.
@@ -1577,7 +1575,7 @@ Proof.
   intro H. unfold D.Coverage.accounted, buggy_adopt_at_end in H. cbn in H. discriminate.
 Qed.
 
-(** 4.2 apply-stale-answer-buggy.cfg (Bug = "apply_stale" -> violates AnswerOnlyWhenCurrent). *)
+(** 4.2 Accepting a stale answer breaks AnswerOnlyWhenCurrent. *)
 Definition buggy_apply_stale (s : Q.Session.state) (id : nat) : Q.Session.state :=
   Q.Session.State (Q.Session.issued s) (Q.Session.display s)
     (Q.Session.active s) (id :: Q.Session.committed s).
@@ -1592,7 +1590,7 @@ Proof.
   repeat split; discriminate.
 Qed.
 
-(** 4.3 e4-reads-any-one-item-end-buggy.cfg (E4Rule = "stateless" -> violates E4OffWhileAskingAlone). *)
+(** 4.3 The end of one item cannot justify E4 during an ask. *)
 Definition e4_stateless_lit (w : P.writer) (a : P.alarm) : bool :=
   match w, a with
   | P.Live (P.Seen s P.Lane _ _ true _ _), P.E4 =>
@@ -1612,7 +1610,7 @@ Proof.
   destruct B.Controls.reaches_alone as [He [Hp _]]. auto.
 Qed.
 
-(** 4.4 e4-reads-no-lane-buggy.cfg (E4Rule = "stateless" -> violates E4OnlyOnBytesHeldNow). *)
+(** 4.4 A missing lane cannot justify E4. *)
 Definition e4_ignores_lane (u m _ : bool) := u && m.
 
 Theorem e4_reads_no_lane_control :
@@ -1627,7 +1625,7 @@ Proof.
   - split; [rewrite P.displayed; reflexivity|reflexivity].
 Qed.
 
-(** 4.5 e4-reads-the-end-of-a-skipped-item-buggy.cfg (E4Rule = "stateless" -> violates E4OnHeadLine). *)
+(** 4.5 E4 must refer to the current head line. *)
 Theorem e4_reads_end_of_skipped_item_control :
   let before := P.Head.Stamp 0 (P.Head.Refused_at 0) in
   let after := P.Head.advance before (P.Head.Move 1 (P.Head.Skipped_large tt)) in
@@ -1646,7 +1644,7 @@ Proof.
   destruct B.Controls.reaches_size_skip as [He [Hp _]]. auto.
 Qed.
 
-(** 4.6 e4-reads-the-state-buggy.cfg (E4Rule = "narrow" -> violates PROP PulseKeepsE4). *)
+(** 4.6 A pulse preserves E4. *)
 Definition e4_narrow_lit (w : P.writer) (a : P.alarm) : bool :=
   match w, a with
   | P.Live (P.Seen P.Resting (P.Refused true true) _ _ true _ _), P.E4 => true
@@ -1664,7 +1662,7 @@ Proof.
   split; [apply P.pulse_keeps_e4|split; reflexivity].
 Qed.
 
-(** 4.7 launcher-makes-writer-buggy.cfg (Maker = "launcher" -> violates RegisteredWriteReachesAWriter). *)
+(** 4.7 Launch alone cannot guarantee a registered writer. *)
 Definition launcher_route {Writer : Type} (closed : bool) (live : option Writer) : W.route_to Writer :=
   if closed then W.Unavailable
   else match live with Some w => W.Use w | None => W.Unavailable end.
@@ -1677,8 +1675,7 @@ Proof.
   repeat split; discriminate.
 Qed.
 
-(** 4.8 launcher-makes-writer-live-buggy.cfg (Maker = "launcher", FairSpec ->
-    infinite fair stuck trace violating RegisteredHasWriter).
+(** 4.8 Launcher ownership permits a fair trace with no running writer.
     Under [launcher_step], Claim checks [launcher_route] instead of [W.route],
     so Install and Boot are permanently disabled on [launcher_stuck_state];
     the stuttering trace is therefore genuinely weakly fair for every buggy
@@ -1721,7 +1718,7 @@ Proof.
   - intros [j [F|[id E]]]; discriminate.
 Qed.
 
-(** 4.9 position-first-buggy.cfg (Bug = "position_first" -> violates PositionHasLine).
+(** 4.9 Advancing position before writing loses PositionHasLine.
     Models a [position_first] mutant that persists the new cursor [pf_dpos]
     before the journal append fails via [R.Ledger.LostWrite], then crashes,
     restarts, and reuses the surviving [Started] tip: the good recovered
@@ -1805,8 +1802,7 @@ Proof.
   - apply PF_good. exact St45.
 Qed.
 
-(** 4.10 read-unmarked-without-writer-buggy.cfg (ReadMark = "booting" ->
-    joined with Ledger.snapshot_lag, violates UnmarkedReadIsChecked). *)
+(** 4.10 Marking rows read during boot can consume rows without a writer. *)
 Definition mark_booting_only {P_cur : Type} (l : @R.Ledger.state nat P_cur) : bool :=
   match R.Ledger.owner l with R.Ledger.Booting => true | _ => false end.
 
@@ -1841,8 +1837,7 @@ Proof.
   repeat split; try exact R3; discriminate.
 Qed.
 
-(** 4.11 retire-ignores-registry-buggy.cfg (RetireRule = "always" ->
-    violates RefusedRetiredOnlyAfterUnregister).
+(** 4.11 Retiring a registered writer can discard a queued write.
     Models a [buggy_retire_step] relation on [W.Mailbox.phase] that drops the
     [registered = false] guard on [Gone] and [Missing], allowing a queued Write
     for a registered Keeper to transition [Waiting Running [Retire] -> Looking ->
@@ -1882,8 +1877,7 @@ Proof.
   - apply BR_missing_always.
 Qed.
 
-(** 4.12 split-by-turn-lines-buggy.cfg (BootSplit = "turnline" ->
-    violates PassedAccounted). *)
+(** 4.12 Splitting at a turn boundary can lose a pending duty. *)
 Definition buggy_boot_turnline (has_turn_line : bool) (src : list D.Coverage.duty) (limit : nat)
     : D.Coverage.state :=
   (* Treats existing turn lines without a journal as a lost journal and adopts at the end. *)
@@ -1902,7 +1896,7 @@ Proof.
   intro H. unfold D.Coverage.accounted, buggy_boot_turnline in H. cbn in H. discriminate.
 Qed.
 
-(** 4.13 second-reading-after-adopt-reachable-buggy.cfg (refutes NeverSecondReadingAfterAdopt):
+(** 4.13 A second read after adoption is reachable.
     full joined Ledger + Coverage trace Read -> Corrupt -> Lost -> AdoptStart(0) -> Read. *)
 Theorem second_reading_after_adopt_witness :
   exists l_final c_final h1 ha h2,
@@ -1958,7 +1952,7 @@ Proof.
   exists l6, c6, h1, ha, h2. repeat split; assumption.
 Qed.
 
-(** 4.14 write-by-a-new-writer-reachable-buggy.cfg (refutes NeverWriteByANewWriter):
+(** 4.14 A replacement writer can write.
     joined Table + Mailbox witness where writer 1 retires, the Keeper re-registers,
     writer 2 reserves & boots, and commits the write. *)
 Theorem write_by_a_new_writer_witness :

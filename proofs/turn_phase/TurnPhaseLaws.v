@@ -2,9 +2,7 @@
     machines ([Keeper_registry_types_turn_phase] and
     [Keeper_registry_types_decision]).
 
-    Formal contracts:
-    - [specs/keeper-state-machine/KeeperTurnCycle.tla]
-    - [specs/keeper-state-machine/KeeperDecisionPipeline.tla]
+    Product interfaces:
     - [lib/keeper_registry/keeper_registry_types_turn_phase.mli]
     - [lib/keeper_registry/keeper_registry_types_decision.mli]
 
@@ -18,16 +16,11 @@
     - Every cell of the 6x6 [resolve_turn_phase_transition] matrix (6 idempotent
       self-loops + 19 GADT edges + 11 spec violations), both [turn_phase] and
       [decision_stage] classifications, [decision_active_to_stage] embedding,
-      the unified 8-action TLA+ composite model of [KeeperTurnCycle.tla] and
-      [KeeperDecisionPipeline.tla], both TLA+ bug models
-      ([BugExecutingWithoutToolPolicy], [BugSelectWithoutMeasurement]), and the
-      exact 8-state reachable state graph are proved constructively with zero
-      axioms.
-    - Scope boundary vs TLA+ specs: [KeeperTurnCycle.tla] intentionally leaves
-      action-level [routing]/[exhausted] transitions to
-      [KeeperRuntimeAttemptFSM.tla] (B-2 gap) and omits the terminal-error
-      [prompting -> finalizing] edge ([KeeperTurnCycle.tla:112-117]), while the
-      OCaml GADT resolver models all 36 [(from, target)] pairs explicitly. *)
+      and the joint turn and decision protocol are proved constructively.
+      The protocol has eight reachable states and two counterexamples
+      for skipped checks. Its action relation covers the measured path.
+      The extracted resolver also covers routing, exhaustion, and the
+      terminal error transition from prompting to finalizing. *)
 
 From Coq Require Import List.
 Import ListNotations.
@@ -207,7 +200,7 @@ Definition decision_active_to_stage (a : decision_stage_active) : decision_stage
   | Da_tool_policy_selected => Ds_tool_policy_selected
   end.
 
-(* ── Proof-only enumerations, endpoint maps, and TLA+ composite model ─ *)
+(* ── Proof-only enumerations, endpoint maps, and composite model ─ *)
 
 Definition all_turn_phase_edges : list turn_phase_edge :=
   [ Edge_idle_to_prompting
@@ -286,8 +279,7 @@ Definition violation_endpoints (v : turn_phase_violation) : turn_phase * turn_ph
   | Viol_exhausted_to_finalizing => (Tp_exhausted, Tp_finalizing)
   end.
 
-(* Unified 5-variable state of [KeeperTurnCycle.tla] (whose first 4 variables
-   are identically [KeeperDecisionPipeline.tla]). *)
+(* Combine the turn phase with measurement, policy and model selection. *)
 Record ktc_state : Type := mk_ktc_state {
   ktc_turn_live : bool;
   ktc_turn_phase : turn_phase;
@@ -340,7 +332,7 @@ Definition inv_ktc_reachable_phases (s : ktc_state) : Prop :=
   ktc_turn_phase s = Tp_executing \/
   ktc_turn_phase s = Tp_finalizing.
 
-Definition tla_ktc_safety_inv (s : ktc_state) : Prop :=
+Definition ktc_safety_inv (s : ktc_state) : Prop :=
   inv_no_live_turn_clears_state s /\
   inv_idle_requires_not_live s /\
   inv_idle_requires_undecided s /\
@@ -350,30 +342,28 @@ Definition tla_ktc_safety_inv (s : ktc_state) : Prop :=
   inv_selected_model_requires_finalizing s /\
   inv_ktc_reachable_phases s.
 
-(* Action-driven transition relation modeling all 8 actions of
-   [KeeperTurnCycle.tla] (and its 6-action projection
-   [KeeperDecisionPipeline.tla]). Phase moves dispatch directly through
+(* The eight actions share the product resolvers. Phase moves go through
    [resolve_turn_phase_transition], decision elevations through
    [decision_active_to_stage], and [FinishTurn] through [is_turn_idle]. *)
-Inductive tla_ktc_step : ktc_state -> ktc_state -> Prop :=
+Inductive ktc_step : ktc_state -> ktc_state -> Prop :=
 | Ktc_start_turn : forall s,
     ktc_turn_live s = false ->
     resolve_turn_phase_transition (ktc_turn_phase s) Tp_prompting =
       Out_transition Edge_idle_to_prompting ->
-    tla_ktc_step s (mk_ktc_state true Tp_prompting Ds_undecided false false)
+    ktc_step s (mk_ktc_state true Tp_prompting Ds_undecided false false)
 | Ktc_bind_measurement : forall s,
     ktc_turn_live s = true ->
     ktc_turn_phase s = Tp_prompting ->
     ktc_decision_stage s = Ds_undecided ->
     ktc_measurement_bound s = false ->
-    tla_ktc_step s
+    ktc_step s
       (mk_ktc_state true Tp_prompting Ds_undecided true (ktc_selected_model_bound s))
 | Ktc_guard_ok : forall s,
     ktc_turn_live s = true ->
     ktc_turn_phase s = Tp_prompting ->
     ktc_measurement_bound s = true ->
     ktc_decision_stage s = Ds_undecided ->
-    tla_ktc_step s
+    ktc_step s
       (mk_ktc_state true Tp_prompting (decision_active_to_stage Da_guard_ok)
          true (ktc_selected_model_bound s))
 | Ktc_select_tool_policy : forall s,
@@ -381,7 +371,7 @@ Inductive tla_ktc_step : ktc_state -> ktc_state -> Prop :=
     ktc_turn_phase s = Tp_prompting ->
     ktc_measurement_bound s = true ->
     (ktc_decision_stage s = Ds_undecided \/ ktc_decision_stage s = Ds_guard_ok) ->
-    tla_ktc_step s
+    ktc_step s
       (mk_ktc_state true Tp_prompting
          (decision_active_to_stage Da_tool_policy_selected)
          true (ktc_selected_model_bound s))
@@ -391,7 +381,7 @@ Inductive tla_ktc_step : ktc_state -> ktc_state -> Prop :=
     ktc_decision_stage s = Ds_tool_policy_selected ->
     resolve_turn_phase_transition (ktc_turn_phase s) Tp_executing =
       Out_transition Edge_prompting_to_executing ->
-    tla_ktc_step s
+    ktc_step s
       (mk_ktc_state true Tp_executing Ds_tool_policy_selected
          (ktc_measurement_bound s) (ktc_selected_model_bound s))
 | Ktc_runtime_done : forall s,
@@ -399,7 +389,7 @@ Inductive tla_ktc_step : ktc_state -> ktc_state -> Prop :=
     ktc_turn_phase s = Tp_executing ->
     resolve_turn_phase_transition (ktc_turn_phase s) Tp_finalizing =
       Out_transition Edge_executing_to_finalizing ->
-    tla_ktc_step s
+    ktc_step s
       (mk_ktc_state true Tp_finalizing (ktc_decision_stage s)
          (ktc_measurement_bound s) true)
 | Ktc_runtime_exhausted : forall s,
@@ -407,23 +397,22 @@ Inductive tla_ktc_step : ktc_state -> ktc_state -> Prop :=
     ktc_turn_phase s = Tp_executing ->
     resolve_turn_phase_transition (ktc_turn_phase s) Tp_finalizing =
       Out_transition Edge_executing_to_finalizing ->
-    tla_ktc_step s
+    ktc_step s
       (mk_ktc_state true Tp_finalizing (ktc_decision_stage s)
          (ktc_measurement_bound s) (ktc_selected_model_bound s))
 | Ktc_finish_turn : forall s,
     ktc_turn_live s = true ->
     is_turn_idle (ktc_turn_phase s) = false ->
-    tla_ktc_step s init_ktc_state.
+    ktc_step s init_ktc_state.
 
-Inductive tla_ktc_reachable : ktc_state -> ktc_state -> Prop :=
-| Ktc_reach_refl : forall s, tla_ktc_reachable s s
+Inductive ktc_reachable : ktc_state -> ktc_state -> Prop :=
+| Ktc_reach_refl : forall s, ktc_reachable s s
 | Ktc_reach_step : forall s1 s2 s3,
-    tla_ktc_step s1 s2 ->
-    tla_ktc_reachable s2 s3 ->
-    tla_ktc_reachable s1 s3.
+    ktc_step s1 s2 ->
+    ktc_reachable s2 s3 ->
+    ktc_reachable s1 s3.
 
-(* Relational bug models from [KeeperTurnCycle.tla:276-283] and
-   [KeeperDecisionPipeline.tla:202-209]. *)
+(* Skipping tool policy and skipping measurement are distinct errors. *)
 Definition bug_executing_without_tool_policy (s s' : ktc_state) : Prop :=
   ktc_turn_live s = true /\
   ktc_turn_phase s = Tp_prompting /\
@@ -439,7 +428,7 @@ Definition bug_select_without_measurement (s s' : ktc_state) : Prop :=
   s' = mk_ktc_state (ktc_turn_live s) (ktc_turn_phase s) Ds_tool_policy_selected
          (ktc_measurement_bound s) (ktc_selected_model_bound s).
 
-(* Exact 8 distinct reachable states of [KeeperTurnCycle.tla:87-88]. *)
+(* The eight reachable states of the joint protocol. *)
 Definition ktc_s_idle : ktc_state := init_ktc_state.
 Definition ktc_s_started : ktc_state :=
   mk_ktc_state true Tp_prompting Ds_undecided false false.
@@ -721,9 +710,9 @@ Proof.
       intros _; eexists; reflexivity.
 Qed.
 
-(* ── Theorem 10: Exhausted re-entry & TLA+ terminal boundary ───────── *)
+(* ── Theorem 10: Re-entry from the terminal exhausted phase ───────── *)
 
-Theorem exhausted_reentry_and_tla_terminal_boundary :
+Theorem exhausted_reentry_and_terminal_boundary :
   is_turn_terminal Tp_exhausted = true /\
   resolve_turn_phase_transition Tp_exhausted Tp_prompting =
     Out_transition Edge_exhausted_to_prompting /\
@@ -742,18 +731,18 @@ Qed.
 
 (* ── Theorem 11: Unified KeeperTurnCycle + KeeperDecisionPipeline safety ─ *)
 
-Theorem tla_turn_cycle_and_decision_pipeline_safety :
-  tla_ktc_safety_inv init_ktc_state /\
+Theorem turn_cycle_and_decision_pipeline_safety :
+  ktc_safety_inv init_ktc_state /\
   (forall s s',
-     tla_ktc_safety_inv s ->
-     tla_ktc_step s s' ->
-     tla_ktc_safety_inv s') /\
+     ktc_safety_inv s ->
+     ktc_step s s' ->
+     ktc_safety_inv s') /\
   (forall s,
-     tla_ktc_reachable init_ktc_state s ->
-     tla_ktc_safety_inv s).
+     ktc_reachable init_ktc_state s ->
+     ktc_safety_inv s).
 Proof.
-  assert (Hinit : tla_ktc_safety_inv init_ktc_state).
-  { unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+  assert (Hinit : ktc_safety_inv init_ktc_state).
+  { unfold ktc_safety_inv, inv_no_live_turn_clears_state,
       inv_idle_requires_not_live, inv_idle_requires_undecided,
       inv_guard_ok_requires_measurement,
       inv_decision_boundary_requires_measurement,
@@ -769,7 +758,7 @@ Proof.
     - intro H; discriminate.
     - intro H; discriminate.
     - left; reflexivity. }
-  assert (Hpres : forall s s', tla_ktc_safety_inv s -> tla_ktc_step s s' -> tla_ktc_safety_inv s').
+  assert (Hpres : forall s s', ktc_safety_inv s -> ktc_step s s' -> ktc_safety_inv s').
   { intros s s' Hinv Hstep.
     destruct Hinv as [Hnl [Hidle_nl [Hidle_und [Hgok [Hdec_meas [Hexec [Hsel Hph]]]]]]].
     inversion Hstep; subst;
@@ -781,7 +770,7 @@ Proof.
         inv_selected_model_requires_finalizing, inv_ktc_reachable_phases in *;
       simpl in *.
     - (* Ktc_start_turn *)
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -791,7 +780,7 @@ Proof.
       right; left; reflexivity.
     - (* Ktc_bind_measurement *)
       subst lv ph ds mb.
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -802,7 +791,7 @@ Proof.
       + right; left; reflexivity.
     - (* Ktc_guard_ok *)
       subst lv ph mb ds.
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -815,7 +804,7 @@ Proof.
       + right; left; reflexivity.
     - (* Ktc_select_tool_policy *)
       subst lv ph mb.
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -827,7 +816,7 @@ Proof.
       + right; left; reflexivity.
     - (* Ktc_enter_executing *)
       subst lv ph ds.
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -842,7 +831,7 @@ Proof.
       subst lv ph.
       destruct (Hexec eq_refl) as [_ Hds].
       subst ds.
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -856,7 +845,7 @@ Proof.
       subst lv ph.
       destruct (Hexec eq_refl) as [_ Hds].
       subst ds.
-      unfold tla_ktc_safety_inv, inv_no_live_turn_clears_state,
+      unfold ktc_safety_inv, inv_no_live_turn_clears_state,
         inv_idle_requires_not_live, inv_idle_requires_undecided,
         inv_guard_ok_requires_measurement,
         inv_decision_boundary_requires_measurement,
@@ -870,7 +859,7 @@ Proof.
       exact Hinit. }
   split; [ exact Hinit | split; [ exact Hpres | ] ].
   assert (Hgen : forall s1 s2,
-    tla_ktc_reachable s1 s2 -> tla_ktc_safety_inv s1 -> tla_ktc_safety_inv s2).
+    ktc_reachable s1 s2 -> ktc_safety_inv s1 -> ktc_safety_inv s2).
   { intros s1 s2 Hreach.
     induction Hreach as [ x | x y z Hxy Hyz IH ].
     - intro Hx; exact Hx.
@@ -878,19 +867,19 @@ Proof.
   intros s Hreach; exact (Hgen init_ktc_state s Hreach Hinit).
 Qed.
 
-(* ── Theorem 12: BugExecutingWithoutToolPolicy (KeeperTurnCycle.tla) ─ *)
+(* ── Theorem 12: BugExecutingWithoutToolPolicy ─ *)
 
 Theorem bug_executing_without_tool_policy_refuted :
   let s := ktc_s_guard_ok in
   let s' := mk_ktc_state true Tp_executing Ds_guard_ok true false in
-  tla_ktc_reachable init_ktc_state s /\
-  tla_ktc_safety_inv s /\
+  ktc_reachable init_ktc_state s /\
+  ktc_safety_inv s /\
   bug_executing_without_tool_policy s s' /\
-  ~ tla_ktc_step s s' /\
+  ~ ktc_step s s' /\
   ~ inv_executing_requires_tool_policy s'.
 Proof.
-  destruct tla_turn_cycle_and_decision_pipeline_safety as [_ [_ Hreach_inv]].
-  assert (Hreach : tla_ktc_reachable init_ktc_state ktc_s_guard_ok).
+  destruct turn_cycle_and_decision_pipeline_safety as [_ [_ Hreach_inv]].
+  assert (Hreach : ktc_reachable init_ktc_state ktc_s_guard_ok).
   { ktc_step_tac Ktc_start_turn.
     ktc_step_tac Ktc_bind_measurement.
     ktc_step_tac Ktc_guard_ok.
@@ -901,19 +890,19 @@ Proof.
   - intro Hinv; destruct (Hinv eq_refl) as [_ Hds]; simpl in Hds; discriminate.
 Qed.
 
-(* ── Theorem 13: BugSelectWithoutMeasurement (KeeperDecisionPipeline.tla) ─ *)
+(* ── Theorem 13: BugSelectWithoutMeasurement ─ *)
 
 Theorem bug_select_without_measurement_refuted :
   let s := ktc_s_started in
   let s' := mk_ktc_state true Tp_prompting Ds_tool_policy_selected false false in
-  tla_ktc_reachable init_ktc_state s /\
-  tla_ktc_safety_inv s /\
+  ktc_reachable init_ktc_state s /\
+  ktc_safety_inv s /\
   bug_select_without_measurement s s' /\
-  ~ tla_ktc_step s s' /\
+  ~ ktc_step s s' /\
   ~ inv_decision_boundary_requires_measurement s'.
 Proof.
-  destruct tla_turn_cycle_and_decision_pipeline_safety as [_ [_ Hreach_inv]].
-  assert (Hreach : tla_ktc_reachable init_ktc_state ktc_s_started).
+  destruct turn_cycle_and_decision_pipeline_safety as [_ [_ Hreach_inv]].
+  assert (Hreach : ktc_reachable init_ktc_state ktc_s_started).
   { ktc_step_tac Ktc_start_turn.
     apply Ktc_reach_refl. }
   split; [ exact Hreach | split; [ exact (Hreach_inv _ Hreach) | split; [| split]]].
@@ -945,14 +934,14 @@ Qed.
 Theorem ktc_exact_8_reachable_states_iff_and_1step_finish :
   NoDup ktc_reachable_states /\
   length ktc_reachable_states = 8 /\
-  (forall s, tla_ktc_reachable init_ktc_state s <-> In s ktc_reachable_states) /\
+  (forall s, ktc_reachable init_ktc_state s <-> In s ktc_reachable_states) /\
   (forall s,
-     tla_ktc_reachable init_ktc_state s ->
+     ktc_reachable init_ktc_state s ->
      ktc_turn_live s = true ->
-     tla_ktc_step s init_ktc_state).
+     ktc_step s init_ktc_state).
 Proof.
   assert (Hclosed : forall s1 s2,
-    In s1 ktc_reachable_states -> tla_ktc_step s1 s2 -> In s2 ktc_reachable_states).
+    In s1 ktc_reachable_states -> ktc_step s1 s2 -> In s2 ktc_reachable_states).
   { intros s1 s2 Hin Hstep.
     simpl in Hin.
     destruct Hin as [H | [H | [H | [H | [H | [H | [H | [H | []]]]]]]]];
@@ -962,9 +951,9 @@ Proof.
         ktc_s_guard_ok, ktc_s_policy_selected, ktc_s_executing,
         ktc_s_finalizing_done, ktc_s_finalizing_exhausted, init_ktc_state;
       simpl; tauto. }
-  assert (Hto : forall s, tla_ktc_reachable init_ktc_state s -> In s ktc_reachable_states).
+  assert (Hto : forall s, ktc_reachable init_ktc_state s -> In s ktc_reachable_states).
   { assert (Hgen : forall s1 s2,
-      tla_ktc_reachable s1 s2 -> In s1 ktc_reachable_states -> In s2 ktc_reachable_states).
+      ktc_reachable s1 s2 -> In s1 ktc_reachable_states -> In s2 ktc_reachable_states).
     { intros s1 s2 Hreach.
       induction Hreach as [ x | x y z Hxy Hyz IH ].
       - intro Hx; exact Hx.
@@ -972,7 +961,7 @@ Proof.
     intros s Hreach.
     apply (Hgen init_ktc_state s Hreach).
     simpl; left; reflexivity. }
-  assert (Hfrom : forall s, In s ktc_reachable_states -> tla_ktc_reachable init_ktc_state s).
+  assert (Hfrom : forall s, In s ktc_reachable_states -> ktc_reachable init_ktc_state s).
   { intros s Hin.
     simpl in Hin.
     destruct Hin as [H | [H | [H | [H | [H | [H | [H | [H | []]]]]]]]]; subst s.

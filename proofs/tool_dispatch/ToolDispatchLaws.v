@@ -284,7 +284,7 @@ Qed.
 
 (** * 3. Proof-only pre-hook dispatch chain (unbounded hook chains, Theorems 8-10)
 
-    Scope boundary: [tla_dhc_step] models the [dispatch_structured] state
+    Scope boundary: [dhc_step] models the [dispatch_structured] state
     machine where [PreHooksDone] jumps straight to [Dhc_done] on
     [short_circuited = true] (skipping [Dhc_observers]) and assumes a handler
     is registered. It does NOT claim that production
@@ -318,73 +318,73 @@ Record dhc_state : Type := mk_dhc_state {
 Definition dhc_init (actions : list dhc_action) : dhc_state :=
   mk_dhc_state 0 actions 0 false false false Dhc_pre_hooks.
 
-Inductive tla_dhc_step : dhc_state -> dhc_state -> Prop :=
+Inductive dhc_step : dhc_state -> dhc_state -> Prop :=
 | Dhc_run_pass : forall s,
     dhc_phase_field s = Dhc_pre_hooks ->
     dhc_short_circuited s = false ->
     nth_error (dhc_actions s) (dhc_hook_idx s) = Some Dhc_pass ->
-    tla_dhc_step s
+    dhc_step s
       (mk_dhc_state (S (dhc_hook_idx s)) (dhc_actions s) (dhc_args_version s)
                     false (dhc_handler_ran s) (dhc_observers_ran s) Dhc_pre_hooks)
 | Dhc_run_proceed : forall s,
     dhc_phase_field s = Dhc_pre_hooks ->
     dhc_short_circuited s = false ->
     nth_error (dhc_actions s) (dhc_hook_idx s) = Some Dhc_proceed ->
-    tla_dhc_step s
+    dhc_step s
       (mk_dhc_state (S (dhc_hook_idx s)) (dhc_actions s) (S (dhc_args_version s))
                     false (dhc_handler_ran s) (dhc_observers_ran s) Dhc_pre_hooks)
 | Dhc_run_reject : forall s,
     dhc_phase_field s = Dhc_pre_hooks ->
     dhc_short_circuited s = false ->
     nth_error (dhc_actions s) (dhc_hook_idx s) = Some Dhc_reject ->
-    tla_dhc_step s
+    dhc_step s
       (mk_dhc_state (S (dhc_hook_idx s)) (dhc_actions s) (dhc_args_version s)
                     true (dhc_handler_ran s) (dhc_observers_ran s) Dhc_pre_hooks)
 | Dhc_pre_hooks_done : forall s,
     dhc_phase_field s = Dhc_pre_hooks ->
     (length (dhc_actions s) <= dhc_hook_idx s \/ dhc_short_circuited s = true) ->
-    tla_dhc_step s
+    dhc_step s
       (mk_dhc_state (dhc_hook_idx s) (dhc_actions s) (dhc_args_version s)
                     (dhc_short_circuited s) (dhc_handler_ran s) (dhc_observers_ran s)
                     (if dhc_short_circuited s then Dhc_done else Dhc_handler))
 | Dhc_run_handler : forall s,
     dhc_phase_field s = Dhc_handler ->
-    tla_dhc_step s
+    dhc_step s
       (mk_dhc_state (dhc_hook_idx s) (dhc_actions s) (dhc_args_version s)
                     (dhc_short_circuited s) true (dhc_observers_ran s) Dhc_observers)
 | Dhc_run_observers : forall s,
     dhc_phase_field s = Dhc_observers ->
-    tla_dhc_step s
+    dhc_step s
       (mk_dhc_state (dhc_hook_idx s) (dhc_actions s) (dhc_args_version s)
                     (dhc_short_circuited s) (dhc_handler_ran s) true Dhc_done).
 
-Inductive tla_dhc_reachable : dhc_state -> dhc_state -> Prop :=
-| Dhc_reach_refl : forall s, tla_dhc_reachable s s
+Inductive dhc_reachable : dhc_state -> dhc_state -> Prop :=
+| Dhc_reach_refl : forall s, dhc_reachable s s
 | Dhc_reach_step : forall s1 s2 s3,
-    tla_dhc_step s1 s2 ->
-    tla_dhc_reachable s2 s3 ->
-    tla_dhc_reachable s1 s3.
+    dhc_step s1 s2 ->
+    dhc_reachable s2 s3 ->
+    dhc_reachable s1 s3.
 
 (** Buggy relation for the pre-hook dispatch chain: [BuggyPreHooksDone] always
     transitions to [Dhc_handler] even when [short_circuited = true]. *)
-Inductive tla_dhc_step_buggy : dhc_state -> dhc_state -> Prop :=
+Inductive dhc_step_buggy : dhc_state -> dhc_state -> Prop :=
 | Dhc_buggy_lift : forall s1 s2,
-    tla_dhc_step s1 s2 ->
-    tla_dhc_step_buggy s1 s2
+    dhc_step s1 s2 ->
+    dhc_step_buggy s1 s2
 | Dhc_buggy_pre_hooks_done : forall s,
     dhc_phase_field s = Dhc_pre_hooks ->
     (length (dhc_actions s) <= dhc_hook_idx s \/ dhc_short_circuited s = true) ->
-    tla_dhc_step_buggy s
+    dhc_step_buggy s
       (mk_dhc_state (dhc_hook_idx s) (dhc_actions s) (dhc_args_version s)
                     (dhc_short_circuited s) (dhc_handler_ran s) (dhc_observers_ran s)
                     Dhc_handler).
 
-Inductive tla_dhc_reachable_buggy : dhc_state -> dhc_state -> Prop :=
-| Dhc_buggy_refl : forall s, tla_dhc_reachable_buggy s s
+Inductive dhc_reachable_buggy : dhc_state -> dhc_state -> Prop :=
+| Dhc_buggy_refl : forall s, dhc_reachable_buggy s s
 | Dhc_buggy_step : forall s1 s2 s3,
-    tla_dhc_step_buggy s1 s2 ->
-    tla_dhc_reachable_buggy s2 s3 ->
-    tla_dhc_reachable_buggy s1 s3.
+    dhc_step_buggy s1 s2 ->
+    dhc_reachable_buggy s2 s3 ->
+    dhc_reachable_buggy s1 s3.
 
 Definition dhc_inductive_inv (s : dhc_state) : Prop :=
   match dhc_phase_field s with
@@ -407,7 +407,7 @@ Definition dhc_inductive_inv (s : dhc_state) : Prop :=
 
 Lemma dhc_inv_step : forall s1 s2,
   dhc_inductive_inv s1 ->
-  tla_dhc_step s1 s2 ->
+  dhc_step s1 s2 ->
   dhc_inductive_inv s2.
 Proof.
   intros s1 s2 Hinv Hstep.
@@ -429,9 +429,9 @@ Proof.
     + intros _; exact Hsc.
 Qed.
 
-Theorem tla_dispatch_hook_chain_safety_unbounded :
+Theorem dispatch_hook_chain_safety_unbounded :
   forall actions s,
-    tla_dhc_reachable (dhc_init actions) s ->
+    dhc_reachable (dhc_init actions) s ->
     ((dhc_short_circuited s = true /\ dhc_phase_field s = Dhc_done) ->
      dhc_handler_ran s = false) /\
     (dhc_observers_ran s = true -> dhc_handler_ran s = true) /\
@@ -462,7 +462,7 @@ Qed.
 
 Theorem bug_dispatch_hook_chain_short_circuit_bypass_refuted :
   exists s_bad,
-    tla_dhc_reachable_buggy (dhc_init [Dhc_proceed; Dhc_reject]) s_bad /\
+    dhc_reachable_buggy (dhc_init [Dhc_proceed; Dhc_reject]) s_bad /\
     dhc_args_version s_bad = 1 /\
     dhc_short_circuited s_bad = true /\
     dhc_phase_field s_bad = Dhc_done /\
@@ -495,7 +495,7 @@ Qed.
 
 Lemma dhc_sim_suffix : forall suf pref ver,
   exists s_end,
-    tla_dhc_reachable
+    dhc_reachable
       (mk_dhc_state (length pref) (pref ++ suf) ver false false false Dhc_pre_hooks)
       s_end /\
     dhc_phase_field s_end = Dhc_done /\
@@ -546,14 +546,14 @@ Qed.
 
 Lemma dhc_done_stuck : forall s s',
   dhc_phase_field s = Dhc_done ->
-  ~ tla_dhc_step s s'.
+  ~ dhc_step s s'.
 Proof.
   intros s s' Hd Hst; destruct Hst; rewrite Hd in *; discriminate.
 Qed.
 
 Lemma dhc_step_deterministic : forall s s1 s2,
-  tla_dhc_step s s1 ->
-  tla_dhc_step s s2 ->
+  dhc_step s s1 ->
+  dhc_step s s2 ->
   s1 = s2.
 Proof.
   intros s s1 s2 H1 H2.
@@ -595,8 +595,8 @@ Proof.
 Qed.
 
 Lemma dhc_reach_done_unique : forall s s1 s2,
-  tla_dhc_reachable s s1 ->
-  tla_dhc_reachable s s2 ->
+  dhc_reachable s s1 ->
+  dhc_reachable s s2 ->
   dhc_phase_field s1 = Dhc_done ->
   dhc_phase_field s2 = Dhc_done ->
   s1 = s2.
@@ -625,14 +625,14 @@ Definition dhc_matches_chain (actions : list dhc_action) (s_end : dhc_state) : P
     dhc_observers_ran s_end = true
   end.
 
-Theorem tla_dhc_refines_run_pre_hook_chain :
+Theorem dhc_refines_run_pre_hook_chain :
   forall actions,
     (exists s_end,
-       tla_dhc_reachable (dhc_init actions) s_end /\
+       dhc_reachable (dhc_init actions) s_end /\
        dhc_phase_field s_end = Dhc_done /\
        dhc_matches_chain actions s_end) /\
     (forall s_end,
-       tla_dhc_reachable (dhc_init actions) s_end ->
+       dhc_reachable (dhc_init actions) s_end ->
        dhc_phase_field s_end = Dhc_done ->
        dhc_matches_chain actions s_end).
 Proof.
@@ -669,17 +669,17 @@ Record cc_state : Type := mk_cc_state {
 Definition cc_init (lane chan : nat) : cc_state :=
   mk_cc_state Cc_idle lane lane chan chan None None None.
 
-Inductive tla_cc_step : cc_state -> cc_state -> Prop :=
+Inductive cc_step : cc_state -> cc_state -> Prop :=
 | Cc_resume : forall s,
     cc_phase_field s = Cc_idle ->
-    tla_cc_step s
+    cc_step s
       (mk_cc_state Cc_resumed
                    (cc_origin_lane s) (cc_origin_lane s)
                    (cc_origin_channel s) (cc_origin_channel s)
                    None None None)
 | Cc_present_op : forall s op,
     cc_phase_field s = Cc_resumed ->
-    tla_cc_step s
+    cc_step s
       (mk_cc_state Cc_requested
                    (cc_origin_lane s) (cc_active_lane s)
                    (cc_origin_channel s) (cc_active_channel s)
@@ -687,7 +687,7 @@ Inductive tla_cc_step : cc_state -> cc_state -> Prop :=
 | Cc_decide_op : forall s op,
     cc_phase_field s = Cc_requested ->
     cc_presented_op s = Some op ->
-    tla_cc_step s
+    cc_step s
       (mk_cc_state Cc_decided
                    (cc_origin_lane s) (cc_active_lane s)
                    (cc_origin_channel s) (cc_active_channel s)
@@ -696,7 +696,7 @@ Inductive tla_cc_step : cc_state -> cc_state -> Prop :=
     cc_phase_field s = Cc_decided ->
     cc_presented_op s = Some op ->
     cc_decided_req s = Some op ->
-    tla_cc_step s
+    cc_step s
       (mk_cc_state Cc_executed
                    (cc_origin_lane s) (cc_active_lane s)
                    (cc_origin_channel s) (cc_active_channel s)
@@ -706,25 +706,25 @@ Inductive tla_cc_step : cc_state -> cc_state -> Prop :=
      cc_phase_field s = Cc_requested \/
      cc_phase_field s = Cc_decided \/
      cc_phase_field s = Cc_executed) ->
-    tla_cc_step s
+    cc_step s
       (mk_cc_state Cc_done
                    (cc_origin_lane s) (cc_active_lane s)
                    (cc_origin_channel s) (cc_active_channel s)
                    (cc_presented_op s) (cc_decided_req s) (cc_executed_req s))
 | Cc_reset : forall s,
     cc_phase_field s = Cc_done ->
-    tla_cc_step s
+    cc_step s
       (mk_cc_state Cc_idle
                    (cc_origin_lane s) (cc_origin_lane s)
                    (cc_origin_channel s) (cc_origin_channel s)
                    None None None).
 
-Inductive tla_cc_reachable : cc_state -> cc_state -> Prop :=
-| Cc_reach_refl : forall s, tla_cc_reachable s s
+Inductive cc_reachable : cc_state -> cc_state -> Prop :=
+| Cc_reach_refl : forall s, cc_reachable s s
 | Cc_reach_step : forall s1 s2 s3,
-    tla_cc_step s1 s2 ->
-    tla_cc_reachable s2 s3 ->
-    tla_cc_reachable s1 s3.
+    cc_step s1 s2 ->
+    cc_reachable s2 s3 ->
+    cc_reachable s1 s3.
 
 Definition cc_preserves_correlation (s : cc_state) : Prop :=
   cc_active_lane s = cc_origin_lane s /\
@@ -736,18 +736,18 @@ Definition cc_never_authorizes_operation (s : cc_state) : Prop :=
    cc_decided_req s = cc_presented_op s /\
    cc_presented_op s <> None).
 
-Inductive tla_cc_buggy_step : cc_state -> cc_state -> Prop :=
+Inductive cc_buggy_step : cc_state -> cc_state -> Prop :=
 | Cc_bug_wrong_correlation : forall s wrong_lane wrong_chan,
     cc_phase_field s = Cc_idle ->
     (wrong_lane <> cc_origin_lane s \/ wrong_chan <> cc_origin_channel s) ->
-    tla_cc_buggy_step s
+    cc_buggy_step s
       (mk_cc_state Cc_resumed
                    (cc_origin_lane s) wrong_lane
                    (cc_origin_channel s) wrong_chan
                    None None None)
 | Cc_bug_execute_from_provenance : forall s op eff,
     cc_phase_field s = Cc_resumed ->
-    tla_cc_buggy_step s
+    cc_buggy_step s
       (mk_cc_state Cc_executed
                    (cc_origin_lane s) (cc_active_lane s)
                    (cc_origin_channel s) (cc_active_channel s)
@@ -780,7 +780,7 @@ Definition cc_inductive_inv (lane0 chan0 : nat) (s : cc_state) : Prop :=
 
 Lemma cc_inv_step : forall lane0 chan0 s1 s2,
   cc_inductive_inv lane0 chan0 s1 ->
-  tla_cc_step s1 s2 ->
+  cc_step s1 s2 ->
   cc_inductive_inv lane0 chan0 s2.
 Proof.
   intros lane0 chan0 s1 s2 [Hol [Hoc [Hal [Hac Hph]]]] Hstep.
@@ -804,9 +804,9 @@ Proof.
   - split; [exact Hol | split; [exact Hoc | split; [exact Hol | split; [exact Hoc | repeat split; reflexivity]]]].
 Qed.
 
-Theorem tla_continuation_correlation_safety_unbounded :
+Theorem continuation_correlation_safety_unbounded :
   forall lane0 chan0 s,
-    tla_cc_reachable (cc_init lane0 chan0) s ->
+    cc_reachable (cc_init lane0 chan0) s ->
     cc_origin_lane s = lane0 /\
     cc_origin_channel s = chan0 /\
     cc_preserves_correlation s /\
@@ -841,12 +841,12 @@ Theorem bug_continuation_correlation_and_decision_bypass_refuted :
   (forall lane0 chan0 wrong_lane wrong_chan,
      (wrong_lane <> lane0 \/ wrong_chan <> chan0) ->
      exists s_bad,
-       tla_cc_buggy_step (cc_init lane0 chan0) s_bad /\
+       cc_buggy_step (cc_init lane0 chan0) s_bad /\
        ~ cc_preserves_correlation s_bad) /\
   (forall lane0 chan0 (op eff : nat),
      exists s_resumed s_bad,
-       tla_cc_reachable (cc_init lane0 chan0) s_resumed /\
-       tla_cc_buggy_step s_resumed s_bad /\
+       cc_reachable (cc_init lane0 chan0) s_resumed /\
+       cc_buggy_step s_resumed s_bad /\
        ~ cc_never_authorizes_operation s_bad).
 Proof.
   split.
@@ -867,13 +867,13 @@ Proof.
       intros [Hnone | [_ [Hdec _]]]; discriminate.
 Qed.
 
-Theorem tla_continuation_correlation_cycle_liveness :
+Theorem continuation_correlation_cycle_liveness :
   forall lane0 chan0 (op : nat),
     exists s_exec,
-      tla_cc_reachable (cc_init lane0 chan0) s_exec /\
+      cc_reachable (cc_init lane0 chan0) s_exec /\
       cc_phase_field s_exec = Cc_executed /\
       cc_executed_req s_exec = Some op /\
-      tla_cc_reachable s_exec (cc_init lane0 chan0).
+      cc_reachable s_exec (cc_init lane0 chan0).
 Proof.
   intros lane0 chan0 op.
   set (s_exec := mk_cc_state Cc_executed lane0 lane0 chan0 chan0 (Some op) (Some op) (Some op)).
@@ -917,9 +917,9 @@ Definition tec_chain_complete (s : tec_state) (t : nat) : Prop :=
   tec_exec_receipt s t = true /\
   tec_runtime_lens s t = true.
 
-Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
+Inductive tec_step : tec_state -> tec_state -> Prop :=
 | Tec_start_turn : forall s,
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (S (tec_next_turn s))
         (tec_set_true (tec_started s) (tec_next_turn s))
         (tec_checkpoint s) (tec_tool_log s) (tec_raw_trace s)
@@ -927,7 +927,7 @@ Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
 | Tec_observe_checkpoint : forall s t,
     tec_started s t = true ->
     tec_checkpoint s t = false ->
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_set_true (tec_checkpoint s) t)
         (tec_tool_log s) (tec_raw_trace s)
@@ -935,7 +935,7 @@ Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
 | Tec_observe_tool_log : forall s t,
     tec_started s t = true ->
     tec_tool_log s t = false ->
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s)
         (tec_set_true (tec_tool_log s) t)
@@ -943,7 +943,7 @@ Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
 | Tec_observe_raw_trace : forall s t,
     tec_started s t = true ->
     tec_raw_trace s t = false ->
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s) (tec_tool_log s)
         (tec_set_true (tec_raw_trace s) t)
@@ -951,7 +951,7 @@ Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
 | Tec_append_receipt : forall s t,
     tec_started s t = true ->
     tec_exec_receipt s t = false ->
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s) (tec_tool_log s) (tec_raw_trace s)
         (tec_set_true (tec_exec_receipt s) t)
@@ -959,7 +959,7 @@ Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
 | Tec_publish_lens : forall s t,
     tec_started s t = true ->
     tec_runtime_lens s t = false ->
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s) (tec_tool_log s) (tec_raw_trace s) (tec_exec_receipt s)
         (tec_set_true (tec_runtime_lens s) t)
@@ -968,22 +968,22 @@ Inductive tla_tec_step : tec_state -> tec_state -> Prop :=
     tec_started s t = true ->
     tec_terminal s t = false ->
     tec_chain_complete s t ->
-    tla_tec_step s
+    tec_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s) (tec_tool_log s) (tec_raw_trace s)
         (tec_exec_receipt s) (tec_runtime_lens s)
         (tec_set_true (tec_terminal s) t))
 | Tec_stutter_done : forall s,
-    tla_tec_step s s.
+    tec_step s s.
 
-Inductive tla_tec_reachable : tec_state -> tec_state -> Prop :=
-| Tec_reach_refl : forall s, tla_tec_reachable s s
+Inductive tec_reachable : tec_state -> tec_state -> Prop :=
+| Tec_reach_refl : forall s, tec_reachable s s
 | Tec_reach_step : forall s1 s2 s3,
-    tla_tec_step s1 s2 ->
-    tla_tec_reachable s2 s3 ->
-    tla_tec_reachable s1 s3.
+    tec_step s1 s2 ->
+    tec_reachable s2 s3 ->
+    tec_reachable s1 s3.
 
-Inductive tla_tec_buggy_step : tec_state -> tec_state -> Prop :=
+Inductive tec_buggy_step : tec_state -> tec_state -> Prop :=
 | Tec_terminal_without_receipt : forall s t,
     tec_started s t = true ->
     tec_terminal s t = false ->
@@ -992,7 +992,7 @@ Inductive tla_tec_buggy_step : tec_state -> tec_state -> Prop :=
     tec_raw_trace s t = true ->
     tec_runtime_lens s t = true ->
     tec_exec_receipt s t = false ->
-    tla_tec_buggy_step s
+    tec_buggy_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s) (tec_tool_log s) (tec_raw_trace s)
         (tec_exec_receipt s) (tec_runtime_lens s)
@@ -1005,7 +1005,7 @@ Inductive tla_tec_buggy_step : tec_state -> tec_state -> Prop :=
     tec_raw_trace s t = true ->
     tec_exec_receipt s t = true ->
     tec_runtime_lens s t = true ->
-    tla_tec_buggy_step s
+    tec_buggy_step s
       (mk_tec_state (tec_next_turn s) (tec_started s)
         (tec_checkpoint s) (tec_tool_log s) (tec_raw_trace s)
         (tec_exec_receipt s) (tec_runtime_lens s)
@@ -1046,7 +1046,7 @@ Ltac split8 :=
 
 Lemma tec_inv_step : forall s1 s2,
   tec_inv s1 ->
-  tla_tec_step s1 s2 ->
+  tec_step s1 s2 ->
   tec_inv s2.
 Proof.
   intros s1 s2 Hinv Hstep t0.
@@ -1110,9 +1110,9 @@ Proof.
       * exact Hts.
 Qed.
 
-Theorem tla_turn_evidence_chain_safety_unbounded :
+Theorem turn_evidence_chain_safety_unbounded :
   forall s t,
-    tla_tec_reachable tec_init s ->
+    tec_reachable tec_init s ->
     (tec_terminal s t = true -> tec_chain_complete s t) /\
     (tec_terminal s t = true -> tec_runtime_lens s t = true) /\
     (tec_checkpoint s t = true -> tec_started s t = true) /\
@@ -1138,13 +1138,13 @@ Qed.
 
 Theorem bug_turn_evidence_missing_leg_refuted :
   (exists s_pre s_bad,
-     tla_tec_reachable tec_init s_pre /\
-     tla_tec_buggy_step s_pre s_bad /\
+     tec_reachable tec_init s_pre /\
+     tec_buggy_step s_pre s_bad /\
      tec_terminal s_bad 0 = true /\
      ~ tec_chain_complete s_bad 0) /\
   (exists s_pre2 s_bad2,
-     tla_tec_reachable tec_init s_pre2 /\
-     tla_tec_buggy_step s_pre2 s_bad2 /\
+     tec_reachable tec_init s_pre2 /\
+     tec_buggy_step s_pre2 s_bad2 /\
      tec_checkpoint s_bad2 0 = false /\
      tec_terminal s_bad2 0 = true /\
      ~ tec_chain_complete s_bad2 0).

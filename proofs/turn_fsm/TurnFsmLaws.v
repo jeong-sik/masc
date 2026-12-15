@@ -1,7 +1,6 @@
 (** Mechanized laws for MASC's pure agent turn-cycle FSM ([Turn_fsm]).
 
-    Formal contract: [specs/keeper-turn-fsm/KeeperTurnFSM.tla] and
-    [lib/turn_fsm/turn_fsm.mli].
+    The transition contract is [lib/turn_fsm/turn_fsm.mli].
 
     Design principles:
     - All state, reason, context, and action domains are closed inductive types
@@ -11,11 +10,10 @@
       and use [if ... then ... else ...] on [bool] so [Turn_fsm_laws] compiles
       under MASC's [-w +4+32+69 -w +33+37 -warn-error +a] policy with zero
       [Obj.magic] and zero extra stdlib helpers.
-    - Every transition-matrix edge and TLA+ composite safety invariant
-      ([EveryTurnHasTerminalReceipt], [ReceiptMatchesState],
-      [ReceiptIsAuthoritative], [StopSignalRespected], and refutation of both
-      [KeeperTurnFSM.tla] bug models) is proved constructively with zero
-      axioms. *)
+    - The composite model checks terminal receipts and the effect of a
+      supervisor stop. With the OCaml transition rules a stopped turn may
+      fail but cannot finish successfully. The stronger cancellation result
+      requires excluding generic failure after a stop. *)
 
 From Coq Require Import List.
 Import ListNotations.
@@ -504,7 +502,7 @@ Definition classify_transition
       end
   end.
 
-(* ── Proof-only TLA+ composite model & reachability predicates ─────── *)
+(* ── Proof-only composite model & reachability predicates ─────── *)
 
 Inductive receipt_outcome : Type :=
 | Ro_unset
@@ -521,7 +519,7 @@ Record composite_state : Type := mk_composite_state {
 Definition init_composite : composite_state :=
   mk_composite_state Ts_idle Ro_unset false.
 
-(* Action-driven receipt transition matching [specs/keeper-turn-fsm/KeeperTurnFSM.tla]:
+(* Action-driven receipt transition:
    non-terminal transitions, [Act_supervisor_requests_stop], and
    [Act_terminal_stutter] leave [receipt_outcome] unchanged; terminal-entering
    actions write the receipt outcome determined solely by the action name.
@@ -550,7 +548,7 @@ Definition receipt_transition
   | Act_honor_stop_signal => r' = Ro_cancelled
   end.
 
-(* Safety invariants from [specs/keeper-turn-fsm/KeeperTurnFSM.tla]:
+(* Receipt and stop invariants:
    - EveryTurnHasTerminalReceipt
    - ReceiptMatchesState (strengthened with non-terminal <-> Ro_unset)
    - ReceiptIsAuthoritative
@@ -567,7 +565,7 @@ Definition receipt_matches_state (cs : composite_state) : Prop :=
 Definition receipt_is_authoritative (cs : composite_state) : Prop :=
   cs_receipt cs = Ro_done -> cs_turn cs = Ts_done.
 
-Definition stop_signal_respected_tla (cs : composite_state) : Prop :=
+Definition stop_requires_cancellation (cs : composite_state) : Prop :=
   (cs_stop cs = true /\ is_terminal (cs_turn cs) = true) ->
   exists cr, cs_turn cs = Ts_cancelled cr.
 
@@ -578,7 +576,7 @@ Definition composite_safety_inv (cs : composite_state) : Prop :=
   every_turn_has_terminal_receipt cs /\
   receipt_matches_state cs /\
   receipt_is_authoritative cs /\
-  stop_signal_respected_tla cs.
+  stop_requires_cancellation cs.
 
 Definition ocaml_composite_safety_inv (cs : composite_state) : Prop :=
   every_turn_has_terminal_receipt cs /\
@@ -600,13 +598,9 @@ Definition ocaml_composite_step (cs cs' : composite_state) : Prop :=
     receipt_transition act (cs_receipt cs) (cs_receipt cs') /\
     (act = Act_supervisor_requests_stop \/ cs_stop cs' = cs_stop cs).
 
-(* Strict-stop composite step: the OCaml transition matrix restricted so that
-   [Act_generic_fail] cannot fire once [cs_stop cs = true], matching the
-   [StopSignalRespected] premise of [KeeperTurnFSM.tla].
-   Delta vs [specs/keeper-turn-fsm/KeeperTurnFSM.tla]: the OCaml FSM extends
-   the 9-state/14-action TLA+ model with [Ts_phase_gating],
-   [Act_phase_gate_skip], [Act_phase_gate_ok], [Act_provider_error],
-   [Act_generic_fail], and [Ts_streaming] -> [ReceiptLost]/[ProviderTimeout]. *)
+(* Excluding [Act_generic_fail] after a stop is the additional premise for
+   cancellation as the only terminal outcome. The production transition
+   matrix permits a generic failure and still rules out [Ts_done]. *)
 Definition strict_stop_composite_step (cs cs' : composite_state) : Prop :=
   exists act,
     classify_transition
@@ -616,7 +610,7 @@ Definition strict_stop_composite_step (cs cs' : composite_state) : Prop :=
     (act = Act_supervisor_requests_stop \/ cs_stop cs' = cs_stop cs) /\
     (cs_stop cs = true -> act <> Act_generic_fail).
 
-(* Relational bug models from [specs/keeper-turn-fsm/KeeperTurnFSM.tla:219-234]. *)
+(* Counterexamples for a swallowed stop and a missing receipt. *)
 Definition stop_signal_swallowed_step (cs cs' : composite_state) : Prop :=
   cs_stop cs = true /\
   is_active (cs_turn cs) = true /\
@@ -1084,10 +1078,9 @@ Proof.
     all: try (solve [ exists true, true; exact H ]).
 Qed.
 
-(* ── Theorem 13: Action-driven receipt safety induction, OCaml/TLA+
-   discrepancy witness, and relational bug-model refutations ───────── *)
+(* Theorem 13 covers both stop policies and refutes two faulty transitions. *)
 
-Theorem composite_tla_safety_inductive_and_bug_models_refuted :
+Theorem composite_receipt_safety_and_counterexamples :
   composite_safety_inv init_composite /\
   (forall cs cs',
      composite_safety_inv cs ->
@@ -1098,9 +1091,9 @@ Theorem composite_tla_safety_inductive_and_bug_models_refuted :
      ocaml_composite_safety_inv cs ->
      ocaml_composite_step cs cs' ->
      ocaml_composite_safety_inv cs' /\ (cs_stop cs = true -> cs_stop cs' = true)) /\
-  (* Explicit OCaml-vs-TLA+ discrepancy witness: under cs_stop = true,
+  (* Under cs_stop = true,
      OCaml's Act_generic_fail transitions to Ts_failed (preserving
-     ocaml_composite_safety_inv) while violating strict stop_signal_respected_tla
+     ocaml_composite_safety_inv) while violating stop_requires_cancellation
      and rejected by strict_stop_composite_step. *)
   (forall s fk,
      is_active s = true ->
@@ -1110,7 +1103,7 @@ Theorem composite_tla_safety_inductive_and_bug_models_refuted :
      ocaml_composite_step cs cs' /\
      ocaml_composite_safety_inv cs' /\
      ~ strict_stop_composite_step cs cs' /\
-     ~ stop_signal_respected_tla cs') /\
+     ~ stop_requires_cancellation cs') /\
   (* Relational Bug Model #1: StopSignalSwallowedAsDone *)
   (forall s,
      is_active s = true ->
@@ -1139,7 +1132,7 @@ Proof.
   - (* composite_safety_inv init_composite *)
     unfold composite_safety_inv, every_turn_has_terminal_receipt,
       receipt_matches_state, receipt_is_authoritative,
-      stop_signal_respected_tla, init_composite; simpl.
+      stop_requires_cancellation, init_composite; simpl.
     repeat split; try reflexivity; try discriminate;
       try (intro H; discriminate);
       try (intros [? H]; discriminate).
@@ -1171,7 +1164,7 @@ Proof.
       all: try (solve
              [ unfold composite_safety_inv, every_turn_has_terminal_receipt,
                  receipt_matches_state, receipt_is_authoritative,
-                 stop_signal_respected_tla;
+                 stop_requires_cancellation;
                repeat split; simpl;
                try tauto;
                try discriminate;
@@ -1240,7 +1233,7 @@ Proof.
       (repeat split;
        unfold composite_safety_inv, ocaml_composite_safety_inv,
          every_turn_has_terminal_receipt, receipt_matches_state,
-         receipt_is_authoritative, stop_signal_respected_tla,
+         receipt_is_authoritative, stop_requires_cancellation,
          stop_signal_blocks_done, ocaml_composite_step,
          strict_stop_composite_step; simpl;
        try reflexivity; try discriminate;
@@ -1257,7 +1250,7 @@ Proof.
       (repeat split;
        unfold composite_safety_inv, ocaml_composite_safety_inv,
          every_turn_has_terminal_receipt, receipt_matches_state,
-         receipt_is_authoritative, stop_signal_respected_tla,
+         receipt_is_authoritative, stop_requires_cancellation,
          stop_signal_blocks_done, stop_signal_swallowed_step,
          strict_stop_composite_step, ocaml_composite_step; simpl;
        try reflexivity; try discriminate;
@@ -1272,7 +1265,7 @@ Proof.
     split; [| split; [| split; [| split; [| split; [| split]]]]].
     + unfold composite_safety_inv, every_turn_has_terminal_receipt,
         receipt_matches_state, receipt_is_authoritative,
-        stop_signal_respected_tla; simpl.
+        stop_requires_cancellation; simpl.
       repeat split; try reflexivity; try discriminate;
         try (intro H; discriminate);
         try (intros [? H]; discriminate).

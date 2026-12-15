@@ -986,7 +986,7 @@ let assemble_hooks
                    The stage and the routing phase are also written
                    above, so a reader between the two calls sees
                    routing with the policy already selected.  The
-                   [tla_ktc_step] composite sub-model does not model
+                   [ktc_step] composite sub-model does not model
                    transitions through the routing phase. *)
                  Keeper_registry.mark_turn_provider_attempt_started
                    ~observation_token

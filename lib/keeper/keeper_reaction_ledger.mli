@@ -355,6 +355,12 @@ val source_delivery_seen_in_snapshot :
     requires a snapshot whose own window was read completely valid. Later
     ledger writes do not change it. *)
 
+val retained_board_result :
+  base_path:string -> keeper_name:string ->
+  Keeper_event_queue.stimulus -> (Keeper_event_queue_transition_laws.Retained.result, string) result
+(** Look up source-bearing Board transitions retained by an older release.
+    Only an exact, canonical receipt confirms the local handoff. *)
+
 val retained_verdict_result :
   base_path:string -> keeper_name:string ->
   Keeper_event_queue.stimulus -> (Keeper_event_queue_persistence.retained_verdict, string) result

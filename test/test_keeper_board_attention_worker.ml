@@ -673,24 +673,14 @@ let test_completed_snapshot_failure_preserves_remainder_and_replays () =
   ignore (delivered "first delivered before crash"
     (A.apply_judgment_and_deliver ~base_path ~keeper_name:"alpha"
        ~candidate_id:first.candidate_id ~judgment:first_judgment));
-  let conflicting_signal =
-    Masc.Keeper_world_observation_board_signal.board_stimulus_of_signal_with_audience
-      ~signal:{ failing.signal with title = "conflicting durable payload" }
-      ~audience:failing.audience
-  in
-  let conflict : Event_queue.stimulus =
-    { post_id = failing.signal.post_id; urgency = Event_queue.Normal
-    ; arrived_at = failing.recorded_at
-    ; payload = Event_queue.Board_attention
-        { candidate_id = failing.candidate_id
-        ; signal = conflicting_signal
-        ; admission = Event_queue.Judged_relevant
-        }
-    }
-  in
-  ok "persist conflicting identity"
-    (Event_queue_persistence.update_result ~base_path ~keeper_name:"alpha"
-       (fun queue -> Event_queue.enqueue queue conflict));
+  let owner =
+    Event_queue_persistence.resolve_owner_identity ~base_path ~keeper_name:"alpha"
+    |> Result.map_error Event_queue_persistence.owner_identity_error_to_string
+    |> ok "resolve queue owner" in
+  let marker = Event_queue_persistence.For_testing.board_receipt_path owner
+      ~candidate_id:failing.candidate_id in
+  ok "install conflicting admission receipt"
+    (Fs_compat.save_file_atomic_strict marker (String.make 64 'a' ^ "\n"));
   (match W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" () with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "delivery conflict falsely settled the snapshot");
@@ -708,12 +698,7 @@ let test_completed_snapshot_failure_preserves_remainder_and_replays () =
       | true, P.Settled _ | false, P.Completed _ -> ()
       | _ -> Alcotest.fail "partial snapshot committed the wrong partitions")
     (ok "reload partial settlement" (P.load ~base_path ~keeper_name:"alpha"));
-  ok "remove conflicting test fixture"
-    (Event_queue_persistence.update_result ~base_path ~keeper_name:"alpha"
-       (fun queue ->
-         Event_queue.to_list queue
-         |> List.filter (fun source -> source <> conflict)
-         |> List.fold_left Event_queue.enqueue Event_queue.empty));
+  Unix.unlink marker;
   ignore (ok "resume preserved remainder"
     (W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" ()));
   Alcotest.(check (list string)) "crash replay and retry deliver once in order"

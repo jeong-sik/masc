@@ -211,6 +211,8 @@ val enqueue_durable_result :
 type enqueue_if_missing_durable_result =
   | Enqueued
   | Already_present
+  | Already_retired
+  | Receipt_unavailable of string
   | Identity_conflict of string
   | Storage_error of string
 
@@ -238,7 +240,9 @@ val enqueue_if_missing_durable_result :
 (** Durably enqueue a judged Board-attention event by its opaque producer
     identity. [event_id] must byte-equal the [candidate_id] carried by the
     typed [Board_attention] payload. No post id, content, or other derived
-    field participates in identity. *)
+    field participates in identity. [Already_retired] means the exact
+    admission has left this queue. Finish the producer write without
+    requesting another wake. *)
 
 type enqueue_stimulus_durable_result =
   | Stimulus_enqueued

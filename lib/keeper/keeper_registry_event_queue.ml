@@ -350,92 +350,22 @@ let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name 
 type enqueue_if_missing_durable_result =
   | Enqueued
   | Already_present
+  | Already_retired
+  | Receipt_unavailable of string
   | Identity_conflict of string
   | Storage_error of string
 
-let board_attention_event_id (stimulus : Keeper_event_queue.stimulus) =
-  match stimulus.payload with
-  | Keeper_event_queue.Board_attention attention -> Some attention.candidate_id
-  | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-  | Keeper_event_queue.Bootstrap
-  | Keeper_event_queue.Fusion_completed _
-  | Keeper_event_queue.Schedule_due _
-  | Keeper_event_queue.Connector_attention _
-  | Keeper_event_queue.Hitl_resolved _
-  | Keeper_event_queue.Ask_answered _
-  | Keeper_event_queue.Completion_authority_rejected _
-  | Keeper_event_queue.Task_cancelled _
-  | Keeper_event_queue.Workspace_message _
-  | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-  | Keeper_event_queue.Task_outcome _
-  | Keeper_event_queue.Patchbay_event _ ->
-    None
-;;
-
-let stimulus_with_board_attention_event_id queue event_id =
-  let rec loop = function
-    | [] -> None
-    | stimulus :: rest ->
-      (match board_attention_event_id stimulus with
-       | Some candidate_id when String.equal candidate_id event_id -> Some stimulus
-       | Some _ | None -> loop rest)
-  in
-  loop (Keeper_event_queue.to_list queue)
-;;
-
 let enqueue_if_missing_durable_result_unfenced ~base_path ~event_id name stimulus =
-  match board_attention_event_id stimulus with
-  | None ->
-    Identity_conflict
-      "opaque durable event identity requires a Board_attention payload"
-  | Some payload_event_id when not (String.equal payload_event_id event_id) ->
-    Identity_conflict
-      (Printf.sprintf
-         "durable event identity mismatch: argument=%S payload=%S"
-         event_id
-         payload_event_id)
-  | Some _ when String.equal event_id "" ->
-    Identity_conflict "durable event identity must not be empty"
-  | Some _ ->
-    let committed_pending = ref None in
-    let commit_result = ref Enqueued in
-    let identity_conflict = ref None in
-    (match
-       Keeper_event_queue_persistence.update_checked_result
-         ~base_path
-         ~keeper_name:name
-         ~after_commit:(fun () ->
-           match !committed_pending with
-           | None -> ()
-           | Some pending -> publish_pending ~base_path name pending)
-         (fun queue ->
-            match stimulus_with_board_attention_event_id queue event_id with
-            | None ->
-              let pending = Keeper_event_queue.enqueue queue stimulus in
-              committed_pending := Some pending;
-              commit_result := Enqueued;
-              Ok pending
-            | Some existing
-              when Keeper_event_queue.stimulus_identity_equal existing stimulus ->
-              committed_pending := Some queue;
-              commit_result := Already_present;
-              Ok queue
-            | Some _ ->
-              let detail =
-                Printf.sprintf
-                  "conflicting durable Board-attention event for event_id=%s"
-                  event_id
-              in
-              identity_conflict := Some detail;
-              Error detail)
-     with
-     | Ok () -> !commit_result
-     | Error detail ->
-       (match !identity_conflict with
-        | Some conflict -> Identity_conflict conflict
-        | None -> Storage_error detail))
+  match Keeper_event_queue_persistence.enqueue_board_result ~base_path ~keeper_name:name
+          ~retained_board:(Keeper_reaction_ledger.retained_board_result ~base_path ~keeper_name:name)
+          ~event_id ~after_commit:(publish_pending ~base_path name)
+          ~refresh:(Keeper_event_queue_cells.publish ~base_path name) stimulus with
+  | Ok Board_enqueued -> Enqueued
+  | Ok Board_present -> Already_present
+  | Ok Board_retired -> Already_retired
+  | Ok (Board_receipt_unavailable detail) -> Receipt_unavailable detail
+  | Ok Board_conflict -> Identity_conflict "invalid or conflicting Board attention candidate"
+  | Error detail -> Storage_error detail
 ;;
 
 let enqueue_if_missing_durable_result

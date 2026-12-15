@@ -312,3 +312,165 @@ Theorem same_post_changed_payload_control :
     C.Queue_committed.
 Proof. split; reflexivity. Qed.
 End Approval.
+
+From MascBoardAttention Require BoardAttentionLaws.
+Module Board.
+Module B := BoardAttentionLaws.
+Module D := Q.BoardDelivery.
+Module P := Q.Publication.
+Import B.
+
+(** A single immutable, forwardable candidate of a single Keeper. This
+    trace starts at the recorded judgment or the recorded human failure.
+    Filtered, absent and non-forwarded candidates have separate settlement
+    paths. [grant] remembers that the producer can finish consumption,
+    even if an ACK or transfer has meanwhile withdrawn this local row. *)
+Inductive family := Relevant | HumanFailure.
+Definition recorded f := match f with
+  | Relevant => CK_Judged | HumanFailure => CK_Judgment_failed end.
+Definition finished f := match f with
+  | Relevant => CK_Consumed_judged | HumanFailure => CK_Consumed_failed end.
+Definition consume f := match f with
+  | Relevant => CA_Consume_judged | HumanFailure => CA_Consume_failed end.
+Definition root f := match f with
+  | Relevant => PK_Completed | HumanFailure => PK_Failed end.
+
+Inductive position := Unseen | Enqueued | AckPrepared | InOutbox | Projected | Archived.
+Definition route q :=
+  let live := match q with
+    | Enqueued | AckPrepared => V.observe true true false
+    | _ => V.Absent end in
+  let retired := match q with
+    | Unseen | Enqueued => V.Absent
+    | _ => V.observe true true true end in
+  D.route live retired.
+
+(** Movement of the local row by a consumer. Outbox recovery and
+    displacement retain the exact identity. The last edge covers a
+    previously withdrawn event explicitly transferred back. *)
+Inductive moves : position -> position -> Prop :=
+| BeginAck : moves Enqueued AckPrepared
+| CommitAck : moves AckPrepared Archived
+| Claim : moves Enqueued InOutbox
+| ClaimPrepared : moves AckPrepared InOutbox
+| Project : moves InOutbox Projected
+| Displace : moves Projected Archived
+| Return q : route q = V.Confirm -> moves q AckPrepared.
+
+Definition inserted q := match q with Unseen => O | _ => 1 end.
+
+Lemma movement_preserves_count q q' : moves q q' -> inserted q' = inserted q.
+Proof. intros H; destruct H; try reflexivity. destruct q; try reflexivity; discriminate. Qed.
+
+Definition published action cached strict_ok :=
+  let unchanged := match action with V.Insert => false | _ => true end in
+  match action, P.plan unchanged true cached with
+  | V.Withhold, _ | _, P.Keep => false
+  | _, P.Refresh => true
+  | _, (P.Write | P.Reconfirm) => strict_ok
+  end.
+
+Theorem strict_required action cached :
+  published action cached false = true ->
+  cached = true /\ (action = V.Resume \/ action = V.Confirm).
+Proof. destruct action, cached; simpl; intuition congruence. Qed.
+
+Theorem bad_scan_cannot_grant before after prior cached ok :
+  let bad := fold_left V.combine (before ++ V.Conflict :: after) V.Absent in
+  published (D.route bad prior) cached ok = false /\
+  published (D.route prior bad) cached ok = false.
+Proof.
+  intros bad. destruct (D.conflict_at_any_position before after prior) as [L R].
+  unfold bad. rewrite L, R. split; reflexivity.
+Qed.
+
+(** Each constructor advances one successful visible write or observation.
+    Failures before a write, unchanged priority retries, and read failures
+    stutter. A visible rename followed by failed strict confirmation can
+    change the queue without granting consumption. Two stale producers can
+    race to consume using the same grant. The candidate decision is on the
+    row reread under the candidate lock. *)
+Inductive reached (f : family) :
+  position -> bool -> candidate_kind -> partition_kind -> nat -> nat -> Prop :=
+| Begin : reached f Unseen false (recorded f) (root f) 0 0
+| Publish q grant c p n m cached ok :
+    reached f q grant c p n m ->
+    reached f (match route q with V.Insert => Enqueued | _ => q end)
+      (published (route q) cached ok) c p
+      (match route q with V.Insert => S n | _ => n end) m
+| Withdraw q q' grant c p n m :
+    reached f q grant c p n m -> moves q q' ->
+    reached f q' grant c p n m
+| LoseGrant q grant c p n m :
+    reached f q grant c p n m -> reached f q false c p n m
+| Consume q c p n m same delivery :
+    reached f q true c p n m ->
+    candidate_decide c (consume f) same delivery = CD_Write ->
+    reached f q true (finished f) p n (S m)
+| Settle q grant c p n m :
+    reached f q grant c p n m ->
+    candidate_decide c (consume f) true true = CD_Already_same ->
+    partition_legal p PK_Settled PG_Unbound false false false = true ->
+    reached f q grant c PK_Settled n m.
+
+Definition invariant f q (grant : bool) c p n m :=
+  n = inserted q /\ (grant = true -> n = 1) /\
+  ((c = recorded f /\ m = 0 /\ p = root f) \/
+   (c = finished f /\ m = 1 /\ n = 1 /\ (p = root f \/ p = PK_Settled))).
+
+Theorem trace_invariant f q grant c p n m :
+  reached f q grant c p n m -> invariant f q grant c p n m.
+Proof.
+  intro H; induction H as [|q grant c p n m cached ok H IH
+    |q q' grant c p n m H IH Move|q grant c p n m H IH
+    |q c p n m same delivery H IH Write|q grant c p n m H IH Done Legal].
+  - unfold invariant. simpl. intuition congruence.
+  - unfold invariant in *. destruct IH as [-> [_ Cases]].
+    destruct q; simpl in *; intuition congruence.
+  - unfold invariant in *. rewrite (movement_preserves_count _ _ Move). exact IH.
+  - unfold invariant in *. intuition congruence.
+  - unfold invariant in *. destruct IH as [N [G [[-> [-> ->]]|[-> Rest]]]].
+    + intuition congruence.
+    + destruct f, same, delivery; discriminate.
+  - unfold invariant in *. destruct IH as [N [G [[-> Rest]|Cases]]].
+    + destruct f; simpl in Done; discriminate.
+    + intuition congruence.
+Qed.
+
+Theorem one_admission_one_consumption f q grant c p n m :
+  reached f q grant c p n m ->
+  n <= 1 /\ m <= n /\ (p = PK_Settled -> n = 1 /\ m = 1 /\ c = finished f).
+Proof.
+  intro H. destruct (trace_invariant _ _ _ _ _ _ _ H)
+    as [N [_ [[C [-> ->]]|[C [-> [-> P']]]]]].
+  - subst n. destruct q, f; simpl; intuition (try solve [repeat constructor | congruence]).
+  - intuition (try solve [repeat constructor | congruence]).
+Qed.
+
+Theorem opposite_family_cannot_consume f q grant c p n m same delivery :
+  reached f q grant c p n m ->
+  let other := match f with Relevant => HumanFailure | HumanFailure => Relevant end in
+  candidate_decide c (consume other) same delivery = CD_Error_kind.
+Proof.
+  intro H. destruct (trace_invariant _ _ _ _ _ _ _ H) as [_ [_ [[-> _]|[-> _]]]];
+    destruct f; reflexivity.
+Qed.
+
+(** A concrete crash after the first queue rename. The consumer acts
+    before the next producer attempt. Both families can still finish. *)
+Theorem producer_retry_after_ack f :
+  reached f Archived true (finished f) PK_Settled 1 1.
+Proof.
+  assert (H : reached f Enqueued false (recorded f) (root f) 1 0).
+  { exact (Publish f _ _ _ _ _ _ false false (Begin f)). }
+  pose proof (Withdraw f _ _ _ _ _ _ _ H BeginAck) as H1.
+  pose proof (Withdraw f _ _ _ _ _ _ _ H1 CommitAck) as H2.
+  pose proof (Publish f _ _ _ _ _ _ false true H2) as H3.
+  apply Settle with (p := root f).
+  - apply Consume with (c := recorded f) (same := true) (delivery := false).
+    + exact H3.
+    + destruct f; reflexivity.
+  - destruct f; reflexivity.
+  - destruct f; reflexivity.
+Qed.
+End Board.

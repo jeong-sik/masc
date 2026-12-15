@@ -649,3 +649,38 @@ module VerdictProducer =
                | Blank -> false)
   | None -> finite
  end
+
+module BoardDelivery =
+ struct
+  (** val route : Verdict.evidence -> Verdict.evidence -> Verdict.decision **)
+
+  let route live retired =
+    match live with
+    | Verdict.Absent ->
+      (match retired with
+       | Verdict.Absent -> Verdict.Insert
+       | Verdict.Pending -> Verdict.Withhold
+       | Verdict.Settled -> Verdict.Confirm
+       | Verdict.Conflict -> Verdict.Withhold)
+    | Verdict.Pending ->
+      (match retired with
+       | Verdict.Absent -> Verdict.Resume
+       | Verdict.Pending -> Verdict.Withhold
+       | Verdict.Settled -> Verdict.Resume
+       | Verdict.Conflict -> Verdict.Withhold)
+    | Verdict.Settled -> Verdict.Withhold
+    | Verdict.Conflict -> Verdict.Withhold
+
+  type recovery =
+  | Fresh
+  | Restore
+  | Refuse
+
+  (** val recover : Retained.result -> recovery **)
+
+  let recover = function
+  | Retained.Import -> Restore
+  | Retained.Missing -> Fresh
+  | Retained.Disagrees -> Refuse
+  | Retained.Incomplete -> Refuse
+ end

@@ -1406,12 +1406,19 @@ let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.
     |> Result.map_error strict_delivery_evidence_error_to_string
 ;;
 
+let encode_one ~keeper_name receipt stimulus =
+  event_queue_transition_reaction_json ~keeper_name ~source_index:0 ~source_count:1
+    ~transition_source:(transition_source_of_stimulus stimulus) receipt stimulus
+
+let retained_board_result ~base_path ~keeper_name source =
+  let store = store_for_base_path ~base_path ~keeper_name in
+  Keeper_verdict_history.retained_board_result ~store ~keeper_name
+    ~encode:(encode_one ~keeper_name) source
+
 let retained_verdict_result ~base_path ~keeper_name source =
   let store = store_for_base_path ~base_path ~keeper_name in
-  let encode receipt stimulus =
-    event_queue_transition_reaction_json ~keeper_name ~source_index:0 ~source_count:1
-      ~transition_source:(transition_source_of_stimulus stimulus) receipt stimulus in
-  Keeper_verdict_history.retained_result ~store ~keeper_name ~encode source
+  Keeper_verdict_history.retained_result ~store ~keeper_name
+    ~encode:(encode_one ~keeper_name) source
 ;;
 
 let transfer_history ~base_path ~keeper_name : Keeper_event_queue_persistence.transfer_history =

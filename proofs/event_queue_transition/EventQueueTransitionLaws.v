@@ -1663,3 +1663,81 @@ Proof. rewrite deliver_iff, approval_iff. intuition. Qed.
 
 End Comparison.
 End VerdictProducer.
+
+(** A Board candidate can be consumed by the Keeper while its producer
+    still owes a consumption write. The queue and its retirement evidence
+    are scanned independently. A durable receipt can coexist with the sole
+    live row after an interrupted ACK or an explicit transfer back. *)
+Module BoardDelivery.
+Import Verdict.
+
+Definition route (live retired : evidence) : decision :=
+  match live, retired with
+  | Absent, Absent => Insert
+  | Pending, (Absent | Settled) => Resume
+  | Absent, Settled => Confirm
+  | _, _ => Withhold
+  end.
+
+Theorem insert_iff live retired :
+  route live retired = Insert <-> live = Absent /\ retired = Absent.
+Proof. destruct live, retired; simpl; intuition congruence. Qed.
+
+Theorem resume_iff live retired :
+  route live retired = Resume <->
+  live = Pending /\ (retired = Absent \/ retired = Settled).
+Proof. destruct live, retired; simpl; intuition congruence. Qed.
+
+Theorem confirm_iff live retired :
+  route live retired = Confirm <-> live = Absent /\ retired = Settled.
+Proof. destruct live, retired; simpl; intuition congruence. Qed.
+
+Theorem insert_needs_two_empty_scans pending history digest :
+  route (fold_left combine pending Absent) (fold_left combine history digest) = Insert <->
+  digest = Absent /\ Forall (fun e => e = Absent) (pending ++ history).
+Proof.
+  rewrite !left_scan, insert_iff, Forall_app, <- !Verdict.insert_iff.
+  destruct digest, (collect pending), (collect history); simpl; intuition congruence.
+Qed.
+
+Theorem conflict_at_any_position prefix suffix other :
+  let bad := fold_left combine (prefix ++ Conflict :: suffix) Absent in
+  route bad other = Withhold /\ route other bad = Withhold.
+Proof.
+  rewrite left_scan, evidence_append.
+  change (let bad := combine Absent (combine (collect prefix) (combine Conflict (collect suffix)))
+          in route bad other = Withhold /\ route other bad = Withhold).
+  destruct (collect prefix), (collect suffix), other; split; reflexivity.
+Qed.
+
+Theorem archive_preserves_route live remaining :
+  route live (fold_left combine (Settled :: remaining) Absent) =
+  route live (fold_left combine remaining Settled).
+Proof. reflexivity. Qed.
+(** Only a complete negative can authorize a first insertion when a
+    pre-upgrade transition may still be present in the reaction ledger. *)
+Inductive recovery := Fresh | Restore | Refuse.
+Definition recover evidence :=
+  match evidence with
+  | Retained.Missing => Fresh
+  | Retained.Import => Restore
+  | Retained.Disagrees | Retained.Incomplete => Refuse
+  end.
+
+Theorem fresh_iff {A : Type} eqb (key : A) entry complete :
+  recover (Retained.lookup eqb key entry complete) = Fresh <->
+  entry = None /\ complete = true.
+Proof.
+  rewrite <- (Retained.missing_iff eqb key).
+  destruct (Retained.lookup eqb key entry complete); simpl; intuition congruence.
+Qed.
+
+Theorem restore_iff {A : Type} eqb (key : A) entry complete
+    (reflects : forall x y, eqb x y = true <-> x = y) :
+  recover (Retained.lookup eqb key entry complete) = Restore <->
+  entry = Some (Retained.Exact key).
+Proof.
+  rewrite <- (Retained.import_iff eqb reflects key entry complete).
+  destruct (Retained.lookup eqb key entry complete); simpl; intuition congruence.
+Qed.
+End BoardDelivery.

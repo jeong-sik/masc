@@ -45,6 +45,7 @@
   keeper_event_queue_snapshot_codec
   keeper_event_queue_owner_lock
   keeper_verdict_receipt
+  keeper_board_attention_receipt
   keeper_event_queue_fleet_projection
   keeper_event_queue_quarantine
   keeper_event_queue_persistence
@@ -57,6 +58,7 @@
   keeper_event_queue_quarantine
   keeper_event_queue_owner_lock
   keeper_verdict_receipt
+  keeper_board_attention_receipt
   keeper_event_queue_transition_reference
   keeper_event_queue_state_core
   keeper_event_queue_state_wire)

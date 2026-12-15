@@ -255,11 +255,13 @@ let save_snapshot_atomic_with ?(before_write = fun () -> ()) ~strict_parent_sync
     else Fs_compat.save_file_atomic path content
 ;;
 
-let save_snapshot_atomic_strict ~sync path state =
+let save_snapshot_atomic_strict_with ~before_write ~sync path state =
   let open Result.Syntax in
-  let* () = save_snapshot_atomic_with ~strict_parent_sync:true path state in
+  let* () = save_snapshot_atomic_with ~before_write ~strict_parent_sync:true path state in
   confirm_checkpoint ~sync path Checkpoint.Strict_rename
 ;;
+
+let save_snapshot_atomic_strict = save_snapshot_atomic_strict_with ~before_write:(fun () -> ())
 
 (* The decoded snapshot, against the file it was decoded from.
 
@@ -1428,11 +1430,11 @@ let commit_loaded_unlocked
   let open Result.Syntax in
   let unchanged = next == current in
   let confirmed = unchanged && strict_snapshot_durability && durably_confirmed owner current in
-  let checkpoint next =
+  let checkpoint ~board_removed next =
     let* () =
-      if strict_snapshot_durability then
-        let save_snapshot =
-          Option.value confirm_snapshot ~default:(save_snapshot_atomic_strict ~sync) in
+      if strict_snapshot_durability || board_removed then
+        let save_snapshot = Option.value confirm_snapshot
+            ~default:(save_snapshot_atomic_strict_with ~before_write:before_snapshot_write ~sync) in
         save_state_unlocked_with ~notify:false ~save_snapshot owner next
       else save_state_unlocked ~notify:false ~before_write:before_snapshot_write owner next
     in
@@ -1452,8 +1454,12 @@ let commit_loaded_unlocked
   | Reconfirm ->
     (* A retry can see an unconfirmed rename. Keep the original revision,
        selection and arrival metadata through the entire durability check. *)
-    checkpoint current
-  | Write -> Result.bind (bump_revision next) checkpoint
+    checkpoint ~board_removed:false current
+  | Write ->
+    let* next = bump_revision next in
+    let* board_removed = Keeper_board_attention_receipt.record_removed ~owner
+        ~directory:(keeper_runtime_dir_of_owner owner) ~current ~next in
+    checkpoint ~board_removed next
 ;;
 
 let commit_transform_unlocked ?refresh ?before_snapshot_write
@@ -1703,6 +1709,49 @@ type transfer_history =
   }
 
 
+type board_admission =
+  | Board_enqueued
+  | Board_present
+  | Board_retired
+  | Board_conflict
+  | Board_receipt_unavailable of string
+
+let board_identity = Keeper_board_attention_receipt.identity
+
+let enqueue_board_result ~retained_board ~after_commit ~refresh ~base_path ~keeper_name ~event_id stimulus =
+  let open Result.Syntax in
+  let module Board = Keeper_board_attention_receipt in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  let directory = keeper_runtime_dir_of_owner owner in
+  with_commit_lock owner (fun () ->
+    let* current = load_state_unlocked owner in
+    let commit next result =
+      commit_loaded_unlocked ~strict_snapshot_durability:true ~refresh owner
+        ~after_commit ~current ~next result in
+    let fresh () =
+      let* plan = State.plan_admission By_event stimulus current in
+      match plan with
+      | State.Accounted_for -> Ok Board_conflict
+      | State.Admit insert ->
+        let* next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        commit next Board_enqueued in
+    match Board.classify ~owner ~directory ~event_id stimulus current with
+    | Error detail -> Ok (Board_receipt_unavailable detail)
+    | Ok Withhold -> Ok Board_conflict
+    | Ok Confirm -> commit current Board_retired
+    | Ok Resume -> commit current Board_present
+    | Ok Insert ->
+      (* An older binary may have displaced the last full transition
+         without writing a digest. Import only an exact retained receipt. *)
+      let* prior = retained_board stimulus in
+      match Keeper_event_queue_transition_laws.BoardDelivery.recover prior with
+      | Fresh -> fresh ()
+      | Refuse -> Ok Board_conflict
+      | Restore ->
+        let* () = Board.record ~owner ~directory stimulus in
+        commit current Board_retired)
+;;
+
 let verdict_fingerprint = Keeper_verdict_receipt.fingerprint
 
 let enqueue_verdict_with ?confirm_snapshot ?save_receipt ?sync_receipt
@@ -1870,6 +1919,9 @@ let admitted_selection_standing_result ~base_path ~keeper_name ~selection =
   | Ok state -> State.admitted_selection_standing ~selection state
 ;;
 
+let ack_selection ~selection state =
+  Result.map (fun next -> next, ()) (State.ack_pending ~selection state)
+
 let ack_pending_with ~before_write
       ?(after_commit = fun _ -> ())
       ~base_path
@@ -1877,10 +1929,8 @@ let ack_pending_with ~before_write
       ~selection
       ()
   =
-  commit_transform ~before_snapshot_write:before_write ~base_path ~keeper_name ~after_commit (fun state ->
-    match State.ack_pending ~selection state with
-    | Error _ as error -> error
-    | Ok state -> Ok (state, ()))
+  commit_transform ~before_snapshot_write:before_write ~base_path ~keeper_name ~after_commit
+    (ack_selection ~selection)
 ;;
 
 let ack_pending_result = ack_pending_with ~before_write:(fun () -> ())
@@ -2260,11 +2310,15 @@ let project_selected_outbox_entry_unlocked
       | Some previous when is_scheduled_source (State.transition_source previous.transition)
                            && not (ledger_compatible previous) ->
         Error "cannot confirm an invalid historical schedule occurrence"
-      | Some previous -> Keeper_verdict_receipt.record ~owner
-          ~directory:(keeper_runtime_dir_of_owner owner) previous in
+      | Some previous ->
+        let directory = keeper_runtime_dir_of_owner owner in
+        let* () = Keeper_verdict_receipt.record ~owner ~directory previous in
+        Keeper_board_attention_receipt.record ~owner ~directory
+          (State.transition_source previous.transition) in
     let* () = append_before_retire state entry in
     let* () =
-      if Keeper_verdict_receipt.is_verdict entry.receipt then
+      if Keeper_verdict_receipt.is_verdict entry.receipt
+         || Option.is_some (board_identity (State.transition_source entry.receipt.transition)) then
         save_state_unlocked_with ~notify:false ~save_snapshot:(save_snapshot_atomic_strict ~sync) owner projected
       else save_state_unlocked ~notify:false owner projected
     in
@@ -2392,6 +2446,8 @@ module For_testing = struct
     Owner_lock.with_durable_lock owner (fun () ->
       match operation with
       | `Read -> Result.map ignore (load_state_unlocked ~sync owner)
+      | `Ack selection ->
+        commit_transform_unlocked ~sync ~after_commit owner (ack_selection ~selection)
       | `Confirm (selection : State.pending_selection) ->
         commit_transform_unlocked ~sync ~strict_snapshot_durability:true
           ~after_commit ~refresh:after_commit owner
@@ -2440,6 +2496,11 @@ module For_testing = struct
   let recover_retained_verdict_with ~save_receipt ~sync_receipt ~base_path ~keeper_name stimulus =
     enqueue_verdict_with ~save_receipt ~sync_receipt ~retained_verdict:(fun _ -> Ok Delivered)
       ~after_commit:ignore ~base_path ~keeper_name stimulus
+  ;;
+
+  let board_receipt_path owner ~candidate_id =
+    Keeper_board_attention_receipt.path ~owner ~directory:(keeper_runtime_dir_of_owner owner)
+      ~candidate_id
   ;;
 
   let verdict_receipt_path owner ~post_id =

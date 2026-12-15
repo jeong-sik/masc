@@ -4244,7 +4244,7 @@ class RadioStore:
         # Walk actual starts backwards only through this break. Scheduled
         # notices and standby music can intervene without a presenter return.
         rows = self.db.execute(
-            """SELECT s.id, s.programme_key, s.status, s.station_fill, s.standby_fill, p.category
+            """SELECT s.id, s.programme_key, s.status, s.station_fill, s.standby_fill, p.category, s.speaker
                FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
                WHERE s.channel=? AND s.started_at IS NOT NULL ORDER BY s.started_at DESC, s.rowid DESC""",
             (channel,),
@@ -4256,6 +4256,10 @@ class RadioStore:
                 break
             if not (row["station_fill"] or row["standby_fill"]):
                 if row["category"] is not None:
+                    continue
+                # A bulletin from the newsroom can cover a gap. Only the
+                # presenter's own reading returns their microphone.
+                if row["speaker"] != host and self.segment_role(row["id"]) == "newsroom":
                     continue
                 break
             # A reinstall can remove the dedicated mic or add it in place

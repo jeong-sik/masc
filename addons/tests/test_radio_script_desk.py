@@ -1083,6 +1083,69 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                      and json.loads(s["payload_json"])["channel"] == "main"]
         return reminder
 
+    async def relief_while_other_channel_is_live(self, *, main_end: int):
+        self.now = _kst_ts(16, 12)
+        schedule = STATION.replace("end_hour = 24", f"end_hour = {main_end}")
+        with patch(__name__ + ".STATION", schedule):
+            await self.sent_fill_reminder()
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(guest["relief_host"], "guest-c")
+        return guest
+
+    async def test_unfilled_standby_does_not_wait_for_a_presenter_on_duty_until_handover(self):
+        last = await self.relief_while_other_channel_is_live(main_end=18)
+        outcome = await self.unfilled_standby_return(last)
+        self.assertEqual(outcome["return_binding"], "return-host-a")
+        self.assertTrue(json.loads(outcome["payload_json"])["standby_unfilled"])
+        self.assertNotIn("host-b", outcome["payload_json"])
+        self.assertNotIn("guest-c", outcome["payload_json"])
+        self.store.mark_signal_delivered(outcome["id"], "webhook:outcome", self.now)
+        await self.restart_filling(self.air.wired_outputs)
+        await self.assert_no_more_presenter_calls()
+
+    async def test_unfilled_standby_does_not_count_a_shorter_duty_as_a_refusal(self):
+        guest = await self.relief_while_other_channel_is_live(main_end=24)
+        self.now = guest["expires_at"]
+        await self.air.tick()
+        await self.assert_no_more_presenter_calls()
+        self.now = _kst_ts(18, 0)
+        await self.air.tick()
+        next_guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(next_guest["relief_host"], "host-b")
+
+    async def test_unfilled_standby_rechecks_the_other_show_on_return(self):
+        last = await self.relief_while_other_channel_is_live(main_end=18)
+        outcome = await self.unfilled_standby_return(last)
+        self.cfg.write_text(self.cfg.read_text().replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
+        self.cfg_live.reload_strict()
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", outcome)
+        send.assert_not_called()
+        self.assertTrue(self.store.signal_pending(outcome["id"]))
+        self.now += 1
+        await self.air.tick()
+        next_guest, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(next_guest["relief_host"], "host-b")
+
+    async def test_newsroom_bulletin_keeps_the_presenters_break_through_restart(self):
+        last = await self.remaining_standby_offer()
+        original = self.air._current_fill_call("main", "host-a", last["programme_key"])
+        self.assertIsNotNone(original)
+        await self.call(None, "radio_newsroom", action="submit", kind="bulletin", channel="main",
+                        title="주말 극장", body="새 영화가 개봉했습니다.", consent=True, air_now=True,
+                        delivery="ad_lib")
+        await self.next_station_clip()
+        bulletin = self.store.current_segment("main")
+        self.assertEqual(self.store.segment_role(bulletin["id"]), "newsroom")
+        self.assertEqual(bulletin["speaker"], "station")
+        await self.next_station_clip()
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertEqual(self.air._current_fill_call("main", "host-a", last["programme_key"]), original)
+        result = await self.unfilled_standby_return(last)
+        self.assertEqual(json.loads(result["payload_json"])["fill_call_id"], original[1])
+
     async def test_unfilled_standby_round_returns_one_outcome_without_speaking(self):
         result = await self.unfilled_standby_return()
         clip = self.store.current_segment("main")

@@ -715,8 +715,20 @@ class AirEngine:
         st = self.config.station
         if not st.standby_failover_seconds:
             return False
-        # Being busy or cooling down is not evidence of declining an offer.
-        roster = st.standby_candidates(channel, boundary, exclude={host}, busy=set())
+        # A momentarily busy guest is still a candidate. A presenter
+        # assigned elsewhere for the whole break through handover cannot
+        # cover this show. Recheck the assignment again on delivery.
+        unavailable = {host}
+        tz = st.tz()
+        show, _, end = st.channel(channel).current_show(boundary, tz)
+        if show:
+            for other in st.channels:
+                if not other.enabled or other.id == channel:
+                    continue
+                presenter, _, begin, until = self.effective_host(other, boundary, tz)
+                if presenter and begin <= since and until >= end:
+                    unavailable.add(presenter)
+        roster = st.standby_candidates(channel, boundary, exclude=unavailable, busy=set())
         return self.store.standby_result_ready(
             channel, host, programme, reminder_id=reminder_id, since=since, boundary=boundary, roster=set(roster),
         )

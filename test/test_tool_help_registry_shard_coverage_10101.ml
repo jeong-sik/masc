@@ -25,7 +25,7 @@ let () =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-test-tool-help-coverage-10101-%06x" (Random.bits ()))
   in
-  Unix.putenv "MASC_BASE_PATH" dir
+  Masc_test_deps.adopt_workspace dir
 
 module Config = Masc.Config
 module Shard = Masc.Tool_shard

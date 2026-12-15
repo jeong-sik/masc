@@ -34,7 +34,7 @@ let voice_test_base =
 ;;
 
 let () =
-  Unix.putenv "MASC_BASE_PATH" voice_test_base;
+  Masc_test_deps.adopt_workspace voice_test_base;
   at_exit (fun () -> rm_rf voice_test_base)
 ;;
 
@@ -516,8 +516,8 @@ let broken_config_json = "{ this is not json"
    the one read that decided the route.
 
    [Voice_config.load_detailed] reads the config root's [runtime.toml]
-   [\[voice\]] section before the JSON file, and the root follows
-   MASC_BASE_PATH only while MASC_CONFIG_DIR is unset; the variable is
+   [\[voice\]] section before the JSON file, and the root follows the
+   chosen workspace only while MASC_CONFIG_DIR is unset; MASC_CONFIG_DIR is
    cleared so the config read is the one written here. *)
 let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review () =
   Eio_main.run

@@ -6331,6 +6331,31 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.get_panel_ask(turn["panel_ask"]["ask_id"])["state"], "open")
         self.assertFalse(self.store.queued_segments())
 
+    async def test_panel_answer_ignores_a_retired_guest_booking_before_the_next_tick(self):
+        self._add_substitute()
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\npanel_followup_seconds = 48", 1,
+        ))
+        self.config.reload_strict()
+        self.now = _kst_ts(16, 0) - 10
+        booked = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
+        })
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+        question = await self.ask_without_track()
+        args = {"ask_id": question["panel_ask"]["ask_id"], "decision": "accept",
+                "consent": True, "text": "I hear the bass."}
+        self.assertTrue((await self._call_keeper("guest-c", "radio_panel_reply", args))["isError"])
+
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'id = "cinema"', 'id = "cinema"\nenabled = false',
+        ))
+        self.config.reload_strict()
+        answer = await self.answer_panel(question)
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(answer["id"])["status"], "finished")
+
     async def test_a_late_tick_cannot_start_half_a_reply_before_another_channel(self):
         shift = _kst_ts(16, 0)
         self.now = shift - 18

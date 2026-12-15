@@ -1009,10 +1009,9 @@ class AirEngine:
             self.scripts.cancel_channel_queue(channel)
 
     def shift_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
-        """Include recurring programmes that have no database row yet."""
-        other = self.store.find_shift_conflict(host, channel, start, end)
-        if other:
-            return other["channel"]
+        """Check bookings and recurring programmes against the current timetable."""
+        # Until the next tick, the ledger may retain a retired booking.
+        # effective_host checks both the assignment and its current occurrence.
         st = self.config.station
         tz = st.tz()
         for ch in st.channels:

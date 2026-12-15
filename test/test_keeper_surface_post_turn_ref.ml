@@ -8,7 +8,7 @@ module Store = Masc.Keeper_chat_store
 let scenario () =
   let base_path = Filename.temp_dir "surface-post-turn-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path) @@ fun () ->
+    Masc_test_deps.with_workspace base_path @@ fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Masc_test_deps.init_unified_tool_registry ();

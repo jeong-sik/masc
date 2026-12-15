@@ -420,7 +420,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
      the loop has ended, and then the mutex raises
      `Fun.Finally_raised: Stdlib.Effect.Unhandled(Eio__core__Cancel.Get_context)`
      instead of the test's own result. *)
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
   @@ fun () ->
@@ -1034,7 +1034,7 @@ let discord_channel_bindings_json rows =
 let test_reaction_channel_comes_from_the_conversation () =
   let base_path = Filename.temp_dir "surface-react-" "" in
   let bindings = Filename.concat base_path "discord-bindings.json" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_DISCORD_BINDING_STORE_PATH" (Some bindings)
   @@ fun () ->
@@ -1234,7 +1234,7 @@ let test_reaction_channel_comes_from_the_conversation () =
    names exactly the channel, message and emoji Slack will receive. *)
 let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
   let base_path = Filename.temp_dir "surface-react-slack-" "" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
   @@ fun () ->
@@ -1379,7 +1379,7 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
    to SLACK_BOT_TOKEN. *)
 let test_slack_post_replay_revalidates_route_after_approval () =
   let base_path = Filename.temp_dir "surface-post-slack-replay-" "" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
   @@ fun () ->
@@ -1680,7 +1680,7 @@ let test_discord_attachments_held_before_approval () =
 let test_files_become_durable_only_at_the_gate () =
   let base_path = Filename.temp_dir "surface-post-refused-" "" in
   let bindings = Filename.concat base_path "discord-bindings.json" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_DISCORD_BINDING_STORE_PATH" (Some bindings)
   @@ fun () ->
@@ -1917,7 +1917,7 @@ let test_slack_files_args_and_replay () =
        (List.mem_assoc "attachment_ids" fields)
    | _ -> fail "approved input is not an object");
   let base_path = Filename.temp_dir "surface-post-slack-files-" "" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
   @@ fun () ->
@@ -2301,7 +2301,7 @@ let test_slack_session_args_and_gate_input () =
 
 let test_slack_session_shared_rows_routing_and_replay () =
   let base_path = Filename.temp_dir "surface-slack-session-shared-" "" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
   @@ fun () ->
@@ -2475,7 +2475,7 @@ let test_slack_session_shared_rows_routing_and_replay () =
 
 let test_slack_session_own_app_routing_and_exec () =
   let base_path = Filename.temp_dir "surface-slack-session-own-app-" "" in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-ignored"))
   @@ fun () ->

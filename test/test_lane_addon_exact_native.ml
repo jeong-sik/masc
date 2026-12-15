@@ -44,7 +44,7 @@ let scenario () =
   let search=bin ^ ":" ^ Option.value ~default:"" (Sys.getenv_opt "PATH") in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     Masc_test_deps.with_process_env "PATH" (Some search) (fun () ->
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some root) (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
     Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_root) (fun () ->
     Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
     F.with_official_client_runtimes (fun () -> Eio_main.run (fun env -> Eio.Switch.run (fun sw ->

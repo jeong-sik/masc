@@ -33,7 +33,7 @@ let with_workspace operation =
   Fs_compat.mkdir_p config_root;
   Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
     Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
-      Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some root) (fun () ->
+      Masc_test_deps.with_workspace root (fun () ->
         ignore (Workspace.init config ~agent_name:(Some "test"));
         operation config)))
 ;;

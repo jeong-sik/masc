@@ -227,7 +227,7 @@ let capture ~config (row : Store.row) =
 
 let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   let keeper = row.input.keeper in
-  match live ~config row with
+  match live ~reject_replaced:true ~config row with
   | Error why -> Runner.Failed why
   | Ok None -> Runner.Wait_for_station
   | Ok (Some (d,original,tools,reader,writer)) ->

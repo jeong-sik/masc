@@ -185,6 +185,8 @@ let workspace =
     ; no_reference Keeper_connector_names.dirname
     ; no_reference Keeper_execute_output_files.capture_dirname
     ; no_reference Keeper_external_attention.dirname
+    (* External_activity stores metadata and webhook event IDs, not blob handles. *)
+    ; no_reference "external-activity.sqlite3"
     ; no_reference Keeper_identity_tools.identity_dirname
     ; no_reference Keeper_efficiency.cache_dirname
     ; no_reference Keeper_volume_repair.store_dirname

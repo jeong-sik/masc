@@ -1,19 +1,15 @@
 name = "keeper_surface_react"
 description = """
-Add one emoji reaction to a Discord or Slack message. Use it to answer a \
-message without posting a new message; it does not end the turn. A reaction \
-is a reply of its own: when a message wants only an acknowledgement, \
-agreement, thanks or a laugh, a reaction says it without a new message, and \
-it can also sit beside a written answer. When a \
-Keeper's queue takes a Discord or Slack message, MASC itself marks it with \
-👀 from the same bot account, so adding 👀 to that message shows nothing \
-new; pick another emoji there. Discord: a channel bound to this Keeper or a \
-thread under one; reacting needs the bot's Read Message History permission, \
-and Add Reactions when nobody has used that emoji on the message yet. Slack: \
-a channel bound to this Keeper, the direct message this turn came from, or \
-any Slack channel or DM this Keeper's own Slack app belongs to (passed by \
-channel/DM id); the app needs the reactions:write scope. A Slack reaction \
-the app already added counts as done."""
+Add one emoji reaction to a Discord or Slack message. You can acknowledge \
+a message, agree, give thanks or share a laugh with a reaction alone or \
+alongside a written answer. Reacting leaves the turn open. MASC tries to \
+mark queued messages with 👀. If the same bot already added 👀, use another \
+emoji for a visible response. On Discord, use a channel bound to this \
+Keeper or a thread under one. The bot needs Read Message History and, for \
+the first use of an emoji on that message, Add Reactions. On Slack, use a \
+bound channel, the DM this turn came from, or any channel or DM this \
+Keeper's Slack app belongs to by ID. The app needs reactions:write. A \
+reaction the app already added counts as done."""
 
 [[params]]
 name = "surface"

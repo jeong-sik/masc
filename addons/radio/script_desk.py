@@ -634,10 +634,6 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
-        if copy.get("thread_id") and row["state"] in (State.REVIEW, State.CHANGES):
-            ch = self.air.config.station.channel(row["channel"])
-            if not self.air.thread_current(copy["thread_id"], ch, now):
-                return "panel_context_changed"
         if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
             # Commit runs after inserting this voice inside the same transaction.
             current = self.store.current_segment(row["channel"])
@@ -646,6 +642,10 @@ class ScriptDesk:
                     or current["ends_at"] is None or now >= current["ends_at"]
                     or (first and first["id"] != admitted_voice)):
                 return "previous_song_changed"
+        if copy.get("thread_id") and row["state"] in (State.REVIEW, State.CHANGES):
+            ch = self.air.config.station.channel(row["channel"])
+            if not self.air.thread_current(copy["thread_id"], ch, now):
+                return "panel_context_changed"
         if copy["request_id"] and not self._request_pending(copy["request_id"]):
             return "request_handled"
         return None

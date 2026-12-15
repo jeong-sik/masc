@@ -1076,7 +1076,8 @@ class AirEngine:
             return False
         return True
 
-    def _unavailable_for_relief(self, st: StationConfig, now: float, channel: str) -> set[str]:
+    def _unavailable_for_relief(self, st: StationConfig, now: float, channel: str,
+                                *, preparing: bool = False) -> set[str]:
         enabled = {ch.id: ch for ch in st.channels if ch.enabled}
 
         def current(ask: dict) -> bool:
@@ -1095,6 +1096,12 @@ class AirEngine:
         # The desk also reserves the guests of approved lines without a direct preparation wire.
         for guest, line in self.scripts.queued_questions():
             ch = enabled.get(line["channel"])
+            # A private answer frees its guest for a follow-up in this booth.
+            # Other channels and relief shifts must still respect the booking.
+            if preparing and line["channel"] == channel:
+                ask = self.store.question_for_segment(line["id"])
+                if ask and ask["state"] == AskState.ANSWERED:
+                    continue
             if (ch and self._matches_programme(line, ch, self._programme_key(ch, now), now)
                     and self._question_can_air(ch, line, now)):
                 invited.add(guest)
@@ -1146,7 +1153,7 @@ class AirEngine:
                 or binding_id("mic", host) not in self.wired_outputs):
             return []
         st = self.config.station
-        busy = self._unavailable_for_relief(st, now, ch.id)
+        busy = self._unavailable_for_relief(st, now, ch.id, preparing=True)
         return [g for g in st.active_panelists(ch.id, now, exclude=host, busy=busy)
                 if self._preparation_wired(g["handle"])]
 

@@ -1086,6 +1086,32 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(live["panel_ask"]["ask_id"])
         await self.call("host-b", "radio_play", track_id=self.track["id"], channel="cinema")
 
+    async def test_reviewed_invitation_allows_another_question_to_the_same_guest_after_the_reply(self):
+        self.music_review_show()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.update({"mic-host-a", "mic-host-b"})
+        await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
+        ref = await self.draft(track_id=None, text="혼자 오면 어디 앉으세요?", ask_guest="guest-c")
+        await self.review(EDITOR, **ref, decision="approve")
+
+        async def guests(actor, channel):
+            view = await self.call(actor, "radio_status", channel=channel, discussion=True)
+            return [g["handle"] for g in view["channel"]["preparable_panelists"]]
+
+        self.assertNotIn("guest-c", await guests("host-a", "main"))
+        q, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        await self.call("guest-c", "radio_panel_reply", ask_id=q["ask_id"], decision="accept",
+                        text="창가에 앉아요.", consent=True)
+        self.assertIn("guest-c", await guests("host-a", "main"))
+        self.assertNotIn("guest-c", await guests("host-b", "cinema"))
+        follow = await self.draft(track_id=None, text="그런데 왜 하필 창가예요?", ask_guest="guest-c",
+                                  thread_id=q["thread_id"])
+        await self.review(EDITOR, **follow, decision="approve")
+        again, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(again["thread_id"], q["thread_id"])
+        self.assertNotEqual(again["ask_id"], q["ask_id"])
+        self.assertNotIn("guest-c", await guests("host-a", "main"))
+
     async def test_panel_break_retraction_releases_an_unapprovable_music_break(self):
         self.music_review_show()
         self.air.prepare_panel = True

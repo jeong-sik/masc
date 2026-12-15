@@ -37,7 +37,7 @@ let summary (row : Store.row) =
     | None -> `Null, `Null
     | Some (n, t) -> `String (Int64.to_string n), `Float t in
   `Assoc [ "fork_id", `String row.id; "phase", `String (F.phase_name row.phase)
-         ; "created_at", `Float row.created; "started_at", time row.started
+         ; "created_at", `Float row.created; "started_at", time (Option.map (fun (c:Store.claims) -> c.last) row.claims)
          ; "sequence", sequence; "settled_at", settled_at; "joined_at", time row.joined
          ; "resource_held", `Bool (Store.held row)
          ; "delivery_pending", `Bool (row.settled <> None && row.joined = None) ]

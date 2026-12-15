@@ -82,7 +82,7 @@ let page directory =
   check "most recent ticket" (J.member "fork_id" first = `String b.id);
   let sequence row = J.member "sequence" row |> J.to_string |> Int64.of_string in
   check "first settlement" (sequence first = fst (Option.get ready.settled));
-  check "admission delay" (J.member "wait_s" first = `Float 2.);
+  check "admission delay" (J.member "created_to_first_claim_s" first = `Float 2.);
   check "handoff time" (J.member "handoff_s" first = `Float 1.);
   let usage = J.member "retained_draft_usage" first in
   check "true zero" (J.member "input_tokens" usage = `Int 0);
@@ -114,9 +114,35 @@ let uncertainty directory =
   check "held after intake" (count "held_destinations" = `Int 1 && count "total" = `Int 1);
   check "held does not use compute capacity" (count "occupied" = `Int 0);
   let row = J.member "rows" page |> J.index 0 in
-  check "wall clock reversal" (J.member "wait_s" row = `Null);
+  check "wall clock reversal" (J.member "created_to_first_claim_s" row = `Null);
   check "unknown is not confirmation" (J.member "station_state" row = `Null);
   check "no forwarded fault text" (J.member "result" row = `String "uncertain")
+;;
+
+let recovered directory =
+  let db = ok (S.open_store ~directory) in
+  ignore (submit db (admission "recovered"));
+  let first = claim db 3. in
+  ignore (change db 4. first (Writer_exited "restarted"));
+  let retry = claim db 40. in
+  let returned = change db 41. retry (Writer_exited "restarted again") in
+  ignore (change db 51. returned Cancel);
+  let row = inspect directory |> J.member "rows" |> J.index 0 in
+  check "two claims" (J.member "claim_count" row = `Int 2);
+  check "first reservation" (J.member "first_claim_at" row = `Float 3.);
+  check "last reservation" (J.member "last_claim_at" row = `Float 40.);
+  check "wait excludes recovery" (J.member "created_to_first_claim_s" row = `Float 1.);
+  check "elapsed includes time since recovery" (J.member "last_claim_to_settlement_s" row = `Float 11.)
+;;
+
+let missing_table directory =
+  ignore (ok (S.open_store ~directory));
+  let handle = Sqlite3.db_open (Filename.concat directory "keeper-forks.sqlite3") in
+  Sqlite3.Rc.check (Sqlite3.exec handle "DROP TABLE fork_events");
+  check "dropped events" (Sqlite3.db_close handle);
+  check "no synthetic empty page for broken journal"
+    (Result.is_error (S.inspect ~directory ~keeper ~before:None ~limit:10));
+  check "no writer can open broken store" (Result.is_error (S.open_store ~directory))
 ;;
 
 let receipts () =
@@ -141,5 +167,7 @@ let () =
        [ Alcotest.test_case "absent and damaged" `Quick (with_directory no_journal)
        ; Alcotest.test_case "isolated cursor and completion order" `Quick (with_directory page)
        ; Alcotest.test_case "held across intake and clock reversal" `Quick (with_directory uncertainty)
+       ; Alcotest.test_case "recovery and cancellation" `Quick (with_directory recovered)
+       ; Alcotest.test_case "missing event table" `Quick (with_directory missing_table)
        ; Alcotest.test_case "exact disposition" `Quick receipts
        ]]

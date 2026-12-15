@@ -11,6 +11,8 @@ type error =
   | Invalid_transition
   | Receipt_mismatch
 
+type claims = { first : float; last : float; count : int }
+
 type row =
   { database : t
   ; id : string
@@ -20,7 +22,7 @@ type row =
   ; created : float
   ; revision : int64
   ; phase : Fork.phase
-  ; started : float option
+  ; claims : claims option
   ; settled : (int64 * float) option
   ; joined : float option
   ; last_delivery_failure : (float * string) option
@@ -136,10 +138,13 @@ let evolve r ~expected ~sequence ~now event =
     match Laws.transition Int64.equal (Fork.scope r.input) r.revision expected r.phase action with
       | None -> Error Invalid_transition
       | Some phase ->
-        let started =
+        let claims =
           match phase with
-          | Running -> Some now
-          | Awaiting_snapshot | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.started in
+          | Running ->
+            (match r.claims with
+             | None -> Some {first=now;last=now;count=1}
+             | Some c -> Some {c with last=now;count=c.count+1})
+          | Awaiting_snapshot | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.claims in
         let settled =
           match phase with
           | Ready _ -> Some (sequence, now)
@@ -148,7 +153,7 @@ let evolve r ~expected ~sequence ~now event =
           match phase with
           | Joined _ -> Some now
           | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Ready _ -> r.joined in
-        Ok { r with phase; revision = sequence; started; settled; joined }
+        Ok { r with phase; revision = sequence; claims; settled; joined }
   in
   if not (Int64.equal r.revision expected) then Error Stale_revision
   else if not (Float.is_finite now) || Int64.compare sequence expected <= 0
@@ -339,8 +344,16 @@ let publish ~directory path =
 let check_schema db =
   let* versions = query db "PRAGMA user_version" [] in
   let* journal = query db "PRAGMA journal_mode" [] in
-  if versions = [[|Data.INT 1L|]] && journal = [[|Data.TEXT "wal"|]]
-  then Ok () else Error (Corrupt "missing or unrecognized fork schema or journal mode")
+  if versions <> [[|Data.INT 1L|]] || journal <> [[|Data.TEXT "wal"|]]
+  then Error (Corrupt "missing or unrecognized fork schema or journal mode")
+  else
+    (* Resolve all three row shapes even when the selected Keeper has no
+       tickets. An empty page alone never opens the event table. *)
+    let* _ = query db {|
+      SELECT f.ticket,f.keeper,f.id,f.input,f.digest,f.created,f.revision,f.pending,
+             l.ticket,l.keeper,l.revision,e.sequence,e.ticket,e.previous,e.at,e.event
+        FROM forks f, fork_live l, fork_events e WHERE 0|} [] in
+    Ok ()
 ;;
 
 let open_store ~directory =
@@ -395,7 +408,7 @@ let row_of_columns database db cells =
     let phase : Fork.phase = match input.source with
       | Panel_delivery _ -> Awaiting_snapshot | Thought _ | Panel _ -> Waiting in
     let initial =
-      { database; id; ticket; input; admission_digest=checksum; created; revision = 0L; phase; started = None;
+      { database; id; ticket; input; admission_digest=checksum; created; revision = 0L; phase; claims = None;
         settled = None; joined = None; last_delivery_failure = None; resolution = None } in
     let* events = query db
         "SELECT sequence,previous,at,event FROM fork_events WHERE ticket=? ORDER BY sequence"

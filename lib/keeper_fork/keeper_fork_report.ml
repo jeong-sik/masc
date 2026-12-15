@@ -59,6 +59,9 @@ let row (r : S.row) =
     | Some (Uncertain (d,_)) -> text "uncertain",Some d in
   let usage (d:F.draft) =
     `Assoc ["input_tokens",tokens d.input_tokens;"output_tokens",tokens d.output_tokens] in
+  let first,last,count = match r.claims with
+    | None -> None,None,0
+    | Some c -> Some c.first,Some c.last,c.count in
   let settled = Option.map snd r.settled in
   `Assoc [
     "ticket",serial r.ticket; "fork_id",text r.id;
@@ -66,11 +69,13 @@ let row (r : S.row) =
     "installation",installation; "ask_id",ask;
     "phase",text (F.phase_name r.phase); "result",status; "station_state",station;
     "held",`Bool (S.held r); "sequence",option serial (Option.map fst r.settled);
-    "created_at",`Float r.created; "started_at",timestamp r.started;
+    "created_at",`Float r.created; "claim_count",`Int count;
+    "first_claim_at",timestamp first; "last_claim_at",timestamp last;
     "settled_at",timestamp settled; "joined_at",timestamp r.joined;
     "last_handoff_error_at",timestamp (Option.map fst r.last_delivery_failure);
-    "wait_s",seconds (Some r.created) r.started;
-    "run_s",seconds r.started settled; "handoff_s",seconds settled r.joined;
+    "created_to_first_claim_s",seconds (Some r.created) first;
+    "last_claim_to_settlement_s",seconds last settled;
+    "handoff_s",seconds settled r.joined;
     "retained_draft_usage",option usage draft
   ]
 ;;

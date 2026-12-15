@@ -22,6 +22,8 @@ val open_store : directory:string -> (t, error) result
 (** Creates the private database under the existing workspace runtime
     directory. An open handle refuses a replaced file. *)
 
+type claims = private { first : float; last : float; count : int }
+
 type row = private
   { database : t
   ; id : string
@@ -31,7 +33,7 @@ type row = private
   ; created : float
   ; revision : int64
   ; phase : Fork.phase
-  ; started : float option
+  ; claims : claims option
   ; settled : (int64 * float) option
   ; joined : float option
   ; last_delivery_failure : (float * string) option

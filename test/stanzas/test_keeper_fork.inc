@@ -31,4 +31,4 @@
 (test
  (name test_keeper_fork_report)
  (modules test_keeper_fork_report)
- (libraries masc.keeper_fork masc.keeper_scheduling_laws alcotest unix yojson))
+ (libraries masc.keeper_fork masc.keeper_scheduling_laws alcotest unix yojson sqlite3))

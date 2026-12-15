@@ -415,7 +415,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
   return html`
     <header className="kp-hero">
-      <div className="kp-hero-top">
+      <div className="kp-hero-top kp-hero-columns">
         <div className="kp-hero-id">
           <div className="kp-hero-portrait-ring">
             ${authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc

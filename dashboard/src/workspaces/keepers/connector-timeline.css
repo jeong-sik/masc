@@ -470,6 +470,7 @@
     overflow-x: auto;
   }
   .ct-controls .ct-flows button { padding-inline: 1px; }
+  .ct-controls .ct-flows button:focus-visible { outline-offset: -2px; }
 }
 @container connector-feed (max-width: 47rem) {
   .ct-controls .ct-flows button { flex-direction: column; padding: 4px 1px; gap: 1px; }

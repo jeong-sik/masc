@@ -636,18 +636,19 @@ export function isRouteLockedForSession(access: RouteAccess, session: AuthSessio
 function readLocationRoute(canonicalize = false): ResolvedRoute {
   if (typeof window === 'undefined') return resolveRoute('#/lanes')
   const route = resolveRoute(window.location.hash || '#/lanes')
-  if (route.path !== ROUTE.runtimeLanes || route.query.mode !== undefined) return route
+  if (!window.location.search) return route
 
-  // Older bookmarks placed mode before the hash. Consume it once so a later
-  // visit to Model Routing still opens the user's chosen tab.
+  // Only old Model Routing bookmarks without an explicit tab need redirecting.
+  // Remove the page option even when the hash wins so it cannot affect later visits.
   const url = new URL(window.location.href)
   if (url.searchParams.get('mode')?.toLowerCase() !== 'fusion') return route
+  const redirect = route.path === ROUTE.runtimeLanes && route.query.mode === undefined
   if (canonicalize) {
     url.searchParams.delete('mode')
-    url.hash = patchbayPath()
+    if (redirect) url.hash = patchbayPath()
     window.history.replaceState(window.history.state, '', url)
   }
-  return resolveRoute(patchbayPath())
+  return redirect ? resolveRoute(patchbayPath()) : route
 }
 
 const currentRouteSignal = signal<ResolvedRoute>(readLocationRoute())

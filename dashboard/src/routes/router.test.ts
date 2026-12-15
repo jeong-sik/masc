@@ -251,29 +251,23 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(offered).toContain('route:obs-prompts')
   })
 
-  it('opens a pre-hash Fusion bookmark once without overriding a later routing choice', () => {
+  it.each([
+    ['/runtime/lanes', '/lanes', { view: 'patchbay' }],
+    ['/runtime/lanes?mode=exact', '/observability/model-lanes', { mode: 'exact' }],
+    ['/observability/model-lanes?mode=fusion', '/lanes', { view: 'patchbay' }],
+    ['/lanes', '/lanes', {}],
+  ] as const)('consumes the pre-hash Fusion option once when opening %s', (hash, path, query) => {
     const original = window.location.href
-    window.history.replaceState(null, '', '?win=7d&mode=Fusion#/runtime/lanes')
+    window.history.replaceState(null, '', `?win=7d&mode=fusion#${hash}`)
     const stop = initAPlusRouter()
     try {
-      expect(currentRoute.peek()).toMatchObject({ workspace: 'lanes', query: { view: 'patchbay' } })
+      expect(currentRoute.peek().path).toBe(path)
+      expect(currentRoute.peek().query).toEqual(query)
       expect(new URLSearchParams(window.location.search).get('win')).toBe('7d')
       navigate('/runtime/lanes')
       window.dispatchEvent(new Event('hashchange'))
       expect(currentRoute.peek().path).toBe('/observability/model-lanes')
       expect(new URLSearchParams(window.location.search).has('mode')).toBe(false)
-    } finally {
-      stop()
-      window.history.replaceState(null, '', original)
-    }
-  })
-
-  it('honors an explicit hash mode before the old page query', () => {
-    const original = window.location.href
-    window.history.replaceState(null, '', '?mode=fusion#/runtime/lanes?mode=exact')
-    const stop = initAPlusRouter()
-    try {
-      expect(currentRoute.peek()).toMatchObject({ subroute: 'model-lanes', query: { mode: 'exact' } })
     } finally {
       stop()
       window.history.replaceState(null, '', original)

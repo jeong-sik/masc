@@ -907,6 +907,16 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
     ; ("taskHistoryPage", "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
+    ; ("laneAddons", "{ laneAddons { __typename } }")
+    ; ("laneAddonAsks", "{ laneAddonAsks { __typename } }")
+    ; ("laneAddonPackageCatalog", "{ laneAddonPackageCatalog { __typename } }")
+    ; ( "laneAddonPackagePreview"
+      , "{ laneAddonPackagePreview(manifestPath: \"lane.toml\") { __typename } }" )
+    ; ( "laneAddonDeclaration"
+      , "{ laneAddonDeclaration(sourcePath: \"demo.toml\") { __typename } }" )
+    ; ("laneAddonSlice", "{ laneAddonSlice { __typename } }")
+    ; ( "laneAddonActionStatus"
+      , "{ laneAddonActionStatus(instanceId: \"i1\", requestId: \"r1\") { __typename } }" )
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -998,6 +1008,12 @@ let test_permission_set_narrowing_denies_reads () =
     ; "memoryDiff"
     ; "taskHistoryPage"
     ; "taskInspection"
+    ; "laneAddons"
+    ; "laneAddonAsks"
+    ; "laneAddonPackageCatalog"
+    ; "laneAddonPackagePreview"
+    ; "laneAddonSlice"
+    ; "laneAddonActionStatus"
     ; "tuiPreferences"
     ; "node"
     ];
@@ -1020,6 +1036,15 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "sandboxes"
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  Alcotest.(check bool)
+    "field_permissions declares Query.laneAddonDeclaration with CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "laneAddonDeclaration"
          && perm = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions);
   Alcotest.(check bool)
@@ -4360,6 +4385,16 @@ let test_runtime_defaults_query () =
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
     ; ("taskHistoryPage", "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
+    ; ("laneAddons", "{ laneAddons { __typename } }")
+    ; ("laneAddonAsks", "{ laneAddonAsks { __typename } }")
+    ; ("laneAddonPackageCatalog", "{ laneAddonPackageCatalog { __typename } }")
+    ; ( "laneAddonPackagePreview"
+      , "{ laneAddonPackagePreview(manifestPath: \"lane.toml\") { __typename } }" )
+    ; ( "laneAddonDeclaration"
+      , "{ laneAddonDeclaration(sourcePath: \"demo.toml\") { __typename } }" )
+    ; ("laneAddonSlice", "{ laneAddonSlice { __typename } }")
+    ; ( "laneAddonActionStatus"
+      , "{ laneAddonActionStatus(instanceId: \"i1\", requestId: \"r1\") { __typename } }" )
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables

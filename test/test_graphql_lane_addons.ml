@@ -1,0 +1,524 @@
+(** Tests for standalone [Graphql_lane_addons]
+    ([Query.laneAddons], [Query.laneAddonAsks], [Query.laneAddonPackageCatalog],
+    [Query.laneAddonPackagePreview], [Query.laneAddonDeclaration],
+    [Query.laneAddonSlice], [Query.laneAddonActionStatus]). *)
+
+open Masc
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_lane_addons_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o700;
+  try Unix.realpath dir with Unix.Unix_error _ -> dir
+
+let rec mkdir_p path =
+  if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let cleanup_dir dir =
+  let rec rm path =
+    match (Unix.lstat path).Unix.st_kind with
+    | Unix.S_DIR ->
+        Array.iter
+          (fun name -> rm (Filename.concat path name))
+          (Sys.readdir path);
+        Unix.rmdir path
+    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO
+    | Unix.S_SOCK ->
+        Unix.unlink path
+  in
+  try rm dir with Unix.Unix_error _ | Sys_error _ -> ()
+
+let write_file path content =
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch content)
+
+let with_workspace f =
+  let base_path = temp_dir () in
+  let config = Workspace.default_config base_path in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  ignore (Workspace.init config ~agent_name:None);
+  Fun.protect
+    ~finally:(fun () ->
+      Lane_addon_runtime.For_testing.reset ();
+      ignore (Workspace.reset config);
+      Fs_compat.clear_fs ();
+      cleanup_dir base_path)
+    (fun () ->
+      Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None (fun () ->
+          f ~base_path ~config))
+
+let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
+    ?variables_json query =
+  let resp =
+    Graphql_api.handle_query ~config ~caller ?variables_json
+      ~allow_mutations:false ~query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
+  Yojson.Safe.from_string resp.body
+
+let error_list json =
+  let open Yojson.Safe.Util in
+  match json |> member "errors" with `Null -> [] | errs -> to_list errs
+
+let extension_code err =
+  let open Yojson.Safe.Util in
+  match err |> member "extensions" with
+  | `Assoc _ as ext -> ext |> member "code" |> to_string_option
+  | `Null | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _ ->
+      None
+
+let host_manifest_toml =
+  {|id = "events"
+revision = "1"
+title = "Events"
+ui_category = "analysis"
+contributions = ["observe", "act"]
+runtime = "host_process"
+command = ["python3", "server.py"]
+[world.outputs.received]
+all_lanes = true
+[world.actions]
+tool = "send"
+[resources]
+max_reply_bytes = 4096
+|}
+
+let container_manifest_toml ~id ~image =
+  Printf.sprintf
+    {|id = %S
+revision = "1"
+title = "Container Addon"
+contributions = ["observe"]
+image = %S
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|}
+    id image
+
+let test_lane_addons_empty_and_missing_instance () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    {|{
+        all: laneAddons {
+          __typename
+          ... on LaneAddonsSnapshot {
+            instances { instanceId }
+            rows { rowId }
+            coverage { sourceId }
+          }
+        }
+        missing: laneAddons(instanceId: "no-such-instance") {
+          __typename
+          ... on LaneAddonsUnavailable { detail }
+        }
+        blank: laneAddons(instanceId: "   ") {
+          __typename
+          ... on LaneAddonsUnavailable { detail }
+        }
+      }|}
+  in
+  let json = exec_ok ~config query in
+  Alcotest.(check int) "no graphql errors" 0 (List.length (error_list json));
+  let data = json |> member "data" in
+  Alcotest.(check string)
+    "unfiltered snapshot" "LaneAddonsSnapshot"
+    (data |> member "all" |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "empty instances" 0
+    (data |> member "all" |> member "instances" |> to_list |> List.length);
+  Alcotest.(check string)
+    "missing instance unavailable" "LaneAddonsUnavailable"
+    (data |> member "missing" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "blank instanceId rejected" "LaneAddonsUnavailable"
+    (data |> member "blank" |> member "__typename" |> to_string)
+
+let test_inspect_unavailable_is_request_scoped () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let module Schema = Gql_field_error.Schema in
+  let bindings =
+    Filename.concat (Lane_addon_store.root (Lane_addon_store.of_config config))
+      Lane_addon_store.bindings_directory
+  in
+  (* Make the directory unreadable on the first lookup, then restore it
+     before the second alias resolves. A new request should see the repair. *)
+  write_file bindings "not a directory";
+  let calls = ref 0 in
+  let authorize request ~parent:_ ~field:_ =
+    incr calls;
+    if !calls = 2 then Unix.unlink bindings;
+    Ok { Graphql_lane_addons.request
+       ; caller = Masc_test_deps.operator_caller ()
+       ; access = Lane_addon_sources.Operator_configuration
+       }
+  in
+  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize) in
+  let doc =
+    match Graphql_parser.parse
+      "{ a: laneAddons { __typename } b: laneAddons { __typename } }"
+    with
+    | Ok doc -> doc
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_request expected =
+    let request = Graphql_lane_addons.create_request config in
+    match Schema.execute schema request doc with
+    | Ok (`Response json) ->
+        let open Yojson.Basic.Util in
+        let data = member "data" json in
+        List.iter (fun alias ->
+          Alcotest.(check string) alias expected
+            (data |> member alias |> member "__typename" |> to_string))
+          [ "a"; "b" ]
+    | Ok (`Stream _) -> Alcotest.fail "unexpected stream"
+    | Error json -> Alcotest.fail (Yojson.Basic.to_string json)
+  in
+  check_request "LaneAddonsUnavailable";
+  check_request "LaneAddonsSnapshot"
+
+let test_lane_addon_asks_lifecycle_and_workspace_precondition () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let store = Lane_addon_store.of_config config in
+  let choice_a =
+    match Keeper_ask.choice ~choice_id:"yes" ~label:"Yes" () with
+    | Ok c -> c
+    | Error _ -> Alcotest.fail "choice"
+  in
+  let q1 =
+    match
+      Keeper_ask.question ~question_id:"q1" ~header:"Confirm"
+        ~prompt:"Proceed?" ~choices:[ choice_a ] ~mode:Keeper_ask.Single
+        ~free_text:(Keeper_ask.Free_text_allowed { hint = Some "optional" })
+    with
+    | Ok q -> q
+    | Error _ -> Alcotest.fail "question"
+  in
+  let open_ask =
+    match
+      Lane_addon_asks.ask ~ask_id:"ask-open" ~declaration_id:"decl-1"
+        ~title:"Demo Addon" ~questions:[ q1 ] ~context:"need input"
+        ~asked_at:1700000001.0 ()
+    with
+    | Ok a -> a
+    | Error msg -> Alcotest.fail msg
+  in
+  let closed_ask =
+    match
+      Lane_addon_asks.ask ~ask_id:"ask-done" ~declaration_id:"decl-1"
+        ~title:"Demo Addon" ~questions:[ q1 ] ~asked_at:1700000002.0 ()
+    with
+    | Ok a -> a
+    | Error msg -> Alcotest.fail msg
+  in
+  ignore (Lane_addon_asks.record store open_ask);
+  ignore (Lane_addon_asks.record store closed_ask);
+  ignore
+    (Lane_addon_asks.withdraw store ~declaration_id:"decl-1" ~ask_id:"ask-done"
+       ~reason:"superseded" ~now:1700000010.0);
+  let query =
+    Printf.sprintf
+      {|{
+          openOnly: laneAddonAsks(
+            expectedBasePath: %S
+            expectedMascRoot: %S
+            includeResolved: false
+          ) {
+            __typename
+            ... on LaneAddonAsksList {
+              asks {
+                declarationId
+                title
+                askId
+                askedAt
+                context
+                questions {
+                  questionId
+                  header
+                  prompt
+                  mode
+                  freeText { allowed hint }
+                  choices { choiceId label description }
+                }
+                resolution {
+                  __typename
+                  ... on LaneAddonAskOpen { open }
+                }
+              }
+            }
+          }
+          withResolved: laneAddonAsks(includeResolved: true) {
+            __typename
+            ... on LaneAddonAsksList {
+              asks {
+                askId
+                resolution {
+                  __typename
+                  ... on LaneAddonAskWithdrawn { withdrawnAt reason }
+                }
+              }
+            }
+          }
+          mismatch: laneAddonAsks(
+            expectedBasePath: "/wrong/base"
+            expectedMascRoot: "/wrong/base/.masc"
+          ) {
+            __typename
+            ... on LaneAddonAsksWorkspaceMismatch { detail }
+          }
+          half: laneAddonAsks(expectedBasePath: %S) {
+            __typename
+            ... on LaneAddonAsksInvalidWorkspace { detail }
+          }
+        }|}
+      base_path (Workspace.masc_dir config) base_path
+  in
+  let json = exec_ok ~config query in
+  Alcotest.(check int) "no graphql errors" 0 (List.length (error_list json));
+  let data = json |> member "data" in
+  let open_asks = data |> member "openOnly" |> member "asks" |> to_list in
+  Alcotest.(check int) "open asks count" 1 (List.length open_asks);
+  Alcotest.(check string)
+    "open askId" "ask-open"
+    (List.hd open_asks |> member "askId" |> to_string);
+  let all_asks = data |> member "withResolved" |> member "asks" |> to_list in
+  Alcotest.(check int) "all asks count" 2 (List.length all_asks);
+  Alcotest.(check string)
+    "mismatch union" "LaneAddonAsksWorkspaceMismatch"
+    (data |> member "mismatch" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "half precondition invalid" "LaneAddonAsksInvalidWorkspace"
+    (data |> member "half" |> member "__typename" |> to_string)
+
+let test_package_catalog_and_preview_with_image_inspector () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let packages_dir = Config_dir_resolver.packages_dir ~base_path in
+  let host_manifest = Filename.concat packages_dir "events-pkg/lane.toml" in
+  let c1_manifest = Filename.concat packages_dir "a-container/lane.toml" in
+  let c2_manifest = Filename.concat packages_dir "b-container/lane.toml" in
+  let bad_manifest = Filename.concat packages_dir "broken-pkg/lane.toml" in
+  write_file host_manifest host_manifest_toml;
+  write_file c1_manifest
+    (container_manifest_toml ~id:"a-container" ~image:"example/a:1");
+  write_file c2_manifest
+    (container_manifest_toml ~id:"b-container" ~image:"example/b:1");
+  write_file bad_manifest "not valid toml = [";
+  let inspector_calls = ref 0 in
+  Graphql_lane_addons.For_testing.with_image_inspector
+    (Some
+       (fun pkg ->
+         incr inspector_calls;
+         if String.equal pkg.Lane_addon_types.id "a-container" then
+           Graphql_lane_addons.Image_unverified
+             { detail = "timed out waiting for engine"; timed_out = true }
+         else
+           Graphql_lane_addons.Image_available
+             { digest = "sha256:" ^ String.make 64 'b' }))
+  @@ fun () ->
+  let query =
+    Printf.sprintf
+      {|{
+          fast: laneAddonPackageCatalog(checkImages: false) {
+            __typename
+            ... on LaneAddonPackageCatalog {
+              root
+              entries {
+                __typename
+                ... on LaneAddonCatalogPackage {
+                  manifestPath
+                  packageId
+                  title
+                  uiCategory
+                  image { __typename }
+                }
+                ... on LaneAddonCatalogIssue { path message }
+              }
+            }
+          }
+          checked: laneAddonPackageCatalog(checkImages: true) {
+            __typename
+            ... on LaneAddonPackageCatalog {
+              entries {
+                __typename
+                ... on LaneAddonCatalogPackage {
+                  packageId
+                  image {
+                    __typename
+                    ... on LaneAddonCatalogImageAvailable { available }
+                    ... on LaneAddonCatalogImageUnverified { detail }
+                  }
+                }
+              }
+            }
+          }
+          hostPreview: laneAddonPackagePreview(manifestPath: %S) {
+            __typename
+            ... on LaneAddonPackagePreviewReady {
+              packageId
+              title
+              uiCategory
+              execution {
+                __typename
+                ... on LaneAddonExecutionHostProcess { maxReplyBytes }
+              }
+            }
+          }
+          outsidePreview: laneAddonPackagePreview(manifestPath: "/etc/passwd") {
+            __typename
+            ... on LaneAddonPackagePreviewUnavailable { detail }
+          }
+        }|}
+      host_manifest
+  in
+  let json = exec_ok ~config query in
+  Alcotest.(check int) "no graphql errors" 0 (List.length (error_list json));
+  let data = json |> member "data" in
+  let fast_entries = data |> member "fast" |> member "entries" |> to_list in
+  Alcotest.(check int) "4 catalog entries" 4 (List.length fast_entries);
+  (* Engine-silent short-circuit: only first container package calls inspector. *)
+  Alcotest.(check int) "engine timeout short-circuits remaining container checks" 1 !inspector_calls;
+  Alcotest.(check string)
+    "host preview ready" "LaneAddonPackagePreviewReady"
+    (data |> member "hostPreview" |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "host preview maxReplyBytes" 4096
+    (data |> member "hostPreview" |> member "execution"
+    |> member "maxReplyBytes" |> to_int);
+  Alcotest.(check string)
+    "outside workspace refused" "LaneAddonPackagePreviewUnavailable"
+    (data |> member "outsidePreview" |> member "__typename" |> to_string)
+
+let test_declaration_slice_action_and_authz () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let manifest_path = Filename.concat base_path "lane.toml" in
+  write_file manifest_path host_manifest_toml;
+  let decl_dir = Lane_addon_runtime.configuration_directory config in
+  let decl_path = Filename.concat decl_dir "events.toml" in
+  write_file decl_path
+    (Printf.sprintf
+       {|id = "console"
+run_id = "dispatch"
+manifest_path = %S
+operator_authority = true
+[binding]
+sources = []
+[[webhooks]]
+id = "incoming"
+direction = "inbound"
+output_id = "received"
+protocol = "masc_v1"
+secret_name = "first"
+identity = { kind = "installation" }
+|}
+       manifest_path);
+  let query =
+    Printf.sprintf
+      {|{
+          decl: laneAddonDeclaration(sourcePath: %S) {
+            __typename
+            ... on LaneAddonDeclarationDocument {
+              fileName
+              installationId
+              enabled
+              runId
+              valid
+              webhookPorts { portId direction port }
+            }
+          }
+          missingDecl: laneAddonDeclaration(sourcePath: %S) {
+            __typename
+            ... on LaneAddonDeclarationError { code message }
+          }
+          emptySlice: laneAddonSlice {
+            __typename
+            ... on LaneAddonSlice { complete rows { rowId } }
+          }
+          badSlice: laneAddonSlice(since: 20.0, until: 10.0) {
+            __typename
+            ... on LaneAddonSliceUnavailable { detail }
+          }
+          missingAction: laneAddonActionStatus(instanceId: "inst-1", requestId: "req-1") {
+            __typename
+            ... on LaneAddonActionStatusUnavailable { detail }
+          }
+        }|}
+      decl_path (Filename.concat decl_dir "absent.toml")
+  in
+  let json = exec_ok ~config query in
+  Alcotest.(check int) "no graphql errors" 0 (List.length (error_list json));
+  let data = json |> member "data" in
+  Alcotest.(check string)
+    "declaration doc returned" "LaneAddonDeclarationDocument"
+    (data |> member "decl" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "declaration installationId" "console"
+    (data |> member "decl" |> member "installationId" |> to_string);
+  Alcotest.(check bool)
+    "declaration valid" true
+    (data |> member "decl" |> member "valid" |> to_bool);
+  let ports = data |> member "decl" |> member "webhookPorts" |> to_list in
+  Alcotest.(check int) "webhook port count" 1 (List.length ports);
+  Alcotest.(check string)
+    "webhook port direction" "INBOUND"
+    (List.hd ports |> member "direction" |> to_string);
+  Alcotest.(check string)
+    "missing declaration error" "NOT_FOUND"
+    (data |> member "missingDecl" |> member "code" |> to_string);
+  Alcotest.(check string)
+    "empty slice ok" "LaneAddonSlice"
+    (data |> member "emptySlice" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "since > until rejected" "LaneAddonSliceUnavailable"
+    (data |> member "badSlice" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "unknown action unavailable" "LaneAddonActionStatusUnavailable"
+    (data |> member "missingAction" |> member "__typename" |> to_string);
+
+  (* Worker lacks CanAdmin for laneAddonDeclaration -> FORBIDDEN *)
+  let worker_caller =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  let denied =
+    exec_ok ~config ~caller:worker_caller
+      (Printf.sprintf
+         "{ laneAddonDeclaration(sourcePath: %S) { __typename } }" decl_path)
+  in
+  let errs = error_list denied in
+  Alcotest.(check bool) "worker denied declaration" true (List.length errs >= 1);
+  Alcotest.(check (option string))
+    "FORBIDDEN extension code" (Some "FORBIDDEN")
+    (extension_code (List.hd errs))
+
+let () =
+  Alcotest.run "Graphql_lane_addons"
+    [ ( "queries"
+      , [ Alcotest.test_case "laneAddons empty and missing instance" `Quick
+            test_lane_addons_empty_and_missing_instance
+        ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
+            test_inspect_unavailable_is_request_scoped
+        ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"
+            `Quick test_lane_addon_asks_lifecycle_and_workspace_precondition
+        ; Alcotest.test_case "package catalog and preview with image inspector"
+            `Quick test_package_catalog_and_preview_with_image_inspector
+        ; Alcotest.test_case "declaration, slice, action status, and authz"
+            `Quick test_declaration_slice_action_and_authz
+        ] )
+    ]

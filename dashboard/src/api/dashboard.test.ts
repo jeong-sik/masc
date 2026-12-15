@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runtimeReservedProviderIdsFixture } from '../lib/runtime-config-receipt.test-fixture'
 
+import {
+  gqlDashboardGateData,
+  gqlDashboardGateHitl,
+  gqlDashboardGatePendingItem,
+  gqlDashboardGateResolvedItem,
+  gqlDashboardGateRule,
+  parseGateGraphqlRequest,
+} from '../test-support/gate-graphql'
+
 import { fetchDashboardExecutionTrust } from './dashboard-execution'
 import {
   deleteGateApprovalRule,
@@ -626,67 +635,39 @@ describe('fetchTelemetrySummary', () => {
 })
 
 describe('fetchDashboardGate', () => {
-  const gateHitl = {
-    gate_mode: { mode: 'manual', configured: true, state: 'ready' },
-    external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-    judge_lane: { status: 'available', lane_id: 'gate-judge', slots: ['judge'] },
-  } as const
+  const gateHitl = gqlDashboardGateHitl()
 
-  const emptyResolvedHistory = {
-    recent_resolved: [],
-    recent_resolved_page: {
-      returned: 0,
-      matched: 0,
-      limit: 20,
-      window_minutes: 1440,
-      truncated: false,
-      scan_exhausted: false,
-    },
-    recent_resolved_state: { state: 'ready' },
-  } as const
+  function gqlGateResponse(
+    overrides: Parameters<typeof gqlDashboardGateData>[0] = {},
+  ): Response {
+    return new Response(
+      JSON.stringify({ data: gqlDashboardGateData({ hitl: gateHitl, ...overrides }) }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    )
+  }
 
   function currentResolvedRow(overrides: Record<string, unknown> = {}) {
-    const decisionKind = overrides.decision_kind === 'reject' ? 'reject' : 'approve'
-    return {
-      id: 'appr-current',
-      event: 'resolved',
-      keeper_name: 'keeper-a',
-      tool_name: 'fs_write',
-      decision: decisionKind === 'approve' ? 'approve' : 'reject:operator denied',
-      decision_kind: decisionKind,
-      decision_reason: decisionKind === 'approve' ? null : 'operator denied',
-      resolved_at: 1_782_522_123,
-      turn_id: null,
-      task_id: null,
-      goal_id: null,
-      actor: 'operator',
-      decision_source: 'human_operator',
-      summary_status: 'not_requested',
-      exact_attempt: { state: 'unbound' },
-      ...overrides,
-    }
+    return gqlDashboardGateResolvedItem(overrides)
   }
 
   it('requests a forced Gate snapshot when asked', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        ...emptyResolvedHistory,
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
+    const fetchMock = vi.fn().mockResolvedValue(gqlGateResponse())
     vi.stubGlobal('fetch', fetchMock)
 
     await fetchDashboardGate({ force: true })
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/dashboard/gate?force=1')
+    const parsed = parseGateGraphqlRequest(
+      fetchMock.mock.calls[0]![0] as RequestInfo | URL,
+      fetchMock.mock.calls[0]![1] as RequestInit | undefined,
+    )
+    expect(parsed).toEqual({
+      op: 'DashboardGateQuery',
+      vars: { force: true, limit: null, windowMinutes: null },
+    })
   })
 
   it('keeps the Gate snapshot when a resolved row carries an unknown key', async () => {
@@ -695,25 +676,22 @@ describe('fetchDashboardGate', () => {
     // not know yet is what a rolling deploy looks like; the row must still
     // decode.
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        recent_resolved: [
-          { ...currentResolvedRow({ id: 'appr-future' }), field_this_client_does_not_know: ['x'] },
-        ],
-        recent_resolved_page: {
-          returned: 1,
-          matched: 1,
-          limit: 20,
-          window_minutes: 1440,
-          truncated: false,
-          scan_exhausted: false,
+      gqlGateResponse({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [
+            { ...currentResolvedRow({ approvalId: 'appr-future' }), field_this_client_does_not_know: ['x'] },
+          ],
+          page: {
+            returned: 1,
+            matched: 1,
+            limit: 20,
+            windowMinutes: 1440,
+            truncated: false,
+            scanExhausted: false,
+          },
         },
-        recent_resolved_state: { state: 'ready' },
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      }),
     )
     vi.stubGlobal('fetch', fetchMock)
 
@@ -728,26 +706,28 @@ describe('fetchDashboardGate', () => {
     // #26094 taught approval_queue this; recent_resolved threw the whole
     // snapshot away instead.  One bad row must cost one row, not the screen.
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        recent_resolved: [
-          currentResolvedRow({ id: 'appr-good' }),
-          currentResolvedRow({ id: 'appr-bad', keeper_name: 'keeper-b', tool_name: 'fs_write', decision_source: 'not_a_source' }),
-        ],
-        recent_resolved_page: {
-          returned: 2,
-          matched: 2,
-          limit: 20,
-          window_minutes: 1440,
-          truncated: false,
-          scan_exhausted: false,
+      gqlGateResponse({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [
+            currentResolvedRow({ approvalId: 'appr-good' }),
+            currentResolvedRow({
+              approvalId: 'appr-bad',
+              keeperName: 'keeper-b',
+              toolName: 'fs_write',
+              decisionSource: 'NOT_A_SOURCE',
+            }),
+          ],
+          page: {
+            returned: 2,
+            matched: 2,
+            limit: 20,
+            windowMinutes: 1440,
+            truncated: false,
+            scanExhausted: false,
+          },
         },
-        recent_resolved_state: { state: 'ready' },
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      }),
     )
     vi.stubGlobal('fetch', fetchMock)
 
@@ -761,44 +741,38 @@ describe('fetchDashboardGate', () => {
 
   it('normalizes resolved approval history separately from pending queue items', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        recent_resolved: [
-          currentResolvedRow({
-            id: 'appr-done',
-            keeper_name: 'keeper-a',
-            tool_name: 'fs_write',
-            decision: 'reject:operator denied',
-            decision_kind: 'reject',
-            decision_reason: 'operator denied',
-            resolved_at: 1_782_522_123,
-          }),
-          currentResolvedRow({
-            id: 'appr-approved',
-            keeper_name: 'keeper-a',
-            tool_name: 'shell_exec',
-            decision: 'approve',
-            decision_kind: 'approve',
-            actor: null,
-            resolved_at: 1_782_522_183,
-          }),
-        ],
-        recent_resolved_page: {
-          returned: 2,
-          matched: 2,
-          limit: 20,
-          window_minutes: 1440,
-          truncated: false,
-          scan_exhausted: false,
+      gqlGateResponse({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [
+            currentResolvedRow({
+              approvalId: 'appr-done',
+              keeperName: 'keeper-a',
+              toolName: 'fs_write',
+              decision: 'reject:operator denied',
+              decisionKind: 'REJECT',
+              decisionReason: 'operator denied',
+              resolvedAt: 1_782_522_123,
+            }),
+            currentResolvedRow({
+              approvalId: 'appr-approved',
+              keeperName: 'keeper-a',
+              toolName: 'shell_exec',
+              decision: 'approve',
+              decisionKind: 'APPROVE',
+              actor: null,
+              resolvedAt: 1_782_522_183,
+            }),
+          ],
+          page: {
+            returned: 2,
+            matched: 2,
+            limit: 20,
+            windowMinutes: 1440,
+            truncated: false,
+            scanExhausted: false,
+          },
         },
-        recent_resolved_state: { state: 'ready' },
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
       }),
     )
     vi.stubGlobal('fetch', fetchMock)
@@ -831,25 +805,22 @@ describe('fetchDashboardGate', () => {
 
   it('derives the immutable Always rule timestamp from its canonical numeric field', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        ...emptyResolvedHistory,
-        approval_rules_state: { state: 'ready' },
-        approval_rules: [{
-          id: 'rule-1',
-          keeper_name: 'keeper-a',
-          tool_name: 'fs_write',
-          request_fingerprint: 'a'.repeat(64),
-          created_at: 1_783_123_200,
-          created_by: 'operator',
-          source_approval_id: 'appr-1',
-          expires_at: null,
-        }],
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
+      gqlGateResponse({
+        approvalRules: {
+          __typename: 'DashboardGateApprovalRulesReady',
+          rules: [
+            gqlDashboardGateRule({
+              ruleId: 'rule-1',
+              keeperName: 'keeper-a',
+              toolName: 'fs_write',
+              requestFingerprint: 'a'.repeat(64),
+              createdAt: 1_783_123_200,
+              createdBy: 'operator',
+              sourceApprovalId: 'appr-1',
+              expiresAt: null,
+            }),
+          ],
+        },
       }),
     )
     vi.stubGlobal('fetch', fetchMock)
@@ -867,17 +838,12 @@ describe('fetchDashboardGate', () => {
 
   it('preserves approval rule-store unavailability', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        ...emptyResolvedHistory,
-        approval_rules: [],
-        approval_rules_state: {
-          state: 'unavailable',
+      gqlGateResponse({
+        approvalRules: {
+          __typename: 'DashboardGateApprovalRulesUnavailable',
           error: 'approval rules store unreadable',
         },
-        hitl: gateHitl,
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      }),
     ))
 
     const result = await fetchDashboardGate()
@@ -890,23 +856,23 @@ describe('fetchDashboardGate', () => {
 
   it('rejects a malformed approval rule instead of dropping it', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        ...emptyResolvedHistory,
-        approval_rules_state: { state: 'ready' },
-        approval_rules: [{
-          id: 'rule-invalid',
-          keeper_name: 'keeper-a',
-          tool_name: 'fs_write',
-          request_fingerprint: 'not-a-sha256',
-          created_at: 1_783_123_200,
-          created_by: null,
-          source_approval_id: null,
-          expires_at: null,
-        }],
-        hitl: gateHitl,
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      gqlGateResponse({
+        approvalRules: {
+          __typename: 'DashboardGateApprovalRulesReady',
+          rules: [
+            gqlDashboardGateRule({
+              ruleId: 'rule-invalid',
+              keeperName: 'keeper-a',
+              toolName: 'fs_write',
+              requestFingerprint: 'not-a-sha256',
+              createdAt: 1_783_123_200,
+              createdBy: null,
+              sourceApprovalId: null,
+              expiresAt: null,
+            }),
+          ],
+        },
+      }),
     ))
 
     await expect(fetchDashboardGate()).rejects.toThrow('approval_rules contains an invalid rule')
@@ -915,18 +881,12 @@ describe('fetchDashboardGate', () => {
   // Rows, bounds, and availability form one exact current snapshot contract.
   function gateResponseWithPage(page: unknown) {
     return vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        recent_resolved: [],
-        recent_resolved_page: page,
-        recent_resolved_state: { state: 'ready' },
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
+      gqlGateResponse({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [],
+          page,
+        },
       }),
     )
   }
@@ -936,9 +896,9 @@ describe('fetchDashboardGate', () => {
       returned: 0,
       matched: 0,
       limit: 20,
-      window_minutes: 1440,
+      windowMinutes: 1440,
       truncated: false,
-      scan_exhausted: false,
+      scanExhausted: false,
     }))
 
     const result = await fetchDashboardGate()
@@ -958,14 +918,14 @@ describe('fetchDashboardGate', () => {
       returned: 20,
       matched: 149,
       limit: 20,
-      // window_minutes and the two flags are missing: an older server, or drift.
+      // windowMinutes and the two flags are missing: an older server, or drift.
     }))
 
     await expect(fetchDashboardGate()).rejects.toThrow('ready recent_resolved_page is invalid')
   })
 
   it('rejects an absent resolved-history page', async () => {
-    vi.stubGlobal('fetch', gateResponseWithPage(undefined))
+    vi.stubGlobal('fetch', gateResponseWithPage(null))
 
     await expect(fetchDashboardGate()).rejects.toThrow('ready recent_resolved_page is invalid')
   })
@@ -975,9 +935,9 @@ describe('fetchDashboardGate', () => {
       returned: 1,
       matched: 1,
       limit: 20,
-      window_minutes: 0,
+      windowMinutes: 0,
       truncated: false,
-      scan_exhausted: false,
+      scanExhausted: false,
     }))
 
     await expect(fetchDashboardGate()).rejects.toThrow('ready recent_resolved_page is invalid')
@@ -985,20 +945,13 @@ describe('fetchDashboardGate', () => {
 
   it('preserves resolved-history storage unavailability', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        recent_resolved: null,
-        recent_resolved_page: null,
-        recent_resolved_state: {
-          state: 'unavailable',
-          stage: 'list_recent_resolved',
+      gqlGateResponse({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedUnavailable',
+          stage: 'LIST_RECENT_RESOLVED',
           error: 'audit JSONL unreadable',
         },
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      }),
     ))
 
     const result = await fetchDashboardGate()
@@ -1013,23 +966,15 @@ describe('fetchDashboardGate', () => {
 
   it('preserves typed unavailable queue state without fabricating an empty ready queue', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: null,
-        approval_queue_state: {
-          state: 'unavailable',
+      gqlGateResponse({
+        approvalQueue: {
+          __typename: 'DashboardGateApprovalQueueUnavailable',
           code: 'reset_required',
           title: 'Gate durable queue unavailable · runtime reset required',
-          operator_detail: 'pending store requires reset',
+          operatorDetail: 'pending store requires reset',
           severity: 'bad',
           icon: '!',
         },
-        ...emptyResolvedHistory,
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
       }),
     )
     vi.stubGlobal('fetch', fetchMock)
@@ -1069,50 +1014,33 @@ describe('fetchDashboardGate', () => {
   })
 
   it('quarantines a contract-violating queue row instead of blanking the queue (#26094)', async () => {
-    const validItem = {
-      origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
-      continuation_channel: { kind: 'keeper', keeper_name: 'fixture-origin-recipient' },
-      id: 'appr-valid',
-      keeper_name: 'keeper-a',
-      tool_name: 'shell_exec',
-      input_hash: 'a'.repeat(64),
+    const validItem = gqlDashboardGatePendingItem({
+      approvalId: 'appr-valid',
+      keeperName: 'keeper-a',
+      toolName: 'shell_exec',
+      inputHash: 'a'.repeat(64),
       sequence: 3,
-      requested_at: 1_782_522_100,
-      waiting_s: 30,
-      turn_id: null,
-      task_id: null,
-      goal_id: null,
-      phase: 'queued',
-      summary_status: 'not_requested',
-      exact_attempt: { state: 'unbound' },
-      summary_attempt_disposition: { code: 'ready' },
-    }
+      requestedAt: 1_782_522_100,
+      waitingSec: 30,
+      phase: 'QUEUED',
+    })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [
-          validItem,
-          {
-            origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
-            continuation_channel: { kind: 'keeper', keeper_name: 'fixture-origin-recipient' },
-            id: 'appr-drifted',
-            keeper_name: 'keeper-b',
-            tool_name: 'fs_write',
-            input_hash: 'b'.repeat(64),
-            sequence: 4,
-            phase: 'queued',
-            summary_status: { status: 'failed', reason: 'x', retryable: true },
-            exact_attempt: { state: 'unbound' },
-            summary_attempt_disposition: { code: 'ready' },
-          },
-        ],
-        approval_queue_state: { state: 'ready' },
-        ...emptyResolvedHistory,
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
+      gqlGateResponse({
+        approvalQueue: {
+          __typename: 'DashboardGateApprovalQueueReady',
+          items: [
+            validItem,
+            gqlDashboardGatePendingItem({
+              approvalId: 'appr-drifted',
+              keeperName: 'keeper-b',
+              toolName: 'fs_write',
+              inputHash: 'b'.repeat(64),
+              sequence: 4,
+              phase: 'QUEUED',
+              summaryStatus: { __typename: 'DashboardGateSummaryFailed', reason: '' },
+            }),
+          ],
+        },
       }),
     ))
 
@@ -1127,57 +1055,54 @@ describe('fetchDashboardGate', () => {
 
   it('carries judge evidence on resolved rows', async () => {
     const judgeSummary = {
-      summary_version: 2,
-      generated_at: 1_782_522_120,
-      model_run_id: 'run-1',
-      context_summary: 'Keeper requested a read-only listing.',
-      key_questions: ['Is the path inside the sandbox?'],
-      judgment: 'approve',
+      summaryVersion: 2,
+      generatedAt: 1_782_522_120,
+      modelRunId: 'run-1',
+      contextSummary: 'Keeper requested a read-only listing.',
+      keyQuestions: ['Is the path inside the sandbox?'],
+      judgment: 'APPROVE',
       rationale: 'Read-only and scoped.',
     }
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({
-        approval_queue: [],
-        approval_queue_state: { state: 'ready' },
-        recent_resolved: [
-          currentResolvedRow({
-            id: 'appr-judged',
-            keeper_name: 'keeper-a',
-            tool_name: 'shell_exec',
-            decision: 'approve',
-            decision_kind: 'approve',
-            decision_source: 'auto_judge',
-            resolved_at: 1_782_522_183,
-            summary_status: { status: 'available', summary: judgeSummary },
-            exact_attempt: {
-              state: 'bound',
-              approval_id: 'appr-judged',
-              input_hash: 'a'.repeat(64),
-              sequence: 7,
-              slot_id: 'glm-coding.glm-5-turbo',
-              call_id: 'call-1',
-              plan_fingerprint: 'plan-1',
-              request_body_sha256: 'c'.repeat(64),
-              status: 'completed',
-              quarantine_cause: null,
-            },
-          }),
-        ],
-        recent_resolved_page: {
-          returned: 1,
-          matched: 1,
-          limit: 20,
-          window_minutes: 1440,
-          truncated: false,
-          scan_exhausted: false,
+      gqlGateResponse({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [
+            currentResolvedRow({
+              approvalId: 'appr-judged',
+              keeperName: 'keeper-a',
+              toolName: 'shell_exec',
+              decision: 'approve',
+              decisionKind: 'APPROVE',
+              decisionSource: 'AUTO_JUDGE',
+              resolvedAt: 1_782_522_183,
+              summaryStatus: {
+                __typename: 'DashboardGateSummaryAvailable',
+                summary: judgeSummary,
+              },
+              exactAttempt: {
+                __typename: 'DashboardGateExactAttemptBound',
+                approvalId: 'appr-judged',
+                inputHash: 'a'.repeat(64),
+                sequence: 7,
+                slotId: 'glm-coding.glm-5-turbo',
+                callId: 'call-1',
+                planFingerprint: 'plan-1',
+                requestBodySha256: 'c'.repeat(64),
+                status: 'COMPLETED',
+                quarantineCause: null,
+              },
+            }),
+          ],
+          page: {
+            returned: 1,
+            matched: 1,
+            limit: 20,
+            windowMinutes: 1440,
+            truncated: false,
+            scanExhausted: false,
+          },
         },
-        recent_resolved_state: { state: 'ready' },
-        approval_rules: [],
-        approval_rules_state: { state: 'ready' },
-        hitl: gateHitl,
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
       }),
     ))
 
@@ -1196,25 +1121,18 @@ describe('fetchDashboardGate', () => {
   })
 
   it('parses the closed judge_lane variant and rejects shapes outside it', async () => {
-    const snapshot = (judgeLane: unknown) => new Response(JSON.stringify({
-      approval_queue: [],
-      approval_queue_state: { state: 'ready' },
-      ...emptyResolvedHistory,
-      approval_rules: [],
-      approval_rules_state: { state: 'ready' },
-      hitl: {
-        gate_mode: { mode: 'auto_judge', configured: false, state: 'ready' },
-        external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-        judge_lane: judgeLane,
-      },
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    })
+    const snapshot = (judgeLane: Record<string, unknown>) =>
+      gqlGateResponse({
+        hitl: gqlDashboardGateHitl({
+          gateMode: { __typename: 'DashboardGateModeReady', mode: 'AUTO_JUDGE', configured: false },
+          externalGateMode: { __typename: 'DashboardGateModeReady', mode: 'MANUAL', configured: false },
+          judgeLane,
+        }),
+      })
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(snapshot({
-      status: 'available',
-      lane_id: 'hitl_auto_judge',
+      __typename: 'DashboardGateJudgeLaneAvailable',
+      laneId: 'hitl_auto_judge',
       slots: ['glm-coding.glm-5-turbo', 'ollama_cloud.deepseek-v4-flash'],
     })))
     expect((await fetchDashboardGate()).hitl?.judge_lane).toEqual({
@@ -1224,8 +1142,8 @@ describe('fetchDashboardGate', () => {
     })
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(snapshot({
-      status: 'unavailable',
-      lane_id: 'hitl_auto_judge',
+      __typename: 'DashboardGateJudgeLaneUnavailable',
+      laneId: 'hitl_auto_judge',
       reason: 'registry_not_published',
     })))
     expect((await fetchDashboardGate()).hitl?.judge_lane).toEqual({
@@ -1235,8 +1153,8 @@ describe('fetchDashboardGate', () => {
     })
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(snapshot({
-      status: 'available',
-      lane_id: 'hitl_auto_judge',
+      __typename: 'DashboardGateJudgeLaneAvailable',
+      laneId: 'hitl_auto_judge',
       slots: [],
     })))
     await expect(fetchDashboardGate()).rejects.toThrow('hitl.judge_lane.slots is invalid')

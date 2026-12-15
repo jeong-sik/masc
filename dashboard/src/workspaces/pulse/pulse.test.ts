@@ -973,7 +973,9 @@ describe('PulseWorkspace DOM Integration', () => {
         })
       }
       // The refresh button also asks the shell to read its three queues again.
-      if (path.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (path.startsWith('/graphql') && path.includes('DashboardGateQueueQuery')) {
+        return json({ data: { dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } } } })
+      }
       if (path.startsWith('/graphql')) {
         if (path.includes('PulseGoalsQuery')) {
           return unavailable === 'all' ? fail() : json({
@@ -1347,7 +1349,9 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({ data: { boardPosts: { posts: [] } } })
       }
       if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
-      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (url.startsWith('/graphql') && url.includes('DashboardGateQueueQuery')) {
+        return json({ data: { dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } } } })
+      }
       if (url.includes('/graphql')) {
         if (url.includes('pulseTaskLoopQuery')) {
           return json({ data: { taskLoop: own.taskLoop ?? QUIET_LOOP } })
@@ -1667,11 +1671,11 @@ describe('PulseWorkspace DOM Integration', () => {
       fetchMock.mock.calls.filter(([input]) => String(input).includes(path)).length
     await waitFor(() => expect(alerts()).toContain('Channel Gate 조회 실패: HTTP 503'))
     // Coming on screen reads Pulse's own sources and leaves the shell's alone.
-    expect(asked('/api/v1/dashboard/gate')).toBe(0)
+    expect(asked('DashboardGateQueueQuery')).toBe(0)
 
     fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(hitlSourceStatus.value.gate).toEqual({ kind: 'ok' }))
-    expect(asked('/api/v1/dashboard/gate')).toBe(1)
+    expect(asked('DashboardGateQueueQuery')).toBe(1)
     expect(asked('ShellPlanningAwaitingGoalsQuery')).toBe(1)
     expect(asked('ShellVerificationRequestsQuery')).toBe(1)
     await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))

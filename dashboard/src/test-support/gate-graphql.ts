@@ -60,6 +60,14 @@ export function isScheduledAutomationDetailRead(url: string): boolean {
   return url.includes('/graphql') && url.includes('ScheduledAutomationDetailQuery')
 }
 
+export function isDashboardGateRead(url: string): boolean {
+  return url.includes('/graphql') && url.includes('DashboardGateQuery')
+}
+
+export function isDashboardGateQueueRead(url: string): boolean {
+  return url.includes('/graphql') && url.includes('DashboardGateQueueQuery')
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
@@ -474,6 +482,190 @@ export function gqlScheduledAutomationInvalidCursorData(detail: string): { sched
     scheduledAutomation: {
       __typename: 'ScheduledAutomationInvalidCursor',
       detail,
+    },
+  }
+}
+
+export function gqlDashboardGatePendingItem(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    approvalId: 'appr-1',
+    keeperName: 'keeper-a',
+    toolName: 'shell_exec',
+    inputHash: 'a'.repeat(64),
+    sequence: 1,
+    requestedAt: 1_782_522_100,
+    waitingSec: 30,
+    turnId: null,
+    taskId: null,
+    goalId: null,
+    origin: {
+      turnRef: null,
+      source: {
+        __typename: 'DashboardGateOriginNoAdmittedSource',
+        noAdmittedSource: true,
+      },
+    },
+    continuationChannel: {
+      __typename: 'DashboardGateChannelKeeper',
+      keeperName: 'fixture-origin-recipient',
+    },
+    inputJson: '{}',
+    inputPreview: '{}',
+    summaryStatus: {
+      __typename: 'DashboardGateSummaryNotRequested',
+      notRequested: true,
+    },
+    exactAttempt: {
+      __typename: 'DashboardGateExactAttemptUnbound',
+      unbound: true,
+    },
+    summaryAttemptDisposition: {
+      __typename: 'DashboardGateDispositionReady',
+      ready: true,
+    },
+    phase: 'QUEUED',
+    ...overrides,
+  }
+}
+
+export function gqlDashboardGateResolvedItem(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const decisionKind = overrides.decisionKind === 'REJECT' ? 'REJECT' : 'APPROVE'
+  return {
+    approvalId: 'appr-current',
+    event: 'resolved',
+    keeperName: 'keeper-a',
+    toolName: 'fs_write',
+    decision: decisionKind === 'APPROVE' ? 'approve' : 'reject:operator denied',
+    decisionKind,
+    decisionReason: decisionKind === 'APPROVE' ? null : 'operator denied',
+    resolvedAt: 1_782_522_123,
+    turnId: null,
+    taskId: null,
+    goalId: null,
+    actor: 'operator',
+    decisionSource: 'HUMAN_OPERATOR',
+    summaryStatus: {
+      __typename: 'DashboardGateSummaryNotRequested',
+      notRequested: true,
+    },
+    exactAttempt: {
+      __typename: 'DashboardGateExactAttemptUnbound',
+      unbound: true,
+    },
+    ...overrides,
+  }
+}
+
+export function gqlDashboardGateRule(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    ruleId: 'rule-1',
+    keeperName: 'keeper-a',
+    toolName: 'fs_write',
+    requestFingerprint: 'a'.repeat(64),
+    createdAt: 1_783_123_200,
+    createdBy: 'operator',
+    sourceApprovalId: 'appr-1',
+    expiresAt: null,
+    ...overrides,
+  }
+}
+
+export function gqlDashboardGateHitl(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    gateMode: {
+      __typename: 'DashboardGateModeReady',
+      mode: 'MANUAL',
+      configured: true,
+    },
+    externalGateMode: {
+      __typename: 'DashboardGateModeReady',
+      mode: 'MANUAL',
+      configured: false,
+    },
+    judgeLane: {
+      __typename: 'DashboardGateJudgeLaneAvailable',
+      laneId: 'gate-judge',
+      slots: ['judge'],
+    },
+    ...overrides,
+  }
+}
+
+export function gqlDashboardGateData(
+  overrides: {
+    readonly generatedAt?: string
+    readonly note?: string
+    readonly approvalQueue?: Record<string, unknown>
+    readonly recentResolved?: Record<string, unknown>
+    readonly approvalRules?: Record<string, unknown>
+    readonly hitl?: Record<string, unknown>
+  } = {},
+): { dashboardGate: Record<string, unknown> } {
+  return {
+    dashboardGate: {
+      generatedAt: overrides.generatedAt ?? '2026-12-07T00:00:00Z',
+      note: overrides.note ?? 'External effects use exact Always Allowed, Auto Judge, or nonblocking human HITL.',
+      approvalQueue: overrides.approvalQueue ?? {
+        __typename: 'DashboardGateApprovalQueueReady',
+        items: [],
+      },
+      recentResolved: overrides.recentResolved ?? {
+        __typename: 'DashboardGateRecentResolvedReady',
+        items: [],
+        page: {
+          returned: 0,
+          matched: 0,
+          limit: 20,
+          windowMinutes: 1440,
+          truncated: false,
+          scanExhausted: false,
+        },
+      },
+      approvalRules: overrides.approvalRules ?? {
+        __typename: 'DashboardGateApprovalRulesReady',
+        rules: [],
+      },
+      hitl: overrides.hitl ?? gqlDashboardGateHitl(),
+    },
+  }
+}
+
+export function gqlDashboardGateQueueData(
+  items: readonly Record<string, unknown>[] = [],
+): { dashboardGate: Record<string, unknown> } {
+  return {
+    dashboardGate: {
+      approvalQueue: {
+        __typename: 'DashboardGateApprovalQueueReady',
+        items,
+      },
+    },
+  }
+}
+
+export function gqlDashboardGateQueueUnavailableData(
+  operatorDetail: string,
+  overrides: Record<string, unknown> = {},
+): { dashboardGate: Record<string, unknown> } {
+  return {
+    dashboardGate: {
+      approvalQueue: {
+        __typename: 'DashboardGateApprovalQueueUnavailable',
+        code: 'reset_required',
+        title: 'Gate durable queue unavailable · runtime reset required',
+        operatorDetail,
+        severity: 'bad',
+        icon: '!',
+        ...overrides,
+      },
     },
   }
 }

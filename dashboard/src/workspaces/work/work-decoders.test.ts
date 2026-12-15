@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
-  decodeGatePayload,
   gateDispositionText,
   gatePhaseLabel,
+  readInboxDashboardGate,
   toolApprovalTimeoutText,
 } from './inbox-tab'
+import {
+  gqlDashboardGateData,
+  gqlDashboardGateHitl,
+  gqlDashboardGatePendingItem,
+  gqlDashboardGateResolvedItem,
+} from '../../test-support/gate-graphql'
 import { decodeTaskItem, decodeVerificationRequestItem, toolApprovalTimeout } from './types'
 import {
   mapRelayGoalActivity,
@@ -203,79 +209,158 @@ describe('Inbox › tool approval timeout', () => {
 })
 
 describe('Inbox › gate payload', () => {
-  const queueRow = (extra: Record<string, unknown>) => ({ id: 'ap1', keeper_name: 'k', tool_name: 'bash', sequence: 3, ...extra })
-  const payload = (extra: Record<string, unknown>) => ({
-    approval_queue_state: { state: 'ready' },
-    approval_queue: [],
-    recent_resolved_state: { state: 'ready' },
-    recent_resolved: [],
-    ...extra,
-  })
+  const queueRow = (extra: Record<string, unknown>) =>
+    gqlDashboardGatePendingItem({ approvalId: 'ap1', keeperName: 'k', toolName: 'bash', sequence: 3, ...extra })
 
-  it('missing phase is not human_required', () => {
-    const gate = decodeGatePayload(payload({ approval_queue: [queueRow({})] }))
+  async function decodeGatePayload(
+    overrides: Parameters<typeof gqlDashboardGateData>[0] = {},
+  ) {
+    const mockFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ data: gqlDashboardGateData(overrides) }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    const res = await readInboxDashboardGate(undefined, mockFetch)
+    if (!res.ok) throw new Error(res.error.message)
+    return res.value
+  }
+
+  it('missing or unknown phase is not human_required', async () => {
+    const gate = await decodeGatePayload({
+      approvalQueue: {
+        __typename: 'DashboardGateApprovalQueueReady',
+        items: [queueRow({ phase: 'FUTURE_PHASE' })],
+      },
+    })
     expect(gate.pending[0]?.phase).toBeNull()
     expect(gatePhaseLabel(gate.pending[0]?.phase ?? null)).not.toContain('Human required')
   })
 
-  it('reads a current phase and the Auto Judge disposition', () => {
-    const gate = decodeGatePayload(payload({
-      approval_queue: [queueRow({
-        phase: 'blocked',
-        summary_attempt_disposition: {
-          code: 'pre_worker_unavailable',
-          reason_code: 'auto_judge_unavailable',
-          operator_detail: 'judge lane down',
-        },
-      })],
-    }))
+  it('reads a current phase and the Auto Judge disposition', async () => {
+    const gate = await decodeGatePayload({
+      approvalQueue: {
+        __typename: 'DashboardGateApprovalQueueReady',
+        items: [queueRow({
+          phase: 'BLOCKED',
+          summaryAttemptDisposition: {
+            __typename: 'DashboardGateDispositionPreWorkerUnavailable',
+            reasonCode: 'AUTO_JUDGE_UNAVAILABLE',
+            operatorDetail: 'judge lane down',
+          },
+        })],
+      },
+    })
     const row = gate.pending[0]
     expect(row?.phase).toBe('blocked')
     expect(row && gateDispositionText(row.disposition)).toBe('pre_worker_unavailable · judge lane down')
     expect(gateDispositionText(null)).toBe('확인 불가')
   })
 
-  it('missing decision_source is not a human decision', () => {
-    const gate = decodeGatePayload(payload({
-      recent_resolved: [
-        { id: 'r1', keeper_name: 'k', tool_name: 'bash', decision_kind: 'approve', decision_reason: null, resolved_at: 1_795_700_000 },
-        { id: 'r2', keeper_name: 'k', tool_name: 'bash', decision_kind: 'approve', decision_reason: null, resolved_at: 1_795_700_000, decision_source: 'auto_judge' },
-      ],
-    }))
+  it('missing or unknown decision_source is not a human decision', async () => {
+    const gate = await decodeGatePayload({
+      recentResolved: {
+        __typename: 'DashboardGateRecentResolvedReady',
+        items: [
+          gqlDashboardGateResolvedItem({
+            approvalId: 'r1',
+            keeperName: 'k',
+            toolName: 'bash',
+            decisionKind: 'APPROVE',
+            decisionReason: null,
+            resolvedAt: 1_795_700_000,
+            decisionSource: 'FUTURE_SOURCE',
+          }),
+          gqlDashboardGateResolvedItem({
+            approvalId: 'r2',
+            keeperName: 'k',
+            toolName: 'bash',
+            decisionKind: 'APPROVE',
+            decisionReason: null,
+            resolvedAt: 1_795_700_000,
+            decisionSource: 'AUTO_JUDGE',
+          }),
+        ],
+        page: { returned: 2, matched: 2, limit: 20, windowMinutes: 1440, truncated: false, scanExhausted: false },
+      },
+    })
     expect(gate.resolved.map((row) => row.decisionSource)).toEqual([null, 'auto_judge'])
   })
 
-  it('reads a queue row without a sequence as an unreadable queue, not revision 1', () => {
-    expect(decodeGatePayload(payload({ approval_queue: [queueRow({})] })).pending[0]?.sequence).toBe(3)
-    const gate = decodeGatePayload(payload({ approval_queue: [queueRow({}), queueRow({ id: 'ap2', sequence: undefined })] }))
+  it('reads a queue row without a sequence as an unreadable queue, not revision 1', async () => {
+    const valid = await decodeGatePayload({
+      approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [queueRow({})] },
+    })
+    expect(valid.pending[0]?.sequence).toBe(3)
+    const gate = await decodeGatePayload({
+      approvalQueue: {
+        __typename: 'DashboardGateApprovalQueueReady',
+        items: [queueRow({}), queueRow({ approvalId: 'ap2', sequence: null })],
+      },
+    })
     expect(gate.pending).toEqual([])
     expect(gate.queueError).toContain('sequence')
     for (const sequence of [0, -1]) {
-      const bad = decodeGatePayload(payload({ approval_queue: [queueRow({ sequence })] }))
+      const bad = await decodeGatePayload({
+        approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [queueRow({ sequence })] },
+      })
       expect(bad.pending).toEqual([])
       expect(bad.queueError).toContain('sequence')
     }
   })
 
-  it('reads an audit row without its tool, decision or time as an unreadable history', () => {
-    const good = { id: 'r1', keeper_name: 'k', tool_name: 'bash', decision_kind: 'reject', decision_reason: 'too wide', resolved_at: 1_795_700_000 }
-    const ok = decodeGatePayload(payload({ recent_resolved: [good] }))
+  it('reads an audit row without its tool, decision or time as an unreadable history', async () => {
+    const good = gqlDashboardGateResolvedItem({
+      approvalId: 'r1',
+      keeperName: 'k',
+      toolName: 'bash',
+      decisionKind: 'REJECT',
+      decisionReason: 'too wide',
+      resolvedAt: 1_795_700_000,
+    })
+    const ok = await decodeGatePayload({
+      recentResolved: {
+        __typename: 'DashboardGateRecentResolvedReady',
+        items: [good],
+        page: { returned: 1, matched: 1, limit: 20, windowMinutes: 1440, truncated: false, scanExhausted: false },
+      },
+    })
     expect(ok.resolved[0]).toMatchObject({ toolName: 'bash', decision: 'reject', resolvedAt: new Date(1_795_700_000_000).toISOString() })
     for (const broken of [
-      { tool_name: undefined }, { decision_kind: 'maybe' }, { resolved_at: 'yesterday' }, { resolved_at: -1 },
-      { decision_reason: null }, { decision_kind: 'approve', decision_reason: 'looks fine' },
+      { toolName: null },
+      { decisionKind: 'MAYBE' },
+      { resolvedAt: 'yesterday' },
+      { resolvedAt: -1 },
+      { decisionReason: null },
+      { decisionKind: 'APPROVE', decisionReason: 'looks fine' },
     ]) {
-      const gate = decodeGatePayload(payload({ recent_resolved: [good, { ...good, id: 'r2', ...broken }] }))
+      const gate = await decodeGatePayload({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [good, { ...good, approvalId: 'r2', ...broken }],
+          page: { returned: 2, matched: 2, limit: 20, windowMinutes: 1440, truncated: false, scanExhausted: false },
+        },
+      })
       expect(gate.resolved).toEqual([])
       expect(gate.auditError).not.toBeNull()
     }
   })
 
-  it('reads an unavailable judge lane and its reason', () => {
-    const gate = decodeGatePayload(payload({
-      hitl: { judge_lane: { status: 'unavailable', lane_id: 'hitl_summary', reason: 'registry not published' } },
-    }))
+  it('reads an unavailable judge lane and its reason', async () => {
+    const gate = await decodeGatePayload({
+      hitl: gqlDashboardGateHitl({
+        judgeLane: {
+          __typename: 'DashboardGateJudgeLaneUnavailable',
+          laneId: 'hitl_summary',
+          reason: 'registry not published',
+        },
+      }),
+    })
     expect(gate.judgeLane).toEqual({ status: 'unavailable', lane_id: 'hitl_summary', reason: 'registry not published' })
-    expect(decodeGatePayload(payload({})).judgeLane).toBeNull()
+    const malformedLane = await decodeGatePayload({
+      hitl: gqlDashboardGateHitl({
+        judgeLane: { __typename: 'UnknownLaneVariant' },
+      }),
+    })
+    expect(malformedLane.judgeLane).toBeNull()
   })
 })

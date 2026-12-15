@@ -17,7 +17,8 @@ export function asNullableIsoTimestamp(value: unknown): string | null {
   }
   if (typeof value === 'number' && Number.isFinite(value)) {
     const ms = value < 1_000_000_000_000 ? value * 1000 : value
-    return new Date(ms).toISOString()
+    const date = new Date(ms)
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null
   }
   return null
 }

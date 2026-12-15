@@ -1038,8 +1038,11 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.next_station_clip(), [])
             self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
 
-    async def sent_fill_reminder(self):
+    async def sent_fill_reminder(self, *, use_return=True):
         call = await self.start_unanswered_fill(reminder=20)
+        if not use_return:
+            self.air.wired_outputs.remove("return-host-a")
+            self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
         self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
         reminder, = await self.next_station_clip()
         self.store.mark_signal_delivered(reminder["id"], "webhook:second", self.now)
@@ -1055,6 +1058,192 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.sent_fill_reminder()
         await self.restart_filling(self.air.wired_outputs)
         await self.assert_no_more_presenter_calls()
+
+    async def remaining_standby_offer(self, *, use_return=True):
+        self.now = _kst_ts(10, 12)  # Both relief presenters are off duty.
+        await self.sent_fill_reminder(use_return=use_return)
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        first, = self.store.open_standby_offers(channel="main")
+        await self.call(first["relief_host"], "radio_standby_reply", offer_id=first["id"],
+                        decision="decline", reason="Private reason")
+        self.assertEqual(await self.next_station_clip(), [])
+        second, = self.store.open_standby_offers(channel="main")
+        self.assertNotEqual(first["relief_host"], second["relief_host"])
+        return second
+
+    async def unfilled_standby_return(self, last=None):
+        if last is None:
+            last = await self.remaining_standby_offer()
+        self.now = last["expires_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_standby_offer(last["id"])["state"], "expired")
+        reminder, = [s for s in self.store.due_signals(self.now, limit=50)
+                     if s["kind"] == SignalKind.BREAK_REMINDER
+                     and json.loads(s["payload_json"])["channel"] == "main"]
+        return reminder
+
+    async def test_unfilled_standby_round_returns_one_outcome_without_speaking(self):
+        result = await self.unfilled_standby_return()
+        clip = self.store.current_segment("main")
+        self.assertEqual(result["return_binding"], "return-host-a")
+        self.assertFalse(self.store.queued_segments())
+        await self.restart_filling(self.air.wired_outputs)
+        signing_key(self.root, "radio", "return-host-a", create=True)
+        receipt = event_id("radio", "return-host-a", result["id"])
+        body = json.dumps({"state": "retained", "event_id": receipt}).encode()
+        send = AsyncMock(returncode=0)
+        send.communicate.return_value = (body + b"\n202", b"")
+        with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=send):
+            await deliver_signal(self.air, self.root, 8935, "radio", result)
+        wire = send.communicate.call_args.args[0].decode()
+        message = json.loads(json.loads(wire.split("data-binary = ")[1]))
+        self.assertEqual(message["delivery_id"], result["id"])
+        context = json.loads(result["payload_json"])
+        self.assertEqual(message["payload"], {
+            "kind": SignalKind.BREAK_REMINDER, "reason": "station_fill", "channel": "main",
+            "slot_start": context["slot_start"], "slot_end": context["slot_end"],
+            "standby_unfilled": True,
+        })
+        self.assertEqual(self.store.current_segment("main")["id"], clip["id"])
+        await self.restart_filling(self.air.wired_outputs)
+        await self.assert_no_more_presenter_calls()
+
+    async def test_pending_unfilled_standby_outcome_yields_to_returning_presenter(self):
+        result = await self.unfilled_standby_return()
+        await self.call("host-a", "radio_speak", channel="main", consent=True,
+                        delivery="ad_lib", text="Back with you.")
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", result)
+        send.assert_not_called()
+        self.assertFalse(self.store.signal_pending(result["id"]))
+
+    async def test_unfilled_standby_requires_the_actual_roster_and_this_break(self):
+        last = await self.remaining_standby_offer()
+        for changed in ({"programme_key": "previous"}, {"primary_host": "someone-else"},
+                        {"now": self.now - 3600}):
+            args = {k: last[k] for k in ("channel", "slot_start", "programme_key", "primary_host", "relief_host")}
+            stale = self.store.create_standby_offer(
+                **{**args, "now": self.now, **changed}, expires_at=last["expires_at"])
+            await self.call(stale["relief_host"], "radio_standby_reply", offer_id=stale["id"], decision="decline")
+        self.assertEqual(await self.next_station_clip(), [])
+        await self.call(last["relief_host"], "radio_standby_reply", offer_id=last["id"], decision="accept",
+                        consent=True, text="A brief update from the studio.")
+        self.assertEqual(await self.next_station_clip(), [])
+        self.assertEqual(self.store.current_segment("main")["speaker"], last["relief_host"])
+
+    async def test_unfilled_standby_cannot_bypass_a_rejected_reminder(self):
+        self.now = _kst_ts(10, 12)
+        call = await self.start_unanswered_fill(reminder=20)
+        self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
+        reminder, = await self.next_station_clip()
+        self.store.fail_signal(reminder["id"], self.now, terminal="rejected")
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        for candidate in ("host-b", "guest-c"):
+            offer, = self.store.open_standby_offers(channel="main")
+            self.assertEqual(offer["relief_host"], candidate)
+            self.now = offer["expires_at"]
+            await self.air.tick()
+        await self.assert_no_more_presenter_calls()
+
+    async def test_unfilled_standby_stops_when_failover_is_disabled_before_delivery(self):
+        result = await self.unfilled_standby_return()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nstandby_failover_seconds = 0"))
+        self.cfg_live.reload_strict()
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", result)
+        send.assert_not_called()
+        self.assertFalse(self.store.signal_pending(result["id"]))
+
+    async def test_unfilled_standby_outcome_keeps_the_original_return_wire_after_reinstall(self):
+        last = await self.remaining_standby_offer()
+        await self.restart_filling({"mic-host-a"})
+        outcome = await self.unfilled_standby_return(last)
+        self.assertEqual(outcome["return_binding"], "return-host-a")
+        with patch("worker.deliver") as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertNotIn(outcome["id"], [c.args[4] for c in send.call_args_list])
+        self.assertTrue(self.store.signal_pending(outcome["id"]))
+        await self.restart_filling({"mic-host-a", "return-host-a"})
+        await self.check_boundary(outcome)
+
+    async def test_unfilled_standby_outcome_stays_on_the_mic_if_a_return_is_added(self):
+        last = await self.remaining_standby_offer(use_return=False)
+        await self.restart_filling({"mic-host-a", "return-host-a"})
+        outcome = await self.unfilled_standby_return(last)
+        self.assertIsNone(outcome["return_binding"])
+        with patch("worker.deliver", return_value=("webhook:mic", False)) as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", outcome)
+        self.assertEqual(send.call_args.args[3], "mic-host-a")
+
+    async def test_unfilled_standby_uses_the_expiry_before_a_late_reminder_receipt(self):
+        self.now = _kst_ts(10, 12)
+        call = await self.start_unanswered_fill(reminder=20)
+        self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
+        reminder, = await self.next_station_clip()
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        first, = self.store.open_standby_offers(channel="main")
+        self.now = first["expires_at"]
+        await self.air.tick()
+        last, = self.store.open_standby_offers(channel="main")
+        self.now = last["expires_at"] + 1
+        self.store.mark_signal_delivered(reminder["id"], "webhook:late", self.now)
+        self.now += 1
+        await self.air.tick()
+        await self.assert_no_more_presenter_calls()
+
+    async def test_unfilled_standby_rechecks_new_candidates_before_delivering(self):
+        result = await self.unfilled_standby_return()
+        original = self.cfg.read_text()
+        self.cfg.write_text(original.replace('hosts = ["host-a", "host-b"]',
+                                             'hosts = ["host-a", "host-b", "host-d"]'))
+        self.cfg_live.reload_strict()
+        with patch("worker.deliver", return_value=("webhook:outcome", False)) as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", result)
+            send.assert_not_called()
+            self.assertTrue(self.store.signal_pending(result["id"]))
+            self.now += 1
+            await self.air.tick()
+            added, = self.store.open_standby_offers(channel="main")
+            self.assertEqual(added["relief_host"], "host-d")
+            await self.call("host-d", "radio_standby_reply", offer_id=added["id"], decision="decline")
+            retry, = await self.next_station_clip()
+            self.assertEqual(retry["id"], result["id"])
+            await deliver_signal(self.air, self.root, 8935, "radio", retry)
+            send.assert_awaited_once()
+
+    async def test_unfilled_standby_waits_for_a_boundary_after_the_decline_across_restart(self):
+        last = await self.remaining_standby_offer()
+        self.now += 1
+        await self.call(last["relief_host"], "radio_standby_reply", offer_id=last["id"], decision="decline")
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertNotIn(SignalKind.BREAK_REMINDER, self.main_wakes())
+        result, = await self.next_station_clip()
+        self.assertTrue(json.loads(result["payload_json"])["standby_unfilled"])
+
+    async def test_unfilled_standby_keeps_declines_before_a_replaced_fill_call(self):
+        self.now = _kst_ts(10, 12)
+        original = await self.start_unanswered_fill(reminder=20)
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        first, = self.store.open_standby_offers(channel="main")
+        await self.call(first["relief_host"], "radio_standby_reply", offer_id=first["id"], decision="decline")
+        self.now = self.store.current_segment("main")["ends_at"]
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", original)
+            send.assert_not_called()
+        await self.air.tick()
+        replacement = self.host_call()
+        self.assertNotEqual(original["id"], replacement["id"])
+        self.store.mark_signal_delivered(replacement["id"], "webhook:initial", self.now)
+        reminder, = await self.next_station_clip()
+        self.store.mark_signal_delivered(reminder["id"], "webhook:reminder", self.now)
+        last, = self.store.open_standby_offers(channel="main")
+        await self.restart_filling(self.air.wired_outputs)
+        result = await self.unfilled_standby_return(last)
+        self.assertEqual(json.loads(result["payload_json"])["fill_call_id"], replacement["id"])
 
     async def restart_filling(self, outputs):
         breaks = self.air.breaks

@@ -6052,6 +6052,29 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.store.fail_signal(cue["id"], self.now, terminal="max_attempts")
         self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
 
+    async def test_buffered_discussion_checks_each_open_invitation(self):
+        self._buffer_discussion()
+        first = await self.ask_without_track()
+        cue, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                if s["kind"] == SignalKind.PANEL_ASK]
+        await self._prepared_followup(first)
+        self.store.fail_signal(cue["id"], self.now, terminal="max_attempts")
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_buffered_discussion_uses_the_last_turn_in_either_storage_order(self):
+        self._buffer_discussion()
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        second = await self._prepared_followup(first)
+        await self.answer_panel(second)
+        last = next(s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_REPLY
+                    and json.loads(s["payload_json"])["ask_id"] == second["panel_ask"]["ask_id"])
+        self.store.fail_signal(last["id"], self.now, terminal="max_attempts")
+        # queued_ownership does not promise the order in which those turns were admitted.
+        self.store.db.execute("PRAGMA reverse_unordered_selects=ON")
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
     async def test_buffered_discussion_cannot_change_the_pinned_return(self):
         self._buffer_discussion()
         self.air.wired_outputs.add("return-guest-c")

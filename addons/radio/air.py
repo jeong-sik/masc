@@ -1717,13 +1717,16 @@ class AirEngine:
                     or ask["state"] not in (AskState.OPEN, AskState.ANSWERED)):
                 return 0
             guests.add(ask["guest"])
-            latest = ask
+            if ask["turn_index"] > latest["turn_index"]:
+                latest = ask
             if ask["state"] == AskState.OPEN:
-                if not self.question_preparing(ask, now):
+                if (not self.question_preparing(ask, now)
+                        or not self.store.preparation_cued(ask, self.wired_outputs, now + left)):
                     return 0
             else:
                 replies.add(ask["reply_segment_id"])
-        if not self.store.preparation_cued(latest, self.wired_outputs, now + left):
+        if (latest["state"] == AskState.ANSWERED
+                and not self.store.preparation_cued(latest, self.wired_outputs, now + left)):
             return 0
         # A guest may take the microphone on another channel before this
         # programme ends. Leave enough time for every recorded line to air.

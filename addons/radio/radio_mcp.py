@@ -102,7 +102,8 @@ async def response(worker, raw, name, version, *, limit=None):
                 called = worker.call(tool, args)
                 result = await called if asyncio.iscoroutine(called) else called
                 if (limit is not None and tool in ("lane_call", "lane_operator")
-                        and not result["isError"] and args.get("tool") == "radio_inbox"
+                        and isinstance(args, dict) and args.get("tool") == "radio_inbox"
+                        and not result["isError"]
                         and (tool == "lane_call" or result["structuredContent"]["status"] == "confirmed")):
                     result = _inbox_page(envelope, result, args, operator=tool == "lane_operator", limit=limit)
             case _:

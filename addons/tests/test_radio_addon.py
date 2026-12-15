@@ -2176,6 +2176,25 @@ id = "cinema" """))
         self.assertFalse(reply["isError"], reply)
         return reply["structuredContent"]
 
+    async def test_bad_operator_arguments_do_not_interrupt_next_mcp_frame(self):
+        reader = asyncio.StreamReader()
+        reader.feed_data(radio_mcp.frame_bytes({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "lane_operator", "arguments": []},
+        }))
+        reader.feed_data(radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+        reader.feed_eof()
+        frames = []
+
+        async def send(frame):
+            frames.append(json.loads(frame))
+
+        await radio_mcp.serve_frames(reader, send, self.worker, 524288, "radio", "test")
+        refused, pong = frames
+        self.assertEqual(refused["id"], 1)
+        self.assertEqual(refused["result"]["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(pong, {"jsonrpc": "2.0", "id": 2, "result": {}})
+
     async def test_inbox_mcp_pages_preserve_entire_questions_for_panel_and_operator(self):
         self.disable_auto_dj()
         for i in range(5):

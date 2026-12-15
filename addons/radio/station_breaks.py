@@ -155,6 +155,7 @@ class PreparedBreak:
     repeat_break_music: bool
     notice_repeat_seconds: int = 0
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
+    reading: bool = False
 
 
 class StationBreaks:

@@ -2635,7 +2635,8 @@ class AirEngine:
             reel.upcoming.pop(ch.id, None)
             return
         plan = reel.upcoming.get(ch.id)
-        same_slot = bool(plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
+        same_slot = bool(plan and plan.reading == reading
+                         and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
         pending = self.listener_has_priority(ch, now)
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
@@ -2661,7 +2662,7 @@ class AirEngine:
                                            notice_repeat_seconds=st.notice_repeat_seconds)
             return
         reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending,
-                                             st.repeat_break_music, st.notice_repeat_seconds)
+                                             st.repeat_break_music, st.notice_repeat_seconds, reading=reading)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
         if st.notice_repeat_seconds:
@@ -2774,7 +2775,7 @@ class AirEngine:
         if reel is None:
             return None
         plan = reel.upcoming.pop(ch.id, None)
-        if not (plan and ended and plan.after == ended["id"]
+        if not (plan and plan.reading == reading and ended and plan.after == ended["id"]
                 and plan.boundary == ended["ends_at"] and plan.programme == key):
             plan = None
         # A restart can pick up an introduction before its first note. Check

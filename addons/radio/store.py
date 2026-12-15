@@ -1616,12 +1616,10 @@ class RadioStore:
 
     def last_aired(self, channel: str, now: float) -> dict | None:
         """The segment that started last. One stamped after `now` is from before the clock stepped back."""
-        row = self.db.execute(
-            """SELECT id, programme_key, status FROM segments WHERE channel=? AND started_at IS NOT NULL
-               AND started_at <= ? ORDER BY started_at DESC, rowid DESC LIMIT 1""",
-            (slug(channel, "channel"), now),
-        ).fetchone()
-        return dict(row) if row else None
+        row = self._last_start(slug(channel, "channel"))
+        if row is None or row["started_at"] is None or row["started_at"] > now:
+            return None
+        return {key: row[key] for key in ("id", "programme_key", "status")}
 
     def reading_measurements(self) -> dict[str, float]:
         try:

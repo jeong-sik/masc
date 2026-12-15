@@ -10,6 +10,6 @@ val start :
   report:(state -> unit) -> unit
 (** Watch registry and report paths, including creation and replacement.
     While both files exist, observe the same two source trees and verifier
-    inputs as the reader. Invalidate [Verification_specs] only. Never run a
+    inputs as the reader. Invalidate [Verification_rocq] only. Never run a
     proof, follow a link within the checkout or read a proof's contents.
     The switch owns this process worker and all native resources. *)

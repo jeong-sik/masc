@@ -41,11 +41,10 @@ let ready () = Yojson.Safe.Util.member "status" (Source.health_json ()) = `Strin
 let observe f =
   Eio_main.run @@ fun env ->
   let signal = Eio.Condition.create () in
-  let deliveries = ref 0 and tlc = ref false in
+  let deliveries = ref 0 in
   let unsubscribe = Dashboard_observation_commit.subscribe (function
-    | Process `Verification_specs when ready () ->
+    | Process `Verification_rocq when ready () ->
       incr deliveries; Eio.Condition.broadcast signal
-    | Process `Tlc_results -> tlc := true
     | _ -> ()) in
   Fun.protect ~finally:unsubscribe @@ fun () ->
   let update action =
@@ -60,8 +59,7 @@ let observe f =
       Source.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env) ~report:ignore
     in
     f (update start) update);
-  check bool "stopped observation" false (ready ());
-  check bool "Rocq never invalidates external results" false !tlc
+  check bool "stopped observation" false (ready ())
 ;;
 
 let verified = function
@@ -207,7 +205,7 @@ let recovery () =
   let signal = Eio.Condition.create () and recovered = ref false in
   let changed () = Eio.Condition.broadcast signal in
   let remove = Dashboard_observation_commit.subscribe (function
-    | Process `Verification_specs when ready () -> recovered := true; changed ()
+    | Process `Verification_rocq when ready () -> recovered := true; changed ()
     | _ -> ()) in
   Fun.protect ~finally:remove @@ fun () ->
   let await predicate =

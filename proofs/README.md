@@ -102,9 +102,11 @@ The server uses `Refresh.decide` to accept batches only from confirmed
 native watches. `coverage_iff` characterizes the active generation over
 an arbitrary trace. A check after registration must confirm the same
 bindings, followed only by batches without drift. Loss, a failed read
-or a changed binding requires new coverage. Recovery invalidates all
-topics of that source. The proof assumes correct kernel hints and source
-scans. It does not establish delivery by the kernel or a connected client.
+or a changed binding requires new coverage. Recovery invalidates the Rocq
+observation. `no_invalidation_iff` shows that only a batch without
+content changes or binding drift can keep listening silently. The proof
+assumes correct kernel hints and source scans. It does not establish delivery
+by the kernel or a connected client.
 
 `Reply.accepts` compares a returned ticket with the outstanding TUI
 request. The ticket pairs the workspace epoch with the request generation.

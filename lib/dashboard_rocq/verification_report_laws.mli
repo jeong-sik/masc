@@ -60,19 +60,22 @@ module Publication :
 
 module Refresh :
  sig
-  type ('generation, 'topics, 'failure) event =
+  type notification =
+  | Invalidate
+  | Unchanged
+
+  type ('generation, 'failure) event =
   | Armed of 'generation * bool
-  | Batch of 'topics * bool
+  | Batch of notification * bool
   | Lost
   | Failed of 'failure
 
-  type ('generation, 'topics, 'failure) action =
-  | Listen of 'generation * 'topics
+  type ('generation, 'failure) action =
+  | Listen of 'generation * notification
   | Rebind
   | Retry of 'failure
 
-  val decide :
-    'a2 -> 'a1 option -> ('a1, 'a2, 'a3) event -> ('a1, 'a2, 'a3) action
+  val decide : 'a1 option -> ('a1, 'a2) event -> ('a1, 'a2) action
  end
 
 module Reply :

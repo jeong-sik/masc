@@ -7155,7 +7155,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
   let notice (m : Model.t) =
-    let data = {|{"type":"dashboard_observation_changed","topic":"verification_specs","scope":"workspace"}|} in
+    let data = {|{"type":"dashboard_observation_changed","topic":"verification_rocq","scope":"workspace"}|} in
     let event = Msg.Sse_observer_delivery (Wire_observer.decode_frame { id = None; data }) in
     Update.step ~now:t0 m (Msg.Sse_event { epoch = m.epoch; event })
   in

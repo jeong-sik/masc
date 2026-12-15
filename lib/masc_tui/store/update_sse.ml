@@ -894,7 +894,7 @@ let apply_observation_changed ~now (m : Model.t)
       in
       ({ m with knowledge }, cmds)
   | `Verification_requests -> reread_verification_requests m
-  | `Verification_specs ->
+  | `Verification_rocq ->
       let work = { m.work with verification_specs = Observed.invalidate m.work.verification_specs } in
       let req = View_fetches.verification_specs_read work in
       let visible =
@@ -953,7 +953,6 @@ let apply_observation_changed ~now (m : Model.t)
   | `Skills
   | `Skill_usage
   | `Skill_activations
-  | `Tlc_results
   | `Activity
   | `Ide_presence
   | `Ide_events

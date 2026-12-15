@@ -1,5 +1,5 @@
-(** Server_routes_http_routes_verification — HTTP routes for the
-    TLA+ verification dashboard surface.
+(** Server_routes_http_routes_verification — HTTP routes for Task verification
+    and Goal confirmation.
 
     - [GET /api/v1/verification/requests] — immutable verification submissions.
     - [GET /api/v1/verification/evidence] — token-bound CanAdmin evidence for

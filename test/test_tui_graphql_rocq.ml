@@ -67,7 +67,7 @@ let test_publication () =
   let callback (event : Masc.Sse.external_event) =
     Observer.feed_chunk decoder event.ext_frame |> List.iter (fun (delivery : Observer.delivery) ->
       match delivery.decoded with
-      | Event (Observation_changed {topic = `Verification_specs; scope = `Workspace}) when !available ->
+      | Event (Observation_changed {topic = `Verification_rocq; scope = `Workspace}) when !available ->
         incr count;
         Eio.Condition.broadcast signal
       | _ -> ())

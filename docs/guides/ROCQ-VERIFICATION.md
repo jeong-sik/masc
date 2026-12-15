@@ -68,8 +68,8 @@ The client does not run the proof compiler.
 ### Check automatic refresh
 
 Once the server has a workspace, authenticated readers with `CanReadState`
-can check `rocq_source_observation` and `tla_source_observation` in
-`/health`. Public probes omit both fields. Administrators with `CanAdmin`
+can check `rocq_source_observation` in
+`/health`. Public probes omit this field. Administrators with `CanAdmin`
 can use `/health?full=1` for the cached snapshot and operator summary.
 Check `full_health_snapshot` for freshness. An `ok` watcher
 can observe a missing registry or a stale report. Use the query below
@@ -86,7 +86,6 @@ inode requires a descriptor and replacement can temporarily hold two
 watch sets. If registration fails, check file access and descriptor
 limits. Filesystem events may coalesce. There is no periodic scan while
 coverage is active. Changes to a launch environment require a restart.
-External TLC files have separate coverage in `tla_source_observation`.
 
 The TUI uses the same path, uniqueness and count checks as the server.
 It rejects a run dated after its observation. The server emits `verifiedAt`

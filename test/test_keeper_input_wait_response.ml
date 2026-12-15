@@ -443,8 +443,8 @@ let test_install_refuses_stale_nonhistory () =
   ignore (Masc_test_deps.write_checkpoint_head ~session_dir ~path canonical : string);
   (* Unsorted nested objects must derive the same exact C after the response
      intent is supplied to fresh authority with a different answer key order. *)
-  let answer=Core.Hooks.Answer (`Assoc ["z",`Int 2;"a",`Assoc ["n",`Int 1;"b",`String "yes"]]) in
-  let replay_answer=Core.Hooks.Answer (`Assoc ["a",`Assoc ["b",`String "yes";"n",`Int 1];"z",`Int 2]) in
+  let answer=Core.Hooks.Answer (`Assoc ["z",`Float (-0.);"a",`Assoc ["n",`Int 1;"b",`String "yes"]]) in
+  let replay_answer=Core.Hooks.Answer (`Assoc ["a",`Assoc ["b",`String "yes";"n",`Int 1];"z",`Float (-0.)]) in
   let plan=match Response.prepare_installation ~net:env#net ~authority ~response:answer with
     | Ok plan -> plan | Error error -> fail (Response.installation_error_to_string error) in
   let intent=Response.planned_intent plan in
@@ -471,6 +471,11 @@ let test_install_refuses_stale_nonhistory () =
   check bool "old receipt cannot become fresh authority" false (Response.belongs_to receipt fresh);
   (match Response.prepare_installation ~net:env#net ~authority:fresh ~response:Core.Hooks.Timeout with
    | Error (Response.Invalid_response _) -> () | Error _ | Ok _ -> fail "recovery changed recorded response");
+  let conflicting = Core.Hooks.Answer (`Assoc
+    ["a",`Assoc ["b",`String "yes";"n",`Int 1];"z",`Float 0.]) in
+  (match Response.prepare_installation ~net:env#net ~authority:fresh ~response:conflicting with
+   | Error (Response.Invalid_response _) -> ()
+   | Error _ | Ok _ -> fail "a different serialized answer reused the previous candidate");
   let candidate_path=Filename.concat (Filename.concat session_dir Store.retained_dirname) (intent.candidate.sha256 ^ ".json") in
   let candidate_bytes=Fs_compat.load_file candidate_path in
   Fs_compat.save_file candidate_path "corrupt retained candidate";
@@ -620,7 +625,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
     check bool "fresh branch receipt stays bound to its captured authority" true (Response.belongs_to receipt authority);
     (match fault with None -> () | Some fault -> Journal.For_testing.fail_next_commit fault);
     let result=Journal.resolve_direct_input_wait journal ~now:9. ~operation_id ~execution_digest:operation.execution_digest
-      ~observed:waiting ~checkpoint:(Response.installed_checkpoint receipt) in
+      ~installed:(Response.installed_intent receipt) in
     (match fault,result with
      | None,Ok () -> () | Some _,Error (Journal.Store_unavailable _) -> ()
      | (Some _ | None),(Ok () | Error _) -> fail "branch resolution did not preserve actual commit uncertainty");
@@ -637,12 +642,12 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
        let plan=Response.prepare_installation ~net:env#net ~authority:fresh ~response:Core.Hooks.Declined |> physical in
        let receipt=Response.install plan |> physical in
        Journal.resolve_direct_input_wait journal ~now:10. ~operation_id ~execution_digest:operation.execution_digest
-         ~observed:waiting ~checkpoint:(Response.installed_checkpoint receipt) |> journal_ok);
+         ~installed:(Response.installed_intent receipt) |> journal_ok);
     let branch=Journal.direct_input_branch journal ~operation_id |> journal_ok |> Option.get in
     check bool "reopened branch preserves exact original wait and consumed C" true
       (Semantic.equal_input_wait branch.origin waiting && Keeper_checkpoint_ref.equal branch.checkpoint branched.candidate);
     (match Journal.resolve_direct_input_wait journal ~now:11. ~operation_id ~execution_digest:operation.execution_digest
-        ~observed:waiting ~checkpoint:branched.candidate with
+        ~installed:branched with
      | Error _ -> () | Ok () -> fail "duplicate branch response was accepted");
     check_g journal)
 

@@ -193,3 +193,32 @@ let decide_command role st cmd =
       | Cmd_succeed_running (_, _) -> decide_standalone st cmd
       | Cmd_fail_running (_, _) -> decide_standalone st cmd)
    | Role_batch_member -> Outcome_err Err_batch_member_forbidden)
+
+module InputRelease =
+ struct
+  (** val anchored :
+      ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> bool **)
+
+  let anchored same local prior = function
+  | Some ref -> (&&) local (same ref prior)
+  | None -> true
+
+  (** val writable :
+      ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> 'a1 option -> bool **)
+
+  let writable same local prior branch = function
+  | Some ref ->
+    (&&) (anchored same local prior branch) ((||) local (same ref prior))
+  | None -> false
+
+  (** val consume :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool -> bool ->
+      bool -> bool **)
+
+  let consume same recorded installed direct idle waiting aligned =
+    match recorded with
+    | Some pinned ->
+      (&&) ((&&) ((&&) ((&&) direct idle) waiting) aligned)
+        (same pinned installed)
+    | None -> false
+ end

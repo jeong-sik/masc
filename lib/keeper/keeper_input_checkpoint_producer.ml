@@ -43,10 +43,7 @@ let error_to_string = function
     Printf.sprintf "the tail's stored chain over the retained input checkpoint is unread: %s"
       (Store.prefix_error_to_string error)
 
-let same_pending left right = Option.equal
-    (fun left right -> Yojson.Safe.equal
-      (Agent_core.Agent_input_request.pending_to_json left)
-      (Agent_core.Agent_input_request.pending_to_json right)) left right
+let same_pending = Option.equal Keeper_semantic_execution.equal_pending_input
 
 (* The retained messages decoded and compared with the whole history's,
    when the stored chain does not show the prefix. *)

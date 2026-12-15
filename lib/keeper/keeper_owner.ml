@@ -1497,9 +1497,7 @@ let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
     | Some pending -> Ok pending
     | None -> invalid "owned input checkpoint has no pending request" in
   let* () =
-    if Yojson.Safe.equal
-        (Agent_core.Agent_input_request.pending_to_json pending)
-        (Agent_core.Agent_input_request.pending_to_json {pending with request})
+    if Keeper_semantic_execution.equal_pending_input pending {pending with request}
     then Ok ()
     else invalid "visible input request differs from its original retained waiting request" in
   (* pending.run_id is the lifecycle invocation, not the native locator run ID.
@@ -2905,15 +2903,9 @@ let start_impl
                   && Keeper_id.Trace_id.equal meta.runtime.trace_id observed.checkpoint.trace_id
                   && Keeper_input_wait_response.belongs_to receipt writer.response_authority ->
               run_operation_command t ~label:"accept original direct input response" (fun () ->
-                let open Result.Syntax in
-                let* recorded=Chat_operation_store.direct_input_response_intent t.operation_store ~operation_id:writer.response_operation in
-                let* () = match recorded with
-                  | Some intent when Keeper_semantic_execution.equal_input_response_intent intent
-                      (Keeper_input_wait_response.installed_intent receipt) -> Ok ()
-                  | Some _ | None -> Error (Chat_operation_store.Invalid_input "installed response lost its exact recorded intent") in
                 Chat_operation_store.resolve_direct_input_wait t.operation_store ~now:(t.now ())
-                  ~operation_id:writer.response_operation ~execution_digest:writer.response_digest ~observed
-                  ~checkpoint:(Keeper_input_wait_response.installed_checkpoint receipt)) |> Result.map fst
+                  ~operation_id:writer.response_operation ~execution_digest:writer.response_digest
+                  ~installed:(Keeper_input_wait_response.installed_intent receipt)) |> Result.map fst
             | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
               Error (Operation_rejected (Chat_operation_store.Invalid_input
                 "response receipt lost its original unpaused maintenance child and trace")) in

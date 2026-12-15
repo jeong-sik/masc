@@ -2237,14 +2237,14 @@ let direct_input_branch store ~operation_id =
 
 let validate_response_input_with_db store (execution:Semantic.t) (waiting:Semantic.input_wait) destination =
   let* input = input_observation_with_db store.db ~trace_id:waiting.checkpoint.trace_id in
-  match destination,input,execution.input_branch with
-  | Semantic.Canonical_input,Input_observed reference,None
-      when Keeper_checkpoint_ref.equal reference waiting.checkpoint -> Ok ()
-  | Operation_input,Input_observed _,None -> Ok ()
-  | Operation_input,Input_observed _,Some branch
-      when Keeper_checkpoint_ref.equal branch.checkpoint waiting.checkpoint -> Ok ()
-  | (Canonical_input | Operation_input),(Input_observed _ | Input_unobserved | Prior_input_unavailable),(Some _ | None) ->
-    Error (Invalid_input "input response destination lost its original input predecessor")
+  let global = match input with
+    | Input_observed reference -> Some reference
+    | Input_unobserved | Prior_input_unavailable -> None in
+  let branch = Option.map (fun (b:Semantic.input_branch) -> b.checkpoint) execution.input_branch in
+  if Keeper_chat_operation_reducer_laws.InputRelease.writable Keeper_checkpoint_ref.equal
+      (destination = Semantic.Operation_input) waiting.checkpoint branch global
+  then Ok ()
+  else Error (Invalid_input "input response destination lost its original input predecessor")
 
 let prepare_direct_input_response store ~now ~operation_id ~execution_digest ~(intent:Semantic.input_response_intent) =
   let* () = ensure_open store in
@@ -2271,7 +2271,9 @@ let prepare_direct_input_response store ~now ~operation_id ~execution_digest ~(i
       update_semantic store ~expected next)
 ;;
 
-let resolve_direct_input_wait store ~now ~operation_id ~execution_digest ~observed ~checkpoint =
+let resolve_direct_input_wait store ~now ~operation_id ~execution_digest
+    ~(installed : Semantic.input_response_intent) =
+  let observed = installed.waiting and checkpoint = installed.candidate in
   let* () = ensure_open store in
   with_transaction store (fun () ->
     let* operation = operation_or_unknown store.db operation_id in
@@ -2287,13 +2289,11 @@ let resolve_direct_input_wait store ~now ~operation_id ~execution_digest ~observ
       let* () = match expected.native_call with
         | Keeper_native_call.No_native_call -> Ok ()
         | Active _ | Terminal_unacknowledged _ -> Error Native_call_unsettled in
-      let destination = match expected.input_response_intent with
-        | None -> Semantic.Canonical_input | Some intent -> intent.destination in
+      (* Never infer the destination from a newer row. The transaction
+         consumes the exact intent from the installation receipt. *)
+      let destination = installed.destination in
       let* () = validate_response_input_with_db store expected observed destination in
-      let action = match destination with
-        | Semantic.Canonical_input -> Semantic.Resolve_input {observed;checkpoint}
-        | Operation_input -> Semantic.Resolve_input_branch {observed;checkpoint} in
-      let* next = semantic_transition ~now action expected in
+      let* next = semantic_transition ~now (Semantic.Resolve_input installed) expected in
       let* () = match destination with
         | Semantic.Canonical_input -> install_input_checkpoint_with_db store ~previous:(Some observed.checkpoint) checkpoint
         | Operation_input -> Ok () in

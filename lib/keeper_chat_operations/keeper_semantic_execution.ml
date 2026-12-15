@@ -189,9 +189,22 @@ let input_wait ~checkpoint ~pending =
       | Keeper_chat_operation.Duplicate_object_key key -> "duplicate pending request key: " ^ key
       | Keeper_chat_operation.Non_finite_float -> "pending request contains a non-finite number") in
   Ok {checkpoint;pending}
-let equal_input_wait left right = Keeper_checkpoint_ref.equal left.checkpoint right.checkpoint
-  && Yojson.Safe.equal (Agent_core.Agent_input_request.pending_to_json left.pending)
-       (Agent_core.Agent_input_request.pending_to_json right.pending)
+(* The Agent renders the answer into its message. Numeric equality alone
+   would allow a retry with 0.0 to consume a candidate built from -0.0. *)
+let equal_input_json left right =
+  match Keeper_chat_operation.canonical_json_string left,
+        Keeper_chat_operation.canonical_json_string right with
+  | Ok a, Ok b -> String.equal a b
+  | Error _, _ | Ok _, Error _ -> false
+
+let equal_pending_input left right =
+  equal_input_json
+    (Agent_core.Agent_input_request.pending_to_json left)
+    (Agent_core.Agent_input_request.pending_to_json right)
+
+let equal_input_wait left right =
+  Keeper_checkpoint_ref.equal left.checkpoint right.checkpoint
+  && equal_pending_input left.pending right.pending
 
 type input_response_destination = Canonical_input | Operation_input
 type input_response_intent =
@@ -225,7 +238,7 @@ let same_input_response_payload left right =
   && Keeper_checkpoint_ref.equal left.source right.source
   && Keeper_checkpoint_ref.equal left.candidate right.candidate
   && (match left.response,right.response with
-      | Agent_core.Hooks.Answer left,Agent_core.Hooks.Answer right -> Yojson.Safe.equal left right
+      | Agent_core.Hooks.Answer left,Agent_core.Hooks.Answer right -> equal_input_json left right
       | Declined,Declined | Timeout,Timeout -> true
       | (Answer _ | Declined | Timeout),(Answer _ | Declined | Timeout) -> false)
 
@@ -310,8 +323,7 @@ type action =
   | Suspend_gate of gate_wait
   | Suspend_input of input_wait
   | Prepare_input_response of input_response_intent
-  | Resolve_input of { observed : input_wait; checkpoint : Keeper_checkpoint_ref.t }
-  | Resolve_input_branch of { observed : input_wait; checkpoint : Keeper_checkpoint_ref.t }
+  | Resolve_input of input_response_intent
   | Advance_input_branch of
       { observed : Keeper_checkpoint_ref.t; checkpoint : Keeper_checkpoint_ref.t }
   | Reconcile_gate_binding of gate_binding * gate_wait
@@ -615,6 +627,21 @@ let consume_due_wait ~now current =
     | None | Some _ -> Error (Invalid_transition "no elapsed wait to consume")
 ;;
 
+module Input_release = Keeper_chat_operation_reducer_laws.InputRelease
+
+let input_aligned current (intent : input_response_intent) =
+  let branch = Option.map (fun (b : input_branch) -> b.checkpoint) current.input_branch in
+  Input_release.anchored Keeper_checkpoint_ref.equal
+    (intent.destination = Operation_input) intent.waiting.checkpoint branch
+
+let accepts_installation current waiting installed =
+  let idle = match current.native_call with
+    | Keeper_native_call.No_native_call -> true
+    | Active _ | Terminal_unacknowledged _ -> false in
+  Input_release.consume equal_input_response_intent current.input_response_intent installed
+    (Option.is_some (Scope_id.direct_operation_id current.id)) idle
+    (equal_input_wait waiting installed.waiting) (input_aligned current installed)
+
 let apply ~now action current =
   if not (valid_time now) then Error (Invalid_transition "invalid transition time")
   else
@@ -629,7 +656,7 @@ let apply ~now action current =
          | Require_reconciliation _ | Suspend _ | Suspend_official_checkpoint _
          | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
          | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _
-         | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _
+         | Prepare_input_response _ | Resolve_input _
          | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _
          | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ | Settle _) -> Ok ()
       | Preparing_checkpoint _,
@@ -637,7 +664,7 @@ let apply ~now action current =
          | Retry_preparation _ | Require_reconciliation _ | Suspend _
          | Suspend_official_checkpoint _ | Suspend_runtime_retry _ | Resume_runtime_retry _
          | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _ | Suspend_gate_reconciliation _ | Suspend_gate _
-         | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _
+         | Suspend_input _ | Prepare_input_response _ | Resolve_input _
          | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _
          | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ | Settle Completed) -> reject () in
     let* phase = match action with
@@ -790,9 +817,7 @@ let apply ~now action current =
            | Recovering {origin=Input_wait waiting;_}
                when equal_input_wait waiting intent.waiting
                  && Option.is_some (Scope_id.direct_operation_id current.id)
-                 && Option.fold ~none:true ~some:(fun (branch : input_branch) ->
-                   Keeper_checkpoint_ref.equal branch.checkpoint waiting.checkpoint) current.input_branch
-                 && (Option.is_none current.input_branch || intent.destination = Operation_input)
+                 && input_aligned current intent
                  && Option.fold ~none:true ~some:(fun previous -> continues_input_response_intent ~previous ~next:intent) current.input_response_intent ->
              unchanged current.phase
            | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _
@@ -800,39 +825,16 @@ let apply ~now action current =
                | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
            | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
-      | Resolve_input {observed;checkpoint} ->
+      | Resolve_input installed ->
           (match current.phase with
-           | Recovering {origin=Input_wait expected;_}
-               when equal_input_wait observed expected
-                 && Option.is_none current.input_branch
-                 && Keeper_id.Trace_id.equal checkpoint.trace_id observed.checkpoint.trace_id
-                 && checkpoint.turn_count >= observed.checkpoint.turn_count
-                 && not (Keeper_checkpoint_ref.equal checkpoint observed.checkpoint)
-                 && Option.fold ~none:true
-                      ~some:(fun intent -> intent.destination = Canonical_input
-                        && Keeper_checkpoint_ref.equal intent.candidate checkpoint) current.input_response_intent ->
-             unchanged (Suspended checkpoint)
+           | Recovering {origin=Input_wait waiting;_}
+               when accepts_installation current waiting installed ->
+             unchanged (Suspended installed.candidate)
            | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _
                | Checkpointed _ | Official_checkpointed _ | Interrupted_execution
                | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
            | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
-      | Resolve_input_branch {observed;checkpoint} ->
-          (match current.phase,current.native_call,current.input_response_intent with
-           | Recovering {origin=Input_wait expected;_},Keeper_native_call.No_native_call,Some intent
-               when equal_input_wait observed expected && equal_input_wait observed intent.waiting
-                 && intent.destination = Operation_input
-                 && Keeper_checkpoint_ref.equal checkpoint intent.candidate
-                 && Option.is_some (Scope_id.direct_operation_id current.id)
-                 && Option.fold ~none:true ~some:(fun (branch : input_branch) ->
-                   Keeper_checkpoint_ref.equal branch.checkpoint observed.checkpoint) current.input_branch ->
-             unchanged (Suspended checkpoint)
-           | (Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
-             | Preparation_wait _ | Suspended _ | Settled _
-             | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _
-                 | Checkpointed _ | Official_checkpointed _ | Interrupted_execution
-                 | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}),
-               (Keeper_native_call.No_native_call | Active _ | Terminal_unacknowledged _),(Some _ | None) -> reject ())
       | Advance_input_branch {observed;checkpoint} ->
           (match current.input_branch,current.native_call,current.phase with
            | Some branch,Keeper_native_call.Active call,(Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _)
@@ -923,7 +925,7 @@ let apply ~now action current =
          | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
          | Require_reconciliation _ | Suspend _ | Suspend_official_checkpoint _
          | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
-         | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _ | Advance_input_branch _ | Reconcile_gate_binding _
+         | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _
          | Resolve_gate _ | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ ->
            if phase <> current.phase then
              Error Native_call_unsettled
@@ -938,7 +940,7 @@ let apply ~now action current =
               Ok Keeper_native_call.No_native_call
             | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
             | Require_reconciliation _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Resume_input_restart _
-            | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
+            | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
             | Await_receipt _ | Resolve_receipt _
             | Settle (Completed | Cancelled | Failed _) -> Ok current.native_call)
          | Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown ->
@@ -952,7 +954,7 @@ let apply ~now action current =
               Error Native_call_unsettled
             | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
             | Require_reconciliation _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Resume_input_restart _
-            | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
+            | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
             | Await_receipt _ | Resolve_receipt _
             | Settle (Cancelled | Failed _) -> Ok current.native_call)) in
     let gate_obligations = match action with
@@ -962,7 +964,7 @@ let apply ~now action current =
       | Settle _ -> []
       | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _
       | Resume_official_checkpoint _ | Suspend_official_checkpoint _
-      | Require_reconciliation _ | Suspend _ | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _ | Advance_input_branch _ | Suspend_runtime_retry _
+      | Require_reconciliation _ | Suspend _ | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Suspend_runtime_retry _
       | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _ | Resolve_gate _ | Resume_gate _
       | Await_receipt _ | Resolve_receipt _ -> current.gate_obligations in
     let receipt_obligations = match action with
@@ -992,12 +994,12 @@ let apply ~now action current =
       | Suspend _ | Suspend_official_checkpoint _
       | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
       | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _
-      | Prepare_input_response _ | Resolve_input _ | Resolve_input_branch _
+      | Prepare_input_response _ | Resolve_input _
       | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _
       | Resume_gate _ | Discharge_gate _ -> current.receipt_obligations in
     let input_response_intent = match action with
       | Prepare_input_response intent -> Some intent
-      | Resolve_input _ | Resolve_input_branch _ | Settle _ -> None
+      | Resolve_input _ | Settle _ -> None
       | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
       | Require_reconciliation _ | Suspend _ | Suspend_official_checkpoint _
       | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
@@ -1005,7 +1007,7 @@ let apply ~now action current =
       | Advance_input_branch _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
       | Await_receipt _ | Resolve_receipt _ -> current.input_response_intent in
     let input_branch : input_branch option = match action with
-      | Resolve_input_branch {observed;checkpoint} ->
+      | Resolve_input {destination=Operation_input;waiting=observed;candidate=checkpoint;_} ->
         let origin = match current.input_branch with None -> observed | Some branch -> branch.origin in
         Some {origin;checkpoint}
       | Advance_input_branch {checkpoint;_} ->
@@ -1015,7 +1017,7 @@ let apply ~now action current =
       | Require_reconciliation _ | Suspend _ | Suspend_official_checkpoint _
       | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
       | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _ | Prepare_input_response _
-      | Resolve_input _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
+      | Resolve_input {destination=Canonical_input;_} | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
       | Await_receipt _ | Resolve_receipt _ -> current.input_branch in
     let* () = validate_input_branch ~id:current.id ~revision:(if current.revision = Int64.max_int then current.revision else Int64.succ current.revision)
         ~phase ~native_call ~intent:input_response_intent input_branch

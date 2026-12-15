@@ -97,6 +97,10 @@ type input_wait = private
   ; pending : Agent_core.Agent_input_request.pending }
 val input_wait : checkpoint:Keeper_checkpoint_ref.t ->
   pending:Agent_core.Agent_input_request.pending -> (input_wait, string) result
+val equal_pending_input :
+  Agent_core.Agent_input_request.pending -> Agent_core.Agent_input_request.pending -> bool
+(** Compare the full canonical request, preserving signed zeros and ignoring
+    object key order. Invalid numeric values and duplicate keys refuse. *)
 val equal_input_wait : input_wait -> input_wait -> bool
 (** Exact owned input and complete canonical request. The serialized request is
     validated; this value alone is not filesystem or response authority. The
@@ -242,8 +246,7 @@ type action =
   | Suspend_gate of gate_wait
   | Suspend_input of input_wait
   | Prepare_input_response of input_response_intent
-  | Resolve_input of { observed : input_wait; checkpoint : Keeper_checkpoint_ref.t }
-  | Resolve_input_branch of { observed : input_wait; checkpoint : Keeper_checkpoint_ref.t }
+  | Resolve_input of input_response_intent
   | Advance_input_branch of
       { observed : Keeper_checkpoint_ref.t; checkpoint : Keeper_checkpoint_ref.t }
   | Reconcile_gate_binding of gate_binding * gate_wait
@@ -322,11 +325,11 @@ val apply : now:float -> action -> t -> (t, error) result
     payload. Reconciliation preserves it; preparing the same complete intent
     does not spend another revision.
 
-    [Resolve_input_branch] additionally requires that exact prepared intent's
-    candidate and no native call. It atomically removes the intent, suspends on
-    C and creates/advances the branch; a second response must name the branch's
-    current wait and preserves its first origin. Attached [Resolve_input] cannot
-    resolve a branched operation. [Advance_input_branch] requires an exact prior
+    [Resolve_input] requires the installed intent to match every field of
+    the prepared intent, including its destination, with no native call.
+    It consumes that intent and suspends on C. Operation_input creates or
+    advances the branch and preserves its first origin. Canonical_input
+    requires an unbranched execution. [Advance_input_branch] requires an exact prior
     branch reference and an active native call already at the candidate, in the
     same direct operation/digest. It never changes the global input head.
     Ordinary resume/reconciliation keeps the branch; settlement removes it.

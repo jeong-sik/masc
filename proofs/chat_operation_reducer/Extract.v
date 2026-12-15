@@ -15,4 +15,6 @@ Extraction "keeper_chat_operation_reducer_laws.ml"
   classify_batch_role
   effect_next_state
   effect_input_policy
-  decide_command.
+  decide_command
+  InputRelease.writable
+  InputRelease.consume.

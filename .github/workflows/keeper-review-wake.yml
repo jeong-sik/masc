@@ -53,8 +53,10 @@ jobs:
           # first: the pull request's title when the event happened, and who
           # acted last (GitHub's sender), not who opened it. Both belong to
           # the settled run, so a re-run sends the same body. The burst may
-          # hold several actions, so none is named.
-          title = run.get("display_title")
+          # hold several actions, so none is named. The run's title belongs
+          # to the one pull request whose event started it, so it is sent
+          # only when the run lists that pull request alone.
+          title = run.get("display_title") if len(numbers) == 1 else None
           sender = (run.get("actor") or {}).get("login")
 
           def send(number):

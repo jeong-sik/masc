@@ -188,3 +188,103 @@ Theorem raw_fallthrough_control :
   D.execute_dispatch_core check [tt] false None = (None, D.Outcome_no_handler).
 Proof. cbv. intuition discriminate. Qed.
 End Registered.
+
+(** [Workspace_metric_hooks] installs the verification preparation
+    callback used by [Task.Tool.handle_transition]. The caller supplies
+    an artifact reference from this handoff. The status in [lookup] is
+    the row at transition time, after the version check. *)
+From MascTaskLifecycle Require Composition.
+Module SubmittedArtifact.
+Module C := MascTaskLifecycle.Composition.Capture.
+
+Section Path.
+Context {A H R actor task_id stamp verification text snapshot error : Type}.
+Variable check : H -> A -> D.pre_hook_decision A R.
+Variable allowed : A -> bool.
+Variable request : A -> option (task_id * T.action * option text).
+Variable lookup : task_id -> T.status actor stamp verification text.
+Variable allocate : unit -> verification.
+Variable same : actor -> bool.
+Variable sender : actor.
+Variable now : stamp.
+Variable resolve : actor -> C.E.origin C.S.sandbox_profile snapshot error.
+Variable profile : snapshot -> C.S.sandbox_profile.
+Variable owns : actor -> snapshot -> bool.
+
+Definition capture hooks input :=
+  match Registered.mcp check request lookup allocate same sender now allowed hooks input with
+  | Some (id,T.Submit_for_verification,_,T.Ok_out d) =>
+    match T.new_status d with
+    | T.AwaitingVerification a t _ v =>
+      let reader := C.tree resolve profile owns a in
+      if C.permitted reader then Some (id,a,t,v,reader) else None
+    | _ => None
+    end
+  | _ => None
+  end.
+
+Theorem projection hooks input id a t v reader :
+  capture hooks input = Some (id,a,t,v,reader) <->
+  (exists args why,
+    D.run_pre_hook_chain check input hooks = (None,args) /\
+    allowed args = true /\ request args = Some (id,T.Submit_for_verification,why)) /\
+  C.prepare resolve profile owns allocate same sender id now (lookup id) =
+    Some (a,t,v,reader).
+Proof.
+  unfold capture, Registered.mcp, Registered.task, Registered.decide.
+  destruct (D.run_pre_hook_chain check input hooks) as [[refused|] args].
+  { split; [discriminate|intros [[? [? [F _]]] _]; discriminate]. }
+  destruct (allowed args) eqn:Access.
+  2: { split; [discriminate|]. intros [[b [w [Eq [Yes _]]]] _].
+       inversion Eq; subst. congruence. }
+  destruct (request args) as [[[row action] reason]|] eqn:Read.
+  2: { split; [discriminate|]. intros [[b [w [Eq [_ Parsed]]]] _].
+       inversion Eq; subst. congruence. }
+  destruct action; try (split; [discriminate|intros [[b [w [Eq [_ Parsed]]]] _];
+                                inversion Eq; subst; congruence]).
+  assert (Agree : forall key, (exists b w, (None, args) = (@None R, b) /\
+       allowed b = true /\ request b = Some (key,T.Submit_for_verification,w)) <-> row = key).
+  { intro key. split.
+    - intros [b [w [Eq [_ Parsed]]]]. inversion Eq; subst. congruence.
+    - intro Eq; subst. exists args, reason; auto. }
+  rewrite Agree.
+  assert (Same : T.decide actor task_id stamp verification text allocate same sender row
+         (lookup row) T.Submit_for_verification now reason =
+         T.decide actor task_id stamp verification text allocate same sender row
+         (lookup row) T.Submit_for_verification now None).
+  { destruct (lookup row); reflexivity. }
+  rewrite Same.
+  assert (Product :
+    match T.decide actor task_id stamp verification text allocate same sender row
+                  (lookup row) T.Submit_for_verification now None with
+    | T.Ok_out d =>
+      match T.new_status d with
+      | T.AwaitingVerification b u _ w =>
+        let r := C.tree resolve profile owns b in
+        if C.permitted r then Some (row,b,u,w,r) else None
+      | _ => None
+      end
+    | _ => None end =
+    option_map (fun '(b,u,w,r) => (row,b,u,w,r))
+      (C.prepare resolve profile owns allocate same sender row now (lookup row))).
+  { unfold C.prepare, C.candidate.
+    destruct (T.decide _ _ _ _ _ _ _ _ _ _ _ _ _) as [d|e]; [|reflexivity].
+    destruct (T.new_status d) as [| | |b u sub w| |]; try reflexivity.
+    simpl. destruct (C.permitted (C.tree resolve profile owns b)); reflexivity. }
+  cbn beta iota zeta in Product |- *. rewrite Product. split.
+  - destruct (C.prepare resolve profile owns allocate same sender row now (lookup row))
+       as [[[[b u] w] r]|] eqn:Ready; [|discriminate].
+    intro Eq. inversion Eq; subst; auto.
+  - intros [-> Ready]. rewrite Ready. reflexivity.
+Qed.
+
+Theorem remote_origin hooks input id a t v m :
+  capture hooks input = Some (id,a,t,v,C.E.Endpoint_tree m) ->
+  C.held (lookup id) = Some (a,t) /\ same a = true /\ v = allocate tt /\
+  resolve a = C.E.Current m /\ owns a m = true /\
+  (profile m = C.S.Prof_micro_vm \/ profile m = C.S.Prof_remote_ssh).
+Proof.
+  rewrite projection, C.endpoint_submission_iff. tauto.
+Qed.
+End Path.
+End SubmittedArtifact.

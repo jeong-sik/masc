@@ -44,3 +44,27 @@ type tree_location =
 | Loc_endpoint_owned
 
 val tree_location_of_profile : sandbox_profile -> tree_location
+
+module Evidence :
+ sig
+  type ('p, 'm, 'e) origin =
+  | Ordinary
+  | Declared of 'p
+  | Current of 'm
+  | Unresolved of 'e
+
+  type 'e refusal =
+  | Missing_snapshot
+  | Wrong_producer
+  | Unknown_profile of 'e
+
+  type ('m, 'e) source =
+  | Agent_tree
+  | Shared_tree
+  | Endpoint_tree of 'm
+  | Refused of 'e refusal
+
+  val select :
+    ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> bool) -> ('a1, 'a2, 'a3) origin
+    -> ('a2, 'a3) source
+ end

@@ -10,7 +10,7 @@
       [observation_run_rejection]
     - [net_rejection] and [network_mode_rejection]
     - [runs_in_disposable_guest]
-    - [tree_location] (2 locations) and [tree_location_of_profile]
+    - [tree_location] (2 locations), [tree_location_of_profile], and [Evidence.select]
 
     Proof-only models (not extracted):
     - Cross-axis configuration validity over all 27 [(profile, network_mode,
@@ -140,6 +140,88 @@ Definition tree_location_of_profile (p : sandbox_profile) : tree_location :=
   | Prof_micro_vm => Loc_endpoint_owned
   | Prof_remote_ssh => Loc_endpoint_owned
   end.
+
+(** Capture chooses one root before reading any artifact. A declared
+    endpoint without a corresponding live snapshot cannot be read through
+    a host copy. [owns] compares the stored producer with the assignee. *)
+Module Evidence.
+Inductive origin (P M E : Type) :=
+| Ordinary
+| Declared (profile : P)
+| Current (meta : M)
+| Unresolved (error : E).
+Arguments Ordinary {P M E}.
+Arguments Declared {P M E} _.
+Arguments Current {P M E} _.
+Arguments Unresolved {P M E} _.
+
+Inductive refusal (E : Type) :=
+| Missing_snapshot
+| Wrong_producer
+| Unknown_profile (error : E).
+Arguments Missing_snapshot {E}.
+Arguments Wrong_producer {E}.
+Arguments Unknown_profile {E} _.
+
+Inductive source (M E : Type) :=
+| Agent_tree
+| Shared_tree
+| Endpoint_tree (meta : M)
+| Refused (reason : refusal E).
+Arguments Agent_tree {M E}.
+Arguments Shared_tree {M E}.
+Arguments Endpoint_tree {M E} _.
+Arguments Refused {M E} _.
+
+Section Route.
+Context {P M E : Type}.
+Variable endpoint : P -> bool.
+Variable profile : M -> P.
+Variable owns : M -> bool.
+
+Definition select (producer : origin P M E) : source M E :=
+  match producer with
+  | Ordinary => Agent_tree
+  | Declared p => if endpoint p then Refused Missing_snapshot else Shared_tree
+  | Current m =>
+      if owns m then
+        if endpoint (profile m) then Endpoint_tree m else Shared_tree
+      else Refused Wrong_producer
+  | Unresolved e => Refused (Unknown_profile e)
+  end.
+
+Theorem host_exact producer :
+  select producer = Agent_tree \/ select producer = Shared_tree <->
+    producer = Ordinary \/
+    (exists p, producer = Declared p /\ endpoint p = false) \/
+    (exists m, producer = Current m /\ owns m = true /\ endpoint (profile m) = false).
+Proof.
+  split.
+  - destruct producer as [|p|m|e]; simpl; [auto| | |intros [H|H]; discriminate].
+    + destruct (endpoint p) eqn:End; [intros [H|H]; discriminate|].
+      intros _. right; left. exists p; auto.
+    + destruct (owns m) eqn:Own; [|intros [H|H]; discriminate].
+      destruct (endpoint (profile m)) eqn:End; [intros [H|H]; discriminate|].
+      intros _. right; right. exists m; auto.
+  - intros [->|[[p [-> End]]|[m [-> [Own End]]]]]; simpl; auto.
+    + rewrite End; auto.
+    + rewrite Own, End; auto.
+Qed.
+
+Theorem endpoint_exact producer m :
+  select producer = Endpoint_tree m <->
+    producer = Current m /\ owns m = true /\ endpoint (profile m) = true.
+Proof.
+  split.
+  - destruct producer as [|p|m'|e]; simpl; try discriminate.
+    + destruct (endpoint p); discriminate.
+    + destruct (owns m') eqn:Own; [|discriminate].
+      destruct (endpoint (profile m')) eqn:End; [|discriminate].
+      intro Eql. inversion Eql; subst; auto.
+  - intros [-> [Own End]]. simpl. now rewrite Own, End.
+Qed.
+End Route.
+End Evidence.
 
 (** * 2. Proof-only enumerations, cross-axis validity, and sandbox dispatch model *)
 

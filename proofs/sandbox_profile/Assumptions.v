@@ -23,3 +23,5 @@ Print Assumptions shell_ir_safety_invariant_unbounded.
 Print Assumptions bug_shell_ir_dispatch_without_sandbox_refuted.
 Print Assumptions worktree_containment_invariants_unbounded.
 Print Assumptions bug_worktree_server_root_and_other_playground_refuted.
+Print Assumptions Evidence.host_exact.
+Print Assumptions Evidence.endpoint_exact.

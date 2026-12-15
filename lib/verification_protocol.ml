@@ -103,6 +103,17 @@ let warn_contract_gap (task : Masc_domain.task) ~verification_id ~submitted_refe
     report ~contract_present:true "has no completion criteria or required evidence"
   | Some _ -> ()
 
+let artifact_reader config assignee =
+  let open Result.Syntax in
+  let* source = Verification_producer.resolve ~config ~producer:assignee in
+  match source with
+  | Verification_producer.Host (host, _) ->
+    Ok (Workspace_verification_store.producer_host_reader host)
+  | Endpoint meta ->
+    match Keeper_tool_task_runtime.evidence_artifact_reader ~config ~meta () with
+    | Some read -> Ok read
+    | None -> Error "endpoint reader unavailable"
+
 let create_submit_request ~(config : Workspace.config)
     ~(task : Masc_domain.task) ~assignee ~verification_id
     ~(claim : Masc_domain.verification_claim) =
@@ -114,42 +125,23 @@ let create_submit_request ~(config : Workspace.config)
   let collaboration_refs, other_refs = List.partition (fun reference ->
     Option.is_some (Workspace_verification_store.collaboration_reference reference)) spec.submitted_evidence in
   let* artifact_read =
-    (* The capture reads the artifact where the producer's sandbox keeps it;
-       see [Keeper_tool_task_runtime.evidence_artifact_reader]. [Ok None] is a
-       producer with no keeper meta, whose tree is the host playground the
-       store reads directly. An unreadable meta says nothing about where the
-       tree is: the host copy of an endpoint-owned (microvm, remote-ssh)
-       producer is the stale bundle, so the submit is refused rather than
-       snapshotting those bytes as the producer's artifact (#38583). *)
-    match Keeper_meta_store.read_effective_meta_resolved config assignee with
-    | Ok (Some (_file, meta)) ->
-        Ok (Keeper_tool_task_runtime.evidence_artifact_reader ~config ~meta ())
-    | Ok None -> Ok None
-    | Error meta_error ->
-      let artifact_refs =
-        List.filter
-          (fun reference ->
-             match Workspace_verification_store.classify_evidence_reference reference with
-             | Workspace_verification_store.Artifact_reference _ -> true
-             | Workspace_verification_store.Note_reference _
-             | Workspace_verification_store.Collaboration_reference _
-             | Workspace_verification_store.Unresolvable_reference -> false)
-          other_refs
-      in
-      (match artifact_refs with
-       | [] -> Ok None
-       | _ :: _ ->
-         let detail =
-           Printf.sprintf
-             "cannot snapshot %s: keeper meta for producer %s is unreadable, \
-              so where its sandbox keeps the artifact is unknown: %s"
-             (String.concat ", " artifact_refs) assignee meta_error
-         in
-         Log.Task.error
-           ~keeper_name:task.id
-           "[verification-submit] task=%s vrf=%s refused: %s"
-           task.id verification_id detail;
-         Error detail)
+    let artifacts = List.filter (fun reference ->
+        match Workspace_verification_store.classify_evidence_reference reference with
+        | Artifact_reference _ -> true
+        | Note_reference _ | Collaboration_reference _ | Unresolvable_reference -> false)
+        other_refs in
+    match artifacts with
+    | [] -> Ok None
+    | _ :: _ ->
+      match artifact_reader config assignee with
+      | Ok read -> Ok (Some read)
+      | Error reason ->
+        let detail = Printf.sprintf
+            "cannot snapshot %s: cannot resolve the artifact tree for producer %s: %s"
+            (String.concat ", " artifacts) assignee reason in
+        Log.Task.error ~keeper_name:task.id
+          "[verification-submit] task=%s vrf=%s refused: %s" task.id verification_id detail;
+        Error detail
   in
   let* collaboration = Verification_collaboration_evidence.capture ~config
     ~authority:(Verification_collaboration_evidence.Task_producer assignee)

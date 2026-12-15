@@ -78,3 +78,10 @@ Print Assumptions Composition.Creation.leftover_link_control.
 Print Assumptions Composition.Creation.vacant_iff.
 Print Assumptions Composition.Creation.reserved_range.
 Print Assumptions Composition.Creation.late_link_refuses.
+Print Assumptions Composition.Capture.candidate_iff.
+Print Assumptions Composition.Capture.prepared_iff.
+Print Assumptions Composition.Capture.endpoint_submission_iff.
+Print Assumptions Composition.Capture.host_submission_iff.
+Print Assumptions Composition.Capture.refused_retains_task.
+Print Assumptions Composition.Capture.stale_after_capture.
+Print Assumptions Composition.Capture.approved_producer.

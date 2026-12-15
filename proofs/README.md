@@ -48,8 +48,8 @@ module paths are excluded from the run.
 | Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
-| `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 74 |
+| `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 21 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 81 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 26 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 51 |
@@ -60,7 +60,7 @@ module paths are excluded from the run.
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
 | `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 23 |
-| `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 26 |
+| `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 35 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
@@ -435,6 +435,46 @@ local HTTP. The linearization point for prompt and operator resets is the
 publication guard. Registry snapshots last until the next pass. OCaml map
 operations, provider behavior, physical identity, I/O, briefing content
 and Eio synchronization are outside the extracted kernel.
+
+### Selecting a producer's evidence tree
+
+An artifact on a verification request belongs to the Task assignee.
+[SubmittedArtifact.projection](tool_dispatch/Composition.v) takes the
+admitted MCP request through the access judgment on prepared arguments
+and the Task decision to [Capture](task_lifecycle/Composition.v).
+`Task.Tool.handle_transition` calls the preparation callback installed
+by `Workspace_metric_hooks`. `Verification_protocol.create_submit_request`
+uses [Evidence.select](sandbox_profile/SandboxProfileLaws.v) before
+capturing the current handoff.
+
+`Verification_producer.resolve` supplies inputs for both submission
+and the authority's live read. Each visit resolves the declaration index
+again. The two visits can observe different files. Host routes require
+an exact playground key. Names rewritten by the path sanitizer cannot
+borrow the rewritten root, and an ordinary agent cannot name the
+reserved Docker mount parent. A duplicate Keeper declaration blocks
+both routes. The proof assumes the selected namespace belongs to the
+producer. It does not attest the origin of pre-existing bytes or repair
+files from an older aliased namespace.
+
+The host cases are an undeclared agent's bundle and a Docker mount.
+A microVM or SSH producer needs a matching snapshot and its endpoint
+reader. A mismatched or undecodable snapshot never selects a host
+copy. A missing snapshot still requires checking for a declaration.
+Once selected, the host reader retains one root across references.
+An individual failed read can still be recorded as unreadable. A
+submission containing only notes needs no artifact location.
+
+`Capture.prepared_iff` binds each accepted request to the owner,
+start time and allocated ID. An unresolved route leaves the existing
+Task unchanged. After a committed replacement an old, unequal
+verification ID cannot approve it. Approval carries the same producer.
+This assumes faithful actor, profile and version lookups, accurate
+ID comparison, one snapshot for the selected reader, and the actual
+commit result. The model does not prove filesystem atomicity across
+the Task and verification stores, guest contents or a crash repair.
+`test_verification_producer_route` covers the durable Task and request
+records, changed declarations and cross-producer reads.
 
 ### Dispatch and task transitions
 

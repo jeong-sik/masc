@@ -104,3 +104,36 @@ let tree_location_of_profile = function
 | Prof_docker -> Loc_shared_mount
 | Prof_micro_vm -> Loc_endpoint_owned
 | Prof_remote_ssh -> Loc_endpoint_owned
+
+module Evidence =
+ struct
+  type ('p, 'm, 'e) origin =
+  | Ordinary
+  | Declared of 'p
+  | Current of 'm
+  | Unresolved of 'e
+
+  type 'e refusal =
+  | Missing_snapshot
+  | Wrong_producer
+  | Unknown_profile of 'e
+
+  type ('m, 'e) source =
+  | Agent_tree
+  | Shared_tree
+  | Endpoint_tree of 'm
+  | Refused of 'e refusal
+
+  (** val select :
+      ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> bool) -> ('a1, 'a2, 'a3)
+      origin -> ('a2, 'a3) source **)
+
+  let select endpoint profile owns = function
+  | Ordinary -> Agent_tree
+  | Declared p -> if endpoint p then Refused Missing_snapshot else Shared_tree
+  | Current m ->
+    if owns m
+    then if endpoint (profile m) then Endpoint_tree m else Shared_tree
+    else Refused Wrong_producer
+  | Unresolved e -> Refused (Unknown_profile e)
+ end

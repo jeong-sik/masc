@@ -87,7 +87,10 @@ import {
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
+  gqlDashboardGateQueueData,
+  gqlDashboardGateQueueUnavailableData,
   gqlScheduledAutomationUnavailableData,
+  isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
   isScheduledAutomationPageRead,
   parseGateGraphqlRequest,
@@ -106,13 +109,13 @@ const EMPTY_VERIFICATION_REQUESTS = {
 }
 
 const EMPTY_HITL: Readonly<Record<string, object>> = {
-  '/api/v1/dashboard/gate': { approval_queue: [] },
   '/graphql': {
     data: {
       planning: { __typename: 'PlanningSnapshot', goals: [] },
       verificationRequests: EMPTY_VERIFICATION_REQUESTS,
       ...keeperToolApprovalsData(),
       ...gqlKeeperAsksListData(),
+      ...gqlDashboardGateQueueData(),
       ...gqlScheduledAutomationPageData(),
     },
   },
@@ -303,7 +306,6 @@ describe('Proposal A+ Shell components', () => {
     const firstRead = new Promise<void>((resolve) => { release = resolve })
     let recovered = false
     const blockedStatuses: Readonly<Record<string, number>> = {
-      '/api/v1/dashboard/gate': 404,
       '/graphql': 403,
     }
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -639,7 +641,21 @@ describe('Proposal A+ Shell components', () => {
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
-      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42, requested_at: 1800000000.5 }] })
+      if (isDashboardGateQueueRead(url)) {
+        return json({
+          data: gqlDashboardGateQueueData([
+            {
+              approvalId: 'g-1',
+              keeperName: 'sangsu',
+              toolName: 'masc_git_push',
+              sequence: 1,
+              phase: 'HUMAN_REQUIRED',
+              waitingSec: 42,
+              requestedAt: 1800000000.5,
+            },
+          ]),
+        })
+      }
       if (url.startsWith('/graphql')) {
         return json({
           data: {
@@ -691,11 +707,8 @@ describe('Proposal A+ Shell components', () => {
     const unavailFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/dashboard/gate')) {
-        return json({
-          approval_queue: null,
-          approval_queue_state: { state: 'unavailable', operator_detail: 'gate store locked' },
-        })
+      if (isDashboardGateQueueRead(url)) {
+        return json({ data: gqlDashboardGateQueueUnavailableData('gate store locked') })
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
@@ -761,7 +774,7 @@ describe('Proposal A+ Shell components', () => {
           ]),
         }))
       }
-      if (url.includes('/api/v1/dashboard/gate')) return Promise.resolve(json({ approval_queue: [] }))
+      if (isDashboardGateQueueRead(url)) return Promise.resolve(json({ data: gqlDashboardGateQueueData() }))
       if (url.includes('/graphql')) return Promise.resolve(json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } }))
       return Promise.resolve(json({}))
     })
@@ -893,7 +906,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
       if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
-      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (isDashboardGateQueueRead(url)) return json({ data: gqlDashboardGateQueueData() })
       if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
       }
@@ -940,7 +953,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
-      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (isDashboardGateQueueRead(url)) return json({ data: gqlDashboardGateQueueData() })
       if (url.includes('/graphql')) {
         return json({
           data: {
@@ -2084,7 +2097,7 @@ describe('Proposal A+ Shell components', () => {
         })
       }
       if (isKeeperAsksOpenRead(url)) return okJson({ data: gqlKeeperAsksListData() })
-      if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
+      if (isDashboardGateQueueRead(url)) return okJson({ data: gqlDashboardGateQueueData() })
       if (url.includes('/graphql')) {
         return okJson({
           data: {
@@ -2293,7 +2306,7 @@ describe('Proposal A+ Shell components', () => {
         })
       }
       if (isKeeperAsksOpenRead(url)) return okJson({ data: gqlKeeperAsksListData() })
-      if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
+      if (isDashboardGateQueueRead(url)) return okJson({ data: gqlDashboardGateQueueData() })
       if (url.includes('/graphql')) {
         return okJson({
           data: {

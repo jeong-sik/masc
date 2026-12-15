@@ -26,6 +26,7 @@ import {
   sessionEpoch,
 } from '../core/auth'
 import { graphql, readInlineData } from 'relay-runtime'
+import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
@@ -1212,7 +1213,6 @@ interface InflightHitlSource {
 }
 const inflightHitlBySource = new Map<HitlSourceKey, InflightHitlSource>()
 const hitlIncidentLastSig = new Map<string, string>()
-let hitlParsersPromise: Promise<typeof import('./hitl-parsers')> | null = null
 // Event-driven reads skip a rejected source until an explicit retry succeeds
 // or the session changes. Other sources retain their own credentials outcome.
 const rejectedHitlSources = new Map<HitlSourceKey, number>()
@@ -1225,31 +1225,6 @@ function abortAllHitlSources(): void {
   }
   inflightHitlBySource.clear()
   hitlLoading.value = false
-}
-
-type HitlParsersLoadResult =
-  | { readonly ok: true; readonly parsers: typeof import('./hitl-parsers') }
-  | { readonly ok: false; readonly message: string }
-
-function loadHitlParsers(): Promise<typeof import('./hitl-parsers')> {
-  if (!hitlParsersPromise) {
-    hitlParsersPromise = import('./hitl-parsers').catch((err) => {
-      hitlParsersPromise = null
-      throw err
-    })
-  }
-  return hitlParsersPromise
-}
-
-async function loadHitlParsersSafe(): Promise<HitlParsersLoadResult> {
-  try {
-    return { ok: true, parsers: await loadHitlParsers() }
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error && err.message ? err.message : 'HITL 파서 모듈을 불러오지 못했습니다',
-    }
-  }
 }
 
 function recordHitlIncidentOnce(
@@ -1334,20 +1309,12 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'gate') {
-    const parsersJob = loadHitlParsersSafe()
-    return apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
-      if (!isCurrent()) return
-      const parsersRes = gateRes.ok ? await parsersJob : null
+    return readDashboardGateQueue(reqOpts).then((gateRes) => {
       if (!isCurrent()) return
       batch(() => {
-        if (gateRes.ok && parsersRes) {
+        if (gateRes.ok) {
           rejectedHitlSources.delete('gate')
-          if (!parsersRes.ok) {
-            setHitlSourceState('gate', { kind: 'failed', message: parsersRes.message })
-            recordHitlIncidentOnce('gate', 'Channel gate decoder unavailable', parsersRes.message)
-            return
-          }
-          const decoded = parsersRes.parsers.decodeGateQueueStrict(gateRes.value)
+          const decoded = gateRes.value
           if (!decoded.ok) {
             setHitlSourceState('gate', { kind: 'failed', message: decoded.error })
             recordHitlIncidentOnce(
@@ -1361,10 +1328,17 @@ function fetchSingleHitlSource(
           }
           clearHitlIncident('gate')
           setHitlSourceState('gate', { kind: 'ok' })
-          pendingGateApprovals.value = parsersRes.parsers.gateItemsOfRows(decoded.rows, workspaceId)
+          pendingGateApprovals.value = decoded.rows.map((row) => ({
+            id: row.id,
+            keeper: row.keeper,
+            toolName: row.toolName,
+            phase: row.phase ?? 'unknown',
+            waitingSec: row.waitingSec,
+            requestedAt: row.requestedAt,
+            workspaceId,
+          }))
         } else if (
-          !gateRes.ok
-          && gateRes.error.kind !== 'epoch_stale'
+          gateRes.error.kind !== 'epoch_stale'
           && gateRes.error.kind !== 'aborted'
         ) {
           if (gateRes.error.kind === 'unauthorized') rejectedHitlSources.set('gate', startEpoch)

@@ -546,7 +546,6 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/board',
   '/api/v1/board',
   '/api/v1/agent-activity',
-  '/api/v1/dashboard/gate',
   '/api/v1/dashboard/execution',
   '/api/v1/dashboard/config',
   '/api/v1/dashboard/keeper-memory-health',

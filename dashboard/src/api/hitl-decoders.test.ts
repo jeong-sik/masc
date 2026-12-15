@@ -14,7 +14,11 @@ import {
   submitFastToolApproval,
 } from '../shell/shell-state'
 import { authSession, resetAuthStateForTests } from '../core/auth'
-import { gqlKeeperAsksListData } from '../test-support/gate-graphql'
+import {
+  gqlDashboardGateQueueData,
+  gqlKeeperAsksListData,
+  isDashboardGateQueueRead,
+} from '../test-support/gate-graphql'
 import { keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
 
 describe('Shared HITL wire decoders (SSOT)', () => {
@@ -84,7 +88,13 @@ describe('Shared HITL wire decoders (SSOT)', () => {
     const malformedGateFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
-      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash' }] })
+      if (isDashboardGateQueueRead(url)) {
+        return json({
+          data: gqlDashboardGateQueueData([
+            { approvalId: 'g1', keeperName: 'k', toolName: 'bash', sequence: 0, requestedAt: 1_800_000_000, waitingSec: 0, phase: 'QUEUED' },
+          ]),
+        })
+      }
       if (url.startsWith('/graphql')) {
         return json({
           data: {

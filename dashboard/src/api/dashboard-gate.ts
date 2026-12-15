@@ -1,6 +1,6 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
 
-import { ApiRequestError, get, post, runRequest } from './core'
+import { ApiRequestError, post, runRequest } from './core'
 import { isRecord, asBoolean, asInt, asNullableString, asString } from '../components/common/normalize'
 import {
   asNullableIsoTimestamp,
@@ -12,6 +12,11 @@ import { normalizeKeeperResolvedApprovalDecision } from '../lib/keeper-approval-
 import { normalizeKeeperApprovalAuditReceipt } from '../lib/keeper-approval-audit'
 import { decodeKeeperApprovalQueueState } from '../lib/gate-observation-state'
 export { decodeKeeperApprovalQueueState }
+import {
+  mapRelayDashboardGateResponse,
+  readDashboardGateRaw,
+} from './dashboard-gate-read'
+import type { ApiError } from '../core/transport'
 import type {
   KeeperApprovalRule,
   DashboardGateResponse,
@@ -34,14 +39,37 @@ import type { AbortableRequestOptions } from './core'
 
 export interface FetchDashboardGateOptions extends AbortableRequestOptions {
   force?: boolean
+  limit?: number
+  windowMinutes?: number
 }
 
 function gateSnapshotProtocolDrift(detail: string): never {
   throw new ApiRequestError({
     method: 'GET',
-    path: '/api/v1/dashboard/gate',
+    path: '/graphql',
     detail: `invalid Dashboard Gate response: ${detail}`,
     errorCode: 'protocol_drift',
+  })
+}
+
+function gateTransportErrorToRequestError(error: ApiError): Error {
+  if (error.kind === 'aborted') {
+    return new DOMException(error.message, 'AbortError')
+  }
+  const body = isRecord(error.body) ? error.body : null
+  const errorCode =
+    error.code
+    ?? (typeof body?.error === 'string' && body.error.trim() ? body.error.trim() : undefined)
+  const detail =
+    (typeof body?.message === 'string' && body.message.trim() ? body.message.trim() : undefined)
+    ?? error.message
+  return new ApiRequestError({
+    method: 'GET',
+    path: '/graphql',
+    status: error.status ?? undefined,
+    detail,
+    errorCode,
+    timeout: error.kind === 'timeout',
   })
 }
 
@@ -345,11 +373,20 @@ export function fetchDashboardGate(
   opts?: FetchDashboardGateOptions,
 ): Promise<DashboardGateResponse> {
   return runRequest('fetchDashboardGate', async () => {
-    const query = opts?.force ? '?force=1' : ''
-    const raw = await get<Record<string, unknown>>(`/api/v1/dashboard/gate${query}`, {
+    const rawRes = await readDashboardGateRaw({
+      force: opts?.force,
+      limit: opts?.limit,
+      windowMinutes: opts?.windowMinutes,
       signal: opts?.signal,
     })
-    return normalizeDashboardGate(raw)
+    if (!rawRes.ok) {
+      throw gateTransportErrorToRequestError(rawRes.error)
+    }
+    const mapped = mapRelayDashboardGateResponse(rawRes.value)
+    if (!mapped.ok) {
+      return gateSnapshotProtocolDrift(mapped.error)
+    }
+    return mapped.value
   })
 }
 

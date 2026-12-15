@@ -26,6 +26,8 @@ import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, type Result } from '../../lib/result'
+import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.graphql'
+import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
 import type { InboxGoalConfirmationsQuery } from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
 import { mapRelayGoalToItem, readGoalsTabCoreGoal, relayGoalStoreUnavailableError } from './planning-relay'
 import {
@@ -54,19 +56,21 @@ import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
-  decodeGateQueueStrict,
-  readGateUnavailableReason,
-} from '../../api/hitl-decoders'
+  mapRelayApprovalQueuePhase,
+  mapRelayDecisionKind,
+  mapRelayDecisionSource,
+  mapRelayExactAttempt,
+  mapRelayGateMode,
+  mapRelayJudgeLaneStrict,
+  mapRelaySummaryAttemptDisposition,
+  readDashboardGateRaw,
+  readRelayExactAttemptData,
+  readRelayModeStatusData,
+  readRelaySummaryStatusData,
+} from '../../api/dashboard-gate-read'
 import {
-  decodeApprovalQueuePhase,
-  normalizeKeeperExactAttempt,
-  normalizeKeeperSummaryAttemptDisposition,
-} from '../../api/board'
-import {
-  decodeGateJudgeLane,
   deleteGateApprovalRule,
   GATE_MODES,
-  normalizeGateDecisionSource,
   normalizeGateModeValue,
   retryGateAutoJudge,
   setExternalGateMode,
@@ -86,7 +90,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { ApprovalInputPreview, readGatePayload } from './approval-input-preview'
+import { ApprovalInputPreview } from './approval-input-preview'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -185,44 +189,6 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
   return ok(out)
 }
 
-function decodeDecisionKind(v: unknown): GateResolvedAuditRow['decision'] | null {
-  switch (v) {
-    case 'approve':
-    case 'reject':
-      return v
-    default:
-      return null
-  }
-}
-
-/** One `recent_resolved` row (audit.ml resolved_approval_json_of_audit_event). */
-function decodeResolvedAuditRow(row: unknown): GateResolvedAuditRow | null {
-  if (!isRecord(row)) return null
-  const id = asNonEmptyString(row.id)
-  const keeper = asNonEmptyString(row.keeper_name)
-  const toolName = asNonEmptyString(row.tool_name)
-  const decision = decodeDecisionKind(row.decision_kind)
-  const seconds = asFiniteNumber(row.resolved_at)
-  const date = seconds === null || seconds < 0 ? null : new Date(seconds * 1000)
-  if (!id || !keeper || !toolName || decision === null || date === null || Number.isNaN(date.getTime())) return null
-  // audit.ml: an approve carries no reason, a reject must carry one.
-  const reason = asNonEmptyString(row.decision_reason)
-  const reasonFits = decision === 'approve'
-    ? row.decision_reason === null
-    : reason !== null
-  if (!reasonFits) return null
-  return {
-    id,
-    keeper,
-    toolName,
-    decision,
-    decisionSource: normalizeGateDecisionSource(row.decision_source),
-    reason,
-    actor: asNonEmptyString(row.actor),
-    resolvedAt: date.toISOString(),
-  }
-}
-
 /** A Gate mode in the words a person reads; the server keeps its own name. */
 function gateModeLabel(mode: GateMode): string {
   switch (mode) {
@@ -241,52 +207,7 @@ function isBlockedDisposition(
       || disposition.code === 'pre_worker_unavailable')
 }
 
-function decodeApprovalRuleRow(raw: unknown): KeeperApprovalRule | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const keeperName = asNonEmptyString(raw.keeper_name)
-  const toolName = asNonEmptyString(raw.tool_name)
-  const requestFingerprint = asNonEmptyString(raw.request_fingerprint)
-  const createdBy = raw.created_by === null ? '' : asNonEmptyString(raw.created_by)
-  const sourceApprovalId = raw.source_approval_id === null ? '' : asNonEmptyString(raw.source_approval_id)
-  const createdAt = asFiniteNumber(raw.created_at)
-  const expiresAt = raw.expires_at === null ? null : asFiniteNumber(raw.expires_at)
-  if (
-    !id
-    || !keeperName
-    || !toolName
-    || !requestFingerprint
-    || createdBy === null
-    || sourceApprovalId === null
-    || createdAt === null
-    || (raw.expires_at !== null && expiresAt === null)
-  ) {
-    return null
-  }
-  return {
-    id,
-    keeper_name: keeperName,
-    tool_name: toolName,
-    request_fingerprint: requestFingerprint,
-    created_at: createdAt,
-    created_by: createdBy,
-    source_approval_id: sourceApprovalId,
-    expires_at: expiresAt,
-  }
-}
-
-function decodeGateModeEntry(raw: unknown): { mode: GateMode | null; error: string | null } {
-  if (!isRecord(raw)) return { mode: null, error: null }
-  const mode = normalizeGateModeValue(raw.mode)
-  const state = typeof raw.state === 'string' ? raw.state : null
-  if (state !== null && state !== 'ready') {
-    const detail = asNonEmptyString(raw.read_error) ?? asNonEmptyString(raw.reason) ?? state
-    return { mode, error: `${state}: ${detail}` }
-  }
-  return { mode, error: null }
-}
-
-export function decodeGatePayload(raw: unknown): {
+export interface InboxGatePayload {
   pending: GatePendingItem[]
   resolved: GateResolvedAuditRow[]
   approvalRules: KeeperApprovalRule[]
@@ -300,72 +221,246 @@ export function decodeGatePayload(raw: unknown): {
   auditPartial: boolean
   /** Null when the payload has no readable `hitl.judge_lane`. */
   judgeLane: GateJudgeLane | null
-} {
-  if (!isRecord(raw)) throw new Error('Channel Gate 응답 형식이 잘못되었습니다.')
-  const queueDecoded = decodeGateQueueStrict(raw)
-  const queueError = queueDecoded.ok ? null : queueDecoded.error
-  let auditError = readGateUnavailableReason(raw.recent_resolved_state)
-    ?? (Array.isArray(raw.recent_resolved) ? null : '응답에서 결정 이력을 확인할 수 없습니다.')
-  const pending: GatePendingItem[] = queueDecoded.ok
-    ? queueDecoded.rows.map((item) => {
-        const row = item.raw
-        const sumStatus = isRecord(row.summary_status) ? row.summary_status : null
-        const sumObj = sumStatus && isRecord(sumStatus.summary) ? sumStatus.summary : null
-        return {
-          id: item.id,
-          keeper: item.keeper,
-          toolName: item.toolName,
-          inputPreview: typeof row.input_preview === 'string' && row.input_preview.trim()
-            ? row.input_preview : (row.input === undefined ? null : JSON.stringify(row.input)),
-          waitingSec: item.waitingSec,
-          requestedAt: item.requestedAt,
-          phase: decodeApprovalQueuePhase(row.phase),
-          disposition: normalizeKeeperSummaryAttemptDisposition(row.summary_attempt_disposition),
-          inputHash: asNonEmptyString(row.input_hash),
-          exactAttempt: normalizeKeeperExactAttempt(row.exact_attempt),
-          sequence: item.sequence,
-          taskId: asNonEmptyString(row.task_id),
-          goalId: asNonEmptyString(row.goal_id),
-          summaryText: sumObj ? asNonEmptyString(sumObj.context_summary) : null,
-          rationale: sumObj ? asNonEmptyString(sumObj.rationale) : null,
-          keyQuestions: Array.isArray(sumObj?.key_questions)
-            ? sumObj.key_questions.flatMap((question) => typeof question === 'string' && question.trim() ? [question] : [])
-            : [],
+}
+
+function mapInboxModeStatus(
+  raw: DashboardGateReadModeStatus_mode$data | null | undefined,
+): { mode: GateMode | null; error: string | null } {
+  if (!raw) return { mode: null, error: null }
+  switch (raw.__typename) {
+    case 'DashboardGateModeReady':
+      return { mode: mapRelayGateMode(raw.mode), error: null }
+    case 'DashboardGateModeUnavailable': {
+      const detail = asNonEmptyString(raw.readError) ?? 'unavailable'
+      return { mode: mapRelayGateMode(raw.mode), error: `unavailable: ${detail}` }
+    }
+    case 'DashboardGateModeInvalid': {
+      const detail = asNonEmptyString(raw.readError) ?? 'invalid'
+      return { mode: mapRelayGateMode(raw.mode), error: `invalid: ${detail}` }
+    }
+    default: {
+      const unnamed: '%other' = raw.__typename
+      return { mode: null, error: `알 수 없는 Gate 모드 형식입니다: ${String(unnamed)}` }
+    }
+  }
+}
+
+export function mapRelayDashboardGateToInbox(
+  gate: DashboardGateQuery['response']['dashboardGate'] | null | undefined,
+): InboxGatePayload {
+  if (!gate) throw new Error('Channel Gate 응답 형식이 잘못되었습니다.')
+
+  let queueError: string | null = null
+  let pending: GatePendingItem[] = []
+  const rawQueue = gate.approvalQueue
+  if (!rawQueue) {
+    queueError = '응답에서 대기 목록을 확인할 수 없습니다.'
+  } else {
+    switch (rawQueue.__typename) {
+      case 'DashboardGateApprovalQueueUnavailable':
+        queueError = asNonEmptyString(rawQueue.operatorDetail) ?? asNonEmptyString(rawQueue.title) ?? 'unavailable'
+        break
+      case 'DashboardGateApprovalQueueReady': {
+        if (!Array.isArray(rawQueue.items as unknown)) {
+          queueError = '응답에서 대기 목록을 확인할 수 없습니다.'
+          break
         }
-      })
-    : []
+        const items: GatePendingItem[] = []
+        for (const row of rawQueue.items) {
+          const id = asNonEmptyString(row?.approvalId)
+          const keeper = asNonEmptyString(row?.keeperName)
+          const toolName = asNonEmptyString(row?.toolName)
+          const sequence = asSafeInt(row?.sequence)
+          if (!id || !keeper || !toolName || sequence === null || sequence <= 0) {
+            queueError = '대기 목록에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·sequence).'
+            items.length = 0
+            break
+          }
+          const summaryStatus = row.summaryStatus ? readRelaySummaryStatusData(row.summaryStatus) : null
+          let summaryText: string | null = null
+          let rationale: string | null = null
+          let keyQuestions: string[] = []
+          if (summaryStatus) {
+            switch (summaryStatus.__typename) {
+              case 'DashboardGateSummaryAvailable':
+                summaryText = asNonEmptyString(summaryStatus.summary?.contextSummary)
+                rationale = asNonEmptyString(summaryStatus.summary?.rationale)
+                keyQuestions = Array.isArray(summaryStatus.summary?.keyQuestions as unknown)
+                  ? summaryStatus.summary.keyQuestions.flatMap((q) => (typeof q === 'string' && q.trim() ? [q] : []))
+                  : []
+                break
+              case 'DashboardGateSummaryNotRequested':
+              case 'DashboardGateSummaryPending':
+              case 'DashboardGateSummaryFailed':
+                break
+              default: {
+                const unnamed: '%other' = summaryStatus.__typename
+                void unnamed
+                break
+              }
+            }
+          }
+          const inputPreview =
+            typeof row.inputJson === 'string' && row.inputJson.trim()
+              ? row.inputJson
+              : typeof row.inputPreview === 'string' && row.inputPreview.trim()
+                ? row.inputPreview
+                : null
+          items.push({
+            id,
+            keeper,
+            toolName,
+            inputPreview,
+            waitingSec: asFiniteNumber(row.waitingSec),
+            requestedAt: asFiniteNumber(row.requestedAt),
+            phase: mapRelayApprovalQueuePhase(row.phase),
+            disposition: mapRelaySummaryAttemptDisposition(row.summaryAttemptDisposition),
+            inputHash: asNonEmptyString(row.inputHash),
+            exactAttempt: row.exactAttempt
+              ? mapRelayExactAttempt(readRelayExactAttemptData(row.exactAttempt))
+              : null,
+            sequence,
+            taskId: asNonEmptyString(row.taskId),
+            goalId: asNonEmptyString(row.goalId),
+            summaryText,
+            rationale,
+            keyQuestions,
+          })
+        }
+        pending = items
+        break
+      }
+      default: {
+        const unnamed: '%other' = rawQueue.__typename
+        queueError = `알 수 없는 Channel Gate 대기열 응답 형식입니다: ${String(unnamed)}`
+        break
+      }
+    }
+  }
+
+  let auditError: string | null = null
   let resolved: GateResolvedAuditRow[] = []
-  if (auditError === null && Array.isArray(raw.recent_resolved)) {
-    for (const row of raw.recent_resolved) {
-      const decoded = decodeResolvedAuditRow(row)
-      if (decoded === null) {
-        auditError = '결정 이력에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·decision_kind·resolved_at).'
-        resolved = []
+  let auditPartial = false
+  const rawResolved = gate.recentResolved
+  if (!rawResolved) {
+    auditError = '응답에서 결정 이력을 확인할 수 없습니다.'
+  } else {
+    switch (rawResolved.__typename) {
+      case 'DashboardGateRecentResolvedUnavailable':
+        auditError = asNonEmptyString(rawResolved.error) ?? 'unavailable'
+        break
+      case 'DashboardGateRecentResolvedReady': {
+        if (!Array.isArray(rawResolved.items as unknown)) {
+          auditError = '응답에서 결정 이력을 확인할 수 없습니다.'
+          break
+        }
+        const rows: GateResolvedAuditRow[] = []
+        for (const row of rawResolved.items) {
+          const id = asNonEmptyString(row?.approvalId)
+          const keeper = asNonEmptyString(row?.keeperName)
+          const toolName = asNonEmptyString(row?.toolName)
+          const decision = row?.decisionKind ? mapRelayDecisionKind(row.decisionKind) : null
+          const seconds = asFiniteNumber(row?.resolvedAt)
+          const date = seconds === null || seconds < 0 ? null : new Date(seconds * 1000)
+          const reason = asNonEmptyString(row?.decisionReason)
+          const reasonFits = decision === 'approve'
+            ? row.decisionReason === null
+            : reason !== null
+          if (!id || !keeper || !toolName || decision === null || date === null || Number.isNaN(date.getTime()) || !reasonFits) {
+            auditError = '결정 이력에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·decision_kind·resolved_at).'
+            rows.length = 0
+            break
+          }
+          rows.push({
+            id,
+            keeper,
+            toolName,
+            decision,
+            decisionSource: row.decisionSource ? mapRelayDecisionSource(row.decisionSource) : null,
+            reason,
+            actor: asNonEmptyString(row.actor),
+            resolvedAt: date.toISOString(),
+          })
+        }
+        resolved = rows
+        auditPartial =
+          rawResolved.page?.truncated === true || rawResolved.page?.scanExhausted === true
         break
       }
-      resolved.push(decoded)
+      default: {
+        const unnamed: '%other' = rawResolved.__typename
+        auditError = `알 수 없는 결정 이력 응답 형식입니다: ${String(unnamed)}`
+        break
+      }
     }
   }
-  const page = isRecord(raw.recent_resolved_page) ? raw.recent_resolved_page : null
-  const auditPartial = page?.truncated === true || page?.scan_exhausted === true
-  const hitlRec = isRecord(raw.hitl) ? raw.hitl : null
-  const lane = hitlRec ? decodeGateJudgeLane(hitlRec.judge_lane) : null
-  const judgeLane = lane?.ok ? lane.lane : null
-  const wsModeDecoded = decodeGateModeEntry(hitlRec?.gate_mode)
-  const extModeDecoded = decodeGateModeEntry(hitlRec?.external_gate_mode)
-  let rulesError = readGateUnavailableReason(raw.approval_rules_state)
+
+  let rulesError: string | null = null
   let approvalRules: KeeperApprovalRule[] = []
-  if (rulesError === null && Array.isArray(raw.approval_rules)) {
-    for (const entry of raw.approval_rules) {
-      const decoded = decodeApprovalRuleRow(entry)
-      if (decoded === null) {
-        rulesError = '승인 규칙에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·request_fingerprint·created_by·source_approval_id·created_at·expires_at).'
-        approvalRules = []
+  const rawRules = gate.approvalRules
+  if (rawRules) {
+    switch (rawRules.__typename) {
+      case 'DashboardGateApprovalRulesUnavailable':
+        rulesError = asNonEmptyString(rawRules.error) ?? 'unavailable'
+        break
+      case 'DashboardGateApprovalRulesReady': {
+        if (Array.isArray(rawRules.rules as unknown)) {
+          const rules: KeeperApprovalRule[] = []
+          for (const entry of rawRules.rules) {
+            const id = asNonEmptyString(entry?.ruleId)
+            const keeperName = asNonEmptyString(entry?.keeperName)
+            const toolName = asNonEmptyString(entry?.toolName)
+            const requestFingerprint = asNonEmptyString(entry?.requestFingerprint)
+            const createdBy = entry?.createdBy === null ? '' : asNonEmptyString(entry?.createdBy)
+            const sourceApprovalId =
+              entry?.sourceApprovalId === null ? '' : asNonEmptyString(entry?.sourceApprovalId)
+            const createdAt = asFiniteNumber(entry?.createdAt)
+            const expiresAt = entry?.expiresAt === null ? null : asFiniteNumber(entry?.expiresAt)
+            if (
+              !id
+              || !keeperName
+              || !toolName
+              || !requestFingerprint
+              || createdBy === null
+              || sourceApprovalId === null
+              || createdAt === null
+              || (entry.expiresAt !== null && expiresAt === null)
+            ) {
+              rulesError = '승인 규칙에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·request_fingerprint·created_by·source_approval_id·created_at·expires_at).'
+              rules.length = 0
+              break
+            }
+            rules.push({
+              id,
+              keeper_name: keeperName,
+              tool_name: toolName,
+              request_fingerprint: requestFingerprint,
+              created_at: createdAt,
+              created_by: createdBy,
+              source_approval_id: sourceApprovalId,
+              expires_at: expiresAt,
+            })
+          }
+          approvalRules = rules
+        }
         break
       }
-      approvalRules.push(decoded)
+      default: {
+        const unnamed: '%other' = rawRules.__typename
+        rulesError = `알 수 없는 승인 규칙 응답 형식입니다: ${String(unnamed)}`
+        break
+      }
     }
   }
+
+  const hitl = gate.hitl
+  const laneRes = hitl?.judgeLane ? mapRelayJudgeLaneStrict(hitl.judgeLane) : null
+  const judgeLane = laneRes?.ok ? laneRes.value : null
+  const wsModeDecoded = mapInboxModeStatus(hitl?.gateMode ? readRelayModeStatusData(hitl.gateMode) : null)
+  const extModeDecoded = mapInboxModeStatus(
+    hitl?.externalGateMode ? readRelayModeStatusData(hitl.externalGateMode) : null,
+  )
+
   return {
     pending,
     resolved,
@@ -379,6 +474,26 @@ export function decodeGatePayload(raw: unknown): {
     auditError,
     auditPartial,
     judgeLane,
+  }
+}
+
+export async function readInboxDashboardGate(
+  signal?: AbortSignal,
+  fetchImpl?: typeof fetch,
+): Promise<Result<InboxGatePayload, ApiError>> {
+  const res = await readDashboardGateRaw({ signal, fetchImpl })
+  if (!res.ok) return res
+  try {
+    return ok(mapRelayDashboardGateToInbox(res.value))
+  } catch (cause) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'schema_drift',
+      message: cause instanceof Error ? cause.message : String(cause),
+      retryable: false,
+      cause,
+    })
   }
 }
 
@@ -471,9 +586,11 @@ const inboxReads = {
   channel_gate: {
     key: 'work:inbox:channel-gate',
     label: 'Channel Gate 대기열',
-    path: '/api/v1/dashboard/gate',
+    path: '/graphql',
     topics: ['gate', 'approval:pending', 'approval:resolved', 'approval:summary_updated'],
-    decode: decodeGatePayload,
+    decode: (): InboxGatePayload => {
+      throw new Error('channel_gate reads via readInboxDashboardGate')
+    },
   },
   goal_confirmation: {
     key: 'work:inbox:goal-confirmations',
@@ -539,10 +656,8 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason) {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal)
     if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
-    return source === 'channel_gate'
-      ? apiGet<unknown>(read.path, { signal, bodyFormat: 'text',
-          decode: (text) => read.decode(readGatePayload(text)) })
-      : apiGet<unknown>(read.path, { signal, decode: read.decode })
+    if (source === 'channel_gate') return readInboxDashboardGate(signal)
+    return apiGet<unknown>(read.path, { signal, decode: read.decode })
   }, { ttlMs: 8_000, topics: read.topics, reason })
 }
 
@@ -598,7 +713,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const availableSources = canReadMember ? allInboxSources : noInboxSources
   const approvalsObs = resourceCache.observe<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observe<KeeperAskItem[]>(inboxReads.keeper_ask.key).value
-  const gateObs = resourceCache.observe<ReturnType<typeof decodeGatePayload>>(inboxReads.channel_gate.key).value
+  const gateObs = resourceCache.observe<InboxGatePayload>(inboxReads.channel_gate.key).value
   const goalsObs = resourceCache.observe<GoalItem[]>(inboxReads.goal_confirmation.key).value
   const scheduleFailuresObs = resourceCache.observe<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value
   const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }

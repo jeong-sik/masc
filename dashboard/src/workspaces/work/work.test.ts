@@ -43,11 +43,17 @@ import {
   parseCandleGraphqlRequest,
 } from '../../test-support/candle-graphql'
 import {
+  gqlDashboardGateData,
+  gqlDashboardGateHitl,
+  gqlDashboardGatePendingItem,
+  gqlDashboardGateResolvedItem,
+  gqlDashboardGateRule,
   gqlKeeperAskFromRest,
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationDetailData,
   gqlScheduledAutomationPageData,
+  isDashboardGateRead,
   isKeeperAsksOpenRead,
   isScheduledAutomationDetailRead,
   isScheduledAutomationPageRead,
@@ -1743,8 +1749,8 @@ describe('workspaces/work', () => {
         askReads += 1
         return jsonResponse({ data: gqlKeeperAsksListData() })
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return jsonResponse({ approval_queue: [], recent_resolved: [] })
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({ data: gqlDashboardGateData() })
       }
       return jsonResponse({ goals: [] })
     })
@@ -1873,7 +1879,7 @@ describe('workspaces/work', () => {
         return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAskFromRest(ask)]) })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url.startsWith('/api/v1/dashboard/gate')) return jsonResponse({ approval_queue: [], recent_resolved: [] })
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
     render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1904,13 +1910,17 @@ describe('workspaces/work', () => {
   it('restores the selected Channel Gate approval when returning from a linked Inbox Ask', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/gate')) {
+      if (isDashboardGateRead(url)) {
         return jsonResponse({
-          approval_queue: [
-            { id: 'gate-a', keeper_name: 'reviewer', tool_name: 'Approve release A', sequence: 1, waiting_s: 120 },
-            { id: 'gate-b', keeper_name: 'reviewer', tool_name: 'Approve release B', sequence: 2, waiting_s: 30 },
-          ],
-          recent_resolved: [],
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({ approvalId: 'gate-a', keeperName: 'reviewer', toolName: 'Approve release A', sequence: 1, waitingSec: 120 }),
+                gqlDashboardGatePendingItem({ approvalId: 'gate-b', keeperName: 'reviewer', toolName: 'Approve release B', sequence: 2, waitingSec: 30 }),
+              ],
+            },
+          }),
         })
       }
       if (isKeeperAsksOpenRead(url)) {
@@ -1964,8 +1974,8 @@ describe('workspaces/work', () => {
         return jsonResponse(approvalBody)
       }
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateRead(url)) return (await gateRead).clone()
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/gate')) return (await gateRead).clone()
       return jsonResponse({})
     }) as typeof fetch
     render(
@@ -1982,10 +1992,16 @@ describe('workspaces/work', () => {
     expect(container.querySelector<HTMLButtonElement>('.wk-btn-ok')?.disabled).toBe(false)
 
     finishGate(jsonResponse({
-      approval_queue_state: { state: 'unavailable', operator_detail: 'Gate queue unavailable' },
-      approval_queue: null,
-      recent_resolved_state: { state: 'ready' },
-      recent_resolved: [],
+      data: gqlDashboardGateData({
+        approvalQueue: {
+          __typename: 'DashboardGateApprovalQueueUnavailable',
+          code: 'reset_required',
+          title: 'Gate durable queue unavailable',
+          operatorDetail: 'Gate queue unavailable',
+          severity: 'bad',
+          icon: '!',
+        },
+      }),
     }))
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Gate queue unavailable')
@@ -1998,10 +2014,13 @@ describe('workspaces/work', () => {
 
     const approvalReads = reads.filter(isKeeperToolApprovalsRead).length
     gateRead = Promise.resolve(jsonResponse({
-      approval_queue_state: { state: 'ready' },
-      approval_queue: [],
-      recent_resolved_state: { state: 'unavailable', error: 'Audit temporarily unavailable' },
-      recent_resolved: null,
+      data: gqlDashboardGateData({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedUnavailable',
+          stage: 'LIST_RECENT_RESOLVED',
+          error: 'Audit temporarily unavailable',
+        },
+      }),
     }))
     const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((element) => element.textContent?.trim() === '새로고침')!
@@ -2015,9 +2034,20 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('처리가 필요한 항목이 없습니다.')
 
     gateRead = Promise.resolve(jsonResponse({
-      approval_queue: [],
-      recent_resolved: [],
-      recent_resolved_page: { scan_exhausted: true, truncated: false },
+      data: gqlDashboardGateData({
+        recentResolved: {
+          __typename: 'DashboardGateRecentResolvedReady',
+          items: [],
+          page: {
+            returned: 0,
+            matched: 0,
+            limit: 20,
+            windowMinutes: 1440,
+            truncated: false,
+            scanExhausted: true,
+          },
+        },
+      }),
     }))
     chip('24h Decisions').click()
     refresh.click()
@@ -2047,25 +2077,37 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/gate')) {
+      if (isDashboardGateRead(url)) {
         return jsonResponse({
-          approval_queue_state: { state: 'ready' },
-          approval_queue: [],
-          recent_resolved_state: { state: 'ready' },
-          // The server sends the newest decision first.
-          recent_resolved: decided.map((row) => ({
-            id: row.id,
-            keeper_name: 'fixture-keeper',
-            tool_name: `tool-of-${row.id}`,
-            decision_kind: 'approve',
-            decision_source: 'human_operator',
-            decision_reason: null,
-            actor: 'op-1',
-            resolved_at: row.resolvedAt,
-          })),
+          data: gqlDashboardGateData({
+            recentResolved: {
+              __typename: 'DashboardGateRecentResolvedReady',
+              // The server sends the newest decision first.
+              items: decided.map((row) =>
+                gqlDashboardGateResolvedItem({
+                  approvalId: row.id,
+                  keeperName: 'fixture-keeper',
+                  toolName: `tool-of-${row.id}`,
+                  decisionKind: 'APPROVE',
+                  decisionSource: 'HUMAN_OPERATOR',
+                  decisionReason: null,
+                  actor: 'op-1',
+                  resolvedAt: row.resolvedAt,
+                }),
+              ),
+              page: {
+                returned: decided.length,
+                matched: decided.length,
+                limit: 20,
+                windowMinutes: 1440,
+                truncated: false,
+                scanExhausted: false,
+              },
+            },
+          }),
         })
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
     render(
@@ -2102,7 +2144,6 @@ describe('workspaces/work', () => {
       .replace('sample-secret', '[REDACTED]')
     const ambiguous = "preview 'X-Auth-Token: fixture-uncertain value"
     const nested = 'preview "Authorization: fixture-${nested}" --tail'
-    const raw = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json' } })
     globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
       const url = String(request)
       if (isKeeperToolApprovalsRead(url)) {
@@ -2114,8 +2155,24 @@ describe('workspaces/work', () => {
           ]),
         })
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return raw(`{"approval_queue_state":{"state":"ready"},"approval_queue":[{"id":"gate","keeper_name":"k","tool_name":"gate-tool","sequence":1,"input":${source},"input_preview":"truncated…"}],"recent_resolved_state":{"state":"ready"},"recent_resolved":[]}`)
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({
+                  approvalId: 'gate',
+                  keeperName: 'k',
+                  toolName: 'gate-tool',
+                  sequence: 1,
+                  inputJson: source,
+                  inputPreview: 'truncated…',
+                }),
+              ],
+            },
+          }),
+        })
       }
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       return jsonResponse({ goals: [] })
@@ -2238,21 +2295,33 @@ describe('workspaces/work', () => {
           ]),
         })
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
+      if (isDashboardGateRead(url)) {
         return jsonResponse({
-          approval_queue: [],
-          recent_resolved: [
-            {
-              id: 'res-1',
-              keeper_name: 'sangsu',
-              tool_name: 'masc_git_push',
-              decision_kind: 'approve',
-              decision_source: 'human_operator',
-              decision_reason: null,
-              actor: 'op-1',
-              resolved_at: Date.parse('2026-11-24T05:00:00Z') / 1000,
+          data: gqlDashboardGateData({
+            recentResolved: {
+              __typename: 'DashboardGateRecentResolvedReady',
+              items: [
+                gqlDashboardGateResolvedItem({
+                  approvalId: 'res-1',
+                  keeperName: 'sangsu',
+                  toolName: 'masc_git_push',
+                  decisionKind: 'APPROVE',
+                  decisionSource: 'HUMAN_OPERATOR',
+                  decisionReason: null,
+                  actor: 'op-1',
+                  resolvedAt: Date.parse('2026-11-24T05:00:00Z') / 1000,
+                }),
+              ],
+              page: {
+                returned: 1,
+                matched: 1,
+                limit: 20,
+                windowMinutes: 1440,
+                truncated: false,
+                scanExhausted: false,
+              },
             },
-          ],
+          }),
         })
       }
       if (url.startsWith('/graphql')) {
@@ -2368,6 +2437,9 @@ describe('workspaces/work', () => {
       fetchedUrls.push(url)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({ data: gqlDashboardGateData() })
+      }
       if (url.startsWith('/graphql')) {
         return gqlPlanning([
           gqlGoal({
@@ -2379,14 +2451,6 @@ describe('workspaces/work', () => {
             procedure: 'Check',
           }),
         ])
-      }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return jsonResponse({
-          approval_queue_state: { state: 'ready' },
-          approval_queue: [],
-          recent_resolved_state: { state: 'ready' },
-          recent_resolved: [],
-        })
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
@@ -2400,7 +2464,8 @@ describe('workspaces/work', () => {
     expect(fetchedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(fetchedUrls.some(isKeeperAsksOpenRead)).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(true)
+    expect(fetchedUrls.some(isDashboardGateRead)).toBe(true)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
     expect(container.textContent).toContain('Awaiting Confirmation Goal')
@@ -2780,24 +2845,43 @@ describe('workspaces/work', () => {
   })
 
   it('renders Gate decision labels and distinguishes recorded decision sources', async () => {
-    const resolved = (id: string, decision: 'approve' | 'reject', source?: string) => ({
-      id, keeper_name: 'fixture-sender', tool_name: 'fixture-tool', decision_kind: decision,
-      decision_source: source, decision_reason: decision === 'reject' ? 'not now' : null,
-      actor: 'fixture-actor', resolved_at: Date.now() / 1000 - 60,
-    })
+    const resolved = (id: string, decision: 'APPROVE' | 'REJECT', source?: string) =>
+      gqlDashboardGateResolvedItem({
+        approvalId: id,
+        keeperName: 'fixture-sender',
+        toolName: 'fixture-tool',
+        decisionKind: decision,
+        decisionSource: source ?? 'FUTURE_UNKNOWN_SOURCE',
+        decisionReason: decision === 'REJECT' ? 'not now' : null,
+        actor: 'fixture-actor',
+        resolvedAt: Date.now() / 1000 - 60,
+      })
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
-      if (url.startsWith('/api/v1/dashboard/gate')) {
+      if (isDashboardGateRead(url)) {
+        const items = [
+          resolved('human', 'APPROVE', 'HUMAN_OPERATOR'),
+          resolved('auto', 'REJECT', 'AUTO_JUDGE'),
+          resolved('policy', 'APPROVE', 'ALWAYS_ALLOWED'),
+          resolved('unknown', 'APPROVE'),
+        ]
         return Promise.resolve(jsonResponse({
-          approval_queue: [],
-          recent_resolved: [
-            resolved('human', 'approve', 'human_operator'),
-            resolved('auto', 'reject', 'auto_judge'),
-            resolved('policy', 'approve', 'always_allowed'),
-            resolved('unknown', 'approve'),
-          ],
+          data: gqlDashboardGateData({
+            recentResolved: {
+              __typename: 'DashboardGateRecentResolvedReady',
+              items,
+              page: {
+                returned: items.length,
+                matched: items.length,
+                limit: 20,
+                windowMinutes: 1440,
+                truncated: false,
+                scanExhausted: false,
+              },
+            },
+          }),
         }))
       }
       if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning())
@@ -2841,8 +2925,8 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
+      if (isDashboardGateRead(url)) {
+        return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       }
       if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning())
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
@@ -2884,8 +2968,8 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return jsonResponse({ approval_queue: [], recent_resolved: [] })
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({ data: gqlDashboardGateData() })
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url === '/api/v1/dashboard/scheduled-automation/failures') {
@@ -2965,8 +3049,8 @@ describe('workspaces/work', () => {
           })]),
         }))
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
+      if (isDashboardGateRead(url)) {
+        return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       }
       if (url.startsWith('/graphql')) {
         return Promise.resolve(gqlPlanning([
@@ -3006,8 +3090,8 @@ describe('workspaces/work', () => {
       if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
-        return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
+      if (isDashboardGateRead(url)) {
+        return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       }
       if (url.startsWith('/graphql')) {
         return Promise.resolve(gqlPlanning([
@@ -4440,18 +4524,22 @@ describe('workspaces/work', () => {
           })]),
         })
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
+      if (isDashboardGateRead(url)) {
         return jsonResponse({
-          approval_queue_state: { state: 'ready' },
-          approval_queue: [{
-            id: 'gate-local-1',
-            keeper_name: 'sangsu',
-            tool_name: 'deploy',
-            phase: 'awaiting_operator',
-            sequence: 1,
-          }],
-          recent_resolved_state: { state: 'ready' },
-          recent_resolved: [],
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({
+                  approvalId: 'gate-local-1',
+                  keeperName: 'sangsu',
+                  toolName: 'deploy',
+                  phase: 'HUMAN_REQUIRED',
+                  sequence: 1,
+                }),
+              ],
+            },
+          }),
         })
       }
       if (url.startsWith('/graphql')) {
@@ -4872,37 +4960,48 @@ describe('workspaces/work', () => {
           recovery_blockers: [],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/gate')) {
+      if (isDashboardGateRead(url)) {
         return jsonResponse({
-          approval_queue_state: { state: 'ready' },
-          approval_queue: [{
-            id: 'gate-1',
-            keeper_name: 'sangsu',
-            tool_name: 'masc_git_push',
-            sequence: 3,
-            input_hash: fingerprint,
-            phase: 'blocked',
-            exact_attempt: { state: 'unbound' },
-            summary_attempt_disposition: { code: 'identity_unbound', operator_detail: 'Exact-output terminalization stopped before an attempt identity was bound.' },
-          }],
-          recent_resolved_state: { state: 'ready' },
-          recent_resolved: [],
-          approval_rules_state: { state: 'ready' },
-          approval_rules: [{
-            id: 'rule-1',
-            keeper_name: 'sangsu',
-            tool_name: 'masc_git_push',
-            request_fingerprint: fingerprint,
-            created_at: 1700000000,
-            created_by: 'admin',
-            source_approval_id: 'gate-0',
-            expires_at: null,
-          }],
-          hitl: {
-            gate_mode: { mode: 'auto_judge', configured: true, state: 'ready' },
-            external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-            judge_lane: { status: 'unavailable', lane_id: 'gate', reason: 'none' },
-          },
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({
+                  approvalId: 'gate-1',
+                  keeperName: 'sangsu',
+                  toolName: 'masc_git_push',
+                  sequence: 3,
+                  inputHash: fingerprint,
+                  phase: 'BLOCKED',
+                  exactAttempt: { __typename: 'DashboardGateExactAttemptUnbound', unbound: true },
+                  summaryAttemptDisposition: {
+                    __typename: 'DashboardGateDispositionIdentityUnbound',
+                    operatorDetail: 'Exact-output terminalization stopped before an attempt identity was bound.',
+                  },
+                }),
+              ],
+            },
+            approvalRules: {
+              __typename: 'DashboardGateApprovalRulesReady',
+              rules: [
+                gqlDashboardGateRule({
+                  ruleId: 'rule-1',
+                  keeperName: 'sangsu',
+                  toolName: 'masc_git_push',
+                  requestFingerprint: fingerprint,
+                  createdAt: 1700000000,
+                  createdBy: 'admin',
+                  sourceApprovalId: 'gate-0',
+                  expiresAt: null,
+                }),
+              ],
+            },
+            hitl: gqlDashboardGateHitl({
+              gateMode: { __typename: 'DashboardGateModeReady', mode: 'AUTO_JUDGE', configured: true },
+              externalGateMode: { __typename: 'DashboardGateModeReady', mode: 'MANUAL', configured: false },
+              judgeLane: { __typename: 'DashboardGateJudgeLaneUnavailable', laneId: 'gate', reason: 'none' },
+            }),
+          }),
         })
       }
       return jsonResponse({})

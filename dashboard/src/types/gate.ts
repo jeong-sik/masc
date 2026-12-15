@@ -135,7 +135,9 @@ export type KeeperApprovalContinuationChannel =
   | { kind: 'dashboard'; thread_id: string }
   | { kind: 'discord'; channel_id: string; user_id: string; guild_id?: string; parent_channel_id?: string; thread_id?: string; reply_to_message_id?: string }
   | { kind: 'slack'; channel_id: string; user_id: string; team_id?: string; thread_ts?: string; direct_messages_team_id?: string; sender_team_id?: string }
+  | { kind: 'telegram'; bot_user_id: string; chat_id: string; user_id: string; direct_messages_topic_id?: string; message_thread_id?: number; reply_to_message_id?: number }
   | { kind: 'imessage'; chat_identifier: string; user_id: string; chat_guid?: string }
+  | { kind: 'gate'; channel: string; user_id: string; workspace_id?: string; conversation_id?: string }
   | { kind: 'keeper'; keeper_name: string }
   | { kind: 'unrouted'; reason: string }
 
@@ -264,7 +266,7 @@ export interface KeeperResolvedApprovalPage {
 
 export type KeeperResolvedApprovalState =
   | { state: 'ready' }
-  | { state: 'unavailable'; stage: 'list_recent_resolved'; error: string }
+  | { state: 'unavailable'; stage: 'list_recent_resolved' | 'read_recent'; error: string }
 
 export interface DashboardGateResponse {
   generated_at?: string

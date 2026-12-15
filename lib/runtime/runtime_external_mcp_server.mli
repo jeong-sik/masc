@@ -15,9 +15,9 @@ val masc_server_name : string
 
 (** [declare ~name ~url] is the server, or why the pair is refused.
 
-    [name] is ASCII letters, digits, ['_'] and ['-'] without ["__"], so it
-    survives unchanged inside the client's [mcp__<server>__<tool>] names; it
-    is not {!masc_server_name}. [url] is an absolute http or https URL with a
+    [name] is ASCII letters, digits, ['_'] and ['-'] without ["__"] and
+    without a leading or trailing ['_'], so it survives unchanged inside the
+    client's [mcp__<server>__<tool>] names; it is not {!masc_server_name}. [url] is an absolute http or https URL with a
     host and no user info, because the value is written into the launch
     arguments. *)
 val declare : name:string -> url:string -> (t, string) result

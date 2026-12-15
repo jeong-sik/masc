@@ -2181,6 +2181,38 @@ let test_declared_mcp_server_joins_the_launch () =
                (Yojson.Safe.Util.member "masc" servers <> `Null)))
 ;;
 
+(* A sessionless input is not the Keeper's own turn: a declared server stays
+   out of its launch. *)
+let test_sessionless_input_launches_no_declared_server () =
+  let base_path = temp_workspace () in
+  let argv_marker = Filename.concat base_path "sessionless-mcp-argv.jsonl" in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture
+         ~argv_marker
+         [ Emit (assistant ~turn_id:"turn-no-declared" "MASC_CLAUDE_NO_DECLARED")
+         ; Emit (result ~turn_id:"turn-no-declared" "MASC_CLAUDE_NO_DECLARED")
+         ]
+         (fun cli_path ->
+           match
+             run_keeper_turn
+               ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
+               ~keeper_toml_tail:declared_figma_toml
+               ~base_path
+               ~cli_path
+               ~goal:"NO_DECLARED"
+               ()
+           with
+           | Error error -> fail (Agent_core.Error.to_string error)
+           | Ok _ ->
+             let launched =
+               In_channel.with_open_bin argv_marker In_channel.input_all
+             in
+             check bool "no declared server in the launch" false
+               (Astring.String.is_infix ~affix:"mcp.figma.com" launched)))
+;;
+
 (* A sessionless input keeps no transcript in the account home and is never
    resumed. The runs share a base path, name and runtime: the Keeper history
    run resumes nothing because it is first, and each sessionless run finds
@@ -8265,6 +8297,10 @@ let () =
             "a declared MCP server joins the launch"
             `Quick
             test_declared_mcp_server_joins_the_launch
+        ; test_case
+            "a sessionless input launches no declared server"
+            `Quick
+            test_sessionless_input_launches_no_declared_server
         ; test_case
             "a sessionless input starts unsaved and never resumes"
             `Quick

@@ -32,6 +32,8 @@ let check_name name =
       (Printf.sprintf "server name %S may hold only letters, digits, '_' and '-'" name)
   else if contains_tool_name_separator name
   then Error (Printf.sprintf "server name %S may not hold %S" name tool_name_separator)
+  else if String.starts_with name ~prefix:"_" || String.ends_with name ~suffix:"_"
+  then Error (Printf.sprintf "server name %S may not start or end with '_'" name)
   else if String.equal name masc_server_name
   then Error (Printf.sprintf "server name %S is taken by masc's own server" name)
   else Ok ()

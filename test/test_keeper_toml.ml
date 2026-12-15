@@ -903,6 +903,8 @@ let test_declared_mcp_servers_parse_or_refuse_the_load () =
       , "[keeper.tools.mcp_servers]\nmasc = \"https://example.com/mcp\"\n" )
     ; ( "tool name separator"
       , "[keeper.tools.mcp_servers]\na__b = \"https://example.com/mcp\"\n" )
+    ; ( "trailing underscore"
+      , "[keeper.tools.mcp_servers]\nfigma_ = \"https://example.com/mcp\"\n" )
     ; ( "non-http URL"
       , "[keeper.tools.mcp_servers]\nfigma = \"ftp://example.com/mcp\"\n" )
     ; ( "credentials in the URL"

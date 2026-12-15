@@ -217,18 +217,21 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     List.fold_left
       (fun declared (key, value) ->
          let* declared = declared in
-         match declared_mcp_server_name key, value with
-         | None, _ -> Ok declared
-         | Some name, Keeper_toml_loader.Toml_string url ->
-           (match Runtime_external_mcp_server.declare ~name ~url with
-            | Ok server -> Ok (server :: declared)
-            | Error detail -> Error (Printf.sprintf "invalid %s: %s" key detail))
-         | Some _, other ->
-           Error
-             (Printf.sprintf
-                "%s must be a TOML string, got %s"
-                key
-                (toml_value_kind other)))
+         match declared_mcp_server_name key with
+         | None -> Ok declared
+         | Some name ->
+           (match Keeper_toml_loader.toml_string_opt doc key with
+            | None ->
+              Error
+                (Printf.sprintf
+                   "%s must be a TOML string, got %s"
+                   key
+                   (toml_value_kind value))
+            | Some url ->
+              (match Runtime_external_mcp_server.declare ~name ~url with
+               | Ok server -> Ok (server :: declared)
+               | Error detail ->
+                 Error (Printf.sprintf "invalid %s: %s" key detail))))
       (Ok [])
       doc
     |> Result.map List.rev

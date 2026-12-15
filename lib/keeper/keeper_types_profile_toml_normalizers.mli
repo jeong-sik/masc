@@ -62,6 +62,7 @@ type keeper_profile_defaults =
   skill_names : string list option;
   attached_tool_allow : string list option;
   tool_deny : string list;
+  mcp_servers : Runtime_external_mcp_server.t list;
   meter : bool option;
 }
 val empty_keeper_profile_defaults : keeper_profile_defaults

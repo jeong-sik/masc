@@ -1983,12 +1983,21 @@ class AirEngine:
         # Time already spent behind a song counts. Never renew the original
         # deadline for a turn recorded before the preceding reply aired.
         budget = st.panel_followup_seconds if followup else st.panel_buffer_seconds
-        left = first["created_at"] + budget - now
-        if left <= 0 or (ch.shows and end - now <= HANDOVER_SECONDS):
+        elapsed = now - first["created_at"]
+        if (not budget or elapsed >= max(budget, st.panel_review_seconds)
+                or (ch.shows and end - now <= HANDOVER_SECONDS)):
             return 0
         queue = self.store.queued_ownership(ch.id)
         if followup and (opening["state"] != AskState.OPEN or len(queue) != 1
                          or not self.store.follows_aired_reply(opening, key, first["created_at"])):
+            return 0
+        # Only the single question at the cut can use the review ceiling.
+        # Once the guest's reply is ready, the ordinary playout window applies.
+        if (st.panel_review_seconds > budget and len(queue) == 1 and opening["state"] == AskState.OPEN
+                and self.scripts.awaiting_reply_review(opening, now)):
+            budget = st.panel_review_seconds
+        left = budget - elapsed
+        if left <= 0:
             return 0
         reserved = self.store.reserved_seconds(ch.id) + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:

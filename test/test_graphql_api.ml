@@ -886,6 +886,9 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
     ; ("keeperAsks", "{ keeperAsks { __typename } }")
     ; ("scheduledAutomation", "{ scheduledAutomation { __typename } }")
+    ; ("candleLedger", "{ candleLedger { __typename } }")
+    ; ( "goalCandle"
+      , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -965,9 +968,19 @@ let test_permission_set_narrowing_denies_reads () =
     ; "publishedArtifacts"
     ; "publishedArtifact"
     ; "keeperTurns"
+    ; "candleLedger"
     ; "tuiPreferences"
     ; "node"
     ];
+  Alcotest.(check bool)
+    "field_permissions declares Query.goalCandle with CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "goalCandle"
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.keepers with CanBroadcast"
     true
@@ -4249,6 +4262,9 @@ let test_runtime_defaults_query () =
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
+    ; ("candleLedger", "{ candleLedger { __typename } }")
+    ; ( "goalCandle"
+      , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables
@@ -10120,6 +10136,9 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "worker on CanAdmin laneRun" ~caller:worker
        "{ laneRun(runId: \"run-1\") { __typename } }");
   ignore
+    (check_forbidden "worker on CanAdmin goalCandle" ~caller:worker
+       "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }");
+  ignore
     (check_forbidden "player on CanReadState preset" ~caller:player
        "{ preset(name: \"default\") { __typename } }");
   ignore
@@ -10181,7 +10200,10 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   check_failed_no_extensions "input validation invalid laneRuns cursor" ~caller:operator
     "{ laneRuns(cursor: \"not-base64-cursor\") { runId } }";
   check_failed_no_extensions "input validation blank laneRun runId" ~caller:operator
-    "{ laneRun(runId: \"  \") { __typename } }"
+    "{ laneRun(runId: \"  \") { __typename } }";
+  check_failed_no_extensions "input validation blank goalCandle goalId"
+    ~caller:operator
+    "{ goalCandle(goalId: \"   \", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }"
 
 let test_gate_connectors_parity_and_names_cursor_pagination () =
   let open Yojson.Safe.Util in

@@ -374,6 +374,172 @@ enum BoardVoteDirection {
   DOWN
 }
 
+type CandleAllocation {
+  keeper: String!
+  amountMilli: String!
+  weight: Int!
+}
+
+type CandleBalanceRow {
+  keeper: String!
+  balanceMilli: String!
+  decayedMilli: String!
+  lastEventUnix: Float
+  ownedItems: [String!]!
+  equipped: CandleEquipment!
+}
+
+enum CandleConfigurationState {
+  OFF
+  DISABLED
+  ENABLED
+}
+
+type CandleDiagnosticItem {
+  goalId: String!
+  title: String
+  kind: CandleDiagnosticKind!
+  reason: CandleUnattributedReason
+  observation: String!
+  linkedTaskCount: Int!
+  candidateTaskCount: Int
+  candidateKeeperCount: Int
+  atUnix: Float!
+  diagnosticHint: String!
+}
+
+enum CandleDiagnosticKind {
+  CANDIDATE_WINDOW_HELD
+  UNATTRIBUTED
+}
+
+type CandleDiagnostics {
+  unattributedCount: Int!
+  backlogFencedCount: Int!
+  zeroLinkedTasksGoals: Int!
+  heldWindowsCount: Int!
+  items: [CandleDiagnosticItem!]!
+}
+
+type CandleEquipment {
+  face: String
+  neck: String
+  head: String
+  hand: String
+  base: String
+  back: String
+}
+
+type CandleEvent {
+  seq: Int!
+  atUnix: Float!
+  atRfc3339: String!
+  kind: CandleEventKind!
+  goalId: String
+  title: String
+  keeper: String
+  fromKeeper: String
+  toKeeper: String
+  item: String
+  slot: String
+  choice: String
+  equipped: Boolean
+  amountMilli: String
+  totalMilli: String
+  reason: String
+  unattributedReason: CandleUnattributedReason
+  dueDate: String
+  observation: String
+  diagnosticHint: String
+  linkedTaskCount: Int
+  candidateTaskCount: Int
+  candidateKeeperCount: Int
+  taskCount: Int
+  halfLife: CandleHalfLife
+  allocations: [CandleAllocation!]!
+}
+
+enum CandleEventKind {
+  HALF_LIFE_SET
+  SNAPSHOT
+  PAYOUT_OWED
+  CANDIDATES
+  CANDIDATES_FENCED
+  CANDIDATE_WINDOW_HELD
+  CANDIDATE_WINDOW_RELEASED
+  PAID
+  UNATTRIBUTED
+  PAYOUT_FAILED
+  PURCHASED
+  GRANTED
+  GIFTED
+  GIFTED_ITEM
+  EQUIPPED
+}
+
+type CandleHalfLife {
+  mode: CandleHalfLifeMode!
+  halfLifeHours: Int
+  halfLifeSec: Float
+}
+
+enum CandleHalfLifeMode {
+  OFF
+  DECAY
+}
+
+type CandleLedgerReady {
+  generatedAtUnix: Float!
+  ledgerState: CandleLedgerState!
+  totalEvents: Int!
+  balanceError: String
+  policy: CandlePolicy!
+  supply: CandleSupply!
+  balances: [CandleBalanceRow!]!
+  diagnostics: CandleDiagnostics!
+  recentEvents: [CandleEvent!]!
+}
+
+union CandleLedgerResult = CandleLedgerReady | CandleLedgerUnavailable
+
+enum CandleLedgerState {
+  MISSING
+  PRESENT
+}
+
+type CandleLedgerUnavailable {
+  reason: String!
+}
+
+type CandlePolicy {
+  configuration: CandleConfigurationState!
+  disabledReason: String
+  pricingMode: CandlePricingMode!
+  halfLife: CandleHalfLife!
+}
+
+enum CandlePricingMode {
+  OFF
+  DISABLED
+  FIXED
+  SUPPLY_SCALED
+}
+
+type CandleSupply {
+  issuedMilli: String!
+  burnedMilli: String!
+  circulatingMilli: String!
+  totalSupplyMilli: String!
+  activeKeepers: Int!
+}
+
+enum CandleUnattributedReason {
+  NO_CANDIDATES
+  ALL_UNRELATED
+  NO_RELATED_KEEPERS
+  WINDOW_RELEASED
+}
+
 enum CheckpointErrorKind {
   NOT_FOUND
   SUPERSEDED_VERSION
@@ -1319,6 +1485,122 @@ enum GoalActivitySource {
 type GoalActivityUnavailable {
   unavailable: Boolean!
   detail: String!
+}
+
+enum GoalCandleCandidateStage {
+  CANDIDATES_UNRECORDED
+  CANDIDATES_CONSISTENT
+  CANDIDATES_INCONSISTENT
+  CANDIDATES_UNCHECKED
+}
+
+enum GoalCandleExecutionState {
+  NOT_OBSERVED
+}
+
+enum GoalCandleHoldOrigin {
+  STORED
+  DERIVED_CANDIDATES
+}
+
+type GoalCandleInvalidWorkspace {
+  message: String!
+}
+
+type GoalCandleIssueObservation {
+  state: GoalCandleIssueObservationState!
+  entries: [GoalCandleWindowIssue!]!
+}
+
+enum GoalCandleIssueObservationState {
+  COMPLETE
+  SNAPSHOT_INDEPENDENT
+  UNAVAILABLE
+}
+
+type GoalCandleLedger {
+  state: GoalCandleLedgerState!
+  unavailableReason: GoalCandleUnavailableReason
+  payout: GoalCandlePayout
+}
+
+enum GoalCandleLedgerState {
+  MISSING
+  UNAVAILABLE
+  OBSERVED
+}
+
+type GoalCandleObserved {
+  goalId: String!
+  configuration: CandleConfigurationState!
+  ledger: GoalCandleLedger!
+  executionState: GoalCandleExecutionState!
+  executionReason: String!
+  observationJson: String!
+}
+
+type GoalCandlePayout {
+  state: GoalCandlePayoutState!
+  requestId: String
+  verificationRunId: String
+  snapshot: GoalCandleSnapshotState
+  stage: GoalCandleCandidateStage
+  origin: GoalCandleHoldOrigin
+  issues: GoalCandleIssueObservation
+  recordedAt: String
+  allocations: [CandleAllocation!]!
+  unattributedReason: CandleUnattributedReason
+  failureReason: String
+}
+
+enum GoalCandlePayoutState {
+  NO_RECORDED_OBLIGATION
+  OWED
+  HELD
+  PAID
+  UNATTRIBUTED
+  PAYOUT_FAILED
+  INCONSISTENT
+}
+
+union GoalCandleResult = GoalCandleInvalidWorkspace | GoalCandleObserved | GoalCandleWorkspaceMismatch
+
+enum GoalCandleSnapshotState {
+  MATCHING
+  MISSING
+  CONFLICTING
+}
+
+enum GoalCandleUnavailableReason {
+  LOCKED
+  UNREADABLE
+  INVALID_ROW
+}
+
+enum GoalCandleWindowBoundary {
+  GOAL_CREATED
+  HUMAN_CONFIRMED
+}
+
+type GoalCandleWindowIssue {
+  kind: GoalCandleWindowIssueKind!
+  taskId: String
+  boundary: GoalCandleWindowBoundary
+  completedAt: String
+  goalCreatedAt: String
+  confirmedAt: String
+}
+
+enum GoalCandleWindowIssueKind {
+  SAME_SECOND
+  TASK_MISSING
+  TASK_UNOBSERVED
+  UNFENCED_NONTERMINAL
+  REVERSED_WINDOW
+}
+
+type GoalCandleWorkspaceMismatch {
+  message: String!
 }
 
 type GoalCompletionIdle {
@@ -4246,6 +4528,8 @@ type Query {
   dashboardGate(force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!
   keepers(fresh: Boolean, limit: Int, name: String, offset: Int): KeeperRosterPage!
   keeperTurns(preparationDetailsFor: String): KeeperTurnsSnapshot!
+  candleLedger(keeper: String, limit: Int): CandleLedgerResult!
+  goalCandle(expectedBasePath: String!, expectedMascRoot: String!, goalId: String!): GoalCandleResult!
 }
 
 type Repository {

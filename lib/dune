@@ -339,6 +339,8 @@
   masc_goal
   masc.goal_measure
   masc_candle
+  masc_candle_config
+  masc_candle_store
   masc_candle_runtime
   zarith
   masc_turn

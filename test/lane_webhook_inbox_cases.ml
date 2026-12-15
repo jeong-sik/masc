@@ -23,8 +23,8 @@ let origin ?(protocol = C.Hmac_sha256_v1) () : S.origin =
     principal_fingerprint = "principal"; authority_revision = "authority";
     configuration_revision = "configuration" }
 
-let admit ?protocol ?cloud_event ?(body = {|{"status":"ready"}|}) config source =
-  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at:1_700_000_000. ~source ~cloud_event ~body
+let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"ready"}|}) config source =
+  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at:1_700_000_000. ~source ~context ~body
 
 let read config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
@@ -107,7 +107,8 @@ let cloud_events_name_their_delivery () = with_inbox (fun ~base_path:_ config ->
   let context, _ =
     Lane_webhook_cloudevent.decode ~allow_binary:false
       ~headers:["Content-Type","application/cloudevents+json"] ~body |> ok in
-  let admit_event source = admit ~protocol:C.Cloudevents_v1 ~cloud_event:context ~body config source in
+  let admit_event source =
+    admit ~protocol:C.Cloudevents_v1 ~context:(Lane_webhook_wire.Cloud_event context) ~body config source in
   let refused source = match admit_event source with
     | Error (S.Storage_error _) -> true
     | Ok _ | Error (S.Conflicting_delivery | Other_format _) -> false in
@@ -122,6 +123,39 @@ let cloud_events_name_their_delivery () = with_inbox (fun ~base_path:_ config ->
     (match List.assoc_opt "payload" json with
      | Some payload -> Yojson.Safe.equal (Yojson.Safe.Util.member "data" payload) (`Assoc ["tickets", `Int 0])
      | None -> false))
+
+(* The body alone does not say which GitHub event it is. The inbox keeps the
+   name the sender gave, binds it to the row, and hands it on with the body. *)
+let github_events_are_kept () = with_inbox (fun ~base_path:_ config ->
+  let event name = match Lane_webhook_github_event.restore name with
+    | Ok event -> Lane_webhook_wire.Github_event event
+    | Error detail -> fail detail in
+  let body = {|{"action":"opened","number":7}|} in
+  let admit_github ?(context = event "pull_request") source =
+    admit ~protocol:C.Github_v1 ~context ~body config source in
+  let refused = function
+    | Error (S.Storage_error _) -> true
+    | Ok _ | Error (S.Conflicting_delivery | Other_format _) -> false in
+  let row, _ = stored (admit_github (S.Sender (Named "gh-1"))) in
+  let _, json = receipt config row.event_id in
+  check (option string) "the receipt names the event" (Some "pull_request")
+    (Option.map Yojson.Safe.Util.to_string (List.assoc_opt "github_event" json));
+  check bool "a redelivery naming another event conflicts" true
+    (match admit_github ~context:(event "issues") (S.Sender (Named "gh-1")) with
+     | Error S.Conflicting_delivery -> true
+     | Ok _ | Error (S.Other_format _ | Storage_error _) -> false);
+  check bool "a GitHub arrival always names its event" true
+    (refused (admit_github ~context:Lane_webhook_wire.Plain (S.Sender (Named "gh-2"))));
+  check bool "a test signal names none" true
+    (refused (admit_github S.Test_signal));
+  let signal, _ = stored (admit_github ~context:Lane_webhook_wire.Plain S.Test_signal) in
+  let _, json = receipt config signal.event_id in
+  check bool "nor does its receipt" true (Option.is_none (List.assoc_opt "github_event" json));
+  sql (S.database_path config)
+    (Printf.sprintf "UPDATE observations SET github_event='push' WHERE event='%s'" row.event_id);
+  check bool "a stored event cannot change" true
+    (Result.is_error (S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration
+       ~event_id:row.event_id)))
 
 let stored_source_is_bound () = with_inbox (fun ~base_path config ->
   let unnamed, _ = stored (admit config (S.Sender Unnamed)) in
@@ -167,7 +201,7 @@ let other_formats_are_refused () =
              ~prefix:(Printf.sprintf "%s: the webhook inbox is in stored format %Ld" path version) detail)
     | Ok report -> failf "rows %d refused %d" report.D.rows report.D.refused
     | Error detail -> fail detail))
-    [1L; 2L]
+    [1L; 2L; 3L]
 
 let preflight_reads_every_arrival () = with_inbox (fun ~base_path config ->
   let counts () = match preflight ~base_path with
@@ -185,6 +219,7 @@ let cases = [
   test_case "an earlier inbox receipt stays retired" `Quick retry_after_inbox_cut;
   test_case "a test signal keeps no delivery ID" `Quick test_signals_keep_no_delivery;
   test_case "a CloudEvent names its delivery unless it is a test signal" `Quick cloud_events_name_their_delivery;
+  test_case "a GitHub arrival keeps the event it names" `Quick github_events_are_kept;
   test_case "a stored row cannot change who named it" `Quick stored_source_is_bound;
   test_case "an inbox in another stored format is refused" `Quick other_formats_are_refused;
   test_case "the preflight reads every arrival" `Quick preflight_reads_every_arrival;

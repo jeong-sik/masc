@@ -5,16 +5,20 @@ module Sha256 = Digestif.SHA256
 let ( let* ) = Result.bind
 
 type delivery = Named of string | Unnamed
+type context =
+  | Plain
+  | Cloud_event of Lane_webhook_cloudevent.t
+  | Github_event of Lane_webhook_github_event.t
 type accepted = {
   delivery : delivery;
   payload : Yojson.Safe.t;
-  cloud_event : Lane_webhook_cloudevent.t option;
+  context : context;
 }
 type request = Slack_ssl_check | Delivery of accepted
 type error = Invalid_authentication | Invalid_payload of string
 type message = { body : string; headers : (string * string) list }
 
-let accepted delivery payload = {delivery;payload;cloud_event=None}
+let accepted delivery payload = {delivery;payload;context=Plain}
 
 let named = function Some id -> Named id | None -> Unnamed
 
@@ -187,8 +191,10 @@ let verify_github inbound headers body =
   match strip_prefix_ci ~prefix:"sha256=" raw_sig with
   | Some hex when Binding.verify_hex_mac inbound ~message:body ~hex ->
       let* data = payload_result (parse_body body) in
-      Ok (accepted (named (first_delivery_id
-        ["x-github-delivery"; "x-gitea-delivery"; "x-forgejo-delivery"; "x-request-id"] headers)) data)
+      let* event = payload_result (Lane_webhook_github_event.of_headers headers) in
+      let delivery = named (first_delivery_id
+        ["x-github-delivery"; "x-gitea-delivery"; "x-forgejo-delivery"; "x-request-id"] headers) in
+      Ok {delivery; payload=data; context=Github_event event}
   | Some _ | None -> Error Invalid_authentication
 
 let verify_stripe inbound ~now ~tolerance headers body =
@@ -339,7 +345,7 @@ let verify_cloudevent ~allow_binary inbound headers body =
       let* signature = one_header "x-signature-256" headers in
       verify_body_sha256 inbound body signature in
   let* context, payload = payload_result (Lane_webhook_cloudevent.decode ~allow_binary ~headers ~body) in
-  Ok { delivery=Named (Lane_webhook_cloudevent.delivery_id context); payload; cloud_event=Some context }
+  Ok { delivery=Named (Lane_webhook_cloudevent.delivery_id context); payload; context=Cloud_event context }
 
 let authenticate_http ~inbound ~now ~headers ~body =
   let delivery result = Result.map (fun accepted -> Delivery accepted) result in

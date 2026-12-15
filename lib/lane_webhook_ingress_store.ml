@@ -1,5 +1,7 @@
 open Result.Syntax
 module Cloud = Lane_webhook_cloudevent
+module Github_event = Lane_webhook_github_event
+module Wire = Lane_webhook_wire
 module Sql = Keeper_sqlite_observation_io
 module F = Patchbay_first_class
 module A = Patchbay_addon_chain
@@ -11,7 +13,7 @@ type origin = {
 }
 type source = Sender of Lane_webhook_wire.delivery | Test_signal
 type row = {
-  cloud_event : Cloud.t option;
+  context : Wire.context;
   origin : origin; source : source; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
@@ -20,7 +22,7 @@ type error = Conflicting_delivery | Other_format of int64 | Storage_error of str
 
 (* The only stored format this build reads or writes. A file in any other
    format is refused, never converted. *)
-let format = 3L
+let format = 4L
 
 let error_to_string = function
   | Conflicting_delivery -> "this delivery ID already identifies different content or authority"
@@ -52,9 +54,9 @@ let delivery_of = function
   | Sender (Named delivery) -> Some delivery
   | Sender Unnamed | Test_signal -> None
 
-let valid_context (origin:origin) source cloud_event =
-  match origin.protocol, cloud_event with
-  | (Cloudevents_v1 | Cloudevents_hmac_v1), Some event ->
+let valid_context (origin:origin) source (context:Wire.context) =
+  match origin.protocol, context with
+  | (Cloudevents_v1 | Cloudevents_hmac_v1), Cloud_event event ->
       (origin.protocol = Cloudevents_v1 || Cloud.mode event = Cloud.Structured)
       && (match source with
           | Sender (Named delivery) -> String.equal delivery (Cloud.delivery_id event)
@@ -62,10 +64,25 @@ let valid_context (origin:origin) source cloud_event =
              signal, which is never a retry, keeps no delivery. *)
           | Test_signal -> true
           | Sender Unnamed -> false)
-  | (Cloudevents_v1 | Cloudevents_hmac_v1), None -> false
-  | (Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
-    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1), context ->
-      Option.is_none context
+  | (Cloudevents_v1 | Cloudevents_hmac_v1), (Plain | Github_event _) -> false
+  (* A GitHub-style sender always names its event. The operator's test
+     signal comes from masc, not from the sender, and names none. *)
+  | Github_v1, Github_event _ ->
+      (match source with Sender _ -> true | Test_signal -> false)
+  | Github_v1, Plain ->
+      (match source with Test_signal -> true | Sender _ -> false)
+  | Github_v1, Cloud_event _ -> false
+  | (Masc_v1 | Standard_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1), Plain -> true
+  | (Masc_v1 | Standard_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1), (Cloud_event _ | Github_event _) -> false
+
+(* The two stored columns of a context, CloudEvents context and GitHub event.
+   At most one holds a value; the schema checks the same. *)
+let context_columns : Wire.context -> string option * string option = function
+  | Plain -> None, None
+  | Cloud_event event -> Some (Cloud.storage event), None
+  | Github_event event -> None, Some (Github_event.to_string event)
 
 (* A retry names one event in this format. Activity links and queued
    Keeper events outlive the discarded inbox, so the new arrivals must
@@ -89,18 +106,20 @@ let source_label = function
   | Sender Unnamed -> "unnamed"
   | Test_signal -> "test-signal"
 
-let make_row origin ~source ~event_id ~body_digest ~previous ~observed_at ~cloud_event =
+let make_row origin ~source ~event_id ~body_digest ~previous ~observed_at ~context =
   let revision = hash [string "lane-webhook-output-v1"; string event_id; string (source_label source);
     string origin.run_id; string origin.output_id; string (protocol_name origin.protocol);
     nullable (identity_name origin.identity); string origin.principal_fingerprint; string origin.authority_revision;
     string body_digest] in
-  (* A binary CloudEvent's authenticated context lives outside its body
-     bytes, so the revision binds it as well. *)
-  let revision = match cloud_event with
-    | None -> revision
-    | Some event -> hash [string "lane-cloudevent-v1"; string revision; string (Cloud.storage event)] in
+  (* A binary CloudEvent's authenticated context and a GitHub event live
+     outside the body bytes, so the revision binds them as well. *)
+  let revision = match (context : Wire.context) with
+    | Plain -> revision
+    | Cloud_event event -> hash [string "lane-cloudevent-v1"; string revision; string (Cloud.storage event)]
+    | Github_event event ->
+        hash [string "lane-github-event-v1"; string revision; string (Github_event.to_string event)] in
   let receipt = hash [string "lane-webhook-inbox-v1"; nullable previous; string event_id; string revision] in
-  {origin;source;event_id;body_digest;revision;previous;receipt;observed_at;cloud_event}
+  {origin;source;event_id;body_digest;revision;previous;receipt;observed_at;context}
 
 let pointer row =
   A.make_observation_output_ref ~run_id:row.origin.run_id ~installation_id:row.origin.installation_id
@@ -143,7 +162,8 @@ let schema = Printf.sprintf {|CREATE TABLE observations (
   authority TEXT NOT NULL, configuration TEXT NOT NULL, delivery TEXT,
   principal TEXT NOT NULL, protocol TEXT NOT NULL, body BLOB NOT NULL, body_digest TEXT NOT NULL, revision TEXT NOT NULL UNIQUE,
   previous TEXT, receipt TEXT NOT NULL UNIQUE, at REAL NOT NULL,
-  test_signal INTEGER NOT NULL CHECK(test_signal IN (0,1)), cloud_event TEXT,
+  test_signal INTEGER NOT NULL CHECK(test_signal IN (0,1)), cloud_event TEXT, github_event TEXT,
+  CHECK(cloud_event IS NULL OR github_event IS NULL),
   accepted INTEGER NOT NULL CHECK(accepted IN (0,1)),
   CHECK(test_signal=0 OR delivery IS NULL),
   UNIQUE(installation,binding,delivery)
@@ -219,23 +239,30 @@ let with_db ~config = with_db_at ~path:(database_path config)
 
 let select_columns body =
   "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,"
-  ^ body ^ ",protocol,principal,test_signal,cloud_event"
+  ^ body ^ ",protocol,principal,test_signal,cloud_event,github_event"
 let columns = select_columns "body"
 (* Columns [select_columns] reads, from 0. *)
-let column_count = 19
+let column_count = 20
 let nullable_column st n =
   match Sqlite3.column st n with
   | Sqlite3.Data.NULL -> Ok None
   | TEXT value -> Ok (Some value)
   | NONE | INT _ | FLOAT _ | BLOB _ -> Error (Storage_error "invalid nullable webhook receipt field")
 
-let read_context st column =
-  let* raw = nullable_column st column in
-  match raw with
-  | None -> Ok None
-  | Some bytes ->
-      Result.map Option.some (Cloud.restore bytes)
+let read_context st : (Wire.context, error) result =
+  let* cloud = nullable_column st 18 in
+  let* github = nullable_column st 19 in
+  match cloud, github with
+  | None, None -> Ok Plain
+  | Some bytes, None ->
+      Cloud.restore bytes
+      |> Result.map (fun event -> Wire.Cloud_event event)
       |> Result.map_error (fun _ -> Storage_error "invalid stored CloudEvents context")
+  | None, Some name ->
+      Github_event.restore name
+      |> Result.map (fun event -> Wire.Github_event event)
+      |> Result.map_error (fun _ -> Storage_error "invalid stored GitHub event")
+  | Some _, Some _ -> Error (Storage_error "a stored webhook receipt holds two contexts")
 
 let read_source st =
   let* delivery = nullable_column st 7 in
@@ -256,13 +283,13 @@ let read_metadata ~body_digest st =
   let origin = {protocol;run_id=col 0;installation_id=col 1;binding_id=col 2;output_id=col 3;
     identity;principal_fingerprint=col 16;authority_revision=col 5;configuration_revision=col 6} in
   let* source = read_source st in
-  let* cloud_event = read_context st 18 in
+  let* context = read_context st in
   let stored_event = col 8 in
   let event_id = match delivery_of source with
     | Some delivery -> named_event_id origin delivery
     | None -> stored_event in
-  let row = make_row origin ~source ~event_id ~cloud_event ~body_digest ~previous ~observed_at:(Sqlite3.column_double st 13) in
-  if not (valid_context origin source cloud_event && is_event_id row.event_id && String.equal stored_event row.event_id
+  let row = make_row origin ~source ~event_id ~context ~body_digest ~previous ~observed_at:(Sqlite3.column_double st 13) in
+  if not (valid_context origin source context && is_event_id row.event_id && String.equal stored_event row.event_id
     && String.equal (col 9) row.body_digest && String.equal (col 10) row.revision && String.equal (col 12) row.receipt)
   then Error (Storage_error "stored webhook receipt does not match its original bytes and origin")
   else Ok row
@@ -275,8 +302,8 @@ let read_row st =
 let lookup db predicate bindings =
   choose db ~operation:"read webhook receipt" ("SELECT " ^ columns ^ " FROM observations " ^ predicate) bindings read_row
 
-let admit ~config ~origin ~observed_at ~source ~cloud_event ~body =
-  let* () = if valid_context origin source cloud_event && Float.is_finite observed_at
+let admit ~config ~origin ~observed_at ~source ~context ~body =
+  let* () = if valid_context origin source context && Float.is_finite observed_at
     then Ok () else Error (Storage_error "invalid webhook context") in
   let body_digest = digest body in
   let* result = with_db ~config ~mode:Admit ~missing:None (fun db ->
@@ -289,7 +316,7 @@ let admit ~config ~origin ~observed_at ~source ~cloud_event ~body =
     | Some (row,_) ->
         if row.body_digest=body_digest && row.origin.protocol=origin.protocol && row.origin.principal_fingerprint=origin.principal_fingerprint
            && row.origin.run_id=origin.run_id && row.origin.output_id=origin.output_id && row.origin.identity=origin.identity
-           && Option.map Cloud.storage row.cloud_event = Option.map Cloud.storage cloud_event
+           && context_columns row.context = context_columns context
         then
           let+ () = execute db ~operation:"record a webhook redelivery"
             {|INSERT INTO redeliveries(event,attempt,at)
@@ -304,7 +331,8 @@ let admit ~config ~origin ~observed_at ~source ~cloud_event ~body =
         let event_id = match delivery with
           | Some delivery -> named_event_id origin delivery
           | None -> arrival_event_id origin in
-        let row = make_row origin ~source ~event_id ~cloud_event ~body_digest ~previous ~observed_at in
+        let row = make_row origin ~source ~event_id ~context ~body_digest ~previous ~observed_at in
+        let cloud_column, github_column = context_columns context in
         let* _ = envelope row |> Result.map_error (fun detail -> Storage_error detail) in
         let test_signal = match source with Test_signal -> 1L | Sender _ -> 0L in
         let places = String.concat "," (List.init column_count (fun _ -> "?")) in
@@ -314,7 +342,7 @@ let admit ~config ~origin ~observed_at ~source ~cloud_event ~body =
            optional (identity_name origin.identity);text origin.authority_revision;text origin.configuration_revision;
            optional delivery;text row.event_id;text body_digest;text row.revision;optional previous;text row.receipt;
            Sqlite3.Data.FLOAT observed_at;Sqlite3.Data.BLOB body;text (protocol_name origin.protocol);text origin.principal_fingerprint;
-           Sqlite3.Data.INT test_signal;optional (Option.map Cloud.storage cloud_event)] in
+           Sqlite3.Data.INT test_signal;optional cloud_column;optional github_column] in
         Some (row,Retained)) in
   match result with Some accepted -> Ok accepted | None -> Error (Storage_error "webhook admission unavailable")
 
@@ -343,16 +371,20 @@ let rec drain ~config ~accept =
 type decode_payload = protocol:Lane_webhook_config.protocol -> body:string -> (Yojson.Safe.t, string) result
 
 let evidence_json ~decode row body =
-  let+ payload = match row.cloud_event with
-    | Some context -> Cloud.payload context ~body
-    | None -> decode ~protocol:row.origin.protocol ~body in
+  let+ payload = match row.context with
+    | Cloud_event context -> Cloud.payload context ~body
+    | Plain | Github_event _ -> decode ~protocol:row.origin.protocol ~body in
   let origin = row.origin in
   let principal = Lane_webhook_config.identity_to_json origin.identity in
   let test_signal = match row.source with Test_signal -> true | Sender _ -> false in
-  `Assoc ["event_id",string row.event_id;"delivery_id",nullable (delivery_of row.source);"test_signal",`Bool test_signal;
+  (* The body alone does not say which GitHub event it is. *)
+  let github_event = match row.context with
+    | Github_event event -> ["github_event",string (Github_event.to_string event)]
+    | Plain | Cloud_event _ -> [] in
+  `Assoc (["event_id",string row.event_id;"delivery_id",nullable (delivery_of row.source);"test_signal",`Bool test_signal;
           "protocol",string (protocol_name origin.protocol);"run_id",string origin.run_id;"installation_id",string origin.installation_id;
           "binding_id",string origin.binding_id;"output_id",string origin.output_id;"identity",principal;
-          "body_sha256",string row.body_digest;"payload",payload]
+          "body_sha256",string row.body_digest] @ github_event @ ["payload",payload])
 let readers db event =
   let operation = "read concrete webhook recipients" in
   Sql.statement ~error:sql_error ~on_cleanup:cleanup db ~operation

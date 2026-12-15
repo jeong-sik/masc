@@ -52,8 +52,9 @@ let read state _caller request reqd =
     match Lane_webhook_ingress_store.authorized_body ~config ~operator ~can_read_keeper ~event_id with
     | Ok (Some (row,body)) when raw && Lane_webhook_wire.slack_form ~protocol:row.origin.protocol ~body ->
         failure request reqd `Not_found "use decoded Slack receipt"
-    | Ok (Some (row,body)) when raw && Option.fold ~none:false
-        ~some:(fun context -> Lane_webhook_cloudevent.mode context = Binary) row.cloud_event ->
+    | Ok (Some (row,body)) when raw && (match row.context with
+        | Lane_webhook_wire.Cloud_event context -> Lane_webhook_cloudevent.mode context = Binary
+        | Plain | Github_event _ -> false) ->
         H.Response.bytes ~content_type:"application/octet-stream"
           ~headers:["cache-control","no-store";"x-content-type-options","nosniff";
                     "content-disposition","attachment"] body reqd

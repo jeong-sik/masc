@@ -380,6 +380,7 @@ For automatic Linear registration the host supplies the key directly.
 
 | Sender | Inbound protocol | What to configure |
 | --- | --- | --- |
+| [GitHub](https://docs.github.com/en/webhooks/webhook-events-and-payloads#delivery-headers), Gitea, Forgejo | `github_v1` | Use the webhook secret for `X-Hub-Signature-256`. A delivery must name its event in `X-GitHub-Event`; the receipt and Keeper evidence carry it as `github_event`, because the body does not say which event it is. The signature covers the body only, so the event name is as trustworthy as the delivery ID. |
 | [Vercel](https://vercel.com/docs/headers/request-headers#x-vercel-signature) | `vercel_v1` | Use the Webhook Secret for `X-Vercel-Signature`. The signed event ID distinguishes deployments. This profile only receives events. |
 | [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/) | `hmac_sha256_v1` | Supply the integration's Client Secret for `Sentry-Hook-Signature`. A delivery ID header takes precedence over a top-level `id`. Nested issue IDs do not name deliveries. |
 | Shopify | `hmac_sha256_v1` | Supply the app's Client Secret for `X-Shopify-Hmac-Sha256`. |

@@ -100,7 +100,7 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
           let* row,acceptance = S.admit ~config ~origin ~observed_at:now
-              ~source:(S.Sender authenticated.delivery) ~cloud_event:authenticated.cloud_event ~body
+              ~source:(S.Sender authenticated.delivery) ~context:authenticated.context ~body
             |> Result.map_error (admission_error ~base_path ~connection ~now) in
           External_activity_capture.webhook ~base_path ~connection
             ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
@@ -160,15 +160,16 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
         Ok payload
   in
   let body = Yojson.Safe.to_string wire_json in
-  let* cloud_event = match connection.protocol with
+  (* A test signal comes from masc, so it names no GitHub event. *)
+  let* context = match connection.protocol with
     | Cloudevents_v1 | Cloudevents_hmac_v1 ->
         Lane_webhook_cloudevent.decode ~allow_binary:false
           ~headers:["Content-Type","application/cloudevents+json"] ~body
-        |> Result.map (fun (context,_) -> Some context)
+        |> Result.map (fun (context,_) -> Lane_webhook_wire.Cloud_event context)
         |> Result.map_error (fun reason -> Invalid_payload reason)
     | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
     | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 ->
-        Ok None
+        Ok Lane_webhook_wire.Plain
   in
   let now = Time_compat.now () in
   if not (String.is_valid_utf_8 body) then begin
@@ -197,7 +198,7 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
       configuration_revision = connection.configuration_revision;
     } in
     let* row, acceptance =
-      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~cloud_event ~body
+      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~context ~body
       |> Result.map_error (admission_error ~base_path ~connection ~now)
     in
     External_activity_capture.webhook ~base_path ~connection

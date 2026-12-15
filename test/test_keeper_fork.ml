@@ -435,6 +435,30 @@ let workspace db _ _ =
     check "original revision still held" ((find second own.id).phase = Waiting)) ()
 ;;
 
+let publication () =
+  let directory = Filename.temp_dir "fork-publication-" "" in
+  let path = Filename.concat directory "keeper-forks.sqlite3" in
+  let touch name =
+    Unix.close (Unix.openfile name [O_CREAT;O_EXCL;O_WRONLY;O_CLOEXEC] 0o600) in
+  Fun.protect ~finally:(fun () ->
+    Sys.readdir directory |> Array.iter (fun name -> Sys.remove (Filename.concat directory name));
+    Unix.rmdir directory)
+    (fun () ->
+       (* A stopped initializer did not take the authoritative name. *)
+       touch (Filename.concat directory ".keeper-forks-init-interrupted.sqlite3");
+       check "unfinished staging is not a journal" (not (ok (S.exists ~directory)));
+       let create_store () = S.open_store ~directory in
+       let a = Domain.spawn create_store in
+       let b = create_store () in
+       let left = ok (Domain.join a) and right = ok b in
+       let row = create left (input "one") in
+       check "both writers opened the same complete journal" ((find right row.id).id = row.id);
+       Unix.rename path (path ^ ".retired");
+       touch path;
+       check "a truncated journal cannot become a fresh one" (Result.is_error (create_store ()));
+       check "the truncated file remains for diagnosis" ((Unix.stat path).st_size = 0))
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
@@ -448,7 +472,8 @@ let () =
                    case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];
-    "journal", [case "panel source across lifetimes" panel_replay;
+    "journal", [Alcotest.test_case "atomic initialization and recovery" `Quick publication;
+                case "panel source across lifetimes" panel_replay;
                 case "racing claims and origin ownership" concurrent;
                 case "reverse completion and durable pockets" ordering;
                 case "uncertain remote effect after restart" recovery;

@@ -145,7 +145,7 @@ let test_effect review_required model reply expected db =
     let closed state = `Assoc (("state",`String state) :: identity) in
     let evidence x = Station.closure_evidence invitation completed x in
     check bool "ambiguous reply holds the resource" true (S.held completed);
-    check bool "wait during review" true
+    check bool "a send response is not an inbox script reference" true
       (Option.is_none (evidence (rewrite (closed "open") "reply_script" review)));
     check bool "do not trust a bare answered flag" true (Option.is_none (evidence (closed "answered")));
     check bool "different guest" true
@@ -156,6 +156,36 @@ let test_effect review_required model reply expected db =
   | _ -> fail "unexpected effect classification"
 ;;
 
+let test_lost_review state db =
+  let payload = current ~review:true () in
+  let old = admit db payload in
+  let claim () = stored (S.claim db ~keeper ~trace:"life" ~slots:2 ~now:1.) in
+  let change row update = stored (S.change db ~now:2. row update) in
+  let active = Option.get (claim ()) in
+  let pending = change active (Begin_effect (draft accept, Authorized)) in
+  let uncertain = change pending (Writer_exited "lost response") in
+  let receipt = Option.get (S.receipt uncertain) in
+  let joined = change uncertain (Acknowledge receipt) in
+  let p = match old.input.source with Panel p -> p | _ -> fail "missing invitation" in
+  let next = {old.input with parent="evt-2";
+      source=Panel {p with event="evt-2"; ask="second"}} in
+  ignore (stored (S.submit db ~now:3. next));
+  check bool "thread held" true (Option.is_none (claim ()));
+  let script = `Assoc ["script_id",`String "script"; "revision",`Int 1; "state",`String state] in
+  let readback = `Assoc (identity @ ["state",`String "open"; "reply_script",script]) in
+  let evidence = Station.closure_evidence invitation joined in
+  List.iter (fun payload ->
+    check bool "no premature release" true (Option.is_none (evidence payload)))
+    [rewrite readback "ask_id" (`String "another");
+     rewrite readback "question_revision" (`String "r1");
+     rewrite readback "reply_script" (rewrite script "revision" (`Int 0));
+     rewrite readback "reply_script" (rewrite script "state" (`String "unknown"))];
+  let closed = change joined (Destination_closed (Option.get (evidence readback))) in
+  check bool "lost response remains uncertain" true
+    (closed.phase = joined.phase && S.receipt closed = Some receipt);
+  check string "the next invitation can run" (F.id next) (Option.get (claim ())).id
+;;
+
 let () =
   let case name f = test_case name `Quick (with_store f) in
   let declined = `Assoc (coordinates @ ["panel_delivery",original; "state",`String "declined"]) in
@@ -163,6 +193,8 @@ let () =
     ["invitation", [test_case "exact recipient and question" `Quick test_address;
                     case "drift, consent and destination" test_refusals];
      "acknowledgement", [
+       case "review commit survived response loss" (test_lost_review "in_review");
+       case "script changes own the next action" (test_lost_review "changes_requested");
        case "editor first" (test_effect true accept review (Some "in_review"));
        case "recording" (test_effect false accept recorded (Some "recorded"));
        case "decline" (test_effect true decline declined (Some "declined"));

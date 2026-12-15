@@ -1545,8 +1545,16 @@ class RadioWorker:
         # can begin without changing what anyone said.
         evidence = [{k: row[k] for k in ("id", "speaker", "text", "started_at")}
                     for row in question["thread_history"] if row["kind"] == SegmentKind.VOICE]
-        revision = identity("panel-invitation-v1", event, ask["ask_segment_id"],
-                            {**question, "thread_history": evidence})
+        basis = {**question, "thread_history": evidence}
+        # The same recorded question can start playing while the guest is
+        # answering it. Only an unreviewed answer remains eligible across
+        # that boundary. Keep the start of every earlier private source.
+        if not question["reply_review_required"]:
+            basis.pop("phase")
+            for row in evidence:
+                if row["id"] == ask["ask_segment_id"]:
+                    row.pop("started_at")
+        revision = identity("panel-invitation-v1", event, ask["ask_segment_id"], basis)
         return {**result, "question_revision": revision, "question": question}
 
     def _handle_shifts(self, actor: str | None, args: dict, mark_effect) -> dict:

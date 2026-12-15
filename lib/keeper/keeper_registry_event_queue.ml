@@ -515,6 +515,7 @@ let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stim
     let* held =
       match Keeper_event_queue.patchbay_event stimulus with
       | None -> Ok false
+      | Some source when not (Patchbay_signal.is_webhook_event_id source.pe_event_id) -> Ok false
       | Some source ->
         Keeper_fork_workspace.panel_claimed ~base_path ~keeper:name ~event:source.pe_event_id
     in

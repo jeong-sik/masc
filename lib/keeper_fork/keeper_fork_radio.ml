@@ -195,6 +195,22 @@ let closure_evidence w row payload =
     let* () = check (String.equal channel p.channel_id) "wrong radio channel" in
     let* state = text delivery "state" in
     match state with
+    | "open" when not (List.mem_assoc "question_revision" delivery
+                       || List.mem_assoc "question" delivery) ->
+      (* The desk owns the only script for this ask. The guest must now
+         revise that exact script. The old invitation can no longer be
+         used for either a fresh acceptance or a decline. This does not
+         say who submitted the script. *)
+      let* script = object_at delivery "reply_script" in
+      let* id = text script "script_id" in
+      let* status = text script "state" in
+      let* () = check (List.length script = 3
+        && (String.equal status "in_review" || String.equal status "changes_requested"))
+          "unconfirmed script status" in
+      (match List.assoc_opt "revision" script with
+       | Some (`Int n) when n > 0 ->
+         Ok (evidence p status ["script_id",`String id; "revision",`Int n])
+       | _ -> Error "invalid review revision")
     | "answered" ->
       let+ segment = text delivery "reply_segment_id" in
       evidence p state ["segment_id",`String segment]

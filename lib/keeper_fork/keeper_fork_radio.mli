@@ -33,5 +33,6 @@ val prepare :
 
 val closure_evidence :
   wire -> Keeper_fork_store.row -> Yojson.Safe.t -> string option
-(** A read can establish that the old question is closed. It cannot
-    establish who sent a particular answer or overwrite the original outcome. *)
+(** A read can establish that the old invitation no longer admits a reply,
+    including a handoff to the script desk. It cannot establish who sent
+    a particular answer or overwrite the original outcome. *)

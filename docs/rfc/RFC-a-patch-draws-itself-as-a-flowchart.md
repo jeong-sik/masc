@@ -92,7 +92,7 @@ Pele 로 패치 모양 흐름도를 그려 보았다(2026-12-15, `pele` 1.13.0, 
 선:
 
 - `layout.cables` 차례대로 하나씩 선으로 쓴다. 선 id 는 `c0`, `c1`, … 이고 k 번째 선은 k 번째 케이블이다.
-- 라벨은 랙의 잭 이름(`shortJackLabel`)으로 `<보내는 잭> → <받는 잭>` 이다. 필터가 있으면 `humanFilterLabel` 을 붙인다.
+- 라벨은 랙 소켓의 포트 이름(`shortPortLabel`)으로 `<보내는 포트> → <받는 포트>` 이다. 모듈 이름은 두 끝 노드에 이미 있어서 선에는 다시 쓰지 않는다. 필터가 있으면 `humanFilterLabel` 을 붙인다.
 - 선 모양은 둘에서 정한다. 게이트가 있는 케이블은 점선이고 라벨에 `humanGateLabel` 을 붙인다. 게이트가 없고 배치 모양이 `FEEDBACK`(서버의 `Feedback_return`)인 케이블은 굵은 선이다. 나머지는 실선이다.
 - `wake`·`exclude_actor` 는 그리지 않는다. 랙이 보인다.
 

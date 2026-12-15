@@ -755,7 +755,7 @@
       while (handoverTimer === plan && plan.read) await plan.read;
       if (handoverTimer !== plan) return;
       handoverTimer = null;
-      if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir();
+      if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir({ scheduled: true });
     }, waitMs);
   }
 
@@ -1038,13 +1038,13 @@
     return Promise.race([fetchJson(`/on-air${qs ? "?" + qs : ""}`, read.ctrl.signal), deadline]);
   }
 
-  async function readOnAir({ scheduled: periodic = false } = {}) {
+  async function readOnAir({ scheduled = false } = {}) {
     if (pageSuspended) return;
     // A poll can overtake a stalled read. Starting another timer tick
     // cannot cancel both answers on a link slower than the poll interval.
     // A real handoff, return or channel change needs a fresh observation.
-    if (!periodic) cancelAirReads();
-    else if (onAirReads.size >= 2) return;
+    if (!scheduled) cancelAirReads();
+    else if (onAirReads.size >= 2 || [...onAirReads].some(r => r.checkingChannel)) return;
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
     const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot };
@@ -1071,13 +1071,20 @@
       if (mySeq !== channelSeq || !onAirReads.has(read)) return;
       if (err && err.name === "AbortError") return;
       if (activeChannel && (err.status === 400 || err.status === 404)) {
+        if (read.seq !== onAirSeq) {
+          // Let the newer lookup settle. Otherwise every slow 404 from
+          // a closed pop-up channel could be superseded by the next poll.
+          for (const next of onAirReads) if (next.seq > read.seq) next.checkingChannel = true;
+          return;
+        }
         onAirFailures = 0;
         switchChannel("");
         return;
       }
+      // A response requested before this failure cannot establish recovery.
+      cancelAirReads(read.seq);
       onAirFailures += 1;
       if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
-        cancelAirReads(read.seq);
         forgetPlayback();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();

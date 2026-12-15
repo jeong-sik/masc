@@ -956,8 +956,13 @@ async function runAppTest() {
   ctx.fetch = (path, options) => {
     if (!path.startsWith("/on-air")) return regularFetch(path, options);
     return new Promise(resolve => {
-      const reply = (id, now) => resolve({ ok: true, status: 200, json: async () => ({ ...makeOnAir(id, id), now }) });
-      lagging.push({ reply, signal: options.signal });
+      const reply = (id, now, remaining) => {
+        const data = makeOnAir(id, id);
+        data.playing.remaining = remaining;
+        resolve({ ok: true, status: 200, json: async () => ({ ...data, now }) });
+      };
+      const fail = status => resolve({ ok: false, status });
+      lagging.push({ reply, fail, signal: options.signal });
     });
   };
   const slow1 = onAirIntervalFn();
@@ -1014,6 +1019,63 @@ async function runAppTest() {
   await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(syncCalls.at(-1).segId, "after-timeout");
   assert.strictEqual(syncCalls.at(-1).opts?.force, true);
+
+  function poll() {
+    const done = onAirIntervalFn();
+    return { ...lagging.at(-1), done };
+  }
+
+  // The tail of a delayed observation estimates a handoff. It must not
+  // cancel the newer, already travelling first words of the next speaker.
+  const tail = poll();
+  const intro = poll();
+  ctx.setTimeout = fn => { timeouts.set(fn, fn); return fn; };
+  ctx.clearTimeout = id => { if (!timeouts.delete(id)) originalClear(id); };
+  tail.reply("ending", 180, 0.25);
+  await tail.done;
+  assert.strictEqual(timeouts.size, 1);
+  for (const tick of Array.from(timeouts.values())) tick();
+  const follow = lagging.at(-1);
+  intro.reply("first-words", 183);
+  await intro.done;
+  assert.ok(!intro.signal.aborted);
+  assert.strictEqual(syncCalls.at(-1).segId, "first-words");
+  follow.reply("first-words", 184);
+  await new Promise(resolve => setImmediate(resolve));
+  ctx.setTimeout = originalTimer;
+  ctx.clearTimeout = originalClear;
+
+  // An older answer cannot turn a more recent 503 into a recovery.
+  const earlier = poll();
+  const error = poll();
+  error.fail(503);
+  await error.done;
+  earlier.reply("previous", 181);
+  await earlier.done;
+  const again = poll();
+  again.fail(503);
+  await again.done;
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  const returned = poll();
+  returned.reply("current", 201);
+  await returned.done;
+  assert.strictEqual(syncCalls.at(-1).opts?.force, true);
+
+  for (const status of [400, 404]) {
+    const stale = poll();
+    const current = poll();
+    const before = stopCalls;
+    stale.fail(status);
+    await stale.done;
+    const count = lagging.length;
+    onAirIntervalFn();
+    assert.strictEqual(lagging.length, count, "let the pending channel check finish");
+    current.reply("still-here", 202);
+    await current.done;
+    assert.strictEqual(stopCalls, before, "stale channel error cannot retune the receiver");
+    assert.ok(!current.signal.aborted);
+    assert.strictEqual(syncCalls.at(-1).segId, "still-here");
+  }
   ctx.fetch = regularFetch;
 
   // Two consecutive /on-air network failures must stop stale playback and show RECONNECTING

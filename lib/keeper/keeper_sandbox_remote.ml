@@ -135,6 +135,12 @@ type probe_completion =
   ; result : (Exec_ssh_protocol.major, string) result
   }
 
+(* Who sent a dispatch: one Keeper's lane, or a group check run. No Keeper
+   owns a check run, so check runs share one entry. *)
+type dispatcher =
+  | Keeper_dispatcher of string
+  | Check_dispatcher
+
 type shared_state =
   { semaphore : Eio.Semaphore.t
   ; probe_lock : Cross_context_mutex.t
@@ -164,8 +170,9 @@ type shared_state =
     (* One atomic latest result, plus the last comparable boot observation.
        Failures do not erase the last boot, and cannot be hidden by the
        separate protocol-negotiation cache. *)
-  ; last_dispatches : (string * dispatch_record) list Atomic.t
-    (* One most recent dispatch per Keeper, newest endpoint dispatch first. *)
+  ; last_dispatches : (dispatcher * dispatch_record) list Atomic.t
+    (* One most recent dispatch per Keeper and one for check runs, newest
+       endpoint dispatch first. *)
   }
 
 (* Runner values are rebuilt per typed dispatch, while the active-request
@@ -211,42 +218,72 @@ let shared_state ((_, _, _, _, _, max_concurrent_sessions) as identity : endpoin
       state)
 ;;
 
-type t =
-  { name : string
-  ; transport : transport
-  ; remote_root : string
-  ; env_allowlist : string list
-  ; connect_timeout_sec : int
+(* Whose requests an endpoint value sends. A Keeper's lane carries that
+   Keeper's GitHub login and commit names and is jailed below its own root. A
+   group check run (RFC "A production template brings qualified desks and
+   typed checks", D3) belongs to no Keeper: it carries neither, and each
+   request names its own root. The index keeps the Keeper-only accessors
+   total: they take [keeper_lane remote] and never see a check run. *)
+type keeper_lane = [ `Keeper_lane ]
+type check_lane = [ `Check_lane ]
+
+type keeper_identity =
+  { keeper_name : string
   ; gh_config_dir : string
   ; injected_env : (string * string) list
     (* Server-authored env beyond the two every lane injects: what the
        endpoint's runtime was given and must be told about (a guest's
        config mount). Never caller-supplied, so never under the allowlist. *)
+  }
+
+type _ principal =
+  | Keeper_principal : keeper_identity -> keeper_lane principal
+  | Check_principal : check_lane principal
+
+type 'lane remote =
+  { name : string
+  ; transport : transport
+  ; remote_root : string
+  ; env_allowlist : string list
+  ; connect_timeout_sec : int
   ; base_path : string
-  ; keeper_name : string
+  ; principal : 'lane principal
   ; identity : endpoint_identity
   ; shared : shared_state
   }
 
+type t = keeper_lane remote
+type check_box = check_lane remote
+
+let keeper (t : t) = match t.principal with Keeper_principal identity -> identity
+
+let log_keeper_name : type lane. lane remote -> string option =
+  fun t ->
+  match t.principal with
+  | Keeper_principal identity -> Some identity.keeper_name
+  | Check_principal -> None
+;;
+
 let name t = t.name
-let same_endpoint a b =
-  a.identity = b.identity && String.equal a.keeper_name b.keeper_name
-  && String.equal a.gh_config_dir b.gh_config_dir
+let same_endpoint (a : t) (b : t) =
+  let ka = keeper a and kb = keeper b in
+  a.identity = b.identity && String.equal ka.keeper_name kb.keeper_name
+  && String.equal ka.gh_config_dir kb.gh_config_dir
 let transport t = t.transport
 
 let keeper_root ~remote_root ~keeper_name =
   Filename.concat remote_root (Playground_paths.sanitize_keeper_name keeper_name)
 ;;
 
-let per_keeper_workspace_root t =
-  keeper_root ~remote_root:t.remote_root ~keeper_name:t.keeper_name
+let per_keeper_workspace_root (t : t) =
+  keeper_root ~remote_root:t.remote_root ~keeper_name:(keeper t).keeper_name
 ;;
 let keeper_control_root t = per_keeper_workspace_root t
-let gh_config_dir t = t.gh_config_dir
+let gh_config_dir t = (keeper t).gh_config_dir
 
 (* Docker receives one Keeper's mounted workdir. SSH and a microVM guest
    receive the shared endpoint volume and resolve the Keeper below it. *)
-let workspace_root t =
+let workspace_root (t : t) =
   match t.transport with
   | Docker_exec _ -> t.remote_root
   | Openssh _ | Microvm _ -> per_keeper_workspace_root t
@@ -260,10 +297,13 @@ let of_openssh ~base_path ~keeper_name (o : openssh) =
   ; remote_root
   ; env_allowlist = o.endpoint.env_allowlist
   ; connect_timeout_sec = o.endpoint.connect_timeout_sec
-  ; gh_config_dir = Filename.concat (keeper_root ~remote_root ~keeper_name) ".config/gh"
-  ; injected_env = []
   ; base_path
-  ; keeper_name
+  ; principal =
+      Keeper_principal
+        { keeper_name
+        ; gh_config_dir = Filename.concat (keeper_root ~remote_root ~keeper_name) ".config/gh"
+        ; injected_env = []
+        }
   ; identity
   ; shared = shared_state identity
   }
@@ -290,10 +330,8 @@ let of_microvm
   ; remote_root
   ; env_allowlist
   ; connect_timeout_sec
-  ; gh_config_dir
-  ; injected_env
   ; base_path
-  ; keeper_name
+  ; principal = Keeper_principal { keeper_name; gh_config_dir; injected_env }
   ; identity
   ; shared = shared_state identity
   }
@@ -357,10 +395,8 @@ let of_docker_exec
   ; remote_root
   ; env_allowlist
   ; connect_timeout_sec
-  ; gh_config_dir
-  ; injected_env
   ; base_path
-  ; keeper_name
+  ; principal = Keeper_principal { keeper_name; gh_config_dir; injected_env }
   ; identity
   ; shared = shared_state identity
   }
@@ -525,12 +561,19 @@ let wire_env t env =
    prompt for credentials must fail instead of hanging the call. The commit
    author and committer names are the Keeper's, so a commit made in any frame
    says which Keeper made it. *)
-let injected_env t =
-  let lane =
-    [ "GH_CONFIG_DIR", t.gh_config_dir; "GIT_TERMINAL_PROMPT", "0" ]
-    @ Exec_ssh_protocol.keeper_git_author_env ~keeper_name:t.keeper_name
-  in
-  lane @ List.filter (fun (name, _) -> not (List.mem_assoc name lane)) t.injected_env
+let injected_env : type lane. lane remote -> (string * string) list =
+  fun t ->
+  match t.principal with
+  | Keeper_principal keeper ->
+    let lane =
+      [ "GH_CONFIG_DIR", keeper.gh_config_dir; "GIT_TERMINAL_PROMPT", "0" ]
+      @ Exec_ssh_protocol.keeper_git_author_env ~keeper_name:keeper.keeper_name
+    in
+    lane
+    @ List.filter (fun (name, _) -> not (List.mem_assoc name lane)) keeper.injected_env
+  (* A check run is no Keeper's: it gets no GitHub login and no commit
+     names, only the rule that a prompt must fail instead of hang. *)
+  | Check_principal -> [ "GIT_TERMINAL_PROMPT", "0" ]
 ;;
 
 (* ── Result trailer ──────────────────────────────────────────────────── *)
@@ -559,28 +602,45 @@ let dispatch_overhead_sec t =
 
 let local_wall_budget t timeout_sec = dispatch_overhead_sec t +. timeout_sec
 
-let remote_cwd t cwd =
+(* Whether [path] is [root] or below it, both already normalized. *)
+let remote_path_within ~root path =
+  String.equal path root
+  || String.starts_with ~prefix:(if String.ends_with ~suffix:"/" root then root else root ^ "/") path
+;;
+
+let remote_cwd : type lane. lane remote -> request_root:string -> string -> (string, string) result =
+  fun t ~request_root cwd ->
   (* Both strings name paths on the endpoint, so cleanup is lexical only:
      resolving them against the host filesystem substitutes host symlinks and
      macOS firmlinks into a cwd the shim then cannot enter (see
      Keeper_remote_path.normalize_remote). *)
   let normalized = Keeper_remote_path.normalize_remote cwd in
-  let endpoint_root = Keeper_remote_path.normalize_remote t.remote_root in
-  let keeper_cwd lane =
-    if String.equal normalized endpoint_root
-    then Ok endpoint_root
-    else
-      Keeper_remote_path.host_to_remote ~lane ~base_path:t.base_path
-        ~remote_workspace_root:(workspace_root t) ~keeper:t.keeper_name cwd
-      |> Result.map_error Keeper_remote_path.jail_refusal_to_string
-  in
-  match t.transport with
-  | Docker_exec _ ->
+  match t.principal with
+  | Check_principal ->
+    (* The check run names remote paths itself, so nothing maps a host path:
+       the cwd is the request's root or below it. *)
     if Filename.is_relative cwd
-    then Error "docker_observe_cwd_requires_guest_absolute_path"
-    else Ok normalized
-  | Openssh _ -> keeper_cwd Keeper_remote_path.Ssh_endpoint
-  | Microvm _ -> keeper_cwd Keeper_remote_path.Microvm_guest
+    then Error "check_run_cwd_requires_remote_absolute_path"
+    else if remote_path_within ~root:(Keeper_remote_path.normalize_remote request_root) normalized
+    then Ok normalized
+    else Error (Printf.sprintf "check_run_cwd_outside_request_root: %s" normalized)
+  | Keeper_principal keeper ->
+    let endpoint_root = Keeper_remote_path.normalize_remote t.remote_root in
+    let keeper_cwd lane =
+      if String.equal normalized endpoint_root
+      then Ok endpoint_root
+      else
+        Keeper_remote_path.host_to_remote ~lane ~base_path:t.base_path
+          ~remote_workspace_root:(workspace_root t) ~keeper:keeper.keeper_name cwd
+        |> Result.map_error Keeper_remote_path.jail_refusal_to_string
+    in
+    (match t.transport with
+     | Docker_exec _ ->
+       if Filename.is_relative cwd
+       then Error "docker_observe_cwd_requires_guest_absolute_path"
+       else Ok normalized
+     | Openssh _ -> keeper_cwd Keeper_remote_path.Ssh_endpoint
+     | Microvm _ -> keeper_cwd Keeper_remote_path.Microvm_guest)
 ;;
 
 (* A transport that failed on its own, before or instead of the shim. OpenSSH
@@ -672,12 +732,12 @@ let warn_on_release_skew t release =
   | Some release when String.equal release Build_version.current -> ()
   | Some release ->
     Log.Keeper.warn
-      ~keeper_name:t.keeper_name
+      ?keeper_name:(log_keeper_name t)
       "remote_shim_outdated: endpoint %s runs the shim from release %s and this server is %s; %s"
       t.name release Build_version.current (outdated_shim_repair t)
   | None ->
     Log.Keeper.warn
-      ~keeper_name:t.keeper_name
+      ?keeper_name:(log_keeper_name t)
       "remote_shim_outdated: endpoint %s runs a shim that does not name its \
        release (it predates the stamp) and this server is %s; %s"
       t.name Build_version.current (outdated_shim_repair t)
@@ -897,29 +957,37 @@ let lane_standing ~base_path ~keeper_name =
    (the preflight stops at it), so it counts as the lane not delivering
    whether the endpoint was unreachable or its shim speaks a protocol this
    server does not. *)
-let run_probe_recording ~force ~request_number (t : t) =
+(* A lane's standing is a Keeper's: a check run leaves every Keeper's
+   standing as it was. *)
+let set_lane_standing_for : type lane. lane remote -> lane_standing -> unit =
+  fun t standing ->
+  match t.principal with
+  | Keeper_principal keeper ->
+    set_lane_standing ~base_path:t.base_path ~keeper_name:keeper.keeper_name standing
+  | Check_principal -> ()
+;;
+
+let run_probe_recording ~force ~request_number t =
   let completion = run_probe_coalescing ~force ~request_number t in
   let at = Unix.gettimeofday () in
-  set_lane_standing
-    ~base_path:t.base_path
-    ~keeper_name:t.keeper_name
+  set_lane_standing_for t
     (match completion.result with
      | Ok _major -> Lane_answering { at }
      | Error detail -> Lane_failed { at; endpoint = t.name; detail });
   completion
 ;;
 
-let run_probe (t : t) =
+let run_probe t =
   (run_probe_recording ~force:false ~request_number:(request_probe t) t).result
 ;;
 
-let rec record_dispatch (shared : shared_state) ~keeper_name record =
+let rec record_dispatch (shared : shared_state) ~dispatcher record =
   let previous = Atomic.get shared.last_dispatches in
   let remaining =
-    List.filter (fun (name, _) -> not (String.equal name keeper_name)) previous
+    List.filter (fun (sender, _) -> sender <> dispatcher) previous
   in
-  if not (Atomic.compare_and_set shared.last_dispatches previous ((keeper_name, record) :: remaining))
-  then record_dispatch shared ~keeper_name record
+  if not (Atomic.compare_and_set shared.last_dispatches previous ((dispatcher, record) :: remaining))
+  then record_dispatch shared ~dispatcher record
 ;;
 
 (* A transport failure is the endpoint not delivering the request, and so is
@@ -935,12 +1003,16 @@ let lane_standing_of_dispatch ~endpoint = function
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
-let record_dispatch_for (t : t) record =
-  record_dispatch t.shared ~keeper_name:t.keeper_name record;
-  set_lane_standing
-    ~base_path:t.base_path
-    ~keeper_name:t.keeper_name
-    (lane_standing_of_dispatch ~endpoint:t.name record)
+let dispatcher_of : type lane. lane remote -> dispatcher =
+  fun t ->
+  match t.principal with
+  | Keeper_principal keeper -> Keeper_dispatcher keeper.keeper_name
+  | Check_principal -> Check_dispatcher
+;;
+
+let record_dispatch_for t record =
+  record_dispatch t.shared ~dispatcher:(dispatcher_of t) record;
+  set_lane_standing_for t (lane_standing_of_dispatch ~endpoint:t.name record)
 ;;
 
 let report_shared ~scope ~lane ~endpoint (shared : shared_state) =
@@ -951,14 +1023,14 @@ let report_shared ~scope ~lane ~endpoint (shared : shared_state) =
     | Endpoint_dispatch ->
       (match dispatches with [] -> None | (_, record) :: _ -> Some record)
     | Keeper_dispatch keeper_name ->
-      List.find_opt (fun (name, _) -> String.equal name keeper_name) dispatches
+      List.find_opt (fun (sender, _) -> sender = Keeper_dispatcher keeper_name) dispatches
       |> Option.map snd
   in
   { lane; endpoint; probe; last_dispatch }
 ;;
 
-let report t =
-  report_shared ~scope:(Keeper_dispatch t.keeper_name)
+let report (t : t) =
+  report_shared ~scope:(Keeper_dispatch (keeper t).keeper_name)
     ~lane:(lane_prefix t.transport) ~endpoint:t.name t.shared
 ;;
 
@@ -1003,7 +1075,7 @@ let wire_major t =
      | Ok major -> major
      | Error detail ->
        Log.Keeper.info
-         ~keeper_name:t.keeper_name
+         ?keeper_name:(log_keeper_name t)
          "%s probe before the first dispatch failed; framing v%d: %s"
          (lane_prefix t.transport)
          Exec_ssh_protocol.protocol_version
@@ -1181,7 +1253,7 @@ module Stdio_request = struct
         ; "env_allowlist", strings_json endpoint.env_allowlist
         ; "connect_timeout_sec", `Int endpoint.connect_timeout_sec
         ; "max_concurrent_sessions", `Int max_concurrent_sessions
-        ; "gh_config_dir", `String endpoint.gh_config_dir
+        ; "gh_config_dir", `String (keeper endpoint).gh_config_dir
         ; "injected_env_sha256", `String (json_sha256 injected)
         ])
 
@@ -1194,7 +1266,7 @@ module Stdio_request = struct
         Guest_binding { socket; uid = expected.uid; gid = expected.gid; connect_budget_sec }
     in
     { bound_base_path = endpoint.base_path
-    ; bound_keeper_name = endpoint.keeper_name
+    ; bound_keeper_name = (keeper endpoint).keeper_name
     ; frame_sha256 = sha256 frame
     ; frame_bytes = String.length frame
     ; payload_argv = request.argv
@@ -1670,7 +1742,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       in
       let stdin = Option.value stdin_content ~default:"" in
       let cwd = match cwd with Some cwd -> cwd | None -> request_root in
-      (match remote_cwd t cwd with
+      (match remote_cwd t ~request_root cwd with
        | Error error -> transport_failed ~failure:Transport_failed error
        | Ok cwd ->
       Eio.Switch.run (fun sw ->
@@ -1909,6 +1981,41 @@ let runner ?stdout_mode ?mode ?on_receipt ?deadline ~timeout_sec t =
     ~request_root:(workspace_root t) ~timeout_sec t
 ;;
 
+let of_check_box ~base_path (o : openssh) : check_box =
+  let identity = openssh_identity ~base_path o in
+  { name = o.endpoint.name
+  ; transport = Openssh o
+  ; remote_root = o.endpoint.remote_root
+  ; env_allowlist = o.endpoint.env_allowlist
+  ; connect_timeout_sec = o.endpoint.connect_timeout_sec
+  ; base_path
+  ; principal = Check_principal
+  ; identity
+  ; shared = shared_state identity
+  }
+;;
+
+let check_box_remote_root (t : check_box) = t.remote_root
+
+(* A check run's requests are jailed below the endpoint root it was declared
+   with, never above it. Each request names its own root: making and
+   removing a run's folder happens at the endpoint root, the run itself in
+   its folder. *)
+let check_box_runner ?stdout_mode ?on_receipt ?deadline ~request_root ~timeout_sec
+      (t : check_box) =
+  let root = Keeper_remote_path.normalize_remote t.remote_root in
+  let requested = Keeper_remote_path.normalize_remote request_root in
+  if Filename.is_relative request_root || not (remote_path_within ~root requested)
+  then
+    Error
+      (Printf.sprintf "check_run_root_outside_endpoint: %s is not %s or below it"
+         requested root)
+  else
+    Ok
+      (runner_for_root ?stdout_mode ~mode:Exec_ssh_protocol.Effect ?on_receipt ?deadline
+         ~request_root:requested ~timeout_sec t)
+;;
+
 let bootstrap_keeper_control_root ~timeout_sec t =
   match t.transport with
   | Openssh _ ->
@@ -1961,8 +2068,9 @@ type preflight_slot =
 let preflight_cache : (preflight_identity, preflight_slot) Hashtbl.t = Hashtbl.create 8
 let preflight_cache_mu = Stdlib.Mutex.create ()
 
-let preflight_cache_key t =
-  t.identity, t.keeper_name, t.gh_config_dir, t.injected_env
+let preflight_cache_key (t : t) =
+  let keeper = keeper t in
+  t.identity, keeper.keeper_name, keeper.gh_config_dir, keeper.injected_env
 ;;
 
 (* Only the registry is shared across identities. Invalidation detaches the
@@ -2029,7 +2137,7 @@ let observe_supported t =
         | None -> false)
      | Error error ->
        Log.Keeper.warn
-         ~keeper_name:t.keeper_name
+         ?keeper_name:(log_keeper_name t)
          "%s probe before an observe run failed; the request keeps the judge: %s"
          (lane_prefix t.transport)
          error;
@@ -2130,7 +2238,7 @@ type github_identity_intent =
   | Login_provisioned
   | No_login_configured
 
-let github_hosts_path t = Filename.concat t.gh_config_dir "hosts.yml"
+let github_hosts_path t = Filename.concat (gh_config_dir t) "hosts.yml"
 
 let github_identity_intent t =
   let run = runner ~timeout_sec:(preflight_timeout_sec t) t in
@@ -2232,7 +2340,7 @@ let perform_identity_preflight t =
     | Login_provisioned ->
     match
       run_preflight_command t ~error_code:"remote_github_identity_missing"
-        [ "env"; "GH_CONFIG_DIR=" ^ t.gh_config_dir; "gh"; "auth"; "status" ]
+        [ "env"; "GH_CONFIG_DIR=" ^ gh_config_dir t; "gh"; "auth"; "status" ]
     with
     | Ok _ -> Ok ()
     | Error identity_error ->

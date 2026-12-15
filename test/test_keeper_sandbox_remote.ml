@@ -1744,6 +1744,93 @@ let test_shim_refusal_preserves_its_distinct_observation () =
     ["shim-error"; "shim-error-invalid"; "shim-error-receipt"]
 ;;
 
+(* A group check run is no Keeper's: its frame carries no GitHub login and no
+   commit names, is jailed at the root the run names, and leaves a Keeper on
+   the same endpoint with no standing and no dispatch of its own. *)
+let test_check_box_requests_belong_to_no_keeper () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let cli, frame_path = make_stub ~dir:base_path ~mode:"exit3" in
+  let ssh_bin = Filename.concat base_path "ssh-protocol-stub" in
+  save ssh_bin
+    (Printf.sprintf
+       "#!/bin/sh\ncase \"$*\" in\n  *--probe*) exec %s --probe ;;\n  *) exec %s \"$@\" ;;\nesac\n"
+       (shell_quote cli) (shell_quote cli));
+  Unix.chmod ssh_bin 0o700;
+  let endpoint : Exec_ssh_endpoint.t =
+    { name = "web-checker"; host = "checker.invalid"; user = "masc"; port = 22
+    ; identity_file = "key"; known_hosts_file = "hosts"
+    ; remote_root = "/srv/masc"; connect_timeout_sec = 1
+    ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]
+    ; private_home = false; allowed_paths = [] }
+  in
+  let openssh : Keeper_sandbox_remote.openssh =
+    { endpoint; ssh_bin; identity_file = "key"; known_hosts_file = "hosts" }
+  in
+  let box = Keeper_sandbox_remote.of_check_box ~base_path openssh in
+  check string "the box keeps the declared root" "/srv/masc"
+    (Keeper_sandbox_remote.check_box_remote_root box);
+  let runner request_root =
+    Keeper_sandbox_remote.check_box_runner ~request_root ~timeout_sec:2.0 box
+  in
+  let run_root = "/srv/masc/.masc-checks/run-1" in
+  let run =
+    match runner run_root with
+    | Ok run -> run
+    | Error error -> fail error
+  in
+  let status, stdout, stderr = run_request run () in
+  check status_testable ("stub dispatch ran: " ^ stderr) (Unix.WEXITED 3) status;
+  check string "stdout" "guest-out" stdout;
+  (match Exec_ssh_protocol.decode_request (read_file frame_path) with
+   | Error error -> fail error
+   | Ok (request, _) ->
+     check string "the request is jailed at the run's folder" run_root request.remote_root;
+     check string "the default cwd is the run's folder" run_root request.cwd;
+     check (list (pair string string))
+       "no GitHub login and no commit names, then allowlisted caller env"
+       [ "GIT_TERMINAL_PROMPT", "0"; "LANG", "C" ]
+       request.env;
+     check bool "a check run writes" true (request.mode = Exec_ssh_protocol.Effect));
+  let _, _, _ = run_request run ~cwd:(Some (run_root ^ "/harness")) () in
+  (match Exec_ssh_protocol.decode_request (read_file frame_path) with
+   | Error error -> fail error
+   | Ok (request, _) ->
+     check string "a cwd below the run's folder is kept" (run_root ^ "/harness") request.cwd);
+  let refused cwd =
+    match
+      run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
+        ~argv:[ "true" ] ~env:[||] ~cwd:(Some cwd)
+    with
+    | Masc_exec.Sandbox_target.Transport_failed { reason; _ } -> reason
+    | Masc_exec.Sandbox_target.Ran _ -> fail ("a cwd outside the run's folder ran: " ^ cwd)
+  in
+  List.iter
+    (fun cwd ->
+       let reason = refused cwd in
+       check bool ("refused " ^ cwd ^ ": " ^ reason) true
+         (String.length reason > 0))
+    [ "/srv/masc"; "/srv/masc/keeper-a"; run_root ^ "/../run-2"; "harness" ];
+  List.iter
+    (fun request_root ->
+       match runner request_root with
+       | Ok _ -> fail ("a run root outside the endpoint root was accepted: " ^ request_root)
+       | Error _ -> ())
+    [ "/srv"; "/srv/masc-other"; "/srv/masc/../etc"; ".masc-checks/run-1" ];
+  (match runner "/srv/masc" with
+   | Ok _ -> ()
+   | Error error -> fail ("the endpoint root itself is a run root: " ^ error));
+  check bool "the check run left no Keeper a standing" true
+    (Option.is_none
+       (Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a"));
+  let report scope = Keeper_sandbox_remote.report_openssh ~scope ~base_path openssh in
+  check bool "the endpoint shows the check run's dispatch" true
+    (Option.is_some (report Keeper_sandbox_remote.Endpoint_dispatch).last_dispatch);
+  check bool "no Keeper on the endpoint is shown the check run's dispatch" true
+    (Option.is_none
+       (report (Keeper_sandbox_remote.Keeper_dispatch "keeper-a")).last_dispatch)
+;;
+
 let test_openssh_observation_reads_the_dispatch_cache () =
   with_eio @@ fun () ->
   let base_path = temp_dir () in
@@ -2184,6 +2271,8 @@ let () =
               test_the_lane_status_names_a_shim_from_another_release
           ; test_case "SSH observation reads the dispatch cache" `Quick
               test_openssh_observation_reads_the_dispatch_cache
+          ; test_case "check box requests belong to no Keeper" `Quick
+              test_check_box_requests_belong_to_no_keeper
           ; test_case "shared SSH dispatches belong to their Keepers" `Quick
               test_shared_openssh_dispatches_belong_to_their_keepers
           ; test_case "lane error codes" `Quick test_lane_error_codes

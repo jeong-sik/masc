@@ -12,9 +12,10 @@ type invocation
 type outcome = private
   { invocation : invocation
   ; provider_returned_at : float option
-      (** Wall time of the last protocol return in the final capacity
-          attempt, before any client cleanup. A local refusal, a stopped
-          ACP prompt or an exception can have no such observation. *)
+      (** Wall time of the selected response in the last capacity
+          attempt, before client cleanup. If the ACP host stops the turn,
+          this is when the watcher saw the stop, before cancellation.
+          A local refusal or an exception can lack an observation. *)
   ; quota_reset_at : float option
       (** A typed absolute reset, in the same clock as [provider_returned_at].
           Relative HTTP retry hints are handled separately. *)

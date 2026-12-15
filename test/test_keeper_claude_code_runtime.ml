@@ -3517,6 +3517,23 @@ let test_a_429_after_an_allowed_event_is_a_turn_failure () =
            (Route.route_class_label route) (Agent_core.Error.to_string error)))
 ;;
 
+let test_unrepresentable_reset_is_undated () =
+  let milliseconds = an_hour_from_now () * 1000 in
+  run_refused_autonomous_cycle
+    [ Emit (rate_limit_event ~status:"rejected" milliseconds); Emit quota_result ]
+    (fun ~base_path:_ ~keeper_name:_ _ ->
+       let scope =
+         match Runtime.quota_scope_of_runtime_id "claude.claude" with
+         | Some scope -> scope
+         | None -> fail "the fixture did not register its quota scope"
+       in
+       match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+       | Some { rest = Observed_until _; _ } -> ()
+       | Some { rest = Reset_stated at; _ } ->
+         failf "an unrepresentable date pinned the entire account until %.0f" at
+       | None -> fail "the rejection lost the spent quota")
+;;
+
 (* An ungranted built-in tool call ran before the refusal, so the attempt is
    fenced ([Effect_attempted]) and a dated quota refusal must not rest it.
    (#54349 narrowed the effect fence so partial response text without tool calls
@@ -8363,6 +8380,8 @@ let () =
             (test_dated_quota_refusal_rests_the_keeper 3600)
         ; test_case "a weekly CLI reset survives the retry hint cap" `Quick
             (test_dated_quota_refusal_rests_the_keeper 604800)
+        ; test_case "an unrepresentable reset leaves the quota undated" `Quick
+            test_unrepresentable_reset_is_undated
         ; test_case "a 429 after an allowed event is a turn failure" `Quick
             test_a_429_after_an_allowed_event_is_a_turn_failure
         ; test_case "only a spent window is a hard quota" `Quick

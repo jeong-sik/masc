@@ -623,7 +623,7 @@ let account_refusal_read_of_report (report : Runtime_provider_usage_window.repor
       List.filter_map
         (fun (window : Runtime_provider_usage_window.window) ->
            if Option.equal String.equal window.limit_id limit_id
-           then Some window.resets_at
+           then Some (Runtime_provider_usage_window.reset_for_routing window.resets_at)
            else None)
         spent
     in

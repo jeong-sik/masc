@@ -2073,6 +2073,10 @@ let test_only_gating_windows_explain_a_refusal () =
     "spent until 1790300000"
     (refusal_read Usage.decode_codex_rate_limits_read
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":null},"codex_other":{"primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790900000},"secondary":null}}}|});
+  check string "an unrepresentable Codex date leaves the refusal undated"
+    "spent without reset"
+    (refusal_read Usage.decode_codex_rate_limits_read
+       {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000000}}}|});
   check string "two spent windows of one Codex limit rest until the later reset"
     "spent until 1790900000"
     (refusal_read Usage.decode_codex_rate_limits_read
@@ -2374,6 +2378,8 @@ let test_scope_room_when_every_window_must_be_spent () =
     [ gating ~role:Usage.Counts_other_use spent
     ; gating ~role:Usage.Unclassified_limit spent
     ];
+  read "an unrepresentable reset cannot pin a spent account" Usage.Spent_without_reset
+    [ gating ~resets_at:(in_one_hour * 1000) spent ];
   read "one spent window with its reset ahead" (Usage.Spent_until hour)
     [ gating ~resets_at:in_one_hour spent ];
   read "the first reset is when some window has room again" (Usage.Spent_until hour)

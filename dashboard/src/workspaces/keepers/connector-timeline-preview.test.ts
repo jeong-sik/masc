@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
+import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ConnectorTimeline } from './connector-timeline'
 import { connectorCalls, type TimelineCall, type TimelineSource } from './connector-timeline-model'
@@ -28,6 +29,7 @@ describe('Timeline output provenance', () => {
   beforeEach(() => { authSession.value = makeSignedInSession({ role: 'admin' }) })
   afterEach(() => {
     cleanup()
+    resetPortraitCacheForTests()
     resetAuthStateForTests()
     vi.unstubAllGlobals()
   })
@@ -57,6 +59,13 @@ describe('Timeline output provenance', () => {
 
   it('releases folded reads to the requested result and keeps other expanded results alive', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
+    // The result reader below owns the tool reads. A missing Keeper portrait
+    // must leave the timeline interactive without touching a live server.
+    const reads = new Set<string>()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      reads.add(new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname)
+      return new Response(null, { status: 404 })
+    })
     const source: TimelineSource = { name: 'demo', ownership: { kind: 'operator' },
       connections: [{ providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }] }
     const rows = connectorCalls(source, Array.from({ length: 6 }, (_, i) => ({
@@ -93,6 +102,8 @@ describe('Timeline output provenance', () => {
     fireEvent.click(view.getAllByRole('button', { name: '결과 닫기' })[0]!)
     expect(active.get('rev0')?.aborted).toBe(true)
     expect(active.get('rev1')?.aborted).toBe(false)
+    expect([...reads]).toEqual(['/api/v1/keepers/demo/portrait.png'])
+    expect(view.getAllByRole('button', { name: 'demo Keeper만 보기' })[0]?.textContent).toContain('DE')
     scope.abort()
   })
 

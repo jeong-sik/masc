@@ -234,6 +234,13 @@ outside this view.
   Tool decision history starts when recording is enabled. A full queue or a
   failed write can leave gaps. Select **이전 도구 결정 더 보기** for an older page.
 
+When a result includes multiple states or log levels, the strip above the cards
+shows counts and proportions for the received page. Select a state such as
+Datadog **Warn** to open its rows in a table. Select **필터 해제** to restore
+the full page. Keyboard focus moves to **필터 해제** when you filter, then
+returns to **표** when you clear the filter. If only one item remains, focus
+returns to its result.
+
 #### When a connected tool asks for more input
 
 1. Select **응답 대기** and find **MCP 입력** in the service column. Check the

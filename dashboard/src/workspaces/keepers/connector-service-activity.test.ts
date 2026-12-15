@@ -30,6 +30,71 @@ describe('Service activity in original results', () => {
     })
   })
 
+  it('opens the selected monitor state across the received page, including rows beyond the preview', () => {
+    const result = items('datadog_search_datadog_monitors', [
+      { id: 1, name: 'API', status: 'OK' }, { id: 2, name: 'Mobile', status: 'Warn' },
+      { id: 3, name: 'Server', status: 'OK' }, { id: 4, name: 'Queue', status: 'Warn' },
+    ])
+    const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}>원문<//>`)
+    const warn = view.getByRole('button', { name: '“Warn” 2건 표로 보기' })
+    warn.focus()
+    fireEvent.click(warn)
+    const clear = view.getByRole('button', { name: '필터 해제' })
+    expect(document.activeElement).toBe(clear)
+    expect(document.getElementById(clear.getAttribute('aria-describedby')!)?.textContent).toContain('“Warn”')
+    expect(view.getByRole('table').textContent).toContain('Queue')
+    expect(view.getByRole('table').textContent).toContain('Mobile')
+    expect(view.getByRole('table').textContent).not.toContain('Server')
+    fireEvent.click(clear)
+    expect(document.activeElement).toBe(view.getByRole('radio', { name: '표' }))
+    expect(view.getByRole('table').textContent).toContain('Server')
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
+    expect(view.getByRole('button', { name: '“OK” 2건 표로 보기' })).toBeTruthy()
+  })
+
+  it('distinguishes a real status named 값 없음 from missing status in the visible summary and table', () => {
+    const result = items('linear_list_issues', { issues: [
+      { identifier: 'A-1', title: 'Ready', state: { name: '값 없음' } },
+      { identifier: 'A-2', title: 'Unknown' },
+    ] })
+    const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true} />`)
+    const literal = view.getByRole('button', { name: '“값 없음” 1건 표로 보기' })
+    const missing = view.getByRole('button', { name: '값 없음 1건 표로 보기' })
+    expect(literal.textContent).not.toBe(missing.textContent)
+    fireEvent.click(literal)
+    expect(view.getByRole('table').textContent).toContain('A-1')
+    expect(view.getByRole('table').textContent).not.toContain('A-2')
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
+    fireEvent.click(view.getByRole('button', { name: '값 없음 1건 표로 보기' }))
+    expect(view.getByRole('table').textContent).toContain('A-2')
+    expect(view.getByRole('table').textContent).not.toContain('A-1')
+  })
+
+  it('uses incident urgency when the page has one state but multiple urgency levels', () => {
+    const result = items('pagerduty_list_incidents', { incidents: [
+      { id: '1', title: 'CDN', status: 'triggered', urgency: 'low' },
+      { id: '2', title: 'Database', status: 'triggered', urgency: 'high' },
+    ] })
+    const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}>원문<//>`)
+    fireEvent.click(view.getByRole('button', { name: '“high” 1건 표로 보기' }))
+    expect(view.getByRole('table').textContent).toContain('Database')
+    expect(view.getByRole('table').textContent).not.toContain('CDN')
+  })
+
+  it('filters PRs by the recorded state and retains the two branch names when the cards return', () => {
+    const result = items('github_list_pull_requests', [
+      { number: 14, title: 'Navigation', state: 'open', draft: true, head: { ref: 'feat/nav' }, base: { ref: 'main' } },
+      { number: 15, title: 'Typography', state: 'closed', merged: true },
+    ])
+    const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}>원문<//>`)
+    fireEvent.click(view.getByRole('button', { name: '“draft” 1건 표로 보기' }))
+    expect(view.getByRole('table').textContent).toContain('Navigation')
+    expect(view.getByRole('table').textContent).not.toContain('Typography')
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
+    expect(view.getByText('feat/nav')).toBeTruthy()
+    expect(view.getByText('main')).toBeTruthy()
+  })
+
   it('accepts only a complete empty search or matching TSV export from the recorded operation', () => {
     const query = 'datadog_aggregate_events'
     const tsv = '<METADATA>\n  <total_buckets>2</total_buckets>\n</METADATA>\n<TSV_DATA>\nservice\tn\nweb\t2\napp\t0\n</TSV_DATA>'

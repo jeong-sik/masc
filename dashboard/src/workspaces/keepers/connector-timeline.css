@@ -1,13 +1,16 @@
 .kp-scroll-pane.ct-pane { padding: 0; }
 .ct-pane > .ct-view { flex: 1 0 auto; }
-.ct-view {
-  --ct-gap: clamp(12px, 2.6vw, 48px);
+/* The wide reader moves its results outside the timeline DOM. */
+.ct-view, .connector-window .connector-results[data-in-timeline] {
   --ct-ink: var(--fg-1);
   --ct-rule: color-mix(in srgb, var(--line-1) 60%, transparent);
   --ct-wash: color-mix(in srgb, var(--fg-1) 3%, var(--bg-1));
   --ct-fill: color-mix(in srgb, var(--fg-1) 7%, var(--bg-1));
   --ct-muted: var(--fg-2);
   --ct-active: color-mix(in srgb, var(--info-fg) 9%, var(--bg-1));
+}
+.ct-view {
+  --ct-gap: clamp(12px, 2.6vw, 48px);
   --identity-mark-size: 18px;
   background: var(--bg-1);
   color: var(--ct-ink);

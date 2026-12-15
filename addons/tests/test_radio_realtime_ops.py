@@ -3772,6 +3772,49 @@ async function run() {
   assert.strictEqual(els.get("sse-state").textContent, "LIVE PUSH");
   assert.strictEqual(els.get("sse-pill").hidden, false);
 
+  // Queue updates can arrive more often than a slow snapshot. Keep both
+  // in-flight reads alive and take one fresh sample after the last update.
+  const oldFetch = ctx.fetch;
+  const delays = new Map(), pending = [];
+  ctx.setTimeout = (fn, ms) => { delays.set(fn, ms); return fn; };
+  ctx.clearTimeout = fn => delays.delete(fn);
+  ctx.fetch = (path, options) => {
+    if (!path.startsWith("/on-air")) return oldFetch(path, options);
+    return new Promise(resolve => pending.push({
+      signal: options.signal,
+      reply(title) {
+        resolve({ ok: true, json: async () => ({
+          channel: { id: "main", name: "Main" }, state: "live", show: { title: "Talk", start: 100 },
+          playing: { id: title, kind: "voice", title, duration: 20, elapsed: 1 }, reactions: {},
+        }) });
+      },
+    }));
+  };
+  function cue(reason) {
+    openedSources[0].emit("cue", { data: JSON.stringify({ category: "playback", reason }) });
+    const [tick] = [...delays].find(([, ms]) => ms === 150);
+    delays.delete(tick);
+    tick();
+  }
+  for (const reason of ["station_buffer", "interval_ready", "panel_reply", "speak"]) cue(reason);
+  assert.strictEqual(pending.length, 2);
+  assert.ok(!pending[0].signal.aborted && !pending[1].signal.aborted);
+  pending[0].reply("On air");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "On air");
+  assert.strictEqual(pending.length, 3, "run one trailing refresh");
+  cue("segment_start");
+  assert.ok(pending[1].signal.aborted && pending[2].signal.aborted);
+  pending[1].reply("stale");
+  pending[2].reply("stale");
+  pending[3].reply("New voice");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "New voice");
+  assert.strictEqual(delays.size, 0);
+  ctx.fetch = oldFetch;
+  ctx.setTimeout = setTimeout;
+  ctx.clearTimeout = clearTimeout;
+
   // P1-5 regression: reaction SSE updates DOM directly without calling /on-air
   const beforeReact = onAirCalls;
   openedSources[0].emit("cue", {
@@ -3878,6 +3921,16 @@ async function run() {
   // A new station has no usable snapshot until its first successful response.
   const oldPost = react.click();
   await turn();
+  openedSources[0].emit("error", {});
+  holdAir = true;
+  const oldChannel = ctx.RadioPlayer.ended();
+  await turn();
+  const olderBody = releaseAir;
+  const lastPoll = intervals[3000]();
+  await turn();
+  const newerBody = releaseAir;
+  assert.notStrictEqual(olderBody, newerBody);
+  holdAir = false;
   failNext = true;
   els.get("channels").children[1].click();
   assert.strictEqual(openedSources[0].closed, true);
@@ -3888,6 +3941,12 @@ async function run() {
   await turn();
   assert.strictEqual(openedSources[1].url, "/events?ch=next");
   openedSources[1].emit("hello", {});
+  const beforeLate = synced.length;
+  newerBody();
+  olderBody();
+  await Promise.all([lastPoll, oldChannel]);
+  assert.strictEqual(synced.length, beforeLate, "neither body can restore the previous station");
+  assert.strictEqual(els.get("np-title").textContent, "");
   releaseReact();
   await oldPost;
   assert.strictEqual(els.get("rc-enjoy").textContent, "0");

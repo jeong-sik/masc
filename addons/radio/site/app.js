@@ -9,6 +9,7 @@
   const SCRIPT_PAGE_SIZE = 20;
   const SCRIPT_WINDOW_SIZE = 200;
   const ON_AIR_FAIL_STOP_THRESHOLD = 2;
+  const ON_AIR_TIMEOUT_MS = 12000;
 
   const params = new URLSearchParams(window.location.search);
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
@@ -20,7 +21,7 @@
   let scriptRequest = null;
   let discoverSeq = 0;
   let activeAbort = null;
-  let onAirAbort = null;
+  const onAirReads = new Set();
   let stationAbort = null;
   let onAirFailures = 0;
   let currentSlotStart = null;
@@ -46,6 +47,7 @@
   let sseReconnectDelay = 1500;
   let sseRefreshTimer = null;
   let ssePlaylistPending = false;
+  let sseAirPending = false;
   let pageSuspended = false;
   let reactionPushSeq = 0;
 
@@ -88,11 +90,16 @@
 
   function scheduleSseRefresh(mySeq, reason) {
     if (reason === "segment_start" || reason === "segment_end") ssePlaylistPending = true;
+    // Queue and buffer updates leave the current audio valid. An actual
+    // handoff or control change still invalidates every earlier snapshot.
+    if (!["station_buffer", "interval_ready", "panel_backchannel", "panel_reply", "speak", "play_track"].includes(reason)) {
+      cancelAirReads();
+    }
     if (sseRefreshTimer) return;
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
-      refreshOnAir({ segmentCue: ssePlaylistPending });
+      refreshOnAir({ scheduled: true, cue: true, segmentCue: ssePlaylistPending });
       if (ssePlaylistPending) {
         ssePlaylistPending = false;
         refreshPlaylist(null);
@@ -287,12 +294,12 @@
     stationSeq += 1;
     playlistSeq += 1;
     onAirFailures = 0;
-    for (const ctrl of [activeAbort, onAirAbort, stationAbort]) {
+    cancelAirReads();
+    for (const ctrl of [activeAbort, stationAbort]) {
       if (ctrl) {
         try { ctrl.abort(); } catch (_) {}
       }
     }
-    onAirAbort = null;
     stationAbort = null;
     forgetPlayback();
     activeAbort = new AbortController();
@@ -751,10 +758,11 @@
     plan.handle = window.setTimeout(async () => {
       // Let the cue read replace this plan. If it failed or returned the
       // same old cut, the boundary check is still due.
+      plan.fired = true;
       while (handoverTimer === plan && plan.read) await plan.read;
       if (handoverTimer !== plan) return;
       handoverTimer = null;
-      if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir();
+      if (!pageSuspended && plan.channelSeq === channelSeq) refreshOnAir({ scheduled: true, cue: true });
     }, waitMs);
   }
 
@@ -1003,12 +1011,13 @@
     }
   }
 
-  function refreshOnAir({ segmentCue = false } = {}) {
+  function refreshOnAir(options = {}) {
     // Once a cue owns this cut, follow any read that replaces it. A queue
     // update or a regular poll can also supersede the in-flight request.
     const plan = handoverTimer;
-    const read = readOnAir();
-    if (plan && (segmentCue || plan.read)) {
+    const before = onAirSeq;
+    const read = readOnAir(options);
+    if (plan && before !== onAirSeq && (options.segmentCue || plan.read)) {
       plan.read = read;
       read.finally(() => {
         if (plan.read === read) plan.read = null;
@@ -1017,22 +1026,51 @@
     return read;
   }
 
-  async function readOnAir() {
+  function cancelAirReads(before = Infinity) {
+    if (before === Infinity) sseAirPending = false;
+    for (const read of onAirReads) {
+      if (read.seq >= before) continue;
+      onAirReads.delete(read);
+      window.clearTimeout(read.timer);
+      read.ctrl.abort();
+    }
+  }
+
+  function readAir(read) {
+    const qs = channelQuery();
+    const deadline = new Promise((_, reject) => {
+      read.timer = window.setTimeout(() => {
+        reject(new TypeError("The current programme did not arrive in time"));
+        read.ctrl.abort();
+      }, ON_AIR_TIMEOUT_MS);
+    });
+    return Promise.race([fetchJson(`/on-air${qs ? "?" + qs : ""}`, read.ctrl.signal), deadline]);
+  }
+
+  async function readOnAir({ scheduled = false, cue = false } = {}) {
+    if (pageSuspended) return;
+    // A poll can overtake a stalled read. Starting another timer tick
+    // cannot cancel both answers on a link slower than the poll interval.
+    // A real handoff, return or channel change needs a fresh observation.
+    if (!scheduled) cancelAirReads();
+    else if (onAirReads.size >= 2 || [...onAirReads].some(r => r.checkingChannel)) {
+      if (cue) sseAirPending = true;
+      return;
+    }
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
-    onAirSeq += 1;
-    const myOnAirSeq = onAirSeq;
-    if (onAirAbort) {
-      try { onAirAbort.abort(); } catch (_) {}
-    }
-    const ctrl = new AbortController();
-    onAirAbort = ctrl;
+    const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot };
+    onAirReads.add(read);
     let fetching = true;
     try {
-      const qs = channelQuery();
-      const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, ctrl.signal);
+      const data = await readAir(read);
       fetching = false;
-      if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
+      if (mySeq !== channelSeq || !onAirReads.has(read)) return;
+      // The server may start the later request first. Compare overlapping
+      // observations only, so a subsequent clock correction can still land.
+      if (latestSnapshot && read.snapshot !== latestSnapshot
+          && data.now < latestSnapshot.data.now) return;
+      cancelAirReads(read.seq);
       // A missed snapshot leaves the current deck playing until the stop threshold.
       const recovery = onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD ? { force: true }
         : onAirFailures > 0 ? { retryNetwork: true } : undefined;
@@ -1042,15 +1080,26 @@
       latestSnapshot = { data, receivedAt: Date.now() };
       renderOnAir(data, recovery);
     } catch (err) {
-      if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
+      if (mySeq !== channelSeq || !onAirReads.has(read)) return;
       if (err && err.name === "AbortError") return;
       if (activeChannel && (err.status === 400 || err.status === 404)) {
+        if (read.seq !== onAirSeq) {
+          // Let the newer lookup settle. Otherwise every slow 404 from
+          // a closed pop-up channel could be superseded by the next poll.
+          for (const next of onAirReads) if (next.seq > read.seq) next.checkingChannel = true;
+          return;
+        }
         onAirFailures = 0;
         switchChannel("");
         return;
       }
+      // A response requested before this failure cannot establish recovery.
+      cancelAirReads(read.seq);
       onAirFailures += 1;
       if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
+        // Two overlapping failures stop playback, but a boundary that already
+        // fired is still owed one fresh read after these requests settle.
+        if (handoverTimer?.fired) sseAirPending = true;
         forgetPlayback();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();
@@ -1066,7 +1115,11 @@
         if (stateEl) stateEl.textContent = "RECONNECTING";
       }
     } finally {
-      if (onAirAbort === ctrl) onAirAbort = null;
+      window.clearTimeout(read.timer);
+      if (onAirReads.delete(read) && sseAirPending) {
+        sseAirPending = false;
+        refreshOnAir({ scheduled: true, cue: true });
+      }
     }
   }
 
@@ -1567,10 +1620,10 @@
   window.setInterval(() => {
     // The device can exit without a station change. Check the first native
     // start on the next normal tick, then let regular snapshots follow it.
-    const checkDevice = !onAirAbort && window.RadioPlayer?.takeSoloistCheck?.();
+    const checkDevice = onAirReads.size === 0 && window.RadioPlayer?.takeSoloistCheck?.();
     if (checkDevice || !sseOpen || !lastOnAir || latestSnapshot?.data?.continuity
         || onAirFailures > 0 || (Date.now() - lastOnAirReceivedAt) >= 10000) {
-      return refreshOnAir();
+      return refreshOnAir({ scheduled: true });
     }
     return undefined;
   }, 3000);
@@ -1590,6 +1643,7 @@
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
       pageSuspended = true;
+      cancelAirReads();
       forgetPlayback();
       channelSeq += 1; // Ignore responses started before this page was cached.
       closeEvents();

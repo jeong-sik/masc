@@ -901,6 +901,7 @@ async function runAppTest() {
     clearTimeout,
     setInterval: (fn, ms) => { if (ms === 3000) onAirIntervalFn = fn; return 1; },
     RadioPlayer: {
+      setOnTrackEnded(fn) { this.ended = fn; },
       sync: (data, drift, opts) => syncCalls.push({ segId: data.playing && data.playing.id, opts }),
       stop: () => { stopCalls += 1; },
     },
@@ -947,6 +948,135 @@ async function runAppTest() {
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(els.get("np-title").textContent, "New B", "stale poll #1 must NOT overwrite seg-B");
   assert.deepStrictEqual(syncCalls.map((c) => c.segId), ["seg-B"], "stale poll #1 must NOT rewind RadioPlayer");
+
+  // With push disconnected each response can take longer than a poll.
+  // A newer poll may win, but starting it cannot starve an earlier answer.
+  const regularFetch = ctx.fetch;
+  const lagging = [];
+  ctx.fetch = (path, options) => {
+    if (!path.startsWith("/on-air")) return regularFetch(path, options);
+    return new Promise(resolve => {
+      const reply = (id, now, remaining) => {
+        const data = makeOnAir(id, id);
+        data.playing.remaining = remaining;
+        resolve({ ok: true, status: 200, json: async () => ({ ...data, now }) });
+      };
+      const fail = status => resolve({ ok: false, status });
+      lagging.push({ reply, fail, signal: options.signal });
+    });
+  };
+  const slow1 = onAirIntervalFn();
+  const slow2 = onAirIntervalFn();
+  const extra = onAirIntervalFn();
+  lagging[0].reply("slow-1");
+  await slow1;
+  assert.strictEqual(syncCalls.at(-1).segId, "slow-1", "an arriving response must reach the deck");
+  assert.ok(!lagging[0].signal.aborted);
+  assert.strictEqual(lagging.length, 2, "leave room for other station requests on this connection");
+  lagging[1].reply("slow-2");
+  await Promise.all([slow2, extra]);
+  assert.strictEqual(syncCalls.at(-1).segId, "slow-2");
+
+  // End of the current song makes earlier snapshots stale even if a
+  // periodic refresh is still reading the body.
+  const pending = onAirIntervalFn();
+  const handoff = ctx.RadioPlayer.ended();
+  assert.ok(lagging[2].signal.aborted);
+  lagging[2].reply("ended-song");
+  await pending;
+  assert.strictEqual(syncCalls.at(-1).segId, "slow-2");
+  lagging[3].reply("next-voice");
+  await handoff;
+  assert.strictEqual(syncCalls.at(-1).segId, "next-voice");
+
+  // The second HTTP request can be observed earlier by the broadcaster.
+  const left = onAirIntervalFn();
+  const right = onAirIntervalFn();
+  lagging[4].reply("live", 140);
+  await left;
+  lagging[5].reply("earlier", 125);
+  await right;
+  assert.strictEqual(syncCalls.at(-1).segId, "live");
+
+  // A broken connection must eventually release both read slots. Delivering
+  // a late response after its deadline must not replace the recovered audio.
+  const timeouts = new Map();
+  const originalTimer = ctx.setTimeout, originalClear = ctx.clearTimeout;
+  ctx.setTimeout = fn => { timeouts.set(fn, fn); return fn; };
+  ctx.clearTimeout = id => timeouts.delete(id);
+  const lost = [onAirIntervalFn(), onAirIntervalFn()];
+  for (const expire of Array.from(timeouts.values())) expire();
+  await Promise.all(lost);
+  ctx.setTimeout = originalTimer;
+  ctx.clearTimeout = originalClear;
+  assert.ok(lagging[6].signal.aborted && lagging[7].signal.aborted);
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  const after = onAirIntervalFn();
+  lagging[8].reply("after-timeout", 170);
+  await after;
+  lagging[6].reply("late-one", 150);
+  lagging[7].reply("late-two", 160);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(syncCalls.at(-1).segId, "after-timeout");
+  assert.strictEqual(syncCalls.at(-1).opts?.force, true);
+
+  function poll() {
+    const done = onAirIntervalFn();
+    return { ...lagging.at(-1), done };
+  }
+
+  // The tail of a delayed observation estimates a handoff. It must not
+  // cancel the newer, already travelling first words of the next speaker.
+  const tail = poll();
+  const intro = poll();
+  ctx.setTimeout = fn => { timeouts.set(fn, fn); return fn; };
+  ctx.clearTimeout = id => { if (!timeouts.delete(id)) originalClear(id); };
+  tail.reply("ending", 180, 0.25);
+  await tail.done;
+  assert.strictEqual(timeouts.size, 1);
+  for (const tick of Array.from(timeouts.values())) tick();
+  const follow = lagging.at(-1);
+  intro.reply("first-words", 183);
+  await intro.done;
+  assert.ok(!intro.signal.aborted);
+  assert.strictEqual(syncCalls.at(-1).segId, "first-words");
+  follow.reply("first-words", 184);
+  await new Promise(resolve => setImmediate(resolve));
+  ctx.setTimeout = originalTimer;
+  ctx.clearTimeout = originalClear;
+
+  // An older answer cannot turn a more recent 503 into a recovery.
+  const earlier = poll();
+  const error = poll();
+  error.fail(503);
+  await error.done;
+  earlier.reply("previous", 181);
+  await earlier.done;
+  const again = poll();
+  again.fail(503);
+  await again.done;
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  const returned = poll();
+  returned.reply("current", 201);
+  await returned.done;
+  assert.strictEqual(syncCalls.at(-1).opts?.force, true);
+
+  for (const status of [400, 404]) {
+    const stale = poll();
+    const current = poll();
+    const before = stopCalls;
+    stale.fail(status);
+    await stale.done;
+    const count = lagging.length;
+    onAirIntervalFn();
+    assert.strictEqual(lagging.length, count, "let the pending channel check finish");
+    current.reply("still-here", 202);
+    await current.done;
+    assert.strictEqual(stopCalls, before, "stale channel error cannot retune the receiver");
+    assert.ok(!current.signal.aborted);
+    assert.strictEqual(syncCalls.at(-1).segId, "still-here");
+  }
+  ctx.fetch = regularFetch;
 
   // Two consecutive /on-air network failures must stop stale playback and show RECONNECTING
   const stopsBefore = stopCalls;
@@ -1243,7 +1373,13 @@ async function run(tuned, scenario = null) {
     "request-submit", "req-feedback", "req-listener", "req-note",
   ].forEach(makeEl);
 
-  const scheduledTimeouts = [];
+  const scheduledTimeouts = new Set();
+  const takeTimer = (why) => {
+    assert.strictEqual(scheduledTimeouts.size, 1, why);
+    const [next] = scheduledTimeouts;
+    scheduledTimeouts.delete(next);
+    return next;
+  };
   let onTrackEnded = null;
   let onAirCalls = 0;
 
@@ -1309,8 +1445,12 @@ async function run(tuned, scenario = null) {
     Promise,
     Error,
     encodeURIComponent,
-    setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
-    clearTimeout: id => { scheduledTimeouts[id - 1].cleared = true; },
+    setTimeout: (fn, ms) => {
+      const task = { fn, ms };
+      scheduledTimeouts.add(task);
+      return task;
+    },
+    clearTimeout: task => scheduledTimeouts.delete(task),
     setInterval: () => 1,
     RadioPlayer: {
       setOnTrackEnded: (fn) => { onTrackEnded = fn; },
@@ -1388,7 +1528,8 @@ async function run(tuned, scenario = null) {
   onTrackEnded();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 2);
-  const t1 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  assert.strictEqual(scheduledTimeouts.size, 1, "the read deadline must be cleared before the handover");
+  const [t1] = scheduledTimeouts;
   if (scenario) {
     assert.ok(t1, "a live track needs a boundary read even before the next voice is announced");
     const cut = onAirResponses[1].playing.remaining;
@@ -1396,16 +1537,21 @@ async function run(tuned, scenario = null) {
     onTrackEnded();
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(onAirCalls, 3);
-    const next = scheduledTimeouts.filter(t => !t.cleared);
-    assert.strictEqual(next.length, 1);
+    const next = takeTimer("only the current handover remains");
     if (extend) {
-      assert.notStrictEqual(next[0], t1);
+      assert.notStrictEqual(next, t1);
       t1.fn(); // Already dispatched when the old timer was cancelled.
       assert.strictEqual(onAirCalls, 3);
     } else {
-      assert.strictEqual(next[0], t1);
+      assert.strictEqual(next, t1);
     }
     if (scenario.startsWith("push")) {
+      const fireCue = () => {
+        const cues = [...scheduledTimeouts].filter(timer => timer.ms === 150);
+        assert.strictEqual(cues.length, 1);
+        scheduledTimeouts.delete(cues[0]);
+        cues[0].fn();
+      };
       const fetch = ctx.fetch;
       let release;
       const reads = [];
@@ -1422,15 +1568,15 @@ async function run(tuned, scenario = null) {
         });
       };
       stream.cue({data: JSON.stringify({reason: "segment_start"})});
-      scheduledTimeouts.at(-1).fn();
-      next[0].fn();
+      fireCue();
+      next.fn();
       assert.strictEqual(reads.length, 1);
       assert.ok(!reads[0].aborted, "the predicted handover must leave the actual cue read alive");
       if (scenario === "push-again" || scenario === "push-queue") {
         const previous = release;
         const reason = scenario === "push-queue" ? "station_buffer" : "segment_start";
         stream.cue({data: JSON.stringify({reason})});
-        scheduledTimeouts.at(-1).fn();
+        fireCue();
         assert.strictEqual(reads.length, 2);
         previous();
         await new Promise(resolve => setImmediate(resolve));
@@ -1438,7 +1584,7 @@ async function run(tuned, scenario = null) {
       }
       release();
     } else {
-      next[0].fn();
+      next.fn();
     }
     await new Promise(resolve => setImmediate(resolve));
     assert.deepStrictEqual(heard, scenario === "push-late"
@@ -1446,29 +1592,28 @@ async function run(tuned, scenario = null) {
       : ["seg-t1", "seg-t1", "brief"]);
     return;
   }
+  scheduledTimeouts.delete(t1);
   assert.strictEqual(t1.ms, 1380, `expected 1380ms handoverTimer, got ${t1.ms}`);
 
   // Fire handoverTimer -> fetches Poll 3 (remaining=0.0s) -> schedules 220ms retry timer
   t1.fn();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 3);
-  const t2 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  const t2 = takeTimer("retry once when the old segment reaches zero");
   assert.strictEqual(t2.ms, 220, `expected 220ms zero-remaining retry, got ${t2.ms}`);
 
-  const priorTimers = scheduledTimeouts.length;
   t2.fn();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 4);
-  assert.strictEqual(scheduledTimeouts.length, priorTimers + 1, "poll once before a short voice can end");
-  const t3 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  const t3 = takeTimer("poll once before a short voice can end");
   assert.strictEqual(t3.ms, 220);
   t3.fn();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 5);
   if (tuned) {
-    assert.ok(scheduledTimeouts.slice(priorTimers + 1).every(t => t.ms >= 1000), "no tight retry loop during idle");
+    assert.ok(takeTimer("keep listening through idle").ms >= 1000, "no tight retry loop during idle");
   } else {
-    assert.strictEqual(scheduledTimeouts.length, priorTimers + 1, "an idle untuned channel only retries once");
+    assert.strictEqual(scheduledTimeouts.size, 0, "an idle untuned channel only retries once");
   }
 }
 

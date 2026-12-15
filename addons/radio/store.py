@@ -1882,12 +1882,42 @@ class RadioStore:
     def save_station_measurements(self, lengths: dict[str, float]):
         self.set_meta("station_durations_v1", json.dumps(lengths, allow_nan=False, sort_keys=True))
 
+    def opening_available(self, channel, start, end, now, previous_tick, duration):
+        """The first clock turn of this slot, possibly behind its timed break."""
+        stopped = self.stopped_at(channel)
+        if stopped is not None and stopped >= start:
+            return False
+        row = self.db.execute(
+            """SELECT max(CASE WHEN p.slot=?1 AND s.started_at<?5 THEN s.ends_at END) AS booked_end,
+                      max(p.slot IS NULL OR s.status<>?2) AS occupied
+               FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=?3 AND s.started_at>=?1 AND s.started_at<?4""",
+            (start, SegmentStatus.FINISHED, channel, end, start + duration),
+        ).fetchone()
+        # A delayed first tick can still catch the opening. Once the whole
+        # recording would have ended, neither a clock gap nor a restart can
+        # revive it. Only a spot begun at the transition moves that window.
+        at = row["booked_end"]
+        if at is None and (now == start or (previous_tick is not None and previous_tick < start)):
+            at = start
+        return not row["occupied"] and at is not None and at <= now < at + duration
+
+    def end_music_at(self, segment_id: str, cut: float) -> bool:
+        """Commit only an earlier end of the current instrumental, never a speech."""
+        return self.db.execute(
+            """UPDATE segments SET ends_at=?
+                 WHERE id=? AND status='playing' AND started_at<=? AND ends_at>?
+                   AND id IN (SELECT segment_id FROM station_plays WHERE segment_id=?
+                               AND category IN ('opening','signal'))""",
+            (cut, segment_id, cut, cut, segment_id),
+        ).rowcount == 1
+
     def recent_station_starts(self, channel: str, *, music: bool) -> list[str]:
         rows = self.db.execute(
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
                 LEFT JOIN interludes i ON i.segment_id=s.id
                 WHERE p.channel=? AND (p.category='original')=? AND s.started_at IS NOT NULL
-                  AND p.category!='handover'
+                  AND p.category NOT IN ('handover','opening','signal')
                   AND (i.music_at IS NULL OR i.music_at<s.ends_at)
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
         ).fetchall()
@@ -1935,7 +1965,7 @@ class RadioStore:
             end = min(end, now)
         if last["category"] in ("ad", "campaign"):
             return last["prior_seconds"]
-        if last["category"] in ("bumper", "promo", "traffic", "weather"):
+        if last["category"] in ("bumper", "promo", "traffic", "weather", "signal"):
             return last["prior_seconds"] + (end - start)
         return 0.0
 
@@ -1952,7 +1982,7 @@ class RadioStore:
             return repeat or not self._theme_played(channel, programme_key, row)
         if not row or row["started_at"] is None or row["ends_at"] is None:
             return False
-        if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
+        if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign", "signal"):
             return False
         # A preview may project the natural end of exactly the current notice.
         if playing_id is not None:
@@ -2614,6 +2644,15 @@ class RadioStore:
                 (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, cid),
             )
             return cur.rowcount
+
+    def withdraw_previous_questions(self, channel: str, start: float, now: float) -> None:
+        """Close the previous slot's invitations without paging through the inbox."""
+        self.db.execute(
+            """UPDATE panel_asks SET state=?, decline_reason='programme_changed',
+                      share_for_review=0, updated_at=?
+               WHERE channel=? AND state=? AND created_at<?""",
+            (AskState.WITHDRAWN, now, channel, AskState.OPEN, start),
+        )
 
     def expire_stale_panel_asks(
         self,

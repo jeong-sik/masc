@@ -1,4 +1,5 @@
 """End-to-end emergency music tests with an isolated schedule, reviewer and station voice."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -84,6 +85,30 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         for _ in range(2):
             self.assertEqual((await self.boundary())["title"], "bumper")
         await self.prepare()
+
+    async def test_instrumental_wait_hands_back_to_ready_reserve_instead_of_running_to_end(self):
+        await self.history()
+        body = (bytes.fromhex("fffb9000") + bytes(413)) * 2000
+        digest = hashlib.sha256(body).hexdigest()
+        root = self.home / "programme-music"
+        root.mkdir()
+        (root / (digest + ".mp3")).write_bytes(body)
+        (self.home / "programme-music.toml").write_text(f"""station_owned=true
+[[signal]]
+channel="main"
+title="Instrumental"
+bpm=60
+sha256="{digest}"
+""")
+        await self.air.music.refresh()
+        signal = await self.boundary()
+        self.assertEqual(signal["title"], "Instrumental")
+        self.now += 12.25
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["started_at"] + 13)
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
 
     async def test_one_fresh_station_intro_and_reviewed_external_song_after_real_notices(self):
         await self.history()

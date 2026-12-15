@@ -57,6 +57,7 @@ PACKAGE_FILES = (
     "models.py",
     "news_wire.py",
     "patchbay_signal.py",
+    "programme_music.py",
     "public_receiver.py",
     "radio_mcp.py",
     "reading_clock.py",

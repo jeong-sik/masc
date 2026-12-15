@@ -1009,7 +1009,7 @@ class ScriptDesk:
 
     def _next_start(self, channel: str, now: float) -> float:
         current = self.store.current_segment(channel)
-        return max(now, current["ends_at"] or now) if current else now
+        return self.air.music.next_handoff(current, now)
 
     def reconcile(self, channel: str, now: float) -> str | None:
         """Cancel stale work and identify the host waiting on the current review."""

@@ -1,0 +1,212 @@
+"""Operator-published instrumental recordings and their musical handoff points."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from enum import StrEnum
+import hashlib
+import logging
+import math
+from pathlib import Path
+import tomllib
+
+from audio_files import AudioStamp, MAX_VOICE_BYTES
+from models import FillSource, LiveConfig, SegmentKind, identity, plain, read_private_file, slug
+from voice import _atomic_write_mp3, _mp3_frame_duration, voice_stamp
+
+LOG = logging.getLogger("radio.programme_music")
+
+
+class MusicKind(StrEnum):
+    OPENING = "opening"
+    SIGNAL = "signal"
+
+
+@dataclass(frozen=True)
+class Opening:
+    hour: int
+    programme: str
+    talk_at: float
+
+
+@dataclass(frozen=True)
+class Signal:
+    beat: float
+
+
+@dataclass(frozen=True)
+class Cue:
+    channel: str
+    title: str
+    filename: str
+    stamp: AudioStamp
+    seconds: float
+    timing: Opening | Signal
+
+    @property
+    def kind(self) -> MusicKind:
+        return MusicKind.OPENING if isinstance(self.timing, Opening) else MusicKind.SIGNAL
+
+    def handoff(self, started: float, now: float) -> float:
+        if isinstance(self.timing, Opening):
+            return max(now, started + self.timing.talk_at)
+        beat = self.timing.beat
+        return max(now, started + math.ceil(max(0, now - started) / beat) * beat)
+
+
+def _positive(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError("Expected a positive, finite musical cue")
+    return float(value)
+
+
+def _recording(row, kind, directory, cache):
+    keys = {"channel", "title", "sha256"}
+    extra = {"start_hour", "programme", "talk_at"} if kind is MusicKind.OPENING else {"bpm"}
+    if not isinstance(row, dict) or set(row) != keys | extra:
+        raise ValueError("Invalid programme music entry")
+    channel, title = slug(row["channel"], "channel"), plain(row["title"], 160)
+    digest = row["sha256"]
+    if not isinstance(digest, str) or len(digest) != 64 or bytes.fromhex(digest).hex() != digest:
+        raise ValueError("Invalid programme music SHA-256")
+    audio = read_private_file(directory / (digest + ".mp3"), max_bytes=MAX_VOICE_BYTES)
+    if hashlib.sha256(audio).hexdigest() != digest:
+        raise ValueError("Programme recording does not match the approved master")
+    seconds = _mp3_frame_duration(audio, fixed=False)
+    if kind is MusicKind.OPENING:
+        hour = row["start_hour"]
+        mark = _positive(row["talk_at"])
+        if type(hour) is not int or not 0 <= hour < 24 or mark >= seconds:
+            raise ValueError("Opening needs a broadcast hour and a point within the recording")
+        timing = Opening(hour, plain(row["programme"], 160), mark)
+    else:
+        beat = _positive(60 / _positive(row["bpm"]))
+        if beat > seconds or not math.isfinite(seconds / beat):
+            raise ValueError("The signal must include a complete beat")
+        timing = Signal(beat)
+    filename = "theme-" + identity(kind, row) + ".mp3"
+    dest = cache / filename
+    if not voice_stamp(cache, filename) or read_private_file(dest, max_bytes=MAX_VOICE_BYTES) != audio:
+        _atomic_write_mp3(dest, audio)
+    stamp = voice_stamp(cache, filename)
+    if not stamp:
+        raise ValueError("Cannot serve the programme recording")
+    return Cue(channel, title, filename, stamp, seconds, timing)
+
+
+def _load(path: Path, cache: Path) -> dict[str, Cue]:
+    doc = tomllib.loads(read_private_file(path).decode("utf-8"))
+    if set(doc) - {"station_owned", *MusicKind} or doc.get("station_owned") is not True:
+        raise ValueError("Only confirmed station-owned music may be published")
+    keys = set()
+    library = {}
+    for kind in MusicKind:
+        rows = doc.get(kind, [])
+        if not isinstance(rows, list):
+            raise ValueError("Programme music entries must be arrays")
+        for row in rows:
+            cue = _recording(row, kind, path.parent / "programme-music", cache)
+            opening = cue.timing if isinstance(cue.timing, Opening) else None
+            key = (cue.channel, opening.hour if opening else None)
+            if key in keys:
+                raise ValueError("Ambiguous programme music assignment")
+            keys.add(key)
+            library[cue.filename] = cue
+    return library
+
+
+class ProgrammeMusic:
+    """A candidate file is never a publication. Swap only a fully verified manifest."""
+
+    def __init__(self, config, cache: Path):
+        self.path = config.data_dir / "programme-music.toml" if config.data_dir else None
+        self.cache = cache
+        self.revision = None
+        self.library: dict[str, Cue] = {}
+        self.error = False
+
+    async def refresh(self):
+        if not self.path:
+            return
+        revision = LiveConfig._stamp(self.path)
+        if revision == self.revision and not self.error:
+            return
+        try:
+            library = await asyncio.to_thread(_load, self.path, self.cache) if revision else {}
+            if LiveConfig._stamp(self.path) != revision:
+                return
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
+            if not self.error:
+                LOG.warning("Programme music unavailable (%s)", type(exc).__name__)
+            self.error, self.library = True, {}
+            return
+        self.revision, self.library, self.error = revision, library, False
+
+    def lookup(self, channel, *, show=None):
+        if not self.library or LiveConfig._stamp(self.path) != self.revision:
+            return None
+        for cue in self.library.values():
+            if cue.channel != channel:
+                continue
+            if isinstance(cue.timing, Opening):
+                if not show or (cue.timing.hour, cue.timing.programme) != (show.start_hour, show.title):
+                    continue
+            elif show:
+                continue
+            if self.available(cue.filename):
+                return cue
+        return None
+
+    def available(self, filename):
+        cue = self.library.get(filename)
+        return bool(cue and voice_stamp(self.cache, filename) == cue.stamp)
+
+    def status(self, channel, show):
+        result = {"error": self.error}
+        if show and (cue := self.lookup(channel, show=show)):
+            result["opening"] = {"title": cue.title, "talk_at": cue.timing.talk_at, "seconds": cue.seconds}
+        if cue := self.lookup(channel):
+            result["signal"] = {"title": cue.title, "beat_seconds": cue.timing.beat, "seconds": cue.seconds}
+        return result
+
+    def next_handoff(self, segment: dict | None, now: float) -> float:
+        """Time a newly authorized line would use, including a musical exit."""
+        if not segment or segment["ends_at"] is None:
+            return now
+        end = max(now, segment["ends_at"])
+        if cue := self.library.get(segment.get("audio_file")):
+            return min(end, cue.handoff(segment["started_at"], now))
+        return end
+
+    def opening(self, store, ch, show, start, end, now, previous_tick):
+        cue = self.lookup(ch.id, show=show)
+        if not cue:
+            return None
+        # Only an observed transition or the end of its booked announcements
+        # can offer the slot. Reconnection, a roster edit and STOP are not starts.
+        if not store.opening_available(ch.id, start, end, now, previous_tick, cue.seconds):
+            return None
+        return cue
+
+    def start(self, store, cue, *, now, until, programme, station, opening_at=None):
+        if until <= now or not self.available(cue.filename):
+            return None
+        with store.transaction():
+            if store.current_segment(cue.channel):
+                return None
+            # The real slot owns the opening, regardless of host substitution,
+            # connection, catalogue edits, clock corrections or worker restart.
+            sid = identity("programme-opening", cue.channel, opening_at) if opening_at is not None else None
+            if sid and store.get_segment(sid):
+                return None
+            item = store.enqueue_segment(
+                channel=cue.channel, kind=SegmentKind.SPOT, programme_key=programme, seg_id=sid,
+                duration=cue.seconds, speaker="station", speaker_name=station,
+                title=cue.title, audio_file=cue.filename, now=now,
+            )
+            segment = store.start_segment(item["id"], now, until=min(now + cue.seconds, until),
+                                          fill=FillSource.STATION)
+            if not segment:
+                raise RuntimeError("The station could not start its instrumental recording")
+            store.record_station_play(segment, cue.kind.value, None, until)
+            return segment

@@ -1,0 +1,348 @@
+"""Exercise the broadcast clock, not just the playlist reader."""
+import asyncio
+import hashlib
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from air import AirEngine
+from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
+from station_breaks import Rotation, StationBreaks, StationClip
+from store import RadioStore
+
+
+class ProgrammeMusicTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML)
+        self.config = LiveConfig(self.home)
+        self.store = RadioStore(self.home / "state")
+        self.addCleanup(self.store.close)
+        self.now = _kst_ts(16, 0)
+        self.opening = self.master(400)
+        self.signal = self.master(2000)
+        self.listing = self.home / "programme-music.toml"
+        self.plan = f"""station_owned = true
+[[opening]]
+channel = "cinema"
+start_hour = 16
+programme = "Afternoon Cinema"
+title = "Cinema doors"
+sha256 = "{self.opening}"
+talk_at = 3.5
+
+[[signal]]
+channel = "cinema"
+title = "Blue signal"
+bpm = 80
+sha256 = "{self.signal}"
+"""
+        self.listing.write_text(self.plan)
+        await self.boot()
+
+    def master(self, frames):
+        # Frame-aligned audio for the test clock. No encoder or network access.
+        data = (bytes.fromhex("fffb9000") + bytes(413)) * frames
+        digest = hashlib.sha256(data).hexdigest()
+        path = self.home / "programme-music"
+        path.mkdir(exist_ok=True)
+        (path / (digest + ".mp3")).write_bytes(data)
+        return digest
+
+    async def boot(self, *, campaign=False, original=False):
+        self.air = AirEngine(self.store, self.config, FakeVoice(self.store.audio_dir), clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        clips = [
+            StationClip("Usual", "Notice", "station-notice.mp3", 9, None),
+            StationClip("Other channel", "Intro", "station-song.mp3", 31, 4,
+                        Rotation("original", channels=("cinema",) if original else ("main",))),
+        ]
+        if campaign:
+            clips.append(StationClip("Booked", "Campaign", "station-booked.mp3", 12, None, Rotation(
+                "campaign", minute=0, channels=("cinema",), start=self.now - 3600, end=self.now + 3600)))
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3AUDIO")
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        self.air.breaks_error = False
+        await self.air.music.refresh()
+
+    async def at(self, ts):
+        self.now = ts
+        await self.air.tick()
+        return self.store.current_segment("cinema")
+
+    async def talk(self, **extra):
+        return await self.air.speak(actor="host-b", channel="cinema", consent=True,
+                                    text="여기부터 첫 말을 시작합니다.", **extra)
+
+    async def test_first_eligible_cut_keeps_booked_spot_and_consumes_opening_once(self):
+        await self.boot(campaign=True)
+        first = await self.at(self.now)
+        self.assertEqual(first["title"], "Booked")
+        opened = await self.at(first["ends_at"])
+        self.assertEqual(opened["title"], "Cinema doors")
+        self.assertEqual(self.store.current_segment("main")["title"], "Other channel")
+        for _ in range(2):
+            public = self.air.public_on_air("cinema")
+            self.assertEqual(public["playing"]["id"], opened["id"])
+            self.assertEqual(public["playing"]["programme_music"]["talk_at"], 3.5)
+        await self.boot(campaign=True)
+        self.air.reconcile_on_boot()
+        waiting = await self.at(opened["ends_at"])
+        self.assertEqual(waiting["title"], "Blue signal")
+        self.assertNotEqual((await self.at(waiting["ends_at"]))["id"], opened["id"])
+        count = self.store.db.execute("SELECT count(*) FROM station_plays WHERE category='opening'").fetchone()[0]
+        self.assertEqual(count, 1)
+
+    async def test_first_word_at_mic_mark_and_next_song_stays_paired(self):
+        first = await self.at(self.now)
+        self.assertEqual(first["title"], "Cinema doors")
+        t = self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                    artist="하늘", title="빛", seconds=144)
+        await self.talk(track_id=t["id"])
+        cut = await self.at(self.now + .5)
+        self.assertEqual(cut["ends_at"], first["started_at"] + 3.5)
+        voice = await self.at(cut["ends_at"])
+        self.assertEqual(voice["speaker"], "host-b")
+        self.assertEqual((await self.at(voice["ends_at"]))["track_id"], t["id"])
+
+    async def test_panel_gets_the_next_beat_without_waiting_for_the_signal_to_end(self):
+        opened = await self.at(self.now)
+        await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")
+        await self.at(self.now + 1)
+        line = await self.at(opened["started_at"] + 3.5)
+        signal = await self.at(line["ends_at"])
+        self.assertEqual(signal["title"], "Blue signal")
+        ask = self.store.open_panel_asks(channel="cinema")[0]
+        self.now += 2.09
+        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
+                                   consent=True, text="나무 문이 열렸어요.")
+        cut = self.store.current_segment("cinema")
+        self.assertEqual(cut["ends_at"], signal["started_at"] + 2.25)
+        guest = await self.at(cut["ends_at"])
+        self.assertEqual(guest["speaker"], "guest-c")
+        self.assertTrue(guest["is_panel"])
+        self.assertEqual(self.store.get_segment(signal["id"])["status"], SegmentStatus.FINISHED)
+
+    async def test_first_tick_spans_boundary_and_stop_before_it_keeps_grace(self):
+        start = self.now
+        self.now = start - .01
+        original = self.air._tick_channel
+
+        async def crossing(ch, st, ts):
+            self.now = start + .01
+            return await original(ch, st, ts)
+
+        self.air._tick_channel = crossing
+        await self.air.tick()
+        self.air._tick_channel = original
+        self.assertGreater(self.air._last_tick_at, start)
+        self.assertEqual((await self.at(start + .14))["title"], "Cinema doors")
+        tomorrow = start + 86400
+        await self.at(tomorrow - 1)
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+        self.assertIsNone(await self.at(tomorrow))
+        self.assertEqual((await self.at(tomorrow + 10))["title"], "Blue signal")
+
+    async def test_last_show_question_and_queue_do_not_block_new_opening(self):
+        previous = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, channel="cinema", duration=2, speaker="host-b",
+            programme_key="previous", thread_id="old", now=self.now - 4,
+        )
+        self.store.create_panel_ask(ask_segment_id=previous["id"], guest="guest-c",
+                                    prompt="이전 회차의 질문", now=self.now - 4)
+        self.assertEqual((await self.at(self.now))["title"], "Cinema doors")
+        self.assertEqual(self.store.get_segment(previous["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
+
+    async def test_slot_change_is_not_limited_by_inbox_page_size(self):
+        with self.store.transaction():
+            for i in range(102):
+                at = self.now if i == 101 else self.now - 4
+                row = self.store.enqueue_segment(
+                    kind=SegmentKind.VOICE, channel="cinema", duration=2, speaker="host-b",
+                    programme_key="episode", thread_id=f"thread-{i}", now=at,
+                )
+                last = self.store.create_panel_ask(ask_segment_id=row["id"], guest="guest-c",
+                                                   prompt="인터뷰", now=at)
+            self.store.withdraw_previous_questions("cinema", self.now, self.now)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 1)
+        self.assertEqual(self.store.open_panel_asks(channel="cinema")[0]["id"], last["id"])
+
+    async def test_aired_question_from_previous_slot_cannot_displace_a_booking(self):
+        await self.boot(campaign=True)
+        previous = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, channel="cinema", duration=2, speaker="host-b",
+            programme_key="previous", thread_id="old", now=self.now - 4,
+        )
+        self.store.create_panel_ask(ask_segment_id=previous["id"], guest="guest-c",
+                                    prompt="앞선 회차의 질문", now=self.now - 4)
+        self.store.start_segment(previous["id"], self.now - 4)
+        self.store.finish_segment(previous["id"], SegmentStatus.FINISHED, self.now - 2)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 1)
+        booking = await self.at(self.now)
+        self.assertEqual(booking["title"], "Booked")
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
+        self.assertEqual((await self.at(booking["ends_at"]))["title"], "Cinema doors")
+
+    async def test_signal_preserves_rotation_of_originals_in_memory_and_on_restart(self):
+        for restart in (False, True):
+            if restart:
+                self.now += 86400
+                (self.home / "station.toml").write_text(
+                    MULTI_CHANNEL_TOML.replace("[station]", "[station]\nrepeat_break_music = false"))
+                self.config.reload_strict()
+                await self.boot(original=True)
+            else:
+                await self.boot(original=True)
+            first = await self.at(_kst_ts(16, 30) + (86400 if restart else 0))
+            self.assertEqual(first["title"], "Blue signal")
+            if restart:
+                await self.boot(original=True)
+                self.air.reconcile_on_boot()
+            second = await self.at(first["ends_at"])
+            self.assertEqual(second["title"], "Other channel")
+            third = await self.at(second["ends_at"])
+            self.assertEqual(third["title"], "Blue signal")
+            if restart:
+                await self.boot(original=True)
+                self.air.reconcile_on_boot()
+                self.assertNotEqual((await self.at(third["ends_at"]))["title"], "Other channel")
+
+    async def test_no_extra_beat_when_regular_tick_falls_after_admitted_cut(self):
+        signal = await self.at(_kst_ts(16, 7))
+        self.now += 1.49
+        waiter = asyncio.create_task(self.air.wait_for_boundary(60))
+        await asyncio.sleep(0)
+        await self.talk()
+        await asyncio.wait_for(waiter, 1)
+        self.assertAlmostEqual(self.air.next_tick_delay(.2), .01, places=5)
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], signal["started_at"] + 1.5)
+        self.assertEqual((await self.at(self.now + .11))["speaker"], "host-b")
+
+    async def test_no_midshow_opening_and_explicit_stop_or_change_of_programme_wins(self):
+        initial = await self.at(_kst_ts(16, 36))
+        self.assertEqual(initial["title"], "Blue signal")
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+        self.assertIsNone(await self.at(self.now))
+        self.assertNotEqual((await self.at(self.now + 15))["title"], "Cinema doors")
+
+    async def test_requested_recording_and_introduction_both_follow_the_music(self):
+        signal = await self.at(_kst_ts(16, 5))
+        track = self.store.upsert_track(track_id="REQ00000001", source=TrackSource.YOUTUBE,
+                                        artist="마을", title="봄", seconds=96)
+        request = self.store.add_listener_request(channel="cinema", listener_name="listener",
+                                                  query_text="봄", track_id=track["id"], now=self.now)
+        self.now += 1.1
+        await self.talk(track_id=track["id"], request_id=request["id"])
+        cut = await self.at(self.now)
+        self.assertEqual(cut["ends_at"], signal["started_at"] + 1.5)
+        voice = await self.at(cut["ends_at"])
+        self.assertEqual(voice["speaker"], "host-b")
+        self.assertEqual((await self.at(voice["ends_at"]))["track_id"], request["track_id"])
+
+    async def test_opening_on_the_following_day_and_no_repeat_after_clock_step(self):
+        midnight = self.now
+        opened = await self.at(midnight)
+        await self.at(opened["ends_at"])
+        await self.at(_kst_ts(18, 0))
+        self.assertNotEqual((await self.at(midnight))["title"], "Cinema doors")
+        later = await self.at(midnight + 86400)
+        self.assertEqual(later["title"], "Cinema doors")
+        self.assertNotEqual(opened["id"], later["id"])
+
+    async def test_signal_preserves_a_campaign_that_can_return_inside_its_window(self):
+        # A campaign may air up to eight minutes after its reserved minute.
+        # Four hours after a late start the same recording can be used again.
+        path = self.home / "station.toml"
+        path.write_text(path.read_text().replace("start_hour = 16", "start_hour = 8"))
+        self.config.reload_strict()
+        start = self.now
+        campaign = StationClip("Booked", "Campaign", "station-booked.mp3", 12, None, Rotation(
+            "campaign", minute=0, channels=("cinema",), start=start - 8 * 3600, end=start + 3600))
+        (self.store.audio_dir / campaign.filename).write_bytes(b"ID3AUDIO")
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, campaign])
+        self.assertEqual((await self.at(_kst_ts(12, 7) + 30))["title"], "Booked")
+        signal = await self.at(_kst_ts(16, 7) + 10)
+        self.assertEqual(signal["title"], "Blue signal")
+        self.assertEqual(signal["ends_at"], _kst_ts(16, 7) + 30)
+        self.assertEqual((await self.at(signal["ends_at"]))["title"], "Booked")
+
+    async def test_opening_leaves_a_short_campaign_window_after_a_late_previous_start(self):
+        path = self.home / "station.toml"
+        path.write_text(MULTI_CHANNEL_TOML.replace("start_hour = 16", "start_hour = 8"))
+        self.config.reload_strict()
+        start = self.now
+        campaign = StationClip("Booked", "Campaign", "station-booked.mp3", 12, None, Rotation(
+            "campaign", minute=0, channels=("cinema",), start=start - 8 * 3600, end=start + 18))
+        (self.store.audio_dir / campaign.filename).write_bytes(b"ID3AUDIO")
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, campaign])
+        self.assertEqual((await self.at(_kst_ts(12, 0) + 5))["title"], "Booked")
+        # The next showing starts at 16. The same spot can air at 16:00:05
+        # and has to finish by 16:00:18. The uncut opening would hide it.
+        path.write_text(MULTI_CHANNEL_TOML)
+        self.config.reload_strict()
+        bridge = await self.at(start)
+        self.assertEqual(bridge["ends_at"], start + 5)
+        self.assertEqual((await self.at(bridge["ends_at"]))["title"], "Booked")
+
+    async def test_short_signal_yields_at_slot_end(self):
+        until = _kst_ts(18, 0)
+        item = await self.at(until - 4)
+        self.assertEqual(item["title"], "Blue signal")
+        self.assertEqual(item["ends_at"], until)
+        self.assertIsNone(await self.at(until))
+
+    async def test_restart_long_after_a_booked_spot_does_not_open_midshow(self):
+        await self.boot(campaign=True)
+        booked = await self.at(self.now)
+        self.assertEqual(booked["title"], "Booked")
+        self.now = _kst_ts(16, 36)
+        await self.boot(campaign=True)
+        self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(self.now))["title"], "Blue signal")
+
+    async def test_long_clock_gap_cannot_replay_an_unobserved_opening(self):
+        await self.at(_kst_ts(15, 59))
+        self.assertEqual((await self.at(_kst_ts(16, 36)))["title"], "Blue signal")
+
+    async def test_restart_at_the_end_of_a_booked_spot_still_opens_the_show(self):
+        await self.boot(campaign=True)
+        booked = await self.at(self.now)
+        self.assertEqual(booked["title"], "Booked")
+        self.now = booked["ends_at"] + .1
+        await self.boot(campaign=True)
+        self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(self.now))["title"], "Cinema doors")
+
+    async def test_rejected_or_withdrawn_programme_files_cannot_play(self):
+        self.listing.write_text(self.plan.replace('station_owned = true', 'station_owned = false'))
+        await self.air.music.refresh()
+        self.assertTrue(self.air.music.error)
+        self.assertEqual((await self.at(self.now))["title"], "Usual")
+        self.listing.write_text(self.plan)
+        await self.air.music.refresh()
+        now = await self.at(self.now + 9)
+        self.assertEqual(now["title"], "Blue signal")
+        self.listing.rename(self.home / "programme-music.next.toml")
+        await self.air.music.refresh()
+        self.assertEqual((await self.at(self.now + 1))["title"], "Usual")
+        self.assertEqual(self.store.get_segment(now["id"])["status"], SegmentStatus.FAILED)
+
+    async def test_cannot_start_an_unverified_or_reassigned_opening(self):
+        self.listing.write_text(self.plan.replace("Afternoon Cinema", "Other show"))
+        await self.air.music.refresh()
+        self.assertEqual((await self.at(self.now))["title"], "Blue signal")
+        path = self.home / "programme-music" / (self.opening + ".mp3")
+        path.write_bytes(b"substituted file")
+        self.listing.write_text(self.plan)
+        await self.air.music.refresh()
+        self.assertTrue(self.air.music.error)
+        self.assertFalse(self.air.music.library)

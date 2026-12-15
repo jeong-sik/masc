@@ -482,6 +482,25 @@ downloads on mute, channel change or tune out and respects browser data saver.
 Local tracks, vault tracks and external music services keep their existing
 playback rules.
 
+## Programme openings and instrumental signals
+
+Stations with a working announcement reel can use a different instrumental opening per
+channel, scheduled start hour and exact programme title. Follow the [TOML example](README.ko.md#프로그램별-오프닝과-말-없는-시그널).
+Prepare the operator-owned MP3s in `programme-music/<lowercase SHA-256>.mp3` and audition
+`programme-music.next.toml` off air. Verify the creators’ scope, timing and handoffs with the desk.
+Record the station decision for this version and obtain operator approval before atomically renaming
+the candidate to `programme-music.toml` in the data directory. The clock only reads the published name.
+
+Booked spots go first. The opening runs once at the slot transition. If a full opening’s duration
+has elapsed since the slot began or its initial booked spot ended, the clock skips the opening.
+Use `talk_at` in seconds
+for the first word, with optional late-host bars recorded into the tail. The signal takes the
+place of automatic notices, with its first beat at zero and its tempo in `bpm`. A ready turn
+can enter on the next beat. The clock rechecks the schedule at the end. Instrumentals never extend
+a slot. Check `radio_status` → `channel.programme_music` after the station reloads. Removing the
+manifest or losing validation returns the station to its usual rotation. Readings and the standalone
+outage receiver retain their own programming.
+
 ## Live handover and station breaks
 
 One installation owns the shared station clock. Each enabled channel has its own

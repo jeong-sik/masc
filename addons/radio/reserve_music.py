@@ -40,6 +40,7 @@ class Policy:
     min_seconds: int
     introductions: tuple[str, ...]
     credits: dict[str, Credit]
+    before_panel: bool
 
 
 def _unique(pairs):
@@ -55,7 +56,8 @@ def policy(home: Path) -> Policy | None:
     except FileNotFoundError:
         return None
     if (not isinstance(doc, dict)
-            or set(doc) - {"credits"} != {"version", "channels", "after_seconds", "min_seconds", "introductions"}
+            or set(doc) - {"credits", "before_panel"} != {"version", "channels", "after_seconds", "min_seconds", "introductions"}
+            or type(doc.get("before_panel", False)) is not bool
             or not isinstance(doc.get("credits", {}), dict)
             or type(doc["version"]) is not int or doc["version"] != 1
             or any(type(doc[k]) is not int or doc[k] <= 0 for k in ("after_seconds", "min_seconds"))
@@ -82,7 +84,7 @@ def policy(home: Path) -> Policy | None:
             spoken(entry["note"], 180) if "note" in entry else "",
         )
     return Policy(frozenset(slug(c, "channel") for c in doc["channels"]),
-                  doc["after_seconds"], doc["min_seconds"], tuple(templates), credits)
+                  doc["after_seconds"], doc["min_seconds"], tuple(templates), credits, doc.get("before_panel", False))
 
 
 @dataclass(frozen=True)
@@ -99,9 +101,16 @@ class Recording:
 
 
 @dataclass(frozen=True)
-class Pick:
+class Window:
     programme: str
     day: int
+    deadline: float
+    question: str | None
+
+
+@dataclass(frozen=True)
+class Pick:
+    window: Window
     station_revision: str
     recording: Recording
     clip: StationClip
@@ -154,7 +163,7 @@ class MusicReserve:
             self.prepared.clear()
             self.retry.clear()
 
-    def _opening(self, air, ch, now):
+    def _opening(self, air, ch, now) -> Window | None:
         plan = self.plan
         if (not plan or ch.id not in plan.channels or not ch.enabled or air.config.last_error
                 or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE
@@ -172,15 +181,33 @@ class MusicReserve:
             return None
         turn = air._host_turns.get(ch.id)
         if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-                or air.store.next_queued(ch.id) or air.listener_has_priority(ch, now, for_fill=True)
+                or air.listener_has_priority(ch, now, for_fill=True)
                 or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
-                or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, key)):
+                or air.store.panel_pickup_pending(ch.id, key)):
             return None
         day, midnight = st.broadcast_day(now)
         deadline = min(end if ch.shows else midnight, midnight)
         if timed := air.breaks.next_timed_at(ch.id, now, tz):
             deadline = min(deadline, timed)
-        return key, day, deadline
+        head = air.store.next_queued(ch.id)
+        if head:
+            if not plan.before_panel or not head["thread_id"] or air.store.panel_reserve_used(ch.id, head["id"]):
+                return None
+            ask = air.store.question_for_segment(head["id"])
+            if not ask or ask["turn_index"] != 1 or head["started_at"] is not None:
+                return None
+            # Only the private opening batch can wait. Live questions, a
+            # separate conversation and the presenter's close keep the floor.
+            lead = air._panel_lead(ch, st, head, host, key, now, end)
+            if lead <= 0:
+                return None
+            queued = {line["id"] for line in air.store.queued_ownership(ch.id)}
+            if not queued.issuperset(air.store.pending_question_ids(ch.id)):
+                return None
+            deadline = min(deadline, now + lead)
+        elif air.store.count_open_panel_asks(ch.id):
+            return None
+        return Window(key, day, deadline, head["id"] if head else None)
 
     @staticmethod
     def _held(air, channel, now):
@@ -232,9 +259,9 @@ class MusicReserve:
             if opening is None:
                 self.prepared.pop(ch.id, None)
                 continue
-            key, day, deadline = opening
+            day, deadline = opening.day, opening.deadline
             pick = self.prepared.get(ch.id)
-            if pick and (pick.programme, pick.day) == (key, day) and self.hint(air, ch.id, now):
+            if pick and pick.window == opening and self.hint(air, ch.id, now):
                 continue
             self.prepared.pop(ch.id, None)
             self.retry[ch.id] = now + min(plan.after_seconds, 60)
@@ -268,7 +295,7 @@ class MusicReserve:
                     or not (stamp := voice_stamp(air.store.audio_dir, name))):
                 continue
             clip = StationClip(st.name, text, name, duration, None, Rotation("reserve", end=deadline))
-            self.prepared[ch.id] = Pick(key, day, st.revision, song, clip, stamp)
+            self.prepared[ch.id] = Pick(opening, st.revision, song, clip, stamp)
             air.report_ready(ch.id, "reserve")
 
     def hint(self, air, channel, now):
@@ -312,17 +339,18 @@ class MusicReserve:
             return None
         song = pick.recording
         opening = self._opening(air, ch, now)
-        if (not opening or opening[:2] != (key, pick.day) or pick.programme != key
+        if (not opening or opening != pick.window or opening.programme != key
                 or pick.station_revision != air.config.station.revision
-                or now + clip.duration + song.seconds + AIR_TICK_SECONDS > opening[2]
-                or not self._fits(air, ch, now, clip.duration + song.seconds, opening[2])
+                or now + clip.duration + song.seconds + AIR_TICK_SECONDS > opening.deadline
+                or not self._fits(air, ch, now, clip.duration + song.seconds, opening.deadline)
                 or not self._playable(air, [song.track_id])
                 or song.track_id in self._held(air, ch.id, now)
-                or next(_approved(air.store, ch.id, pick.day, song.script), None) != song):
+                or next(_approved(air.store, ch.id, opening.day, song.script), None) != song):
             return None
         store = air.store
         with store.transaction():
-            if store.current_segment(ch.id) or store.next_queued(ch.id):
+            head = store.next_queued(ch.id)
+            if store.current_segment(ch.id) or (head["id"] if head else None) != opening.question:
                 return None
             common = dict(channel=ch.id, speaker="station", speaker_name=air.config.station.name,
                           programme_key=key, now=now)
@@ -336,7 +364,9 @@ class MusicReserve:
             started = store.start_segment(intro["id"], now)
             if not started:
                 raise RuntimeError("Could not start the reserve introduction")
-            store.record_station_play(started, "reserve", None, opening[2])
+            store.record_station_play(started, "reserve", None, opening.deadline)
+            if opening.question:
+                store.reserve_before_panel(ch.id, opening.question, track["id"])
         return started
 
 

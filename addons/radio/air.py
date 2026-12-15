@@ -3665,6 +3665,14 @@ class AirEngine:
                         break
         return None
 
+    def _take_reserve(self, ch, key, now, clip, segment_id=None):
+        try:
+            return self.reserve.take(self, ch, key, now, clip, segment_id)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            LOG.warning("Cannot take reserve music on %s (%s)", ch.id, type(exc).__name__)
+            self.reserve.prepared.pop(ch.id, None)
+            return None
+
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
                              ended: dict | None = None, panel_lead: float = 0,
@@ -3700,6 +3708,9 @@ class AirEngine:
                     and not self.listener_has_priority(ch, now, for_fill=True)
                     and self._late_panel_report(ch, key, now, preparing=queued)):
                 clip = self._report(ch, now, panel_lead)
+            if not clip and not reading and (reserve := self.reserve.hint(self, ch.id, now)):
+                if started := self._take_reserve(ch, key, now, reserve):
+                    return started
             if not clip:
                 clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
                                    recent_notices=self._recent_notices(ch, st, now))
@@ -3712,13 +3723,7 @@ class AirEngine:
                                               missed_answer=missed_answer)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
-                try:
-                    started = self.reserve.take(self, ch, key, now, clip, sid)
-                except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-                    LOG.warning("Cannot take reserve music on %s (%s)", ch.id, type(exc).__name__)
-                    self.reserve.prepared.pop(ch.id, None)
-                    started = None
-                if started:
+                if started := self._take_reserve(ch, key, now, clip, sid):
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
                                                   pending_request=self.listener_has_priority(ch, now, for_fill=True))

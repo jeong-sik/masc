@@ -1567,6 +1567,15 @@ class RadioStore:
         )
         return [tuple(row) for row in rows]
 
+    def panel_reserve_used(self, channel: str, question: str) -> bool:
+        return self.get_meta(f"panel_reserve_question:{channel}") == question
+
+    def reserve_before_panel(self, channel: str, question: str, track_segment: str) -> None:
+        # Write with the introduction. Only the exact promised queue entry
+        # precedes the unheard discussion, including after a restart.
+        self.set_meta(f"panel_reserve_question:{channel}", question)
+        self.set_meta(f"panel_reserve_song:{channel}", track_segment)
+
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0,
                         only_ids: tuple[str, ...] | None = None) -> list[dict]:
         cid = slug(channel, "channel")
@@ -1592,12 +1601,13 @@ class RadioStore:
                 )))
                 AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
             WHERE s.channel = ? AND s.status = ? {subset}
-            ORDER BY COALESCE(q.rowid, s.rowid), s.rowid
+            ORDER BY (s.id = (SELECT value FROM meta WHERE key=?)) DESC,
+                     COALESCE(q.rowid, s.rowid), s.rowid
             LIMIT ? OFFSET ?
             """,
             (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
              SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, *params,
-             max(1, min(int(limit), 100)), offset),
+             f"panel_reserve_song:{cid}", max(1, min(int(limit), 100)), offset),
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 

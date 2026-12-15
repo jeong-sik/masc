@@ -86,6 +86,121 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.boundary())["title"], "bumper")
         await self.prepare()
 
+    async def panel_gap(self, *, opt_in=True, seconds=420):
+        await self.history()
+        config = self.home / "station.toml"
+        config.write_text(config.read_text().replace(
+            "[station]", f"[station]\npanel_buffer_seconds = {seconds}\npanel_followup_seconds = 320"))
+        self.config.reload_strict()
+        if opt_in:
+            self.configure(before_panel=True)
+        self.air.prepare_panel = True
+        question = await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?",
+                                        ask_guest="guest-c", consent=True)
+        await self.gap()
+        return question
+
+    async def test_reserve_before_panel_keeps_the_introduction_song_and_discussion_in_order(self):
+        q = await self.panel_gap()
+        intro = await self.boundary()
+        self.assertEqual(intro["speaker"], "station")
+        self.assertIn("먼 바다", intro["text"])
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=q["panel_ask"]["ask_id"],
+                                            decision="accept", text="그보단 바람에 가까워요.", consent=True)
+        close = await self.air.speak(actor="host-a", text="바람이 먼저 왔군요.", consent=True,
+                                     thread_id=q["panel_ask"]["thread_id"], no_reply=True)
+        song = await self.boundary()
+        self.assertEqual(song["track_id"], self.track["id"])
+        self.assertEqual(song["duration"], self.track["seconds"])
+        for next_line in (q["voice_segment"], answer["segment"], close["voice_segment"]):
+            self.assertEqual((await self.boundary())["id"], next_line["id"])
+
+    async def test_reserve_before_panel_requires_explicit_opt_in(self):
+        await self.panel_gap(opt_in=False)
+        self.assertFalse(self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+
+    async def test_reserve_before_panel_never_extends_the_wait_to_fit_a_song(self):
+        await self.panel_gap(seconds=250)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertFalse(self.store.db.execute("SELECT 1 FROM station_plays WHERE category='reserve'").fetchone())
+
+    async def test_reserve_before_panel_yields_if_a_closing_line_arrives_before_air(self):
+        q = await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        await self.air.panel_reply(actor="guest-c", ask_id=q["panel_ask"]["ask_id"],
+                                   decision="accept", text="귀가 먼저 열리죠.", consent=True)
+        await self.air.speak(actor="host-a", text="저도 그렇네요.", consent=True,
+                             thread_id=q["panel_ask"]["thread_id"], no_reply=True)
+        self.assertEqual((await self.boundary())["id"], q["voice_segment"]["id"])
+        self.assertFalse(any(s["kind"] == "track" for s in self.store.queued_segments()))
+
+    async def test_reserve_before_panel_yields_to_a_new_listener(self):
+        await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+
+    async def test_reserve_before_panel_keeps_the_promised_song_after_restart_and_no_second_pick(self):
+        q = await self.panel_gap(seconds=800)
+        intro = await self.boundary()
+        question = q["voice_segment"]["id"]
+        promised = self.store.next_queued()
+        self.assertEqual(promised["track_id"], self.track["id"])
+        self.assertEqual(self.store.queued_segments(limit=1, offset=1)[0]["id"], question)
+        self.assertNotIn("파도가 왜", json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.home / "state")
+        self.addCleanup(self.store.close)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now, prepare_panel=True,
+                             wired_outputs={"script_review", "mic-host-a", "script-host-a", "panel-guest-c"})
+        self.addAsyncCleanup(self.air.shutdown)
+        self.reel()
+        self.now = intro["ends_at"] + 1
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], promised["id"])
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        await self.gap()
+        self.assertTrue(self.store.panel_reserve_used("main", question))
+        self.assertIsNone(self.air.reserve._opening(self.air, self.member, self.now))
+        self.assertEqual(self.store.next_queued()["id"], question)
+
+    async def test_reserve_before_panel_withdrawal_cannot_turn_a_pick_into_an_ordinary_reserve(self):
+        q = await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=q["panel_ask"]["ask_id"])
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_reserve_before_panel_does_not_take_time_from_an_ad(self):
+        await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        from datetime import datetime
+        minute = datetime.fromtimestamp(self.now, self.config.station.tz()).minute + 2
+        ad = StationClip("Ad", "Ad", "station-ad.mp3", 12, None, Rotation("ad", minute=minute))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, ad])
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertFalse(self.store.db.execute("SELECT 1 FROM station_plays WHERE category='reserve'").fetchone())
+
+    async def test_reserve_before_panel_rechecks_operator_opt_in_before_the_intro(self):
+        await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        self.configure(before_panel=False)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertFalse(self.air.reserve.prepared)
+
+    async def test_reserve_before_panel_rejects_non_boolean_opt_in(self):
+        from reserve_music import policy
+        for value in (1, 0, "true", [], None):
+            self.configure(before_panel=value)
+            with self.assertRaises(ValueError):
+                policy(self.home)
+
     async def test_instrumental_wait_hands_back_to_ready_reserve_instead_of_running_to_end(self):
         await self.history()
         body = (bytes.fromhex("fffb9000") + bytes(413)) * 2000

@@ -189,9 +189,22 @@ let input_wait ~checkpoint ~pending =
       | Keeper_chat_operation.Duplicate_object_key key -> "duplicate pending request key: " ^ key
       | Keeper_chat_operation.Non_finite_float -> "pending request contains a non-finite number") in
   Ok {checkpoint;pending}
-let equal_input_wait left right = Keeper_checkpoint_ref.equal left.checkpoint right.checkpoint
-  && Yojson.Safe.equal (Agent_core.Agent_input_request.pending_to_json left.pending)
-       (Agent_core.Agent_input_request.pending_to_json right.pending)
+(* The Agent renders the answer into its message. Numeric equality alone
+   would allow a retry with 0.0 to consume a candidate built from -0.0. *)
+let equal_input_json left right =
+  match Keeper_chat_operation.canonical_json_string left,
+        Keeper_chat_operation.canonical_json_string right with
+  | Ok a, Ok b -> String.equal a b
+  | Error _, _ | Ok _, Error _ -> false
+
+let equal_pending_input left right =
+  equal_input_json
+    (Agent_core.Agent_input_request.pending_to_json left)
+    (Agent_core.Agent_input_request.pending_to_json right)
+
+let equal_input_wait left right =
+  Keeper_checkpoint_ref.equal left.checkpoint right.checkpoint
+  && equal_pending_input left.pending right.pending
 
 type input_response_destination = Canonical_input | Operation_input
 type input_response_intent =
@@ -225,7 +238,7 @@ let same_input_response_payload left right =
   && Keeper_checkpoint_ref.equal left.source right.source
   && Keeper_checkpoint_ref.equal left.candidate right.candidate
   && (match left.response,right.response with
-      | Agent_core.Hooks.Answer left,Agent_core.Hooks.Answer right -> Yojson.Safe.equal left right
+      | Agent_core.Hooks.Answer left,Agent_core.Hooks.Answer right -> equal_input_json left right
       | Declined,Declined | Timeout,Timeout -> true
       | (Answer _ | Declined | Timeout),(Answer _ | Declined | Timeout) -> false)
 

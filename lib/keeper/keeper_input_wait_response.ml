@@ -80,8 +80,7 @@ let installation_error_to_string = function
   | Installation_mismatch _ -> "response canonical installation differs from its retained bytes; preserve both references and reconcile"
 let same_pending expected = function
   | None -> false
-  | Some actual -> Yojson.Safe.equal (Agent_core.Agent_input_request.pending_to_json expected)
-      (Agent_core.Agent_input_request.pending_to_json actual)
+  | Some actual -> Semantic.equal_pending_input expected actual
 let validate_scope authority (checkpoint:Agent_core.Checkpoint.t) =
   let* frame = Keeper_repetition_context.load checkpoint.context
     |> Result.map_error (fun error -> Invalid_response (Keeper_repetition_snapshot.error_to_string error)) in

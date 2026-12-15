@@ -1307,7 +1307,11 @@ Owner's commit call. The store now requires the complete installed intent
 in the transaction. The extracted `InputRelease` checks its pinned value
 and destination, the current wait, the native slot and the predecessor.
 Promotion from canonical to operation storage invalidates a canonical
-receipt even when both use identical candidate bytes.
+receipt even when both use identical candidate bytes. The public Owner
+currently admits canonical installs only. The branch case covers the
+journal and physical retention APIs. Waits and answers compare canonical
+JSON, preserving signed zeros because the Agent renders different text
+for the two values.
 
 `release_and_queue` relates these checks to the first eligible placement.
 `appends_once` preserves earlier eligible work and the receipt ledger.

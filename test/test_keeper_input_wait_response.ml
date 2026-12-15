@@ -443,8 +443,8 @@ let test_install_refuses_stale_nonhistory () =
   ignore (Masc_test_deps.write_checkpoint_head ~session_dir ~path canonical : string);
   (* Unsorted nested objects must derive the same exact C after the response
      intent is supplied to fresh authority with a different answer key order. *)
-  let answer=Core.Hooks.Answer (`Assoc ["z",`Int 2;"a",`Assoc ["n",`Int 1;"b",`String "yes"]]) in
-  let replay_answer=Core.Hooks.Answer (`Assoc ["a",`Assoc ["b",`String "yes";"n",`Int 1];"z",`Int 2]) in
+  let answer=Core.Hooks.Answer (`Assoc ["z",`Float (-0.);"a",`Assoc ["n",`Int 1;"b",`String "yes"]]) in
+  let replay_answer=Core.Hooks.Answer (`Assoc ["a",`Assoc ["b",`String "yes";"n",`Int 1];"z",`Float (-0.)]) in
   let plan=match Response.prepare_installation ~net:env#net ~authority ~response:answer with
     | Ok plan -> plan | Error error -> fail (Response.installation_error_to_string error) in
   let intent=Response.planned_intent plan in
@@ -471,6 +471,11 @@ let test_install_refuses_stale_nonhistory () =
   check bool "old receipt cannot become fresh authority" false (Response.belongs_to receipt fresh);
   (match Response.prepare_installation ~net:env#net ~authority:fresh ~response:Core.Hooks.Timeout with
    | Error (Response.Invalid_response _) -> () | Error _ | Ok _ -> fail "recovery changed recorded response");
+  let conflicting = Core.Hooks.Answer (`Assoc
+    ["a",`Assoc ["b",`String "yes";"n",`Int 1];"z",`Float 0.]) in
+  (match Response.prepare_installation ~net:env#net ~authority:fresh ~response:conflicting with
+   | Error (Response.Invalid_response _) -> ()
+   | Error _ | Ok _ -> fail "a different serialized answer reused the previous candidate");
   let candidate_path=Filename.concat (Filename.concat session_dir Store.retained_dirname) (intent.candidate.sha256 ^ ".json") in
   let candidate_bytes=Fs_compat.load_file candidate_path in
   Fs_compat.save_file candidate_path "corrupt retained candidate";

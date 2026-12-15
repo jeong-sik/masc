@@ -97,6 +97,10 @@ type input_wait = private
   ; pending : Agent_core.Agent_input_request.pending }
 val input_wait : checkpoint:Keeper_checkpoint_ref.t ->
   pending:Agent_core.Agent_input_request.pending -> (input_wait, string) result
+val equal_pending_input :
+  Agent_core.Agent_input_request.pending -> Agent_core.Agent_input_request.pending -> bool
+(** Compare the full canonical request, preserving signed zeros and ignoring
+    object key order. Invalid numeric values and duplicate keys refuse. *)
 val equal_input_wait : input_wait -> input_wait -> bool
 (** Exact owned input and complete canonical request. The serialized request is
     validated; this value alone is not filesystem or response authority. The

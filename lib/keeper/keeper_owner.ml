@@ -1497,9 +1497,7 @@ let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
     | Some pending -> Ok pending
     | None -> invalid "owned input checkpoint has no pending request" in
   let* () =
-    if Yojson.Safe.equal
-        (Agent_core.Agent_input_request.pending_to_json pending)
-        (Agent_core.Agent_input_request.pending_to_json {pending with request})
+    if Keeper_semantic_execution.equal_pending_input pending {pending with request}
     then Ok ()
     else invalid "visible input request differs from its original retained waiting request" in
   (* pending.run_id is the lifecycle invocation, not the native locator run ID.

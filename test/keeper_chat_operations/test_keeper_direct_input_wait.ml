@@ -321,6 +321,36 @@ let test_intent_survives_restart_without_resuming () = with_path @@ fun path ->
       check bool "source and candidate confer no ordinary continuation authority" false (names reference (Semantic.continuation_checkpoints execution)))
       [response_source;response_candidate];
     check bool "original wait remains the pending authority" true (names owned (Semantic.continuation_checkpoints execution)))
+let test_full_question_identity () =
+  let question n timeout_s created_at =
+    {pending with request={pending.request with
+      schema=Some (`Assoc ["value",`List [`Float n]]); timeout_s=Some timeout_s; created_at}} in
+  let original = question (-0.) (-0.) (-0.) in
+  let wait p = Semantic.input_wait ~checkpoint:owned ~pending:p |> value in
+  let first = wait original in
+  check bool "same complete question" true (Semantic.equal_input_wait first (wait original));
+  List.iter (fun changed ->
+    check bool "the same IDs cannot replace a serialized field" false
+      (Semantic.equal_input_wait first (wait changed)))
+    [question 0. (-0.) (-0.); question (-0.) 0. (-0.); question (-0.) (-0.) 0.]
+
+let test_answer_replay_preserves_signed_zero () = with_path @@ fun path ->
+  let signed zero =
+    Semantic.input_response_intent ~waiting ~source:response_source ~candidate:response_candidate
+      ~response:(Agent_core.Hooks.Answer (`Assoc ["payload",`List [`Float zero]]))
+      ~destination:Semantic.Canonical_input |> value in
+  let original = signed (-0.) and other = signed 0. in
+  let operation = with_store path (fun store ->
+    let operation = stage_wait store in
+    prepare store operation original |> ok;
+    operation) in
+  with_store path (fun store ->
+    rejected (prepare store operation other);
+    rejected (respond store operation other);
+    check_wait store;
+    prepare store operation original |> ok;
+    respond store operation original |> ok)
+
 let test_intent_conflicts_and_newer_input_preserve_facts () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=stage_wait store in prepare store operation response_intent |> ok;
   let changed ~waiting ~source ~candidate ~response = Semantic.input_response_intent ~destination:Semantic.Canonical_input ~waiting ~source ~candidate ~response |> value in
@@ -714,6 +744,8 @@ let test_branch_destination_codec_and_direction () = with_path @@ fun path -> wi
 
 let () = run "durable original input wait"
   ["store",[
+    test_case "full question comparison preserves signed numbers" `Quick test_full_question_identity;
+    test_case "stored answers preserve the sign of zero on retry" `Quick test_answer_replay_preserves_signed_zero;
     test_case "missing intent never consumes a wait" `Quick test_missing_intent_cannot_release;
     test_case "old canonical receipt cannot consume a promoted intent" `Quick test_installed_destination_cannot_follow_promotion;
     test_case "exact input response releases behind waiting input once" `Quick test_response_release_goes_behind_waiting_input;

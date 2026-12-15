@@ -3641,6 +3641,25 @@ frequency = "FM 98.7"
         return self.store.add_listener_request(listener_name="listener", query_text="바다",
                                                track_id=self.track["id"], now=self.now)["id"]
 
+    async def test_editor_can_check_fallback_consent_on_the_current_song_without_granting_it(self):
+        self.cfg.write_text(STATION.replace("[station]", '[station]\nstation_music = "on_failure"'))
+        self.cfg_live.reload_strict()
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertEqual(view["channel"]["station_music"], "on_failure")
+        first = await self.draft()
+        info = await self.call(EDITOR, "radio_scripts", grant=self.event(first))
+        self.assertIs(info["allow_station_music"], False)
+        self.assertNotIn("allow_station_music", info["history"][0]["copy"])
+        await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
+        revision = await self.call("host-a", "radio_script_revise", **first, consent=True,
+                                   text=REVISION, allow_station_music=True)
+        info = await self.call(EDITOR, "radio_scripts", grant=self.event(revision))
+        self.assertIs(info["allow_station_music"], True)
+        await self.call("host-a", "radio_script_cancel", **{k: revision[k] for k in first})
+        request = await self.draft(request_id=self.request())
+        info = await self.call(EDITOR, "radio_scripts", grant=self.event(request))
+        self.assertNotIn("allow_station_music", info)
+
     async def test_listener_fallback_is_part_of_the_exact_reviewed_song(self):
         first = await self.draft(allow_station_music=True)
         info = await self.call(EDITOR, "radio_scripts", grant=self.event(first))

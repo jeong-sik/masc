@@ -32,6 +32,11 @@ RECORDINGS += f'[recordings.local_sha256]\n"{LOCAL}" = "{hashlib.sha256(b"local-
 
 
 class RecordingTests(unittest.TestCase):
+    def test_fallback_excerpt_hours_require_a_nonnegative_integer(self):
+        for value in (True, -1, 0.5, "12"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "fallback_excerpt_cooldown_hours"):
+                StationConfig._parse_station_doc({"station": {"fallback_excerpt_cooldown_hours": value}})
+
     def test_unavailable_embeds_must_be_video_ids(self):
         for values in ("ABCDEFGHIJK", ["/watch?v=ABCDEFGHIJK"], [None], ["abc"], ["apple:112244"]):
             with self.subTest(values=values), self.assertRaises(ValueError):
@@ -399,6 +404,19 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.fallback_hours(12)
         self.excerpt(self.now - 21 * 3600)
         self.excerpt(self.now - 19 * 3600, signal=True)
+        self.reserve()
+        self.assertIsNone((await self.on_air())["station_fallback"])
+
+    async def test_full_track_keeps_its_rest_after_a_short_station_edit(self):
+        self.selective()
+        self.fallback_hours(12)
+        self.excerpt(self.now - 21 * 3600)
+        started = self.now - 19 * 3600
+        track = "vault:" + self.source
+        self.store.upsert_track(track_id=track, source=TrackSource.VAULT, artist="하늘", title="첫눈", seconds=20)
+        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=track, duration=20, now=started)
+        self.store.start_segment(song["id"], started)
+        self.store.finish_segment(song["id"], now=started + 20)
         self.reserve()
         self.assertIsNone((await self.on_air())["station_fallback"])
 

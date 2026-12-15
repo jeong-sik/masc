@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import tzinfo
 from functools import lru_cache
 import hashlib
@@ -15,6 +15,7 @@ from pathlib import Path
 import stat
 
 from models import AIR_TICK_SECONDS, MAX_CONFIG_BYTES, identity, plain, read_private_file, token
+from song_rotation import used_in_rotation
 from station_breaks import Rotation
 
 # The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
@@ -71,6 +72,25 @@ class ListenerFallback:
     excluded: frozenset[str] = frozenset()
     issued: tuple[str, str] | None = None
     after_excerpt: frozenset[str] = frozenset()
+
+    @classmethod
+    def for_song(cls, store, station, reel, channel: str, now: float, reserved: set[str]) -> ListenerFallback:
+        def held(excerpt_since=None):
+            return used_in_rotation(store, station, reel, channel, now, reserved=reserved,
+                                    include_today=True, excerpt_since=excerpt_since).originals
+
+        normal = held()
+        hours = station.fallback_excerpt_cooldown_hours
+        if hours is None or hours >= station.song_cooldown_hours:
+            return cls(normal)
+        # Only an older station excerpt can move to the second choice.
+        # Signals, bookings, full recordings and today's plays still count.
+        shorter = replace(station, song_cooldown_hours=hours)
+        cutoff, _ = shorter.song_history_window(now, include_today=True)
+        if cutoff <= station.song_history_window(now, include_today=True)[0]:
+            return cls(normal)
+        required = held(cutoff)
+        return cls(required, after_excerpt=normal - required)
 
     def accepts(self, original: str, digest: str) -> bool:
         if self.issued is not None:

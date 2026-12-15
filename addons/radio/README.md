@@ -394,6 +394,22 @@ Omitted permission, a listener request, a comparison, an ad lib and a
 standalone stage cue should all keep their original recording. Never opt
 in for a comparison. The worker rejects opt-in on a linked request.
 
+Presenters can check `channel.station_music` in either `radio_status` view.
+In `"on_failure"` mode the open review of a non-request song exposes
+`allow_station_music` alongside `auto_sources`. False keeps the requested
+recording. Reviewing the choice cannot grant permission or guarantee a file.
+
+If short station excerpts use up a small catalog, optionally set
+`fallback_excerpt_cooldown_hours` in `[station]`. For example, with
+`song_cooldown_hours = 30` and `fallback_excerpt_cooldown_hours = 12`, try
+every playable master under the usual rule first. Only if none qualify can
+a listener receive an original last heard as an excerpt on a previous
+broadcast day, at least 12 hours after its first note. The current day is
+always protected, even with zero hours. Omitting this setting or choosing
+an interval at least as long as the regular one keeps the original policy.
+Signals, scheduled music, delivered alternatives and the station's own
+playout still follow the full rule. All catalog approvals continue to apply.
+
 A compatible player reads `station_fallback` in the live slot. Older
 players ignore this field and keep the scheduled song. A null value means
 there is no eligible master. `station_fallback_pending` means verification

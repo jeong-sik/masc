@@ -1376,8 +1376,16 @@
     stopSpotify();
     stopEmbed();
 
-    const current = () => mySeq === seq && tuned && activeSource === "apple_music"
-      && !outputSilent() && clock.position() < clock.end;
+    // The station can move the cut without changing the selected song.
+    const latestClock = () => {
+      const live = lastSyncOnAir?.playing;
+      return live && live.id === activeSegId ? playbackClock(live) : clock;
+    };
+    const current = () => {
+      if (mySeq !== seq || !tuned || activeSource !== "apple_music" || outputSilent()) return false;
+      const latest = latestClock();
+      return latest.position() < latest.end;
+    };
     if (!current()) {
       stopAppleMusic();
       return;
@@ -1440,7 +1448,8 @@
           throw err;
         }
         if (superseded()) return;
-        const offsetSec = clock.position();
+        pausedInterval = null;
+        const offsetSec = latestClock().position();
         if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
           await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
           if (superseded()) return;
@@ -2049,8 +2058,8 @@
     applyVolume();
     directAudioActive = true;
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
-      directAnnounced = { id: activeSegId, channel: activeChannelId, key: activeRoute, at: route.resume || 0,
-        withinSlot: () => Number.isFinite(clock.end) && clock.position() < clock.end };
+      directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
+      directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
     function clearStartup() {
       if (directStartup) window.clearTimeout(directStartup);
@@ -2514,17 +2523,19 @@
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;
-      const request = lastSyncOnAir ? listening?.appleRetryTarget(lastSyncOnAir) : directAnnounced?.appleTarget;
+      const interval = directAnnounced ?? pausedInterval;
+      const request = lastSyncOnAir ? listening?.appleRetryTarget(lastSyncOnAir) : interval?.appleTarget;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      const target = fallback?.appleSeq ?? mySeq;
+      const sameInterval = interval && (interval === directAnnounced || interval === pausedInterval);
+      const target = fallback?.appleSeq ?? (sameInterval ? seq : mySeq);
       let retry = false;
-      if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
-        if (!lastSyncOnAir && request && request === directAnnounced?.appleTarget) {
-          directAnnounced.retryOnReturn = request;
-        } else {
-          retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
-        }
+      // A stalled deck may have been retired on tab return. Only its own
+      // surviving interval can take the grant across that sequence change.
+      if (inst.isAuthorized && !lastSyncOnAir && sameInterval && request && request === interval.appleTarget) {
+        interval.retryOnReturn = request;
+      } else if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
+        retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
         if (fallback?.appleSong || retry) ytBufferPause = null;
         if (!listening && fallback?.appleSong) standaloneFailures.delete("apple:" + fallback.appleSong);
       }
@@ -2788,10 +2799,6 @@
       );
       const position = pausedInterval || intervalPosition();
       const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
-      if (announced?.retryOnReturn) {
-        listening?.retryApple(onAir, announced.retryOnReturn);
-        announced.retryOnReturn = null;
-      }
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && ytBufferPause?.seq === seq;
@@ -2806,8 +2813,13 @@
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
-      // Only an approved matching URL and notice can consume a resume point.
-      pausedInterval = route?.checking ? announced : null;
+      // Keep the cursor until play() succeeds. A failed attempt may return
+      // only to the same approved file and notice, checked by the selector.
+      if (announced) {
+        announced.retryOnReturn = null;
+        announced.startingApple = route?.provider === "apple_music" && route.connected && !mkPlaying ? route.key : null;
+      }
+      pausedInterval = route?.checking || announced?.startingApple ? announced : null;
       // Keep legacy tracks without a selector match, but never revive an
       // already failed original just because its substitute no longer fits.
       const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;

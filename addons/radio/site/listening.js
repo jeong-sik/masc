@@ -257,6 +257,10 @@
     return Array.isArray(track.alternatives) ? track.alternatives : [];
   }
 
+  function noticeRemaining(musicAfter, resume) {
+    return Math.max(0, (musicAfter ?? 0) - (resume?.at ?? 0));
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
@@ -279,13 +283,15 @@
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
     const fallback = [];
-    if (!station && seg.station_music_pending === true && (preferred === "station" || preferred === "auto")) {
+    const appleHandoff = preferred === "apple_music" && ready.apple && Boolean(ready.announced);
+    if (!station && seg.station_music_pending === true && (preferred === "station" || preferred === "auto" || appleHandoff)) {
       // A cold check can span several polls. Keep an active deck in place
       // while waiting, and never start an embed just to replace it.
       const current = !pendingSelection && (ready.pausedRoute || ready.playingRoute);
       const active = current && (originals.find(item => item.key === current) ||
         (selected?.key === current && (selected.substitute || selected.signal) && selected));
-      const usable = preferred === "station" ? favorites : pool;
+      const usable = preferred === "station" ? favorites
+        : [...favorites, ...pool.filter(item => item.provider !== preferred)];
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
       return [...choices.filter(item => !unavailable.has(item.key)),
         { key: "station:checking", provider: "station", checking: true, track: {} }];
@@ -295,13 +301,13 @@
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
       const key = legacy ? station.audio_url : station.audio_url + ":" + after;
       const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
-      const resume = ready.announced?.key === key ? ready.announced.at : 0;
+      const resume = ready.announced?.key === key ? ready.announced : null;
       const announced = introduced && ready.announced !== undefined && Number.isFinite(station.seconds)
         && Number.isFinite(after) && after > 0 && after < station.seconds
         && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station");
       const left = remaining - (ready.drift || 0);
       const stationFirst = preferred === "station";
-      if (legacy || (announced && left > Math.max(0, after - resume))) {
+      if (legacy || (announced && left > noticeRemaining(after, resume))) {
         fallback.push({ key, provider: "station", track: station, substitute: true, resume });
       } else if (announced && stationFirst && left > 0) {
         // Keep an equivalent local master ahead of the signal. Never start
@@ -317,7 +323,9 @@
     }
     // An equivalent track can turn up on a later poll. Never interrupt
     // an approved announcement unless the listener changes player.
-    const keep = fallback[0] && fallback[0].key === ready.announced?.key && !pendingSelection;
+    const starting = appleHandoff && favorites.some(item =>
+      item.key === ready.announced.startingApple && !unavailable.has(item.key));
+    const keep = fallback[0]?.resume && !pendingSelection && !starting;
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
@@ -341,8 +349,11 @@
       segmentId = seg.id;
       unavailable.clear();
     }
-    // Authorization may finish during a mute or before the first fresh poll.
-    // Keep the failure until we can actually choose this recording again.
+    // A stalled tab can lose the selector before the station confirms this
+    // interval. Check a grant only after binding the live song again.
+    if (!pendingSelection && ready.apple && ready.announced?.retryOnReturn) {
+      pendingSelection = { retry: ready.announced.retryOnReturn };
+    }
     const retry = pendingSelection?.retry;
     if (retry) {
       const current = retry === appleKey(seg);
@@ -359,11 +370,13 @@
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);
       selected.hasNext = backups.length > 0;
-      // Switching to another recording discards the interval's resume point.
-      // Recompute station choices even if the notice no longer fits.
-      // A short signal can take over after a local master fails to load.
-      selected.required = preferred === "station" ? 0 : backups.reduce((seconds, c) =>
-        Math.min(seconds, c.substitute ? (c.track.music_after ?? 0) : 0), Infinity);
+      // A MusicKit attempt has not yet replaced the last audible file.
+      // Only the part of that file's notice still unheard must fit.
+      const attemptingApple = selected.provider === "apple_music" && selected.connected;
+      selected.required = preferred === "station" ? 0 : backups.reduce((seconds, c) => {
+        if (!c.substitute) return 0;
+        return Math.min(seconds, noticeRemaining(c.track.music_after, attemptingApple ? c.resume : null));
+      }, Infinity);
     }
     return selected;
   }

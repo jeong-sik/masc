@@ -1,0 +1,29 @@
+name = "keeper_fork"
+description = """
+Start one independent thought from this turn and return its durable fork_id. \
+Send just the task and its supporting context. The fork shares your instructions \
+and assigned model lane. It has no parent history, files, tools, or ability to act. \
+Continue your own work. A result arrives in its own turn on the original route. \
+Use a shared resource to preserve order when necessary. A later fork cannot \
+read an earlier result until you receive it and explicitly pass it on."""
+defer_loading = true
+
+[[params]]
+name = "subject"
+type = "string"
+min_length = 1
+required = true
+description = "One independently answerable request, such as an alternative introduction."
+
+[[params]]
+name = "context"
+type = "string"
+min_length = 1
+required = true
+description = "Selected facts, text, constraints and provenance for this request alone."
+
+[[params]]
+name = "resource"
+type = "string"
+min_length = 1
+description = "Optional ordering key. Equal keys on this Keeper run in submission order."

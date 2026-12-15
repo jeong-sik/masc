@@ -1,0 +1,10 @@
+name = "keeper_fork_status"
+description = "Inspect fork capacity and unfinished work for this Keeper, or one exact fork_id. Status does not wait, return private prompts, or begin a new execution. Results arrive automatically."
+defer_loading = true
+
+[[params]]
+name = "fork_id"
+type = "string"
+pattern = "^[0-9a-f]{64}$"
+required = false
+description = "Exact fork_id from keeper_fork. Omit for current capacity and pending work."

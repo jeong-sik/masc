@@ -1151,7 +1151,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1886,6 +1886,8 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
         in
         (match
        Runtime_codex_app_server.run_turn
+         ~on_protocol_result:(fun _ ->
+           Keeper_official_client_attempt.Response_clock.record response_clock (Time_compat.now ()))
          ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock
            ~grace_seconds:Process_eio.child_exit_grace_seconds)
          ~clock
@@ -2435,7 +2437,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
     Keeper_official_client_attempt.run ~event_bus ~keeper_name
       (fun ~result_scope
            { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-             on_failed_execution; effect_cell; on_input_never_sent } ->
+             on_failed_execution; effect_cell; response_clock; on_input_never_sent } ->
       (* Set once a complete turn/start is written. It spans the capacity
          retries of this attempt. *)
       let turn_start_written = ref false in
@@ -2499,10 +2501,11 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
             previous_capacity_bytes
             capacity_bytes)
       ~attempt:(fun ~capacity:capacity_bytes ->
+        Keeper_official_client_attempt.Response_clock.restart response_clock;
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id

@@ -3430,16 +3430,26 @@ let seed_an_earlier_failure ~base_path ~keeper_name =
    Keeper; it is not a turn failure. The
    cycle ends as [Turn_rested] at that reset, and the turn-failure streak and
    the registry failure cause an earlier turn left stay as they were. *)
-let test_dated_quota_refusal_rests_the_keeper () =
-  let resets_at = an_hour_from_now () in
+let test_dated_quota_refusal_rests_the_keeper seconds () =
+  let resets_at = int_of_float (Unix.gettimeofday ()) + seconds in
   run_refused_autonomous_cycle
     ~seed:seed_an_earlier_failure
     [ Emit (rate_limit_event ~status:"rejected" resets_at); Emit quota_result ]
     (fun ~base_path ~keeper_name cycle ->
        (match cycle with
         | Ok (Keeper_unified_turn.Turn_rested { rest; meta; deferred_runtime_lane = _ }) ->
-          check bool "the rest ends at the reset the CLI stated" true
-            (Float.abs (rest.Keeper_turn_driver.release_at -. float_of_int resets_at) < 5.0);
+          check (float 0.) "the rest ends at the reset the CLI stated"
+            (float_of_int resets_at) rest.Keeper_turn_driver.release_at;
+          let scope =
+            match Runtime.quota_scope_of_runtime_id "claude.claude" with
+            | Some scope -> scope
+            | None -> fail "the fixture did not register its quota scope"
+          in
+          (match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+           | Some { rest = Reset_stated at; _ } ->
+             check (float 0.) "the next turn sees that same absolute reset"
+               (float_of_int resets_at) at
+           | _ -> fail "the refusal lost its stated reset");
           check bool "the cycle's proactive outcome is a rest, not an error" true
             (meta.Keeper_meta_contract.runtime.proactive_rt.last_outcome
              = Keeper_meta_contract.Proactive_rested)
@@ -3505,6 +3515,23 @@ let test_a_429_after_an_allowed_event_is_a_turn_failure () =
        | route ->
          failf "a 429 after an allowed event routed as %s: %s"
            (Route.route_class_label route) (Agent_core.Error.to_string error)))
+;;
+
+let test_unrepresentable_reset_is_undated () =
+  let milliseconds = an_hour_from_now () * 1000 in
+  run_refused_autonomous_cycle
+    [ Emit (rate_limit_event ~status:"rejected" milliseconds); Emit quota_result ]
+    (fun ~base_path:_ ~keeper_name:_ _ ->
+       let scope =
+         match Runtime.quota_scope_of_runtime_id "claude.claude" with
+         | Some scope -> scope
+         | None -> fail "the fixture did not register its quota scope"
+       in
+       match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+       | Some { rest = Observed_until _; _ } -> ()
+       | Some { rest = Reset_stated at; _ } ->
+         failf "an unrepresentable date pinned the entire account until %.0f" at
+       | None -> fail "the rejection lost the spent quota")
 ;;
 
 (* An ungranted built-in tool call ran before the refusal, so the attempt is
@@ -8350,7 +8377,11 @@ let () =
             test_pre_effect_provider_rejection_keeps_failover_open
         ; test_case "quota enters recovery" `Quick test_quota_enters_typed_recovery
         ; test_case "a dated quota refusal rests the Keeper" `Quick
-            test_dated_quota_refusal_rests_the_keeper
+            (test_dated_quota_refusal_rests_the_keeper 3600)
+        ; test_case "a weekly CLI reset survives the retry hint cap" `Quick
+            (test_dated_quota_refusal_rests_the_keeper 604800)
+        ; test_case "an unrepresentable reset leaves the quota undated" `Quick
+            test_unrepresentable_reset_is_undated
         ; test_case "a 429 after an allowed event is a turn failure" `Quick
             test_a_429_after_an_allowed_event_is_a_turn_failure
         ; test_case "only a spent window is a hard quota" `Quick

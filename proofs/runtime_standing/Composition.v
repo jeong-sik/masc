@@ -878,3 +878,76 @@ Theorem post_cleanup_stamp :
   record 12 <> answered.
 Proof. repeat split; discriminate. Qed.
 End Protocol.
+
+(** A dated Claude refusal reaches two consumers. The turn can finish
+    after the process has been reaped and the next walk reads a shared
+    account. Include a prior active or retired record, and assume this
+    refusal is newer than its ordering key. A later, independent path
+    wait may still extend a single-candidate turn's release. *)
+Module Dated.
+Module Q := QuotaRead.
+Section Projection.
+Context {T : Type} (lt : T -> T -> bool).
+
+Definition newer (prior : @Q.entry T) reset :=
+  match Q.latest prior with
+  | None => True
+  | Some (Q.Stated key | Q.Observed key _ _) => lt key reset = true
+  end.
+
+Definition account now entry :=
+  match Q.current (Q.read lt now entry) with
+  | Some (Q.Stated t) => Some (L.Build_scope_rest T t L.By_provider L.Scope_window)
+  | Some (Q.Observed _ t _) => Some (L.Build_scope_rest T t L.By_masc L.Scope_window)
+  | None => None
+  end.
+
+Lemma record_newer prior reset :
+  newer prior reset ->
+  Q.step lt prior (Q.Record_reset reset) = Q.Active (Q.Stated reset).
+Proof.
+  unfold newer, Q.step. destruct (Q.latest prior) as [[key|key until usage]|];
+    intro H; try rewrite H; reflexivity.
+Qed.
+
+Theorem same_deadline prior observed reset relative now fallback :
+  lt observed reset = true -> newer prior reset ->
+  let captured := W.quota_deadline lt observed (Some reset) relative in
+  let entry := Q.step lt prior (Q.Record_reset reset) in
+  let path := L.Exact.scope_hold lt now (account now entry) in
+  captured = Some reset /\
+  path = (if lt now reset then Some reset else None) /\
+  W.release lt now fallback captured path = (if lt now reset then reset else now).
+Proof.
+  intros Future Older captured entry path. unfold path, entry, captured.
+  rewrite (W.future_reset lt _ _ _ Future), (record_newer _ _ Older).
+  unfold account, Q.read. simpl.
+  destruct (lt now reset) eqn:H; unfold L.Exact.scope_hold, L.scope_rest_at;
+    simpl; rewrite ?H; simpl; unfold W.release; try destruct (lt reset reset);
+    rewrite H; repeat split.
+Qed.
+
+Theorem extended_path observed reset relative now later fallback :
+  lt observed reset = true -> lt reset later = true -> lt now later = true ->
+  W.release lt now fallback (W.quota_deadline lt observed (Some reset) relative)
+    (Some later) = later.
+Proof.
+  intros Future Later Live. rewrite (W.future_reset lt _ _ _ Future).
+  now apply W.release_extends.
+Qed.
+End Projection.
+
+(** Days since the response. A bound valid for a retry delay would let
+    both the finishing turn and another reader resume six days early. *)
+Theorem bounded_reset_mutant :
+  let run stated :=
+    let chosen := W.quota_deadline Nat.ltb 0 stated (Some 1) in
+    let e := match chosen with
+             | Some reset => Q.step Nat.ltb Q.Clear (Q.Record_reset reset)
+             | None => Q.Clear
+             end in
+    let path := L.Exact.scope_hold Nat.ltb 1 (account Nat.ltb 1 e) in
+    (W.release Nat.ltb 1 1 chosen path, path) in
+  run (Some 7) = (7, Some 7) /\ run None = (1, None).
+Proof. split; reflexivity. Qed.
+End Dated.

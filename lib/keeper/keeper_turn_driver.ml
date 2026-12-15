@@ -677,11 +677,22 @@ let response_deadline ~observed_at ~retry_class ~retry_after =
     ~cap_sec ~retry_class ~retry_after_hint:retry_after
 ;;
 
-let failure_deadline ~observed_at = function
+let quota_deadline ~observed_at ~quota_reset_at source retry_after =
+  let module Route = Keeper_runtime_failure_route in
+  let stated = match source with
+    | Route.Provider_quota_refused -> quota_reset_at
+    | Route.Payment_refused -> None in
+  let relative = Option.map (fun delay -> observed_at +. delay)
+    (Route.usable_retry_after retry_after) in
+  Runtime_standing_laws.Publication.quota_deadline
+    (fun a b -> Float.compare a b < 0) observed_at stated relative
+;;
+
+let failure_deadline ~observed_at ~quota_reset_at = function
   | Keeper_runtime_failure_route.Retry_after_observed
-      { retry_class = Hard_quota _ as retry_class; retry_after } ->
-    Some (match Keeper_runtime_failure_route.usable_retry_after retry_after with
-      | Some seconds -> observed_at +. seconds
+      { retry_class = Hard_quota source as retry_class; retry_after } ->
+    Some (match quota_deadline ~observed_at ~quota_reset_at source retry_after with
+      | Some until -> until
       | None -> response_deadline ~observed_at ~retry_class ~retry_after)
   | Retry_after_observed { retry_class = Rate_limited; retry_after } ->
     Some (response_deadline ~observed_at ~retry_class:Rate_limited ~retry_after)
@@ -1204,7 +1215,7 @@ let attempt_runtime_candidates
     let untried = mark_attempted untried candidate in
     let retry = ref None in
     let on_model_retry next = retry := Some (open_attempt next) in
-    let attempt, observed_at =
+    let attempt, observed_at, quota_reset_at =
       run_attempt ~on_model_retry ~idx ~runtime_id:original.attempt_runtime_id candidate in
     let owner, untried, rest =
       match !retry with
@@ -1260,9 +1271,7 @@ let attempt_runtime_candidates
             scope already carried ([Runtime_quota_window]), leaving the scope
             looking available. The rule for reading a hint is the one
             [path_rest_sec] and [route_resumes_on_same_path] read. *)
-         let resets_at = Option.map
-           (fun retry_after_s -> observed_at +. retry_after_s)
-           (Keeper_runtime_failure_route.usable_retry_after retry_after) in
+         let resets_at = quota_deadline ~observed_at ~quota_reset_at source retry_after in
          observe_standing (Runtime_candidate_standing.Hard_quota {source; resets_at})
        in
        let note_rate_limit retry_after =
@@ -1450,7 +1459,7 @@ let attempt_runtime_candidates
           provider's reset wait when stated) and recompute [route] BEFORE
           reporting the attempt error or evaluating same-path deferral. *)
        let promote_usage_confirmed_403 () =
-         let unchanged () = error, route, failure_deadline ~observed_at route in
+         let unchanged () = error, route, failure_deadline ~observed_at ~quota_reset_at route in
          match route with
          | Keeper_runtime_failure_route.Rotate_now { rotate } ->
            (match rotate, attempt_quota_scope with
@@ -2328,8 +2337,9 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     observe {Request_observation.runtime_profile=runtime_id;attempt=idx;evidence})
     on_request_observation in
   let provider_returned_at = ref None in
+  let quota_reset_at = ref None in
   let result, checkpoint, effect_disposition, dispatch =
-    run ?on_request_evidence ~provider_returned_at ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
+    run ?on_request_evidence ~provider_returned_at ~quota_reset_at ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
   (* NDT-OK: local paths with no provider return are timed here before
      synthesizing missing request evidence or emitting a manifest. *)
   let observed_at = match !provider_returned_at with
@@ -2348,7 +2358,7 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     | None, _
     | Some _, (Keeper_provider_attempt_effect.Effect_attempted
               | Keeper_provider_attempt_effect.Observation_unavailable) -> effect_disposition in
-  (result, checkpoint, effect_disposition, dispatch), observed_at
+  (result, checkpoint, effect_disposition, dispatch), observed_at, !quota_reset_at
 ;;
 
 let read_provider_progress ~base_path ~keeper_name () =
@@ -3066,7 +3076,7 @@ let run_named
     ~provider_answered:(fun (named : named_run_result) -> run_result_answered named.run_result)
     ~emit_runtime_manifest
     ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
-      (fun ?on_request_evidence ~provider_returned_at ~on_retry_runtime ~active_id ~idx
+      (fun ?on_request_evidence ~provider_returned_at ~quota_reset_at ~on_retry_runtime ~active_id ~idx
            ~runtime_id:attempt_runtime_id candidate ->
       if not (List.exists (String.equal attempt_runtime_id) !attempted_runtime_ids)
       then attempted_runtime_ids := attempt_runtime_id :: !attempted_runtime_ids;
@@ -3637,7 +3647,8 @@ let run_named
              | None -> ());
             run_codex ~initial_messages ()
         in
-        provider_returned_at := Some (Unix.gettimeofday ());
+        provider_returned_at := Some
+          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday codex_attempt.outcome);
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let codex_result =
           Result.bind codex_attempt.outcome.result (fun run_result ->
@@ -3813,7 +3824,8 @@ let run_named
             run_acp ()
           | None, None -> run_acp ()
         in
-        provider_returned_at := Some (Unix.gettimeofday ());
+        provider_returned_at := Some
+          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday acp_attempt);
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let acp_result =
           Result.bind acp_attempt.result (fun run_result ->
@@ -3987,7 +3999,9 @@ let run_named
             run_claude ~initial_messages ()
           | None, None -> run_claude ~initial_messages ()
         in
-        provider_returned_at := Some (Unix.gettimeofday ());
+        provider_returned_at := Some
+          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday claude_attempt);
+        quota_reset_at := claude_attempt.quota_reset_at;
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let claude_result =
           Result.bind claude_attempt.result (fun run_result ->
@@ -4235,6 +4249,7 @@ let run_named
               , dispatch ))
             ~send:(fun () ->
           provider_returned_at := None;
+          quota_reset_at := None;
           let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
               ; attempt_initial_messages = initial_messages
               ; attempt_agent_core_checkpoint = agent_core_checkpoint
@@ -4478,7 +4493,7 @@ module For_testing = struct
   let attempt_runtime_candidates ~run_attempt =
     attempt_runtime_candidates ~run_attempt:(fun ~on_model_retry:_ ~idx ~runtime_id candidate ->
       let result = run_attempt ~idx ~runtime_id candidate in
-      result, Unix.gettimeofday ())
+      result, Unix.gettimeofday (), None)
 
   let accept_no_progress_should_try_next =
     Keeper_turn_driver_try_runtime.accept_no_progress_should_try_next

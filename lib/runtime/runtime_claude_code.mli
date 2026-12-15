@@ -169,7 +169,8 @@ type rate_limit_window =
     - [Quota_spent]: at least one window's last event was [rejected], so
       the account's window is used up. [resets_at] is the latest reset
       among the rejected windows, when all of them are open again, and
-      [None] when any of them stated no reset. [windows] lists every
+      [None] when any window omitted the reset or gave seconds outside
+      the supported calendar. [windows] lists every
       rejected window, the unnamed one included, named ones first in name
       order.
     - [Rate_throttled]: the client reported a 429 and no window's last

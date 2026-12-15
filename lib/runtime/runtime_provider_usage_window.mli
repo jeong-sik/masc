@@ -347,6 +347,11 @@ val report_shape : source -> report_shape
 (** Whether absent windows revoke earlier observations from this source.
     Durable readers use the same contract as the live table. *)
 
+val reset_for_routing : int option -> int option
+(** Keep a Unix second that can be represented as an RFC 3339 timestamp.
+    An out-of-range value leaves the reset unknown. The raw report is
+    preserved for operators. *)
+
 val window_is_spent : window -> bool
 (** The window's use reached its limit: a fraction at 1.0 or more, a
     percentage at 100 or more, USD at the key limit, or zero remaining Credit.

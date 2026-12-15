@@ -11,6 +11,14 @@ type invocation
 
 type outcome = private
   { invocation : invocation
+  ; provider_returned_at : float option
+      (** Wall time of the selected response in the last capacity
+          attempt, before client cleanup. If the ACP host stops the turn,
+          this is when the watcher saw the stop, before cancellation.
+          A local refusal or an exception can lack an observation. *)
+  ; quota_reset_at : float option
+      (** A typed absolute reset, in the same clock as [provider_returned_at].
+          Relative HTTP retry hints are handled separately. *)
   ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
   ; failed_execution : Runtime_observation.runtime_observation option
       (** Execution the client measured before returning its failure. *)
@@ -21,6 +29,10 @@ type outcome = private
           results. The caller accepts first, then settles with its final stop reason. *)
   ; effect_disposition : Keeper_provider_attempt_effect.t
   }
+
+val result_time : now:(unit -> float) -> outcome -> float
+(** Prefer a protocol return. Sample the local boundary only for paths
+    where the client did not report one. *)
 
 val refused_before_dispatch : Agent_core.Error.t -> outcome
 (** An attempt that ended before the client was reached: no settled session,
@@ -70,11 +82,21 @@ val fence_effect_capable_call :
     a duplicate-effect window. An input declared [Read_only] cannot change the
     work and observes nothing (#53702). *)
 
+module Response_clock : sig
+  type t
+  val restart : t -> unit
+  val record : ?quota_reset_at:float -> t -> float -> unit
+  val read : t -> float option
+end
+(** The start-history retry loop shares the recorder across attempts.
+    Restart this clock when that loop starts a fresh request. *)
+
 type recorder =
   { on_session_settled : Keeper_official_client_session_store.t -> unit
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; effect_cell : Effect_cell.t
+  ; response_clock : Response_clock.t
   ; on_input_never_sent : unit -> unit
       (** The attempt failed and no write of the turn input ever started, so
           the client cannot have acted on it. *)

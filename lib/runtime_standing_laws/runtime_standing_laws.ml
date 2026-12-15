@@ -458,6 +458,14 @@ module Publication =
   | Some old -> if lt (at_time new0) (at_time old) then held else Some new0
   | None -> Some new0
 
+  (** val quota_deadline :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> 'a1 option **)
+
+  let quota_deadline lt observed stated0 relative =
+    match stated0 with
+    | Some reset -> if lt observed reset then stated0 else relative
+    | None -> relative
+
   (** val release :
       ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option -> 'a1 option -> 'a1 **)
 

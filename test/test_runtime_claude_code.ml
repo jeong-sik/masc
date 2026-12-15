@@ -2040,6 +2040,8 @@ let test_a_window_is_spent_only_while_its_last_event_is_rejected () =
          (block_after events))
     [ ( "a rejected window with no reset leaves the time unknown"
       , [ rejected "five_hour" five_hour_reset; rejected_without_reset "seven_day" ] )
+    ; ( "a millisecond timestamp is outside the representable Unix seconds range"
+      , [ rejected "seven_day" (seven_day_reset * 1000); rejected "five_hour" five_hour_reset ] )
     ; ( "the unknown time holds when the window with no reset came first"
       , [ rejected_without_reset "seven_day"; rejected "five_hour" five_hour_reset ] )
     ];

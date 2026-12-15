@@ -1566,6 +1566,15 @@ let report_shape = Observations.report_shape
 
 (* [used] reached its limit. Count windows are decoded as [used / limit]
    ([fraction_of_counts]), which is exactly 1.0 when the two are equal. *)
+(* Keep the provider's integer on the report for inspection. Only
+   timestamps within the calendar MASC can read back can hold a scope.
+   In particular, a millisecond epoch in a seconds field is no date. *)
+let reset_for_routing = function
+  | Some seconds as value ->
+    if Option.is_some (Ptime.of_float_s (Float.of_int seconds)) then value else None
+  | None -> None
+;;
+
 let window_is_spent (window : window) =
   match window.utilization with
   | Fraction used -> Float.compare used 1.0 >= 0
@@ -1620,7 +1629,7 @@ let gating_reading ~now (held : recorded) =
   if not (window_is_spent held.window)
   then Window_has_room
   else (
-    match held.window.resets_at with
+    match reset_for_routing held.window.resets_at with
     | None -> Window_spent_open
     | Some resets_at ->
       let resets_at = Float.of_int resets_at in

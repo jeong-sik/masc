@@ -3928,6 +3928,38 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
         0
         selected.Driver.lane_attempt_index)
 
+let test_official_protocol_time () =
+  let module Attempt = Masc.Keeper_official_client_attempt in
+  let module Clock = Attempt.Response_clock in
+  let run report =
+    Eio_main.run (fun _ ->
+      Attempt.run ~event_bus:None ~keeper_name:"protocol-clock"
+        (fun ~result_scope:_ recorder ->
+          report recorder.response_clock;
+          Error (retryable_network_error "fixture")))
+  in
+  let retry clock =
+    Clock.record ~quota_reset_at:800. clock 5.;
+    Clock.restart clock
+  in
+  let local = run retry in
+  Alcotest.(check (option (float 0.))) "restarting forgets the previous reset" None
+    local.quota_reset_at;
+  Alcotest.(check (float 0.)) "local refusal uses its own return time" 12.
+    (Attempt.result_time ~now:(fun () -> 12.) local);
+  let finished = run (fun clock ->
+      retry clock;
+      Clock.record ~quota_reset_at:900. clock 10.) in
+  Alcotest.(check (float 0.)) "cleanup cannot move the return time" 10.
+    (Attempt.result_time ~now:(fun () -> Alcotest.fail "sampled after cleanup") finished);
+  Alcotest.(check (option (float 0.))) "the reset belongs to the final attempt"
+    (Some 900.) finished.quota_reset_at;
+  let recovered = run (fun clock ->
+      Clock.record ~quota_reset_at:800. clock 5.;
+      Clock.record clock 6.) in
+  Alcotest.(check (option (float 0.))) "the last return replaces both fields"
+    None recovered.quota_reset_at
+
 let test_preparation_marker_requires_no_prior_dispatch () =
   let module Internal = Keeper_internal_error in
   let error = Internal.guidance_preparation_unavailable ~field:"managed.guidance" "missing asset" in
@@ -12022,6 +12054,8 @@ let () =
             "first-candidate success keeps lane_attempt_index at 0"
             `Quick
             test_first_candidate_success_keeps_lane_attempt_index_zero;
+          Alcotest.test_case "protocol time belongs to the selected return" `Quick
+            test_official_protocol_time;
           Alcotest.test_case "preparation retry requires all attempts undispatched" `Quick
             test_preparation_marker_requires_no_prior_dispatch;
           Alcotest.test_case

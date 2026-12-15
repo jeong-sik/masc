@@ -86,3 +86,9 @@ Print Assumptions Composition.Protocol.cleanup_order.
 Print Assumptions Composition.Protocol.answer_before_teardown.
 Print Assumptions Composition.Protocol.post_cleanup_stamp.
 Print Assumptions Composition.Protocol.prune_then_clear.
+Print Assumptions Publication.future_reset.
+Print Assumptions Publication.only_future_reset.
+Print Assumptions Composition.Dated.record_newer.
+Print Assumptions Composition.Dated.same_deadline.
+Print Assumptions Composition.Dated.extended_path.
+Print Assumptions Composition.Dated.bounded_reset_mutant.

@@ -3063,6 +3063,58 @@ let test_vibe_310_config_options_and_permission_hardening () =
 
 let pid_alive pid = Sys.command (Printf.sprintf "kill -0 %d 2>/dev/null" pid) = 0
 
+let test_initialize_refusal_precedes_close () =
+  let module Acp = Runtime_acp_client in
+  let tmp = Filename.temp_dir "acp-refusal-" "" in
+  let pid_file = Filename.concat tmp "peer.pid" in
+  let peer = {|
+import json, os, sys
+request = json.loads(sys.stdin.readline())
+assert request["method"] == "initialize"
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+error = {"code": 429, "message": "busy", "data": {"retryAfter": 10}}
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": error}), flush=True)
+sys.stdin.read()
+|} in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr = Acp.foreground_process_mgr ~clock () in
+      let config =
+        { (Acp.default_config ~driver:Antigravity ~cwd:tmp) with
+          cli_path = "python3"; args = [ "-c"; peer; pid_file ] }
+      in
+      Eio.Switch.run (fun sw ->
+        let count = ref 0 in
+        let on_initialize_error = function
+          | Acp.Rpc_error { method_name = "initialize"; code = 429; _ } ->
+            incr count;
+            check bool "initialize peer still alive" true
+              (pid_alive (int_of_string (read_file_text pid_file)))
+          | error -> fail (Acp.error_to_string error)
+        in
+        let start = Acp.start ~on_initialize_error ~sw ~proc_mgr ~clock in
+        (match start ~config:{ config with cli_path = "" } () with
+         | Error (Acp.Invalid_config _) -> ()
+         | _ -> fail "empty path passed preparation");
+        check int "local refusal reports no answer" 0 !count;
+        (match start ~config () with
+         | Error (Acp.Rpc_error { code = 429; _ }) -> ()
+         | Error error -> fail (Acp.error_to_string error)
+         | Ok _ -> fail "accepted a refused handshake");
+        check int "one report per refusal" 1 !count;
+        check bool "returned after reaping" false
+          (pid_alive (int_of_string (read_file_text pid_file)));
+        let exception Observer_failed in
+        (match Acp.start ~sw ~proc_mgr ~clock ~config
+                 ~on_initialize_error:(fun _ -> raise Observer_failed) () with
+         | exception Observer_failed -> ()
+         | _ -> fail "lost the observer exception");
+        check bool "reaped despite observer failure" false
+          (pid_alive (int_of_string (read_file_text pid_file))))))
+;;
+
 let test_initialize_requires_a_supported_version () =
   let tmp = Filename.temp_dir "acp-version-" "" in
   let pid_file = Filename.concat tmp "peer.pid" in
@@ -9422,6 +9474,8 @@ let () =
             test_a_folder_left_waits_for_the_running_host
         ; test_case "a slow session/new is not failed" `Quick
             test_slow_session_new_is_not_failed
+        ; test_case "initialize refusal precedes cleanup" `Quick
+            test_initialize_refusal_precedes_close
         ; test_case "initialize requires a supported protocol version" `Quick
             test_initialize_requires_a_supported_version
         ; test_case "a stop ends a start whose agent never answers initialize" `Quick

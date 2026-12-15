@@ -1538,7 +1538,7 @@ let parse_rate_limit ~expected_session_id fields =
     | None -> Unnamed_window
   in
   let* resets_at = optional_int stage "resetsAt" info_fields in
-  Ok { status; window; resets_at }
+  Ok { status; window; resets_at = Runtime_provider_usage_window.reset_for_routing resets_at }
 ;;
 
 type assistant_block =

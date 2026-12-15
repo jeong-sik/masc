@@ -492,7 +492,7 @@ let change t ~now observed update =
     | None | Some _ -> Error Stale_revision)
 ;;
 
-let claim t ~keeper ~slots ~now =
+let claim t ~keeper ~trace ~slots ~now =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
     write t (fun db ->
@@ -503,8 +503,8 @@ let claim t ~keeper ~slots ~now =
           let busy = if Laws.occupied r.phase then key :: busy else busy in
           let holds = if held r then key :: holds else holds in
           match r.phase with
-          | Waiting -> busy, holds, ((key, r) :: reverse)
-          | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> busy, holds, reverse)
+          | Waiting when String.equal r.input.trace trace -> busy, holds, ((key, r) :: reverse)
+          | Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> busy, holds, reverse)
           ([], [], []) work
       in
       match Laws.schedule Fork.same_resource slots busy holds (List.rev reverse) with

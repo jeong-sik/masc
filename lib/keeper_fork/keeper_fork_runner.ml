@@ -93,9 +93,14 @@ let finish t (r : Store.row) update =
   | Error error -> write_error t r error
 ;;
 
+let current t (r : Store.row) =
+  Option.equal String.equal (t.hooks.active_trace ~keeper:r.input.keeper) (Some r.input.trace)
+;;
+
 let compute t (r : Store.row) stopped =
   let prepare () =
-    match t.hooks.prepare r with
+    if not (current t r) then Some (Failed "Keeper lifetime no longer active")
+    else match t.hooks.prepare r with
     | plan -> Some plan
     | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
     | exception exn -> Some (Failed (Printexc.to_string exn))
@@ -110,7 +115,8 @@ let compute t (r : Store.row) stopped =
      | Error error -> write_error t r error
      | Ok sending ->
        let update =
-         match issue () with
+         if not (current t r) then Store.Refused "Keeper lifetime no longer active"
+         else match issue () with
          | Confirmed receipt -> Store.Applied receipt
          | Not_applied reason -> Refused reason
          | Unconfirmed reason -> Outcome_unknown reason
@@ -121,7 +127,8 @@ let compute t (r : Store.row) stopped =
 ;;
 
 let deliver t (r : Store.row) =
-  match Store.receipt r with
+  if not (current t r) then false
+  else match Store.receipt r with
   | None -> report t ~keeper:r.input.keeper "ready fork has no receipt"; false
   | Some receipt ->
     let result =
@@ -144,7 +151,8 @@ let deliver t (r : Store.row) =
 ;;
 
 let observe t r =
-  match t.hooks.observe r with
+  if not (current t r) then false
+  else match t.hooks.observe r with
   | None -> false
   | Some evidence -> finish t r (Destination_closed evidence)
 ;;
@@ -162,11 +170,13 @@ let launch t ~sw ~keeper table key value f =
 
 let rec fill t ~sw live keeper =
   Eio.Switch.check sw;
-  if Option.is_some (t.hooks.active_trace ~keeper) then (
+  match t.hooks.active_trace ~keeper with
+  | None -> ()
+  | Some trace ->
     let slots = t.hooks.slots ~keeper in
-    if slots > 0 then
+    if slots > 0 then (
     let now = t.hooks.now () in
-    match t.hooks.io.run (fun () -> Store.claim t.store ~keeper ~slots ~now) with
+    match t.hooks.io.run (fun () -> Store.claim t.store ~keeper ~trace ~slots ~now) with
     | Error error -> report t ~keeper (Store.describe error)
     | Ok None -> ()
     | Ok (Some r) ->

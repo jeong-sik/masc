@@ -480,7 +480,7 @@ let test_fork_delivery_protects_one_source () =
           ;source=Thought {turn="turn"; call; resource=None;
               channel=Option.map Keeper_continuation_channel.to_yojson channel}} in
         ignore (store_result (Store.submit store ~now:1. request));
-        let row = store_result (Store.claim store ~keeper ~slots:1 ~now:2.) |> Option.get in
+        let row = store_result (Store.claim store ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
         let done_row = store_result (Store.change store ~now:3. row
           (Propose {text=call; runtime="writer"; input_tokens=None; output_tokens=None})) in
         let receipt = Option.get (Store.receipt done_row) in

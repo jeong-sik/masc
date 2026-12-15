@@ -40,7 +40,7 @@ let create db i =
   | Existing _ -> Alcotest.fail "unexpected duplicate"
 ;;
 
-let claim ?(slots = 1) db = ok (S.claim db ~keeper ~slots ~now:101.)
+let claim ?(slots = 1) db = ok (S.claim db ~trace:"lifetime" ~keeper ~slots ~now:101.)
 let step db row change = ok (S.change db ~now:102. row change)
 let ack db r = step db r (S.Acknowledge (some (S.receipt r)))
 let find db id = some (ok (S.get db ~keeper ~id))
@@ -78,7 +78,7 @@ let concurrent db _ _ =
   Alcotest.(check int) "capacity under contention" 1 (List.length claims);
   check "earliest independent" (String.equal (List.hd claims).id one.id);
   check "separate owner capacity"
-    (Option.is_some (ok (S.claim db ~keeper:"other" ~now:102. ~slots:1)))
+    (Option.is_some (ok (S.claim db ~trace:"lifetime" ~keeper:"other" ~now:102. ~slots:1)))
 ;;
 
 let ordering db reopen _ =
@@ -170,7 +170,7 @@ let damage db reopen path =
   check "damaged handle closes" (Sqlite3.db_close handle);
   check "no recovery fallback" (match S.get (reopen ()) ~keeper ~id:r.id with
     | Error (Corrupt _) -> true | _ -> false);
-  check "no mutation after damage" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:50.));
+  check "no mutation after damage" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~slots:1 ~now:50.));
   Unix.rename path (path ^ ".old");
   check "no silent replacement" (Result.is_error (S.pending db))
 ;;
@@ -183,6 +183,15 @@ let hooks ~slots ~prepare ~deliver : Runner.hooks =
     slots = (fun ~keeper:_ -> slots); active_trace = (fun ~keeper:_ -> Some "lifetime");
     prepare; deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
+;;
+
+let retired_waiter db _ _ =
+  let older = create db { (input "old") with trace="retired" } in
+  let live = create db (input "current") in
+  check "a new lifetime skips older waiters" ((some (claim db)).id = live.id);
+  check "an occupied slot spans lifetimes"
+    (ok (S.claim db ~keeper ~trace:"retired" ~slots:1 ~now:101.) = None);
+  check "old work is still durable" ((find db older.id).phase = Waiting)
 ;;
 
 let retired_trace db _ _ =
@@ -313,7 +322,7 @@ let damaged_partition db _ path =
   let r = some (claim db) in
   ignore (step db r (Begin_effect (draft "one", Authorized)));
   hide_record path head;
-  check "an index cannot release the slot" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:102.));
+  check "an index cannot release the slot" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~slots:1 ~now:102.));
   let bad, record = Promise.create () and delivered, finish = Promise.create () in
   let prepare _ = Runner.Proposal (draft "ok") in
   let deliver (r : S.row) ~receipt =
@@ -338,7 +347,7 @@ let damaged_observation db _ path =
   hide_record path unknown;
   check "hidden unresolved effect still discoverable" (ok (S.owners db) = [keeper]);
   let tail = create db (invitation "show" "b") in
-  check "held key cannot be released by a stale index" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:102.));
+  check "held key cannot be released by a stale index" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~slots:1 ~now:102.));
   check "same key stays queued" ((find db tail.id).phase = Waiting)
 ;;
 
@@ -388,7 +397,8 @@ let () =
                   case "unresolved retirement must match journal" damaged_observation;
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];
-    "supervisor", [case "retired lifetime does not block the current owner" retired_trace;
+    "supervisor", [case "retired waiting branch" retired_waiter;
+                   case "retired lifetime does not block the current owner" retired_trace;
                    case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];

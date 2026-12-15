@@ -2,6 +2,7 @@
 
 import json
 import os
+import py_compile
 from pathlib import Path
 import shutil
 import subprocess
@@ -95,6 +96,19 @@ class CompositionReportTest(unittest.TestCase):
 
         select("first_only", "second_only")
         verify("--bless")
+        # A stale timestamp cache in the checkout must not supply the
+        # collector or its inventory. -B by itself only disables cache writes.
+        for name in ("composition_report", "proof_inventory"):
+            path = root / f"proofs/{name}.py"
+            current = path.read_bytes()
+            stale = b"raise AssertionError('stale verifier code')\n"
+            path.write_bytes(stale.ljust(len(current)))
+            stamp = path.stat().st_mtime_ns
+            py_compile.compile(str(path), doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+            path.write_bytes(current)
+            os.utime(path, ns=(stamp, stamp))
+
         separate = json.loads(verify("--composition", success=False))
         self.assertEqual(separate["uncovered"], ["first", "second", "third"])
         self.assertEqual(separate["cross_suite_proofs"], [])

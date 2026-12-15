@@ -5,8 +5,6 @@ import re
 import subprocess
 import tempfile
 
-import proof_inventory as inventory
-
 
 # Only qualified identifiers may cross from the compiler index or printer
 # into a new Rocq command. The proof stage itself stays read-only.
@@ -89,7 +87,7 @@ def components(evidence):
     return sorted(sorted(group) for group in groups)
 
 
-def collect(work, suites, verification):
+def collect(work, suites, verification, *, inventory):
     """Count a suite only in a theorem referencing multiple decision units."""
     decisions = {}
     load_path = []

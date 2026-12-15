@@ -6,16 +6,18 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from runpy import run_path
 from tempfile import TemporaryDirectory
+from types import ModuleType
 import time
 
-if __name__ == "__main__":
-    # The verifier runs in isolated mode, with no ambient module paths.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-import composition_report
-import proof_inventory as inventory
-
-
+# The parent needs the inventory before it can make a snapshot. Load the
+# exact source we will compare, even if the checkout has a stale .pyc.
+inventory_path = Path(__file__).with_name("proof_inventory.py")
+inventory_bytes = inventory_path.read_bytes()
+inventory = ModuleType("proof_inventory")
+inventory.__file__ = str(inventory_path)
+exec(compile(inventory_bytes, str(inventory_path), "exec"), inventory.__dict__)
 CONTROL = inventory.CONTROL
 
 
@@ -109,6 +111,8 @@ def run(root, suites, *, composition=False):
     with TemporaryDirectory() as tmp:
         source = Path(tmp).resolve() / "source"
         original = fingerprint(root, suites, source)
+        if (source / "proofs/proof_inventory.py").read_bytes() != inventory_bytes:
+            raise ValueError("proof inventory changed before verification")
         check(source, suites, original)
         child = subprocess.run(
             ["bash", source / "proofs/verify.sh", "--capture-stage"],
@@ -125,7 +129,8 @@ def run(root, suites, *, composition=False):
         receipt = report(source, work, suites, original, coqc=coqc, ocaml=ocaml, now=int(time.time()))
         if not composition:
             return receipt
-        evidence = composition_report.collect(work, suites, receipt)
+        collector = run_path(str(source / "proofs/composition_report.py"))
+        evidence = collector["collect"](work, suites, receipt, inventory=inventory)
         check(source, suites, original)
         check(root, suites, original)
         return evidence

@@ -170,7 +170,12 @@ class VerificationReportTest(unittest.TestCase):
             self.assertIn(b"registry", result.stderr)
             self.assertEqual(result.stdout, b"")
 
+    def test_loaded_inventory_must_match_the_snapshot(self):
+        with self.assertRaisesRegex(ValueError, "inventory changed"):
+            reports.run(self.root, self.suites, composition=True)
+
     def test_an_old_verifier_cannot_emit_an_empty_or_unrelated_receipt(self):
+        shutil.copyfile(ROOT / "proofs/proof_inventory.py", self.root / "proofs/proof_inventory.py")
         for script in ("exit 0", "echo ok", "echo '{}'",
                        """echo '{"schema":"masc.rocq.verification.v1","suites":[null]}'"""):
             (self.root / "proofs/verify.sh").write_text(script + "\n")

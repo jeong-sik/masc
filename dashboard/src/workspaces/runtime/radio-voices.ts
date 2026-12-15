@@ -135,24 +135,26 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     if (reply.status !== 'confirmed') throw new RadioVoiceRetryable('처리 결과가 불확실합니다. 다시 시도하기 전에 설정을 다시 읽어 주세요.')
     return reply.result
   }
+  async function ready(keep: () => boolean) {
+    while (current() && keep() && !available()) await waitForPoll(signal, 1000)
+    return current() && keep()
+  }
   return {
-    current,
+    current, ready,
     studio: (command: import('./radio-studio').StudioCommand) => invoke(command, 'radio_studio'),
     read: async () => parseCatalog(await invoke({ action: 'status' })),
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),
-    async start(revision: string, speaker: string, route: RadioVoiceRoute, text: string, backchannel: boolean, paid: boolean) {
-      const result = await invoke({ action: 'preview', revision, speaker, route, text, backchannel, allow_paid: paid })
+    async start(revision: string, speaker: string, route: RadioVoiceRoute,
+                source: string | { revision: string; turn_id: number }, backchannel: boolean, paid: boolean) {
+      const line = typeof source === 'string' ? { text: source } : { studio_line: source }
+      const result = await invoke({ action: 'preview', revision, speaker, route, ...line, backchannel, allow_paid: paid })
       const id = Schema.decodeUnknownResult(token)(result.preview_id)
       if (!id.ok || result.state !== 'pending') throw new Error('미리듣기 요청을 확인하지 못했습니다.')
       return id.value
     },
     async listen(id: string, keep: () => boolean) {
-      for (let count = 0; current() && keep(); count++) {
-        if (!available()) {
-          await waitForPoll(signal, 1000)
-          continue
-        }
+      for (let count = 0; await ready(keep); count++) {
         const result = await invoke({ action: 'preview_result', preview_id: id })
         if (result.state !== 'pending') return previewAudio(result)
         await waitForPoll(signal, Math.min(2500, 450 + 150 * count))

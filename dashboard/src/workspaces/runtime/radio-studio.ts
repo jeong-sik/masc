@@ -1,6 +1,5 @@
 /** Private operator surface. The only addresses here come from the installation. */
 import { Schema } from '../../lib/wire-schema'
-import type { RadioVoiceSession } from './radio-voices'
 
 const text = Schema.NonEmptyString
 const token = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
@@ -34,7 +33,9 @@ export function parseStudio(value: unknown): StudioState {
   const state = result.value
   if ((state.studio_id === null) !== (state.topic === null)
     || (!state.studio_id && (state.pending || state.turns.length))
-    || state.turns.some((turn, i, turns) => (turn.decision === 'pass') !== (turn.text === null)
+    || state.ports.some((port, i, ports) => i > 0 && port.role <= ports[i - 1]!.role)
+    || state.turns.some((turn, i, turns) => !Number.isSafeInteger(turn.id) || turn.id < 1
+      || (turn.decision === 'pass') !== (turn.text === null)
       || (turn.decision !== 'speak' && turn.backchannel !== null)
       || (i > 0 && turns[i - 1]!.id >= turn.id))
     || (state.before !== null && state.turns[0]?.id !== state.before)
@@ -44,28 +45,27 @@ export function parseStudio(value: unknown): StudioState {
   return state
 }
 
-export async function runStudio(session: RadioVoiceSession, command: StudioCommand): Promise<StudioState> {
-  const first = parseStudio(await session.studio(command))
-  const ports = [...first.ports]
-  let cursor = first.next_after_role
-  while (cursor) {
-    // Follow-on pages always use a read, including after starting a paid Keeper turn.
-    const page = parseStudio(await session.studio({ action: 'status', after_role: cursor }))
-    if (page.revision !== first.revision || !page.ports.length || page.ports[0]!.role <= cursor
-      || (page.next_after_role !== null && page.next_after_role <= cursor)) {
-      throw new Error('역할을 읽는 동안 대화가 바뀌었습니다. 다시 읽어 주세요.')
+// Reading a large role catalog is independent of retaining a confirmed stop handle.
+// A status poll can advance delivery without changing the take or its loaded pages.
+export function updateStudio(current: StudioState | null, command: StudioCommand, value: unknown): StudioState {
+  const page = parseStudio(value)
+  if (command.action !== 'status') return page
+  if (!current || current.revision !== page.revision || current.studio_id !== page.studio_id) {
+    if (command.before || command.after_role) throw new Error('대화가 바뀌었습니다. 최신 내용부터 다시 읽어 주세요.')
+    return page
+  }
+  const next = { ...current, pending: page.pending }
+  if (command.after_role) {
+    if (command.after_role !== current.next_after_role || !page.ports.length || page.ports[0]!.role <= command.after_role) {
+      throw new Error('다음 역할 목록이 일치하지 않습니다.')
     }
-    ports.push(...page.ports)
-    cursor = page.next_after_role
+    return { ...next, ports: [...current.ports, ...page.ports], next_after_role: page.next_after_role }
   }
-  if (new Set(ports.map(p => p.role)).size !== ports.length) throw new Error('역할 목록이 일치하지 않습니다.')
-  return { ...first, ports, next_after_role: null }
-}
-
-export function prependTurns(current: StudioState, older: StudioState): StudioState {
-  if (current.revision !== older.revision || !current.before || !older.turns.length
-    || older.turns.at(-1)!.id >= current.before) {
-    throw new Error('다른 시점의 대화입니다. 최신 내용부터 다시 읽어 주세요.')
+  if (command.before) {
+    if (current.before !== command.before || !page.turns.length || page.turns.at(-1)!.id >= command.before) {
+      throw new Error('이전 기록의 순서가 일치하지 않습니다.')
+    }
+    return { ...next, before: page.before, turns: [...page.turns, ...current.turns] }
   }
-  return { ...current, before: older.before, turns: [...older.turns, ...current.turns] }
+  return next
 }

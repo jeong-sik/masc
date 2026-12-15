@@ -1,0 +1,106 @@
+import { expect, it, vi } from 'vitest'
+import { parseStudio, updateStudio, type StudioState, type StudioTurn } from './radio-studio'
+import { mixdown, planMix, renderMix } from './radio-studio-mix'
+import type { RadioVoiceSession, RadioVoices } from './radio-voices'
+
+const port = { role: 'field', label: '공연장', installed: true, output: 'addon:odd-fm/odd-fm.out.studio-field' }
+const first: StudioTurn = {
+  role: 'field', id: 1, actor: 'producer', decision: 'speak', text: '어땠어요?', next_role: 'listen', backchannel: null,
+}
+const second: StudioTurn = {
+  role: 'listen', id: 2, actor: 'guest', decision: 'speak', text: '저는 신났어요.', next_role: null,
+  backchannel: { text: '와.', at_ms: 1 },
+}
+const active: StudioState = {
+  revision: 'd'.repeat(64), studio_id: 'e'.repeat(64), topic: '공연장', handoff: true,
+  pending: { role: 'field', delivery_id: 'f'.repeat(64), state: 'pending' },
+  ports: [port], next_after_role: 'field', turns: [second], before: 2,
+}
+
+it('keeps history and role cursors independent of delivery, and discards old pages at handoff', () => {
+  const catalog = updateStudio(active, { action: 'status', after_role: 'field' }, {
+    ...active, ports: [{ ...port, role: 'listen', output: 'another-jack' }], next_after_role: null,
+  })
+  const more = updateStudio(catalog, { action: 'status', before: 2 }, {
+    ...active, before: null, turns: [first], pending: { ...active.pending, state: 'retained' },
+  })
+  expect(more.pending?.state).toBe('retained')
+  const poll = updateStudio(more, { action: 'status' }, { ...active, pending: { ...active.pending, state: 'failed' } })
+  expect(poll).toMatchObject({ pending: { state: 'failed' }, before: null, turns: [first, second], next_after_role: null })
+  expect(poll.ports.map(row => row.role)).toEqual(['field', 'listen'])
+  const another = { ...active, revision: 'a'.repeat(64), pending: null }
+  expect(() => updateStudio(active, { action: 'status', after_role: 'field' }, active)).toThrow()
+  expect(() => updateStudio(active, { action: 'status', before: 2 }, another)).toThrow()
+  expect(updateStudio(poll, { action: 'status' }, another)).toEqual(another)
+  expect(() => parseStudio({ ...active, turns: [second, first] })).toThrow()
+  expect(() => parseStudio({ ...active, turns: [{ ...second, decision: 'pass' }] })).toThrow()
+})
+
+const model = { available: true, voice_required: false, may_charge: false, speaker_mapping: false, voices: [] }
+const catalog: RadioVoices = {
+  revision: 'b'.repeat(64), language: 'ko', default_model: 'studio-mic',
+  speakers: [
+    { speaker: 'producer', roles: ['host'], label: '진행', profile: {} },
+    { speaker: 'guest', roles: ['panel'], label: '손님', profile: {
+      models: [{ model: 'offline' }, { model: 'studio-mic' }],
+      backchannel_models: [{ model: 'quick' }],
+    } },
+  ],
+  models: [
+    { ...model, model: 'offline', label: '오프라인', available: false },
+    { ...model, model: 'quick', label: '빠른 음성', may_charge: true },
+    { ...model, model: 'studio-mic', label: '목소리' },
+  ],
+}
+it('leaves private notes, passes and missing actors silent and follows the stored choices', () => {
+  const turns: StudioTurn[] = [{ ...first, decision: 'note' }, { ...first, decision: 'pass', text: null },
+    first, second, { ...first, actor: 'unknown' }]
+  const plan = planMix(turns, catalog, new Map())
+  expect(plan.missing).toEqual(['unknown'])
+  expect(plan.stems.map(s => [s.route.model, s.at, s.paid])).toEqual([
+    ['studio-mic', null, false], ['quick', 1, true], ['studio-mic', null, false],
+  ])
+  const manual = planMix(turns, catalog, new Map([['unknown', 'guest']]), false)
+  expect(manual.missing).toEqual([])
+  expect(manual.stems.map(s => s.speaker)).toEqual(['producer', 'guest', 'guest'])
+  expect(manual.stems.some(s => s.paid)).toBe(false)
+})
+
+it('mixes at the requested offset, supports local cue removal and never sends an out-of-range cue', async () => {
+  const { stems } = planMix([first, second], catalog, new Map())
+  const start = vi.fn(async () => 'approved')
+  const session: RadioVoiceSession = {
+    current: () => true, ready: async () => true, read: async () => catalog, save: async () => catalog,
+    start, listen: async () => new Blob(['test']), studio: async () => ({}),
+  }
+  const job = { session, stems, revision: active.revision, voiceRevision: catalog.revision,
+    update: vi.fn(), allowPaid: false, current: () => true, retry: async () => false }
+  await expect(renderMix(job)).rejects.toThrow()
+  expect(start).not.toHaveBeenCalled()
+  const lengths = [100, 10, 100, 100, 100]
+  vi.stubGlobal('OfflineAudioContext', class {
+    async decodeAudioData() {
+      const length = lengths.shift()!
+      return { length, numberOfChannels: 1, getChannelData: () => new Float32Array(length).fill(0.25) }
+    }
+  })
+  try {
+    const tape = await renderMix({ ...job, allowPaid: true })
+    expect(tape!.tracks.map(t => t.offset)).toEqual([0, 44, 100])
+    const before = await mixdown(tape!, new Map(), new Set()).arrayBuffer()
+    const after = await mixdown(tape!, new Map([['guest', 0]]), new Set([second.id])).arrayBuffer()
+    const muted = await mixdown(tape!, new Map(), new Set([second.id])).arrayBuffer()
+    const level = (wav: ArrayBuffer, i: number) => new DataView(wav).getInt16(44 + 2 * i, true)
+    expect(before.byteLength).toBe(44 + 2 * 200)
+    expect(level(before, 43)).toEqual(level(muted, 43))
+    expect(level(before, 44)).toBeGreaterThan(level(muted, 44))
+    expect(level(muted, 100)).toBeGreaterThan(0)
+    expect(level(after, 100)).toBe(0)
+    expect(start).toHaveBeenCalledTimes(3)
+    const late = await renderMix({ ...job, allowPaid: true, stems: stems.map(s => s.at === null ? s : { ...s, at: 3 }) })
+    expect(late!.omitted).toEqual(['guest'])
+    expect(start).toHaveBeenCalledTimes(5)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

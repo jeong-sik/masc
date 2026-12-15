@@ -55,7 +55,7 @@ function Player({ audio }: { audio: Blob }) {
 
 type Room = 'voices' | 'studio'
 
-function Desk({ session, room }: { session: RadioVoiceSession; room: Room | null }) {
+function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: Room | null; suspended: boolean }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
   const [selected, select] = useState('')
   const [section, setSection] = useState<VoiceSection>('models')
@@ -163,7 +163,7 @@ function Desk({ session, room }: { session: RadioVoiceSession; room: Room | null
   if (room === 'studio') {
     if (busy) return html`<p role="status">목소리 설정을 확인하는 중</p>`
     return html`<${RadioStudio} session=${session} catalog=${catalog}
-      voiceBlocked=${dirty || listening || !!(clip?.error && clip.id)} />`
+      suspended=${suspended} voiceBlocked=${dirty || listening || !!(clip?.error && clip.id)} />`
   }
 
   return html`
@@ -234,7 +234,7 @@ function Desk({ session, room }: { session: RadioVoiceSession; room: Room | null
                 ${listening && html`<p role="status">합성 중입니다. 창을 닫아도 이미 보낸 요청은 계속됩니다.</p>`}
                 ${clip.error && html`<p role="alert">${clip.error}</p>`}
                 ${clip.error && clip.id && html`<button type="button" onClick=${() => void listen(clip.sample, clip.id)}>결과만 다시 받기</button>`}
-                ${room && clip.audio && html`<${Player} audio=${clip.audio} />`}
+                ${room && !suspended && clip.audio && html`<${Player} audio=${clip.audio} />`}
               </div>
             `}
           </div>
@@ -278,30 +278,31 @@ function RadioConnection({ instance, epoch, unavailable, room }: Props & { room:
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
   if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
-  return html`<${Desk} session=${connection} room=${room} />`
+  return html`<${Desk} session=${connection} room=${room} suspended=${!!unavailable} />`
 }
 
 export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
   const [expanded, setExpanded] = useState<Room | false | null>(null)
   const studio = radioStudioCandidate(instance)
-  const room = !expanded || unavailable || (!studio && expanded === 'studio') ? null : expanded
+  const room = !expanded || (!studio && expanded === 'studio') ? null : expanded
+  const visible = room && !unavailable
   if (!radioVoiceCandidate(instance) || !canManageWorkspaceContent(authSession.value) || sessionEpoch.value !== epoch) return null
   return html`
     <section className="radio-voices" aria-label="Radio 목소리">
-      <button type="button" className="rv-toggle" aria-expanded=${room === 'voices'} disabled=${unavailable}
+      <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'voices'} disabled=${unavailable}
         onClick=${() => setExpanded(room === 'voices' ? false : 'voices')}>
         <${AudioLines} size=${19} /><strong>목소리 설정</strong><span>화자별 모델 · 맞장구 · 미리듣기</span>
         <${ChevronDown} size=${17} />
       </button>
       ${studio && html`
-        <button type="button" className="rv-toggle" aria-expanded=${room === 'studio'} disabled=${unavailable}
+        <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'studio'} disabled=${unavailable}
           onClick=${() => setExpanded(room === 'studio' ? false : 'studio')}>
           <${Headphones} size=${19} /><strong>비공개 청음실</strong><span>Patchbay · 기획과 대화 · 녹음</span>
           <${ChevronDown} size=${17} />
         </button>
       `}
       ${expanded !== null && html`
-        <div hidden=${!room}>
+        <div hidden=${!visible}>
           <${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}
             instance=${instance} epoch=${epoch} unavailable=${unavailable} room=${room} />
         </div>

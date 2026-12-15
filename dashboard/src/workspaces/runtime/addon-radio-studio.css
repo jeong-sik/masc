@@ -31,3 +31,9 @@
 .rs-turns strong { color: var(--fg-1); }
 .rs-turns span { margin-inline-start: auto; }
 .rs-cast { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.rs-erase, .rs-levels { font-size: var(--fs-12); color: var(--fg-2); }
+.rs-erase button { margin-inline-end: var(--sp-2); }
+.rs-erase p { margin-block-end: var(--sp-2); }
+.rs-levels input { accent-color: var(--brass-1); }
+.rs-levels > * + * { margin-block-start: var(--sp-2); }
+.rs-levels input[type=range] { width: 100%; min-width: 0; }

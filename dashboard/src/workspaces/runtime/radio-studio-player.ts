@@ -3,12 +3,14 @@ import { Download, Headphones } from 'lucide-react'
 import { html } from '../../lib/html'
 import type { RadioVoices, RadioVoiceSession } from './radio-voices'
 import type { StudioTurn } from './radio-studio'
-import { planMix, renderMix } from './radio-studio-mix'
+import { mixdown, planMix, renderMix, type Tape } from './radio-studio-mix'
 
 interface Props {
   session: RadioVoiceSession
   catalog: RadioVoices
   turns: readonly StudioTurn[]
+  revision: string
+  suspended: boolean
   disabled: boolean
   onBusy: (active: boolean) => void
 }
@@ -34,27 +36,103 @@ function Recording({ audio }: { audio: Blob }) {
   `
 }
 
-export function StudioPlayer({ session, catalog, turns, disabled, onBusy }: Props) {
+interface Mix {
+  tape: Tape
+  audio: Blob
+}
+
+function Mixer({ mix, suspended }: { mix: Mix; suspended: boolean }) {
+  const [levels, setLevels] = useState(new Map<string, number>())
+  const [muted, setMuted] = useState(new Set<number>())
+  const [audio, setAudio] = useState(mix.audio)
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState(false)
+  const actors = [...new Set(mix.tape.tracks.map(t => t.stem.actor))]
+
+  function apply() {
+    try {
+      setAudio(mixdown(mix.tape, levels, muted))
+      setDirty(false)
+      setError(false)
+    } catch { setError(true) }
+  }
+  return html`
+    <details className="rs-levels">
+      <summary>청음 믹서 · 추가 합성 없이 조절</summary>
+      ${actors.map(name => {
+        const value = Math.round(100 * (levels.get(name) ?? 1))
+        return html`
+          <label key=${name}>${name} · ${value}%
+            <input type="range" min="0" max="100" aria-label=${name + ' 음량'} value=${value}
+              onChange=${(e: ChangeEvent<HTMLInputElement>) => {
+                setLevels(new Map(levels).set(name, e.currentTarget.valueAsNumber / 100))
+                setDirty(true)
+              }} />
+          </label>
+        `
+      })}
+      ${mix.tape.tracks.map(({ stem }) => stem.at !== null && html`
+        <label key=${stem.turn} className="rv-ack">
+          <input type="checkbox" checked=${!muted.has(stem.turn)}
+            onChange=${(e: ChangeEvent<HTMLInputElement>) => {
+              const next = new Set(muted)
+              if (e.currentTarget.checked) next.delete(stem.turn)
+              else next.add(stem.turn)
+              setMuted(next)
+              setDirty(true)
+            }} />
+          ${stem.actor} · 맞장구 · ${stem.text}
+        </label>
+      `)}
+      <button type="button" disabled=${!dirty} onClick=${apply}>녹음에 적용</button>
+      ${error && html`<p role="alert">조절한 녹음을 만들지 못했습니다. 이전 녹음을 유지합니다.</p>`}
+    </details>
+    ${!suspended && html`<${Recording} audio=${audio} />`}
+  `
+}
+
+export function StudioPlayer({ session, catalog, revision, turns, suspended, disabled, onBusy }: Props) {
   const [cast, setCast] = useState(new Map<string, string>())
   const [paid, setPaid] = useState(false)
   const [progress, setProgress] = useState('')
   const [issue, setIssue] = useState('')
-  const [mix, setMix] = useState<Awaited<ReturnType<typeof renderMix>>>(null)
+  const [mix, setMix] = useState<Mix | null>(null)
+  const [includeCues, setIncludeCues] = useState(true)
+  const [paused, setPaused] = useState('')
+  const resume = useRef<((again: boolean) => void) | null>(null)
   const job = useRef<symbol | null>(null)
   const actors = [...new Set(turns.filter(t => t.decision === 'speak').map(t => t.actor))]
-  const plan = planMix(turns, catalog, cast)
+  const plan = planMix(turns, catalog, cast, includeCues)
   const charges = plan.stems.filter(s => s.paid).length
 
-  useLayoutEffect(() => () => { job.current = null; onBusy(false) }, [onBusy])
+  useLayoutEffect(() => () => {
+    job.current = null
+    resume.current?.(false)
+    onBusy(false)
+  }, [onBusy])
+
+  function retry(message: string) {
+    return new Promise<boolean>(resolve => {
+      resume.current = resolve
+      setPaused(message)
+    })
+  }
+
+  function answer(again: boolean) {
+    resume.current?.(again)
+    resume.current = null
+    setPaused('')
+  }
 
   function stop() {
     job.current = null
+    answer(false)
     setProgress('')
     onBusy(false)
   }
 
   async function listen() {
-    if (job.current || disabled || !session.current() || plan.missing.length || (charges && !paid)) return
+    if (job.current || suspended || disabled || !session.current() || plan.missing.length || (charges && !paid)) return
     const ticket = job.current = Symbol()
     const current = () => job.current === ticket && session.current()
     onBusy(true)
@@ -62,8 +140,9 @@ export function StudioPlayer({ session, catalog, turns, disabled, onBusy }: Prop
     setIssue('')
     setPaid(false)
     try {
-      const result = await renderMix(session, catalog.revision, plan.stems, paid, current, setProgress)
-      if (current()) setMix(result)
+      const tape = await renderMix({ session, voiceRevision: catalog.revision, revision, stems: plan.stems,
+        allowPaid: paid, current, update: setProgress, retry })
+      if (tape && current()) setMix({ tape, audio: mixdown(tape, new Map(), new Set()) })
     } catch (error) {
       if (current()) setIssue(error instanceof Error ? error.message : '녹음을 만들지 못했습니다.')
     } finally {
@@ -100,6 +179,18 @@ export function StudioPlayer({ session, catalog, turns, disabled, onBusy }: Prop
           `
         })}
       </div>
+      ${turns.some(t => t.backchannel) && html`
+        <label className="rv-ack">
+          <input type="checkbox" checked=${includeCues} disabled=${disabled || !!progress}
+            onChange=${(e: ChangeEvent<HTMLInputElement>) => {
+              setIncludeCues(e.currentTarget.checked)
+              setPaid(false)
+              setMix(null)
+              setIssue('')
+            }} />
+          맞장구도 합성 · 앞 발언보다 길면 녹음에서 빠져도 합성 비용이 들 수 있습니다.
+        </label>
+      `}
       ${!!charges && !progress && html`
         <label className="rv-ack"><input type="checkbox" checked=${paid} disabled=${disabled}
           onChange=${(e: ChangeEvent<HTMLInputElement>) => setPaid(e.currentTarget.checked)} />
@@ -109,6 +200,10 @@ export function StudioPlayer({ session, catalog, turns, disabled, onBusy }: Prop
       ${progress ? html`
         <div className="rv-actions">
           <span role="status">${progress}</span>
+          ${paused && html`
+            <span role="alert">${paused}</span>
+            <button type="button" onClick=${() => answer(true)}>결과만 다시 받기</button>
+          `}
           <button type="button" onClick=${stop}>남은 합성 취소</button>
         </div>
         <p className="rv-hint">창을 닫아도 이미 보낸 요청은 처리됩니다.</p>
@@ -121,8 +216,8 @@ export function StudioPlayer({ session, catalog, turns, disabled, onBusy }: Prop
         </div>
       `}
       ${issue && html`<p role="alert">${issue} 다시 합성하면 처음부터 요청합니다.</p>`}
-      ${mix?.omitted.length ? html`<p role="status">앞 발언 안에 들어가지 않아 제외한 맞장구 · ${mix.omitted.join(', ')}</p>` : null}
-      ${mix && html`<${Recording} audio=${mix.audio} />`}
+      ${mix?.tape.omitted.length ? html`<p role="status">앞 발언 안에 들어가지 않아 제외한 맞장구 · ${mix.tape.omitted.join(', ')}</p>` : null}
+      ${mix && html`<${Mixer} mix=${mix} suspended=${suspended} />`}
     </section>
   `
 }

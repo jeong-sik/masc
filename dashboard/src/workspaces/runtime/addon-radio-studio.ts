@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowRight, Cable, RotateCw, Square } from 'lucide-react'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
-import { runStudio, prependTurns, type StudioCommand, type StudioState } from './radio-studio'
+import { updateStudio, type StudioCommand, type StudioState } from './radio-studio'
 import { StudioPlayer } from './radio-studio-player'
 import type { RadioVoices, RadioVoiceSession } from './radio-voices'
 import './addon-radio-studio.css'
@@ -11,6 +11,7 @@ interface Props {
   session: RadioVoiceSession
   catalog: RadioVoices | null
   voiceBlocked: boolean
+  suspended: boolean
 }
 
 const invitation = {
@@ -55,7 +56,7 @@ function Transcript({ state }: { state: StudioState }) {
   `
 }
 
-export function RadioStudio({ session, catalog, voiceBlocked }: Props) {
+export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props) {
   const [state, setState] = useState<StudioState | null>(null)
   const [topic, setTopic] = useState('')
   const [role, setRole] = useState('')
@@ -64,24 +65,26 @@ export function RadioStudio({ session, catalog, voiceBlocked }: Props) {
   const [mixing, setMixing] = useState(false)
   const [issue, setIssue] = useState('')
   const [erase, setErase] = useState(false)
-  const request = useRef<symbol | null>(null)
+  const request = useRef<StudioCommand | null>(null)
+  const [stopping, setStopping] = useState(false)
   const pending = state?.pending
   const installed = state?.ports.filter(row => row.installed) ?? []
   const selected = installed.find(port => port.role === role)
   const hasLines = state?.turns.some(t => t.decision === 'speak')
 
   async function send(command: StudioCommand) {
-    if (!session.current() || mixing || request.current) return
-    const ticket = request.current = Symbol()
-    const current = () => ticket === request.current && session.current()
+    if (!session.current() || suspended || mixing) return
+    if (request.current && !(command.action === 'stop' && request.current.action === 'status')) return
+    request.current = command
+    const current = () => command === request.current && session.current()
+    setStopping(command.action === 'stop')
     setBusy(true)
     setIssue('')
     setErase(false)
     try {
-      const result = await runStudio(session, command)
+      const result = await session.studio(command)
       if (!current()) return
-      const next = command.action === 'status' && command.before && state ? prependTurns(state, result) : result
-      setState(next)
+      setState(updateStudio(state, command, result))
       if (command.action !== 'status') {
         setTopic('')
         setRole('')
@@ -90,18 +93,22 @@ export function RadioStudio({ session, catalog, voiceBlocked }: Props) {
     } catch (error) {
       if (current()) setIssue(error instanceof Error ? error.message : '청음실을 다시 읽어 주세요.')
     } finally {
-      if (current()) { request.current = null; setBusy(false) }
+      if (current()) {
+        request.current = null
+        setStopping(false)
+        setBusy(false)
+      }
     }
   }
+  useLayoutEffect(() => () => { request.current = null }, [session])
   useLayoutEffect(() => {
-    void send({ action: 'status' })
-    return () => { request.current = null }
-  }, [session])
+    if (!suspended && !state && !busy && !issue) void send({ action: 'status' })
+  }, [session, suspended, state, busy, issue])
   useLayoutEffect(() => {
-    if (busy || issue || !pending || !['pending', 'retained'].includes(pending.state)) return
+    if (busy || suspended || issue || !pending || !['pending', 'retained'].includes(pending.state)) return
     const timer = setTimeout(() => void send({ action: 'status' }), 2500)
     return () => clearTimeout(timer)
-  }, [busy, issue, pending])
+  }, [busy, suspended, issue, pending])
 
   function invite() {
     if (!state || !selected || pending || issue) return
@@ -125,13 +132,17 @@ export function RadioStudio({ session, catalog, voiceBlocked }: Props) {
           <p className="rv-empty">station.toml에 [studio.역할명]과 label을 추가하고 애드온을 다시 설치하면
             <a href=${'#' + patchbayPath()}>Patchbay</a>에 출력이 생깁니다.</p>
         `}
+        ${state.next_after_role && !pending && html`
+          <button type="button" disabled=${busy || mixing || !!issue}
+            onClick=${() => void send({ action: 'status', after_role: state.next_after_role! })}>다음 역할 불러오기</button>
+        `}
         ${state.topic && html`<div className="rs-topic"><small>이번 기획</small><p>${state.topic}</p></div>`}
         ${pending && state.studio_id && html`
           <div className="rs-waiting">
             <div role="status"><strong>${state.ports.find(row => row.role === pending.role)?.label ?? pending.role}</strong>
               <p>${invitation[pending.state]}</p>
             </div>
-            <button type="button" disabled=${busy} onClick=${() => void send({ action: 'stop', studio_id: state.studio_id! })}>
+            <button type="button" disabled=${stopping} onClick=${() => void send({ action: 'stop', studio_id: state.studio_id! })}>
               <${Square} size=${13} /> 초대 중단
             </button>
             <p className="rv-hint">${state.handoff ? '다음 역할 초대 허용 중 · ' : ''}화면을 닫아도 초대는 유지됩니다.</p>
@@ -145,7 +156,7 @@ export function RadioStudio({ session, catalog, voiceBlocked }: Props) {
         ${!pending && hasLines && (state.before !== null ? html`<p className="rv-hint">이전 기록을 모두 불러오면 대화를 합성할 수 있습니다.</p>`
           : !catalog || voiceBlocked ? html`<p className="rv-hint">목소리 설정에서 저장과 미리듣기를 마친 후 청음할 수 있습니다.</p>`
           : html`<${StudioPlayer} key=${state.revision + catalog.revision} catalog=${catalog} session=${session}
-              turns=${state.turns} disabled=${busy || !!issue || erase} onBusy=${setMixing} />`)}
+              revision=${state.revision} turns=${state.turns} suspended=${suspended} disabled=${busy || !!issue || erase} onBusy=${setMixing} />`)}
         ${!pending && installed.length > 0 && html`
           <fieldset className="rv-form rs-direct" disabled=${busy || mixing || !!issue || erase}>
             ${!state.studio_id && html`<label>기획과 주제
@@ -174,7 +185,7 @@ export function RadioStudio({ session, catalog, voiceBlocked }: Props) {
           </fieldset>
         `}
         ${!pending && state.studio_id && html`
-          <div className="rv-confirm">
+          <div className="rs-erase">
             ${erase ? html`
               <p>이번 기획과 모든 참여 기록을 청음실에서 지웁니다. 되돌릴 수 없습니다.</p>
               <button type="button" disabled=${busy || mixing || !!issue}

@@ -374,6 +374,35 @@ selected, verified master is available via `GET /interval/<digest>.mp3`.
 Remove entries to revoke them, or set `station_music = false` under
 `[station]` to disable this pool. It is empty on a fresh installation.
 
+#### One announced original when the selected recording cannot play
+
+Set `station_music = "on_failure"` and `one_play_per_day = true` in
+`[station]` to share the channel’s rotation with the listener fallback.
+The existing boolean settings still disable or enable the legacy pool.
+Use the announced masters staged for automatic playback. The catalog
+`key` is the SHA-256 of the original recording before the announcement
+was added. Use the same key on the short station edit.
+
+The station’s emergency reserve counts as ordinary music. For a presenter
+selection, set `allow_station_music=true` on a scripted `radio_speak` or
+`radio_play` introduction only if the exact recording is optional.
+The editor sees that choice with the copy. A revision keeps the old choice
+unless the author changes it. A change alone needs fresh consent and review.
+Omitted permission, a listener request, a comparison, an ad lib and a
+standalone stage cue should all keep their original recording. Never opt
+in for a comparison. The worker rejects opt-in on a linked request.
+
+A compatible player reads `station_fallback` in the live slot. Older
+players ignore this field and keep the scheduled song. A null value means
+there is no eligible master. `station_fallback_pending` means verification
+is still in progress. The public audio URL belongs to just this channel,
+segment and approved master. The server rechecks it on every range.
+The first verified GET reserves the original for the channel. Polls,
+HEAD and invalid ranges do not spend it. Multiple listeners share this
+choice even after a restart. The reservation records the first file response.
+It cannot confirm that a device played the music. Neither the scheduled recording nor its end
+time changes. A removed approval stops further reads for that master.
+
 #### Listener mixer
 
 Open **My mixer** below the master volume. Host, guests, music and station

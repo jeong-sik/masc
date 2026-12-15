@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import stat
 import tomllib
+from typing import Literal
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -934,7 +935,7 @@ class StationConfig:
     review_repeated_questions: bool = False
     explicit_panel_turns: bool = False
     review_prepared_replies: bool = False
-    station_music: bool = True
+    station_music: bool | Literal["on_failure"] = True
     prefer_auto_sources: bool = False
     unavailable_youtube_embeds: tuple[str, ...] = ()
     one_play_per_day: bool = False
@@ -1440,8 +1441,8 @@ class StationConfig:
         if type(review_replies) is not bool:
             raise ValueError("review_prepared_replies must be a boolean")
         station_music = st.get("station_music", True)
-        if type(station_music) is not bool:
-            raise ValueError("station_music must be a boolean")
+        if type(station_music) is not bool and station_music != "on_failure":
+            raise ValueError('station_music must be a boolean or "on_failure"')
         prefer_auto_sources = st.get("prefer_auto_sources", False)
         if type(prefer_auto_sources) is not bool:
             raise ValueError("prefer_auto_sources must be a boolean")

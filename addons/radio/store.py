@@ -191,6 +191,17 @@ CREATE TABLE IF NOT EXISTS track_air_credits (
     title TEXT NOT NULL
 );
 
+-- A file was issued for a live slot. This is not a second on-air segment or
+-- evidence that a particular listener finished hearing it.
+CREATE TABLE IF NOT EXISTS listener_intervals (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    original_sha256 TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    issued_at REAL NOT NULL,
+    music_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_listener_interval_music ON listener_intervals(music_at);
+
 CREATE TABLE IF NOT EXISTS track_intros (
     track_segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
@@ -880,6 +891,50 @@ class RadioStore:
     def stopped_at(self, channel: str) -> float | None:
         value = self.get_meta(f"stopped_at:{channel}")
         return None if value is None else float(value)
+
+    def allows_listener_music(self, segment_id: str) -> bool:
+        """Only ordinary reserve slots and the exact opted-in, approved pair qualify."""
+        # A request is already marked played at track start. Its link still protects it.
+        return self.db.execute(
+            """SELECT 1 FROM segments t JOIN track_intros i ON i.track_segment_id=t.id
+               JOIN segments a ON a.id=i.intro_segment_id AND a.channel=t.channel
+               WHERE t.id=? AND t.kind='track' AND a.kind='voice'
+                 AND NOT EXISTS (SELECT 1 FROM listener_requests WHERE reply_segment_id IN (t.id, a.id))
+                 AND (EXISTS (SELECT 1 FROM station_plays p WHERE p.segment_id=a.id AND p.category='reserve')
+                      OR EXISTS (
+                        SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+                        WHERE s.channel=t.channel AND s.track_segment_id=t.id AND s.voice_segment_id=a.id
+                          AND s.state='queued' AND v.decision='approve' AND v.reviewer<>s.author
+                          AND json_extract(v.copy_json,'$.recording.id')=t.track_id
+                          AND json_extract(v.copy_json,'$.request_id') IS NULL
+                          AND json_type(v.copy_json,'$.allow_station_music')='true'))""", (segment_id,),
+        ).fetchone() is not None
+
+    def listener_interval(self, segment_id: str) -> tuple[str, str] | None:
+        row = self.db.execute(
+            "SELECT original_sha256, digest FROM listener_intervals WHERE segment_id=?", (segment_id,),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def listener_originals_since(self, channel: str, since: float, until: float) -> set[str]:
+        # Reserve from delivery through the end of the announcement, including
+        # both station days if the first music crosses local midnight.
+        return {row[0] for row in self.db.execute(
+            """SELECT l.original_sha256 FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
+               WHERE l.music_at>=? AND l.issued_at<? AND s.channel=?""", (since, until, channel),
+        )}
+
+    def issue_listener_interval(self, segment_id: str, original: str, digest: str,
+                                now: float, music_after: float):
+        self.db.execute(
+            """INSERT INTO listener_intervals(segment_id, original_sha256, digest, issued_at, music_at)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(segment_id) DO UPDATE SET music_at=excluded.music_at
+                 WHERE listener_intervals.original_sha256=excluded.original_sha256
+                   AND listener_intervals.digest=excluded.digest
+                   AND listener_intervals.music_at<excluded.music_at""",
+            (segment_id, original, digest, now, now + music_after),
+        )
 
     def interval_rotation(self, channel: str) -> int | None:
         """Number of track starts since this channel began rotating listener music."""
@@ -2113,7 +2168,10 @@ class RadioStore:
                UNION
                SELECT i.music_at FROM interludes i JOIN segments s ON s.id=i.segment_id
                WHERE s.channel=? AND i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at
-               ORDER BY 1""", (channel, since, until, channel, since, until),
+               UNION
+               SELECT l.music_at FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
+               WHERE s.channel=? AND l.music_at>=? AND l.music_at<?
+               ORDER BY 1""", (channel, since, until, channel, since, until, channel, since, until),
         )]
 
     def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:

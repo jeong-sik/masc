@@ -3571,6 +3571,51 @@ frequency = "FM 98.7"
         return self.store.add_listener_request(listener_name="listener", query_text="바다",
                                                track_id=self.track["id"], now=self.now)["id"]
 
+    async def test_listener_fallback_is_part_of_the_exact_reviewed_song(self):
+        first = await self.draft(allow_station_music=True)
+        info = await self.call(EDITOR, "radio_scripts", grant=self.event(first))
+        self.assertTrue(info["history"][0]["copy"]["allow_station_music"])
+        await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
+        changed = await self.call("host-a", "radio_script_revise", **first, consent=True,
+                                  text=REVISION, allow_station_music=False)
+        ref = {k: changed[k] for k in first}
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.assertFalse(self.store.allows_listener_music(approved["track_segment_id"]))
+
+    async def test_listener_fallback_retains_approval_when_only_words_change(self):
+        first = await self.draft(allow_station_music=True)
+        await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
+        changed = await self.call("host-a", "radio_script_revise", **first, consent=True, text=REVISION)
+        approved = await self.review(EDITOR, **{k: changed[k] for k in first}, decision="approve")
+        self.assertTrue(self.store.allows_listener_music(approved["track_segment_id"]))
+        self.assertFalse(self.store.allows_listener_music(approved["voice_segment_id"]))
+
+    async def test_listener_fallback_protects_unmarked_comparisons_by_default(self):
+        ref = await self.draft()
+        queued = await self.review(EDITOR, **ref, decision="approve")
+        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+
+    async def test_listener_fallback_requires_review_and_refuses_listener_requests(self):
+        base = dict(self.speech, allow_station_music=True)
+        for changes in ({"request_id": self.request()}, {"delivery": "ad_lib"},
+                        {"allow_station_music": "true"}):
+            await self.call("host-a", "radio_speak", rejected=True, **{**base, **changes})
+        await self.call("host-a", "radio_play", track_id=self.track["id"], allow_station_music=True,
+                        channel="main", rejected=True)
+        await self.call("host-a", "radio_speak", channel="main", consent=True, text=REVISION,
+                        allow_station_music=True, rejected=True)
+        self.assertIsNone(self.store.next_queued("main"))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM radio_scripts").fetchone()[0], 0)
+
+    async def test_listener_fallback_cannot_be_granted_by_revising_a_request(self):
+        ref = await self.draft(request_id=self.request())
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION,
+                        allow_station_music=True, rejected=True)
+        changed = await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION)
+        queued = await self.review(EDITOR, **{k: changed[k] for k in ref}, decision="approve")
+        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+
     def next_song_policy(self, *, daily=False):
         setting = "one_song_ahead = true"
         if daily:

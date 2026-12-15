@@ -55,7 +55,10 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
     if reserved is not None:
         if intro := store.announced_original(channel, now):
             music.append(intro)
-    originals, files = set(), set()
+    # A shorter rolling cooldown must not return a listener original on
+    # the same station day. Preserve longer windows for this source too.
+    originals = store.listener_originals_since(channel, *station.song_history_window(now, include_today=True))
+    files: set[str] = set()
     for filename, source in music:
         files.add(filename)
         # Resolve a pre-upgrade play by its exact approved audio digest.
@@ -89,7 +92,7 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
 def original_history(store: RadioStore, station: StationConfig, reel: StationBreaks,
                      channel: str, now: float) -> Callable[[float], frozenset[str]]:
     """Share the same history across introductions until a past start actually expires."""
-    histories: dict[tuple[int, float], frozenset[str]] = {}
+    histories: dict[tuple[int, int], frozenset[str]] = {}
     boundaries: list[float] = []
     if station.song_cooldown_hours:
         latest = now + max(c.music_after for c in reel.music if c.music_after is not None)
@@ -99,10 +102,16 @@ def original_history(store: RadioStore, station: StationConfig, reel: StationBre
             boundaries = store.song_start_times(channel, first, last)
 
     def played_at(onset: float) -> frozenset[str]:
-        since, end = station.song_history_window(onset)
-        key = bisect_left(boundaries, since), end
+        # Listener originals always rest for the station day. Two introductions
+        # can straddle midnight even when no rolling cooldown expires.
+        day = station.broadcast_day(onset)
+        expired = bisect_left(boundaries, station.song_history_window(onset)[0]) if boundaries else 0
+        key = expired, day[0]
         if key not in histories:
-            histories[key] = used_in_rotation(store, station, reel, channel, onset, heard_through=now).originals
+            if station.limits_song_repeats:
+                histories[key] = used_in_rotation(store, station, reel, channel, onset, heard_through=now).originals
+            else:
+                histories[key] = frozenset(store.listener_originals_since(channel, *day))
         return histories[key]
 
     return played_at

@@ -122,6 +122,13 @@ SPEECH_PROFILE = closed({
     "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
 })
 DELIVERY = {"type": "string", "enum": list(Delivery)}
+ALLOW_STATION_MUSIC = {
+    **BOOL, "description": (
+        "For an ordinary scripted song only, allow an announced station original for listeners who "
+        "cannot play this recording. Leave off for requests and comparisons. A revision keeps the "
+        "existing choice unless changed."
+    ),
+}
 BREAK_NOTE = {
     **STR, "maxLength": 600,
     "description": "Private note to the script reviewer. What changed in the conversation, "
@@ -249,7 +256,8 @@ TOOL_SPECS = {
         "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
-                "break_note": BREAK_NOTE, "drop_invitation": BOOL, "replacement_track_id": STR},
+                "break_note": BREAK_NOTE, "drop_invitation": BOOL, "replacement_track_id": STR,
+                "allow_station_music": ALLOW_STATION_MUSIC},
                ("script_id", "revision", "text", "consent")),
     ),
     "radio_script_cancel": (
@@ -328,6 +336,7 @@ TOOL_SPECS = {
             "track_id": STR,
             "listen_for": {**STR, "maxLength": 180},
             "break_note": BREAK_NOTE,
+            "allow_station_music": ALLOW_STATION_MUSIC,
             "ask_guest": STR,
             "no_reply": BOOL,
             "question": {**STR, "maxLength": 240},
@@ -345,6 +354,7 @@ TOOL_SPECS = {
             "queue_revision": QUEUE_REVISION,
             "intro": {**STR, "maxLength": 600},
             "break_note": BREAK_NOTE,
+            "allow_station_music": ALLOW_STATION_MUSIC,
             "delivery": DELIVERY,
             "consent": BOOL,
             "request_id": STR,
@@ -2127,6 +2137,8 @@ class RadioWorker:
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
         break_note = require_str(args["break_note"], "break_note", max_len=600) if "break_note" in args else None
+        allow_station_music = (require_bool(args["allow_station_music"], "allow_station_music")
+                               if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
         st = self.config.station
@@ -2178,6 +2190,7 @@ class RadioWorker:
                     require_bool(args["consent"], "consent"),
                     require_str(args["listen_for"], "listen_for", max_len=180) if "listen_for" in args else None,
                     break_note=break_note,
+                    allow_station_music=allow_station_music,
                     drop_invitation=require_bool(args.get("drop_invitation", False), "drop_invitation"),
                     drop_listen_for=require_bool(args.get("drop_listen_for", False), "drop_listen_for"),
                     replacement_track_id=require_str(args["replacement_track_id"], "replacement_track_id")
@@ -2297,7 +2310,7 @@ class RadioWorker:
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
-                    break_note=break_note,
+                    break_note=break_note, allow_station_music=bool(allow_station_music),
                     queue_revision=revision,
                     mark_effect=mark_effect,
                 )
@@ -2310,7 +2323,7 @@ class RadioWorker:
                 request_id = token(require_str(args["request_id"], "request_id", max_len=64)) if "request_id" in args else None
                 return await self.air.play_track(
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
-                    break_note=break_note,
+                    break_note=break_note, allow_station_music=bool(allow_station_music),
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
                     consent=consent, request_id=request_id, mark_effect=mark_effect,
                 )

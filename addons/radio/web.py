@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections import OrderedDict
+from dataclasses import replace
 import json
 import logging
 import math
@@ -31,7 +32,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 from inputs import Refusal
 from media_vault import HEX64_RE
-from listening import IntervalChecks, LocalMaster, MusicSlot
+from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
 from models import (
     LiveConfig,
     PlaybackMode,
@@ -49,6 +50,7 @@ from models import (
     video_id,
 )
 from search import TrackSearcher
+from song_rotation import expand, used_in_rotation
 from spotify_bridge import SpotifySync
 from store import RadioStore
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
@@ -608,8 +610,22 @@ def build_app(
 
     def music_slot(channel: str, item: dict) -> MusicSlot:
         if "started_at" in item:
-            return MusicSlot(channel, item["id"], item["started_at"], item["ends_at"],
-                             config.station.tz(), store.interval_rotation(channel))
+            st = config.station
+            slot = MusicSlot(channel, item["id"], item["started_at"], item["ends_at"],
+                             st.tz(), store.interval_rotation(channel))
+            if st.station_music != "on_failure" or config.last_error or not store.allows_listener_music(slot.id):
+                return slot
+            now = float(air.clock())
+            reserved = air.pending_music(channel, now)
+            if issued := store.listener_interval(slot.id):
+                # The same segment can cross into a new rotation. A booking
+                # made since the first GET takes precedence over a later one.
+                booked = reserved | store.scheduled_tracks(channel)
+                if issued[0] in expand(store, st, booked, set()).originals:
+                    return slot
+                return replace(slot, fallback=ListenerFallback(issued=issued))
+            used = used_in_rotation(store, st, air.breaks, channel, now, reserved=reserved, include_today=True)
+            return replace(slot, fallback=ListenerFallback(used.originals))
         return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())
 
     def active_music():
@@ -634,13 +650,17 @@ def build_app(
             yield track, access.local_pins.get(track["id"])
             yield from store.other_recordings(track, access)
 
+    def permits_interval(slot: MusicSlot) -> bool:
+        policy = config.station.station_music
+        return bool(not config.last_error and config.data_dir and
+                    (policy is True if slot.fallback is None else policy == "on_failure"))
+
     async def selected_interval(slot: MusicSlot, *, snapshot=False):
-        if not config.station.station_music or config.last_error or not config.data_dir:
+        if not permits_interval(slot):
             return None
 
         def is_slot_current(expected=slot):
-            return (config.station.station_music and not config.last_error
-                    and any(now == expected for now, _ in active_music()))
+            return permits_interval(expected) and any(now == expected for now, _ in active_music())
 
         def refresh():
             if is_slot_current():
@@ -709,9 +729,16 @@ def build_app(
                 alternatives = [public_track(t) for t, _ in store.other_recordings(track, access)]
                 if alternatives:
                     track["alternatives"] = alternatives
-                if config.station.station_music and config.data_dir and not config.last_error:
-                    live_slot = music_slot(cid, current)
-                    if interval and live_slot == window:
+                live_slot = music_slot(cid, current)
+                if permits_interval(live_slot):
+                    if live_slot.fallback is not None:
+                        # Old players loop announced intervals. This mode needs
+                        # a receiver that can stop at the first end of file.
+                        if live_slot != window or checks.checking(config.data_dir, live_slot):
+                            current["station_fallback_pending"] = True
+                        else:
+                            current["station_fallback"] = interval.public() if interval else None
+                    elif interval and live_slot == window:
                         # Older receivers seek into station_music at the live song offset.
                         key = "announced_interval" if interval.music_after is not None else "station_music"
                         current[key] = interval.public()
@@ -853,6 +880,7 @@ def build_app(
         extra_headers: dict[str, str],
         read_slice,
         authorized,
+        on_first_read=None,
     ) -> web.StreamResponse:
         """Serve full (200) or partial (206) bytes in bounded 256 KiB chunks.
 
@@ -864,7 +892,11 @@ def build_app(
                 if not authorized():
                     return None
                 data = await asyncio.to_thread(read_slice, first, last)
-                return data if authorized() else None
+                if data is None or len(data) != last - first + 1 or not authorized():
+                    return None
+                if on_first_read and request.method == "GET" and first == start and not on_first_read():
+                    return None
+                return data
 
         range_hdr = request.headers.get("Range")
         if range_hdr:
@@ -976,20 +1008,48 @@ def build_app(
         windows = [window for window, _ in active_music()]
         windows.sort(key=lambda slot: not checks.matches(config.data_dir, slot, digest))
         for window in windows:
-            def current(expected=window):
-                return (config.station.station_music and not config.last_error
-                        and any(slot == expected for slot, _ in active_music()))
-            if not current():
+            # Another channel may have rolled over or pinned a file while
+            # we waited on the previous read. Never scan a stale snapshot.
+            if not any(now == window for now, _ in active_music()):
                 continue
             interval = await selected_interval(window)
-            if not interval or interval.digest != digest:
+            if not interval or (interval.resource or interval.digest) != digest:
                 continue
+            def current():
+                if not permits_interval(window):
+                    return False
+                for slot, _ in active_music():
+                    if slot == window:
+                        return True
+                    # Another listener may have pinned this master or the
+                    # studio may have reserved a different recording mid-read.
+                    if (window.fallback and slot.fallback and replace(slot, fallback=window.fallback) == window
+                            and slot.fallback.accepts(interval.original, interval.digest)):
+                        return True
+                return False
+
+            def issue():
+                with store.transaction():
+                    if not current():
+                        return False
+                    previous = store.listener_interval(window.id)
+                    if previous and previous != (interval.original, interval.digest):
+                        return False
+                    now = float(air.clock())
+                    if now + interval.music_after >= window.end:
+                        # An existing receiver can still finish a range read.
+                        return previous is not None
+                    # Continuous channels may admit another listener after midnight.
+                    store.issue_listener_interval(window.id, interval.original, interval.digest, now, interval.music_after)
+                    return True
+
             if not current():
                 continue
             return await _stream_ranged_file(
                 request, total=interval.size, content_type="audio/mpeg",
                 extra_headers={"Accept-Ranges": "bytes", "Cache-Control": "no-store"},
                 read_slice=interval.read_slice, authorized=current,
+                on_first_read=issue if window.fallback is not None else None,
             )
         raise web.HTTPNotFound()
 

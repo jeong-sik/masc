@@ -8353,7 +8353,7 @@ function withPromos(remaining = 78, extra = {}) {
   return data;
 }
 
-test("a new speech-only offer preserves audible Auto playback on the same original", async t => {
+test("new fallback offers preserve audible Auto playback on the same original", async t => {
   for (const provider of ["spotify", "soundcloud"]) {
     const r = provider === "spotify" ? deferredSpotify() : soundCloudSetup();
     t.after(() => r.radio.stop());
@@ -8375,20 +8375,26 @@ test("a new speech-only offer preserves audible Auto playback on the same origin
     const before = events.slice();
     assert.ok(before.some(([event]) => event === "play"));
     const offer = { station_fallback: null, station_promos: withPromos().playing.station_promos };
-    r.advance(1);
-    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 3, ...offer } });
-    await flush();
-    assert.deepEqual(events, before, provider);
-    assert.equal(r.audio.plays.length, 0, provider);
+    let elapsed = 2;
+    // A station can enable alternatives with an empty pool, later offer a
+    // recording and finally allow only speech. The original still works.
+    for (const change of [{ station_fallback: null }, { station_fallback: ordinary().playing.station_fallback }, offer]) {
+      r.advance(1);
+      elapsed += 1;
+      r.radio.sync({ ...song, playing: { ...song.playing, elapsed, ...change } });
+      await flush();
+      assert.deepEqual(events, before, provider);
+      assert.equal(r.audio.plays.length, 0, provider);
+    }
     // The relay carries the original and the clock without offering any files.
     r.advance(1);
-    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: 4 } });
+    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: elapsed + 1 } });
     await flush();
     assert.deepEqual(events, before, provider);
     assert.equal(r.audio.plays.length, 0, provider);
     const other = provider === "spotify" ? spotify("B") : soundCloud("second");
     r.advance(1);
-    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 5, track: other.playing.track, ...offer } });
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: elapsed + 2, track: other.playing.track, ...offer } });
     await flush();
     assert.ok(events.some(([event]) => event === "pause"), provider);
     assert.equal(r.audio.plays.length, 1, provider);
@@ -8397,7 +8403,7 @@ test("a new speech-only offer preserves audible Auto playback on the same origin
 
 test("a speech offer keeps a confirmed widget through pause or buffering until its cut", async t => {
   for (const mode of ["spotify", "buffer", "soundcloud"]) {
-    for (const stage of ["before", "after", "return", "return-race", "relay-race"]) {
+    for (const stage of ["before", "after", "return", "return-race", "relay-race", "pending-race"]) {
       const spotifyEmbed = mode !== "soundcloud";
       const r = spotifyEmbed ? deferredSpotify() : soundCloudSetup();
       t.after(() => r.radio.stop());
@@ -8427,6 +8433,10 @@ test("a speech offer keeps a confirmed widget through pause or buffering until i
         isBuffering: mode === "buffer", duration: 120000, position: 3600 } });
       else handlers.pause();
       if (stage === "return") r.radio.onVisible();
+      if (stage === "pending-race") {
+        r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 3, station_fallback_pending: true } });
+        await flush();
+      }
       poll(4, stage === "relay-race");
       await flush();
       poll(5, true);
@@ -8510,8 +8520,8 @@ test("a retained SoundCloud widget honors a revised cut even without another pol
   }
 });
 
-test("a confirmed widget rejoins an ordinary live slot after a tab return without an offer", async t => {
-  for (const mode of ["pause", "buffer", "soundcloud"]) {
+test("a confirmed widget rejoins an ordinary live slot when the first definitive response has no offer", async t => {
+  async function rejoin(mode, interim) {
     const r = mode === "soundcloud" ? soundCloudSetup() : deferredSpotify();
     t.after(() => r.radio.stop());
     const song = mode === "soundcloud" ? soundCloud("first") : spotify("A");
@@ -8525,21 +8535,128 @@ test("a confirmed widget rejoins an ordinary live slot after a tab return withou
     } else {
       const playingURI = "spotify:track:" + song.playing.track.spotify_id;
       r.activate();
+      await flush();
       r.handlers.playback_started({ data: { playingURI } });
       r.handlers.playback_update({ data: { playingURI, isPaused: mode === "pause", isBuffering: mode === "buffer" } });
     }
     r.radio.onVisible();
+    if (interim) {
+      const relay = interim === "relay";
+      r.radio.sync({ ...song, continuity: relay, playing: {
+        ...song.playing, elapsed: 18, station_fallback_pending: !relay,
+      } });
+      await flush();
+      r.radio.sync({ ...song, continuity: !relay, playing: {
+        ...song.playing, elapsed: 22, station_fallback_pending: relay,
+      } });
+      await flush();
+      r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 33, station_music_pending: true } });
+      await flush();
+      assert.deepEqual(r.audio.plays, []);
+      if (mode === "soundcloud") assert.equal(r.instances.length, 1);
+      else assert.equal(r.events.some(([event]) => event === "pause"), false);
+    }
     r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 42 } });
     await flush();
     if (mode === "soundcloud") {
       r.instances[1].handlers.ready();
       assert.deepEqual(r.instances[1].events.at(-2), ["seek", 42000]);
+      r.instances[1].handlers.progress();
     } else {
       r.activate();
       await flush();
       assert.deepEqual(r.events.at(-2), ["seek", 42]);
     }
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 45 } });
+    await flush();
+    if (mode === "soundcloud") assert.equal(r.instances.length, 2);
+    else assert.deepEqual(r.events.filter(([name]) => name === "seek"), [["seek", 2], ["seek", 42]]);
     assert.deepEqual(r.audio.plays, []);
+  }
+  for (const mode of ["pause", "buffer", "soundcloud"]) {
+    for (const interim of [null, "relay", "checking"]) await rejoin(mode, interim);
+  }
+});
+
+test("a late ordinary poll cannot replay a widget beyond the cut seen by the relay", async t => {
+  for (const provider of ["spotify", "soundcloud", "spotify-alt", "soundcloud-alt", "spotify-rotate", "soundcloud-rotate"]) {
+    const spotifyWidget = provider.startsWith("spotify");
+    for (const end of [30, 40]) {
+      const r = spotifyWidget ? deferredSpotify() : soundCloudSetup();
+      t.after(() => r.radio.stop());
+      const song = spotifyWidget ? spotify("A") : soundCloud("first");
+      const widget = song.playing.track;
+      if (provider.includes("-")) {
+        widget.source = provider.split("-")[0];
+        r.listening.select(widget.source);
+        song.playing.track = { id: "apple:123", source: "apple_music", apple_song: "123", alternatives: [widget] };
+        if (provider.endsWith("-rotate")) song.playing.track.alternatives.push(...declaredVideo("V".repeat(11)));
+      }
+      const poll = (elapsed, relay, cut) => r.radio.sync({ ...song, now: 100 + elapsed, continuity: relay, playing: {
+        ...song.playing, elapsed, remaining: cut - elapsed, started_at: 100, ends_at: 100 + cut,
+      } });
+      poll(2, false, 120);
+      await flush();
+      if (spotifyWidget) {
+        r.activate();
+        await flush();
+        const playingURI = "spotify:track:" + widget.spotify_id;
+        r.handlers.playback_started({ data: { playingURI } });
+        r.handlers.playback_update({ data: { playingURI, isPaused: true } });
+      } else {
+        const { handlers } = r.instances[0];
+        handlers.ready();
+        handlers.progress();
+        handlers.pause();
+      }
+      r.radio.onVisible();
+      r.advance(18);
+      poll(20, true, 30);
+      r.advance(10.2);
+      if (provider.endsWith("-rotate")) {
+        song.playing.track = { ...song.playing.track, alternatives: [widget, ...declaredVideo("Y".repeat(11))] };
+      }
+      poll(29.5, false, end);
+      await flush();
+      if (spotifyWidget) {
+        r.activate();
+        await flush();
+        assert.deepEqual(r.events.filter(([name]) => name === "seek").map(e => e[1]), end === 30 ? [2] : [2, 30]);
+      } else {
+        assert.equal(r.instances.length, end === 30 ? 1 : 2);
+        if (end === 40) {
+          r.instances[1].handlers.ready();
+          assert.deepEqual(r.instances[1].events.at(-2), ["seek", 30200]);
+        }
+      }
+      assert.deepEqual(r.audio.plays, []);
+    }
+  }
+});
+
+test("a new pause during relay recovery cancels the pending Spotify buffer retry", async t => {
+  for (const mode of ["new", "repeated-buffer", "resumed-buffer", "repeated-pause"]) {
+    const r = deferredSpotify();
+    t.after(() => r.radio.stop());
+    const song = spotify("A");
+    r.radio.sync(song);
+    await flush();
+    r.activate();
+    await flush();
+    const playingURI = "spotify:track:" + song.playing.track.spotify_id;
+    r.handlers.playback_started({ data: { playingURI } });
+    const update = isPaused => r.handlers.playback_update({ data: { playingURI, isPaused, isBuffering: !isPaused } });
+    update(mode === "resumed-buffer" || mode === "repeated-pause");
+    r.radio.onVisible();
+    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: 12 } });
+    if (mode === "resumed-buffer") update(false);
+    update(mode !== "repeated-buffer");
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 18 } });
+    await flush();
+    r.activate();
+    await flush();
+    const interrupted = mode === "new" || mode === "resumed-buffer";
+    assert.deepEqual(r.events.filter(([name]) => name === "seek").map(e => e[1]), interrupted ? [2] : [2, 18], mode);
   }
 });
 

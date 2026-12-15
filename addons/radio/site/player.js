@@ -487,6 +487,13 @@
     return !videos.length && (!previous.videos.size || relay);
   }
 
+  function embeddedRecording(track) {
+    const spotify = extractSpotifyId(track?.spotify_id || track?.spotify_uri);
+    if (spotify) return `sp:${spotify}`;
+    const cloud = safeSoundCloudUrl(track?.soundcloud_url || (track?.source === "soundcloud" && track.url));
+    return cloud ? `sc:${cloud}` : null;
+  }
+
   // The app can offer the same card again after the deck has retired.
   // Keep just the station cut, never the discarded playback snapshot.
   function songDrift(onAir, at, drift) {
@@ -499,10 +506,17 @@
     // A withheld embed or reordered alternatives can still play the same recording.
     const videos = alternateVideos(part.track);
     if (part.track?.video) videos.push(part.track.video);
-    const trackId = part.track?.id;
+    // An ordinary embedded song may acquire a speech offer later. Keep
+    // the station deadline while its controller waits for a fresh poll.
+    const track = part.track;
+    const alternatives = Array.isArray(track?.alternatives) ? track.alternatives : [];
+    const widgets = [track, ...alternatives].map(embeddedRecording).filter(Boolean);
+    const trackId = track?.id ?? track?.apple_song ?? widgets[0];
+    // Replacing an unused video cannot grant a retained widget a new cut.
+    const retained = heldWidget && widgets.includes(activeDeckKey);
     const same = songCut && songCut.channel === channel
-      && songCut.id === part.id && sameRecording(songCut, videos, trackId, onAir.continuity);
-    if (!same && !videos.length && !Array.isArray(part.station_promos)) {
+      && songCut.id === part.id && (retained || sameRecording(songCut, videos, trackId, onAir.continuity));
+    if (!same && !widgets.length && !videos.length && !Array.isArray(part.station_promos)) {
       songCut = null;
       return drift;
     }
@@ -844,7 +858,7 @@
 
   function clearSpotifyFrame() {
     const request = spotifyRequest;
-    if (heldWidget === request) heldWidget = null;
+    if (heldWidget?.owner === request) heldWidget = null;
     spotifyRequest = null;
     spPlaying = false;
     request?.cancel?.();
@@ -880,7 +894,7 @@
     scClock = null;
     if (scWidget) {
       const widget = scWidget;
-      if (heldWidget === widget) heldWidget = null;
+      if (heldWidget?.owner === widget) heldWidget = null;
       scWidget = null;
       try { widget.pause(); } catch (_) {}
       const events = window.SC.Widget.Events;
@@ -1544,7 +1558,15 @@
               && Number.isFinite(data.position) && data.position >= data.duration;
             const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
             if (playing || finished) heldWidget = null;
-            else if (spPlaying && (data.isPaused || data.isBuffering)) heldWidget = request;
+            else if (spPlaying && (data.isPaused || data.isBuffering)) {
+              heldWidget = { owner: request, buffering: Boolean(data.isBuffering) };
+            } else if (heldWidget?.owner === request && data.isBuffering) {
+              heldWidget.buffering = true;
+            } else if (heldWidget?.owner === request && heldWidget.buffering && data.isPaused) {
+              // A pause after the initial buffering event supersedes a
+              // queued rejoin. Repeated buffering alone leaves it intact.
+              heldWidget = { owner: request };
+            }
             spPlaying = playing;
           };
           ctrl.addListener("playback_started", ev => observe(ev, true));
@@ -1944,7 +1966,7 @@
         widget.bind(event, () => {
           if (widget !== scWidget) return;
           if (event !== PAUSE) heldWidget = null;
-          else if (scPlaying && owns()) heldWidget = widget;
+          else if (scPlaying && owns()) heldWidget = { owner: widget };
           scPlaying = false;
         });
       }
@@ -3685,10 +3707,16 @@
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
-      // A pause can arrive on either side of onVisible. Wait for the first
-      // fresh offer before choosing. Ordinary songs rejoin at live time.
-      if (restoring && heldWidget && !onAir.continuity && !seg?.station_fallback_pending
-          && !Object.hasOwn(seg || {}, "station_fallback")) heldWidget = null;
+      // A relay or a pending check cannot establish whether a speech
+      // alternative exists. Only a fresh origin poll can settle this return.
+      let rejoinWidget = false;
+      if (heldWidget && fresh && (restoring || heldWidget.awaitingOffer)) {
+        heldWidget.awaitingOffer = Boolean(onAir.continuity || seg?.station_fallback_pending || seg?.station_music_pending);
+        if (!heldWidget.awaitingOffer && !Object.hasOwn(seg || {}, "station_fallback")) {
+          heldWidget = null;
+          rejoinWidget = true;
+        }
+      }
       // A click before the first fresh poll belongs to that exact pause.
       // PLAYING or another PAUSED replaces it before this handoff.
       if (restoring && ytBufferPause?.seq === seq && ytBufferPause.retryOnReturn) {
@@ -3707,7 +3735,7 @@
       // the cut. Calling stop(later) cannot revive the previous source.
       const restartDirect = (directAudio !== directElement && directAudio.cutReached)
         || ((restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error)));
-      const restartProvider = restoring && !outputSilent()
+      const restartProvider = (restoring || rejoinWidget) && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
         // A new line after the preceding live deck is a handoff, even if

@@ -403,11 +403,10 @@
       // before the substitution. Never fall through to a login card in Auto.
       const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
         .filter(item => !unavailable.has(item.key));
-      // A speech offer can appear mid-song and disappear on the relay.
-      // Preserve the same confirmed widget, including a listener pause.
-      const speechOnly = seg.station_fallback === null && Array.isArray(seg.station_promos);
+      // A new fallback offer does not mean the original failed. Keep a
+      // confirmed embed while the station still lists that exact recording.
       const current = ready.pausedRoute || ready.playingRoute;
-      if (preferred === "auto" && !pendingSelection && current && (ready.pausedRoute || speechOnly || ready.continuity)) {
+      if (preferred === "auto" && !pendingSelection && current) {
         const widget = originals.find(item => !item.connected && item.key === current);
         if (widget && !unavailable.has(widget.key)) available.unshift(widget);
       }

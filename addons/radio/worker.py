@@ -1880,21 +1880,15 @@ class RadioWorker:
                 self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
                 mark_effect()
 
-                def rotation(previews: dict[str, dict]) -> set[str]:
-                    now = float(self.air.clock())
-                    station = self.config.station
-                    if not station.one_play_per_day:
-                        return self.store.recently_played_track_ids(channel=ch_id, now=now)
-                    used = self.air.scripts.reserved_tracks(ch_id, now)
-                    if previews:
-                        start, end = station.broadcast_day(now)
-                        used.update(self.store.used_uploads(ch_id, start, end, used, previews))
-                    return used
+                def rotation(previews: dict[str, dict]) -> set[str] | None:
+                    if not self.config.station.one_play_per_day:
+                        return None
+                    return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()), previews=previews)
 
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
                     vault=self.hub.vault if src == "all" else None,
-                    rotation=rotation if st.one_play_per_day else None,
+                    rotation=rotation,
                 )
                 # A provider lookup can outlive the caller's place on the roster.
                 # Only disclose current recording choices to a current participant.

@@ -1036,7 +1036,7 @@ class RadioStore:
                 choices[tid]["channel"] = row["channel"]
         return choices
 
-    def _tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
+    def tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
         if not ids:
             return {}
         rows = self.db.execute(
@@ -1048,7 +1048,7 @@ class RadioStore:
         """Resolve each declaration once, at catalog length even during a clipped slot."""
         wanted = {t["id"]: t.get("seconds") for t in tracks}
         relevant = [g for g in groups if not wanted.keys().isdisjoint(g.tracks)]
-        catalog = self._tracks_by_id([tid for g in relevant for tid in g.tracks])
+        catalog = self.tracks_by_id([tid for g in relevant for tid in g.tracks])
         for group in relevant:
             lengths = {}
             for tid in group.tracks:
@@ -1842,14 +1842,14 @@ class RadioStore:
         )
         return {r[0] for r in matches}
 
-    def aired_tracks(self, channel: str, since: float, until: float) -> set[str]:
+    def aired_tracks(self, channel: str, since: float, until: float, *, replacing: str | None = None) -> set[str]:
         """All aired IDs plus releases matching the credits at the actual start."""
         rows = self.db.execute(
             """SELECT s.track_id, t.id FROM segments s
                LEFT JOIN track_air_credits c ON c.segment_id=s.id
-               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE AND t.title=c.title COLLATE NOCASE
+               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE AND t.title=c.title COLLATE NOCASE AND t.id IS NOT ?
                WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
-                 AND s.started_at<s.ends_at""", (channel, since, until),
+                 AND s.started_at<s.ends_at""", (replacing, channel, since, until),
         )
         return {track_id for row in rows for track_id in row if track_id}
 
@@ -2486,7 +2486,7 @@ class RadioStore:
                 ORDER BY queued_segment_id IS NOT NULL, created_at ASC LIMIT ?""",
             params,
         ).fetchall()
-        tracks = self._tracks_by_id([row["track_id"] for row in rows if row["track_id"]])
+        tracks = self.tracks_by_id([row["track_id"] for row in rows if row["track_id"]])
         return [{**row, "track": tracks.get(row["track_id"])} for row in rows]
 
     def has_pending_request(self, channel: str, segment_id: str) -> bool:

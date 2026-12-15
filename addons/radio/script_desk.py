@@ -392,11 +392,12 @@ class ScriptDesk:
                 result.add(track)
         return result
 
-    def reserved_tracks(self, channel: str, now: float) -> set[str]:
+    def reserved_tracks(self, channel: str, now: float, *, previews: dict[str, dict] | None = None) -> set[str]:
         result = self.pending_tracks(channel, now)
         station = self.air.config.station
         if station.one_play_per_day:
-            return set(used_today(self.store, station, self.air.breaks, channel, now, reserved=result).catalog)
+            return set(used_today(self.store, station, self.air.breaks, channel, now,
+                                  reserved=result, previews=previews).catalog)
         return self.recording_ids(result)
 
     def song_ids(self, tracks: set[str]) -> set[str]:

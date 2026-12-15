@@ -771,7 +771,7 @@ class TrackSearcher:
         allow_live_youtube: bool = True,
         vault: MediaVault | None = None,
         country: str = "US",
-        rotation: Callable[[dict[str, dict]], set[str]] | None = None,
+        rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -779,11 +779,14 @@ class TrackSearcher:
             return []
 
         previews: dict[str, dict] = {}
-        recently = rotation(previews) if rotation else self.store.recently_played_track_ids(channel=channel)
+        daily = rotation(previews) if rotation else None
+        recently = daily if daily is not None else self.store.recently_played_track_ids(channel=channel)
 
         def annotate(items):
             # A provider may just have registered a new edition of today's song.
-            used = rotation(previews) if rotation else recently
+            used = rotation(previews) if rotation else None
+            if used is None:
+                used = self.store.recently_played_track_ids(channel) if daily is not None else recently
             return [{**tr, "recently_played": tr["id"] in used} for tr in items]
 
         # Direct YouTube URL / video ID lookup
@@ -868,9 +871,8 @@ class TrackSearcher:
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
         if mixed:
-            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault,
-                                                recently if rotation else None)
-        elif rotation:
+            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault, daily)
+        elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
             matches.sort(key=lambda row: row["id"] in recently)
             catalog = matches[:shortlist]

@@ -1013,11 +1013,12 @@
               } catch (_) {}
               return;
             }
-            // Keep a paused stall or station fallback silent across polls
-            // and refocus. Playing or loading a new deck releases it.
+            // A pause during a source handoff wins over a later authorization.
             if (isPlaying) ytBufferPause = null;
             else if (ev.data === YT.PlayerState.PAUSED
-                && (ytBufferWatch || (ytPlaying && activeRoute && listening?.prefersStation))) {
+                && (ytBufferWatch || (ytPlaying && activeRoute &&
+                    (listening?.prefersStation || activeFallbackMeta?.appleSong ||
+                     listening?.appleRetryTarget(lastSyncOnAir))))) {
               ytBufferPause = { seq: ytLoadSeq };
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.

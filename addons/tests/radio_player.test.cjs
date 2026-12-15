@@ -2824,7 +2824,7 @@ test("explicit Apple playback can retry after authorization arrives during a fai
 });
 
 test("Connect retries a failed declared Apple alternative only while it is still selected", async t => {
-  for (const change of ["none", "withdraw", "switch", "pause", "next"]) await t.test(change, async () => {
+  for (const change of ["none", "withdraw", "switch", "pause", "stall-pause", "next"]) await t.test(change, async () => {
     let authorize, plays = 0;
     const receiver = await appleWithVideo({
       async play() { if (++plays === 1) throw Error("unavailable"); },
@@ -2846,8 +2846,8 @@ test("Connect retries a failed declared Apple alternative only while it is still
     await flush();
     if (change === "withdraw") radio.sync(track("reverse", original));
     if (change === "switch") listening.select("youtube");
-    if (change === "pause") {
-      for (const data of [1, 3, 2]) receiver.video.onStateChange({ data });
+    if (change === "pause" || change === "stall-pause") {
+      for (const data of change === "pause" ? [1, 2] : [1, 3, 2]) receiver.video.onStateChange({ data });
     }
     if (change === "next") radio.sync(track("next", original));
     receiver.advance(3);
@@ -2856,6 +2856,17 @@ test("Connect retries a failed declared Apple alternative only while it is still
     await flush();
     assert.equal(plays, change === "none" ? 2 : 1);
     if (change === "none") assert.deepEqual(events.slice(-2), ["222", 5]);
+    if (change === "pause" || change === "stall-pause") {
+      radio.sync(selected, 3);
+      await flush();
+      assert.equal(plays, 1);
+      const retry = radio.connectAppleMusic();
+      await flush();
+      authorize();
+      await retry;
+      await flush();
+      assert.equal(plays, 2);
+    }
     radio.stop();
   });
 });

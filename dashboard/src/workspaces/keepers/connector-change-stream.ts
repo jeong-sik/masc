@@ -51,15 +51,19 @@ export interface Observation extends Selection {
   readonly resources: readonly string[]
 }
 
-export async function changeAccounts(keeper: string, provider: string, signal: AbortSignal): Promise<AccountList | null> {
+export async function changeAccounts(
+  keeper: string, provider: string, signal: AbortSignal, observerInstance?: string | null,
+): Promise<AccountList | null> {
   const result = await apiGet<unknown>(path + '?' + new URLSearchParams({ keeper, provider }), {
     signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+    headers: observerInstance ? { [OBSERVER_INSTANCE_HEADER]: observerInstance } : undefined,
   })
   if (!result.ok || signal.aborted) return null
   try {
     const data = decodePicker(result.value)
     const names = new Set(data.accounts.map(item => item.account))
     return data.keeper === keeper && data.provider === provider && isObserverInstance(data.instance)
+      && (!observerInstance || data.instance === observerInstance)
       && data.accounts.length === names.size ? data : null
   } catch { return null }
 }

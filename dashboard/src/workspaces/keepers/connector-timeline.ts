@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
-import { serviceKey, type ConnectorChanges } from './connector-change-feed'
+import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
 import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
@@ -409,6 +409,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
     return { key, label, channel, account: choice ? account : undefined, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
+  const recovery = changeRecovery(changes, filters)
   const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
@@ -501,7 +502,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <${ListChecks} size=${15} aria-hidden="true" />${beforeWaiting ? '이전 보기' : '응답 대기'} <b>${waiting}</b>
             </button>`}
           <div className="ct-actions">
-            ${!personal && changes && changes.choices.size > 0 && html`<${ChangeManager} changes=${changes} open=${managerOpen} setOpen=${setManagerOpen}
+            ${!personal && changes && (changes.choices.size > 0 || changes.feeds.length > 0) && html`<${ChangeManager} changes=${changes} open=${managerOpen} setOpen=${setManagerOpen}
               preferred=${pickedScopes.length === 1 ? pickedScopes[0]?.account : undefined} />`}
             ${actions}
             <button className="ct-focus" type="button" aria-pressed=${focused} data-filtered=${focused && active}
@@ -747,11 +748,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             : hiddenPatches > 0 && later === filters ? html`
               패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.
               <button type="button" className="ct-next" onClick=${() => patch({ keepers: [] }, { stayOnLink: true })}>Keeper 필터 해제</button>`
-            : !personal && changes && (filters.flow === 'change' || filters.outcome === 'observed')
-                && !changes.rows.length && changes.choices.size > 0
-              ? changes.live ? '구독한 서비스에서 아직 변경 알림을 받지 않았습니다.'
-                : changes.opening ? '서비스에서 구독을 확인하고 있습니다…'
-                  : html`수신 중인 구독이 없습니다. 변경 알림을 받으려면 계정을 선택하세요.
+            : recovery
+              ? recovery.live ? '선택한 구독에서 아직 변경 알림을 받지 않았습니다.'
+                : recovery.opening ? '서비스에서 구독을 확인하고 있습니다…'
+                  : html`선택한 범위에 수신 중인 구독이 없습니다. 알림을 받으려면 계정을 선택하세요.
                       <button type="button" className="ct-next" aria-haspopup="dialog"
                         onClick=${() => setManagerOpen(true)}>구독 설정 열기</button>`
             : busy ? '외부 활동을 확인하고 있습니다…'

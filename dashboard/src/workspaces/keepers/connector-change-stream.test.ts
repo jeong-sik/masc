@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-l
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
-import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import { ack, available, change, end, event, instance, picker, ready, selected, socket, sse, target, update } from '../../test-support/connector-change-wire'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { changeAccounts, observeChanges, type Observation } from './connector-change-stream'
-import { changeWindow, useConnectorChanges } from './connector-change-feed'
+import { changeRecovery, changeWindow, useConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
+import { connectionAccountScope } from './connector-timeline-scope'
 import { timelineOptions, type TimelineSource } from './connector-timeline-model'
 import { useTimelinePreferences } from './connector-timeline-preferences'
 
@@ -14,33 +16,6 @@ const studio: TimelineSource = {
   name: 'studio', ownership: { kind: 'operator' },
   connections: [{ providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }],
 }
-const instance = 'test.epoch-1'
-const available = { account: 'work', revision: 'selected-login', discovered_at: 1734150312, tools: 5 }
-const target = { keeper: 'studio', provider: 'github' }
-const picker = { ...target, instance, limits: { max_resources: 3, max_uri_bytes: 128 }, accounts: [available] }
-const selected: Observation = { ...target, ...available, instance, resources: ['docs://north/1', 'urn:team:private'] }
-const ready = (s: Observation = selected) => ({
-  keeper: s.keeper, provider: s.provider, account: s.account, revision: s.revision,
-  tools: true, prompts: false, resources: false, slots: [1],
-})
-const change = (seq: number) => ({ kind: 'tools', at: 1734150312 + seq, seq })
-const event = (name: string, payload: unknown) => 'event: ' + name + '\r\ndata: ' + JSON.stringify(payload) + '\r\n\r\n'
-const ack = (value = ready()) => event('ready', value)
-const update = (seq: number) => event('change', change(seq))
-const end = event('end', { reason: 'completed' })
-
-function sse(body: BodyInit, owner = instance) {
-  return new Response(body, { headers: { 'content-type': 'text/event-stream', [OBSERVER_INSTANCE_HEADER]: owner,
-    [OBSERVER_IDLE_TIMEOUT_HEADER]: '60000' } })
-}
-
-function socket() {
-  let writer: ReadableStreamDefaultController<Uint8Array>
-  const cancel = vi.fn()
-  const body = new ReadableStream<Uint8Array>({ start(controller) { writer = controller }, cancel })
-  return { cancel, send: (text: string) => writer.enqueue(new TextEncoder().encode(text)), response: sse(body) }
-}
-
 beforeEach(() => {
   resetAuthStateForTests()
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'fixture' })
@@ -55,6 +30,8 @@ afterEach(() => {
 
 describe('private connector change protocol', () => {
   it('admits only the exact picker response and rejects duplicate account coordinates', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(picker))
+    expect(await changeAccounts('studio', 'github', new AbortController().signal, 'retired')).toBeNull()
     for (const value of [{ ...picker, keeper: 'other' }, { ...picker, instance: 'two words' },
       { ...picker, accounts: [available, available] }, { ...picker, accounts: [{ ...available, account: '' }] },
       { ...picker, accounts: [{ ...available, unavailable: 'delegated' }] }]) {
@@ -187,6 +164,23 @@ describe('timeline subscriptions', () => {
     expect(second.cancel).toHaveBeenCalledOnce()
   })
 
+  it('offers the selected account even while other accounts are listening or have received changes', async () => {
+    const stream = socket()
+    vi.stubGlobal('fetch', async () => stream.response)
+    const hook = renderHook(() => useConnectorChanges([studio], false))
+    const choice = (account: string) => changeRecovery(hook.result.current, {
+      flow: 'change', scopes: [connectionAccountScope('studio', 'github', account).key],
+    })
+    act(() => hook.result.current.start(selected))
+    expect(choice('personal')).toEqual({ live: 0, opening: false })
+    await act(async () => { stream.send(ack()) })
+    await waitFor(() => expect(choice('work')?.live).toBe(1))
+    expect(choice('personal')).toEqual({ live: 0, opening: false })
+    await act(async () => { stream.send(update(1)) })
+    await waitFor(() => expect(choice('work')).toBeNull())
+    expect(choice('personal')).toEqual({ live: 0, opening: false })
+  })
+
   it('never includes a personal Keeper or a disabled connection in the picker', () => {
     const sources: TimelineSource[] = [
       { ...studio, name: 'mine', ownership: { kind: 'person', ownerAccountId: 'mine' } },
@@ -198,11 +192,12 @@ describe('timeline subscriptions', () => {
   })
 
   it('starts only on click, shows a partial grant, preserves filters and forgets resource drafts', async () => {
-    const stream = socket()
+    const stream = socket(), secondary = socket()
     const fetcher = vi.fn(async (url: string, init: RequestInit) => {
       if (!url.startsWith('/api/v1/connector-changes')) return new Response(null, { status: 404 })
-      return init.method === 'POST' ? stream.response
-        : Response.json({ ...picker, accounts: [available, { ...available, account: 'personal' }] })
+      if (init.method === 'POST') return JSON.parse(String(init.body)).account === 'work'
+        ? stream.response : secondary.response
+      return Response.json({ ...picker, accounts: [available, { ...available, account: 'personal' }] })
     })
     vi.stubGlobal('fetch', fetcher)
     const sources = [studio]
@@ -249,5 +244,18 @@ describe('timeline subscriptions', () => {
     const recalled = await restored.findByRole('combobox', { name: '연결 계정' }) as HTMLSelectElement
     expect(recalled.value).toBe('work')
     expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+    fireEvent.change(recalled, { target: { value: 'personal' } })
+    fireEvent.click(restored.getByRole('button', { name: '구독 시작' }))
+    fireEvent.click(restored.getByRole('button', { name: '닫기' }))
+    const reopen = () => restored.getByRole('button', { name: '구독 설정 열기' })
+    expect(reopen()).toBeTruthy()
+    await act(async () => secondary.send(ack({ ...ready(), account: 'personal', slots: [] })))
+    expect(reopen()).toBeTruthy()
+    await act(async () => secondary.send(update(1)))
+    fireEvent.click(reopen())
+    const preferred = await restored.findByRole('combobox', { name: '연결 계정' }) as HTMLSelectElement
+    expect(preferred.value).toBe('work')
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init.body)).account)).toEqual(['work', 'personal'])
   })
 })

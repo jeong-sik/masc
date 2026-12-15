@@ -69,11 +69,11 @@ function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; t
   const id = useId()
   useEffect(() => {
     const controller = new AbortController()
-    void changeAccounts(keeper, provider, controller.signal).then(value => {
+    void changeAccounts(keeper, provider, controller.signal, changes.observerInstance).then(value => {
       if (!controller.signal.aborted) setRead(value)
     })
     return () => controller.abort()
-  }, [keeper, provider, version])
+  }, [keeper, provider, version, changes.observerInstance])
   if (read === undefined) return html`<p role="status">연결 계정을 확인하고 있습니다…</p>`
   function retry() {
     setChosen('')
@@ -154,7 +154,7 @@ function Picker({ changes, close, preferred }: {
       <p>도구·프롬프트·리소스 목록이 바뀌면 알려줍니다. 메시지나 이슈 같은 업무 이벤트는 웹훅으로 연결하세요.</p>
     </header>
     <div className="cc-body">
-      <div className="cc-select">
+      ${changes.choices.size > 0 ? html`<div className="cc-select">
         <label>서비스 · Keeper
           <span className="cc-service">
             ${service && html`<${IdentityMark} providerId=${service.provider} providerLabel=${service.label} />`}
@@ -166,7 +166,7 @@ function Picker({ changes, close, preferred }: {
         </label>
         ${service && html`<${Accounts} key=${target} target=${target} changes=${changes}
           preferred=${preferred && serviceKey(preferred) === target ? preferred.account : undefined} />`}
-      </div>
+      </div>` : html`<p role="status">연결 목록 확인 중에는 기존 구독만 관리할 수 있습니다.</p>`}
       ${!!changes.feeds.length && html`<ul className="cc-feeds" aria-label="구독 상태">
         ${changes.feeds.map(feed => html`<${Subscription} key=${feed.key} feed=${feed} changes=${changes} />`)}
       </ul>`}

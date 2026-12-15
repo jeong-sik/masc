@@ -11,7 +11,7 @@ import { readPersonalCalls, usePersonalRoster } from './connector-personal'
 import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
-import { useConnectorChanges } from './connector-change-feed'
+import { useConnectorChanges, type ConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
 import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
@@ -26,7 +26,7 @@ const setup = createPreloadableLazy(() => import('./connector-setup').then(m => 
 
 export interface KeeperConnectorTimelineProps {
   readonly roster: readonly KeeperRosterItem[]
-  readonly coverage?: Pick<KeeperListing, 'total' | 'truncated'>
+  readonly coverage?: Pick<KeeperListing, 'total' | 'truncated'> & Partial<Pick<KeeperListing, 'observerInstance'>>
   readonly loading: boolean
   readonly error?: string
   readonly retryRoster: () => void
@@ -38,6 +38,7 @@ interface ConnectedProps {
   readonly personal?: boolean
   readonly accountLabel: string
   readonly accounts: TimelineAccounts
+  readonly changes?: ConnectorChanges
   readonly preferenceKey: string | null
   readonly toolScope: string
   readonly readers: readonly string[]
@@ -59,7 +60,27 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     return html`<${PersonalTimeline} key=${JSON.stringify([sessionEpoch.value, timelinePreferenceKey(session)])}
       session=${session} back=${props.back} />`
   }
+  return html`<${OperatorTimeline} key=${JSON.stringify([sessionEpoch.value, timelinePreferenceKey(session)])}
+    ...${props} session=${session} />`
+}
+
+// The workspace observer and session own the live requests. The child’s
+// roster key can still retire private decisions and cached tool pages.
+function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: SignedInAccountSession }) {
+  const { session } = props
   const read = readKeeperIdentityConnections()
+  const failed = identityConnectionsFailure(read)
+  const readers = props.roster.filter(k => !k.declaration && canAccessKeeperPrivateContent(k.ownership, session))
+  const operators = readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)
+  const known = read.kind === 'value' && !props.error && (!failed || failed.retryable)
+    ? timelineSources(readers, read.data.byKeeper, session) : []
+  const sources = failed ? [] : known
+  const pending = !props.error && read.kind !== 'value' && (read.kind === 'loading' || failed?.retryable)
+  const changes = useConnectorChanges(known, false, {
+    observerInstance: props.coverage?.observerInstance,
+    pendingOperators: pending ? new Set(operators) : undefined,
+    stale: read.kind === 'value' && (!!failed || read.stale),
+  })
   // The initial roster establishes the observer and its ownership scope.
   // Do not start an unscoped read that will be thrown away on its arrival.
   if (props.loading && !props.error && !props.roster.length) {
@@ -68,9 +89,6 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
       <button type="button" className="btn-ghost" onClick=${props.back}>Keeper 목록</button>
     </div>`
   }
-  const failed = identityConnectionsFailure(read)
-  const readers = props.roster.filter(k => !k.declaration && canAccessKeeperPrivateContent(k.ownership, session))
-  const sources = timelineSources(readers, read.kind === 'value' && !failed && !props.error ? read.data.byKeeper : new Map(), session)
   const unavailable = !!props.error || !!failed
   const resolving = !unavailable && (props.loading || (readers.length > 0 && read.kind !== 'value'))
   const sourceNotice = unavailable ? html`<span role="alert">
@@ -92,7 +110,6 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   ])).sort()
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
   const preferenceKey = timelinePreferenceKey(session)
-  const operators = readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)
   const inventory = readSetupInventory()
   const runtime = new Map<string, { id: string; label: string }>()
   if (inventory.kind === 'value' && !inventory.stale) {
@@ -108,7 +125,7 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     mine: session.displayName, operators: new Set(operators), runtime,
     personal: new Map(readers.filter(k => k.ownership?.kind === 'person').map(k => [k.name, k.name])),
   }
-  return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, preferenceKey, owners])} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
+  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} changes=${changes} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
     accountLabel=${session.displayName} operators=${operators} accounts=${accounts}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
@@ -160,7 +177,7 @@ function ConnectedTimeline(props: ConnectedProps) {
   const external = useExternalActivity(direct ? 'all' : preferences.view.webhooks, personal)
   const patches = useConnectorPatchActivity(!personal)
   const decisions = useTimelineDecisions(readers, personal)
-  const changes = useConnectorChanges(props.sources, personal)
+  const changes = props.changes
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
     : patchRead.kind === 'ready' ? patchRead.value.issue : null
@@ -205,9 +222,9 @@ function ConnectedTimeline(props: ConnectedProps) {
   }), [sources, pages])
   const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
-    ...all.flatMap(page => page.rows), ...receipts, ...decisionRows, ...changes.rows,
+    ...all.flatMap(page => page.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
-  ], [all, receipts, patchRead, decisionRows, changes.rows])
+  ], [all, receipts, patchRead, decisionRows, changes?.rows])
   const issues = all.filter(page => page.failed || page.warning)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
@@ -257,7 +274,7 @@ function ConnectedTimeline(props: ConnectedProps) {
       <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button>
     </span>`}
     ${props.sourceNotice}
-    ${changes.feeds.length > 0 && html`<span className="ct-change-summary">
+    ${changes && changes.feeds.length > 0 && html`<span className="ct-change-summary">
       MCP 알림 · 수신 중 ${changes.live}개
       ${changes.opening && ' · 승인 확인 중'}
       ${changes.feeds.some(feed => feed.ending) && ' · 종료된 구독 있음'}

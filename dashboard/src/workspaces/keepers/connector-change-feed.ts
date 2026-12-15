@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isOperatorKeeper } from './keeper-access'
 import { connectionAccountScope } from './connector-timeline-scope'
-import { calendarDay, normalizeActivity, type TimelineChange, type TimelineSource } from './connector-timeline-model'
+import { calendarDay, normalizeActivity, type TimelineChange, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { changeLabels, observeChanges, type Agreement, type Change, type EndReason, type Observation } from './connector-change-stream'
 
 export const changeWindow = 50
@@ -33,13 +33,42 @@ function changeRow(feed: ChangeFeed, item: Change): TimelineChange {
   }
 }
 
+const noChoices: ReadonlyMap<string, Service> = new Map()
 export type ConnectorChanges = ReturnType<typeof useConnectorChanges>
+
+function progress(feeds: readonly ChangeFeed[]) {
+  const live = feeds.filter(feed => feed.agreed && !feed.ending).length
+  const opening = feeds.some(feed => !feed.ending && !feed.agreed)
+  return { live, opening }
+}
+
+export function changeRecovery(changes: ConnectorChanges | undefined, filters: TimelineFilters) {
+  if (!changes || !changes.choices.size || filters.tool
+    || (filters.flow !== 'change' && filters.outcome !== 'observed')
+    || (filters.flow && filters.flow !== 'change') || (filters.outcome && filters.outcome !== 'observed')) return null
+  const matches = (feed: ChangeFeed) =>
+    (!filters.keepers?.length || filters.keepers.includes(feed.keeper))
+    && (!filters.services?.length || filters.services.includes(feed.provider))
+    && (!filters.scopes?.length || filters.scopes.includes(feed.key))
+  const selected = changes.feeds.filter(matches)
+  // Existing changes hidden by date or text need a filter adjustment.
+  return selected.some(feed => feed.rows.length) ? null : progress(selected)
+}
 
 // Owned by the same keyed timeline as private calls. An unrelated roster
 // update keeps other streams intact. A removed or disabled service loses
 // both its live request and its in-memory history before the next paint.
-export function useConnectorChanges(sources: readonly TimelineSource[], personal: boolean) {
-  const choices = useMemo(() => {
+interface CatalogRead {
+  readonly observerInstance?: string | null
+  readonly stale?: boolean
+  readonly pendingOperators?: ReadonlySet<string>
+}
+
+export function useConnectorChanges(
+  sources: readonly TimelineSource[], personal: boolean,
+  { observerInstance, stale, pendingOperators }: CatalogRead = {},
+) {
+  const known = useMemo(() => {
     const entries = new Map<string, Service>()
     if (!personal) for (const source of sources) {
       if (!isOperatorKeeper(source.ownership)) continue
@@ -51,10 +80,15 @@ export function useConnectorChanges(sources: readonly TimelineSource[], personal
     }
     return entries
   }, [sources, personal])
+  // A pending read of a new roster has no catalog yet. The current
+  // operator roster still determines which active owners can remain.
+  const choices = stale || pendingOperators ? noChoices : known
   const [history, setHistory] = useState<readonly ChangeFeed[]>([])
   const [active] = useState(() => new Map<string, AbortController>())
   const serial = useRef(0)
-  const feeds = useMemo(() => history.filter(feed => choices.has(serviceKey(feed))), [history, choices])
+  const allowed = (feed: ChangeFeed) => known.has(serviceKey(feed)) ||
+    (!personal && !!pendingOperators?.has(feed.keeper))
+  const feeds = history.every(allowed) ? history : history.filter(allowed)
   const rows = useMemo(() => feeds.flatMap(feed => feed.rows), [feeds])
 
   function abort(key: string) {
@@ -64,9 +98,9 @@ export function useConnectorChanges(sources: readonly TimelineSource[], personal
   }
   useLayoutEffect(() => {
     if (feeds.length === history.length) return
-    for (const feed of history) if (!choices.has(serviceKey(feed))) abort(feed.key)
-    setHistory(current => current.filter(feed => choices.has(serviceKey(feed))))
-  }, [history, feeds, choices])
+    for (const feed of history) if (!allowed(feed)) abort(feed.key)
+    setHistory(current => current.filter(allowed))
+  }, [history, feeds, pendingOperators, known, personal])
   useLayoutEffect(() => () => {
     for (const controller of active.values()) controller.abort()
     active.clear()
@@ -83,8 +117,8 @@ export function useConnectorChanges(sources: readonly TimelineSource[], personal
   function start(selected: Observation) {
     const { keeper, provider, account } = selected
     const service = choices.get(serviceKey(selected))
-    const key = JSON.stringify([keeper, provider, account])
-    if (!service || active.has(key)) return
+    const key = connectionAccountScope(keeper, provider, account).key
+    if (!service || active.has(key) || (observerInstance && observerInstance !== selected.instance)) return
     const controller = new AbortController()
     active.set(key, controller)
     const run = ++serial.current
@@ -102,8 +136,7 @@ export function useConnectorChanges(sources: readonly TimelineSource[], personal
       if (active.get(key) === controller) active.delete(key)
     })
   }
-  const live = feeds.filter(feed => feed.agreed && !feed.ending).length
-  const opening = feeds.some(feed => !feed.ending && !feed.agreed)
+  const { live, opening } = progress(feeds)
   const alert = feeds.some(feed => feed.ending && !['stopped', 'completed'].includes(feed.ending))
-  return { choices, feeds, rows, start, stop, remove, live, opening, alert }
+  return { choices, feeds, rows, start, stop, remove, live, opening, alert, observerInstance }
 }

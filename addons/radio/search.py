@@ -991,12 +991,15 @@ class TrackSearcher:
                             merged.append(buckets[k][i])
                 return merged
 
-            out = []
-            for played in (False, True):
-                rows = [tr for tr in annotated if tr["recently_played"] == played]
-                out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
-                out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
-            selected = out[:lim]
+            def ranked(items: list[dict]) -> list[dict]:
+                out = []
+                for played in (False, True):
+                    rows = [tr for tr in items if tr["recently_played"] == played]
+                    out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
+                    out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
+                return out
+
+            selected = ranked(annotated)[:lim]
             uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
             if not uploads:
                 return selected
@@ -1007,6 +1010,12 @@ class TrackSearcher:
                     result.append(tr)
                 elif stored := saved.get(tr["id"]):
                     result.append({**stored, "recently_played": tr["recently_played"]})
+            # Two returned uploads can acquire matching credits together.
+            # Recheck the actual page without committing any other candidates.
+            used = rotation({}) if rotation else None
+            if used is not None and any(t["recently_played"] != (t["id"] in used) for t in result):
+                page = {t["id"]: {**t, "recently_played": t["id"] in used} for t in result}
+                return ranked([page[tid] for tid in by_id if tid in page])
             return result
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))

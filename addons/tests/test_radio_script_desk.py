@@ -1675,6 +1675,27 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(set(updates).issubset(used))
         self.assertEqual(self.store.get_track("ytAlias0001")["title"], "먼 바다")
 
+    async def test_upload_rotation_rechecks_the_selected_page_after_a_shared_credit_changes(self):
+        self.daily_rotation()
+        self.now = _kst_ts(1)
+        played = "ytArtist001"
+        self.store.upsert_track(track_id=played, source=TrackSource.YOUTUBE,
+                                artist="North Quartet", title="Last Train", seconds=184)
+        await self.call("host-a", "radio_play", channel="main", track_id=played)
+        self.now = _kst_ts(16, 15)
+        await self.air.tick()
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [{"id": played, "artist": "North Quartet", "title": "Last Train (Live)",
+                  "channel": "North Quartet - Topic", "seconds": 223},
+                 {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Live)",
+                  "channel": "Label", "seconds": 214}]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            rows = await self.call("host-a", "radio_search", channel="main",
+                                   query="North Quartet - Last Train (Live)", limit=2)
+        self.assertEqual([(r["id"], r["recently_played"]) for r in rows["tracks"]],
+                         [(played, True), ("ytLabel0001", True)])
+        await self.call("host-a", "radio_play", channel="main", track_id="ytLabel0001", rejected=True)
+
     async def test_unselected_upload_cannot_cancel_another_channels_script(self):
         ref = await self.draft()
         first = self.event(ref)

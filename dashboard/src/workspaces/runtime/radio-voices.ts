@@ -107,11 +107,11 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     && canManageWorkspaceContent(authSession.peek())
   if (!radioVoiceCandidate(instance) || !current()) return null
   const target = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
-  const invoke = async (args: Record<string, unknown>) => {
+  const invoke = async (args: Record<string, unknown>, tool: 'radio_voices' | 'radio_studio' = 'radio_voices') => {
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
     if (!available()) throw new RadioVoiceRetryable('방송국 연결을 확인한 후 다시 시도해 주세요.')
     const response = await apiMutate<unknown>('POST', endpoint, {
-      ...target, mode: 'invoke', arguments: { tool: 'radio_voices', arguments: args },
+      ...target, mode: 'invoke', arguments: { tool, arguments: args },
     }, { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
     if (!response.ok) {
@@ -131,6 +131,7 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
   }
   return {
     current,
+    studio: (command: import('./radio-studio').StudioCommand) => invoke(command, 'radio_studio'),
     read: async () => parseCatalog(await invoke({ action: 'status' })),
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),

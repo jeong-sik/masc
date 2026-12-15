@@ -28,7 +28,7 @@ export const MAX_RECORDING_MS = Math.floor(MAX_RECORDING_SAMPLES / TRANSCRIBE_SA
 export const LONG_RECORDING_MESSAGE = '녹음이 너무 깁니다. 짧게 나누어 녹음해 주세요.'
 
 /** The average of every channel, frame by frame. One channel is returned as is. */
-function mixToMono(channels: readonly Float32Array[]): Float32Array {
+export function mixToMono(channels: readonly Float32Array[]): Float32Array {
   const [first, ...rest] = channels
   if (first === undefined) return new Float32Array(0)
   if (rest.length === 0) return first
@@ -52,7 +52,7 @@ function writeAscii(view: DataView, offset: number, text: string): void {
  * Mono samples in [-1, 1] as a 16-bit PCM WAV file. Samples outside the range
  * are clipped to full scale rather than wrapped.
  */
-function encodeWav16(samples: Float32Array, sampleRate: number): ArrayBuffer {
+export function encodeWav16(samples: Float32Array, sampleRate: number): ArrayBuffer {
   const dataBytes = samples.length * BYTES_PER_SAMPLE
   const buffer = new ArrayBuffer(WAV_HEADER_BYTES + dataBytes)
   const view = new DataView(buffer)

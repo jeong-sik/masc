@@ -1430,9 +1430,9 @@ let commit_loaded_unlocked
   let open Result.Syntax in
   let unchanged = next == current in
   let confirmed = unchanged && strict_snapshot_durability && durably_confirmed owner current in
-  let checkpoint ~board_removed next =
+  let checkpoint ~receipt_written next =
     let* () =
-      if strict_snapshot_durability || board_removed then
+      if strict_snapshot_durability || receipt_written then
         let save_snapshot = Option.value confirm_snapshot
             ~default:(save_snapshot_atomic_strict_with ~before_write:before_snapshot_write ~sync) in
         save_state_unlocked_with ~notify:false ~save_snapshot owner next
@@ -1454,12 +1454,13 @@ let commit_loaded_unlocked
   | Reconfirm ->
     (* A retry can see an unconfirmed rename. Keep the original revision,
        selection and arrival metadata through the entire durability check. *)
-    checkpoint ~board_removed:false current
+    checkpoint ~receipt_written:false current
   | Write ->
     let* next = bump_revision next in
-    let* board_removed = Keeper_board_attention_receipt.record_removed ~owner
-        ~directory:(keeper_runtime_dir_of_owner owner) ~current ~next in
-    checkpoint ~board_removed next
+    let directory = keeper_runtime_dir_of_owner owner in
+    let* board = Keeper_board_attention_receipt.record_removed ~owner ~directory ~current ~next in
+    let* fork = Keeper_fork_receipt.record_removed ~owner ~directory ~current ~next in
+    checkpoint ~receipt_written:(board || fork) next
 ;;
 
 let commit_transform_unlocked ?refresh ?before_snapshot_write
@@ -1612,30 +1613,41 @@ type enqueue_stimulus_result =
   | Enqueued
   | Already_present
 
+let recorded ~owner source otherwise =
+  Keeper_fork_receipt.consumed ~owner ~directory:(keeper_runtime_dir_of_owner owner)
+    ~source ~otherwise
+;;
+
 let enqueue_stimulus_if_absent_result
       ?(after_commit = fun _ -> ())
       ~base_path
       ~keeper_name
       stimulus
   =
-  commit_transform ~strict_snapshot_durability:true ~base_path ~keeper_name ~after_commit (fun state ->
-    let open Result.Syntax in
-    let* plan = State.plan_admission By_event stimulus state in
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit (fun state ->
+    let identity = if Option.is_some (Keeper_event_queue.fork_completion stimulus)
+      then State.Unique_post_id else State.By_event in
+    let* plan = State.plan_admission identity stimulus state in
     match plan with
     | Accounted_for -> Ok (state, Already_present)
     | Admit insert ->
-      let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-      next, Enqueued)
+      let* seen = recorded ~owner stimulus (fun () -> Ok false) in
+      if seen then Ok (state,Already_present)
+      else
+        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        next, Enqueued)
 ;;
 
-let unique_transform ~already_delivered ~queued ~absent stimulus state =
+let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
   let open Result.Syntax in
   let* plan = State.plan_admission Unique_post_id stimulus state in
   let present = state, queued Already_present in
   match plan with
   | Accounted_for -> Ok present
   | Admit insert ->
-    let* delivered = already_delivered () in
+    let* delivered = recorded ~owner stimulus already_delivered in
     if delivered then Ok present
     else
       absent state (fun () ->
@@ -1643,8 +1655,8 @@ let unique_transform ~already_delivered ~queued ~absent stimulus state =
         next, queued Enqueued)
 ;;
 
-let enqueue_once_transform ~already_delivered stimulus =
-  unique_transform ~already_delivered ~queued:Fun.id
+let enqueue_once_transform ~owner ~already_delivered stimulus =
+  unique_transform ~owner ~already_delivered ~queued:Fun.id
     ~absent:(fun _state enqueue -> enqueue ()) stimulus
 ;;
 
@@ -1656,8 +1668,10 @@ let enqueue_or_claim_once_result ~already_delivered ~claim ~after_commit
     | Ok None -> enqueue ()
     | Ok (Some receipt) -> Ok (state, Either.Right receipt)
   in
-  commit_transform ~strict_snapshot_durability:true ~base_path ~keeper_name ~after_commit
-    (unique_transform ~already_delivered ~queued:Either.left ~absent stimulus)
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit
+    (unique_transform ~owner ~already_delivered ~queued:Either.left ~absent stimulus)
 ;;
 
 let enqueue_stimulus_once_with
@@ -1668,9 +1682,10 @@ let enqueue_stimulus_once_with
       ~keeper_name
       stimulus
   =
-  commit_transform ?confirm_snapshot ~strict_snapshot_durability:true
-    ~base_path ~keeper_name ~after_commit
-    (enqueue_once_transform ~already_delivered stimulus)
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ?confirm_snapshot ~strict_snapshot_durability:true
+    owner ~after_commit (enqueue_once_transform ~owner ~already_delivered stimulus)
 ;;
 
 (* The caller's work after [admit] runs inside the same owner lock as the
@@ -1689,7 +1704,7 @@ let with_stimulus_admission ?(after_commit = fun _ -> ()) ~base_path ~keeper_nam
            if !lock_held
            then
              commit_transform_unlocked ~strict_snapshot_durability:true owner ~after_commit
-               (enqueue_once_transform ~already_delivered:(fun () -> Ok false) stimulus)
+               (enqueue_once_transform ~owner ~already_delivered:(fun () -> Ok false) stimulus)
            else
              Error
                (Printf.sprintf
@@ -2336,8 +2351,10 @@ let project_selected_outbox_entry_unlocked
         Keeper_board_attention_receipt.record ~owner ~directory
           (State.transition_source previous.transition) in
     let* () = append_before_retire state entry in
+    let* fork = Keeper_fork_receipt.record_projected ~owner
+        ~directory:(keeper_runtime_dir_of_owner owner) entry in
     let* () =
-      if Keeper_verdict_receipt.is_verdict entry.receipt
+      if fork || Keeper_verdict_receipt.is_verdict entry.receipt
          || Option.is_some (board_identity (State.transition_source entry.receipt.transition)) then
         save_state_unlocked_with ~notify:false ~save_snapshot:(save_snapshot_atomic_strict ~sync) owner projected
       else save_state_unlocked ~notify:false owner projected

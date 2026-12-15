@@ -19,7 +19,7 @@ let stimulus (row : Store.row) ~receipt =
       { fk_id = row.id; fk_receipt = receipt; fk_channel }
     in
     Ok Queue.{ post_id = fork_completion_post_id completion
-             ; urgency = Immediate; arrived_at; payload = Fork_completed completion }
+             ; urgency = Normal; arrived_at; payload = Fork_completed completion }
   | (Some _ | None), _ -> Error "fork result has no matching settlement"
 ;;
 

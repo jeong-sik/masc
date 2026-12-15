@@ -1,0 +1,74 @@
+module Owner = Keeper_event_queue_owner_lock
+module Q = Keeper_event_queue
+module State = Keeper_event_queue_state
+module Arrivals = Set.Make (Int64)
+module Verdict = Keeper_event_queue_transition_laws.Verdict
+open Result.Syntax
+
+let digest fields =
+  let bytes = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) fields)) in
+  Agent_core_sha256.(to_hex (digest_string bytes))
+;;
+
+let inspect ~owner ~directory (source : Q.stimulus) (event : Q.fork_completion) =
+  let* () = Q.validate_fork_completion source in
+  let keeper = Keeper_id.Keeper_name.to_string (Owner.keeper_name owner) in
+  let key = digest ["masc.keeper.fork-admission.v1";keeper;event.fk_id] in
+  let path = Filename.concat directory ("fork-admission-" ^ key ^ ".sha256") in
+  (* The source digest covers the receipt and destination. Neither a
+     priority change nor a clock correction changes that destination. *)
+  let immutable = State.source_snapshot_ref {source with urgency=Normal;arrived_at=0.} in
+  let signature = digest [key;immutable] ^ "\n" in
+  let* previous = Fs_compat.load_owned_regular_file ~ownership_root:(Owner.base_path owner) path
+      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
+  let evidence = match previous with
+    | None -> Verdict.Absent
+    | Some bytes -> Verdict.observe true (String.equal bytes signature) true in
+  match evidence with
+  | Absent -> Ok (path,signature,false)
+  | Settled -> Ok (path,signature,true)
+  | Pending | Conflict -> Error "conflicting fork handoff receipt"
+;;
+
+let consumed ~owner ~directory ~source ~otherwise =
+  match Q.fork_completion source with
+  | None -> otherwise ()
+  | Some event -> let+ _,_,seen = inspect ~owner ~directory source event in seen
+;;
+
+let record ~owner ~directory source event =
+  let* path,signature,seen = inspect ~owner ~directory source event in
+  (* A previous attempt can have made the file visible without syncing
+     the directory. A retry must finish that confirmation. *)
+  if seen then Fs_compat.sync_file_and_parent_strict path
+  else Fs_compat.save_file_atomic_strict path signature
+;;
+
+let record_all ~owner ~directory sources =
+  let rec loop changed = function
+    | [] -> Ok changed
+    | source :: more ->
+      match Q.fork_completion source with
+      | None -> loop changed more
+      | Some event ->
+        let* () = record ~owner ~directory source event in
+        loop true more
+  in
+  loop false sources
+;;
+
+let record_removed ~owner ~directory ~current ~next =
+  let before = State.pending_selections current and after = State.pending_selections next in
+  let is_fork (r : State.pending_selection) = Option.is_some (Q.fork_completion r.source) in
+  if before == after || not (List.exists is_fork before) then Ok false
+  else
+    let retained = List.fold_left (fun acc (r : State.pending_selection) ->
+        Arrivals.add r.arrival acc) Arrivals.empty after in
+    List.filter_map (fun (r : State.pending_selection) ->
+      if is_fork r && not (Arrivals.mem r.arrival retained) then Some r.source else None) before
+    |> record_all ~owner ~directory
+;;
+
+let record_projected ~owner ~directory (entry : State.outbox_entry) =
+  record_all ~owner ~directory entry.stimuli
+;;

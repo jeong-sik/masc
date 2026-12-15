@@ -461,6 +461,14 @@ and a URL valid for this slot. Removing approval prevents further reads.
 Listener choices leave the station playlist, request status, next live
 cut and other listeners' playback unchanged.
 
+Some browsers defer the first audio element load in a hidden tab. After
+Tune In, an already running Web Audio context can play the approved
+one-time interval or feature there. This path requires a same-origin
+interval URL, a known file size of at most 8 MiB and a duration of at
+most five minutes. Other files keep the streaming player. The station
+clock cuts the audio at the next handover, even if tab timers run late.
+Connected players still handle their own songs.
+
 #### Listener mixer
 
 Open **My mixer** below the master volume. Host, guests, music and station

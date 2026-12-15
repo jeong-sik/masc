@@ -47,7 +47,7 @@
   let vaultVideoMuteOverride = false;
   let vaultLoadedHandler = null;
   let vaultPlaying = false;
-  let directLoadedHandler = null;
+  let cancelDirectLoad = null;
   let directInput = null;
   let directBus = "music";
   let directAudioPlaying = false;
@@ -143,7 +143,8 @@
   const spotifyStage = document.getElementById("spotify-stage");
   const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
-  const directAudio = document.getElementById("direct-audio");
+  const directElement = document.getElementById("direct-audio");
+  let directAudio = directElement;
   const vaultVideo = document.getElementById("vault-video");
   const hearBtn = document.getElementById("hear");
 
@@ -593,13 +594,13 @@
     if (audioCtx.state !== "running") {
       audioCtx.resume().catch(() => {});
     }
-    if (directAudio && !directInput && typeof audioCtx.createMediaElementSource === "function") {
+    if (directElement && !directInput && typeof audioCtx.createMediaElementSource === "function") {
       try {
-        const mediaNode = audioCtx.createMediaElementSource(directAudio);
+        const mediaNode = audioCtx.createMediaElementSource(directElement);
         mediaNode.connect(inputFor(directBus));
         directInput = mediaNode;
-        directAudio.muted = false;
-        directAudio.volume = 1;
+        directElement.muted = false;
+        directElement.volume = 1;
       } catch (_) {}
     }
     return audioCtx;
@@ -652,6 +653,23 @@
     signalTones = [];
   }
 
+  function releaseDirectMedia() {
+    cancelDirectLoad?.();
+    if (directAudio !== directElement) {
+      directAudio.dispose();
+      directAudio = directElement;
+    } else if (directElement) {
+      directElement.loop = false;
+      directElement.onended = null;
+      directElement.onerror = null;
+      try {
+        directElement.pause();
+        directElement.removeAttribute("src");
+        directElement.load?.();
+      } catch (_) {}
+    }
+  }
+
   function stopDirectAudio() {
     // A missed poll or a channel switch can retire the deck before its
     // queued ended event runs. The old segment still owns this completion.
@@ -668,20 +686,7 @@
     if (intervalTimer) window.clearTimeout(intervalTimer);
     intervalTimer = null;
     directAudioPlaying = false;
-    if (directAudio) {
-      directAudio.loop = false;
-      directAudio.onended = null;
-      directAudio.onerror = null;
-      if (directLoadedHandler) {
-        try { directAudio.removeEventListener("loadedmetadata", directLoadedHandler); } catch (_) {}
-        directLoadedHandler = null;
-      }
-      try {
-        directAudio.pause();
-        directAudio.removeAttribute("src");
-        if (typeof directAudio.load === "function") directAudio.load();
-      } catch (_) {}
-    }
+    releaseDirectMedia();
     if (wasActive) refreshVisibleMeter();
   }
 
@@ -1871,7 +1876,7 @@
   }
 
   function applyDirectVolume() {
-    if (directAudio) {
+    if (directAudio && directAudio === directElement) {
       try {
         if (directInput) {
           directAudio.volume = 1;
@@ -1931,6 +1936,7 @@
   }
 
   function directStalled() {
+    if (directAudio !== directElement) return directAudio.paused || audioCtx.state !== "running";
     return directAudioActive && (mediaStalled(directAudio, directAudioPlaying)
       || (directInput && audioCtx && audioCtx.state !== "running"));
   }
@@ -2509,6 +2515,71 @@
     }, sound);
   }
 
+  // Chromium can defer the first media element load until the tab is
+  // visible again. The listener already started the station's Web Audio
+  // context. Use that context only for bounded, one-play station files.
+  class StationInterval {
+    constructor(ctx, bus) {
+      this.ctx = ctx;
+      this.bus = bus;
+      this.controller = new AbortController();
+      this.source = null;
+      this.offset = 0;
+      this.ended = false;
+    }
+
+    async load(url) {
+      const { signal } = this.controller;
+      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+      if (!response.ok) throw new Error("Station interval unavailable");
+      const size = Number(response.headers?.get("Content-Length"));
+      if (!(size > 0 && size <= 8 * 1024 * 1024)) {
+        this.controller.abort();
+        return false;
+      }
+      const bytes = await response.arrayBuffer();
+      if (signal.aborted) return false;
+      if (bytes.byteLength !== size) throw new Error("Incomplete station interval");
+      this.buffer = await decodeAudioCompat(this.ctx, bytes);
+      return !signal.aborted && this.buffer.duration <= 300;
+    }
+
+    get duration() { return this.buffer.duration; }
+    get paused() { return !this.source || this.ended; }
+    get currentTime() {
+      return this.source ? Math.min(this.duration, this.ctx.currentTime - this.started) : this.offset;
+    }
+    set currentTime(offset) { this.offset = offset; }
+
+    play() {
+      const node = this.ctx.createBufferSource();
+      this.source = node;
+      node.buffer = this.buffer;
+      node.connect(inputFor(this.bus));
+      node.onended = () => {
+        if (node !== this.source) return;
+        this.ended = true;
+        this.onended?.();
+      };
+      this.started = this.ctx.currentTime - this.offset;
+      node.start(0, this.offset);
+    }
+
+    cutAfter(seconds) {
+      // The audio clock can retire the file even if tab timers are late.
+      this.source?.stop(this.ctx.currentTime + Math.max(0, seconds));
+    }
+
+    dispose() {
+      this.controller.abort();
+      if (!this.source) return;
+      this.source.onended = null;
+      try { this.source.stop(); } catch (_) {}
+      this.source.disconnect();
+      this.source = null;
+    }
+  }
+
   function playDirectAudio(url, clock, mySeq, route) {
     const musicAfter = route?.promo ? route.track.seconds : route?.substitute ? route.track.music_after : null;
     const repeat = INTERVAL_PATH_RE.test(url);
@@ -2572,23 +2643,28 @@
       if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();
       directAudioPlaying = false;
+      if (directAudio !== directElement) releaseDirectMedia();
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
       if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
     if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
-    directAudio.loop = repeat && !directAnnounced;
-    directAudio.src = url;
-    if (repeat) scheduleCut(clock, finishInterval, updated => { clock = updated; });
+    if (repeat) scheduleCut(clock, finishInterval, updated => {
+      clock = updated;
+      if (directAudio !== directElement) directAudio.cutAfter(clock.end - clock.position());
+    });
     const startPlay = async () => {
-      if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      const starting = directAudio;
       if (directInput && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
         await Promise.race([
           ctx.resume().catch(() => {}),
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
-        if (mySeq !== seq || !tuned || !directAudioActive) return;
-        if (ctx.state !== "running") requestGesture();
+        if (mySeq !== seq || !tuned || !directAudioActive || starting !== directAudio) return;
+        if (ctx.state !== "running") {
+          requestGesture();
+          if (starting !== directElement) return;
+        }
       }
       if (repeat && clock.position() >= clock.end) return finishInterval();
       // An announced interlude belongs to this listener. Always start with
@@ -2608,7 +2684,11 @@
         return;
       }
       try {
-        await directAudio.play();
+        if (directAudio === directElement) await directAudio.play();
+        else {
+          directAudio.play();
+          directAudio.cutAfter(clock.end - clock.position());
+        }
         if (mySeq !== seq || !tuned || !directAudioActive) return;
         clearStartup();
         const remaining = clock.end - clock.position();
@@ -2629,7 +2709,7 @@
       }
       refreshVisibleMeter();
     };
-    directAudio.onended = () => {
+    const onEnded = () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       const remaining = clock.end - clock.position();
       if (repeat && remaining <= 0) return finishInterval();
@@ -2658,13 +2738,53 @@
         try { onTrackEndedCb(); } catch (_) {}
       }
     };
-    directAudio.onerror = failed;
-    if (directAudio.readyState >= 1) {
-      startPlay();
-    } else {
-      directLoadedHandler = startPlay;
-      directAudio.addEventListener("loadedmetadata", startPlay, { once: true });
+    const canBuffer = directAnnounced?.once && directInput
+      && route.track.seconds > 0 && route.track.seconds <= 300;
+    function bufferInterval() {
+      const interval = new StationInterval(ctx, bus);
+      directAudio = interval;
+      interval.onended = onEnded;
+      interval.load(url).then(loaded => {
+        if (directAudio !== interval || mySeq !== seq || !tuned) return;
+        if (loaded) startPlay();
+        else {
+          releaseDirectMedia();
+          stream(false);
+        }
+      }, error => {
+        if (directAudio === interval) failed(error);
+      });
     }
+    // While waiting for metadata the listener might put the tab behind
+    // another window. Never switch an element that has already started.
+    function stream(watchVisibility) {
+      directElement.loop = repeat && !directAnnounced;
+      directElement.src = url;
+      directElement.onended = onEnded;
+      directElement.onerror = failed;
+      if (directElement.readyState >= 1) return startPlay();
+      function ready() {
+        if (cancelDirectLoad !== cancel) return;
+        cancel();
+        startPlay();
+      }
+      function hidden() {
+        if (cancelDirectLoad !== cancel || document.visibilityState !== "hidden"
+            || directElement.readyState >= 1 || ctx.state !== "running") return;
+        releaseDirectMedia();
+        bufferInterval();
+      }
+      function cancel() {
+        directElement.removeEventListener("loadedmetadata", ready);
+        if (watchVisibility) document.removeEventListener?.("visibilitychange", hidden);
+        cancelDirectLoad = null;
+      }
+      cancelDirectLoad = cancel;
+      directElement.addEventListener("loadedmetadata", ready, { once: true });
+      if (watchVisibility) document.addEventListener?.("visibilitychange", hidden);
+    }
+    if (canBuffer && document.visibilityState === "hidden" && ctx.state === "running") bufferInterval();
+    else stream(canBuffer);
   }
 
   async function playYouTube(videoId, clock, mySeq) {
@@ -2798,7 +2918,8 @@
     if (!ctx2d) return;
 
     let rms = null;
-    const direct = meterActive(directAudio, directAudioPlaying);
+    const direct = directAudio === directElement ? meterActive(directAudio, directAudioPlaying)
+      : directAudioPlaying && !directAudio.paused;
     const measured = tuned && audioCtx && audioCtx.state === "running"
       && (voiceSource || signalTones.length || (direct && directInput)) && analyser && voiceData;
     if (measured) {
@@ -3299,7 +3420,7 @@
       let checkDirect = offlineInterval;
       if (fresh && directAnnounced?.once && !onAir?.continuity && !directAudio.ended
           && (offlineInterval || lastSyncOnAir?.continuity || directAnnounced.checkBuffer)) {
-        directAnnounced.checkBuffer = directAudio.readyState < 2 && !directAudio.paused
+        directAnnounced.checkBuffer = directAudio === directElement && directAudio.readyState < 2 && !directAudio.paused
           && !directAudio.error && directAudio.currentTime > directAnnounced.at;
         checkDirect = !directAnnounced.checkBuffer;
       }

@@ -1204,7 +1204,9 @@ writes to the programme queue.
    exclude_actor = false
    ```
 
-4. Enter a brief, choose any starting role and press **기획 시작**. The operator tool
+4. In the brief, describe what you want to find out, whose perspective would help and
+   what would resolve the question. Each Keeper interprets that brief. A model may repeat
+   itself or keep inviting others. Choose a starting role and press **기획 시작**. The operator tool
    `radio_studio` supports `status`, `start`, `invite`, `stop` and `clear`. Use the current
    `revision` for edits and `studio_id` for stop. Each manual invitation has a fresh stop
    handle. To change an outstanding invitation, stop it and invite again after rewiring.

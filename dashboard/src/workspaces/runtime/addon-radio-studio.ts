@@ -162,7 +162,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
         ${!pending && installed.length > 0 && html`
           <fieldset className="rv-form rs-direct" disabled=${busy || mixing || !!issue || erase}>
             ${!state.studio_id && html`<label>기획과 주제
-              <textarea rows=${3} maxLength=${600} value=${topic} placeholder="지금 함께 이야기하고 싶은 것을 적어 주세요."
+              <textarea rows=${3} maxLength=${600} value=${topic} placeholder="무엇이 궁금한가요? 누구의 관점을 듣고 무엇을 알게 되면 마칠지 적어 주세요."
                 onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => setTopic(e.currentTarget.value)} />
             </label>`}
             <label>초대할 역할

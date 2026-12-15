@@ -158,10 +158,14 @@ TOOL_SPECS = {
         "can_backchannel is true and you have a genuine reaction during the "
         "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS. "
         "When invitation_closed is true your work is done. Do not call more tools.",
-        closed({"webhook_event_id": STR, "decision": {"type": "string", "enum": list(StudioDecision)},
+        closed({"webhook_event_id": STR,
+                "decision": {**STR, "enum": list(StudioDecision), "description": (
+                    "Speak with text and consent=true, leave a silent note with text, or pass without text.")},
                 "continuation": {**STR, "enum": list(StudioContinuation), "description": (
-                    "Invite the role whose perspective you want to hear, or finish. If handoff=false, finish.")},
-                "consent": BOOL,
+                    "Choose finish if your contribution answers the brief or handoff is disabled. "
+                    "Choose invite to ask another role for a specific contribution.")},
+                "consent": {**BOOL, "description": (
+                    "Required for speak. Use true only if you consent to private playback. Omit on note and pass.")},
                 "text": {**STR, "maxLength": 600, "description": (
                     "Your own response to the topic or previous turn. Never read private directions aloud. "
                     "Finish a spoken thought within 80 characters. Omit on pass.")},

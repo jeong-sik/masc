@@ -773,6 +773,47 @@ let capture_after_station_return ~replacement db _ _ =
       ((find db old.id).input = old_input && (find db old.id).phase <> Awaiting_snapshot)
 ;;
 
+let confirmed_invitation_replaced db _ _ =
+  let old_input, old_question = envelope "confirmed-old-run" in
+  let next_input, next_question = envelope "confirmed-new-run" in
+  let old = step db (create db old_input) (Capture (old_question, "original question")) in
+  let next = step db (create db next_input) (Capture (next_question, "new question")) in
+  check "the confirmed invitations share a conversation"
+    (F.same_resource (F.resource old.input) (F.resource next.input));
+  let unavailable, observed = Promise.create () in
+  let delivered, finish = Promise.create () in
+  let replacement_ready = ref false in
+  let prepared = ref [] in
+  let prepare (row : S.row) =
+    prepared := row.id :: !prepared;
+    Runner.Proposal (draft row.input.context)
+  in
+  let panel ~owner:_ ~same_station:_ (row : S.row) =
+    if row.id <> old.id then Runner.Prepared prepare
+    else if !replacement_ready then
+      Runner.Prepared (fun _ -> Runner.Failed (Rejected "the original radio run ended"))
+    else (
+      ignore (Promise.try_resolve observed () : bool);
+      Runner.Wait_for_station)
+  in
+  let deliver (row : S.row) ~receipt =
+    if row.id = next.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with panel} in
+      Promise.await unavailable;
+      check "temporarily missing worker leaves the sealed invitation waiting"
+        ((find db old.id).phase = Waiting && !prepared = []);
+      replacement_ready := true;
+      Runner.station_changed runner ~installation:old_question.installation;
+      Promise.await delivered)));
+  check "only the new question used the model path" (!prepared = [next.id]);
+  check "the old question settled as rejected"
+    (L.settled (find db old.id).phase = Some (Failed "the original radio run ended"))
+;;
+
 let publication () =
   let directory = Filename.temp_dir "fork-publication-" "" in
   let path = Filename.concat directory "keeper-forks.sqlite3" in
@@ -859,7 +900,9 @@ let () =
                 case "replacement run releases the old invitation"
                   (capture_after_station_return ~replacement:true);
                 case "original run resumes its invitation"
-                  (capture_after_station_return ~replacement:false)];
+                  (capture_after_station_return ~replacement:false);
+                case "a replaced confirmed invitation releases its conversation"
+                  confirmed_invitation_replaced];
     "journal", [Alcotest.test_case "atomic initialization and recovery" `Quick publication;
                 case "panel source across lifetimes" panel_replay;
                 case "racing claims and origin ownership" concurrent;

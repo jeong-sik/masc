@@ -11,7 +11,7 @@ module C = Keeper_continuation_channel
 module P = Eio.Promise
 module J = Yojson.Safe.Util
 
-let keeper = "host"
+let keeper = "guest-c"
 let trace = "lifetime"
 let stored = function Ok value -> value | Error why -> Alcotest.fail (S.describe why)
 let require = function Ok value -> value | Error why -> Alcotest.fail why
@@ -135,7 +135,7 @@ let reverse ~base_path ~open_db ~child:_ =
 let late_confirmation ~base_path ~open_db ~child:_ =
   let db = open_db () in
   let guest = { (request "episode") with
-    source=Panel {installation="fm";output="panel-host";event="offer";channel_id="a";
+    source=Panel {installation="fm";output="panel-" ^ keeper;event="offer";channel_id="a";
                   thread="show";ask="one";revision="r1"} } in
   ignore (stored (S.submit db ~now:1. guest));
   let running = Option.get (stored (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
@@ -239,7 +239,108 @@ let lost_ack ~consumed ~base_path ~open_db ~child =
   check "no resurrection after consumption" (entries ~base_path = (if consumed then [] else [selection]))
 ;;
 
+(* Optional peer for addons/tests/keeper_fork_station.py. The original
+   private proposal stays blocked until the real Radio worker has made a
+   decision and the parent can read that result from its own queue. *)
+let station ~base_path ~open_db ~child:_ =
+  let module Radio = Keeper_fork_radio in
+  let read () = Yojson.Safe.from_string (read_line ()) in
+  let send json = print_endline (Yojson.Safe.to_string json) in
+  let call tool arguments =
+    send (`Assoc ["tool", `String tool; "arguments", arguments]);
+    let result = read () in
+    check "station accepted the request" (J.member "isError" result = `Bool false);
+    J.member "structuredContent" result in
+  let setup = read () in
+  let field name = J.member name setup |> J.to_string in
+  let installation = "radio" and event = field "event" and output = field "output" in
+  let lose_ack = J.member "lose_ack" setup |> J.to_bool in
+  let wire = match Radio.wire ~keeper ~installation ~event ~output ~body:(field "body") with
+    | Some wire -> wire
+    | None -> Alcotest.fail "the station sent an invalid panel envelope" in
+  let inbox () = call "radio_inbox" (Radio.inbox wire) in
+  let input = { (request "panel") with parent=event; subject="radio_panel_ask"; context=event;
+                source=Panel_delivery {installation;event;output} } in
+  let id = F.id input and db = open_db () in
+  let private_work = submit db "internal" in
+  let started, enter = P.create () and release, resume = P.create () in
+  let accepted, panel_arrived = P.create () and finished, private_arrived = P.create () in
+  let prepare row =
+    P.resolve enter ();
+    P.await release;
+    proposal row in
+  let capture _ =
+    let snap = require (Radio.snapshot wire (inbox ())) in
+    R.Question (snap.invitation, snap.context) in
+  let computed = ref 0 in
+  let compute (row : S.row) () =
+    incr computed;
+    send (`Assoc ["model_input", Yojson.Safe.from_string row.input.context]);
+    let text = Yojson.Safe.to_string (read ()) in
+    Ok F.{text; runtime="fixture"; input_tokens=None; output_tokens=None} in
+  let post intent args =
+    check "intent durable before station write" (stored (S.can_issue db intent Authorized));
+    let response = call "radio_panel_reply" args in
+    if lose_ack then Error (Radio.Unknown "lost station acknowledgement")
+    else Ok response in
+  let panel ~owner:_ ~same_station:_ _ =
+    let response = inbox () in
+    R.Prepared (fun row ->
+      Radio.prepare wire row ~read:(fun () -> Ok response) ~compute:(compute row) ~send:post) in
+  let deliver (row : S.row) ~receipt =
+    check "one parent publication" (enqueue ~base_path row ~receipt = Enqueued);
+    check "exact replay only" (enqueue ~replay:true ~base_path row ~receipt = Already_present);
+    P.resolve (if row.id = id then panel_arrived else private_arrived) ();
+    Ok receipt in
+  let failed, report = P.create () in
+  let hooks : R.hooks =
+    { now=Unix.gettimeofday; slots=(fun ~keeper:_ -> 2); io={run=(fun f -> f ())};
+      active_owner=(fun ~keeper:_ -> Some {trace;current=(fun () -> true)});
+      prepare=(fun ~owner:_ -> prepare); panel; capture; deliver;
+      observe=(fun row ->
+        check "only a lost station reply needs evidence" (lose_ack && S.held row);
+        Radio.closure_evidence wire row (inbox ()));
+      error=(fun ~keeper:_ detail -> ignore (P.try_resolve report detail : bool)) } in
+  let read_panel db (entry:State.pending_selection) =
+    let result = Option.get (Q.fork_completion entry.source) in
+    check "original panel" (result.fk_id = id);
+    require (Join.pocket (load db id) ~keeper ~trace ~post_id:entry.source.post_id
+      ~basis:(Some "later") result) in
+  let exercise () = Eio.Switch.run (fun sw ->
+    let runner = R.start ~sw db hooks in
+    P.await started;
+    ignore (stored (R.submit runner input));
+    P.await accepted;
+    check "private computation still in progress" ((load db private_work.id).phase = Running);
+    let readable = match entries ~base_path with
+      | [entry] -> read_panel db entry
+      | _ -> Alcotest.fail "expected a readable panel while private work is blocked" in
+    P.resolve resume ();
+    P.await finished;
+    let rec drain () =
+      if stored (S.pending db) <> [] then (Eio.Fiber.yield (); drain ()) in
+    drain ();
+    readable) in
+  let early = Eio.Fiber.first exercise (fun () -> Alcotest.fail (P.await failed)) in
+  let db = open_db () in
+  check "replay after reopening stays joined"
+    (match stored (S.submit db ~now:(Unix.gettimeofday ()) input) with
+     | Existing row ->
+       row.id = id && row.joined <> None && not (S.held row)
+       && Option.is_some row.resolution = lose_ack
+     | Created _ -> false);
+  match entries ~base_path with
+  | [panel_entry; other] ->
+    check "original ticket, opposite settlement order"
+      (private_work.ticket < (load db id).ticket && pocket db other = private_work.id);
+    let pocket = read_panel db panel_entry in
+    check "reopening preserved the same pocket" (Yojson.Safe.equal early pocket);
+    send (`Assoc ["pocket",pocket; "model_calls",`Int !computed])
+  | _ -> Alcotest.fail "expected exactly two durable results"
+;;
+
 let () = match Array.to_list Sys.argv with
+| [_;"--station"] -> with_workspace station ()
 | [_;"--fork-emit";root] -> Eio_main.run (fun _ -> emit root)
 | [_;"--fork-recover";root] -> Eio_main.run (fun _ -> recover root)
 | _ ->

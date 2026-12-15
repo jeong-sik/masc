@@ -63,19 +63,8 @@ def signing_key(workspace: Path, installation: str, binding: str, *, create: boo
         os.close(directory)
 
 
-async def deliver(
-    workspace: Path,
-    port: int,
-    installation: str,
-    binding: str,
-    delivery_id: str,
-    kind: str,
-    *,
-    context: dict | None = None,
-    script_ref: dict | None = None,
-    retry: bool = False,
-) -> tuple[str | None, bool]:
-    """Return (receipt_or_none, terminal_failure). NotSent is safe to retry locally."""
+def delivery_body(delivery_id: str, kind: str, *, context: dict | None, script_ref: dict | None) -> str:
+    """The exact public envelope signed by the station."""
     # A receipt identifies a wake. Keep scripts, prompts, names, user
     # messages and handover notes in the booth, never in the webhook.
     payload = {"kind": kind}
@@ -104,7 +93,23 @@ async def deliver(
             for flag in ("prepare_panel", "check_requests", "prepare_story"):
                 if context.get(flag) is True:
                     payload[flag] = True
-    body = json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
+    return json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
+
+
+async def deliver(
+    workspace: Path,
+    port: int,
+    installation: str,
+    binding: str,
+    delivery_id: str,
+    kind: str,
+    *,
+    context: dict | None = None,
+    script_ref: dict | None = None,
+    retry: bool = False,
+) -> tuple[str | None, bool]:
+    """Return (receipt_or_none, terminal_failure). NotSent is safe to retry locally."""
+    body = delivery_body(delivery_id, kind, context=context, script_ref=script_ref)
     try:
         key = signing_key(workspace, installation, binding)
     except ValueError:

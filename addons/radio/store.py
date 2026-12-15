@@ -1567,7 +1567,11 @@ class RadioStore:
                        ON CONFLICT(key) DO UPDATE SET value = value + 1""",
                     (f"interval_rotation:{row['channel']}",),
                 )
-            self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
+            # Any actual start consumes the previous clip's handoff.
+            self.db.execute(
+                "DELETE FROM meta WHERE key IN (?, ?)",
+                (f"stopped_at:{row['channel']}", f"missed_answer:{row['channel']}"),
+            )
             # Only the previous segment has a final cut. Carry its decision
             # with this actual start, atomically with the playout tail.
             self.db.execute(
@@ -1811,8 +1815,12 @@ class RadioStore:
         ).fetchone()
 
     def break_music_due(self, channel: str, programme_key: str, *, repeat: bool,
-                        playing_id: str | None = None) -> bool:
+                        playing_id: str | None = None, missed_answer: bool = False) -> bool:
         row = self._last_start(channel)
+        if missed_answer:
+            # A missing reply can skip the opening notice, but a theme
+            # already heard in this gap still counts against rotation.
+            return repeat or not self._theme_played(channel, programme_key, row)
         if not row or row["started_at"] is None or row["ends_at"] is None:
             return False
         if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):

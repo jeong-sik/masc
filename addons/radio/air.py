@@ -2317,9 +2317,12 @@ class AirEngine:
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
-            if (ended and ended["programme_key"] == key
-                    and self.store.get_meta(f"missed_answer:{ch.id}") == ended["id"]):
-                missed_answer = True
+            # Boot can finish the last clip before the first tick. Only the
+            # actual last start can carry a declined question across that gap.
+            if not missed_answer and (after := self.store.get_meta(f"missed_answer:{ch.id}")):
+                last = self.store.last_aired(ch.id, now)
+                missed_answer = bool(last and last["id"] == after and last["programme_key"] == key
+                                     and last["status"] == SegmentStatus.FINISHED)
             cur = self._start_station_break(
                 ch, st, now, key, slot_end, ended=ended, reading=bool(books),
                 missed_answer=missed_answer and not books and not has_open_panel,
@@ -2895,21 +2898,21 @@ class AirEngine:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
             try:
-                if missed_answer:
-                    after_notice = True
-                elif st.repeat_break_music and ch.id in self._spot_streak:
-                    after_notice = self._spot_streak[ch.id] > 0
+                if not missed_answer and st.repeat_break_music and ch.id in self._spot_streak:
+                    music_first = self._spot_streak[ch.id] > 0
                 else:
-                    after_notice = self.store.break_music_due(ch.id, programme, repeat=st.repeat_break_music,
-                                                             playing_id=playing_id)
+                    music_first = self.store.break_music_due(
+                        ch.id, programme, repeat=st.repeat_break_music, playing_id=playing_id,
+                        missed_answer=missed_answer,
+                    )
             except sqlite3.Error:
                 LOG.warning("No station history available on %s", ch.id)
-                after_notice = False
+                music_first = False
             # If no lawful short route exists, preserve the station's normal
             # rotation (including deliberate rests) rather than add dead air.
             windows = (opening, None) if opening else (None,)
             for window in windows:
-                for music in (after_notice, not after_notice):
+                for music in (music_first, not music_first):
                     played = held = None
                     if music and st.one_play_per_day:
                         played = used_today(self.store, st, reel, ch.id, now).originals

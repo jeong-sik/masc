@@ -5293,7 +5293,7 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["audio_file"], "station-theme.mp3")
 
-    async def test_declined_followup_can_use_music_while_the_only_notice_rests(self):
+    async def decline_followup_during_answer(self):
         self.cfg.write_text(STATION.replace(
             "[station]", "[station]\nreview_prepared_replies = true\nnotice_repeat_seconds = 600",
         ))
@@ -5319,9 +5319,52 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["id"], answer["id"])
         self.assertFalse(self.store.queued_segments("main"))
+        return answer
+
+    async def test_declined_followup_can_use_music_while_the_only_notice_rests(self):
+        await self.decline_followup_during_answer()
         item = await self.next_daily_item()
         self.assertIsNotNone(item)
         self.assertEqual(item["audio_file"], "station-theme.mp3")
+
+    async def test_declined_followup_still_gets_music_if_the_answer_ends_during_restart(self):
+        answer = await self.decline_followup_during_answer()
+        await self.air.shutdown()
+        self.now = answer["ends_at"] + 1
+        self.open_worker()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        self.review_music()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertIsNotNone(current)
+        self.assertEqual(current["audio_file"], "station-theme.mp3")
+        # Once the notice is available again, do not play a second theme
+        # for the same withdrawn invitation.
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+
+    async def test_declining_a_question_during_music_respects_the_same_gap(self):
+        self.cfg.write_text(STATION.replace(
+            "[station]", "[station]\nreview_prepared_replies = true\nrepeat_break_music = false",
+        ))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        self.review_music()
+        await self.air.tick()
+        theme = await self.next_daily_item()
+        self.assertEqual(theme["audio_file"], "station-theme.mp3")
+        ref = await self.draft(track_id=None, text="어떤 소리가 들렸나요?", ask_guest="guest-c")
+        await self.review(EDITOR, decision="approve", feedback="첫인상을 묻습니다.", **ref)
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="decline")
+        self.now += 7
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], theme["id"])
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
 
     async def test_withdrawn_answer_at_the_cut_uses_music_but_never_the_question(self):
         ask = await self.review_invitation()

@@ -42,3 +42,12 @@ val select :
   (Yojson.Safe.t list, string) result
 (** The [n] newest rows of [keeper_name], or of the whole store, newest first.
     [n] is at most {!max_rows}. *)
+
+val select_with_omission :
+  t ->
+  refused:refusal option ->
+  keeper_name:string option ->
+  n:int ->
+  (Yojson.Safe.t list * float option, string) result
+(** As {!select}, with the newest timestamp displaced by the index capacity,
+    independent of the requested row count. *)

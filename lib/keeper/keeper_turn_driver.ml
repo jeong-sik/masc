@@ -3637,7 +3637,8 @@ let run_named
              | None -> ());
             run_codex ~initial_messages ()
         in
-        provider_returned_at := Some (Unix.gettimeofday ());
+        provider_returned_at := Some
+          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday codex_attempt.outcome);
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let codex_result =
           Result.bind codex_attempt.outcome.result (fun run_result ->
@@ -3813,7 +3814,8 @@ let run_named
             run_acp ()
           | None, None -> run_acp ()
         in
-        provider_returned_at := Some (Unix.gettimeofday ());
+        provider_returned_at := Some
+          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday acp_attempt);
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let acp_result =
           Result.bind acp_attempt.result (fun run_result ->
@@ -3987,7 +3989,8 @@ let run_named
             run_claude ~initial_messages ()
           | None, None -> run_claude ~initial_messages ()
         in
-        provider_returned_at := Some (Unix.gettimeofday ());
+        provider_returned_at := Some
+          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday claude_attempt);
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let claude_result =
           Result.bind claude_attempt.result (fun run_result ->

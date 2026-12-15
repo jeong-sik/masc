@@ -2585,6 +2585,7 @@ let native_posture_note ~driver = function
 ;;
 
 let run_without_lifecycle
+      ~response_clock
       ~continuation_channel
       ~on_guidance_prepared
       ~result_scope
@@ -3556,6 +3557,7 @@ let run_without_lifecycle
                     ?prior_context_used:(Session.prior_context_used baseline_at_start)
                     ()
                 in
+                let returned_at = Time_compat.now () in
                 (match res with
                  | Ok prompt_res ->
                    prompt_compaction := Some prompt_res.Acp.context_compaction;
@@ -3570,7 +3572,7 @@ let run_without_lifecycle
                      | Acp.Process_exited _
                      | Acp.Client_closed
                      | Acp.Message_over_client_limit _ ) -> ());
-                `Runtime res)
+                `Runtime (returned_at, res))
               ~watcher:(fun () ->
                 let stop = Runtime_official_client_mcp_http.await_host_stop entry.bridge in
                 host_stop_ref := Some stop;
@@ -3584,7 +3586,9 @@ let run_without_lifecycle
         match !host_stop_ref, outcome with
         | Some stop, _ -> `Abort (stop, !cancel_settled)
         | None, `Abort stop -> `Abort (stop, false)
-        | None, (`Runtime _ as runtime_outcome) -> runtime_outcome
+        | None, `Runtime (returned_at, res) ->
+          Keeper_official_client_attempt.Response_clock.record response_clock returned_at;
+          `Runtime res
       in
       match outcome with
       | `Abort (stop, prompt_settled) ->
@@ -4337,6 +4341,7 @@ let run
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled
          ; on_results_ready
+         ; response_clock
          ; effect_cell
          ; _
          } ->
@@ -4396,7 +4401,9 @@ let run
                 capacity)
          ~attempt:(fun ~capacity:capacity_bytes ->
            sent_start_bytes := None;
+           Keeper_official_client_attempt.Response_clock.restart response_clock;
            run_without_lifecycle
+             ~response_clock
              ~continuation_channel
              ~on_guidance_prepared
              ~result_scope

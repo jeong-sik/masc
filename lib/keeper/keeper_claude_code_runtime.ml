@@ -485,7 +485,7 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
 (* [Runtime_claude_code] has already told a spent window from a throttle.
    A spent window waits until the reset it states; a throttle states no
    wait. *)
-let provider_error_of_quota_block ~detail
+let provider_error_of_quota_block ~observed_at ~detail
   : Runtime_claude_code.quota_block -> Llm_provider.Error.provider_error
   = function
   | Runtime_claude_code.Quota_spent { resets_at; windows = _ } ->
@@ -493,7 +493,7 @@ let provider_error_of_quota_block ~detail
       { provider = "claude_code"
       ; retry_after =
           Option.map
-            (fun timestamp -> Float.max 0.0 (Float.of_int timestamp -. Time_compat.now ()))
+            (fun timestamp -> Float.max 0.0 (Float.of_int timestamp -. observed_at))
             resets_at
       ; detail
       }
@@ -519,7 +519,7 @@ let startup_refused_is_transient_unavailability ~reason ~api_error_status =
     , (None | Some _) -> false
 ;;
 
-let claude_error_to_core_error ?account = function
+let claude_error_to_core_error ?observed_at ?account = function
   | Runtime_claude_code.Invalid_config detail ->
     config_error ~field:"claude_code" detail
   | Runtime_claude_code.Subscription_required detail ->
@@ -528,6 +528,7 @@ let claude_error_to_core_error ?account = function
   | Runtime_claude_code.Quota_blocked ({ block; _ } as blocked) ->
     Agent_core.Error.Provider
       (provider_error_of_quota_block
+         ~observed_at:(match observed_at with Some at -> at | None -> Time_compat.now ())
          ~detail:(Runtime_claude_code.error_to_string (Quota_blocked blocked))
          block)
   (* When an account uses a registered API key and Claude reports 401/403,
@@ -1084,7 +1085,7 @@ let provider_http_failure_status (error : Runtime_claude_code.error) =
   | Unhandled_exception _ | Timeout _ -> None
 ;;
 
-let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
@@ -1917,6 +1918,8 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
         let terminal_received_at = ref None in
         let client_result =
            Runtime_claude_code.run_turn
+             ~on_protocol_result:(fun _ ->
+               Keeper_official_client_attempt.Response_clock.record response_clock (Time_compat.now ()))
              ~mgr:process_mgr
              ~clock
              ~cwd:process_cwd
@@ -2088,7 +2091,9 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
                      ~capture ~attempt_details_source:"claude_code_http_error"
                      ~agent_core_internal_runtime_allowed:false ())
             | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
-           Error (claude_error_to_core_error ~account error)
+           Error (claude_error_to_core_error
+             ?observed_at:(Keeper_official_client_attempt.Response_clock.read response_clock)
+             ~account error)
          | Ok turn ->
            natural_completion := true;
            recovery_failure := Session_store.Protocol_failed;
@@ -2294,7 +2299,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
   Keeper_official_client_attempt.run ~event_bus ~keeper_name
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-           on_failed_execution; effect_cell; on_input_never_sent } ->
+           on_failed_execution; effect_cell; response_clock; on_input_never_sent } ->
       (* Set by the first write of the turn input, finished or not. It spans
          the capacity retries of this attempt. *)
       let input_write_started = ref false in
@@ -2339,7 +2344,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
               previous_capacity_bytes
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
-          run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
+          Keeper_official_client_attempt.Response_clock.restart response_clock;
+          run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
             ~configured_reasoning_effort
           ~required_native_posture
             ~runtime_id

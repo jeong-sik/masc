@@ -4329,6 +4329,7 @@ function spotifyScriptReceiver(previous) {
     setTimeout(fn) { deadlines.add(fn); return fn; },
     clearTimeout(fn) { deadlines.delete(fn); },
   }, {
+    display: { "listening-status": {}, "np-title": {}, "np-kind": {}, "np-text": {} },
     document: {
       head: mount(),
       addEventListener(k, f) { documentEvents.set(k, f); },
@@ -4383,6 +4384,78 @@ test("a Spotify policy error following a stop never brings the old record back",
   assert.equal(r.spotifyFrame.children.length, 0);
   assert.equal(r.documentEvents.has("securitypolicyviolation"), false);
   assert.equal(r.deadlines.size, 0);
+});
+
+test("a manual Spotify prompt retires when its controls become unavailable", async () => {
+  for (const action of ["music", "mute", "volume", "desktop"]) {
+    const r = spotifyScriptReceiver();
+    r.radio.sync(spotify("A"));
+    r.block();
+    await flush();
+    const status = r.elements["listening-status"];
+    const prompt = status.textContent;
+    assert.ok(prompt && !status.hidden);
+    assert.ok(r.radio.manualSpotify("A"));
+    if (action === "music") r.mixer.setLevel("music", 0);
+    if (action === "mute") r.radio.toggleMute();
+    if (action === "volume") r.radio.setVolume(0);
+    if (action === "desktop") {
+      r.radio.setCapabilities({ spotify_soloist: true, local_channel: "main" });
+      r.listening.select("spotify");
+    }
+    await flush();
+    assert.equal(r.radio.manualSpotify("A"), false, action);
+    assert.ok(status.hidden || status.textContent !== prompt, action);
+    const stage = r.elements["spotify-stage"];
+    assert.ok(stage.hidden || stage.inert, action);
+    if (action === "desktop") continue;
+    if (action === "music") r.mixer.setLevel("music", 1);
+    if (action === "mute") r.radio.toggleMute();
+    if (action === "volume") r.radio.setVolume(1);
+    await flush();
+    assert.equal(r.radio.manualSpotify("A"), true, action);
+    assert.equal(status.textContent, prompt);
+    assert.ok(!status.hidden && !stage.hidden && !stage.inert);
+  }
+});
+
+test("when policy blocks automatic control Spotify remains selectable for this and subsequent recordings", async () => {
+  const r = spotifyScriptReceiver();
+  r.listening.select("spotify");
+  for (const id of ["A", "B"]) {
+    const entry = spotify(id);
+    entry.playing.track.alternatives = [{ source: "apple_music", apple_song: "111222" }];
+    r.radio.sync(entry);
+    r.block();
+    await flush();
+    assert.ok(r.radio.manualSpotify(id));
+    assert.ok(r.spotifyFrame.children[0]?.src.includes("/embed/track/" + id.repeat(22)));
+    assert.equal(r.embed.children.length, 0);
+  }
+  r.listening.select("apple_music");
+  await flush();
+  assert.equal(r.radio.manualSpotify("B"), false);
+  assert.equal(r.spotifyFrame.children.length, 0);
+  assert.ok(r.embed.children[0]?.src.includes("111222"));
+});
+
+test("an ordinary Spotify script failure still tries an approved alternative and retries after tuning in again", async () => {
+  const r = spotifyScriptReceiver();
+  const entry = spotify("A");
+  entry.playing.track.alternatives = [{ source: "apple_music", apple_song: "111222" }];
+  r.radio.sync(entry);
+  r.browser.document.head.children[0].onerror();
+  await flush();
+  assert.equal(r.spotifyFrame.children.length, 0);
+  assert.ok(r.embed.children[0]?.src.includes("111222"));
+  r.radio.toggleTune();
+  r.radio.toggleTune();
+  r.radio.sync(spotify("B"));
+  assert.equal(r.browser.document.head.children.length, 2);
+  r.block();
+  await flush();
+  assert.ok(r.radio.manualSpotify("B"));
+  assert.equal(r.embed.children.length, 0);
 });
 
 test("a successful Spotify script releases the loader and plays only once", async () => {

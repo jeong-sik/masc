@@ -98,7 +98,8 @@
   let ytRetryCount = 0;
 
   let spApiPromise = null;
-  let spApiUnavailable = false;
+  const spotifyPolicyError = new Error("Spotify controller blocked by policy");
+  let spApiFailure = null;
   let spPlaying = false;
   let spManual = false;
   let spotifyRequest = null;
@@ -712,17 +713,23 @@
     try { ctrl?.destroy?.(); } catch (_) {}
   }
 
+  function showSpotifyPrompt(visible) {
+    if (spManual === visible) return;
+    spManual = visible;
+    listening?.render(listening.slot(lastSyncOnAir));
+  }
+
   function clearSpotifyFrame() {
     const request = spotifyRequest;
     spotifyRequest = null;
     spPlaying = false;
-    spManual = false;
     request?.cancel?.();
     discardSpotifyController(request?.ctrl);
     const mount = document.getElementById("spotify-player");
     if (mount) mount.textContent = "";
-    if (endedSoloistId !== null) {
+    if (endedSoloistId !== null || spManual) {
       endedSoloistId = null;
+      spManual = false;
       listening?.render(listening.slot(lastSyncOnAir));
     }
   }
@@ -1158,7 +1165,7 @@
 
   function loadSpotifyAPI() {
     if (window.SpotifyIframeApi) return Promise.resolve(window.SpotifyIframeApi);
-    if (spApiUnavailable) return Promise.reject(new Error("Spotify embed unavailable"));
+    if (spApiFailure) return Promise.reject(spApiFailure);
     if (spApiPromise) return spApiPromise;
     spApiPromise = new Promise((resolve, reject) => {
       let settled = false;
@@ -1180,12 +1187,11 @@
           try { prev(api); } catch (_) {}
         }
       }
-      function failed() {
+      function failed(reason) {
         if (settled) return;
         cleanup();
-        spApiUnavailable = true;
-        spApiPromise = null;
-        reject(new Error("Spotify IFrame API unavailable"));
+        spApiFailure = reason === spotifyPolicyError ? reason : new Error("Spotify IFrame API unavailable");
+        reject(spApiFailure);
       }
       function blocked(event) {
         // The loader can succeed while its controller fails during script
@@ -1195,7 +1201,7 @@
         let origin;
         try { origin = new URL(event.sourceFile).origin; } catch (_) { return; }
         if (["https://embed-cdn.spotifycdn.com", "https://open.spotifycdn.com", "https://open.spotify.com"].includes(origin)) {
-          failed();
+          failed(spotifyPolicyError);
         }
       }
       const timer = window.setTimeout(failed, PROVIDER_READY_MS);
@@ -1234,10 +1240,7 @@
     iframe.allow = "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture";
     iframe.src = `https://open.spotify.com/embed/track/${spotifyId}?utm_source=generator`;
     mount.appendChild(iframe);
-    if (!spSoloist) {
-      spManual = true;
-      listening?.render(listening.slot(lastSyncOnAir));
-    }
+    showSpotifyPrompt(!spSoloist);
   }
 
   // READY has no track identifier. Give each selection its own controller,
@@ -1336,14 +1339,16 @@
       const offset = Math.floor(clock.position());
       if (offset > 0) ctrl.seek?.(offset);
       ctrl.play();
-    } catch (_) {
+    } catch (err) {
       if (request !== spotifyRequest) return;
       if (!current()) {
         stopSpotify();
         return;
       }
       clearSpotifyFrame();
-      if (retryPlayer(mySeq)) return;
+      // A policy failure concerns the controller. The chosen recording
+      // is still available through Spotify's independent player.
+      if (err !== spotifyPolicyError && retryPlayer(mySeq)) return;
       mountSpotifyFallbackIframe(spotifyId);
     }
   }
@@ -2702,7 +2707,10 @@
         // An absent or expired card delays the first sync until a fresh poll.
         endedSoloist = null;
         awaitingTuneAt = performance.now();
-        spApiUnavailable = false;
+        if (spApiFailure) {
+          spApiFailure = null;
+          spApiPromise = null;
+        }
         ensureAudioContext();
         startMeterLoop();
       } else {

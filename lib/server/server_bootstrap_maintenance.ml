@@ -474,18 +474,9 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     | Some runner -> Keeper_fork_runner.pulse runner
     | None ->
       let start () =
-        let panel = Server_keeper_fork_radio.panel ~config in
+        let panel = Server_keeper_fork_radio.panel ~sw ~config in
         match Keeper_fork_service.start ~sw ~base_path ~panel with
-        | Ok runner ->
-          let live = Atomic.make true in
-          let unsubscribe = Lane_addon_runtime.subscribe_owner_events ~config ~package_id:"radio"
-              (function
-                | Export_inventory_changed | Configuration_observed ->
-                  if Atomic.get live then Keeper_fork_runner.pulse runner
-                | Exact_result_delivered _ -> ()) in
-          Eio.Switch.on_release sw (fun () -> Atomic.set live false; unsubscribe ());
-          (* The initial lookup and subscription can straddle a change. *)
-          Keeper_fork_runner.pulse runner
+        | Ok _ -> ()
         | Error why -> failed why in
       let directory = Common.masc_dir_from_base_path ~base_path in
       match Systhread_host.run ~label:"keeper-fork-presence"

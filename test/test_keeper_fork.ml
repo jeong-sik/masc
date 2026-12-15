@@ -474,6 +474,17 @@ let seal_once db reopen _ =
   check "late RPC cannot use a retired reservation" (not (ok (S.can_issue db reservation Authorized)))
 ;;
 
+let cancel_after_capture db _ _ =
+  let raw,p = envelope "cancel" in
+  let original = create db raw in
+  let _ = step db original (Capture (p,"sealed")) in
+  check "stale writer cannot mutate a sealed invitation"
+    (S.change db ~now:104. original Cancel = Error Stale_revision);
+  let cancelled = ok (S.request_cancel db ~now:105. original) in
+  check "stop still targets the same admission" (cancelled.phase = Ready Cancelled);
+  check "cancellation is idempotent" ((ok (S.request_cancel db ~now:106. original)).revision = cancelled.revision)
+;;
+
 let slow_capture db _ _ =
   let first, p = envelope "first" and second, q = envelope "second" in
   let original = create db first and next = create db second in
@@ -665,6 +676,7 @@ let () =
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];
     "capture", [case "one sealed snapshot" seal_once;
+                case "stop the original delivery after capture" cancel_after_capture;
                 case "independent work during a slow station read" slow_capture;
                 case "separate stations, one conversation per station" station_fairness;
                 case "owner changed during snapshot" revoked_capture;

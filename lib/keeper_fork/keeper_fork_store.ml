@@ -538,25 +538,29 @@ let append db ~now ~expected r event =
     Ok next
 ;;
 
-let with_current t observed f =
+let with_current t observed ~same_input f =
   if observed.database.device <> t.device || observed.database.inode <> t.inode
      || not (String.equal observed.database.path t.path) then Error Stale_revision
   else write t (fun db ->
     let* current = lookup t db ~keeper:observed.input.keeper ~id:observed.id in
     match current with
     | Some r when Int64.equal observed.ticket r.ticket
-                  && Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input) ->
+                  && String.equal observed.admission_digest r.admission_digest
+                  && (not same_input
+                      || Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input)) ->
       f db r
     | None | Some _ -> Error Stale_revision)
 ;;
 
 let change t ~now observed update =
-  with_current t observed (fun db r ->
+  with_current t observed ~same_input:true (fun db r ->
     append db ~now ~expected:observed.revision r (Update update))
 ;;
 
 let request_cancel t ~now observed =
-  with_current t observed (fun db r ->
+  (* Cancellation targets the original admission even if a station
+     supplied the question or a writer acquired a slot in the meantime. *)
+  with_current t observed ~same_input:false (fun db r ->
     match r.phase with
     | Stopping | Ready Cancelled | Joined Cancelled -> Ok r
     | Awaiting_snapshot | Waiting | Running | Dispatching _

@@ -69,6 +69,18 @@ let admit db payload =
 
 let draft text : F.draft = {text;runtime="fixture";input_tokens=Some 100;output_tokens=Some 12}
 
+let test_binding () =
+  let body = {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask"}}|} in
+  let bound keeper output = Option.is_some
+      (Station.wire ~keeper ~event:"evt" ~installation:"fm-two" ~output ~body) in
+  check bool "shared cue remains ordinary" false (bound keeper "cue");
+  check bool "different guest" false (bound keeper "panel-reporter");
+  check bool "return guest" true (bound keeper "return-panelist");
+  check bool "folded handle" true (bound "Guest.Name" "panel-guest-name-fb961f483a");
+  check bool "truncated handle" true (bound (String.make 61 'a')
+      ("return-" ^ String.make 45 'a' ^ "-701a51e138"))
+;;
+
 let test_address () =
   check bool "not every return is a panel question" true
     (Option.is_none (wire {|{"delivery_id":"source","payload":{"kind":"radio_panel_reply"}}|}));
@@ -206,7 +218,8 @@ let () =
   let case name f = test_case name `Quick (with_store f) in
   let declined = `Assoc (coordinates @ ["panel_delivery",original; "state",`String "declined"]) in
   run "forked panel guest"
-    ["invitation", [test_case "transient inbox responses only" `Quick test_availability;
+    ["invitation", [test_case "installation guest bindings" `Quick test_binding;
+                    test_case "transient inbox responses only" `Quick test_availability;
                     test_case "exact recipient and question" `Quick test_address;
                     case "drift, consent and destination" test_refusals];
      "acknowledgement", [

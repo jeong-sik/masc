@@ -12,7 +12,7 @@ let ( let* ) = Result.bind
 let ( let+ ) result f = Result.map f result
 let check condition message = if condition then Ok () else Error message
 
-type delivery = { wire : Radio.wire; origin : Source.origin }
+type delivery = { wire : Radio.wire; origin : Source.origin; event : string }
 
 let delivery ~config ~keeper ~event =
   let* found = Eio_guard.run_in_systhread ~label:"keeper-fork-invitation" (fun () ->
@@ -22,7 +22,7 @@ let delivery ~config ~keeper ~event =
     when origin.identity = Lane_webhook_config.Installation
          && origin.protocol = Lane_webhook_config.Masc_v1
          && String.equal origin.binding_id origin.output_id ->
-    Ok (Option.map (fun wire -> {wire;origin})
+    Ok (Option.map (fun wire -> {wire;origin;event})
           (Radio.wire ~keeper ~event ~installation:origin.installation_id
              ~output:origin.output_id ~body))
   | Some ({source=(Sender (Named _ | Unnamed) | Test_signal);_}, _) | None -> Ok None
@@ -59,7 +59,7 @@ let admitted surface {origin;_} name =
   let* export = Option.to_result ~none:("unavailable to this Keeper: " ^ name) export in
   let* () = check
       (Export.belongs_to export.owner ~run_id:origin.run_id ~installation_id:origin.installation_id
-         ~package_id:"radio" && String.equal export.tool.name name)
+         ~package_id:origin.installation_id && String.equal export.tool.name name)
       "tool belongs to a different station" in
   let* marker = Lane_addon_call_context.webhook_input_schema export.tool.input_schema in
   let+ () = check (Option.is_some marker) "station lacks verified panel delivery" in
@@ -67,7 +67,7 @@ let admitted surface {origin;_} name =
 ;;
 
 let route d : Export.webhook_route =
-  {webhook_run=d.origin.run_id;webhook_installation=d.origin.installation_id;webhook_package="radio"}
+  {webhook_run=d.origin.run_id;webhook_installation=d.origin.installation_id;webhook_package=d.origin.installation_id}
 ;;
 
 let exports ~config ~keeper d =
@@ -159,6 +159,12 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
       reader (Radio.inbox d.wire) in
   (* The read can outlive its authority. Check again before sealing the
      private question or handing it to a model. *)
+  let* original = delivery ~config ~keeper ~event:d.event
+      |> Result.map_error (fun _ -> Unready) in
+  let* () = check (Option.exists (fun current -> current.origin = d.origin) original)
+      "delivery changed during the read" |> Result.map_error (fun why -> Refused why) in
+  let* () = if List.exists (fun candidate -> candidate == reader)
+      (exports ~config ~keeper d).exports then Ok () else Error Unready in
   let+ () = verify () |> Result.map_error (fun why -> Refused why) in
   payload
 ;;
@@ -176,11 +182,13 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
       let* () = check
           (Keeper_turn_driver.can_run_fork ~keeper_name:keeper ~runtime_id:host.route)
           "no candidate for an isolated radio answer" in
-      let+ tools = panel_tools ~config host d in
-      Option.map (fun _ ->
-        let source = Keeper_fork.Panel_delivery
-            {installation=d.origin.installation_id; output=d.origin.output_id; event} in
-        Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source) tools
+      (* A named installation can still be starting when Patchbay
+         replays its event. Retain only the opaque address. A present
+         but disallowed tool surface still refuses the admission. *)
+      let+ _ = panel_tools ~config host d in
+      let source = Keeper_fork.Panel_delivery
+          {installation=d.origin.installation_id; output=d.origin.output_id; event} in
+      Some (Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source)
     | None | Some _ -> Ok None
 ;;
 
@@ -210,16 +218,23 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   match live ~config row with
   | Error why -> Runner.Failed why
   | Ok None -> Runner.Wait_for_station
-  | Ok (Some (d,original,tools,reader,_)) ->
+  | Ok (Some (d,original,tools,reader,writer)) ->
     let send intent arguments =
       (* The worker itself checks the question revision inside its commit
          transaction, including after asynchronous voice synthesis. *)
       match live ~config intent with
       | Error why -> Error (Radio.Before_effect why)
       | Ok None -> Error (Radio.Before_effect "station unavailable before dispatch")
-      | Ok (Some (current, host, tools, _, writer)) ->
-        let recheck = before_rpc ~base_path:config.base_path host intent in
-        call ~config ~keeper ~tools ~recheck ~route:(route current) ~read:false writer arguments
+      | Ok (Some (current, _, _, _, candidate)) ->
+        (* A replacement can serve new questions. It cannot receive an
+           answer generated against another owner's private snapshot. *)
+        let* () = check (candidate == writer && route current = route d)
+            "radio worker changed during preparation"
+            |> Result.map_error (fun why -> Radio.Before_effect why) in
+        let* () = same_host ~base_path:config.base_path original intent
+            |> Result.map_error (fun why -> Radio.Before_effect why) in
+        let recheck = before_rpc ~base_path:config.base_path original intent in
+        call ~config ~keeper ~tools ~recheck ~route:(route d) ~read:false writer arguments
         |> Result.map_error (function
           | Unready -> Radio.Before_effect "station unavailable before dispatch"
           | Refused why -> Radio.Before_effect why
@@ -248,6 +263,35 @@ let observe ~(config : Workspace.config) (row : Store.row) =
   | Ok evidence -> evidence
 ;;
 
-let panel ~config : Keeper_fork_service.panel =
-  {invitation=invitation ~config; capture=capture ~config; prepare=prepare ~config; observe=observe ~config}
+let panel ~sw ~(config : Workspace.config) : Keeper_fork_service.panel =
+  (* install-radio uses the installation name for the package, including
+     nondefault stations. Subscribe on actual use, so enrollment changes
+     and recovery of older rows require no separate configuration cache.
+     Only the supervisor's domain calls [watch]. *)
+  let watched = Hashtbl.create 4 in
+  let watch (row : Store.row) =
+    let package = match row.input.source with
+      | Panel p -> Some p.installation
+      | Panel_delivery p -> Some p.installation
+      | Thought _ -> None in
+    match package with
+    | Some package_id when not (Hashtbl.mem watched package_id) ->
+      (match Keeper_fork_workspace.find ~base_path:config.base_path with
+       | None -> ()
+       | Some runner ->
+         let live = Atomic.make true in
+         let unsubscribe = Lane_addon_runtime.subscribe_owner_events ~config ~package_id
+             (function
+               | Export_inventory_changed | Configuration_observed ->
+                 if Atomic.get live then Runner.pulse runner
+               | Exact_result_delivered _ -> ()) in
+         Eio.Switch.on_release sw (fun () -> Atomic.set live false; unsubscribe ());
+         Hashtbl.add watched package_id ())
+    | None | Some _ -> ()
+  in
+  { invitation=invitation ~config
+  ; capture=(fun row -> watch row; capture ~config row)
+  ; prepare=(fun row ~compute -> watch row; prepare ~config row ~compute)
+  ; observe=(fun row -> watch row; observe ~config row)
+  }
 ;;

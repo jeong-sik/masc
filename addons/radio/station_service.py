@@ -129,6 +129,8 @@ async def station_link(sock, args):
     active = None
     stopping = False
     pending = None
+    idle = asyncio.Event()
+    idle.set()
 
     class Controller:
         def __init__(self, reader, worker):
@@ -143,12 +145,30 @@ async def station_link(sock, args):
             # A session dispatches frames sequentially. Another pending
             # call can only belong to a disconnected predecessor.
             if pending is not None:
-                return await self.worker.call(name, params, previous_pending=True)
+                # Only the new Keeper's read of a single invitation can
+                # wait for a coherent snapshot. The worker still checks
+                # the recipient and question when the read takes place.
+                # Writes and operator status keep their existing handling.
+                event = params.get("webhook_event_id") if isinstance(params, dict) else None
+                caller = params.get("caller") if isinstance(params, dict) else None
+                if not (name == "lane_call" and isinstance(caller, dict)
+                        and caller.get("kind") == "keeper"
+                        and params.get("tool") == "radio_inbox"
+                        and isinstance(event, str) and event
+                        and params.get("arguments") == {"webhook_event_id": event}):
+                    return await self.worker.call(name, params, previous_pending=True)
+                # The predecessor's session may be blocked on reply output.
+                # Its operation alone owns this event, never its socket.
+                await idle.wait()
+                if stopping or active is not self.reader or self.reader.exception() is not None:
+                    raise ConnectionAbortedError
+            idle.clear()
             pending = asyncio.current_task()
             try:
                 return await self.worker.call(name, params)
             finally:
                 pending = None
+                idle.set()
 
     async def session(reader, writer):
         nonlocal active

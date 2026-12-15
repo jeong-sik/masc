@@ -11,7 +11,7 @@ let test_enrollment () =
     [keepers.sangsu]
     slots = 2
     [keepers.sangsu.panels]
-    radio = ["panel-sangsu", "guest-sangsu"]
+    radio = ["panel-sangsu", "return-sangsu"]
     [keepers.author]
     slots = 1
     [keepers.paused]
@@ -21,7 +21,7 @@ let test_enrollment () =
   |} in
   let allows keeper installation output = Policy.allows_panel p ~keeper ~installation ~output in
   check int "independent" 2 (Policy.slots p ~keeper:"sangsu");
-  check bool "accepted" true (allows "sangsu" "radio" "guest-sangsu");
+  check bool "accepted" true (allows "sangsu" "radio" "return-sangsu");
   check bool "installation" false (allows "sangsu" "radio-2" "panel-sangsu");
   check bool "output" false (allows "sangsu" "radio" "panel-sangsu-2");
   check bool "personal only" false (allows "author" "radio" "panel-sangsu");

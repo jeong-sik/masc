@@ -82,11 +82,13 @@ describe('Connector timeline links', () => {
     expect(routeAddress(currentRoute.peek())).toBe('/keepers')
   })
 
-  it('withdraws both links on an account change', () => {
+  it('keeps both member links and withdraws both for guests', () => {
     const view = render(html`<${NavRail} /><${MobileNav} />`)
     fireEvent.click(view.getByRole('button', { name: '더 보기' }))
     expect(view.getAllByRole('link', { name: label })).toHaveLength(2)
     act(() => { authSession.value = makeSignedInSession({ role: 'worker' }) })
+    expect(view.getAllByRole('link', { name: label })).toHaveLength(2)
+    act(() => { authSession.value = makeSignedInSession({ role: 'player' }) })
     expect(view.queryByRole('link', { name: label })).toBeNull()
   })
 })

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
@@ -50,7 +50,34 @@ const hook = {
   state: 'confirmed', label: 'deployed', installation: 'builds', http_status: 202,
 }
 
+const gateSnapshot = (queue: unknown[] = [], resolved: unknown[] = []) => ({
+  approval_queue: queue, approval_queue_state: { state: 'ready' },
+  recent_resolved: resolved, recent_resolved_state: { state: 'ready' },
+  recent_resolved_page: {
+    returned: resolved.length, matched: resolved.length, limit: 20, window_minutes: 1440,
+    truncated: false, scan_exhausted: false,
+  },
+  approval_rules: [], approval_rules_state: { state: 'ready' },
+  hitl: {
+    gate_mode: { mode: 'manual', configured: true, state: 'ready' },
+    external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
+    judge_lane: { status: 'available', lane_id: 'gate-judge', slots: ['judge'] },
+  },
+})
+const asksResponse = (...asks: unknown[]) => Response.json({ data: { keeperAsks: {
+  __typename: 'KeeperAsksList', returned: asks.length, asks,
+} } })
+const question = {
+  questionId: 'q1', header: '여행 경로', prompt: '첫 목적지는 어디인가요?', mode: 'SINGLE',
+  freeText: { allowed: true, hint: null },
+  choices: [{ choiceId: 'c1', label: '인천', description: '해안 쪽' }, { choiceId: 'c2', label: '서울', description: null }],
+}
+const ask = {
+  askId: 'ask01', keeper: 'unattached', context: '주말 여행', taskId: null, goalId: null, askedAt: 400,
+  questions: [question], resolution: { __typename: 'KeeperAskOpen', open: true },
+}
 function network(options: {
+  extra?: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined
   githubInput?: Record<string, unknown>
   truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void>
   activity?: (url: URL) => Response | Promise<Response>
@@ -66,6 +93,15 @@ function network(options: {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
     if (options.beforeRead) await options.beforeRead(pathname, init?.signal ?? (input instanceof Request ? input.signal : null))
+    const provided = options.extra?.(url, init)
+    if (provided) return provided
+    const operation = url.searchParams.get('operationName')
+    if (operation === 'ConnectorQuestionsQuery') return asksResponse()
+    if (operation === 'KeeperToolApprovalsQuery') return Response.json({ data: { keeperToolApprovals: [] } })
+    if (operation === 'PersonalKeepersWireListQuery') return Response.json({ data: { personalKeepers: [] } })
+    if (pathname === '/api/v1/external-activity/gate' || pathname === '/api/v1/external-activity/mine/gate') return Response.json(gateSnapshot())
+    if (pathname === '/api/v1/keepers/asks') return Response.json({ asks: [] })
+    if (pathname === '/api/v1/external-activity/mine') return activityPage([])
     if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {
       return options.patchbay?.() ?? Response.json({ data: { patchbay: {
         refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] }, patches: [],
@@ -133,6 +169,171 @@ describe('Keeper workspace connector timeline', () => {
     resetObserverStateForTests()
     resetAuthStateForTests()
     resetRouterForTests()
+  })
+
+  it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {
+    const sent: unknown[] = []
+    let answered = false
+    const prompts = [
+      question, { ...question, questionId: 'q2', header: '경유지', mode: 'MULTI' },
+      { ...question, questionId: 'q3', header: '메모', choices: [] },
+      { ...question, questionId: 'q4', header: '선택 사항', choices: [] },
+    ]
+    network({ extra: (url, init) => {
+      if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return asksResponse(
+        { ...ask, questions: prompts, resolution: answered
+          ? { __typename: 'KeeperAskAnswered', answeredAt: 600, answeredQuestionIds: prompts.map(q => q.questionId) }
+          : ask.resolution },
+        { ...ask, keeper: 'private', context: '다른 사람의 질문' },
+        { ...ask, askId: 'ask02', askedAt: 10, resolution: { __typename: 'KeeperAskWithdrawn', reason: '계획 변경', withdrawnAt: 500 } })
+      if (url.pathname === '/api/v1/keepers/ask-answer') {
+        sent.push(JSON.parse(String(init?.body)))
+        answered = true
+        return Response.json({ recorded: true, ask_id: ask.askId })
+      }
+      return undefined
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const send = await view.findByRole('button', { name: '답변 보내기' })
+    expect(view.queryByText(/다른 사람의 질문/)).toBeNull()
+    expect(view.getAllByRole('article')[0]!.textContent).toContain('질문 철회')
+    expect(send.closest('fieldset')?.disabled).toBe(false)
+    expect(send.hasAttribute('disabled')).toBe(true)
+    const card = within(send.closest('article')!)
+    fireEvent.click(card.getAllByRole('button', { name: '인천' })[0]!)
+    fireEvent.click(card.getAllByRole('button', { name: '서울' })[0]!)
+    fireEvent.click(card.getAllByRole('button', { name: '서울' })[1]!)
+    fireEvent.click(card.getAllByRole('button', { name: '인천' })[1]!)
+    fireEvent.change(card.getAllByRole('textbox')[2]!, { target: { value: '  not saved locally  ' } })
+    fireEvent.click(card.getAllByRole('button', { name: '건너뛰기' })[3]!)
+    fireEvent.click(view.getByRole('button', { name: '도구 호출' }))
+    await waitFor(() => expect(view.queryByText(/주말 여행/)).toBeNull())
+    fireEvent.click(view.getByRole('button', { name: /응답 대기 1/ }))
+    const again = await view.findByRole('button', { name: '답변 보내기' })
+    expect(again.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(again)
+    fireEvent.click(again)
+    await view.findByText(/답변이 기록되었습니다/)
+    expect(sent).toEqual([{ name: 'unattached', ask_id: 'ask01', answers: [
+      { question_id: 'q1', response: { kind: 'chose', choice_ids: ['c2'] } },
+      { question_id: 'q2', response: { kind: 'chose', choice_ids: ['c2', 'c1'] } },
+      { question_id: 'q3', response: { kind: 'wrote', text: 'not saved locally' } },
+      { question_id: 'q4', response: { kind: 'skipped' } },
+    ] }])
+    expect(JSON.stringify(window.localStorage)).not.toContain('not saved locally')
+    await waitFor(() => expect(view.queryByRole('button', { name: '답변 보내기' })).toBeNull())
+    fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    await view.findByText('답변 기록', { selector: '.ct-outcome' })
+    expect(view.getAllByRole('article')[0]!.textContent).toContain('답변 기록')
+  })
+
+  it('uses personal engine names for private summaries and decisions, never reading the admin logs', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
+    const paths: string[] = []
+    const { calls, originals } = network({ extra: (url, init) => {
+      const op = url.searchParams.get('operationName')
+      paths.push(op ?? url.pathname)
+      if (op === 'PersonalKeepersWireListQuery') return Response.json({ data: { personalKeepers: [
+        { engineName: 'engine-01', keeperId: 'mine', runtimeId: null, readers: 'OWNER_ONLY' },
+      ] } })
+      if (op === 'KeeperIdentityConnectionsQuery') return Response.json({ data: { keeperIdentityConnections: [
+        { keeper: 'engine-01', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] },
+      ] } })
+      if (op === 'ConnectorQuestionsQuery') return asksResponse(ask, { ...ask, keeper: 'engine-01', context: '내 질문' })
+      if (url.pathname === '/api/v1/external-activity/mine') return activityPage([
+        { ...incoming, keeper: 'engine-01' }, hook,
+      ])
+      if (url.pathname === '/api/v1/external-activity/mine/calls') return Response.json({
+        schema: 'masc.personal_tool_activity.v1', health: 'ok', scanned: 1, keeper: url.searchParams.get('keeper'),
+        entries: [{ tool: 'github_get_pr_info', ts: 200, duration_ms: 0, outcome: 'succeeded', output: 'hidden' }],
+      })
+      if (url.pathname === '/api/v1/keepers/ask-answer') return Response.json({
+        state: 'answered', ask_id: JSON.parse(String(init?.body)).ask_id, recorded: true,
+      }, { status: 409 })
+      return undefined
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText(/내 질문/)
+    await view.findByText('PR 조회')
+    await view.findByText('#product-reviews')
+    expect(view.queryByText('hidden')).toBeNull()
+    expect(view.queryByText(/주말 여행/)).toBeNull()
+    expect(view.queryByText('github-review')).toBeNull()
+    expect(view.queryByRole('button', { name: '서버 전체' })).toBeNull()
+    expect(view.queryByRole('button', { name: '연결 추가' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '인천' }))
+    fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
+    await view.findByText(/이미 답변한 질문/)
+    expect(calls).toEqual([])
+    expect(originals).toEqual([])
+    expect(paths).not.toContain('/api/v1/external-activity')
+    expect(paths).not.toContain('ConnectorPatchActivityQuery')
+    expect(paths).not.toContain('/api/v1/gate/keepers')
+    expect(paths).not.toContain('/api/v1/dashboard/gate')
+    expect(paths).not.toContain('/api/v1/external-activity/gate')
+    expect(paths).toContain('/api/v1/external-activity/mine/gate')
+  })
+
+  it('distinguishes a late tool decision and a Gate rejection with its audit receipt', async () => {
+    const bodies: unknown[] = []
+    const gate = {
+      id: 'approval-1', keeper_name: 'studio', tool_name: 'record', input_hash: 'a'.repeat(64), sequence: 3,
+      requested_at: 800, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
+      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
+      origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
+      continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {},
+    }
+    network({ extra: (url, init) => {
+      if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
+        keeperToolApprovals: bodies.length ? [] : [{ id: 'tool:1', approvalId: 'a1', keeper: 'art', tool: 'write',
+          toolCallId: 't1', args: '{"password":"do-not-print"}', question: 'Proceed?', because: 'Confirm', askedAt: 700, timeoutSec: 60 }],
+      } })
+      if (url.pathname === '/api/v1/external-activity/gate') return Response.json(bodies.length < 2 ? gateSnapshot([gate])
+        : gateSnapshot([], [{ ...gate, event: 'resolved', decision: 'reject:취소', decision_kind: 'reject',
+          decision_reason: '취소', resolved_at: 900, actor: 'operator', decision_source: 'human_operator' }]))
+      if (url.pathname === '/api/v1/keepers/tool-approval') {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({ decision: 'approve', settled: false, remembered: true })
+      }
+      if (url.pathname === '/api/v1/dashboard/gate/resolve') {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({ ok: true, id: gate.id, decision: 'reject', rule_id: null, rule_expires_at: null,
+          audit_receipts: [{ event: 'resolved', recorded: true }] })
+      }
+      return undefined
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const tool = within(await view.findByRole('article', { name: /art · 도구 승인/ }))
+    expect(view.container.textContent).not.toContain('do-not-print')
+    fireEvent.click(tool.getByRole('button', { name: '이번만 승인' }))
+    await view.findByText(/재시도 시 적용할/)
+    const card = within(await view.findByRole('article', { name: /studio · Gate/ }))
+    const reject = card.getByRole('button', { name: '거절' })
+    expect(reject.hasAttribute('disabled')).toBe(true)
+    fireEvent.change(card.getByRole('textbox'), { target: { value: '취소' } })
+    fireEvent.click(reject)
+    await view.findByText(/취소/)
+    expect(bodies).toEqual([
+      { name: 'art', approval_id: 'a1', tool_call_id: 't1', decision: 'approve' },
+      { id: gate.id, decision: 'reject', reason: '취소', remember_rule: false },
+    ])
+  })
+
+  it('leaves read-only questions visible, excludes malformed asks, and cannot answer either', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    network({ extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
+      ? asksResponse(ask, { ...ask, askId: 'bad', context: 'unknown', resolution: { __typename: 'KeeperAskOpen', open: false } })
+      : undefined })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText(/주말 여행/)
+    expect(view.queryByText('unknown')).toBeNull()
+    expect(view.queryByRole('button', { name: '답변 보내기' })).toBeNull()
+    expect(view.getByRole('button', { name: '인천' }).hasAttribute('disabled')).toBe(true)
+    expect(view.getByText(/형식이 다른 요청 제외/)).toBeTruthy()
   })
 
   it('separates chat, webhook and device routes and only offers tool settings for operator Keepers', async () => {

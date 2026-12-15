@@ -89,7 +89,8 @@ export const KEEPER_TIMELINE = {
   id: CONNECTOR_VIEW,
   label: '커넥터 타임라인',
   path: connectorTimelinePath(),
-  access: 'admin',
+  personal: connectorTimelinePath() + '&scope=personal',
+  access: 'member',
 } as const
 
 export function isKeeperTimeline(route: ResolvedRoute): boolean {
@@ -463,13 +464,13 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
 
   if (head === 'keepers') {
     if (!segments[1]) {
-      const timeline = query.view === KEEPER_TIMELINE.id && query.scope !== 'personal'
+      const timeline = query.view === KEEPER_TIMELINE.id
       return {
         path: ROUTE.keepers,
         workspace: 'keepers',
         subroute: timeline ? KEEPER_TIMELINE.id : 'fleet',
         query,
-        access: timeline ? KEEPER_TIMELINE.access : 'member',
+        access: timeline && query.setup === 'add' ? 'admin' : 'member',
         supportsTimeWindow: false,
         defaultProvenance: timeline ? 'SNAPSHOT' : 'LIVE SSE',
       }

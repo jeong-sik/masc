@@ -335,7 +335,7 @@
 .ct-receipt-json { margin: 0; padding: var(--sp-2); max-height: 20rem; overflow: auto; border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-1); font-family: var(--font-mono, monospace); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .ct-service svg { flex: none; }
 @container connector-feed (max-width: 32rem) {
-  .ct-flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr) minmax(0, 1fr); }
+  .ct-flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)); }
   .ct-controls .ct-flows button { flex-direction: column; padding: 4px 1px; gap: 1px; }
   .ct-flows button svg { display: none; }
 }
@@ -453,3 +453,8 @@
 .ct-jacks code { min-width: 0; font-size: var(--fs-12); }
 .ct-jacks small { font-size: var(--fs-12); }
 .ct-outcome[data-state="pending"] { color: var(--ct-muted); }
+
+.ct-scope-switch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.ct-scope-switch button { min-height: 30px; padding: 4px 8px; font-size: var(--fs-12); }
+.ct-controls button.ct-waiting { border-color: color-mix(in srgb, var(--warn-fg) 50%, transparent); color: var(--warn-fg); }
+.ct-waiting b { border-radius: var(--radius-sm); padding-inline: 5px; background: color-mix(in srgb, var(--warn-fg) 15%, transparent); }

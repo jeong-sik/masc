@@ -27,7 +27,7 @@ describe('Connector timeline destination', () => {
       expect(matches[0]!.item.locked).toBe(false)
       matches[0]!.item.run()
       expect(routeAddress(currentRoute.peek())).toBe(address)
-      expect(currentRoute.peek()).toMatchObject({ workspace: 'keepers', subroute: 'connectors', access: 'admin' })
+      expect(currentRoute.peek()).toMatchObject({ workspace: 'keepers', subroute: 'connectors', access: 'member' })
     }
     expect(resolveRoute('#' + address)).toEqual(currentRoute.peek())
   })
@@ -55,11 +55,12 @@ describe('Connector timeline destination', () => {
     }
   })
 
-  it('guards direct loads without taking over a Keeper named connectors or a personal scope', () => {
+  it('lets members open the personal timeline while keeping setup restricted', () => {
     const worker = makeSignedInSession({ role: 'worker' })
-    expect(evaluateRouteAccess(resolveRoute(address).access, worker)).toEqual({ allowed: false, reason: 'admin_only' })
-    expect(buildPaletteCommands(worker).some(c => c.destination === address && !c.locked)).toBe(false)
+    expect(evaluateRouteAccess(resolveRoute(address).access, worker)).toEqual({ allowed: true })
+    expect(evaluateRouteAccess(resolveRoute(address + '&setup=add').access, worker)).toEqual({ allowed: false, reason: 'admin_only' })
+    expect(buildPaletteCommands(worker).some(c => c.destination === address && !c.locked)).toBe(true)
     expect(resolveRoute('/keepers/connectors/chat')).toMatchObject({ subroute: 'detail', entityId: 'connectors' })
-    expect(resolveRoute('/keepers?scope=personal&view=connectors')).toMatchObject({ subroute: 'fleet', access: 'member' })
+    expect(resolveRoute('/keepers?scope=personal&view=connectors')).toMatchObject({ subroute: 'connectors', access: 'member' })
   })
 })

@@ -193,8 +193,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const scope: KeepersScope = selectedScope === 'personal' && signedInAccount !== null
     ? 'personal'
     : 'operator'
-  const isOperatorScope = isMember && scope === 'operator'
-  const timelineOpen = isOperatorScope && isKeeperTimeline(route) && canAccessAdmin(session)
+  const timelineOpen = isMember && isKeeperTimeline(route)
+  const personalTimeline = timelineOpen && (routeScope === 'personal' || !canAccessAdmin(session))
+  const isOperatorScope = isMember && (timelineOpen ? !personalTimeline : scope === 'operator')
   const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
@@ -595,7 +596,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `}
   `
 
-  if (scope === 'personal' && signedInAccount !== null) {
+  if (!timelineOpen && scope === 'personal' && signedInAccount !== null) {
     return html`
       <div className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
         <${PersonalKeepersWorkspace}
@@ -626,22 +627,23 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     } finally {
       setOpeningTimeline(false)
     }
-    if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessAdmin(authSession.peek())) {
+    if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessMemberWorkspace(authSession.peek())) {
       props.onNavigate(KEEPER_TIMELINE.path)
     }
   }
 
   if (timelineOpen) {
     return html`
-      <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator">
-        <section className="kp-scroll-pane ct-pane" aria-label="워크스페이스 커넥터">
+      <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope=${personalTimeline ? 'personal' : 'operator'}>
+        <section className="kp-scroll-pane ct-pane" aria-label=${personalTimeline ? '내 계정 커넥터' : '워크스페이스 커넥터'}>
           <${Suspense} fallback=${html`<p role="status">커넥터 타임라인 여는 중…</p>`}>
             <${connectorTimeline.Component}
-              key=${listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
+              key=${personalTimeline ? JSON.stringify(['personal', epoch, signedInAccount?.accountId])
+                : listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
               roster=${rosterItems} loading=${roster.kind === 'loading'} error=${rosterReadError}
               coverage=${listing.kind === 'value' ? listing.data : undefined}
               retryRoster=${() => void retryListing()}
-              back=${() => props.onNavigate(ROUTE.keepers)}
+              back=${() => props.onNavigate(personalTimeline ? ROUTE.keepers + '?scope=personal' : ROUTE.keepers)}
               onKeeper=${(name: string) => props.onNavigate(keeperPath(name, 'chat'))} />
           <//>
         </section>
@@ -673,7 +675,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         activeKeeper=${activeKeeper}
         onSelectKeeper=${handleSelectKeeper}
         onGroupAssigned=${refreshGroupMembership}
-        connectorAction=${canAccessAdmin(session) && html`
+        connectorAction=${isMember && html`
           <button type="button" className="btn-ghost btn-compact" disabled=${openingTimeline}
             onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
             onFocus=${() => void connectorTimeline.preload().catch(() => {})}

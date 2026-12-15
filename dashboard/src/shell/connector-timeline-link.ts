@@ -1,5 +1,5 @@
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
-import { authSession, canAccessAdmin } from '../core/auth'
+import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { html } from '../lib/html'
 import { KEEPER_TIMELINE, navigate } from '../routes/router'
 import { preloadEntrySubroute, preloadWorkspace } from '../workspaces/registry'
@@ -7,7 +7,7 @@ import { ShellIcon } from './icons'
 import { mobileMoreOpen } from './shell-state'
 
 function preloadTimeline(): void {
-  if (!canAccessAdmin(authSession.peek())) return
+  if (!canAccessMemberWorkspace(authSession.peek())) return
   preloadWorkspace('keepers')
   preloadEntrySubroute('keepers', KEEPER_TIMELINE.id)
 }
@@ -31,7 +31,7 @@ export function ConnectorTimelineLink({ placement, active }: {
       onClick=${(event: ReactMouseEvent) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
-        if (!canAccessAdmin(authSession.peek())) return
+        if (!canAccessMemberWorkspace(authSession.peek())) return
         if (mobile) mobileMoreOpen.value = false
         navigate(KEEPER_TIMELINE.path)
       }}

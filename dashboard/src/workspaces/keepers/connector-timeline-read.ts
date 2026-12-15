@@ -1,11 +1,11 @@
 import { currentSessionEpoch } from '../../core/auth'
 import { err } from '../../lib/result'
 import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
-import { connectorCalls, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, type TimelineCall, type TimelineCallSummary, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 
 export interface KeeperCalls {
   readonly name: string
-  readonly rows: readonly TimelineCall[]
+  readonly rows: readonly (TimelineCall | TimelineCallSummary)[]
   readonly failed?: boolean
   readonly warning?: string
   readonly full?: boolean
@@ -43,6 +43,7 @@ export async function readConnectorCalls(
   sources: readonly TimelineSource[], limit: number, signal: AbortSignal,
   publish: (page: KeeperCalls) => void, read = fetchKeeperToolCallsApi,
   selection?: () => Selection,
+  readSummary?: (source: TimelineSource, limit: number, signal: AbortSignal) => Promise<KeeperCalls>,
 ): Promise<void> {
   const epoch = currentSessionEpoch()
   const active = () => !signal.aborted && currentSessionEpoch() === epoch
@@ -54,6 +55,11 @@ export async function readConnectorCalls(
       const name = source.name
       let page: KeeperCalls = { name, rows: [], failed: true }
       try {
+        if (readSummary) {
+          page = await readSummary(source, limit, signal)
+          if (active()) publish(page)
+          continue
+        }
         const response = await read(name, limit, signal, 'workspace')
         if (!active()) return
         if (response.ok && response.value.keeper === name && response.value.entries.every(r => r.keeper === name)) {

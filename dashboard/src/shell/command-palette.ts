@@ -137,10 +137,10 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     id: 'route:keeper-connector-timeline',
     label: KEEPER_TIMELINE.label,
     category: WORKSPACE_NAV_BY_ID.keepers.label,
-    keywords: ['connector', 'timeline', '커넥터', '타임라인', '연결', '서비스', '호출', '시간순', KEEPER_TIMELINE.path],
+    keywords: ['connector', 'timeline', '커넥터', '타임라인', '연결', '서비스', '호출', '시간순', 'HITL', 'AskUser', '결정', KEEPER_TIMELINE.path],
     group: 'Route',
     destination: KEEPER_TIMELINE.path,
-    locked: adminLocked,
+    locked: isRouteLockedForSession(KEEPER_TIMELINE.access, session),
     run: () => navigate(KEEPER_TIMELINE.path),
   })
   cmds.push({

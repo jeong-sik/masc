@@ -32,7 +32,7 @@ import {
   KEEPER_OAUTH_ATTEMPTS_DATASET,
   keeperIdentityChanges,
 } from '../../core/keeper-oauth-flow'
-import { fetchRelayQuery } from '../../core/relay-environment'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
 import { observedAbsent, observedLoading, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
@@ -51,6 +51,16 @@ export const keeperIdentityConnectionsQuery = graphql`
     }
   }
 `
+
+export async function readPersonalConnections(keepers: readonly string[], signal: AbortSignal) {
+  if (!keepers.length) return new Map<string, readonly IdentityConnection[]>()
+  const res = await fetchRelaySnapshot<KeeperIdentityConnectionsQuery>(
+    keeperIdentityConnectionsQuery, { keepers }, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
+  if (!res.ok) throw new Error(res.error.message)
+  const decoded = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
+  if (!decoded.ok || keepers.some(name => !decoded.value.has(name))) throw new Error('개인 연결 정보를 확인할 수 없습니다.')
+  return decoded.value
+}
 
 const CONNECTIONS_KEY_PREFIX = 'keepers:identity-connections:'
 

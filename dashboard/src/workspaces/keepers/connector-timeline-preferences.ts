@@ -65,13 +65,14 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
   patches: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   rawTools: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   filters: Schema.Struct({
-    flow: Schema.optional(Schema.Literal('in', 'out', 'tool', 'patch')),
+    flow: Schema.optional(Schema.Literal('in', 'out', 'tool', 'patch', 'decision')),
     keepers: ids, services: ids,
     scopes: Schema.optional(Schema.Array(identifier.pipe(Schema.filter(value => !!rememberedScope(value))))),
     hour: Schema.optional(Schema.Int.pipe(Schema.between(0, 23))),
     from: day, to: day, recentDays: Schema.optional(Schema.Literal(1, 7, 30)),
     tool: Schema.optional(identifier),
-    outcome: Schema.optional(Schema.Literal('succeeded', 'failed', 'deferred', 'unsettled', 'malformed', 'signal', 'pending', 'attention')),
+    outcome: Schema.optional(Schema.Literal('succeeded', 'failed', 'deferred', 'unsettled', 'malformed', 'signal', 'pending', 'attention',
+      'waiting', 'answered', 'withdrawn', 'approved', 'rejected', 'judging', 'queued')),
     oldest: Schema.optional(Schema.Boolean),
   }),
 }), { onExcessProperty: 'ignore' })

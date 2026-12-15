@@ -1,17 +1,19 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Plus, RefreshCw } from 'lucide-react'
+import { ArrowLeft, Plus, RefreshCw, Server, UserRound, X } from 'lucide-react'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget } from '../../routes/paths'
+import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath } from '../../routes/paths'
 import { currentRoute, KEEPER_TIMELINE, navigate } from '../../routes/router'
+import { readPersonalCalls, usePersonalRoster } from './connector-personal'
+import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { ConnectorTimeline } from './connector-timeline'
 import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { useExternalActivity } from './external-activity'
-import { canAccessKeeperPrivateContent, isOperatorKeeper, keeperOwnershipKey } from './keeper-access'
+import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { KeeperListing } from './keepers-api'
@@ -30,6 +32,8 @@ export interface KeeperConnectorTimelineProps {
 }
 
 interface ConnectedProps {
+  readonly personal?: boolean
+  readonly accountLabel: string
   readonly preferenceKey: string | null
   readonly toolScope: string
   readonly readers: readonly string[]
@@ -46,8 +50,12 @@ interface ConnectedProps {
 
 export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   const session = authSession.value
+  if (!isSignedInAccountMember(session)) return null
+  if (currentRoute.value.query.scope === 'personal' || !canAccessAdmin(session)) {
+    return html`<${PersonalTimeline} key=${JSON.stringify([sessionEpoch.value, timelinePreferenceKey(session)])}
+      session=${session} back=${props.back} />`
+  }
   const read = readKeeperIdentityConnections()
-  if (!canAccessAdmin(session)) return null
   // The initial roster establishes the observer and its ownership scope.
   // Do not start an unscoped read that will be thrown away on its arrival.
   if (props.loading && !props.error && !props.roster.length) {
@@ -81,9 +89,31 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
   const preferenceKey = timelinePreferenceKey(session)
   return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, preferenceKey, owners])} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
-    operators=${readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)}
+    accountLabel=${session.displayName} operators=${readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
+}
+
+function PersonalTimeline({ session, back }: { session: SignedInAccountSession; back: () => void }) {
+  const { read, retry } = usePersonalRoster(session.accountId)
+  const key = timelinePreferenceKey(session)
+  if (read === 'loading') return html`<div className="kp-empty" role="status">내 Keeper 확인 중…</div>`
+  if (read === 'failed') return html`<div className="kp-empty" role="alert">
+    내 Keeper 목록을 읽지 못했습니다. <button type="button" onClick=${retry}>다시 불러오기</button>
+    <button type="button" onClick=${back}>Keeper 목록</button>
+  </div>`
+  const owners = [...read.names.entries()].sort()
+  const scope = read.sources.map(s => [s.name, s.connections.map(c => [c.providerId, c.providerLabel])])
+  const notice = read.connectionFailure ? html`<span role="alert">개인 서비스 연결을 읽지 못했습니다.
+    <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
+  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} personal=${true}
+    accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
+    operators=${[]} readers=${[...read.names.keys()]} sourceNotice=${notice} unavailable=${read.connectionFailure}
+    resolving=${false} sources=${read.sources} back=${back} retryRoster=${retry}
+    onKeeper=${(name: string) => {
+      const id = read.names.get(name)
+      if (id) navigate(keeperPath(id, 'chat') + '?scope=personal')
+    }} />`
 }
 
 interface Request {
@@ -99,18 +129,21 @@ interface HistoryRead {
 }
 
 function ConnectedTimeline(props: ConnectedProps) {
-  const target = connectorTimelineTarget(currentRoute.value.query)
+  const personal = props.personal === true
+  const summaries = personal && !canAccessAdmin(authSession.value)
+  const target = personal ? undefined : connectorTimelineTarget(currentRoute.value.query)
   const [readers] = useState(() => new Set(props.readers))
   const preferences = useTimelinePreferences(props.preferenceKey)
   const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')
-  const external = useExternalActivity(direct ? 'all' : preferences.view.webhooks)
-  const patches = useConnectorPatchActivity()
+  const external = useExternalActivity(direct ? 'all' : preferences.view.webhooks, personal)
+  const patches = useConnectorPatchActivity(!personal)
+  const decisions = useTimelineDecisions(readers, personal)
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
     : patchRead.kind === 'ready' ? patchRead.value.issue : null
   const receipts = useMemo(() => external.entries
-    .filter(entry => entry.keeper === null || readers.has(entry.keeper))
-    .map(receiptRow), [readers, external.entries])
+    .filter(entry => entry.keeper === null ? !personal : readers.has(entry.keeper))
+    .map(receiptRow), [readers, personal, external.entries])
   const [read, setRead] = useState<Request>(() => ({ scope: props.toolScope, sources: props.sources, limit: 50 }))
   const [history, setHistory] = useState<HistoryRead | null>(null)
   // Discard detached results before rendering. An attachment change replaces
@@ -140,28 +173,29 @@ function ConnectedTimeline(props: ConnectedProps) {
         request: read, reader,
         pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
       }))
-    }, undefined, () => selection.current)
+    }, undefined, () => selection.current, summaries ? readPersonalCalls : undefined)
     return () => ctrl.abort()
-  }, [sources, read])
+  }, [sources, read, summaries])
   const all = useMemo(() => sources.flatMap(source => {
     const page = pages?.get(source.name)
     return page ? [page] : []
   }), [sources, pages])
   const rows = useMemo<readonly TimelineRow[]>(() => [
-    ...all.flatMap(page => page.rows), ...receipts,
+    ...all.flatMap(page => page.rows), ...receipts, ...decisions.rows,
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
-  ], [all, receipts, patchRead])
+  ], [all, receipts, patchRead, decisions.rows])
   const issues = all.filter(page => page.failed || page.warning)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
     setHistory(null)
     setRead({ ...read, limit })
-    void loadKeeperIdentityConnections('manual')
+    if (personal) props.retryRoster()
+    else void loadKeeperIdentityConnections('manual')
   }
   const adding = currentRoute.value.query.setup === 'add'
   const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
-    ${canManageWorkspaceContent(authSession.value) && html`
+    ${!personal && canManageWorkspaceContent(authSession.value) && html`
       <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
         onClick=${() => navigate(connectorSetupPath(target), { replace: true })}>
         <${Plus} size=${15} aria-hidden="true" /><span>연결 추가</span>
@@ -170,22 +204,39 @@ function ConnectedTimeline(props: ConnectedProps) {
         <${setup.Component} operators=${props.operators} onClose=${() => navigate(connectorTimelinePath(target), { replace: true })} />
       <//>`}
     `}
-    <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
+    <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); decisions.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
       <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>
     <button type="button" onClick=${props.back} aria-label="Keeper 목록" title="Keeper 목록">
       <${ArrowLeft} size=${14} aria-hidden="true" /><span>Keeper 목록</span>
     </button>
   `
+  const scopeSwitch = html`<div className="ct-scope-switch" role="group" aria-label="조회 계정">
+    ${canAccessAdmin(authSession.value) && html`<button type="button" aria-pressed=${!personal}
+      onClick=${() => navigate(KEEPER_TIMELINE.path)}><${Server} size=${14} aria-hidden="true" />서버 전체</button>`}
+    <button type="button" aria-pressed=${personal} title=${props.accountLabel}
+      onClick=${() => navigate(KEEPER_TIMELINE.personal)}><${UserRound} size=${14} aria-hidden="true" />내 계정</button>
+  </div>`
   const notice = html`
+    ${decisions.feedback && html`<span className="ct-feedback" role=${decisions.feedback.ok ? 'status' : 'alert'}>
+      ${decisions.feedback.message}
+      <button type="button" onClick=${decisions.dismiss} aria-label="처리 알림 닫기"><${X} size=${14} /></button>
+    </span>`}
+    ${decisions.reads.map(read => read.page?.issue && html`<span key=${read.label} role="alert" className="ct-partial">
+      ${read.label} · ${read.page.issue}
+      <button type="button" disabled=${read.pending} onClick=${() => read.retry.current()}>${read.label} 다시 확인</button>
+    </span>`)}
     ${props.partial && html`<span className="ct-partial" role="status">${props.partial}
       <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button>
     </span>`}
     ${props.sourceNotice}
-    ${(sources.length > 0 || receipts.length > 0 || (patchRead.kind === 'ready' && patchRead.value.rows.length > 0))
+    ${(decisions.rows.length > 0 || sources.length > 0 || receipts.length > 0 || (patchRead.kind === 'ready' && patchRead.value.rows.length > 0))
       && html`<button className="ct-coverage-toggle" type="button" aria-expanded=${coverageOpen}
         onClick=${() => setCoverageOpen(!coverageOpen)}>조회 범위 ${coverageOpen ? '접기' : '보기'}</button>`}
     <span className="ct-coverage" data-visible=${coverageOpen || busy}>
+      <span>${personal ? props.accountLabel + ' · 내 Keeper' : '운영자와 내가 소유한 Keeper · 공용 기록'}</span>
+      ${summaries && html`<span>개인 도구 호출은 요약으로 표시됩니다.</span>`}
+      ${decisions.reads.map(read => read.page?.coverage && html`<span key=${read.label}>${read.page.coverage}</span>`)}
       ${sources.length > 0 && html`
         <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
         <span>Keeper당 최근 ${read.limit}건 기준</span>
@@ -214,10 +265,10 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} target=${target} preferences=${preferences} directWebhook=${direct}
-    sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
+  return html`<${ConnectorTimeline} personal=${personal} scopeSwitch=${scopeSwitch} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
+    sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
-    incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
+    incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
     onResetTarget=${() => navigate(KEEPER_TIMELINE.path, { replace: true })}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`

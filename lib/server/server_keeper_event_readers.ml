@@ -13,12 +13,12 @@ let authenticated_on ~trusted ~now_ms route_access request =
 
 (* The zone as it is now, read from its atomic publication; a server that has
    not published one admits no reader. *)
-let judged_now judge =
+let judged_now ~missing judge =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> false
+  | None -> missing
   | Some (zone, now_ms) ->
     (match Authz_zone.read zone with
-     | Error (_ : Authz_zone.uncertain) -> false
+     | Error (_ : Authz_zone.uncertain) -> missing
      | Ok trusted -> judge trusted (now_ms ()))
 ;;
 
@@ -38,11 +38,24 @@ let may_read { request } = function
   | (Sse.About.Keeper _ | Sse.About.Operators) as about ->
     (* A REST private read passes [Read_auth] before the Keeper rule; a stream
        admitted under [CanPlayMachine] must not skip that step. *)
-    judged_now (fun trusted now_ms ->
+    judged_now ~missing:false (fun trusted now_ms ->
       match authenticated_on ~trusted ~now_ms Route_access.Read_auth request with
       | None -> false
       | Some caller ->
         reads ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state caller about)
+;;
+
+let private_mutation_subject { request } ~keeper =
+  judged_now ~missing:None (fun trusted now_ms ->
+    match authenticated_on ~trusted ~now_ms Route_access.Read_auth request with
+    | None -> None
+    | Some caller ->
+      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+      match caller.Auth_gate.binding with
+      | Session _ when Auth_gate.is_human_member caller
+                    && Server_auth_context.check_keeper_access ~state ~caller ~scope:Private_mutate ~keeper ->
+        Keeper_connection_subject.subject_in ~state keeper
+      | Session _ | Pat _ | Service_credential _ | Player_credential _ -> None)
 ;;
 
 let reads_keeper admission ~keeper =

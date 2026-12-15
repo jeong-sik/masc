@@ -48,6 +48,11 @@ val reads_keeper : admission -> keeper:string -> bool
     keeper-events-reach-their-readers D6). A name that is not an engine
     name reads nothing. *)
 
+val private_mutation_subject : admission -> keeper:string -> string option
+(** Revalidate a browser session against the current zone for [Private_mutate].
+    Return the immutable Keeper principal from that same snapshot. A reader
+    of a shared Keeper, a PAT or an expired browser session is insufficient. *)
+
 val with_admission : admission -> (unit -> 'a) -> 'a
 (** Runs the function with [admission] bound to the current fiber and to the
     request's deferred callbacks, as [Server_request_authority.with_current]

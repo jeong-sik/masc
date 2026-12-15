@@ -310,6 +310,8 @@ let add_routes ~sw ~clock router =
           (fun state actor request reqd ->
              Server_routes_http_keeper_control.handle_keeper_tool_approval ~actor state request reqd))
 
+  |> Server_connector_inputs.add_routes
+
   (* What one Keeper is waiting on a human for. *)
   |> Server_route.get (Server_route.Tool { tool_name = "masc_ask_status" }) "/api/v1/keepers/asks" (fun state request reqd ->
          Server_routes_http_keeper_asks.handle_keeper_asks_list ~sw ~clock state request reqd)

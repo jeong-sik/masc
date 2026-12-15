@@ -66,9 +66,8 @@ let make_keeper_meta name =
   | Ok meta -> meta
   | Error err -> Alcotest.fail ("meta_of_json failed: " ^ err)
 
-(* Drive the real dashboard router with a POST carrying authenticated headers
-   and a JSON body, then return the raw HTTP response. *)
-let dispatch_post ~sw ~clock ~state ~headers ~path ~body =
+(* Drive the dashboard router and preserve the raw response. *)
+let dispatch_http ~meth ~sw ~clock ~state ~headers ~path ~body =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router =
       Server_routes_http_routes_dashboard.add_routes
@@ -88,14 +87,14 @@ let dispatch_post ~sw ~clock ~state ~headers ~path ~body =
     in
     let request_str =
       Printf.sprintf
-        "POST %s HTTP/1.1\r\n\
+        "%s %s HTTP/1.1\r\n\
          Host: 127.0.0.1:8936\r\n\
          %s\
          Content-Type: application/json\r\n\
          Content-Length: %d\r\n\
          \r\n\
          %s"
-        path extra_headers (String.length body) body
+        meth path extra_headers (String.length body) body
     in
     let bytes =
       Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
@@ -127,6 +126,9 @@ let dispatch_post ~sw ~clock ~state ~headers ~path ~body =
     Server_auth.clear_server_state ();
     Buffer.contents response_buf)
 
+let dispatch_post ~sw ~clock ~state ~headers ~path ~body =
+  dispatch_http ~meth:"POST" ~sw ~clock ~state ~headers ~path ~body
+
 let status_of_response response =
   match String.split_on_char ' ' response with
   | _ :: status :: _ -> int_of_string status
@@ -157,7 +159,7 @@ let keeper_entries_since seq =
     ~order:`Oldest_first
     ()
 
-let with_actor_test_setup f =
+let with_decision_fixture f =
   with_temp_dir (fun base_path ->
     let state = Mcp_server.For_testing.create_state ~base_path in
     let keeper = "decision-canary" in
@@ -179,7 +181,74 @@ let with_actor_test_setup f =
              in
              let actor = Masc_test_rbac_fixture.admin_actor fx in
              Eio.Switch.run (fun sw ->
-               f ~sw ~clock ~base_path ~state ~headers ~actor ~keeper)))))
+               f ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~fx)))))
+
+let with_actor_test_setup f =
+  with_decision_fixture (fun ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~fx:_ ->
+    f ~sw ~clock ~base_path ~state ~headers ~actor ~keeper)
+
+let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~fx =
+  let module Pending = Keeper_mcp_pending in
+  let module Input = Mcp_client_input in
+  let module Commit = Dashboard_observation_commit in
+  let path = "/api/v1/connector-inputs" in
+  let provider = match Keeper_oauth_declarations.find "atlassian" with
+    | Some (Declared provider) -> provider
+    | _ -> fail "Atlassian declaration missing" in
+  let worker = Masc_test_rbac_fixture.worker_headers ~origin:"http://127.0.0.1:8936" ~unsafe:true fx in
+  let list headers =
+    let reply = dispatch_http ~meth:"GET" ~sw ~clock ~state ~headers ~path ~body:"" in
+    check int "can inspect own requests" 200 (status_of_response reply);
+    Yojson.Safe.from_string (body_of_response reply) |> U.member "pending" |> U.to_list in
+  let host = Pending.host ~clock ~base_path ~keeper ~provider ~account:Keeper_oauth_account.default
+      ~tool:"approve" ~arguments:(`Assoc ["project",`String "demo"]) ~declared:(fun () -> true) |> Option.get in
+  let handler = Pending.bind host ~current:(fun () -> true) in
+  let prompt = Input.Forms [ {message="Which project?";
+      requested_schema=Yojson.Safe.from_string {|{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}|} } ] in
+  let changes = ref [] in
+  let unsubscribe = Commit.subscribe (function
+    | Commit.Workspace {base_path=owner;payload} when payload.Sse_event.Types.topic = `Connector_inputs ->
+      changes := (owner,payload.scope) :: !changes
+    | _ -> ()) in
+  Fun.protect ~finally:unsubscribe (fun () ->
+    let result, finish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      Eio.Promise.resolve finish (handler.ask ~deadline:(Monotonic_deadline.after ~seconds:30.) prompt));
+    let rec opened () = match !changes with
+      | [] when not (Eio.Promise.is_resolved result) -> Eio.Fiber.yield (); opened ()
+      | _ -> () in
+    opened ();
+    let id = match list headers with
+      | [row] -> U.member "id" row |> U.to_string
+      | _ -> fail "input was not published" in
+    let answer headers fields =
+      let body = Yojson.Safe.to_string (`Assoc (("id",`String id)::fields)) in
+      dispatch_post ~sw ~clock ~state ~headers ~path ~body in
+    let good = "response", `List [`Assoc ["action",`String "accept";"content",`Assoc ["name",`String "operator-input-value"]]] in
+    check int "another member sees no prompt" 0 (List.length (list worker));
+    check int "another member cannot answer" 409 (status_of_response (answer worker [good]));
+    let mismatch = `Assoc ["base_path",`String "/other";"masc_root",`String "/other/.masc"] in
+    check int "bound workspace" 409 (status_of_response (answer headers [good;"expected_workspace",mismatch]));
+    check int "no duplicate response" 400 (status_of_response (answer headers [good;good]));
+    check int "input must match form" 400 (status_of_response (answer headers ["response",`String "resume"]));
+    let before = latest_seq () in
+    let received = answer headers [good] in
+    check int "only the matching answer is admitted" 200 (status_of_response received);
+    check string "receipt reports recording only" "recorded"
+      (Yojson.Safe.from_string (body_of_response received) |> U.member "state" |> U.to_string);
+    check bool "the owner is attributed without the submitted value" true
+      (List.exists (fun (entry : Log.Ring.entry) ->
+         Astring.String.is_infix ~affix:id entry.message &&
+         Astring.String.is_infix ~affix:actor entry.message &&
+         not (Astring.String.is_infix ~affix:"operator-input-value" entry.message)) (keeper_entries_since before));
+    check int "single use" 409 (status_of_response (answer headers [good]));
+    check int "resolved form disappears" 0 (List.length (list headers));
+    check bool "only scoped invalidations" true
+      (!changes = [base_path, `Keeper keeper; base_path, `Keeper keeper]);
+    check bool "reply for the original caller" true
+      (match Eio.Promise.await result with
+       | Ok (Input.Replies [{action=Accept;content=Some ["name",`String "operator-input-value"]}]) -> true
+       | _ -> false))
 
 (* An ask exists to answer, so the success path — not merely a refusal — is
    what gets its responder checked. *)
@@ -636,7 +705,9 @@ let test_tool_approval_cannot_answer_a_replacement
 let () =
   run "keeper_decision_actor_log"
     [ ( "decision actor"
-      , [ test_case "ask-answer records the token owner, not the body's claim" `Quick
+      , [ test_case "MCP input is private, scoped and single-use" `Quick
+            (fun () -> with_decision_fixture test_connector_input)
+        ; test_case "ask-answer records the token owner, not the body's claim" `Quick
             (fun () ->
                with_actor_test_setup test_ask_answer_records_the_token_owner)
         ; test_case "tool-approval stamps the token owner" `Quick

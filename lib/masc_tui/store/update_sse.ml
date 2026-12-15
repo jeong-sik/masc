@@ -957,6 +957,7 @@ let apply_observation_changed ~now (m : Model.t)
   | `Ide_presence
   | `Ide_events
   | `Artifact_draft
+  | `Connector_inputs
   | `Discord_reply ->
       (m, [])
 

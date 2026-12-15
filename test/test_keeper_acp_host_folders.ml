@@ -420,7 +420,12 @@ let test_recovered_session host_switch () =
           (List.map fst calls);
         check bool "only the successful prompt owns the result time" true
           (List.assoc "session/prompt" calls <= selected_time outcome);
-        check bool "a new session settled" true (Option.is_some outcome.settled_session))))
+        (match outcome.settled_session with
+         | Some { phase = Settled { session_id; _ }; _ } ->
+           check string "the new session settled" "fresh" session_id
+         | _ -> fail "the fresh session did not settle");
+        check (option bool) "the prompt ran on a new session" (Some false)
+          (Result.get_ok outcome.result).session_resumed)))
 ;;
 
 (* A deferred tool stops the host. The agent settles its prompt with a
@@ -444,16 +449,22 @@ let test_stop_precedes_cancelled_result () =
         | Error error -> fail (Agent_core.Error.to_string error)
         | Ok { stop_reason = Runtime_agent.Yielded_to_durable_stimulus _; _ } ->
           check bool "the stopped turn settled" true (Option.is_some outcome.settled_session);
+          (* A cancel timeout also settles the turn but evicts the
+             host. A reply on the wire keeps the isolated folder. *)
+          check bool "the cancelled prompt settled on the live host" true
+            (exists (read_file cwd_marker));
           check (option (float 0.)) "no quota carried by the stop" None outcome.quota_reset_at;
           selected := Some (selected_time outcome)
         | Ok _ -> fail "lost the host stop"
       in
       let closed =
-        run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
-          ~posture:Runtime_native_tools.Native_none ~scenario:"stop" ~check_attempt
-          ~tools:[tool] ~on_official_client_tool_boundary Root_switch
+        Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"stop" ~check_attempt
+            ~tools:[tool] ~on_official_client_tool_boundary Root_switch)
       in
       check string "the stopped agent was reaped" "closed" (outcome_label closed);
+      check bool "eviction removed that host" false (exists (read_file cwd_marker));
       match !selected, events cwd_marker with
       | Some at, [ ("calling", before); ("cancelled", after) ] ->
         check bool "host stop observed before the agent received cancel" true

@@ -8,7 +8,7 @@ const code = fs.readFileSync(path.join(__dirname, "../radio/site/weather.js"), "
 const url = station => "/voice/weather-" + String(station).padStart(64, "0") + ".mp3";
 const now = Date.now() / 1000;
 const cities = [
-  { id: 108, name: "서울", lat: 37.57, lon: 126.97, celsius: 4.9, humidity: 66 },
+  { id: 108, name: "서울", lat: 37.57, lon: 126.97, celsius: 4.9, humidity: 66, audio: true },
   { id: 159, name: "부산", lat: 35.10, lon: 129.03, celsius: 7.3 },
   { id: 251, name: "고창군", lat: null, lon: null, celsius: 6.0 },
 ];
@@ -17,7 +17,7 @@ function onAir(id) {
   return {
     mode: "live", now,
     playing: {
-      kind: "spot", channel: "main", id, buffer_key: "national", audio_url: url(0),
+      kind: "spot", channel: "main", id, text: "국내 실황", buffer_key: "national", audio_url: url(0),
       weather: { observed_at: catalog.observed_at, expires_at: catalog.expires_at, intro: "지역별 날씨",
         endings: Object.fromEntries(cities.map(city => [city.id, { audio_url: url(city.id), text: city.name }])) },
     },
@@ -36,6 +36,7 @@ function listener(saved = "") {
     return nodes.get(name);
   }
   const listener = {
+    addEventListener(event, cb) { this[event] = cb; },
     document: { getElementById },
     Option: class {},
     localStorage: { getItem: () => saved, setItem(k, v) { values.set(k, v); }, removeItem(k) { values.delete(k); } },
@@ -47,7 +48,7 @@ function listener(saved = "") {
   const { configure, tune } = listener.RadioWeather;
   configure(catalog);
   return {
-    requests, values, configure,
+    requests, values, configure, getElementById, events: listener,
     locate: () => getElementById("weather-locate").click(),
     pick(id) {
       const select = getElementById("weather-city");
@@ -81,7 +82,7 @@ test("one user action finds the closest reported station and stores only its cod
   const live = page.air(8);
   assert.equal(live.audio_url, url(108));
   assert.equal(live.text, "지역별 날씨 서울");
-  assert.equal(live.buffer_key, undefined);
+  assert.equal(page.events.RadioWeather.nationalFor(live).url, url(0));
   page.pick(159);
   assert.equal(page.air(8).audio_url, url(108));
   assert.equal(page.air(9).audio_url, url(159));
@@ -119,4 +120,39 @@ test("overseas, unavailable, expired and off-air data cannot replace the nationa
     s => { s.continuity = true; },
     s => { s.mode = "rehearsal"; },
   ]) assert.equal(returning.air(6, edit).audio_url, url(0));
+});
+
+test("preference withdrawal elsewhere cancels the pending lookup and resets the next broadcast", () => {
+  for (const key of ["radio.weather.station.1", null]) {
+    const page = listener("159");
+    assert.equal(page.air(1).audio_url, url(159));
+    page.locate();
+    page.events.storage({ key, newValue: null });
+    page.requests[0].ok({ coords: { latitude: 37.57, longitude: 126.97 } });
+    assert.equal(page.air(1).audio_url, url(159));
+    assert.equal(page.air(2).audio_url, url(0));
+    assert.equal(page.values.size, 0);
+  }
+});
+
+test("a corrected reading with the same timestamp replaces the old temperature and local coverage", () => {
+  const page = listener("108");
+  const earlier = page.getElementById("weather-observation").textContent;
+  const revised = cities.map(row => ({ ...row, celsius: 2.2, audio: false }));
+  page.configure({ ...catalog, readings: revised });
+  assert.notEqual(page.getElementById("weather-observation").textContent, earlier);
+  assert.ok(page.getElementById("weather-now").textContent.includes("2.2"));
+});
+
+test("a regional failure restores both the latest transcript and the national file for that segment", () => {
+  const page = listener("108");
+  const first = page.air(1);
+  const next = page.air(1);
+  const original = page.events.RadioWeather.nationalFor(first);
+  original.restore();
+  assert.equal(next.text, "국내 실황");
+  assert.equal(page.air(1).audio_url, url(0));
+  assert.equal(page.air(2).audio_url, url(108));
+  original.restore();
+  assert.equal(page.air(2).audio_url, url(108));
 });

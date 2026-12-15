@@ -57,8 +57,9 @@ class Edition:
     def catalog(self) -> dict:
         return {
             "observed_at": self.report.observed, "expires_at": self.report.expires,
-            "source": URL, "regional_audio": bool(self.alternatives),
-            "readings": [r.public() for r in self.report.readings.values()],
+            "source": URL,
+            "readings": [dict(r.public(), audio=str(r.station) in self.alternatives)
+                         for r in self.report.readings.values()],
         }
 
     def on_air(self) -> dict:
@@ -72,6 +73,7 @@ class Edition:
 
 class WeatherDesk:
     def __init__(self):
+        self.home: Path | None = None
         self.channels = frozenset()
         self.latest: Edition | None = None
         self.previous: Edition | None = None
@@ -83,6 +85,14 @@ class WeatherDesk:
             self.next_check = 0.0
             if not channels:
                 self.latest = self.previous = None
+
+    def _reconcile(self):
+        if self.home is not None:
+            try:
+                self.configure(enabled_channels(self.home))
+            except (ValueError, OSError, TypeError):
+                self.configure(frozenset())
+                raise
 
     def catalog(self, channel: str, now: float):
         if channel not in self.channels:
@@ -101,6 +111,14 @@ class WeatherDesk:
         return None
 
     def fill(self, store, channel: str, now: float, remaining: float | None):
+        if not self.channels:
+            return None
+        # A station may withdraw an edition while the voice batch for the
+        # next hour is still rendering. Recheck before a new playout.
+        try:
+            self._reconcile()
+        except (ValueError, OSError, TypeError):
+            return None
         edition = self.latest
         if channel not in self.channels or not edition or not edition.current(now):
             return None
@@ -113,14 +131,11 @@ class WeatherDesk:
         return clip
 
     async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=prepare):
+        self.home = home
         now = air.clock()
         if self.previous and not self.previous.current(now):
             self.previous = None
-        try:
-            self.configure(enabled_channels(home))
-        except (ValueError, OSError, TypeError):
-            self.configure(frozenset())
-            raise
+        self._reconcile()
         if now < self.next_check or not self.channels or air.store.mode() != PlaybackMode.LIVE:
             return
         if not air.breaks or air.breaks.suspended:
@@ -128,19 +143,21 @@ class WeatherDesk:
         if not any(c.enabled and c.id in self.channels for c in air.config.station.channels):
             return
         self.next_check = now + 120
+        requested = self.channels
         raw = await fetch()
         report = parse_observations(raw, air.clock())
         if self.latest and report.observed <= self.latest.report.observed:
             return
 
         def eligible():
+            self._reconcile()
             return (report.observed <= air.clock() < report.expires and air.store.mode() == PlaybackMode.LIVE
-                    and self.channels == enabled_channels(home))
+                    and self.channels == requested)
 
         if not eligible():
             return
         audio = await render(air.voice, report, eligible)
-        if not audio or not eligible():
+        if not eligible() or not audio:
             return
         self.previous, self.latest = self.latest, Edition.build(report, audio)
         self.next_check = report.observed + 3600

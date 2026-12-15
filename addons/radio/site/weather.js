@@ -10,9 +10,11 @@
   const status = byId("weather-status");
   let version = 0;
   let data = null;
+  let revision = null;
   let chosen = "";
   let expires = 0;
   let selectedAtStart = null;
+  const national = new WeakMap();
   try {
     const saved = localStorage.getItem(key);
     if (/^[0-9]{2,3}$/.test(saved)) chosen = saved;
@@ -39,7 +41,7 @@
       if (city) {
         if (city.sky) detail += " · " + city.sky;
         if (Number.isFinite(city.humidity)) detail += " · 습도 " + city.humidity + "%";
-        if (data.regional_audio) {
+        if (city.audio) {
           detail += ". 다음 날씨 시간에 전국 소식에 이어 " + city.name + " 날씨를 들려드립니다.";
         } else {
           detail += ". 현재 음성은 전국 소식만 들을 수 있습니다.";
@@ -57,16 +59,24 @@
     status.hidden = !message;
   }
 
-  function choose(id, message) {
+  function choose(id, message, remember = true) {
     version += 1;
-    locate.disabled = false;
+    locate.disabled = !data?.readings.length;
     chosen = id;
-    try {
-      if (id) localStorage.setItem(key, id);
-      else localStorage.removeItem(key);
-    } catch (_) {}
+    if (remember) {
+      try {
+        if (id) localStorage.setItem(key, id);
+        else localStorage.removeItem(key);
+      } catch (_) {}
+    }
     display(message);
   }
+
+  window.addEventListener("storage", event => {
+    if (event.key !== key && event.key !== null) return;
+    if (event.storageArea && event.storageArea !== localStorage) return;
+    choose(/^[0-9]{2,3}$/.test(event.newValue) ? event.newValue : "", "", false);
+  });
 
   function distance(lat, lon, city) {
     const rad = Math.PI / 180;
@@ -109,8 +119,9 @@
   });
 
   function configure(report) {
-    if (report && data && report.observed_at === data.observed_at && report.expires_at === data.expires_at
-        && report.regional_audio === data.regional_audio && report.readings.length === data.readings.length) return;
+    const next = report && JSON.stringify(report);
+    if (report && data && next === revision) return;
+    revision = next;
     clearTimeout(expires);
     version += 1;
     locate.disabled = false;
@@ -140,14 +151,31 @@
     if (!selectedAtStart || selectedAtStart.id !== item.id || selectedAtStart.channel !== item.channel) {
       selectedAtStart = { id: item.id, channel: item.channel, code: chosen };
     }
+    if (national.has(item)) return;
     const city = item.weather.endings?.[selectedAtStart.code];
     if (!city || !/^\/voice\/weather-[0-9a-f]{64}\.mp3$/.test(city.audio_url)
+        || !/^\/voice\/weather-[0-9a-f]{64}\.mp3$/.test(item.audio_url)
         || !(item.weather.observed_at <= snapshot.now && snapshot.now < item.weather.expires_at)) return;
+    const turn = selectedAtStart;
+    const original = { url: item.audio_url, text: item.text };
+    turn.latest = item;
+    national.set(item, {
+      url: original.url,
+      restore() {
+        if (turn !== selectedAtStart) return;
+        turn.code = "";
+        const caption = byId("np-text");
+        if (caption?.textContent === item.text) caption.textContent = original.text;
+        for (const seg of [item, turn.latest]) {
+          seg.audio_url = original.url;
+          seg.text = original.text;
+          national.delete(seg);
+        }
+      },
+    });
     item.audio_url = city.audio_url;
     item.text = item.weather.intro + " " + city.text;
-    // The preloaded national file has a different final sentence.
-    delete item.buffer_key;
   }
 
-  window.RadioWeather = { configure, tune };
+  window.RadioWeather = { configure, tune, nationalFor: item => national.get(item) };
 })();

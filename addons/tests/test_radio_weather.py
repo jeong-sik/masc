@@ -12,7 +12,7 @@ ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
-from models import LiveConfig, PlaybackMode
+from models import LiveConfig, PlaybackMode, ReplyDecision
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -184,6 +184,41 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
 
+    async def test_a_report_must_leave_room_for_the_guest_at_handover(self):
+        source = CONFIG.replace('hosts = ["host-a"]', 'hosts = ["host-a"]\npanelists = ["guest"]')
+        source = source.replace('default_host = "host-a"', '''default_host = "host-a"
+[[channels.shows]]
+index = 0
+start_hour = 14
+end_hour = 15
+title = "Conversation"
+host = "host-a"
+panelists = ["guest"]''')
+        (self.home / "station.toml").write_text(source)
+        self.config.reload_strict()
+        folder = self.db.audio_dir
+
+        class Speaker:
+            async def synthesize(self, speaker, text, **options):
+                name = f"voice_{speaker}.mp3"
+                (folder / name).write_bytes(b"ID3" + bytes(512))
+                return name, 8.0
+
+        self.air.voice = Speaker()
+        self.now = AT + 3600 - 29
+        await self.update()
+        turn = await self.air.speak(actor="host-a", channel="main", text="Which scene?",
+                                    ask_guest="guest", consent=True)
+        self.now += 8
+        await self.air.tick()
+        self.now += 0.1
+        await self.air.panel_reply(actor="guest", ask_id=turn["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.ACCEPT, text="The last one.", consent=True)
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.db.current_segment("main")["speaker"], "guest")
+        self.assertFalse(self.db.weather_aired("main", AT + VALID_FOR))
+
     async def test_old_data_expires_during_failed_refresh(self):
         await self.update()
         self.now = AT + VALID_FOR - 19
@@ -193,6 +228,31 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
         self.now += 19
         self.assertFalse(self.desk.catalog("main", self.now)["readings"])
+
+    async def test_available_regional_endings_are_reported_individually(self):
+        await self.update()
+        cities = self.desk.catalog("main", self.now)["readings"]
+        self.assertEqual([r["id"] for r in cities if r["audio"]], [108])
+
+    async def test_withdrawing_a_channel_during_the_next_render_also_withdraws_unplayed_weather(self):
+        await self.update()
+        self.assertIsNotNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now = AT + 3600
+        self.fetch.return_value = table(15)
+        def withdraw(voice, report, eligible):
+            (self.home / "weather.json").unlink()
+            self.assertFalse(eligible())
+            return None
+        self.render.side_effect = withdraw
+        await self.update()
+        await self.air.tick()
+        self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
+
+    async def test_an_unreadable_weather_configuration_retires_a_prepared_report(self):
+        await self.update()
+        (self.home / "weather.json").write_text("broken")
+        await self.air.tick()
+        self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
 
     async def test_new_observation_preserves_the_current_ending(self):
         await self.update()

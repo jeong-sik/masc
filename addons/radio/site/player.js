@@ -375,7 +375,7 @@
     if (seg && (seg.kind === "voice" || seg.kind === "spot") && VOICE_PATH_RE.test(seg.audio_url)) {
       snapshot.download = reuse ? previous.download
         : downloadVoice(seg.audio_url, playbackClock(seg, snapshot.received, snapshot.drift),
-            updateVoiceBuffer(data, seg, snapshot.drift));
+            window.RadioWeather?.nationalFor(seg) ? null : updateVoiceBuffer(data, seg, snapshot.drift));
     }
     turn.next = snapshot;
     if (turn.confirm) turn.confirm(true);
@@ -1993,7 +1993,7 @@
     }, bytes => decodeAudioCompat(audioCtx, bytes));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, musicIntro = null, bus = "music") {
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, musicIntro = null, bus = "music", national = null) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -2001,19 +2001,31 @@
     if (!ctx) return;
     const turn = fromStart ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
     continuousVoice = turn;
-    const cacheKey = `${activeSegId}:${url}`;
-    let decoded = getCachedVoiceBuffer(cacheKey);
-    if (!decoded) {
-      const download = prepared || downloadVoice(url, clock, buffered);
+    const currentTurn = () => mySeq === seq && tuned && (!turn || turn === continuousVoice);
+    async function decode(source, pending, sealed) {
+      const cacheKey = `${activeSegId}:${source}`;
+      const cached = getCachedVoiceBuffer(cacheKey);
+      if (cached) return cached;
+      const download = pending || downloadVoice(source, clock, sealed);
       voiceAbort = download.controller;
       const buf = await download.bytes;
       if (voiceAbort === download.controller) voiceAbort = null;
-      if (mySeq !== seq || !tuned) return;
+      if (!currentTurn()) return null;
       if (!buf) throw new Error("Voice unavailable");
-      decoded = await decodeAudioCompat(ctx, buf);
-      if (mySeq !== seq || !tuned || (turn && turn !== continuousVoice)) return;
-      setCachedVoiceBuffer(cacheKey, decoded);
+      const voice = await decodeAudioCompat(ctx, buf);
+      if (!currentTurn()) return null;
+      setCachedVoiceBuffer(cacheKey, voice);
+      return voice;
     }
+    let decoded;
+    try {
+      decoded = await decode(url, prepared, national ? null : buffered);
+    } catch (err) {
+      if (!national || !currentTurn() || awaitingFirstSnapshot || clock.position() >= clock.end) throw err;
+      national.restore();
+      decoded = await decode(national.url, null, buffered);
+    }
+    if (!decoded || !currentTurn()) return;
 
     // A tab may have returned during download, decryption or decoding.
     // Keep the decoded bytes but never start from an unconfirmed poll.
@@ -3269,7 +3281,8 @@
           joined: previous && stamp && previous.channel === stamp.channel && previous.id !== seg.id
             && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position() - tuneWait,
         };
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, musicIntro, bus).catch(() => {
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download,
+          buffered, panelHandoff, musicIntro, bus, window.RadioWeather?.nationalFor(seg)).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (route?.signal) {

@@ -1005,6 +1005,40 @@ test("an automatic resync in trailing silence leaves completed speech alone", as
   assert.equal(starts.length, 1);
 });
 
+test("unavailable local weather falls back to its national file only while tuned to that bulletin", async () => {
+  for (const outcome of ["recover", "stop", "expire"]) {
+    const requests = [];
+    const local = "/voice/weather-regional.mp3";
+    const fallback = { url: "/voice/weather-national.mp3", restore() { this.restored = true; } };
+    let failed;
+    const { radio, starts, decodes, advance } = receiver({
+      RadioWeather: { nationalFor: seg => seg?.audio_url === local ? fallback : null },
+      fetch: async url => {
+        requests.push(url);
+        if (url === local) return new Promise(resolve => { failed = () => resolve({ ok: false, status: 404 }); });
+        return { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
+      },
+    });
+    radio.sync(station(10, { ...voice(20, 4), kind: "spot", audio_url: local }));
+    await flush();
+    if (outcome === "stop") radio.toggleTune();
+    advance(outcome === "expire" ? 18 : 2);
+    failed();
+    await flush();
+    if (outcome === "recover") {
+      assert.deepEqual(requests, [local, fallback.url]);
+      assert.ok(fallback.restored);
+      decodes.shift()(speech(20));
+      await flush();
+      assert.equal(starts.length, 1);
+      assert.ok(starts[0].offset >= 5.9);
+    } else {
+      assert.deepEqual(requests, [local]);
+      assert.equal(starts.length, 0);
+    }
+  }
+});
+
 test("an active voice can recover before the next event, but expiry and stopping retire the retry", async () => {
   for (const outcome of ["retry", "stop", "expire", "failed"]) {
     const timers = new Set();

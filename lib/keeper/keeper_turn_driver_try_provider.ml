@@ -274,15 +274,15 @@ let read_keeper_continuity ~config ~keeper_name ~trace_id ~openings =
     session/checkpoint, Eio primitives, callbacks, and event bus. *)
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }
-  | Completion_review
+  | Sessionless of Keeper_request_source.sessionless
 
 let input_trace_id = function
   | Keeper_history { trace_id; _ } -> Some trace_id
-  | Completion_review -> None
+  | Sessionless _ -> None
 
 let input_continuity = function
   | Keeper_history { continuity; _ } -> Some continuity
-  | Completion_review -> None
+  | Sessionless _ -> None
 
 (* What a turn does once a request it sent passes the input limit (RFC
    turn-rolls-over-when-one-turn-overflows-the-window, D8). *)
@@ -1378,7 +1378,7 @@ let new_attempt_state (ctx : try_provider_ctx) =
   ; ledger_unread =
       ref
         (match ctx.request_input with
-         | Completion_review -> false
+         | Sessionless _ -> false
          | Keeper_history _ -> true)
   ; current_turn_results = ref Current_turn_verbatim
   ; current_turn_demotion = ref None
@@ -1399,7 +1399,7 @@ let new_attempt_state (ctx : try_provider_ctx) =
   ; compaction_anchor =
       ref
         (match ctx.request_input with
-         | Completion_review -> None
+         | Sessionless _ -> None
          | Keeper_history _ ->
            load_persisted_compaction_anchor
              ~base_path:ctx.base_path ~keeper_name:ctx.keeper_name)
@@ -1661,7 +1661,7 @@ let past_max_context
    operation retains its checkpoint and stays open under the same operation id.
    The probe the turn brought decides first: a deferred result, a terminal tool
    or a wait for a receipt ends the turn as it does now. No count, no declared
-   limit, or a count equal to the limit closes nothing. A completion review has
+   limit, or a count equal to the limit closes nothing. A sessionless input has
    no Keeper history and no next turn, and a run with no lane continuation has
    no next turn, so neither rolls over.
 
@@ -1685,7 +1685,7 @@ let closing_at_input_limit
   : Runtime_agent.cooperative_yield_probe option
   =
   match request_input, past_input_limit, probe with
-  | Completion_review, (Rolls_over | Runs_to_size_refusal), (Some _ | None)
+  | Sessionless _, (Rolls_over | Runs_to_size_refusal), (Some _ | None)
   | Keeper_history _, Runs_to_size_refusal, (Some _ | None)
   | Keeper_history _, Rolls_over, None -> probe
   | Keeper_history _, Rolls_over, Some probe ->
@@ -2717,7 +2717,7 @@ let bounded_model_input_projection
     -> (Llm_provider.Types.message list, Agent_core.Error.t) result
   =
   match ctx.request_input with
-  | Completion_review ->
+  | Sessionless _ ->
     (fun messages ->
        let open Result.Syntax in
        let* messages =
@@ -4180,7 +4180,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
   let config_result =
     Result.bind config_result (fun config ->
       let retained = match ctx.request_input with
-        | Completion_review -> Ok None
+        | Sessionless _ -> Ok None
         | Keeper_history _ ->
           Keeper_client_tool_outbox.run_carrier_load state.retained_results
           |> Result.map Option.some
@@ -4265,7 +4265,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
     let rungs =
       match ctx.request_input with
       | Keeper_history { continuity; _ } -> Some (history_rungs ctx ~state ~continuity)
-      | Completion_review -> None
+      | Sessionless _ -> None
     in
     (* A request before the run's checkpoint stage has no next candidate: the
        ladder answers its refusal by sending the attempt again. A request
@@ -5039,7 +5039,7 @@ let run_try_provider_with_history_recovery
     Keeper_client_tool_outbox.run_carrier_reprojection state.retained_results
       ~then_:on_memory_capacity_refusal in
   match ctx.request_input with
-  | Completion_review ->
+  | Sessionless _ ->
     run_try_provider_attempt ?continuation_checkpoint ~state ctx candidate
   | Keeper_history { continuity; _ } ->
   let checkpoint_after = ref None in

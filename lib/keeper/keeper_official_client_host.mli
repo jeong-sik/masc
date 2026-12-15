@@ -731,7 +731,7 @@ val start_range_projection :
     and [on_carried_front] are called only after [finish] returns [Ok], so a
     refused input publishes no range. Both keep the range's durable-history
     coordinates: what [finish] appends, such as a Gate replay reference,
-    never becomes a front. A [Completion_review] input is [finish] alone.
+    never becomes a front. A [Sessionless] input is [finish] alone.
 
     A [Keeper_history] input measures its messages with
     {!measure_message_bytes} through the table of the Keeper registered under
@@ -846,10 +846,10 @@ val project_turn_history :
 
 type arrived_stimuli_source =
   | Arrived_stimuli_disabled
-      (** Do not read Keeper arrived stimuli. Used for program-owned turns such
-          as {!Keeper_request_source.Completion_review}, which run under a
-          disposable scratch root with no Keeper readership metadata or inbound
-          stimulus queue, and for prevalidation. *)
+      (** Do not read Keeper arrived stimuli. Used for
+          {!Keeper_request_source.Sessionless} turns, which read no Keeper
+          readership metadata or inbound stimulus queue (a completion review
+          runs under a disposable scratch root), and for prevalidation. *)
   | Arrived_stimuli_from_workspace
       (** Read pending queue rows through {!Keeper_arrived_stimuli_reader.read}
           for [base_path] and [keeper_name] when [base_path] is present. *)
@@ -858,7 +858,7 @@ type arrived_stimuli_source =
       (** Use an explicit reader instead of resolving [base_path]. *)
 
 val arrived_stimuli_of_input_source : Keeper_request_source.t -> arrived_stimuli_source
-(** Map {!Keeper_request_source.Completion_review} to
+(** Map {!Keeper_request_source.Sessionless} to
     {!Arrived_stimuli_disabled} and {!Keeper_request_source.Keeper_history} to
     {!Arrived_stimuli_from_workspace}. *)
 
@@ -929,9 +929,9 @@ val dynamic_tools :
     [keeper_name], the reader the Agent Core post-tool round uses, so both
     previews withhold the Board rows the Keeper cannot read now.
     {!Arrived_stimuli_disabled} omits arrived-row projection altogether so
-    program-owned {!Keeper_request_source.Completion_review} turns do not
-    resolve their disposable scratch root through {!Workspace.default_config}
-    or read nonexistent Keeper readership metadata. {!Arrived_stimuli_reader}
+    {!Keeper_request_source.Sessionless} turns do not resolve their root through
+    {!Workspace.default_config} or read nonexistent Keeper readership
+    metadata. {!Arrived_stimuli_reader}
     supplies a caller-owned reader directly. Required rather than optional so
     every official-client lane chooses explicitly from its
     {!Keeper_request_source.t}. The

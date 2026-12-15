@@ -666,7 +666,8 @@ val run_named :
     final model-input projection. Agent Core acknowledges the exact snapshot
     only after an accepted, newly observed completed response and a successful
     caller-owned assistant checkpoint save. With no checkpoint sink the
-    results stay retained. Completion-review requests do not consume them.
+    results stay retained. Sessionless requests (a completion review, a Slack
+    guest walk) do not consume them.
     MASC drives the runtime FSM directly: resolves runtime providers,
     resolves each candidate's model temperature before trying it with AGENT_CORE, and
     asks [Runtime_attempt_fsm.should_try_next] on failure.

@@ -1018,7 +1018,7 @@ let start_range_projection ~input_source ?argument_projection
     ~runtime_id ~finish messages =
   let messages = Runtime_model_input_tail_window.for_compaction_replay messages in
   match input_source with
-  | Keeper_request_source.Completion_review -> finish messages
+  | Keeper_request_source.Sessionless _ -> finish messages
   | Keeper_request_source.Keeper_history _ ->
   (* One walk of the Keeper's table per Start projection: the plan, the
      capacity cut and the range's bytes below all measure through it. The
@@ -2327,7 +2327,7 @@ type arrived_stimuli_source =
       (unit -> (Keeper_event_queue_state.pending_selection list, string) result)
 
 let arrived_stimuli_of_input_source = function
-  | Keeper_request_source.Completion_review -> Arrived_stimuli_disabled
+  | Keeper_request_source.Sessionless _ -> Arrived_stimuli_disabled
   | Keeper_request_source.Keeper_history _ -> Arrived_stimuli_from_workspace
 ;;
 

@@ -1273,7 +1273,7 @@ let test_an_unknown_turn_start_carries_the_newest_atom () =
 let test_completion_projection_failure_prevents_native_request () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
   let refusal = Agent_core.Error.Internal "explicit completion projection refusal" in
-  let attempt = run ~input_source:Keeper_request_source.Completion_review
+  let attempt = run ~input_source:Keeper_request_source.(Sessionless Completion_review)
       ~model_input_projection:(fun _ -> Error refusal)
       ~instructions:"Review the supplied evidence." ~world:"" () in
   (match attempt.Keeper_codex_runtime.outcome.result with

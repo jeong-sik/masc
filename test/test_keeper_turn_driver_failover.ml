@@ -1372,7 +1372,7 @@ let h5_project_for_text_only ?project_media ~goal_blocks () =
       | None -> Alcotest.fail "missing runtime primary.text_model"
     in
     let projected =
-      Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+      Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
         ?project_media
         ~project_images:
           (Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store
@@ -1768,7 +1768,7 @@ let test_h5_document_declaration_controls_every_input_surface () =
         let history = [message ~role:Agent_core.Types.Tool [h5_nested_media [original]]] in
         let checkpoint = { (checkpoint_with_session_id "document-capabilities") with messages = history } in
         let calls = ref 0 in
-        let view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+        let view = Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
           ~project_media:(h5_projector
             ~read:(h5_reader_counting calls ~answer:(Ok h5_fact_document)) ())
           ~project_images:(fun ~mode:_ _ -> Alcotest.fail "document-only input invoked image projection")
@@ -1810,7 +1810,7 @@ let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
         (caps.supports_image_input && caps.supports_audio_input && caps.supports_document_input
          && not caps.supports_multimodal_inputs);
       let calls = ref 0 in
-      let view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+      let view = Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
         ~project_media:(h5_projector ~read:(fun ~kind:_ ~media_type:_ ~bytes ->
           incr calls; Ok bytes) ())
         ~project_images:(Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store
@@ -1863,7 +1863,7 @@ let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
   with_runtime_config (h5_runtime_with_document_capabilities ~document:true ~multimodal:true)
     (fun () ->
       let runtime = Option.get (Runtime.get_runtime_by_id "media.test_model") in
-      let view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+      let view = Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
         ~project_media:(fun ~needs_projection:_ _ -> Alcotest.fail "capable fallback projected original media")
         ~project_images:(fun ~mode:_ _ -> Alcotest.fail "capable fallback projected original images")
         ~keeper_name:"mixed-capabilities" ~runtime_id:runtime.id
@@ -2310,7 +2310,7 @@ let test_h5_non_pdf_documents_are_read_on_a_document_runtime () =
        | Error _ -> ()
        | Ok () -> Alcotest.fail "the capability gate admitted an unread DOCX");
       let view = Media.admit
-        ~input_source:Masc.Keeper_request_source.Completion_review
+        ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
         ~project_media:(h5_projector ~read:h5_read_bytes ())
         ~media_store:test_media_store
         ~project_images:(fun ~mode:_ _ -> Alcotest.fail "no image to project")
@@ -2436,7 +2436,7 @@ let test_attempt_input_is_projected_per_runtime () =
     let project runtime_id =
       let events = ref [] in
       let projected =
-        Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+        Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
           ~project_images
           ~keeper_name:"per-attempt-projection"
           ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -2520,7 +2520,7 @@ let test_media_rows_keep_their_fields_in_the_public_view () =
     let public_row ?project_media ~status ~project_images goal_blocks =
       let events = ref [] in
       ignore
-        (Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+        (Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
            ?project_media ~project_images
            ~keeper_name:"media-row-public-view"
            ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -2608,7 +2608,7 @@ let test_image_fallback_checkpoint_keeps_canonical_prefix () =
       Masc.Keeper_vision_ingest.fallback_projector ~media_store:test_media_store ~keeper_name:"image-checkpoint" ()
     in
     let project ?(goal_blocks = Some [ image ]) runtime_id =
-      Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+      Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
         ~project_images ~keeper_name:"image-checkpoint"
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~goal_blocks ~goal_metadata:[] ~initial_messages:history
@@ -2669,7 +2669,7 @@ let test_current_image_checkpoint_survives_text_fallback () =
     let goal_metadata =
       Masc.Keeper_input_speaker.metadata
         (Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner) in
-    let text_view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+    let text_view = Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
         ~project_images ~keeper_name:"current-image-checkpoint"
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~goal_blocks:(Some canonical_blocks) ~goal_metadata ~initial_messages:history
@@ -2746,7 +2746,7 @@ let test_current_image_checkpoint_survives_text_fallback () =
       match Agent_core.Checkpoint.of_json (Agent_core.Checkpoint.to_json restored) with
       | Ok checkpoint -> checkpoint
       | Error error -> Alcotest.fail (Agent_core.Error.to_string error) in
-    let native_view = Media.admit ~input_source:Masc.Keeper_request_source.Completion_review ~media_store:test_media_store
+    let native_view = Media.admit ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~media_store:test_media_store
         ~project_images ~keeper_name:"current-image-checkpoint"
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~goal_blocks:(Some [ Agent_core.Types.Text "inspect the earlier picture again" ]) ~goal_metadata:[]

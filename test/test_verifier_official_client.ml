@@ -144,7 +144,7 @@ candidates = ["forbidden.verifier", "official.verifier"]
   if mode = "valid" then (
     let tool = Agent_core.Tool.create ~name:"report_review_verdict" ~description:"Required verifier callback"
       ~parameters:[] (fun _ -> fail "an arbitrary transform must be refused before tool dispatch") in
-    let refused = Keeper_turn_driver.run_named ~input_source:Masc.Keeper_request_source.Completion_review ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:"official.verifier"
+    let refused = Keeper_turn_driver.run_named ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:"official.verifier"
       ~keeper_name:"arbitrary-transform-probe" ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~goal:"Reject the unsupported transform." ~system_prompt:"Explicit verifier contract."
       ~tools:[tool] ~agent_core_tools:[tool] ~output_contract:Keeper_turn_driver.Tool_verdict

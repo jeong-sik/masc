@@ -152,7 +152,7 @@ let latest_ring_seq () =
 
 let test_completion_review_disables_arrived_stimuli () =
   let source_is_disabled =
-    match Host.arrived_stimuli_of_input_source Keeper_request_source.Completion_review with
+    match Host.arrived_stimuli_of_input_source Keeper_request_source.(Sessionless Completion_review) with
     | Host.Arrived_stimuli_disabled -> true
     | Host.Arrived_stimuli_from_workspace | Host.Arrived_stimuli_reader _ -> false
   in
@@ -178,7 +178,7 @@ let test_completion_review_disables_arrived_stimuli () =
       Eio.Switch.run @@ fun result_scope ->
       let tool =
         project
-          ~arrived_stimuli:(Host.arrived_stimuli_of_input_source Keeper_request_source.Completion_review)
+          ~arrived_stimuli:(Host.arrived_stimuli_of_input_source Keeper_request_source.(Sessionless Completion_review))
           ~result_scope
           ~base_path
       in
@@ -200,7 +200,7 @@ let test_completion_review_disables_arrived_stimuli () =
   Eio.Switch.run @@ fun result_scope ->
   let tool =
     project
-      ~arrived_stimuli:(Host.arrived_stimuli_of_input_source Keeper_request_source.Completion_review)
+      ~arrived_stimuli:(Host.arrived_stimuli_of_input_source Keeper_request_source.(Sessionless Completion_review))
       ~result_scope
       ~base_path
   in

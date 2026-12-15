@@ -3768,7 +3768,7 @@ let run_without_lifecycle
            ~created_at:(Time_compat.now ())
            ~after_append)
     | Keeper_request_source.Keeper_history _, None
-    | Keeper_request_source.Completion_review, (Some _ | None) -> ()
+    | Keeper_request_source.Sessionless _, (Some _ | None) -> ()
   in
   (* The exact range and receipt form sent by a fresh session can differ
      from the planned start or resume. Compaction invalidates either set. *)
@@ -4281,7 +4281,7 @@ let run
            then false
            else (
              match input_source with
-             | Keeper_request_source.Completion_review -> false
+             | Keeper_request_source.Sessionless _ -> false
              | Keeper_request_source.Keeper_history _ ->
                Keeper_official_client_attempt.Effect_cell.read effect_cell
                = Keeper_provider_attempt_effect.No_effect_observed))

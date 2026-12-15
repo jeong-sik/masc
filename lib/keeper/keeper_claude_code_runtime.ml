@@ -2205,7 +2205,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
         ~starting_capacity:unbounded_model_input_capacity_bytes
         ~same_run_retry_authorized:(fun () ->
           match input_source with
-          | Keeper_request_source.Completion_review -> false
+          | Keeper_request_source.Sessionless _ -> false
           | Keeper_request_source.Keeper_history _ -> !context_overflow_retry_safe)
         ~shrink_capacity:(fun ~capacity ~default_capacity:_ ->
           Capacity.retry_capacity ~capacity !observed_capacity)

@@ -1927,10 +1927,11 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
                  ~origin:(Host.tool_result_origin continuation_channel) receipt in
              (* The receipt is committed even if notification cannot commit.
                 Startup and the existing maintenance pulse rediscover it.
-                Completion_review runs in a disposable scratch workspace with
-                no Keeper heartbeat loop to wake. *)
+                A sessionless input runs in a disposable workspace (a base
+                path and name no Keeper owns) with no Keeper heartbeat loop
+                to wake. *)
              (match input_source with
-              | Keeper_request_source.Completion_review -> ()
+              | Keeper_request_source.Sessionless _ -> ()
               | Keeper_request_source.Keeper_history _ ->
                 (match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
                  | Ok () -> ()
@@ -2448,7 +2449,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
          error instead ([recovery_failure_of_attempt]). *)
       ~same_run_retry_authorized:(fun () ->
         (match input_source with
-         | Keeper_request_source.Completion_review -> false
+         | Keeper_request_source.Sessionless _ -> false
          | Keeper_request_source.Keeper_history _ -> true)
         && Option.is_none official_client_continuation
         && Keeper_provider_attempt_effect.allows_same_turn_retry

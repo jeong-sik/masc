@@ -5825,7 +5825,7 @@ let test_the_rollover_closes_nothing_it_cannot_count () =
        completes "no declared window, no rollover" ~max_context:None
          [ Some 380_000; Some 401_000 ];
        completes "a completion review does not roll over"
-         ~request_input:Try_provider.Completion_review ~max_context:(Some 400_000)
+         ~request_input:(Try_provider.Sessionless Masc.Keeper_request_source.Completion_review) ~max_context:(Some 400_000)
          [ Some 380_000; Some 401_000 ];
        (* A run with no lane continuation has no next turn to hand off to. *)
        completes "a run with no lane continuation does not roll over"

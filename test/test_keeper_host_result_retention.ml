@@ -1530,7 +1530,7 @@ let test_completion_review_retained_media_is_not_read () = with_workspace (fun b
   let projector, _ = retained_reader base_path
     (fun ~kind:_ ~media_type:_ ~bytes:_ -> fail "review cannot read retained media") in
   let read_media = Keeper_turn_media.retained_media_reader
-    ~input_source:Keeper_request_source.Completion_review projector in
+    ~input_source:Keeper_request_source.(Sessionless Completion_review) projector in
   check bool "review has no retained reader" true (Option.is_none read_media);
   let snapshot = load base_path in
   let expected = String.concat "\n\n" (Outbox.developer_context snapshot) in

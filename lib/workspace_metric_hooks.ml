@@ -381,7 +381,7 @@ let install () =
           match review_root with
           | Error _ as error -> error
           | Ok review_root -> Keeper_turn_driver_wrappers.run_named_with_masc_tools
-            ~input_source:Keeper_request_source.Completion_review
+            ~input_source:Keeper_request_source.(Sessionless Completion_review)
             ~raw_trace:None
             ~runtime_id:evaluator_runtime
             ~on_selected_runtime:(fun runtime_id -> selected_runtime_id := Some runtime_id)

@@ -366,27 +366,27 @@ type viewer =
 - 일반 턴에서 결과를 소비하면 처음 읽었을 때와 수신을 확인할 때의 소유권을 대조해요. 그 사이에 새 대기가 생겼다면 결과를 남겨요. 조회 전용 읽기는 수신 확인 권한을 주지 않아요. 같은 프로세스에서 같은 저널 경로로 대기를 등록하고 수신을 확인한다는 전제가 있어요.
 - 재시작 시에는 저장된 continuation을 확인해요. claim 직후 체크포인트가 남아 있으면 다시 큐에 넣어요. resume으로 이미 소비했고 대체할 continuation이 없으면 중복 실행하지 않아요. 다른 승인 대기나 재시도 시각도 개별적으로 확인해요.
 
-### 8.5 이전 유한 모델의 측정 기록
+### 8.5 설계 당시의 반례와 도달 예제
 
 아래 수치는 작업 2개, 요청 2개, 재시작 최대 1회와 순찰 최대 2회에 대해 측정했어요.
-당시 모델의 동작과 반례를 비교할 수 있도록 남겨 둡니다.
+각 행의 수치는 당시 탐색 범위에만 해당해요. 현재의 소유권, 재시작과 통지 유실은 8.4절 증명의 `patrol_cannot_see_owned`, `restart_requeue_witness`, `undelivered_notice_counterexample`로 확인해요.
 
-| cfg(`KeeperReceiptWait` 뒤) | 모델링한 실패 | 결과 | 생성 | 서로 다른 | 깊이·반례 길이 |
-|---|---|---|---:|---:|---:|
-| (없음) | 정상 | 위반 없음(`Safety`, `WaiterResolves`) | 93,108 | 34,029 | 깊이 20 |
-| `-claim-while-waiting-buggy` | B1. waiting 인 작업을 claim | `ClaimedHasReceipt` 위반 | 176 | 131 | 5 |
-| `-duplicate-wait-buggy` | B2. 소유된 request 를 또 기다림 | `OneOwner` 위반 | 627 | 397 | 6 |
-| `-unfiltered-load-buggy` | B3. 소유를 안 보고 읽는 run | `ReadyHasReceipt` 위반 | 2,037 | 1,060 | 7 |
-| `-revive-cancelled-buggy` | B4. 늦은 영수증이 취소된 작업을 되살림 | `TerminalIsFinal` 위반 | 1,835 | 1,036 | 7 |
-| `-cancel-keeps-owner-buggy` | B5. 취소가 소유를 안 풀음 | `OwnerIsLive` 위반 | 214 | 131 | 5 |
-| `-restart-loses-request-buggy` | B6. 재시작이 request 의 출처를 잃음 | `WaitingHasSource` 위반 | 200 | 138 | 5 |
-| `-duplicate-resolve-buggy` | B7. 같은 통지가 running 작업을 되돌림 | `SlotMatchesTask` 위반 | 1,826 | 1,028 | 7 |
-| `-wake-never-delivered-buggy` | B8. 통지가 영영 안 옴(공정성 제거) | `WaiterResolves` 위반(liveness) | 93,108 | 34,029 | 깊이 20, 반례 13 |
-| `-buggy` | B1~B7 한꺼번에 | `Safety` 위반 | 253 | 138 | 5 |
-| `-resume-reachable-buggy` | 가드. 기다린 작업이 재개해 성공함 | 도달함(위반이 맞아요) | 1,822 | 1,024 | 7 |
-| `-orphan-wait-reachable-buggy` | 가드. worker 가 죽은 request 를 기다림 | 도달함 | 175 | 130 | 5 |
-| `-late-receipt-reachable-buggy` | 가드. 취소된 작업의 영수증이 도착함 | 도달함 | 601 | 378 | 6 |
-| `-restart-requeue-reachable-buggy` | 가드. 재개한 작업이 재시작으로 큐에 돌아가 다시 claim 되어 성공함 | 도달함 | 10,265 | 4,618 | 9 |
+| 동작 | 결과 | 생성 | 서로 다른 | 깊이·반례 길이 |
+|---|---|---:|---:|---:|
+| 정상 | 위반 없음(`Safety`, `WaiterResolves`) | 93,108 | 34,029 | 깊이 20 |
+| B1. waiting 인 작업을 claim | `ClaimedHasReceipt` 위반 | 176 | 131 | 5 |
+| B2. 소유된 request 를 또 기다림 | `OneOwner` 위반 | 627 | 397 | 6 |
+| B3. 소유를 안 보고 읽는 run | `ReadyHasReceipt` 위반 | 2,037 | 1,060 | 7 |
+| B4. 늦은 영수증이 취소된 작업을 되살림 | `TerminalIsFinal` 위반 | 1,835 | 1,036 | 7 |
+| B5. 취소가 소유를 안 풀음 | `OwnerIsLive` 위반 | 214 | 131 | 5 |
+| B6. 재시작이 request 의 출처를 잃음 | `WaitingHasSource` 위반 | 200 | 138 | 5 |
+| B7. 같은 통지가 running 작업을 되돌림 | `SlotMatchesTask` 위반 | 1,826 | 1,028 | 7 |
+| B8. 통지가 영영 안 옴(공정성 제거) | `WaiterResolves` 위반(liveness) | 93,108 | 34,029 | 깊이 20, 반례 13 |
+| B1~B7 한꺼번에 | `Safety` 위반 | 253 | 138 | 5 |
+| 가드. 기다린 작업이 재개해 성공함 | 도달함(위반이 맞아요) | 1,822 | 1,024 | 7 |
+| 가드. worker 가 죽은 request 를 기다림 | 도달함 | 175 | 130 | 5 |
+| 가드. 취소된 작업의 영수증이 도착함 | 도달함 | 601 | 378 | 6 |
+| 가드. 재개한 작업이 재시작으로 큐에 돌아가 다시 claim 되어 성공함 | 도달함 | 10,265 | 4,618 | 9 |
 
 이전 모델은 한 번 대기한 뒤 다시 claim한 작업에 continuation이 있다고 가정했어요.
 현재 구현은 저장된 값을 직접 판정해요. 과거 모델의 범위는 10절에 남겨 두었어요.

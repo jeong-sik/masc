@@ -15,7 +15,7 @@ val metric_anti_rationalization_outcome : string
 
 (** Runtime FSM guard assertion violations observed by
     [Keeper_fsm_guard_runtime.wrap_unit]. Labels: [action, stage]. A non-zero
-    value means runtime behavior drifted from the TLA-backed contract surface. *)
+    value records a transition rejected by the runtime guard. *)
 val metric_fsm_guard_violation : string
 
 (** Wall-clock seconds spent in the memory pipeline flush bridge. *)

@@ -3,8 +3,6 @@
     Ring buffer, store, and recording operations remain in the parent.
     @since Keeper 500-line decomposition *)
 
-(* tla-lint: file-scope: structured audit trail types for FSM transitions. *)
-
 type transition_outcome =
   | Transition_applied
 

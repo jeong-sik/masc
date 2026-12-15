@@ -141,9 +141,8 @@ val recent :
 
 (** Aggregate over a sliding window of samples.
 
-    All percentile fields use the nearest-rank method
-    (TLA+-friendly, no interpolation), which keeps the dashboard
-    deterministic even with very small windows. *)
+    All percentile fields use the nearest-rank method without
+    interpolation, including for very small windows. *)
 type summary = {
   sample_count : int;
   ttfb_p50_ms : float;

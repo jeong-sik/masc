@@ -1,10 +1,6 @@
 (** Keeper_toml_loader -- typed keeper projection and comment-preserving edits
     over the Otoml semantic parser in [Keeper_toml_parser]. *)
 
-(* tla-lint: file-scope: line-editor state is confined to one update call and
-   never observed as keeper FSM state. Every [:=] in this file mutates only
-   comment-preserving edit accumulators. *)
-
 
 (** Parser types and logic extracted to [Keeper_toml_parser].
     Accessors and mutation operations below. *)

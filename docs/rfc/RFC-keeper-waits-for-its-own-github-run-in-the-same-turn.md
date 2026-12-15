@@ -143,7 +143,7 @@ Keeper 가 `Execute` 를 `run_in_background` 로 불러 `gh run watch <id>` 나 
 |---|---|---|
 | 모양 | 요청 레코드를 대기 시작 때 만든다. `recover_lost_disk_records` 가 「일정 행이 `Scheduled` 인 요청」은 `Lost` 로 바꾸지 않는다. 틱이 끝나면 영수증을 쓰고 요청을 끝낸다(지금 틱은 영수증을 쓰지 않아요. 아래 [사실]) | 원천이 `Request_record` 또는 `Schedule_row` 다. `waitable` 과 sweep 의 `read_record` 가 같은 합타입을 받고, 일정 행이 `Scheduled` 면 `Worker_may_exist`(`keeper_receipt_wait_sweep.ml:10`), 끝났으면 대기를 풀 영수증이 있어야 한다(아래 [사실]). 일정이 만든 대기의 키는 `schedule_id` 이고 영수증의 `call_id` 로 쓴다. 요청 레코드를 만들지 않는다 |
 | 장점 | 대기 쪽 상태 기계와 실행 기록 형식이 그대로다 | 한 사실(일정이 끝났는가)을 한 곳에서만 읽어 어긋남이 없다. 정리 규칙에 예외를 두지 않는다 |
-| 대가 | 정리 규칙이 생산자별 예외가 된다(지금 예외가 없다). 일정 행과 요청 레코드가 같은 사실이 두 곳에 따로 적혀서 일정은 끝났는데 요청이 `Running` 인 틈이 생긴다 | `receipt_obligation` 의 키 의미가 바뀌어서 실행 기록 `v3` 에 닿고 fresh state 가 또 필요할 수 있다. 영수증 대기 TLA+ 모델의 원천(`WaitingHasSource`)도 넓혀야 한다. 변경이 더 크다(구현 뒤: `v3` 는 바뀌지 않았다. 아래 [사실]) |
+| 대가 | 정리 규칙이 생산자별 예외가 된다(지금 예외가 없다). 일정 행과 요청 레코드가 같은 사실이 두 곳에 따로 적혀서 일정은 끝났는데 요청이 `Running` 인 틈이 생긴다 | `receipt_obligation` 의 키 의미가 바뀌어서 실행 기록 `v3` 에 닿고 fresh state 가 또 필요할 수 있다. 영수증 대기의 [출처 조건](../../proofs/receipt_wait_state/ReceiptWaitStateLaws.v)(`inv_waiting_has_source`)도 넓혀야 한다. 변경이 더 크다(구현 뒤: `v3` 는 바뀌지 않았다. 아래 [사실]) |
 
 - **[제안]** (나-1b)를 정석으로 봐요. 근거는 이 저장소의 원칙(닫힌 합타입, 예외가 아니라 타입으로, 한 사실은 한 곳)이에요. 대가는 위 표의 마지막 줄이고, 영수증 대기 스택이 올라간 지 하루도 안 된 지금 `v3` 를 다시 건드리는 일이에요(구현해 보니 `v3` 는 바뀌지 않았어요. 아래 [사실]).
 **[사실]** 일정 틱은 영수증을 쓰지 않아요. 끝난 run 을 읽으면 일정 행의 due time 을 지금으로 당기고 payload 의 메시지를 `wake_message` 로 바꿀 뿐이고, 일정 러너가 평소 due 일정처럼 Keeper 를 깨워요(`lib/schedule_run_watch.mli` 의 `tick` 설명, `lib/server/server_schedule_run_watch.ml` 의 `run_pass`). 대기는 outbox 에 `call_id = request_id` 인 영수증이 도착해야 풀려요(`keeper_receipt_wait_sweep.ml` 의 `lost_arguments` 가 `Outbox.contains_call` 로 봐요). 그래서 (나-1a)와 (나-1b) 모두 「일정이 끝났다」와 「대기를 풀 영수증」 사이가 비어 있어요.
@@ -162,7 +162,7 @@ Keeper 가 `Execute` 를 `run_in_background` 로 불러 `gh run watch <id>` 나 
 
 **[사실]** 일정 행을 지우는 `Schedule_service.prune`(`Schedule_store.prune_completed`)은 `Succeeded`·`Failed`·`Cancelled`·`Expired` 행만 지우고 `Scheduled`·`Due`·`Running` 행은 남겨요. 대기 중인 일정은 지워지지 않아요. 영수증 없이 끝난 일정이 sweep 보다 먼저 지워지면 `read_record` 가 행을 못 찾아요(`No_row`). 이때 요청 id 로 쓸 수 있는 글자만 든 id 는 요청 레코드가 `Absent` 라서 run 용 `Unknown` 영수증을 받고(문구가 run 기준이에요), 요청 id 로 쓸 수 없는 글자가 든 id 는 일정의 id 일 수밖에 없어서 일정용 `unfinished` 영수증을 받아요. 일정 id 와 같은 문자열의 요청 레코드가 있으면 요청 레코드를 먼저 읽어요(`read_record` 의 `Found`).
 
-**[미해결]** 아래 둘은 #51663·#51673 에 그대로 들어 있어요. 독립 리뷰가 짚었고 코드로 확인했어요. 시험도 TLA+ 모델도 이 둘을 보지 않아요(모델은 영수증을 쓰는 생산자와 키를 두지 않아요).
+**[당시 미해결]** #51663·#51673의 독립 리뷰가 아래 두 경우를 짚었어요. 당시 시험과 상태 기계에서는 영수증을 쓰는 생산자와 키의 관계를 확인하지 않았어요.
 1. **영수증 키가 일정 한 번(occurrence)의 유일한 이름이 아니에요.** `Keeper_schedule_receipt.retain_once` 는 outbox 에 같은 `call_id` 가 이미 있으면 쓰지 않아요(`Outbox.contains_call`). 이 비교는 `thread_id`(생산자)를 보지 않아요. `schedule_id` 는 Keeper 가 줄 수 있고(`Schedule_service.create ?schedule_id`), 행이 없으면 같은 id 로 만들 수 있어요(`insert_request` 는 행이 있을 때만 `Schedule_already_exists` 로 거절해요). 그래서 두 일이 생겨요. (a) 읽지 않은 영수증 A 가 outbox 에 남은 채 A 의 일정이 `prune` 으로 지워지고 같은 id 로 B 를 만들면, B 의 영수증은 쓰이지 않고 B 를 기다리는 대기가 A 의 옛 결과로 풀려요. (b) Keeper 가 Execute 요청 id 와 같은 문자열을 `schedule_id` 로 주면, sweep 은 그 id 를 run 으로 읽고 대기는 그 run 의 영수증으로 풀려요. 위 「끝난 행인데 영수증이 없으면 정말 안 쓰인 거예요」는 이 둘 사이에서는 맞지 않아요. **수리는 #51737 이에요(Ready, 병합 전).** 일정 본문에 `receipt_key` 를 두고 영수증의 `call_id` 와 대기의 이름으로 써요.
 2. **ACK 뒤에 acceptance 가 실패하거나 서버가 재시작하면 영수증과 깨움이 반복돼요.** consumer 는 `commit_acceptance` 전에 `retain` 과 `notify` 를 해요. Keeper 가 영수증을 읽고 ACK 하면 파일이 지워지는데, 그 occurrence 가 `Due` 로 돌아오면 `retain_once` 는 이미 전달했다는 기록을 볼 수 없어서 같은 영수증을 다시 쓰고 다시 깨워요.
 

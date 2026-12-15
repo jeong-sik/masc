@@ -9,9 +9,8 @@
 
     - Phase 1.6 unit tests drive this module with recorded fixture
       frames; no live WSS required.
-    - Reconnect / resume / heartbeat correctness is a pure
-      transition-function property — easier to TLA+-spec than the
-      Eio fiber that wraps it (CLAUDE.md §"TLA+ Bug Model patterns").
+    - Reconnect, resume and heartbeat decisions depend only on the
+      current state and the event passed to {!step}.
     - I/O layer becomes thin: read a frame, call {!step}, execute the
       returned {!effect} list, repeat.
 

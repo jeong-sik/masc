@@ -403,7 +403,6 @@ let interruptible_sleep
   let set_cadence_sleeping value =
     Option.iter
       (fun sleeping ->
-         (* tla-lint: allow-mutation: cadence sleep handshake *)
          if Atomic.exchange sleeping value <> value then
            notify_cadence_changed ())
       cadence_sleeping

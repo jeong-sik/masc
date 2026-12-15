@@ -302,7 +302,7 @@ L2 뒤로는 probe 구역, snapshot 구역, `fold` 결과를 함께 낸다.
 - 운영 서버의 `/health?full=1` 에서 `internal_mcp_auth`, `schedule_runner`, `overall_status`, `overall_status_reasons` 를 함께 뽑는다.
 - 같은 순간의 일반 `/health` 의 `overall_status` 와 비교한다.
 
-상태 기계나 동시성 프로토콜은 바뀌지 않는다. TLA+ spec 은 더하지 않는다.
+상태 기계나 동시성 프로토콜은 바뀌지 않는다.
 
 ## 8. 열린 질문
 

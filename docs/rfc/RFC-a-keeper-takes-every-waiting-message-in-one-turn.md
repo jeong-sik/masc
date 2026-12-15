@@ -351,13 +351,13 @@ feature 시험은 constitution `testing` 에 따라 기능 단위로 쓴다.
    한 작업까지 좁혀졌을 때, 같은 고정 문맥이 받아들여진 근거가 있으면 그 작업만 `Refused` 로 끝나는지 본다. 근거가 없으면 Keeper 가 줄을 그대로 둔 채 멈추는지 본다.
    runtime 이나 고정 문맥이 바뀌면 기록을 버리는지 본다.
 
-상태 기계는 TLA+ 로 옮긴다. 모델에는 두 줄의 차례, 이어 받는 작업의 경계, 재큐와 대기 해제, 크기 거절 분할, Keeper 멈춤과 운영자 재개를 넣는다.
+[KeeperSchedulingLaws.v](../../proofs/keeper_scheduling/KeeperSchedulingLaws.v)의 `ksa_alternation_and_operator_priority`는 두 줄의 차례와 운영자 우선권을 다룬다. `ksa_bounded_event_and_chat_progress`는 빈 슬롯에서 전제에 맞는 진행 경로가 존재함을 보인다. 아래 진행 조건은 이어 받는 작업의 경계, 재큐와 대기 해제, 크기 거절 분할, Keeper 멈춤과 운영자 재개까지 포함하는 설계 요구사항이다.
 
 - 안전: §5 표의 불변식.
 - 진행: `ChatClaimable(m) ~> (Observed(m) \/ Refused(m) \/ Cancelled(m))`, `EventReady ~> EventTurnStarted`.
   claim, 실행 종료, 운영자 재개에 약한 공정성을 준다. provider 와 저장소는 결국 계속 쓸 수 있고, 이벤트 요청이 기다리는 동안 운영자가 채팅을 지정하는 횟수는 유한하다고 둔다. §5 의 가정과 같다.
 
-`NextBuggy == Next \/ BugAction` 은 반드시 위반을 내야 spec 이 유효하다.
+다음과 같이 전이를 바꾸면 각 항목에 적은 안전 또는 진행 조건을 어겨야 한다.
 
 - claim 뒤에 멤버를 더한다: `FrozenMembership` 위반.
 - 재시도나 대기 해제가 옛 순번으로 돌아온다: 진행 위반. 같은 작업이 재시도를 되풀이하는 동안 뒤의 작업이 claim 되지 않는다.
@@ -393,7 +393,7 @@ feature 시험은 constitution `testing` 에 따라 기능 단위로 쓴다.
 - 봉투 칸이 `decoded_source` 의 일부뿐이었고, 권한에 관한 결론이 지나쳤다. 출처 전체를 싣고 권한 문단을 따로 썼다.
 - 도는 턴에 채팅 본문이 보인다고 잘못 적었다. §1.1 과 §7-1 을 고쳤다.
 - 배달 재시도와 무중복 약속이 어긋났다. 4.1-4 에서 배달 결과를 셋으로 나눴다.
-- TLA+ 안전 불변식만으로는 진행 결함을 잡지 못한다. §8 에 진행 성질을 더했다.
+- 안전 불변식만으로는 진행 결함을 잡지 못한다. §8 에 진행 성질을 더했다.
 
 ## 부록 C. 2차 적대 검토 (gpt-6-astra, 2026-11-16)
 

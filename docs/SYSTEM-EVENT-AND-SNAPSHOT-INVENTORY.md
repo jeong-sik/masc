@@ -313,7 +313,7 @@ Meaning:
 ## What is already typed
 
 - Composite observer internals are variantized:
-  - TLA action names mirrored as OCaml variants
+  - OCaml variants for the supported actions
   - invariant keys mirrored as OCaml variants
   - composite snapshot schema validated on the dashboard side
 

@@ -463,7 +463,7 @@ Lambda 가 나눈 두 묶음을 어떤 순서로 다시 부르는지는 확인�
 | 층 | 바뀌는 것 | 확인 |
 |---|---|---|
 | L1 | Librarian 의 slot 결과 타입, 방문 타입과 `classify`, 걷기 결과를 방문으로 옮기는 함수를 lane 중립 모듈로 옮긴다. `Lost` 를 둘로 가른다. 표 fixture 의 행이 갈린다. Librarian 모듈은 자기 거절 타입을 넣어 같은 이름으로 다시 내보낸다. `keeper_exact_walk_failure.ml` 82·177행 주석 고침 | type-check. 표 시험이 모든 생성자를 지난다. Librarian 의 시험이 그대로 통과한다 |
-| L2 | TLA+ 모델과 cfg 들 | 정상 cfg 통과, buggy cfg 마다 invariant 위반 |
+| L2 | [CuratorNarrowingLaws.v](../../proofs/curator_narrowing/CuratorNarrowingLaws.v)와 추출 코드 | 거절한 슬롯 재시도 금지(`no_resend_of_refused`)와 단일 항목 분할 금지(`no_singleton_split`) 등 전이별 속성과 반례 확인 |
 | L3 | 분류 단계: 표에서 읽기, 좁히는 조건, 나머지 절반, 좁힌 자리와 크기 기억, 바닥 기억, 기다리는 fact, 기억의 세대, 깨운 까닭과 깨우는 조건, `step_end` | §8.2 의 분류 장면 |
 | L4 | briefing 단계: 표에서 읽기, 좁히는 조건, 선 항목, 출력 한도. 부르는 곳이 없어진 `Exact_lane_slots.failure_evidence` 와 그 시험을 지운다 | §8.2 의 briefing 장면 |
 | L5 | projection: 서버 route, TUI 의 World 줄, 응답 schema 이름 | TUI 시험(실제 실행 파일이 응답을 읽는다) |

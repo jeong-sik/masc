@@ -67,9 +67,8 @@ let reconcile_message_seq config path =
   if filed > 0 then
     with_file_lock config path @@ fun () ->
     match read_json config path with
-    (* Cancellation is not an unreadable file. Absorbing it here would let a
-       shutdown look like state this function chose not to repair, which is the
-       swallow this repo models in TLA+ as CancelledAbsorbed. *)
+    (* Let the caller's cancellation interrupt reconciliation. Only an
+       unreadable file should defer the repair to the state writer. *)
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception _ ->
       (* Unreadable state is [Workspace_state.update_state]'s to replace; it

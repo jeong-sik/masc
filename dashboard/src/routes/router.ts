@@ -353,7 +353,8 @@ function parseQueryString(rawQuery: string): Record<string, string> {
 
 function normalizeRawInput(raw: string): { readonly pathname: string; readonly query: Record<string, string> } {
   const trimmed = raw.trim()
-  const withoutHash = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
+  // Keeper responses include the root slash. Location.hash starts at the hash.
+  const withoutHash = trimmed.replace(/^\/?#/, '')
   const qIndex = withoutHash.indexOf('?')
   const pathPart = qIndex === -1 ? withoutHash : withoutHash.slice(0, qIndex)
   const queryPart = qIndex === -1 ? '' : withoutHash.slice(qIndex + 1)
@@ -403,9 +404,10 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
 
 export function resolveRoute(rawInput: string): ResolvedRoute {
   const route = normalizeRawInput(rawInput)
-  const { pathname, query } = route.pathname.toLowerCase() === ROUTE.runtimeLanes && route.query.mode?.toLowerCase() === 'fusion'
-    ? normalizeRawInput(patchbayPath())
-    : route
+  const path = route.pathname.toLowerCase()
+  const legacyFusion = path === '/fusion'
+    || (path === ROUTE.runtimeLanes && route.query.mode?.toLowerCase() === 'fusion')
+  const { pathname, query } = legacyFusion ? normalizeRawInput(patchbayPath()) : route
   const segments = pathname.split('/').filter(Boolean)
   const head = (segments[0] ?? 'lanes').toLowerCase()
 

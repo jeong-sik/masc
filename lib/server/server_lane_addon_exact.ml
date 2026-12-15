@@ -111,7 +111,7 @@ let execute_http ~before_dispatch ~admission_class ~note ~capture_http ~resolved
           in
           let flow =
             Exact_lane_slot_capture.flow attempt (fun () ->
-            Exact.execute_flow_once ~net ~clock
+            Runtime_exact_lane_backpressure.execute_flow_once ~resolved ~net ~clock
               ~before_measurement_dispatch:(fun _ -> Eio.Fiber.check (); before_dispatch Addon.Measurement)
               ~on_measurement_terminal:(fun _ -> Ok ())
               ~before_dispatch:(fun _ -> Eio.Fiber.check (); before_dispatch Addon.Generation)
@@ -127,7 +127,6 @@ let execute_http ~before_dispatch ~admission_class ~note ~capture_http ~resolved
             | Ok success -> Receipt.http_success success ~rejection_to_string:Fun.id
             | Error error -> Receipt.http_failure ~callback_error_to_string:Fun.id
                 ~rejection_to_string:Fun.id error);
-          Runtime_exact_lane_backpressure.observe ~resolved flow;
           match flow with
           | Ok success ->
             let transport = success.transport_success in

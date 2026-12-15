@@ -71,7 +71,7 @@ let execute_prepared_flow_with_queue_ops_current
     | Http_attempt (attempt, resolved) ->
     let flow =
       Exact_lane_slot_capture.flow attempt (fun () ->
-      Exact_output.execute_flow_once
+      Runtime_exact_lane_backpressure.execute_flow_once ~resolved
         ~net
         ~clock
         ~before_measurement_dispatch:(fun _ -> Ok ())
@@ -81,7 +81,6 @@ let execute_prepared_flow_with_queue_ops_current
         ~validate:(validate_success prepared)
         attempt)
     in
-    Runtime_exact_lane_backpressure.observe ~resolved flow;
     match flow with
     | Ok success ->
       (match on_usage with

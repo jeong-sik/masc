@@ -199,7 +199,8 @@ let visit_http
   | Ok attempt ->
     let result =
       Exact_lane_slot_capture.flow attempt (fun () ->
-        Exact.execute_flow_once
+        Runtime_exact_lane_backpressure.execute_flow_once
+          ~resolved:{ Registry.selected_slots = [ slot ]; cli_slots = [] }
           ?seat
           ~net
           ~clock
@@ -213,11 +214,6 @@ let visit_http
           ~validate
           attempt)
     in
-    (* Every rejection of a one-candidate flow names this slot, so this
-       one-slot lane finds the observation of each. *)
-    Runtime_exact_lane_backpressure.observe
-      ~resolved:{ Registry.selected_slots = [ slot ]; cli_slots = [] }
-      result;
     (match result with
      | Ok success -> Exact_lane_walk.Answer (Http_answered { slot_id = slot.slot_id; success })
      | Error (Exact.Flow_semantic_candidates_exhausted _ as error) ->

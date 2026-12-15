@@ -69,3 +69,6 @@ Print Assumptions Exact.callable_iff.
 Print Assumptions Exact.only_soft_rest.
 Print Assumptions Composition.Finalize.exact_after_advance.
 Print Assumptions Composition.Finalize.exact_between_deadlines.
+Print Assumptions Composition.Visit.projection.
+Print Assumptions Composition.Visit.refused_then_interrupted.
+Print Assumptions Composition.Visit.answered_then_interrupted.

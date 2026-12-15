@@ -508,3 +508,72 @@ Proof.
 Qed.
 End Replay.
 End Finalize.
+
+(** Prefixes of the HTTP walk. A key identifies the frozen candidate
+    cell, not the name of a slot in the live registry. This projection
+    concerns candidate facts. A distinct key can still share an account. *)
+Module Visit.
+Section Walk.
+Context {key time recorder : Type}
+  (eq : forall a b : key, {a = b} + {a <> b}) (lt : time -> time -> bool).
+Definition table := key -> @Return.state time recorder.
+Inductive handoff :=
+| Finished (k : key) (e : @Return.event time recorder)
+| Interrupted (k : key).
+
+Definition write (cells : table) (h : handoff) : table :=
+  match h with
+  | Finished k e => fun i => if eq k i then Return.step lt (cells i) e else cells i
+  | Interrupted _ => cells
+  end.
+Definition replay := fold_left write.
+Fixpoint events i hs :=
+  match hs with
+  | [] => []
+  | Finished k e :: rest => if eq k i then e :: events i rest else events i rest
+  | Interrupted _ :: rest => events i rest
+  end.
+
+Theorem projection i hs cells :
+  replay hs cells i = Return.run lt (events i hs) (cells i).
+Proof.
+  revert cells. induction hs as [|[k e|k] hs IH]; intro cells; [reflexivity| |].
+  - unfold replay in *. simpl. rewrite IH. unfold write. destruct (eq k i); reflexivity.
+  - exact (IH cells).
+Qed.
+
+Theorem refused_then_interrupted cells before rest a b n until now delay :
+  a <> b -> events a rest = [] -> events b rest = [] ->
+  replay before cells a = Return.initial -> lt now until = true ->
+  let stopped := replay (before ++ Finished a (Return.Limit n (Some until)) ::
+    rest ++ [Interrupted b]) cells in
+  L.Exact.place lt delay now None (Return.effective lt now (stopped a)) =
+    L.Exact.Held until /\ stopped b = replay before cells b.
+Proof.
+  intros Distinct OtherA OtherB Fresh Live stopped.
+  unfold stopped, replay. rewrite fold_left_app. simpl. rewrite fold_left_app. simpl.
+  fold replay. rewrite !projection, OtherA, OtherB. simpl.
+  destruct (eq a b) as [Equal|Different]; [contradiction|].
+  destruct (eq a a) as [_|Impossible]; [|contradiction].
+  rewrite projection in Fresh. rewrite Fresh. split; [|reflexivity].
+  apply L.Exact.hold_iff.
+  unfold L.Exact.stated, L.Exact.rate_hold, Return.effective.
+  simpl. rewrite Live. simpl. rewrite Live. reflexivity.
+Qed.
+
+Theorem answered_then_interrupted cells before a b n until s t now delay :
+  replay before cells a = Return.initial -> lt n s = true ->
+  let stopped := replay (before ++ [Finished a (Return.Limit n until);
+    Finished a (Return.Result D.Answer s t); Interrupted b]) cells in
+  L.Exact.place lt delay now None (Return.effective lt now (stopped a)) =
+    L.Exact.Ready /\
+  L.c_success time recorder (Return.facts (stopped a)) =
+    Some (L.Build_answered time (Some s) t).
+Proof.
+  intros Fresh Earlier stopped. unfold stopped, replay.
+  rewrite fold_left_app. simpl. destruct (eq a a) as [_|Impossible]; [|contradiction].
+  unfold replay in Fresh. rewrite Fresh.
+  destruct until; cbv. all: rewrite Earlier; split; reflexivity.
+Qed.
+End Walk.
+End Visit.

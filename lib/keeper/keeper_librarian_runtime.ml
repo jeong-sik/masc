@@ -522,7 +522,8 @@ let execute_callable
        in
        let flow =
          Exact_lane_slot_capture.flow attempt (fun () ->
-           Exact_output.execute_flow_once
+           Runtime_exact_lane_backpressure.execute_flow_once
+             ~resolved:Runtime_exact_output_registry.{ selected_slots; cli_slots }
              ~net
              ~clock
              ~before_measurement_dispatch:(fun _ -> Ok ())
@@ -532,9 +533,6 @@ let execute_callable
              ~validate:validate_flow
              attempt)
        in
-       Runtime_exact_lane_backpressure.observe
-         ~resolved:Runtime_exact_output_registry.{ selected_slots; cli_slots }
-         flow;
        (match flow with
         | Ok success ->
           let selected_slot =

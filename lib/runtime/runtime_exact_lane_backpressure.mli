@@ -59,19 +59,30 @@ val held_until :
     and nothing held is not resting. [cli] is the order of
     [ordered.lane.cli_slots] read at the same time as [ordered]. *)
 
-val observe :
+open Agent_core.Exact_output
+
+val execute_flow_once :
   resolved:Runtime_exact_output_registry.resolved_lane ->
-  ( ('accepted, 'rejection) Agent_core.Exact_output.validated_flow_success
-  , ('callback_error, 'rejection) Agent_core.Exact_output.validated_flow_error )
-  result ->
-  unit
-(** Record what one finished flow observed: every candidate refused as
-    [Rate_limited] notes a rate limit on its runtime with the provider's
-    Retry-After when one was sent, and every candidate that returned a
-    response -- accepted or semantically rejected -- clears candidate evidence
-    and undated quota for the frozen runtime observation captured in [resolved].
-    A payment refusal or dispatched typed hard-quota failure records quota on
-    that frozen scope. A failure before generation dispatch contributes no
-    provider observation. Each accepted, rejected or failed visit uses
-    the completion time in its own execution receipt. An absent completion
-    time supplies no observation. No live ID lookup occurs at completion. *)
+  ?seat:Llm_provider.Provider_admission.seat ->
+  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
+  clock:_ Eio.Time.clock ->
+  before_measurement_dispatch:(flow_measurement_receipt -> (unit, 'callback_error) result) ->
+  on_measurement_terminal:(flow_measurement_receipt -> (unit, 'callback_error) result) ->
+  before_dispatch:(flow_attempt_receipt -> (unit, 'callback_error) result) ->
+  before_advance:(failed:flow_candidate_failure -> next:flow_candidate_visit ->
+                  (unit, 'callback_error) result) ->
+  validate:(flow_success -> ('accepted, 'rejection) semantic_verdict) ->
+  flow_attempt ->
+  ( ('accepted, 'rejection) validated_flow_success
+  , ('callback_error, 'rejection) validated_flow_error ) result
+(** Run one HTTP flow. Publish each provider result on its frozen runtime
+    before the consumer can reject an answer, stop the advance or cancel
+    the next dispatch. A final execution failure is recorded on return.
+    Only completed receipts have an observation time. Neither a preflight
+    failure nor an unfinished visit supplies one. *)
+
+module For_testing : sig
+  val note_failure :
+    resolved:Runtime_exact_output_registry.resolved_lane ->
+    flow_attempt_receipt -> execution_error_cause -> unit
+end

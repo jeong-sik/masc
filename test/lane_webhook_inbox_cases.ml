@@ -79,6 +79,20 @@ let named_deliveries_are_retried_once () = with_inbox (fun ~base_path:_ config -
   check bool "a look-alike sender ID and an unnamed arrival are both new" true
     (c = S.Retained && d = S.Retained))
 
+(* The previous inbox has been discarded as required, but Activity retains
+   a link for installation / receive / sender-42. A retry in the new inbox
+   must not attach the new receipt to that earlier event. *)
+let retry_after_inbox_cut () = with_inbox (fun ~base_path:_ config ->
+  let earlier = "webhook:bda597e49580c223f404e53ca64cecbe36eaabecf7085ca60e7cd7aacf961f73" in
+  let named = S.Sender (Named "sender-42") in
+  let first, a = stored (admit config named) in
+  let retry, b = stored (admit config named) in
+  check bool "retained and redelivered once in the current inbox" true
+    (a = S.Retained && b = S.Already_retained && first.event_id = retry.event_id);
+  let previous = S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration
+      ~event_id:earlier |> ok in
+  check bool "old activity cannot name a new receipt" true (Option.is_none previous))
+
 let test_signals_keep_no_delivery () = with_inbox (fun ~base_path:_ config ->
   let first, _ = stored (admit config S.Test_signal) in
   let second, _ = stored (admit config S.Test_signal) in
@@ -168,6 +182,7 @@ let preflight_reads_every_arrival () = with_inbox (fun ~base_path config ->
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
   test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
+  test_case "an earlier inbox receipt stays retired" `Quick retry_after_inbox_cut;
   test_case "a test signal keeps no delivery ID" `Quick test_signals_keep_no_delivery;
   test_case "a CloudEvent names its delivery unless it is a test signal" `Quick cloud_events_name_their_delivery;
   test_case "a stored row cannot change who named it" `Quick stored_source_is_bound;

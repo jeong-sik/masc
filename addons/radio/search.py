@@ -861,7 +861,7 @@ class TrackSearcher:
             return []
 
         # 1. Local catalog matches (shared station catalog across all sources)
-        by_id: dict[str, dict] = {}
+        discovered: dict[str, dict] = {}
         src_filter = None if source in ("all", "catalog") else source
         unplayed_by_src: dict[str, int] = {}
         norm_q = _query_label(q)
@@ -879,7 +879,7 @@ class TrackSearcher:
             # Resolve grants here, before the sort moves to a different thread.
             preferred = prefer_auto(matches) if prefer_auto else None
             catalog = await self._mixed_catalog(
-                matches, norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
+                matches.copy(), norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
             )
         elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
@@ -891,7 +891,6 @@ class TrackSearcher:
             any(sep in norm_q for sep in _SEPARATORS) or any(_matches_label(norm_q, t) for t in catalog)
         )
         for tr in catalog:
-            by_id[tr["id"]] = tr
             if tr["id"] not in recently and (not full_query or _matches_label(norm_q, tr)):
                 unplayed_by_src[tr["source"]] = unplayed_by_src.get(tr["source"], 0) + 1
 
@@ -965,7 +964,7 @@ class TrackSearcher:
                     # upload could invalidate a script on a different channel.
                     pending_uploads = {cand["id"]: cand for cand in cands}
                     previews = self.store.preview_uploads(pending_uploads)
-                    by_id.update(previews)
+                    discovered.update(previews)
                     continue
                 if kind == "spotify":
                     committed = self._commit_spotify_candidates(cands, actor)
@@ -975,8 +974,19 @@ class TrackSearcher:
                     committed = self._commit_youtube_candidates(cands, actor)
                 for tr in committed:
                     # A provider can refresh a partial catalog match in this same search.
-                    by_id[tr["id"]] = tr
+                    discovered[tr["id"]] = tr
             recently = self.store.recently_played_track_ids(channel)
+
+        # Revisit the cutoff only if discovery changed which recordings qualify.
+        # Run new direct sources through the same local/vault checks as the first pass.
+        if mixed and fetch_plan and prefer_auto:
+            current = prefer_auto(matches)
+            if current != preferred:
+                used = rotation(previews) if rotation else None
+                excluded = recently if current is not None and used is None else used
+                catalog = await self._mixed_catalog(matches, norm_q, shortlist, vault, excluded, current)
+        by_id = {tr["id"]: tr for tr in catalog}
+        by_id.update(discovered)
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
@@ -1034,6 +1044,17 @@ class TrackSearcher:
                 played = tid in used if used is not None else tr["recently_played"]
                 pool.append({**saved.get(tid, tr), "recently_played": played})
             if preferred is not None and prefer_auto is not None:
+                if saved and len(catalog) < len(matches):
+                    # Saving an upload can grant an alternate to a service-only
+                    # recording outside both shortlists, even without a config change.
+                    hidden = [t for t in matches if t["id"] not in by_id and t["source"] in (
+                        TrackSource.SPOTIFY, TrackSource.APPLE_MUSIC, TrackSource.SOUNDCLOUD,
+                    )]
+                    eligible = prefer_auto(hidden) if hidden else None
+                    if eligible:
+                        played_ids = recently if used is None else used
+                        pool.extend({**t, "recently_played": t["id"] in played_ids}
+                                    for t in hidden if t["id"] in eligible)
                 ordered = ranked(pool, prefer_auto(pool))
                 others = [tr["id"] for tr in ordered if tr["id"] not in saved]
                 page = set(saved).union(others[:lim - len(saved)])

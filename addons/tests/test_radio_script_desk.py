@@ -2048,6 +2048,55 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["channel"]["suggested_tracks"][0]["id"], self.track["id"])
         self.assertFalse(self.store.queued_segments())
 
+    async def test_auto_preference_reopens_shortlist_when_a_new_recording_becomes_available(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181, now=self.now)
+        # A partial-label search normally keeps only twice the requested limit.
+        for i in range(6):
+            self.store.upsert_track(track_id="spotify:track:" + str(i) * 22, source=TrackSource.SPOTIFY,
+                                    artist="소나기", title="새벽", seconds=181, now=self.now + i + 1)
+
+        async def first_page(limit):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=limit)
+            return {t["id"]: t["auto_sources"] for t in page["tracks"]}
+
+        self.cfg.write_text(cfg)
+
+        async def grant(*args, **kwargs):
+            self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK"]\n')
+            return []
+
+        with self.subTest("grant while waiting"), patch.object(
+            self.worker.search, "_fetch_youtube_candidates", side_effect=grant,
+        ):
+            self.assertEqual(await first_page(1), {"apple:123456": ["youtube"]})
+
+        self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "liveTake001"]\n')
+        batch = [{"id": "liveTake001", "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 181}]
+        with self.subTest("grant on save"), patch.object(
+            self.worker.search, "_fetch_youtube_candidates", return_value=batch,
+        ):
+            self.assertEqual(await first_page(2), {"liveTake001": ["youtube"], "apple:123456": ["youtube"]})
+
+    async def test_disabling_auto_preference_releases_the_prior_tie_breaker(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        ids = ["spotify:track:" + str(i) * 22 for i in range(2)]
+        for i, tid in enumerate(ids):
+            self.store.upsert_track(track_id=tid, source=TrackSource.SPOTIFY,
+                                    artist="소나기", title="새벽", seconds=181, now=self.now + i + 1)
+        config = STATION + f'\n[[recordings]]\ntracks = ["{ids[0]}", "ABCDEFGHIJK"]\n'
+        self.cfg.write_text(config.replace("[station]", "[station]\nprefer_auto_sources = true", 1))
+
+        async def disable(*args, **kwargs):
+            self.cfg.write_text(config)
+            return []
+
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=disable):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
+            self.assertEqual(page["tracks"][0]["id"], ids[1])
+
     async def test_auto_preference_rechecks_approved_sources_after_live_discovery(self):
         self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
         cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)

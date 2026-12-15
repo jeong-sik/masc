@@ -26,7 +26,7 @@ The UI projects source facts from:
 - Channel/Connector scope and message correlations;
 - Gate pending/resolved records, persisted `auto`/`yolo` mode state, rule
   renewal expiry (`expires_at`), and LLM/operator provenance;
-- Fusion panel runs, individual results, Judge results, and failures;
+- Fusion presets, panel and Judge connections, and delivery evidence in Patchbay,
 - World and Keeper Memory events, typed edges, consolidation `merged_from`
   provenance, interactive `MemoryGraphView` layouts, and bucket-aligned
   `UPlotChart` timeline brushing over observed revisions;
@@ -107,9 +107,11 @@ absolute turn. It seals that collector when the turn takes the stable union
 with its direct trajectory IDs. Async completions after settlement do not
 amend an already finished TurnRecord.
 
-Fusion is asynchronous. The UI shows every panel result/failure followed by the
-Judge result. It never treats minimum answer count, majority, cost, or timeout
-as semantic authority.
+Operators configure Fusion through [Patchbay](../guides/patchbay-walkthrough.md).
+The command palette and saved links to the former Fusion mode open the patch rack.
+A configured preset creates a disabled draft. Check its panel, Judge and output
+connections before saving and enabling it. A Judge determines the outcome of the
+asynchronous run. Answer count, cost and timing do not determine that outcome.
 
 The Fusion run registry owns lifecycle observation. Exact detail is a read-only
 join between one retained registry run and the Board typed-origin index. A Board

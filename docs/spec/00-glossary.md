@@ -2906,22 +2906,11 @@ status: reference
   → [Fusion_delivery_obligation](../../lib/fusion/fusion_delivery_obligation.mli)
 
 **Fusion Run Failure Code (Fusion 실행 실패 코드)**
-: Fusion 실행 목록의 STATE 칸이 실패한 실행에 그리는 코드. 서버가 실행을 `Failed` 로
-  종결할 때 적는 `failure_code` 이고, 두 닫힌 집합 중 하나에서 온다 — 심판 종합이
-  실패하면 `Fusion_core.Fusion_types.judge_failure_tag` 가 돌려주는 열 이름
-  (`timeout`·`provider_error`·`empty_response`·`empty_result`·`build_error`·`parse_error`·
-  `panels_unavailable`·`unknown_route`·`route_unavailable`·`internal_error`), 전달이
-  실패하면 `Fusion_sink.delivery_failure_code` 가 닫힌 합 `delivery_failure`(생성자 여섯:
-  `Computation_failed`·`Lost`·`Cancelled`·`Persistence_failed`·`Evidence_unavailable`·
-  `Evidence_unreadable`)에서 파생해 돌려주는 문자열 여섯(`computation_failed`·`lost`·
-  `cancelled`·`persistence_failed`·`evidence_unavailable`·`evidence_unreadable`)이다.
-  코드는 문장이 아니라 tag 이고, 그중 가장 넓은 `evidence_unavailable` 이 STATE 칸
-  스무 칸을 정확히 채운다. 칸을 채우는 것은 이 값만이 아니다 — 같은 칸이 그리는 진행
-  단계 `recording(%d/%d)` 도 네 자리 수 둘이면 스무 칸이다. 칸 폭은
-  `bin/masc_tui_render_schedule.ml` 의 `fusion_state_width = 20` 이고, 셋 중 가장 긴
-  값이 이 수를 넘으면 `Table.cell` 이 그 값을 칸 폭에 맞춰 접고(`Fold`의 셀 글자 접기 —
-  STATE 칸은 `~fold` 를 주지 않아 기본값 `Fold_middle`), 경고나 실패는 없다. 이 스무 칸을
-  자동으로 지키는 검사는 없다. 전체 오류 문장은 고른 실행의 줄에 남는다.
+: 서버가 실패한 실행 기록의 `failure_code`에 남기는 원인입니다. 심판 종합이 실패하면
+  `Fusion_core.Fusion_types.judge_failure_tag`가 반환하는 값(예를 들어 `timeout` 또는
+  `panels_unavailable`)을 기록합니다. 전달이 실패하면 `Fusion_sink.delivery_failure_code`가
+  `delivery_failure`에서 변환한 값(예를 들어 `persistence_failed` 또는 `evidence_unreadable`)을
+  기록합니다.
   → [Fusion_core.Fusion_types.judge_failure_tag](../../lib/fusion_core/fusion_types.mli),
   [Fusion_sink.delivery_failure_code](../../lib/fusion/fusion_sink.mli)
 

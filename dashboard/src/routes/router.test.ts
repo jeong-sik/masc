@@ -9,6 +9,7 @@ import {
   TRUNK_NAV,
   currentRoute,
   evaluateRouteAccess,
+  initAPlusRouter,
   isRouteLockedForSession,
   navigate,
   resetRouterForTests,
@@ -71,6 +72,13 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       entityTab: 'chat',
       defaultProvenance: 'LIVE SSE',
     })
+    for (const path of ['/runtime/lanes?mode=fusion', '#/observability/model-lanes?mode=Fusion']) {
+      expect(resolveRoute(path)).toMatchObject({
+        workspace: 'lanes',
+        subroute: 'workflows',
+        query: { view: 'patchbay' },
+      })
+    }
     expect(resolveRoute('/runtime/lanes?mode=exact')).toMatchObject({
       path: '/observability/model-lanes',
       workspace: 'observability',
@@ -241,6 +249,29 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     const offered = buildPaletteCommands(adminSession).map((c) => c.id)
     expect(offered).toContain('route:knowledge-memory')
     expect(offered).toContain('route:obs-prompts')
+  })
+
+  it.each([
+    ['/runtime/lanes', '/lanes', { view: 'patchbay' }],
+    ['/runtime/lanes?mode=exact', '/observability/model-lanes', { mode: 'exact' }],
+    ['/observability/model-lanes?mode=fusion', '/lanes', { view: 'patchbay' }],
+    ['/lanes', '/lanes', {}],
+  ] as const)('consumes the pre-hash Fusion option once when opening %s', (hash, path, query) => {
+    const original = window.location.href
+    window.history.replaceState(null, '', `?win=7d&mode=fusion#${hash}`)
+    const stop = initAPlusRouter()
+    try {
+      expect(currentRoute.peek().path).toBe(path)
+      expect(currentRoute.peek().query).toEqual(query)
+      expect(new URLSearchParams(window.location.search).get('win')).toBe('7d')
+      navigate('/runtime/lanes')
+      window.dispatchEvent(new Event('hashchange'))
+      expect(currentRoute.peek().path).toBe('/observability/model-lanes')
+      expect(new URLSearchParams(window.location.search).has('mode')).toBe(false)
+    } finally {
+      stop()
+      window.history.replaceState(null, '', original)
+    }
   })
 
   it('syncs navigate() into currentRoute and window.location.hash', () => {

@@ -48,8 +48,10 @@ status: reference
   - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
-- `GET /api/v1/dashboard/fusion-runs`, `GET /api/v1/dashboard/exact-lane-runs`
-  - Fusion multi-model runs and exact-output lane run history
+- `GET /api/v1/dashboard/exact-lane-runs`
+  - Exact-output lane history in Model Routing
+- [Patchbay](guides/patchbay-walkthrough.md) provides Fusion presets and panel wiring.
+  The command palette opens Patchbay for both `Fusion` and `퓨전`.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
   - lane add-on instances and connected browser-lane clients
 - `GET /api/v1/operator/digest`

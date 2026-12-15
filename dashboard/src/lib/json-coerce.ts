@@ -1,9 +1,4 @@
-// Generic unknown → typed coercion helpers.
-//
-// These were originally part of `components/common/normalize.ts`, but they have
-// no component-layer dependency. Moving them to `lib/` lets other `lib/`
-// modules (e.g. `fusion-meta.ts`) share a single SSOT without importing upward
-// into `components/`, which would create a layer cycle.
+// Shared coercion helpers for modules below the component layer.
 
 import { isRecord } from './type-guards'
 

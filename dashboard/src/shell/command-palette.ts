@@ -127,7 +127,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     id: 'route:patchbay',
     label: '패치베이',
     category: 'Lanes',
-    keywords: ['patchbay', 'patch', 'cable', 'wake', 'trigger', '케이블', '깨우기', '연결', '트리거'],
+    keywords: ['patchbay', 'patch', 'fusion', '퓨전', 'cable', 'wake', 'trigger', '케이블', '깨우기', '연결', '트리거'],
     group: 'Route',
     destination: rack,
     locked: isRouteLockedForSession('member', session),

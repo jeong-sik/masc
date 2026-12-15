@@ -25,7 +25,6 @@ import {
   selectWorkspace,
   setObserverSseInstanceId,
   setTimeWindow,
-  startObserverStream,
   apiGet,
 } from '../../core'
 import * as observer from '../../core/observer'
@@ -1508,63 +1507,7 @@ describe('workspaces/runtime', () => {
     expect(inspected[inspected.length - 1]!.title).toContain('librarian_exact')
   })
 
-  it('reads the current Fusion run again on Observer events and reports a failed registry read', async () => {
-    let wireStatus: 'running' | 'completed' | 'unavailable' = 'running'
-    let stage = 'panel'
-    let reads = 0
-    let stream!: ReadableStreamDefaultController<Uint8Array>
-    globalThis.fetch = vi.fn(async () => {
-      reads += 1
-      if (wireStatus === 'unavailable') return jsonResponse({ error: 'registry unavailable' }, 500)
-      const completed = wireStatus === 'completed'
-      return jsonResponse({
-        generated_at: '2026-11-24T00:00:00Z',
-        count: 1,
-        replay: { status: 'not_replayed' },
-        historical_evidence: [],
-        runs: [{
-          run_id: 'fusion-1', keeper: 'keeper-1', preset: 'panel', topology: 'simple',
-          status: wireStatus, stage: completed ? 'completed' : stage,
-          started_at: 100, finished_at: completed ? 112 : null,
-        }],
-      })
-    }) as typeof fetch
-    render(
-      html`<${RuntimeWorkspace} subroute="lanes" entityTab="fusion" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    await vi.waitFor(() => expect(container.textContent).toContain('패널 응답 수집'))
-    stage = 'judge'
-    const observer = startObserverStream({
-      autoReconnect: false,
-      fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
-        start(controller) { stream = controller },
-      }), { headers: observerHeaders }),
-    })
-
-    const notify = (status: 'completed' | 'failed') => {
-      stream.enqueue(new TextEncoder().encode(
-        `event: fusion_run_status\ndata: ${JSON.stringify({ type: 'fusion_run_status', run_id: 'fusion-1', status })}\n\n`,
-      ))
-    }
-    try {
-      await vi.waitFor(() => expect(container.textContent).toContain('판정 중'))
-      wireStatus = 'completed'
-      notify('completed')
-      await vi.waitFor(() => expect(container.textContent).toContain('12초'))
-      expect(reads).toBe(3)
-      wireStatus = 'unavailable'
-      notify('failed')
-      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Fusion 실행 이력 조회 실패'))
-      expect(container.textContent).not.toContain('Fusion 실행 이력이 없습니다.')
-    } finally {
-      stream.close()
-      await observer
-    }
-  })
-
-  it('launches Fusion with closed topology union and acquires single runtime-tools SSE on Tools tab', async () => {
-    const postCalls: { url: string; body: unknown }[] = []
+  it('opens a single runtime-tools SSE stream on the Tools tab', async () => {
     const toolStreamCalls: { url: string; instanceHeader: string | undefined }[] = []
     setObserverSseInstanceId('inst-tools.42')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1573,16 +1516,6 @@ describe('workspaces/runtime', () => {
         const hdrs = (init?.headers ?? {}) as Record<string, string>
         toolStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
-      }
-      if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
-        return jsonResponse({
-          generated_at: '2026-11-24T00:00:00Z',
-          count: 0, runs: [], replay: { status: 'not_replayed' }, historical_evidence: [],
-        })
-      }
-      if (url.startsWith('/api/v1/keepers/') && url.endsWith('/fusion') && init?.method === 'POST') {
-        postCalls.push({ url, body: JSON.parse(String(init.body)) })
-        return jsonResponse({ ok: true, run_id: 'fus-1' })
       }
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
         return jsonResponse({
@@ -1621,43 +1554,6 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
-      html`<${RuntimeWorkspace} subroute="lanes" entityTab="fusion" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    await flushUi(30)
-
-    const openModalBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('+ Fusion 실행'),
-    ) as HTMLButtonElement
-    openModalBtn.click()
-    await flushUi(15)
-
-    const form = container.querySelector('[data-testid="fusion-launch-form"]') as HTMLFormElement
-    const keeperInput = form.querySelector('input[type="text"]') as HTMLInputElement
-    const topoSelect = form.querySelector('select') as HTMLSelectElement
-    const promptArea = form.querySelector('textarea') as HTMLTextAreaElement
-
-    keeperInput.value = 'sangsu'
-    keeperInput.dispatchEvent(new Event('input', { bubbles: true }))
-    topoSelect.value = 'judge_of_judges'
-    topoSelect.dispatchEvent(new Event('change', { bubbles: true }))
-    promptArea.value = 'Evaluate architecture trade-offs'
-    promptArea.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await flushUi(30)
-
-    expect(postCalls).toHaveLength(1)
-    expect(postCalls[0]!.url).toBe('/api/v1/keepers/sangsu/fusion')
-    expect(postCalls[0]!.body).toMatchObject({
-      prompt: 'Evaluate architecture trade-offs',
-      topology: 'judge_of_judges',
-      web_tools: false,
-    })
-
-    // Render Tools tab -> acquires 'runtime-tools' view SSE on 24h
     render(
       html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
@@ -5011,9 +4907,6 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
-        return jsonResponse({ runs: [] })
-      }
       if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
         return emptyRuntimeProbeGql()
       }
@@ -5136,7 +5029,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Admin on Lanes & Quotas: loads runtime-probe, config/raw, fusion-runs, provider-usage-history and the host inventory (account emails); the Personal + Host credential surfaces live in Account and Settings
+    // Admin sees the runtime probe, raw configuration and quota history.
     authSession.value = makeSignedInSession({
       accountId: 'admin-rt',
       email: 'admin@example.com',
@@ -5149,14 +5042,6 @@ describe('workspaces/runtime', () => {
       expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
       expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
     })
-    const fusionTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.trim() === 'Fusion')!
-    fusionTab.click()
-    await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
-    })
-    expect(container.querySelector('[data-testid="fusion-mode-notice"]')).toBeNull()
-
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -5167,7 +5052,6 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
     expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
     expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
     // Quotas manages no credentials: no personal accounts read, no inventory controls.
     expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()

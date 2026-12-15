@@ -26,6 +26,7 @@ import {
   MUSIC_STUDIO_SEGMENT,
   musicStudioPath,
   parseQuotasView,
+  patchbayPath,
   quotasPath,
   ROUTE,
   settingsSectionPath,
@@ -263,7 +264,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-pulse', workspace: 'observability', subroute: 'pulse', path: ROUTE.pulse, label: 'Pulse', keywords: ['overview', 'pulse', 'kpi', 'heartbeat', '펄스', '관측', '개요'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-quotas', workspace: 'observability', subroute: 'quotas', path: ROUTE.runtimeQuotas, label: 'Quotas · 사용량과 한도', keywords: ['provider', 'quota', 'rate limit', '429', '프로바이더', '할당량', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '한도', '제공자'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-efficiency', workspace: 'observability', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, label: 'Efficiency · 비용과 캐시', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율', 'prompt', 'token', '토큰', '비용'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'obs-model-lanes', workspace: 'observability', subroute: 'model-lanes', path: ROUTE.runtimeLanes, label: 'Model Routing · 페일오버', keywords: ['lane', 'model lane', 'routing', 'failover', 'exact', 'fusion', 'model', '모델 레인', 'provider', '라우팅', '레인', '모델', '장애 조치'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'obs-model-lanes', workspace: 'observability', subroute: 'model-lanes', path: ROUTE.runtimeLanes, label: 'Model Routing · 페일오버', keywords: ['lane', 'model lane', 'routing', 'failover', 'exact', 'model', '모델 레인', 'provider', '라우팅', '레인', '모델', '장애 조치'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: 'Tools · 도구와 연동', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구', 'mcp', 'oauth', 'skills', 'connectors', '스킬', '커넥터'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-prompts', workspace: 'observability', subroute: 'prompts', path: ROUTE.runtimePrompts, label: 'Prompts', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-config', workspace: 'observability', subroute: 'config', path: ROUTE.runtimeConfig, label: 'Config · 런타임 편집', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정', '실시간', 'parameters', 'runtime.toml'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -393,7 +394,10 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
 }
 
 export function resolveRoute(rawInput: string): ResolvedRoute {
-  const { pathname, query } = normalizeRawInput(rawInput)
+  const route = normalizeRawInput(rawInput)
+  const { pathname, query } = route.pathname.toLowerCase() === ROUTE.runtimeLanes && route.query.mode?.toLowerCase() === 'fusion'
+    ? normalizeRawInput(patchbayPath())
+    : route
   const segments = pathname.split('/').filter(Boolean)
   const head = (segments[0] ?? 'lanes').toLowerCase()
 
@@ -629,12 +633,25 @@ export function isRouteLockedForSession(access: RouteAccess, session: AuthSessio
 
 // ── Reactive Hash Router ────────────────────────────────────────────────
 
-function readCurrentHash(): string {
-  if (typeof window === 'undefined') return '#/lanes'
-  return window.location.hash || '#/lanes'
+function readLocationRoute(canonicalize = false): ResolvedRoute {
+  if (typeof window === 'undefined') return resolveRoute('#/lanes')
+  const route = resolveRoute(window.location.hash || '#/lanes')
+  if (!window.location.search) return route
+
+  // Only old Model Routing bookmarks without an explicit tab need redirecting.
+  // Remove the page option even when the hash wins so it cannot affect later visits.
+  const url = new URL(window.location.href)
+  if (url.searchParams.get('mode')?.toLowerCase() !== 'fusion') return route
+  const redirect = route.path === ROUTE.runtimeLanes && route.query.mode === undefined
+  if (canonicalize) {
+    url.searchParams.delete('mode')
+    if (redirect) url.hash = patchbayPath()
+    window.history.replaceState(window.history.state, '', url)
+  }
+  return redirect ? resolveRoute(patchbayPath()) : route
 }
 
-const currentRouteSignal = signal<ResolvedRoute>(resolveRoute(readCurrentHash()))
+const currentRouteSignal = signal<ResolvedRoute>(readLocationRoute())
 export const currentRoute: ReadonlySignal<ResolvedRoute> = currentRouteSignal
 
 let hashListenerInstalled = false
@@ -667,7 +684,7 @@ export function initAPlusRouter(): () => void {
   if (typeof window === 'undefined') return () => {}
 
   const syncFromLocation = () => {
-    currentRouteSignal.value = resolveRoute(readCurrentHash())
+    currentRouteSignal.value = readLocationRoute(true)
   }
   syncFromLocation()
 

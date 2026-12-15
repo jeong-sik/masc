@@ -12,7 +12,6 @@ type resolved_walk_base
 
 val base : root -> walk_id:string -> (walk_base, string) result
 val leftover_walk_bases : root -> (walk_base list, string) result
-val make_walk_base : walk_base -> (unit, string * string) result
 val throwaway_keeper_name : kind -> walk_base -> string
 
 type removal_error =
@@ -22,6 +21,10 @@ type removal_error =
       { path : string
       ; detail : string
       }
+
+type acquisition_error =
+  | Not_created of string * string
+  | Unresolved of removal_error
 
 type eviction_failure =
   | Close_raised of string
@@ -55,6 +58,15 @@ val clean_up_with :
   evict:(unit -> Runtime_acp_client.close_outcome) -> config_dir:string option ->
   resolved_walk_base -> (unit, cleanup_failure) result
 
-val clean_up :
-  config_dir:string option -> keeper_name:string -> resolved_walk_base ->
-  (unit, cleanup_failure) result
+val with_workspace :
+  config_dir:string option -> kind -> walk_base -> (resolved_walk_base -> 'a) ->
+  ('a * (unit, cleanup_failure) result, acquisition_error) result
+(** Protect creation and resolution together. Cancellation, including one
+    during acquisition, cleans the workspace before leaving the caller. *)
+
+module For_testing : sig
+  val with_workspace :
+    after_create:(unit -> unit) -> config_dir:string option -> kind -> walk_base ->
+    (resolved_walk_base -> 'a) ->
+    ('a * (unit, cleanup_failure) result, acquisition_error) result
+end

@@ -88,14 +88,8 @@ let sweep_error_to_string = function
     Printf.sprintf "%s: %s" walk_base (cleanup_failure_to_string failure)
 ;;
 
-let make_walk_base base =
-  Keeper_isolated_walk.make_walk_base base
-  |> Result.map_error (fun (path, detail) -> Walk_base_unmade {path; detail})
-;;
-
 let remove_walk_files = Keeper_isolated_walk.remove_walk_files
 let clean_up_with = Keeper_isolated_walk.clean_up_with
-let clean_up = Keeper_isolated_walk.clean_up
 
 (* The account check could not decide yet: the next layer writes the
    message back as released, so it is tried again, not refused. *)
@@ -203,31 +197,6 @@ let walk ~base_path ~host ~runtime_id ~persona ~key ~guest ~keeper_name resolved
        , stopped_at ))
 ;;
 
-(* On an exception the walk's own exception and backtrace are raised again,
-   whatever the clean-up did: a clean-up failure, returned or raised, is
-   logged. *)
-let run_on ~base_path ~config_dir ~host ~runtime_id ~persona ~key ~guest ~walk_id resolved =
-  let keeper_name = Parts.throwaway_keeper_name (Parts.resolved_walk_base resolved) in
-  match walk ~base_path ~host ~runtime_id ~persona ~key ~guest ~keeper_name resolved with
-  | result, stopped_at ->
-    { result; stopped_at; cleanup = clean_up ~config_dir ~keeper_name resolved }
-  | exception exn ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    let left detail =
-      Log.Keeper.error
-        "slack guest walk %s of %s ended by an exception left %s"
-        walk_id
-        keeper_name
-        detail
-    in
-    (match clean_up ~config_dir ~keeper_name resolved with
-     | Ok () -> ()
-     | Error failure -> left (cleanup_failure_to_string failure)
-     | exception cleanup_exn ->
-       left ("its clean-up raised " ^ Printexc.to_string cleanup_exn));
-    Printexc.raise_with_backtrace exn backtrace
-;;
-
 let run ~base_path ~config_dir ~host ~runtime_id ~persona ~key ~guest ~walk_id =
   let nothing_made result = { result = Error result; stopped_at = None; cleanup = Ok () } in
   match
@@ -238,24 +207,20 @@ let run ~base_path ~config_dir ~host ~runtime_id ~persona ~key ~guest ~walk_id =
   with
   | Error detail -> nothing_made (Walk_base_refused detail)
   | Ok walk_base ->
-    (match make_walk_base walk_base with
-     | Error failure -> nothing_made failure
-     | Ok () ->
-       (match Parts.resolve_walk_base walk_base with
-        | Error error ->
-          (* The path the walk made no longer reads as its base, so nothing
-             there is removed; the sweep refuses it the same way. *)
-          { result =
-              Error
-                (Walk_base_unmade
-                   { path = (walk_base :> string)
-                   ; detail = Parts.removal_error_to_string error
-                   })
-          ; stopped_at = None
-          ; cleanup = Error (Walk_base_unresolved error)
-          }
-        | Ok resolved ->
-          run_on ~base_path ~config_dir ~host ~runtime_id ~persona ~key ~guest ~walk_id resolved))
+    let use resolved =
+      let keeper_name = Parts.throwaway_keeper_name walk_base in
+      walk ~base_path ~host ~runtime_id ~persona ~key ~guest ~keeper_name resolved
+    in
+    (match Keeper_isolated_walk.with_workspace ~config_dir Guest walk_base use with
+     | Error (Not_created (path, detail)) ->
+       nothing_made (Walk_base_unmade {path; detail})
+     | Error (Unresolved error) ->
+       (* A base that no longer resolves cannot authorize removal. *)
+       { result = Error (Walk_base_unmade
+           {path = (walk_base :> string); detail = Parts.removal_error_to_string error})
+       ; stopped_at = None
+       ; cleanup = Error (Walk_base_unresolved error) }
+     | Ok ((result, stopped_at), cleanup) -> { result; stopped_at; cleanup })
 ;;
 
 let sweep_leftovers ~base_path ~keeper_name ~config_dir =

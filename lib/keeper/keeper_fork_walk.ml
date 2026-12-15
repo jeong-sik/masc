@@ -33,19 +33,12 @@ let answer (named : Keeper_turn_driver.named_run_result) =
       Error "provider stopped before a complete fork answer"
 ;;
 
-let execute ~base_path ~keeper_name ~system_prompt (input : Fork.input) =
+let execute ~workspace ~system_prompt (input : Fork.input) =
   let goal = Yojson.Safe.to_string (`Assoc
     ["subject", `String input.subject; "context", `String input.context]) in
   let* named =
-    Eio.Switch.run ~name:"keeper-fork" (fun sw ->
-      Keeper_turn_driver.run_named
-        ~runtime_id:input.route ~keeper_name
-        ~walk_owner:(Keeper_turn_driver.Fork_walk {keeper_name=input.keeper})
-        ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
-        ~goal ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
-        ~system_prompt ~masc_enabled:false ~agent_core_tools:[]
-        ~required_native_posture:Runtime_native_tools.Native_none
-        ~initial_messages:[] ~raw_trace:None ~sw ())
+    Keeper_turn_driver.run_fork ~workspace ~owner:input.keeper ~runtime_id:input.route
+      ~system_prompt ~goal
     |> Result.map_error (fun error ->
       (* Error details can quote the private prompt or a raw provider body. *)
       if Keeper_context_overflow.is_size_refusal error then "fork snapshot exceeds the lane's context"
@@ -54,29 +47,31 @@ let execute ~base_path ~keeper_name ~system_prompt (input : Fork.input) =
   answer named
 ;;
 
-let run ~base_path ~config_dir input =
+let run ~base_path ~config_dir ~recheck input =
   let* system_prompt = prompt input in
-  let* workspace = Walk.base (Forks {base_path}) ~walk_id:(Fork.id input) in
-  let* () = Walk.make_walk_base workspace |> Result.map_error snd in
-  let* resolved = Walk.resolve_walk_base workspace |> Result.map_error Walk.removal_error_to_string in
-  let keeper_name = Walk.throwaway_keeper_name Fork workspace in
-  let cleanup () = Walk.clean_up ~config_dir ~keeper_name resolved in
-  match execute ~base_path:(Walk.canonical_walk_base resolved) ~keeper_name ~system_prompt input with
-  | outcome ->
-    let* () = cleanup () |> Result.map_error Walk.cleanup_failure_to_string in
-    outcome
-  | exception exn ->
-    let bt = Printexc.get_raw_backtrace () in
-    (match cleanup () with
-     | Ok () -> ()
-     | Error failure ->
-       Log.Keeper.error ~keeper_name:input.keeper "fork cleanup: %s"
-         (Walk.cleanup_failure_to_string failure)
-     | exception error -> Log.Keeper.error "fork cleanup raised: %s" (Printexc.to_string error));
-    Printexc.raise_with_backtrace exn bt
+  let* base = Walk.base (Forks {base_path}) ~walk_id:(Fork.id input) in
+  let use workspace =
+    let* () = recheck () in
+    execute ~workspace ~system_prompt input
+  in
+  let* outcome, cleanup = Walk.with_workspace ~config_dir Fork base use
+    |> Result.map_error (function
+      | Walk.Not_created (_, detail) -> detail
+      | Unresolved error -> Walk.removal_error_to_string error) in
+  let* () = cleanup |> Result.map_error Walk.cleanup_failure_to_string in
+  outcome
 ;;
 
-let sweep ~base_path ~config_dir =
+module For_testing = struct
+  let run = run
+end
+
+let run ~base_path ~recheck input =
+  run ~base_path ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~recheck input
+;;
+
+let sweep ~base_path =
+  let config_dir = Env_config_core.masc_config_dir_opt () in
   let* leftovers = Walk.leftover_walk_bases (Forks {base_path}) in
   let remove base =
     let* resolved = Walk.resolve_walk_base base |> Result.map_error Walk.removal_error_to_string in

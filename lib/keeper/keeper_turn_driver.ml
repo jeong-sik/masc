@@ -265,10 +265,12 @@ type guest_host =
       }
   | Operator_host of { keeper_name : string }
 
+type fork_owner = fleet_turn
+
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
-  | Fork_walk of fleet_turn
+  | Fork_walk of fork_owner
   | Guest_walk of guest_host
   | One_shot_walk
 
@@ -4459,6 +4461,19 @@ let run_named
        ))))
     attempt_candidates)
 
+
+let run_fork ~workspace ~owner ~runtime_id ~system_prompt ~goal =
+  let module Walk = Keeper_isolated_walk in
+  let base_path = Walk.canonical_walk_base workspace in
+  let keeper_name = Walk.throwaway_keeper_name Fork (Walk.resolved_walk_base workspace) in
+  Eio.Switch.run ~name:"keeper-fork" (fun sw ->
+    run_named ~runtime_id ~keeper_name ~walk_owner:(Fork_walk {keeper_name=owner})
+      ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~goal ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
+      ~system_prompt ~masc_enabled:false ~agent_core_tools:[]
+      ~required_native_posture:Runtime_native_tools.Native_none
+      ~initial_messages:[] ~raw_trace:None ~sw ())
+;;
 
 module For_testing = struct
   let model_retry_same_account = model_retry_same_account

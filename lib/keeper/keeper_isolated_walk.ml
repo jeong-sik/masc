@@ -17,9 +17,17 @@ let walks_dir = function
         "walks")
 ;;
 
+let valid_id root walk_id =
+  match root with
+  | Slack_guests _ -> Safe_identifier.is_portable_name walk_id
+  | Forks _ ->
+    String.length walk_id = 64
+    && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) walk_id
+;;
+
 let base root ~walk_id =
   Result.bind (walks_dir root) (fun walks ->
-    if Safe_identifier.is_portable_name walk_id
+    if valid_id root walk_id
     then Ok (Filename.concat walks walk_id)
     else Error (Safe_identifier.portable_name_error ~field:"walk id"))
 ;;
@@ -52,6 +60,7 @@ let leftover_walk_bases root =
         then
           Sys.readdir walks
           |> Array.to_list
+          |> List.filter (valid_id root)
           |> List.map (Filename.concat walks)
           |> List.filter is_directory_here
           |> List.sort String.compare
@@ -220,7 +229,13 @@ let make_walk_base walk_base =
       Result.bind (ensure_directory (Filename.dirname path)) (fun () ->
         match Unix.mkdir path 0o700 with
         | () -> Ok ()
-        | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ensure_directory path
+        | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+          (* A concurrent mkdir can win. A dangling link also reports
+             EEXIST, so recheck once without recursively retrying. *)
+          (match Unix.stat path with
+           | stat -> if stat.st_kind = Unix.S_DIR then Ok () else unmade path "not a directory"
+           | exception Unix.Unix_error (error, operation, _) ->
+             unmade path (unix_failure error operation path))
         | exception Unix.Unix_error (error, operation, _) ->
           unmade path (unix_failure error operation path))
     | exception Unix.Unix_error (error, operation, _) ->
@@ -232,6 +247,20 @@ let make_walk_base walk_base =
       | () -> Ok ()
       | exception Unix.Unix_error (error, operation, _) ->
         unmade walk_base (unix_failure error operation walk_base)))
+;;
+
+type acquisition_error =
+  | Not_created of string * string
+  | Unresolved of removal_error
+
+let acquire ~after_create workspace =
+  Eio.Fiber.check ();
+  Eio.Cancel.protect (fun () ->
+    match make_walk_base workspace with
+    | Error (path, detail) -> Error (Not_created (path, detail))
+    | Ok () ->
+      after_create ();
+      resolve_walk_base workspace |> Result.map_error (fun e -> Unresolved e))
 ;;
 
 let remove_walk_base resolved =
@@ -278,4 +307,33 @@ let clean_up ~config_dir ~keeper_name resolved =
     ~evict:(fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name)
     ~config_dir
     resolved
+;;
+
+let with_workspace ~after_create ~config_dir kind workspace use =
+  let keeper_name = throwaway_keeper_name kind workspace in
+  match acquire ~after_create workspace with
+  | Error _ as error -> Eio.Fiber.check (); error
+  | Ok resolved ->
+    let cleanup () = clean_up ~config_dir ~keeper_name resolved in
+    match (Eio.Fiber.check (); use resolved) with
+    | value ->
+      let cleanup_result = cleanup () in
+      Eio.Fiber.check ();
+      Ok (value, cleanup_result)
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      let left detail = Log.Keeper.error ~keeper_name "isolated walk cleanup: %s" detail in
+      (match cleanup () with
+       | Ok () -> ()
+       | Error failure -> left (cleanup_failure_to_string failure)
+       | exception error -> left (Printexc.to_string error));
+      Printexc.raise_with_backtrace exn backtrace
+;;
+
+module For_testing = struct
+  let with_workspace = with_workspace
+end
+
+let with_workspace ~config_dir kind workspace use =
+  with_workspace ~after_create:ignore ~config_dir kind workspace use
 ;;

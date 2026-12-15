@@ -75,7 +75,7 @@ let plant =
     ]
 ;;
 
-let fixture_script ~config_dir ~cwd_marker turn =
+let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
   let path = Filename.temp_file "masc-guest-walk-claude-" ".sh" in
   let lines =
     [ "#!/bin/sh"
@@ -85,7 +85,17 @@ let fixture_script ~config_dir ~cwd_marker turn =
     ; "  exit 0"
     ; "  ;;"
     ; "esac"
-    ; "session=''"
+    ]
+    @ (if check_fork then
+         [ "python3 -c " ^ shell_quote
+             ("import sys; args=sys.argv[1:]; "
+              ^ "assert any(a.startswith('--session-id=') for a in args); "
+              ^ "assert not any(a.startswith('--resume') for a in args); "
+              ^ "assert '--no-session-persistence' in args and '--strict-mcp-config' in args; "
+              ^ "assert args[args.index('--tools')+1] == ''")
+           ^ " \"$@\"" ]
+       else [])
+    @ [ "session=''"
     ; "for arg in \"$@\"; do"
     ; "  case \"$arg\" in"
     ; "    --session-id=*) session=${arg#--session-id=} ;;"
@@ -274,12 +284,12 @@ let run_walk
 
 (* A host, a config directory, and a fake CLI that makes the walk's config
    folder and then does [turn]. [f] gets the paths and the marker. *)
-let with_walk_fixture turn f =
+let with_walk_fixture ?(check_fork=false) turn f =
   with_temp_dir "masc-guest-walk-host-" (fun base_path ->
     with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
       with_temp_dir "masc-guest-walk-marks-" (fun marks ->
         let cwd_marker = Filename.concat marks "cwd" in
-        let cli_path = fixture_script ~config_dir ~cwd_marker turn in
+        let cli_path = fixture_script ~check_fork ~config_dir ~cwd_marker turn in
         Fun.protect
           ~finally:(fun () -> Sys.remove cli_path)
           (fun () -> f ~base_path ~config_dir ~cwd_marker ~cli_path))))
@@ -419,7 +429,7 @@ let test_a_walk_answers_and_leaves_the_host_as_it_was () =
 (* Exercise the other user of the disposable host and its actual
    named-runtime boundary, using the same local CLI transport. *)
 let test_fork_has_its_own_input_and_no_parent_files () =
-  with_walk_fixture
+  with_walk_fixture ~check_fork:true
     (Answer [assistant "FORK ANSWER"; result "FORK ANSWER"])
     (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
       Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
@@ -437,7 +447,12 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         let snapshot () = host_snapshot ~skip:(Filename.dirname (folder :> string))
             ~base_path ~config_dir stores in
         let before = snapshot () in
-        let draft = match Keeper_fork_walk.run ~base_path ~config_dir:(Some config_dir) input with
+        let run recheck = Keeper_fork_walk.For_testing.run ~base_path ~config_dir:(Some config_dir)
+            ~recheck input in
+        check bool "assignment changed before dispatch" true
+          (Result.is_error (run (fun () -> Error "route changed")));
+        check bool "nothing dispatched for a retired route" false (exists cwd_marker);
+        let draft = match run (fun () -> Ok ()) with
           | Ok draft -> draft
           | Error reason -> fail reason in
         check string "result only" "FORK ANSWER" draft.text;
@@ -450,6 +465,34 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         check bool "only explicit question and selected evidence" true
           (contains ~sub:"FORK QUESTION" prompt && contains ~sub:"FORK EVIDENCE" prompt);
         check bool "no persisted control fields" false (contains ~sub:"host-trace" prompt)))
+;;
+
+let test_cancellation_during_workspace_acquisition () =
+  let module I = Keeper_isolated_walk in
+  with_temp_dir "isolated-walk-cancel-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let exercise kind root =
+        let base = I.base root ~walk_id:(String.make 64 'a') |> Result.get_ok in
+        let path = (base :> string) in
+        let created = ref false in
+        let cancel () = Eio.Cancel.sub (fun context ->
+          let after_create () =
+            created := exists path;
+            Eio.Cancel.cancel context Exit
+          in
+          I.For_testing.with_workspace ~after_create ~config_dir:None kind base
+            (fun _ -> fail "dispatch started after cancellation")) in
+        (match cancel () with
+         | exception Eio.Cancel.Cancelled _ -> ()
+         | _ -> fail "cancellation did not propagate");
+        check bool "made before cancellation" true !created;
+        check bool "released after cancellation" false (exists path);
+        (match I.with_workspace ~config_dir:None kind base (fun _ -> ()) with
+         | Ok ((), Ok ()) -> ()
+         | _ -> fail "workspace id was not reusable")
+      in
+      exercise Guest (Slack_guests {base_path;keeper_name=host_name});
+      exercise Fork (Forks {base_path})))
 ;;
 
 let test_a_failed_walk_still_removes_what_it_made () =
@@ -798,6 +841,8 @@ let () =
             test_a_walk_answers_and_leaves_the_host_as_it_was
         ; test_case "fork returns on its own request without changing the Keeper" `Quick
             test_fork_has_its_own_input_and_no_parent_files
+        ; test_case "cancellation during workspace acquisition" `Quick
+            test_cancellation_during_workspace_acquisition
         ; test_case "a failed walk still removes what it made" `Quick
             test_a_failed_walk_still_removes_what_it_made
         ; test_case "a blank answer is its own failure" `Quick

@@ -43,6 +43,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    SlotFormat,
     StandbyState,
     StationConfig,
     TrackSource,
@@ -117,6 +118,7 @@ CREATE TABLE IF NOT EXISTS channel_slots (
     panelists_json TEXT NOT NULL DEFAULT '[]',
     review_music_breaks INTEGER NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL,
+    format TEXT NOT NULL DEFAULT 'hosted',
     PRIMARY KEY (channel_id, start_hour)
 );
 CREATE INDEX IF NOT EXISTS idx_channel_slots_ch ON channel_slots(channel_id, start_hour);
@@ -602,6 +604,10 @@ class RadioStore:
         self._return_outputs: dict[str, str] = {}
 
     def _migrate_schema(self):
+        slots = {r["name"] for r in self.db.execute("PRAGMA table_info(channel_slots)")}
+        if "format" not in slots:
+            # Every runtime timetable written before readings was a hosted one.
+            self.db.execute("ALTER TABLE channel_slots ADD COLUMN format TEXT NOT NULL DEFAULT 'hosted'")
         signals = {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}
         if "return_binding" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN return_binding TEXT")
@@ -875,6 +881,8 @@ class RadioStore:
                 entry["sound"] = row["sound"]
             if row["review_music_breaks"]:
                 entry["review_music_breaks"] = True
+            if row["format"] != SlotFormat.HOSTED.value:
+                entry["format"] = row["format"]
             grouped.setdefault(row["channel_id"], []).append(entry)
         return grouped
 
@@ -889,13 +897,13 @@ class RadioStore:
                     """
                     INSERT INTO channel_slots(
                         channel_id, slot_index, start_hour, end_hour, title, host, credit,
-                        concept, topic, sound, panelists_json, review_music_breaks, updated_at
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        concept, topic, sound, panelists_json, review_music_breaks, updated_at, format
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         cid, s.index, s.start_hour, s.end_hour, s.title, s.host, s.credit,
                         s.concept, s.topic, s.sound, json.dumps(list(s.panelists), ensure_ascii=False),
-                        int(s.review_music_breaks), ts,
+                        int(s.review_music_breaks), ts, s.format.value,
                     ),
                 )
         return self.list_channel_slots(cid).get(cid, [])

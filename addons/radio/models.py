@@ -552,6 +552,13 @@ def programme_window(midnight: datetime, start_hour: int, end_hour: int) -> tupl
             _hour_boundary(midnight + timedelta(hours=end_hour)))
 
 
+class SlotFormat(StrEnum):
+    """Who fills a programme: a Keeper host, or the station reading a book (RFC #59600)."""
+
+    HOSTED = "hosted"
+    READING = "reading"
+
+
 @dataclass(frozen=True)
 class ShowSlot:
     index: int
@@ -569,6 +576,11 @@ class ShowSlot:
     lens: str = ""
     panelists: tuple[str, ...] = ()
     review_music_breaks: bool = False
+    format: SlotFormat = SlotFormat.HOSTED
+
+    def __post_init__(self):
+        if self.format is SlotFormat.READING and (self.host or self.panelists or self.review_music_breaks):
+            raise ValueError("A reading programme has no host, panelists or music-break review")
 
     def to_public(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
         credit = self.credit or (credits.get(self.host, self.host) if self.host else None)
@@ -585,6 +597,7 @@ class ShowSlot:
             "aim": self.aim,
             "sound": self.sound,
             "panelist_credits": [credits.get(p, p) for p in self.panelists],
+            "format": self.format.value,
         }
 
     def to_keeper(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
@@ -647,6 +660,8 @@ class ChannelConfig:
         if not self.enabled:
             return None
         show, _, _ = self.current_show(now, tz)
+        if show and show.format is SlotFormat.READING:
+            return None
         if show and show.host:
             return show.host
         return self.default_host
@@ -1066,6 +1081,7 @@ class StationConfig:
         allowed_show_keys = {
             "index", "start_hour", "end_hour", "title", "host", "credit",
             "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists", "review_music_breaks",
+            "format",
         }
         shows: list[ShowSlot] = []
         occupied: set[int] = set()
@@ -1089,7 +1105,17 @@ class StationConfig:
             if slot_idx in seen_indices:
                 raise ValueError(f"Show {idx}: duplicate slot index {slot_idx} inside channel")
             seen_indices.add(slot_idx)
-            host = handle(entry["host"]) if entry.get("host") else default_host
+            try:
+                slot_format = SlotFormat(entry.get("format", SlotFormat.HOSTED.value))
+            except ValueError:
+                raise ValueError(f"Show {idx}: format must be 'hosted' or 'reading'") from None
+            if slot_format is SlotFormat.READING:
+                # The channel's default host does not cover a reading programme.
+                if entry.get("host") or entry.get("panelists"):
+                    raise ValueError(f"Show {idx}: a reading programme takes no host or panelists")
+                host = None
+            else:
+                host = handle(entry["host"]) if entry.get("host") else default_host
             credit = plain(entry["credit"], 40) if entry.get("credit") else None
             raw_panels = entry.get("panelists", [])
             if not isinstance(raw_panels, list):
@@ -1098,6 +1124,8 @@ class StationConfig:
             review_breaks = entry.get("review_music_breaks", False)
             if type(review_breaks) is not bool:
                 raise ValueError(f"Show {idx}: review_music_breaks must be a boolean")
+            if slot_format is SlotFormat.READING and review_breaks:
+                raise ValueError(f"Show {idx}: a reading programme has no presenter whose music breaks need review")
             shows.append(ShowSlot(
                 index=slot_idx,
                 start_hour=sh,
@@ -1114,6 +1142,7 @@ class StationConfig:
                 lens=plain(entry["lens"], 160) if entry.get("lens") else "",
                 panelists=show_panels,
                 review_music_breaks=review_breaks,
+                format=slot_format,
             ))
         shows.sort(key=lambda s: s.start_hour)
         return tuple(shows)
@@ -1126,13 +1155,10 @@ class StationConfig:
             if not ch.enabled:
                 continue
             for hour in range(24):
-                active = None
-                for s in ch.shows:
-                    if s.start_hour <= hour < s.end_hour:
-                        active = s.host
-                        break
-                if active is None:
-                    active = ch.default_host
+                slot = next((s for s in ch.shows if s.start_hour <= hour < s.end_hour), None)
+                if slot is not None and slot.format is SlotFormat.READING:
+                    continue
+                active = (slot.host if slot else None) or ch.default_host
                 if active:
                     key = (hour, active)
                     if key in hour_host:

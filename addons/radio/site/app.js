@@ -773,6 +773,7 @@
         && window.RadioPlayer.sync(data, 0, syncOptions) === "deferred") return;
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
+    closeRequestsForReading(data.show?.format === "reading");
     // Keep the selected dial on the same snapshot as the audible segment.
     if (activeDial?.id === data.channel.id) activeDial.showState(data.state);
     lastOnAirReceivedAt = Date.now() - (handoffDrift || 0) * 1000;
@@ -1327,6 +1328,18 @@
   let composing = false;
   let selection = null;
   const requestText = (en, ko) => koreanRequests ? ko : en;
+  let readingNow = false;
+  const readingText = () => requestText(
+    "Requests are closed while the station reads a book.", "낭독 시간에는 신청을 받지 않습니다.",
+  );
+
+  // A waiting request would hold back the reading, so the server refuses it too.
+  function closeRequestsForReading(reading) {
+    if (readingNow === reading) return;
+    readingNow = reading;
+    $("request-submit").disabled = reading;
+    $("req-feedback").textContent = reading ? readingText() : "";
+  }
 
   function configureRequests(locale) {
     koreanRequests = /^ko([_-]|$)/i.test(locale || window.navigator?.language || "");
@@ -1521,7 +1534,9 @@
       } else if (!resp.ok) {
         fb.textContent = resp.status === 429
           ? requestText("Too many requests. Try again later.", "신청이 많습니다. 잠시 후 다시 신청해 주세요.")
-          : requestText(data.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
+          : data.reason === "reading_programme"
+            ? readingText()
+            : requestText(data.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
       } else {
         fb.textContent = requestText("Request sent to the studio!", "방송국에 신청곡을 보냈습니다.");
         requestQuery.value = "";
@@ -1534,7 +1549,7 @@
         ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.")
         : requestText("Request unconfirmed. Check your connection.", "접수 여부를 확인할 수 없습니다. 연결을 확인해 주세요.");
     } finally {
-      submitBtn.disabled = false;
+      submitBtn.disabled = readingNow;
     }
   });
   const appleBtn = $("apple-connect-btn");

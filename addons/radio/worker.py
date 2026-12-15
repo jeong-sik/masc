@@ -49,6 +49,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    SlotFormat,
     StandbyState,
     StationConfig,
     TrackSource,
@@ -534,6 +535,7 @@ TOOL_SPECS = {
                     "sound": {**STR, "maxLength": 120},
                     "panelists": {"type": "array", "items": STR, "maxItems": 16},
                     "review_music_breaks": BOOL,
+                    "format": {"type": "string", "enum": [f.value for f in SlotFormat]},
                 }, ("start_hour", "end_hour", "title")),
             },
         }, ("action",)),
@@ -1255,7 +1257,11 @@ class RadioWorker:
                         "host": eff_host,
                         "scheduled_host": show.host,
                         "invited_host": row["host"] if row and row["status"] == ShiftStatus.INVITED else None,
-                        "status": row["status"] if row else ("scheduled" if eff_host else "open"),
+                        "format": show.format.value,
+                        "status": (
+                            "reading" if show.format is SlotFormat.READING
+                            else row["status"] if row else ("scheduled" if eff_host else "open")
+                        ),
                         "breaks_delivered": int(row["breaks_delivered"]) if row else 0,
                         "missed_breaks": int(row["missed_breaks"]) if row else 0,
                     })
@@ -1287,6 +1293,8 @@ class RadioWorker:
             show = next((s for s in ch.shows if s.index == slot_index), None)
             if show is None:
                 raise Refusal("invalid_slot", f"No show with slot_index={slot_index} on channel '{ch.id}'")
+            if show.format is SlotFormat.READING:
+                raise Refusal("reading_programme", "The station reads a book in this programme; it has no host shift")
             day = _parse_day(require_str(args["date"], "date", max_len=16) if "date" in args else None)
             s_ts, e_ts = programme_window(day, show.start_hour, show.end_hour)
             if s_ts >= e_ts:
@@ -1407,6 +1415,7 @@ class RadioWorker:
             booked = st.channel(existing_shift["channel"])
             show, begin, end = booked.current_show(existing_shift["slot_start"], tz)
             if (show is None or show.title != existing_shift["show_title"]
+                    or show.format is SlotFormat.READING
                     or not booked.enabled or not st.can_host_shift(existing_shift["host"])
                     or (begin, end) != (existing_shift["slot_start"], existing_shift["slot_end"])):
                 raise Refusal("invalid_slot", "The invited programme has changed")

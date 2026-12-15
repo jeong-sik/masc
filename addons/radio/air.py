@@ -48,6 +48,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    SlotFormat,
     StandbyState,
     StationConfig,
     TrackSource,
@@ -929,6 +930,9 @@ class AirEngine:
         show, start, end = ch.current_show(row["slot_start"], tz)
         if not show and ch.shows:
             return False
+        if show and show.format is SlotFormat.READING:
+            # A booking made before the hour became a reading has no programme left to host.
+            return False
         if row["roster_managed"] and ch.active_host(start, tz) != row["host"]:
             return False
         return (start, end, show.title if show else ch.name) == (
@@ -939,6 +943,9 @@ class AirEngine:
         """Use the accepted replacement for this exact occurrence, then the recurring roster."""
         show, start, end = ch.current_show(now, tz)
         if not ch.enabled or (ch.shows and show is None):
+            return None, None, start, end
+        if show is not None and show.format is SlotFormat.READING:
+            # No booking applies, even one made for the same title and hours before the change.
             return None, None, start, end
         row = self.store.get_shift(ch.id, start)
         scheduled = ch.active_host(now, tz)
@@ -1146,6 +1153,10 @@ class AirEngine:
         tz = st.tz()
         rows = ch.day_schedule(now, tz, st.credits, for_keeper=False)
         for row in rows:
+            if row["format"] == SlotFormat.READING:
+                # The station itself presents a reading.
+                row["credit"] = row["credit"] or st.name
+                continue
             host, _, _, _ = self.effective_host(ch, row["start"], tz)
             if host != ch.active_host(row["start"], tz):
                 row["credit"] = st.participant_credit(host) if host else None
@@ -4040,7 +4051,11 @@ class AirEngine:
                     cue.update(speaker=clip.credit, text=clip.cue.text, audio_url=f"/voice/{clip.filename}")
                 playing["backchannel"] = cue
 
-        if show is not None:
+        if show is not None and show.format is SlotFormat.READING:
+            # The station itself presents a reading.
+            public_show = show.to_public(slot_start, slot_end, st.credits)
+            show_payload = {**public_show, "credit": public_show["credit"] or st.name}
+        elif show is not None:
             show_payload = {
                 **show.to_public(slot_start, slot_end, st.credits),
                 **(

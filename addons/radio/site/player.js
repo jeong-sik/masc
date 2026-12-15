@@ -974,7 +974,7 @@
 
   function youtubeFailed(mySeq, errorCode) {
     // A provider error can invalidate a recording even when the listener muted it.
-    if (!canRecoverYouTube(mySeq) || mySeq === ytBufferPause?.seq || !activeSegId || retryPlayer(mySeq)) return;
+    if (!canRecoverYouTube(mySeq) || !activeSegId || keepYouTubePause() || retryPlayer(mySeq)) return;
     const retried = currentYouTubeRetry();
     if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
@@ -1013,12 +1013,14 @@
       (ytBufferPause.phase === "starting" || ytBufferPause.phase === "loading");
   }
 
+  function keepYouTubePause(interruptedSeek = false) {
+    if (ytBufferPause?.seq !== seq) return false;
+    if (pausedBeforePlayback() || interruptedSeek) requestGesture();
+    return true;
+  }
+
   function youtubeBlocked(mySeq) {
-    if (ytPlaying || !canRecoverYouTube(mySeq)) return;
-    if (mySeq === ytBufferPause?.seq) {
-      if (pausedBeforePlayback()) requestGesture();
-      return;
-    }
+    if (ytPlaying || !canRecoverYouTube(mySeq) || keepYouTubePause()) return;
     clearYouTubeBufferWatch();
     if (musicSilent() || !retryPlayer(mySeq)) requestGesture();
   }
@@ -1062,11 +1064,8 @@
     if (youtubeLoadedFraction(player) > loaded) {
       return watchYouTubeBuffer(player, mySeq, phase === "starting" ? "loading" : phase);
     }
-    if (mySeq === ytBufferPause?.seq) {
-      // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
-      if (pausedBeforePlayback() || ytLastSeek?.pending) requestGesture();
-      return;
-    }
+    // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
+    if (keepYouTubePause(ytLastSeek?.pending)) return;
     if (musicSilent() || !retryPlayer(mySeq)) requestGesture();
   }
 
@@ -1141,9 +1140,11 @@
             // A pause during a source handoff wins over a later authorization.
             if (isPlaying) ytBufferPause = null;
             else if (ev.data === YT.PlayerState.PAUSED
-                && (ytLastSeek?.pending || ytBufferWatch || (ytPlaying && activeRoute &&
+                && (ytBufferPause?.seq === seq || ytLastSeek?.pending || ytBufferWatch || (ytPlaying && activeRoute &&
                     (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir))))) {
-              ytBufferPause = { seq: ytLoadSeq, phase: ytBufferWatch?.phase };
+              const prior = ytBufferPause?.seq === seq ? ytBufferPause : null;
+              ytBufferPause = { seq: ytLoadSeq, phase: ytBufferWatch?.phase ?? prior?.phase };
+              if (prior?.retryOnReturn) requestGesture();
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.
               listening?.cancelPendingSelection?.();
@@ -2838,6 +2839,7 @@
       const waiting = awaitingFirstSnapshot;
       acceptYouTubeClick();
       if (waiting && providerNeedsStart()) resumeProvider = true;
+      if (waiting && pause?.seq === seq && gestureSeq === seq && !musicSilent()) pause.retryOnReturn = true;
       const resync = () => {
         if (!tuned || gestureSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;
         if (flushPendingAfterVoice(resumeSeq)) return;
@@ -2957,6 +2959,17 @@
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
+      // A click before the first fresh poll belongs to that exact pause.
+      // PLAYING or another PAUSED replaces it before this handoff.
+      if (restoring && ytBufferPause?.seq === seq && ytBufferPause.retryOnReturn) {
+        ytBufferPause.retryOnReturn = false;
+        if (activeChannelId === previousChannel && seg?.id === activeSegId && !musicSilent()) {
+          ytBufferPause = null;
+          ytLoadKey = null;
+          ytRetry = null;
+          clearYouTubeBufferWatch();
+        }
+      }
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
       const restartDirect = (restoring || offlineInterval) && (directStalled() || Boolean(directAudio?.error));

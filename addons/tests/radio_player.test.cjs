@@ -2201,9 +2201,10 @@ test("a pause before first playback survives timeout, autoplay rejection and a t
 
 test("an early pause followed by buffering or a block can offer retry without changing songs", async () => {
   for (const beforePause of ["initial", "unstarted"]) {
-    for (const blocked of [true, false]) {
+    for (const result of ["blocked", "error", "buffering"]) {
       const r = await bufferingVideo({ beforePause });
-      if (blocked) r.blocked();
+      if (result === "blocked") r.blocked();
+      else if (result === "error") r.failed(150);
       else r.buffer();
       await r.expireNext();
       assert.deepEqual(r.audio.plays, []);
@@ -2211,6 +2212,28 @@ test("an early pause followed by buffering or a block can offer retry without ch
       assert.equal(r.elements.hear.hidden, false);
       r.radio.stop();
     }
+  }
+});
+
+test("an explicit retry during focus waits for the same live slot and honors a newer pause", async () => {
+  for (const action of ["return", "pause", "next", "resumed"]) {
+    const r = await bufferingVideo({ beforePause: "unstarted" });
+    r.blocked();
+    r.radio.onVisible();
+    r.radio.unmuteNow();
+    r.radio.sync(r.clip);
+    await flush();
+    assert.deepEqual(r.loads, [60]);
+    if (action === "pause") r.pause();
+    if (action === "resumed") r.playing(68);
+    const fresh = action === "next" ? { id: "next", track: { video: "C".repeat(11) } }
+      : { track: r.clip.playing.track };
+    r.radio.sync(announcedSong(51, fresh));
+    await flush();
+    const expected = action === "return" || action === "next" ? [60, 69] : [60];
+    assert.deepEqual(r.loads, expected, action);
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
   }
 });
 

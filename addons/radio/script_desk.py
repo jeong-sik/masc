@@ -716,13 +716,7 @@ class ScriptDesk:
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
         if not self._current(row, now):
             return "programme_changed"
-        # thread_current can itself check a queued question's script. Check
-        # the thread here only until the desk hands off to the playout queue.
         pending = row["state"] in (State.REVIEW, State.CHANGES)
-        if pending and copy.get("thread_id"):
-            channel = self.air.config.station.channel(row["channel"])
-            if not self.air.thread_current(copy["thread_id"], channel, now):
-                return "panel_exchange_changed"
         if ("repeat_of_ask_id" in copy and (pending or row["started_at"] is None)
                 and not self.previous_exchange(row["author"], row["channel"], copy)):
             return "panel_exchange_changed"
@@ -735,10 +729,9 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
-        if (copy["track_id"] and row["state"] in (State.REVIEW, State.CHANGES)
-                and self.played_today(row["channel"], copy["track_id"], now)):
+        if pending and copy["track_id"] and self.played_today(row["channel"], copy["track_id"], now):
             return "already_played_today"
-        if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
+        if pending and copy.get("previous_segment_id"):
             # Commit runs after inserting this voice inside the same transaction.
             current = self.store.current_segment(row["channel"])
             first = self.store.next_queued(row["channel"])
@@ -746,7 +739,8 @@ class ScriptDesk:
                     or current["ends_at"] is None or now >= current["ends_at"]
                     or (first and first["id"] != admitted_voice)):
                 return "previous_song_changed"
-        if copy.get("thread_id") and row["state"] in (State.REVIEW, State.CHANGES):
+        # thread_current may itself inspect queued scripts.
+        if pending and copy.get("thread_id"):
             ch = self.air.config.station.channel(row["channel"])
             if not self.air.thread_current(copy["thread_id"], ch, now):
                 return "panel_context_changed"

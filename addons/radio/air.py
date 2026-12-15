@@ -2662,10 +2662,10 @@ class AirEngine:
         if delivery is None:
             delivery = st.script_delivery if actor else Delivery.AD_LIB
 
-        def submit_if_needed(at: float) -> dict | None:
+        def submit_if_needed(station: StationConfig, current: ChannelConfig, at: float) -> dict | None:
             if approval is not None:
                 return None
-            show = ch.current_show(at, st.tz())[0]
+            show = current.current_show(at, station.tz())[0]
             if track and actor and show and show.review_music_breaks:
                 if clean_guest:
                     raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
@@ -2683,18 +2683,18 @@ class AirEngine:
                 **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
-            if previous := self.scripts.previous_exchange(actor, ch.id, copy, at):
+            if previous := self.scripts.previous_exchange(actor, current.id, copy, at):
                 copy["repeat_of_ask_id"] = previous["ask_id"]
             elif delivery != Delivery.SCRIPTED:
                 return None
             if track:
-                self._check_music_turn(ch, issued, at)
-            result = self.scripts.submit(actor, ch.id, copy, track, at)
+                self._check_music_turn(current, issued, at)
+            result = self.scripts.submit(actor, current.id, copy, track, at)
             if mark_effect is not None:
                 mark_effect()
             return result
 
-        if draft := submit_if_needed(ts):
+        if draft := submit_if_needed(st, ch, ts):
             return draft
 
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
@@ -2776,7 +2776,7 @@ class AirEngine:
             if clean_guest and thread_id and approval is None and st_post.review_repeated_questions:
                 self.check_queue(actor, ch.id, post_ts, queue_revision)
                 self._check_intro(ch.id, track, previous_id, now=post_ts)
-                if draft := submit_if_needed(post_ts):
+                if draft := submit_if_needed(st_post, ch_post, post_ts):
                     _safe_unlink(self.store.audio_dir / audio_file)
                     return draft
             with self.store.transaction():

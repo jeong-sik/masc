@@ -237,6 +237,27 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertFalse(self.store.queued_segments())
 
+    async def test_late_repeat_submission_uses_the_current_music_review_policy(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair(finish=False)
+        speech.update(text=WORDS, track_id=self.track["id"])
+        files = set(self.store.audio_dir.iterdir())
+
+        def finish_and_enable_music_review():
+            self.now += 7
+            self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+            self.cfg.write_text(self.cfg.read_text().replace(
+                'title = "All-Day Main"', 'title = "All-Day Main"\n  review_music_breaks = true'))
+            self.cfg_live.reload_strict()
+
+        self.voice.on_before_finish = finish_and_enable_music_review
+        await self.call("host-a", "radio_speak", **speech, rejected=True)
+        self.assertTrue(self.cfg_live.station.channel("main").shows[0].review_music_breaks)
+        self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertEqual(set(self.store.audio_dir.iterdir()), files)
+
     async def test_retry_of_pending_callback_reuses_the_live_revision_and_event(self):
         self.enable_repeat_review()
         speech, _, _ = await self.aired_panel_pair()

@@ -1008,10 +1008,15 @@
     return state === states.BUFFERING || state === states.UNSTARTED;
   }
 
+  function pausedBeforePlayback() {
+    return ytBufferPause?.seq === seq &&
+      (ytBufferPause.phase === "starting" || ytBufferPause.phase === "loading");
+  }
+
   function youtubeBlocked(mySeq) {
     if (ytPlaying || !canRecoverYouTube(mySeq)) return;
     if (mySeq === ytBufferPause?.seq) {
-      if (ytBufferPause.starting) requestGesture();
+      if (pausedBeforePlayback()) requestGesture();
       return;
     }
     clearYouTubeBufferWatch();
@@ -1059,7 +1064,7 @@
     }
     if (mySeq === ytBufferPause?.seq) {
       // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
-      if (ytLastSeek?.pending) requestGesture();
+      if (pausedBeforePlayback() || ytLastSeek?.pending) requestGesture();
       return;
     }
     if (musicSilent() || !retryPlayer(mySeq)) requestGesture();
@@ -1134,12 +1139,11 @@
               return;
             }
             // A pause during a source handoff wins over a later authorization.
-            const buffering = ytBufferWatch && ytBufferWatch.phase !== "starting";
             if (isPlaying) ytBufferPause = null;
             else if (ev.data === YT.PlayerState.PAUSED
-                && (ytLastSeek?.pending || buffering || (ytPlaying && activeRoute &&
+                && (ytLastSeek?.pending || ytBufferWatch || (ytPlaying && activeRoute &&
                     (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir))))) {
-              ytBufferPause = { seq: ytLoadSeq, starting: ytBufferWatch?.phase === "loading" };
+              ytBufferPause = { seq: ytLoadSeq, phase: ytBufferWatch?.phase };
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.
               listening?.cancelPendingSelection?.();
@@ -1149,9 +1153,8 @@
             const waiting = youtubeWaiting(ev.data);
             if (waiting) {
               if (ytPlaying || (ytLastSeek && !ytBufferWatch)) watchYouTubeBuffer(p, ytLoadSeq);
-              if (ev.data === YT.PlayerState.BUFFERING && ytBufferWatch?.phase === "starting") {
-                ytBufferWatch.phase = "loading";
-              }
+              if (!ytBufferWatch && pausedBeforePlayback()) watchYouTubeBuffer(p, ytLoadSeq, "loading");
+              if (ytBufferWatch?.phase === "starting") ytBufferWatch.phase = "loading";
             } else if (isPlaying || ev.data === YT.PlayerState.PAUSED || ev.data === YT.PlayerState.ENDED) {
               clearYouTubeBufferWatch();
             }
@@ -1776,14 +1779,15 @@
     if (activeSource === "spotify") {
       return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending && !spSoloist?.uncertain;
     }
-    // Preserve the current observation on return once the player has started buffering.
+    // A bare initial PAUSED can be an idle iframe. Once loading begins
+    // keep its observation and any pause across a return.
     if (activeSource === "youtube") {
       // Keep the replacement's first start and any explicit retry prompt.
       // Once it plays, ordinary tab recovery applies again.
       const starting = ytLoadSeq === seq && ytPlayedSeq !== seq;
       if (currentYouTubeRetry()?.replace && (starting || gestureSeq === seq)) return false;
       return !ytPlaying && (!ytBufferWatch || ytBufferWatch.phase === "starting")
-        && ytBufferPause?.seq !== seq
+        && (ytBufferPause?.seq !== seq || (ytBufferPause.phase === "starting" && gestureSeq !== seq))
         && (!ytLastSeek?.pending || gestureSeq === seq);
     }
     if (activeSource === "apple_music") {

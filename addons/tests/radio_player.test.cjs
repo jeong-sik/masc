@@ -2086,7 +2086,7 @@ test("a buffered seek offers retry without playing a backup over a manual pause"
   }
 });
 
-async function bufferingVideo({ starting = false, seek = false, extra = {} } = {}) {
+async function bufferingVideo({ starting = false, seek = false, extra = {}, beforePause = null } = {}) {
   const pending = new Map();
   const r = videoReceiver({ seekEvents: seek ? [3] : [], timers: {
     setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
@@ -2095,7 +2095,10 @@ async function bufferingVideo({ starting = false, seek = false, extra = {} } = {
   const clip = announcedSong(60, { track: { video: "B".repeat(11) }, ...extra });
   r.radio.sync(clip);
   await flush();
-  if (starting) {
+  if (beforePause) {
+    if (beforePause === "unstarted") r.unstarted();
+    r.pause();
+  } else if (starting) {
     // The iframe can report BUFFERING then UNSTARTED before the first PLAYING.
     r.buffer();
     r.unstarted();
@@ -2193,6 +2196,21 @@ test("a pause before first playback survives timeout, autoplay rejection and a t
     r.playing(70);
     assert.equal(r.radio.youtubePlayback(), "playing");
     r.radio.stop();
+  }
+});
+
+test("an early pause followed by buffering or a block can offer retry without changing songs", async () => {
+  for (const beforePause of ["initial", "unstarted"]) {
+    for (const blocked of [true, false]) {
+      const r = await bufferingVideo({ beforePause });
+      if (blocked) r.blocked();
+      else r.buffer();
+      await r.expireNext();
+      assert.deepEqual(r.audio.plays, []);
+      assert.equal(r.radio.youtubePlayback(), "retry");
+      assert.equal(r.elements.hear.hidden, false);
+      r.radio.stop();
+    }
   }
 });
 

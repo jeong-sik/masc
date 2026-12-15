@@ -75,10 +75,7 @@ let begin_authorization
   let scope =
     match
       match scopes with
-      (* Everything the server said it offers. Narrowing is not this code's
-         decision -- but it is the operator's, and an app they brought is
-         the authority on what it may be granted, so what they recorded with
-         the client wins over what the resource publishes. *)
+      (* The selected client can specify its own scopes. *)
       | [] -> discovered.Keeper_oauth_discovery.scopes_supported
       | asked -> asked
     with
@@ -172,10 +169,8 @@ let tokens_of_response ~now body =
      | Some _ | None ->
        Error (Malformed_response "the answer carries no non-empty access_token"))
 
-(* RFC 6749 2.3.1 allows the secret in the form body. Sent only when one
-   came back from registration: a server that answered without one refuses a
-   redemption that carries an empty client_secret, so an absent secret has to
-   be an absent parameter rather than an empty one. *)
+(* RFC 6749 2.3.1 permits an issued secret in the form body. A public
+   client without a secret omits this parameter. *)
 let with_client_secret client_secret parameters =
   match client_secret with
   | None -> parameters

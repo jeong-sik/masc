@@ -32,21 +32,35 @@ let http_post ~clock ~timeout_sec : post =
   fun ~url ~headers ~body ->
     Masc_http_client.post_sync ~clock ~timeout_sec ~url ~headers ~body ()
 
-let request_body ~client_name ~redirect_uri =
+type application_type = Native | Web
+
+module Provider = Keeper_oauth_provider
+
+let request_body ~(oauth : Provider.oauth) ~application_type ~client_name ~redirect_uri =
+  let auth_method =
+    match oauth.token_endpoint_auth_method with
+    | Provider.Public_client -> "none"
+    | Provider.Client_secret_post -> "client_secret_post"
+  in
+  let scope =
+    match oauth.scopes with
+    | [] -> []
+    | scopes -> [ "scope", `String (String.concat " " scopes) ]
+  in
   Yojson.Safe.to_string
     (`Assoc
-       [ "client_name", `String client_name
+       ([ "client_name", `String client_name
        ; "redirect_uris", `List [ `String redirect_uri ]
        ; "grant_types", `List [ `String "authorization_code"; `String "refresh_token" ]
        ; "response_types", `List [ `String "code" ]
-         (* Public client: there is no place on an operator's machine to keep
-            a secret that a browser redirect could not also reach, so PKCE is
-            the proof instead. *)
-       ; "token_endpoint_auth_method", `String "none"
-       ])
+       ; "application_type", `String (match application_type with Native -> "native" | Web -> "web")
+       ; "token_endpoint_auth_method", `String auth_method
+       ] @ scope))
 
 let register
       ~post
+      ~oauth
+      ~application_type
       ~registration_url
       ~client_name
       ~redirect_uri
@@ -55,7 +69,7 @@ let register
   match
     post ~url:registration_url
       ~headers:[ "Content-Type", "application/json"; "Accept", "application/json" ]
-      ~body:(request_body ~client_name ~redirect_uri)
+      ~body:(request_body ~oauth ~application_type ~client_name ~redirect_uri)
   with
   | Error detail -> Error (Transport detail)
   | Ok (status, body) when status < 200 || status >= 300 ->
@@ -97,7 +111,11 @@ let register
             | Some _, Some (`Float seconds) -> Some seconds
             | Some _, (Some _ | None) -> None
           in
-          Ok { client_id; client_secret; secret_expires_at; issued_at }
+          (match oauth.token_endpoint_auth_method, client_secret with
+           | Provider.Client_secret_post, None ->
+             Error (Malformed "registration requested client_secret_post but received no client secret")
+           | Provider.Client_secret_post, Some _ | Provider.Public_client, _ ->
+             Ok { client_id; client_secret; secret_expires_at; issued_at })
         | Some _ | None ->
           Error (Malformed "the answer carries no non-empty client_id"))
      | _ -> Error (Malformed "the answer is not an object"))

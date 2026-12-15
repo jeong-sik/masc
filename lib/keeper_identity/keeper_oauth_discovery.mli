@@ -5,10 +5,9 @@
     authorization server, which publishes its own. Two hops, both public, both
     unauthenticated (RFC 9728 and RFC 8414).
 
-    So a declaration only has to name the MCP server. Endpoints, scopes and
-    whether a client secret is needed all come from the answer, which means
-    they cannot drift out of date in a file we ship: a provider that moves its
-    token endpoint is a provider whose next discovery says so. *)
+    Discovery supplies the endpoints and advertised resource scopes. The
+    declaration can request a specific registration scope and token endpoint
+    authentication method. A filed app has its own client and scopes. *)
 
 type error =
   | Bad_mcp_url of string

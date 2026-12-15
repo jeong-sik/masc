@@ -773,8 +773,10 @@ export interface KeeperAttachedProvider {
   readonly switch_problem?: string
   readonly callback_url?: string
   readonly callback_problem?: string
+  readonly mcp_url?: string
   /** Where and how to make the operator app, when the declaration says. */
   readonly client_setup?: OAuthClientSetup
+  readonly registration_client_names?: readonly string[]
   /** Whether the service keeps logins under several account names apart; a gh login is one account. */
   readonly several_accounts: boolean
   /** The operator apps filed for this service's group, `default` first. */

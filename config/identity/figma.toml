@@ -1,23 +1,8 @@
-# Figma's remote MCP server.
-#
-# Figma's registration endpoint answered 403 to the client name masc
-# (measured 2026-08-27), and Figma's documentation lists the clients it
-# admits. Until a name is admitted, this needs an app made by hand: create a
-# Figma app, then POST its client id and secret to
-# /api/v1/keepers/oauth/client.
-#
-# Measured 2026-08-27: the MCP endpoint refuses an initialize with 401, its
-# protected-resource document answers where RFC 9728 computes it, and the
-# authorization server offers S256 and asks for the secret in the form body.
-#
-# Not measured: a completed exchange.
-#
-# client_name below is the name to register under once Figma admits it. It
-# names this client truthfully and does not claim to be another one.
+# https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
 
 id = "figma"
 label = "Figma"
-client_name = "masc system"
+keywords = ["피그마", "디자인", "design"]
 mcp_url = "https://mcp.figma.com/mcp"
 
 access_token_env = "FIGMA_ACCESS_TOKEN"
@@ -27,3 +12,11 @@ refresh_token_file = "/home/keeper/.figma/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# Figma admits catalog clients only. This name identifies MASC for a
+# direct registration when admitted. External clients register themselves.
+# https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
+[oauth]
+client_name = "masc system"
+scope = "mcp:connect"
+token_endpoint_auth_method = "client_secret_post"

@@ -86,6 +86,22 @@ type client_setup = {
     Declared, like everything else here, because the screen that asks for
     the client id is the one place an operator looks for it. *)
 
+type token_endpoint_auth_method = Public_client | Client_secret_post
+
+type oauth = private {
+  client_name : string option;
+      (** Display name for dynamic registration. Absent means [masc]. *)
+  alternative_client_names : string list;
+      (** Additional names for a single login. Never tried in sequence. *)
+  token_endpoint_auth_method : token_endpoint_auth_method;
+      (** [Public_client] requests [none]. [Client_secret_post] requires a
+          secret from registration and sends it in the token form. *)
+  scopes : string list;
+      (** Scopes for registration and consent. Empty requests no explicit
+          registration scope and uses the resource's scopes for consent.
+          Pre-registered apps supply their own scopes. *)
+}
+
 type t = private {
   id : string;
       (** One path component, checked when the declaration is read. The
@@ -103,12 +119,7 @@ type t = private {
           same client id and secret eight times, and send the secret over
           the wire eight times to say one thing. *)
   label : string;  (** what a screen calls this provider *)
-  client_name : string option;
-      (** The name masc registers under at this provider's registration
-          endpoint, shown on its consent screen. Absent is masc's own name.
-          Declared per provider because a registration endpoint may admit
-          clients by the name they give, and each provider is told the name
-          its operator has arranged with it. *)
+  oauth : oauth;
   keywords : string list;
       (** Other words a person types when looking for this provider: its
           name in another language, or what it holds ("캘린더" for Google
@@ -166,6 +177,18 @@ val load : file_name:string -> contents:string -> (t, error) result
 
     [file_name] is the basename minus [.toml]; the file's own [id] must equal
     it, so a renamed file cannot quietly become a different provider. *)
+
+val registration_names : t -> string list
+(** Declared names in display order, default first. Empty when there is
+    no name to choose in the operator UI. *)
+
+val public_mcp_url : t -> string option
+(** A plain, public HTTPS endpoint for the client's own remote MCP setup.
+    Omits other credential sources and URLs carrying additional parameters. *)
+
+val registration_name : t -> requested:string option -> (string, string) result
+(** Resolve a new registration. An explicit choice must be one of this
+    provider's declared names. *)
 
 (** Where one account's login at this provider keeps its credential: the
     declared places for {!Keeper_oauth_account.default}, and places derived

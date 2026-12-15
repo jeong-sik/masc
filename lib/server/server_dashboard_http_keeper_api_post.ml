@@ -214,18 +214,27 @@ let handle_keeper_oauth_login_post ~clock state req reqd body_str =
   with_declared_provider ~suffix:keeper_suffix_oauth_login state req reqd body_str
     (fun ~config ~name ~args ~provider_id ->
       let request_authority = Server_request_authority.current () in
-      match
-        Result.bind (Server_keeper_oauth.account_in_body args) (fun account ->
-          Server_keeper_oauth.start
-            ?request_authority
-            ~clock
-            ~config
-            ~keeper:name
-            ~provider_id
-            ~account
-            ~now:(Unix.gettimeofday ())
-            ())
-      with
+      let start () =
+        let open Result.Syntax in
+        let* account = Server_keeper_oauth.account_in_body args in
+        let* registration_client_name =
+          match Json_util.assoc_member_opt "oauth" args with
+          | None -> Ok None
+          | Some (`Assoc [ "client_name", `String name ]) -> Ok (Some name)
+          | Some _ -> Error "oauth must contain only a client_name string"
+        in
+        Server_keeper_oauth.start
+          ?request_authority
+          ?registration_client_name
+          ~clock
+          ~config
+          ~keeper:name
+          ~provider_id
+          ~account
+          ~now:(Unix.gettimeofday ())
+          ()
+      in
+      match start () with
       | Error message -> respond_error reqd message
       | Ok payload ->
         Http.Response.json_value ~compress:true ~request:req payload reqd)

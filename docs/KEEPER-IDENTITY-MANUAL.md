@@ -11,22 +11,17 @@ service's tools appear on that Keeper's surface. Attaching is one approval in
 a browser; what comes back is stored as that Keeper's own secret. No other
 Keeper can use it.
 
-Eighty-nine services are declared under `config/identity/`. The list is on the
-screen, so it is not repeated here.
+The dashboard lists the services declared under `config/identity/`.
 
 ## Two cases
 
 | | Services | Setup |
 |---|---|---|
-| **Just works** | 71 -- Atlassian, Linear, Notion, Sentry, Stripe, Algolia, CircleCI, DeepL, Postman, Sanity … | none |
-| **App first** | Slack, Figma, Google's eight, Asana, Zendesk, and others | one app per service |
+| **Dynamic registration** | Atlassian, Linear, Notion, Sentry, Stripe and others | browser consent |
+| **App first** | Slack, Google Workspace, Asana, Zendesk and others | one app per client group and account |
 
-What separates them: the first group lets masc register a client when it
-needs one. masc registers a fresh one on every login, naming the callback the
-server answers at right then, so changing the server's base URL never leaves
-an older registration pointing at the old address. The second group does not
-offer registration. Google does not do it at all, and
-Figma's endpoint answers 403 to anyone who asks.
+Dynamic registration creates a client for the current callback at each login.
+Services without a registration endpoint require an app from their console.
 
 GitHub is neither. It attaches with the token that Keeper's GitHub CLI already
 holds, so log the Keeper in first with `masc keeper-github login --keeper <name>`.
@@ -35,9 +30,45 @@ Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
 
 ## The ones that just work
 
-On the dashboard, open `업무 서비스 연결` on the Keeper page and press `연결`.
+On the dashboard, open `업무 서비스 연결` on the Keeper page and press `Keeper 연결`.
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
+
+## Figma and other remote MCP clients
+
+In Keeper settings or Tools → Keeper OAuth, open **Figma → 지원 클라이언트 설정**.
+Pick a [client supported by Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)
+and copy its configuration. For other remote services use **다른 앱에서 MCP 설정**.
+
+- For Claude Code or Codex, run the copied command in the terminal where you
+  use that client. Authenticate from `/mcp` in a new Claude Code session or
+  follow the Codex prompt when adding the server.
+- For a new Cursor or VS Code `mcp.json`, paste the whole document. In an
+  existing file, copy only the `figma` property into Cursor's `mcpServers`
+  or VS Code's `servers` object. Keep any other entries.
+- For another supported client, select **서버 URL** and paste it in the remote
+  HTTP server settings. Some services require a separate OAuth client and
+  the callback URL of the app that will sign in.
+
+Review the account and permissions in the selected client. After consent, check
+the Figma identity with `whoami`. The grant stays with that client. Connecting a
+Keeper directly requires Figma to admit MASC. **Keeper 연결** requests registration
+under MASC's own name. If you have an approved app, file it under **앱 설정**.
+
+### Registration names on remote servers
+
+As in the [Hermes HTTP server guide](https://hermesagent.com/docs/user-guide/features/mcp#http-servers),
+`oauth.client_name` names the application being registered for a server.
+Automatic login prefers the account's saved app, then the default account's
+app, then a new registration. Choosing **새 등록** uses the declared name and
+scopes for this login. The saved app stays intact. A successful login
+replaces the connection for that account.
+
+Send `provider` and optionally `oauth.client_name` to
+`POST /api/v1/keepers/<keeper>/oauth-login`. Only names in the provider's
+`registration_client_names` are accepted. A new registration returns
+`registration_client_name` with the consent link. A refusal ends that attempt
+without trying other names.
 
 ## The ones needing an app
 
@@ -49,7 +80,7 @@ Register this masc's callback as the app's **redirect URI**:
 
 Then hand over the id and secret:
 
-- Dashboard: `내 앱 쓰기` on that service's row
+- Dashboard: `앱 설정` on that service's row
 - Directly: `POST /api/v1/keepers/oauth/client`
   `{"provider":"slack","client_id":"…","client_secret":"…"}`
 
@@ -115,37 +146,26 @@ callback: it is also the Host the server will answer to, and a request arriving
 through a tunnel it does not recognise is refused with
 `request_authority_untrusted`.
 
-Google and Figma do not document whether they take an http local address. Try
-the current one, and fall back to the same https address if refused.
-
 **1. Slack**
 
 1. Create an app at `api.slack.com/apps`.
 2. OAuth & Permissions → Redirect URLs → add the callback.
 3. Set the user token scopes you want.
 4. Copy the Client ID and Client Secret from Basic Information.
-5. Dashboard → that Keeper → `업무 서비스 연결` → `내 앱 쓰기` on the Slack row.
+5. Dashboard → that Keeper → `업무 서비스 연결` → `앱 설정` on the Slack row.
 6. Press Slack to connect.
 
-**2. Figma**
-
-1. Create an app at `figma.com/developers/apps`.
-2. Add the callback as a Redirect URL.
-3. Copy the Client ID and Client Secret. **The secret is shown once.**
-4. Save them under `내 앱 쓰기`.
-5. Press Figma to connect.
-
-**3. Google — one app for eight**
+**2. Google — one app for eight**
 
 1. Google Cloud Console → your project → APIs & Services → Credentials.
 2. Create an OAuth client ID (Web application).
 3. Add the callback under Authorized redirect URIs.
-4. Enter the id and secret under `내 앱 쓰기` **once**. Whether you enter it
+4. Enter the id and secret under `앱 설정` **once**. Whether you enter it
    against Gmail or Sheets, all eight read it.
 5. Press each product you want. One app, but **one consent per product** --
    each asks for its own scopes.
 
-**4. Asana**
+**3. Asana**
 
 1. Open the Asana Developer Console at `app.asana.com/0/my-apps` and create an **MCP app** (not a standard API app).
 2. Add the callback URL shown in the `앱 설정` drawer (local loopback or public `https://`) under OAuth Redirect URLs.
@@ -666,18 +686,34 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `refresh_token_file` | absolute container path for the refresh token |
 | `renew_before_sec` | how far before expiry to exchange again |
 | `client_group` | which app to share; defaults to `id` |
-| `client_name` | the name sent at dynamic registration; defaults to `masc` |
+| `oauth.client_name` | Display name for dynamic registration. Defaults to `masc`. A top-level `client_name` is also accepted. Specify only one. |
+| `oauth.alternative_client_names` | Optional list of other names for an operator to choose for a single login. Requires a default name. |
+| `oauth.scope` | Optional space-separated scopes for dynamic registration and consent. Without this key, consent uses the resource's published scopes. A filed app keeps its own scopes. |
+| `oauth.token_endpoint_auth_method` | Defaults to `none`. Use `client_secret_post` to require a secret from the registration server for the token exchange and renewal. Keep secrets out of TOML. |
 | `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
 | `[authorize_params]` | anything the service asks for beyond the specs |
 | `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `limits` what an app made there cannot do. What to do on that page goes in `[[client_setup.steps]]`, in order. `look` is `type_in` (a text field: `value` or `value_from = "callback_url"`, and an optional `button`), `tick` (a checkbox), `press` (a button) or `copy_back` (`fields` brought back to masc); `field` is the page's own label and `say` the instruction. The dashboard's app form draws each step as that control |
 
-Write the two tables last. A key below a table header belongs to that table:
+Put all top-level keys before table headers. For example, a provider can declare
+
+```toml
+[oauth]
+client_name = "MASC"
+alternative_client_names = ["MASC Work"]
+scope = "read"
+token_endpoint_auth_method = "client_secret_post"
+```
+
+A loopback callback registers with `application_type = "native"` and a remote
+web callback with `"web"`. Both use PKCE S256. Rebuild and deploy after changing
+an embedded provider file. Start a fresh login to use the new settings.
+
+A key below a table header belongs to that table.
 `callback` written under `[authorize_params]` is sent to the service as an
 authorize parameter, and under `[client_setup]` the file is refused.
 
-Not in the file: the authorize, token and registration endpoints, the scopes,
-and whether a secret is needed. All of that comes from what the service
-publishes, so none of it can go stale here.
+Discovery supplies the authorization, token and registration endpoints and
+the list of scopes published by the service.
 
 ## See also
 

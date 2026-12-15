@@ -172,6 +172,7 @@ function accountFields(account: string | undefined): { readonly account?: string
 export function startKeeperOAuthPopupFlow(params: {
   readonly keeper: string
   readonly provider: string
+  readonly registrationClientName?: string
   /** Which of the Keeper's accounts of the service logs in. Absent is `default`. */
   readonly account?: string
   readonly providerLabel: string
@@ -288,7 +289,12 @@ export function startKeeperOAuthPopupFlow(params: {
     const res = await apiMutate<Record<string, unknown>>(
       'POST',
       `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
-      { provider: params.provider, ...accountFields(params.account) },
+      {
+        provider: params.provider,
+        ...accountFields(params.account),
+        ...(params.registrationClientName === undefined
+          ? {} : { oauth: { client_name: params.registrationClientName } }),
+      },
     )
     // An attachment the server made stands whether or not this flow is still watched.
     if (res.ok && res.value.attached === true) keeperIdentityChanged()
@@ -335,14 +341,16 @@ export function startKeeperOAuthPopupFlow(params: {
       }
     }
 
+    const registration = typeof res.value.registration_client_name === 'string'
+      ? `MASC가 ${res.value.registration_client_name} 이름으로 등록했습니다. ` : ''
     emit({
       phase: 'awaiting_user',
       authorizeUrl: safeUrl,
       attemptId,
       popupBlocked: !openedOk,
-      message: openedOk
+      message: registration + (openedOk
         ? `${params.providerLabel} 인증 창이 열렸습니다. 승인을 마치면 자동으로 연결됩니다.`
-        : `${params.providerLabel} 인증 링크가 준비되었습니다 (팝업이 차단된 경우 아래 버튼을 클릭하세요).`,
+        : `${params.providerLabel} 인증 링크가 준비되었습니다 (팝업이 차단된 경우 아래 버튼을 클릭하세요).`),
     })
 
     if (!attemptId) {

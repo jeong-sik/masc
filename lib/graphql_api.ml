@@ -134,6 +134,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "harnessHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardGate", Holds Masc_domain.CanReadState)
+  ; ("Query", "candleLedger", Holds Masc_domain.CanReadState)
+  ; ("Query", "goalCandle", Holds Masc_domain.CanAdmin)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
@@ -15167,6 +15169,12 @@ let keepers_query_fields =
           ; observer_instance_id = live.observer_instance_id
           })
 
+let candle_query_fields =
+  Graphql_candle.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live -> Ok { Graphql_candle.config = live.workspace_config })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -18697,7 +18705,8 @@ let schema : ctx Schema.schema =
     @ gate_query_fields
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
-    @ keepers_query_fields)
+    @ keepers_query_fields
+    @ candle_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

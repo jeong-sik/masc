@@ -4428,6 +4428,20 @@ models = ["runtime", "eleven_flash_v2_5"]
         (self.store.audio_dir / "station-notice.mp3").unlink()
         self.assertEqual((await self._next_break())["title"], "Our instrumental")
 
+    async def test_single_theme_follows_playout_order_when_time_moves_back_past_the_previous_song(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        await self.air.speak(actor="host-a", text="Return to the studio", consent=True)
+        self.now -= 60
+        await self.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        for _ in range(4):
+            self.assertEqual((await self._next_break())["title"], "Station notice")
+
     async def test_single_theme_does_not_block_a_scheduled_ad_or_reset_after_it(self):
         self._single_theme()
         ad = StationClip("Ad", "Sponsor", "station-ad.mp3", 9, None,
@@ -4447,6 +4461,24 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick(self.now)
         self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
         self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
+    async def test_single_theme_recovers_an_existing_unmarked_gap_before_a_rolled_back_start(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        await self._next_break()
+        notice = await self._next_break()
+        self.assertEqual(notice["title"], "Station notice")
+        self.store.db.execute("DELETE FROM meta WHERE key IN ('break_music:main', 'playout_tail:main')")
+        with self.assertRaisesRegex(RuntimeError, "abandon"):
+            with self.store.transaction():
+                self.store.finish_segment(notice["id"], now=notice["ends_at"])
+                voice = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                                   duration=5, programme_key=notice["programme_key"], now=self.now)
+                self.assertIsNotNone(self.store.start_segment(voice["id"], notice["ends_at"]))
+                raise RuntimeError("abandon")
+        self.assertEqual(self.store.current_segment("main")["id"], notice["id"])
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
 
     async def test_empty_opening_survives_automatic_recordings_until_one_dj_submission(self):
         self._add_breaks()

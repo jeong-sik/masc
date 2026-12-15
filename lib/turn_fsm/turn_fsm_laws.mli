@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 type cancel_reason =
 | Cr_supervisor_stop
 | Cr_external
@@ -95,6 +99,17 @@ module ToolBus :
   val correlate : int -> event -> int * event option
 
   val waiting : int -> bool
+
+  type coverage = { pending_calls : int; dropped_events : int;
+                    orphan_return : bool }
+
+  val pending_calls : coverage -> int
+
+  val dropped_events : coverage -> int
+
+  val orphan_return : coverage -> bool
+
+  val complete : coverage -> bool
  end
 
 module Finish :

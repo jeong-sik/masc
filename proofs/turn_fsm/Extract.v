@@ -22,4 +22,5 @@ Extraction "turn_fsm_laws.ml"
   ToolBus.correlate
   ToolBus.advance
   ToolBus.waiting
+  ToolBus.complete
   Finish.advance.

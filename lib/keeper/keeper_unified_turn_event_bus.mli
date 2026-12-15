@@ -30,8 +30,8 @@ val drain
 
 val integrity_error : t -> Agent_core.Error.t option
 val tool_completed_count : t -> int
-val dropped : t -> int
-(** Cumulative subscription losses observed through the latest drain. *)
+val coverage : t -> Turn_fsm_laws.ToolBus.coverage
+(** Pending calls and any gaps through the latest drain, from one snapshot. *)
 
 (** Current pending-tool count. [> 0] ⇔ the turn FSM is in
     [Awaiting_tool_result] — the count is the authoritative FSM value (see

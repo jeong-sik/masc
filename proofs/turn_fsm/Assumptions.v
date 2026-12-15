@@ -25,3 +25,4 @@ Print Assumptions Finish.closed.
 Print Assumptions Finish.no_close.
 Print Assumptions Finish.once.
 Print Assumptions Finish.confirmed.
+Print Assumptions ToolBus.complete_iff.

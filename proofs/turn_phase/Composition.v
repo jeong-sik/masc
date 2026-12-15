@@ -411,6 +411,22 @@ Proof.
     + simpl. intuition discriminate.
 Qed.
 
+(** A balanced count permits the successful runtime's terminal edges.
+    Positive evidence of loss independently rules out a complete trace. *)
+Theorem gap_at_zero events lost orphan :
+  let '(n, rows) := Drain.drain 0 events in
+  n = 0 -> (lost <> 0 \/ orphan = true) ->
+  F.ToolBus.complete (F.ToolBus.view n lost orphan) = false /\
+  G.follows Provider.streaming
+      (rows ++ Provider.audit_tail [] Provider.Answer) Provider.done.
+Proof.
+  pose proof (success_or_prefix events) as Trace.
+  destruct (Drain.drain 0 events) as [n rows]. intros -> Gap.
+  split.
+  - destruct lost, orphan; cbv; intuition congruence.
+  - exact (proj2 Trace).
+Qed.
+
 Theorem interrupted_once {A R : Type} events why (notices : list (S.notice A R)) :
   In S.Close notices ->
   let '(n, rows) := Drain.drain 0 events in

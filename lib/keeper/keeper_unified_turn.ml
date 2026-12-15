@@ -835,12 +835,11 @@ let run_keeper_cycle
                     meta.name
                     correlation_id
                 | None -> ());
-               let pending_tool_count =
-                 Keeper_unified_turn_event_bus.pending_tool_count turn_event_bus_state
-               in
+               let coverage =
+                 Keeper_unified_turn_event_bus.coverage turn_event_bus_state in
+               let pending_tool_count = coverage.pending_calls in
                let event_bus_manifest_status =
-                 if Turn_fsm_laws.ToolBus.waiting pending_tool_count then "incomplete"
-                 else if turn_event_bus.event_count > 0 then "observed" else "empty"
+                 turn_event_bus_manifest_status ~coverage turn_event_bus
                in
                let turn_state =
                  Keeper_unified_turn_manifest.append_manifest
@@ -859,7 +858,7 @@ let run_keeper_cycle
                         ?caused_by:turn_event_bus.caused_by ())
                    ~decision:
                      (Keeper_runtime_manifest.with_payload_role ~payload_role:Operator_evidence
-                        (turn_event_bus_manifest_decision ~pending_tool_count turn_event_bus))
+                        (turn_event_bus_manifest_decision ~coverage turn_event_bus))
                    Keeper_runtime_manifest.Event_bus_correlated
                in
                (* What the turn's receipt recorded, not a second answer to the

@@ -59,7 +59,10 @@ let test_correlate_call mode () =
   let bus = Agent_core.Event_bus.create () in
   let scope = Scope.create ~keeper_turn_id:111 ~keeper_name:"a" in
   let publish = Agent_core.Event_bus.publish (Scope.bus bus ~scope) in
-  let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope () in
+  let counts = ref [] in
+  let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope
+      ~on_pending_count_change:(fun n ->
+        counts := (n, Agent_core.Event_bus.subscriber_count bus) :: !counts) () in
   let journal = mode <> `Live in
   let first = invocation ~journal "A" in
   let other = match mode with
@@ -86,7 +89,7 @@ let test_correlate_call mode () =
     (EB.tool_completed_count t);
   if mode = `Overflow then (
     EB.unsubscribe ~stop:Masc.Keeper_turn_fsm.Input_request t;
-    check int "both crossed events were dropped" 2 (EB.dropped t);
+    check int "both crossed events were dropped" 2 (EB.coverage t).dropped_events;
     check int "stopped with A outstanding" 1 (EB.pending_tool_count t);
     let transition line =
       let json = Yojson.Safe.Util.member "turn_fsm_transition" (Yojson.Safe.from_string line) in
@@ -101,7 +104,9 @@ let test_correlate_call mode () =
     let matching = if journal then invocation "A" else first in
     publish (tool_completed ~success:false ~inv:matching "lookup");
     EB.unsubscribe t;
-    check int "failed matching return releases the call" 0 (EB.pending_tool_count t))
+    check int "failed matching return releases the call" 0 (EB.pending_tool_count t);
+    check (list (pair int int)) "final count published after closing delivery"
+      [1,1; 0,0] (List.rev !counts))
 ;;
 
 let test_record_fsm_tool_transitions_counts_and_transitions () =
@@ -486,6 +491,32 @@ let test_last_drain stop completed expected () =
       (List.map read (In_channel.with_open_text path In_channel.input_lines)))
 ;;
 
+let test_zero_pending_history mode () =
+  Eio_main.run @@ fun _ ->
+  let module T = Masc.Keeper_unified_turn_types in
+  let bus = Agent_core.Event_bus.create () in
+  let scope = Scope.create ~keeper_turn_id:112 ~keeper_name:"a" in
+  let publish = Agent_core.Event_bus.publish (Scope.bus bus ~scope) in
+  let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope () in
+  (match mode with
+   | `Lost_pair ->
+     publish (tool_called "first");
+     publish (tool_completed "first");
+     for _ = 1 to 256 do publish (dummy_event (Agent_core.Event_bus.Custom ("noise", `Null))) done
+   | `Orphan -> publish (tool_completed "first")
+   | `Pair -> publish (tool_called "first"); publish (tool_completed "first"));
+  EB.unsubscribe t;
+  let summary = EB.drain t and coverage = EB.coverage t in
+  let decision = T.turn_event_bus_manifest_decision ~coverage summary in
+  check int "zero in all three histories" 0 coverage.pending_calls;
+  check string "manifest state" (if mode = `Pair then "observed" else "incomplete")
+    (T.turn_event_bus_manifest_status ~coverage summary);
+  check (option int) "lost pair counted once" (Some (if mode = `Lost_pair then 2 else 0))
+    (Json_util.get_int decision "dropped_event_count");
+  check bool "orphan evidence" true
+    (Yojson.Safe.Util.member "unmatched_tool_completion" decision = `Bool (mode = `Orphan))
+;;
+
 let test_lost_return_preserves_audit_prefix () =
   Eio_main.run @@ fun _env ->
   let key = "MASC_KEEPER_TRANSITION_LOG" in
@@ -603,6 +634,9 @@ let () =
         ; test_case "completion before operator stop" `Quick
             (test_last_drain F.External true
                ["awaiting_tool", "ToolReturned"; "streaming", "ExternalCancel"])
+        ; test_case "lost whole pair" `Quick (test_zero_pending_history `Lost_pair)
+        ; test_case "orphan alone" `Quick (test_zero_pending_history `Orphan)
+        ; test_case "observed pair" `Quick (test_zero_pending_history `Pair)
         ; test_case "dropped tool return leaves a prefix on success" `Quick
             test_lost_return_preserves_audit_prefix
         ; test_case "operator during a pending call" `Quick

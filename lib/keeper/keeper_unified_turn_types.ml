@@ -136,7 +136,13 @@ let runtime_attempt_errors_to_string (attempts : runtime_attempt_error list) =
   |> Printf.sprintf "[%s]"
 ;;
 
-let turn_event_bus_manifest_decision ~pending_tool_count
+let turn_event_bus_manifest_status ~coverage
+      (summary : Keeper_turn_runtime_budget.turn_event_bus_summary) =
+  if not (Turn_fsm_laws.ToolBus.complete coverage) then "incomplete"
+  else if summary.event_count > 0 then "observed" else "empty"
+;;
+
+let turn_event_bus_manifest_decision ~(coverage : Turn_fsm_laws.ToolBus.coverage)
       (summary : Keeper_turn_runtime_budget.turn_event_bus_summary)
   =
   `Assoc
@@ -144,7 +150,9 @@ let turn_event_bus_manifest_decision ~pending_tool_count
       ("correlation_id", Json_util.string_opt_to_json summary.correlation_id);
       ("run_id", Json_util.string_opt_to_json summary.run_id);
       ("caused_by", Json_util.string_opt_to_json summary.caused_by);
-      ("pending_tool_count", `Int pending_tool_count);
+      ("pending_tool_count", `Int coverage.pending_calls);
+      ("dropped_event_count", `Int coverage.dropped_events);
+      ("unmatched_tool_completion", `Bool coverage.orphan_return);
       ("event_count", `Int summary.event_count);
       ("payload_kinds", Json_util.json_string_list summary.payload_kinds);
     ]

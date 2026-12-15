@@ -1475,6 +1475,22 @@ Theorem boundary pending e :
   (action = Some Leave_awaiting <-> waiting pending = true /\ waiting next = false) /\
   (action = None <-> waiting pending = waiting next).
 Proof. destruct pending as [|[|n]], e; simpl; intuition congruence. Qed.
+Record coverage := view {
+  pending_calls : nat;
+  dropped_events : nat;
+  orphan_return : bool
+}.
+
+Definition complete (c : coverage) : bool :=
+  match pending_calls c, dropped_events c with
+  | 0, 0 => negb (orphan_return c)
+  | S _, _ | 0, S _ => false
+  end.
+
+Theorem complete_iff c :
+  complete c = true <->
+  pending_calls c = 0 /\ dropped_events c = 0 /\ orphan_return c = false.
+Proof. destruct c as [n d b]. destruct n, d, b; cbv; intuition congruence. Qed.
 End ToolBus.
 
 (** One manifest finish attempt for a single run. A runtime candidate

@@ -1004,6 +1004,54 @@ let artifact_read_result = function
   | Ok (Wire_knowledge.Artifact_store_unavailable body) ->
       Error (Msg.Http_error { status = 503; body; api_error = None })
 
+let preset_detail_read_result = function
+  | Error err -> Error err
+  | Ok (Wire_runtime.Preset_detail_found detail) -> Ok detail
+  | Ok (Wire_runtime.Preset_detail_not_found { name }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 404;
+             body = Printf.sprintf "preset %S not found" name;
+             api_error = None;
+           })
+  | Ok (Wire_runtime.Preset_detail_unavailable { name; reason }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 503;
+             body = Printf.sprintf "preset %S unavailable: %s" name reason;
+             api_error = None;
+           })
+
+let lane_run_detail_read_result = function
+  | Error err -> Error err
+  | Ok (Wire_runtime.Lane_run_detail_found detail) -> Ok detail
+  | Ok (Wire_runtime.Lane_run_detail_changed { run_id }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 503;
+             body = Printf.sprintf "lane run %S changed during payload read" run_id;
+             api_error = None;
+           })
+  | Ok (Wire_runtime.Lane_run_detail_not_found { run_id }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 404;
+             body = Printf.sprintf "lane run %S not found" run_id;
+             api_error = None;
+           })
+  | Ok (Wire_runtime.Lane_run_detail_ambiguous { run_id; reason }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 409;
+             body = Printf.sprintf "lane run %S ambiguous: %s" run_id reason;
+             api_error = None;
+           })
+
 let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
   let ep, slot =
     Stdlib.Mutex.protect t.endpoint_mu (fun () ->
@@ -2869,7 +2917,8 @@ let rec execute_get t ~epoch req =
                   name;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_preset_detail;
+                      ~decode:Wire_runtime.decode_preset_detail_read
+                    |> preset_detail_read_result;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2887,7 +2936,8 @@ let rec execute_get t ~epoch req =
                   run_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_exact_lane_run_detail;
+                      ~decode:Wire_runtime.decode_exact_lane_run_detail_read
+                    |> lane_run_detail_read_result;
                 }
             in
             Msg.Http_reply { epoch; reply }

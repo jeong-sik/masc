@@ -118,7 +118,7 @@ let presets_path = "/api/v1/presets"
 let presets_listing_path = Presets_graphql_query.get_path
 
 let preset_show_path ~name =
-  "/api/v1/presets/show?name=" ^ percent_encode (String.trim name)
+  Preset_detail_graphql_query.get_path ~name:(String.trim name)
 
 let preset_create_path = "/api/v1/presets/create"
 let preset_restore_path = "/api/v1/presets/restore"
@@ -153,7 +153,7 @@ let lane_addons_path = "/api/v1/lane-addons"
 let runtime_config_raw_preview_path = "/api/v1/runtime/config/raw/preview"
 
 let exact_lane_run_detail_path ~run_id =
-  "/api/v1/dashboard/exact-lane-runs/" ^ percent_encode (String.trim run_id)
+  Lane_run_detail_graphql_query.get_path ~run_id:(String.trim run_id)
 
 let verification_runs_path = Verification_runs_graphql_query.get_path
 let goal_verification_runs_path = Goal_verification_runs_graphql_query.get_path
@@ -7678,111 +7678,112 @@ let decode_presets_listing json =
   in
   Ok { presets; unreadable }
 
+type preset_detail_read =
+  | Preset_detail_found of preset_detail
+  | Preset_detail_not_found of { name : string }
+  | Preset_detail_unavailable of { name : string; reason : string }
+
+let decode_preset_detail_read json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Preset_detail_graphql_t.query_root) =
+    try
+      Ok
+        (Preset_detail_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("preset GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("preset GraphQL JSON error: " ^ msg)
+  in
+  let nonblank_opt raw =
+    let t = String.trim raw in
+    if String.equal t "" then None else Some t
+  in
+  match root.preset with
+  | Preset_detail_graphql_t.PresetDetailNotFound { not_found_name } ->
+      Ok (Preset_detail_not_found { name = not_found_name })
+  | Preset_detail_graphql_t.PresetDetailUnavailable
+      { unavailable_name; unavailable_reason } ->
+      Ok
+        (Preset_detail_unavailable
+           { name = unavailable_name; reason = unavailable_reason })
+  | Preset_detail_graphql_t.PresetDetailFound found ->
+      let snap = found.preset in
+      let* name =
+        match nonblank_opt snap.snapshot_name with
+        | Some s -> Ok s
+        | None -> Error "preset.name must not be blank"
+      in
+      let saved_settings_status =
+        match found.saved_settings.saved_status with
+        | Preset_detail_graphql_t.Saved_matches -> "matches"
+        | Preset_detail_graphql_t.Saved_differs -> "differs"
+        | Preset_detail_graphql_t.Saved_unavailable -> "unavailable"
+      in
+      let saved_settings_reason =
+        Option.bind found.saved_settings.saved_reason nonblank_opt
+      in
+      let default_prompts_status =
+        match found.default_prompts.prompts_status with
+        | Preset_detail_graphql_t.Prompts_unknown -> "unknown"
+        | Preset_detail_graphql_t.Prompts_matches -> "matches"
+        | Preset_detail_graphql_t.Prompts_differs -> "differs"
+      in
+      let default_prompts_changes_count =
+        List.length found.default_prompts.changes
+      in
+      let override_keys =
+        List.filter_map
+          (fun (ov : Preset_detail_graphql_t.preset_prompt_override) ->
+            nonblank_opt ov.override_key)
+          snap.prompt_overrides
+      in
+      let keeper_files =
+        List.filter_map
+          (fun (inst : Preset_detail_graphql_t.preset_instruction) ->
+            nonblank_opt inst.keeper_file)
+          snap.instructions
+      in
+      let assignments =
+        List.filter_map
+          (fun (a : Preset_detail_graphql_t.preset_assignment) ->
+            match (nonblank_opt a.keeper, nonblank_opt a.runtime) with
+            | Some k, Some r -> Some (k, r)
+            | None, _ | _, None -> None)
+          snap.assignments
+      in
+      let lane_ids =
+        List.filter_map
+          (fun (l : Preset_detail_graphql_t.preset_lane) ->
+            nonblank_opt l.lane_id)
+          snap.lanes
+      in
+      Ok
+        (Preset_detail_found
+           {
+             name;
+             description = snap.description;
+             created_at = snap.created_at;
+             directory = found.directory;
+             saved_settings_status;
+             saved_settings_reason;
+             default_prompts_status;
+             default_prompts_changes_count;
+             override_keys;
+             keeper_files;
+             assignments;
+             lane_ids;
+           })
+
 let decode_preset_detail json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* preset = required_object_field body "preset" in
-  let* name = required_nonblank_string preset "name" in
-  let description =
-    match optional_string_field preset "description" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let created_at =
-    match optional_string_field preset "created_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let directory =
-    match optional_string_field body "directory" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let saved_settings_status, saved_settings_reason =
-    match optional_object_field body "saved_settings" with
-    | Ok (Some ss) ->
-        let st =
-          match optional_nonblank_string ss "status" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "unknown"
-        in
-        let rsn =
-          match optional_nonblank_string ss "reason" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        (st, rsn)
-    | Ok None | Error _ -> ("unknown", None)
-  in
-  let default_prompts_status, default_prompts_changes_count =
-    match optional_object_field body "default_prompts" with
-    | Ok (Some dp) ->
-        let st =
-          match optional_nonblank_string dp "status" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "unknown"
-        in
-        let ch =
-          match optional_list_field dp "changes" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        (st, ch)
-    | Ok None | Error _ -> ("unknown", 0)
-  in
-  let* raw_ov = optional_list_field preset "prompt_overrides" in
-  let override_keys =
-    List.filter_map
-      (fun item ->
-        match optional_nonblank_string item "key" with
-        | Ok v -> v
-        | Error _ -> None)
-      raw_ov
-  in
-  let* raw_inst = optional_list_field preset "instructions" in
-  let keeper_files =
-    List.filter_map
-      (fun item ->
-        match optional_nonblank_string item "keeper_file" with
-        | Ok v -> v
-        | Error _ -> None)
-      raw_inst
-  in
-  let* raw_asgn = optional_list_field preset "assignments" in
-  let assignments =
-    List.filter_map
-      (fun item ->
-        match
-          ( optional_nonblank_string item "keeper"
-          , optional_nonblank_string item "runtime" )
-        with
-        | Ok (Some k), Ok (Some r) -> Some (k, r)
-        | (Ok (Some _ | None) | Error _), (Ok (Some _ | None) | Error _) -> None)
-      raw_asgn
-  in
-  let* raw_lanes = optional_list_field preset "lanes" in
-  let lane_ids =
-    List.filter_map
-      (fun item ->
-        match optional_nonblank_string item "id" with
-        | Ok v -> v
-        | Error _ -> None)
-      raw_lanes
-  in
-  Ok
-    {
-      name;
-      description;
-      created_at;
-      directory;
-      saved_settings_status;
-      saved_settings_reason;
-      default_prompts_status;
-      default_prompts_changes_count;
-      override_keys;
-      keeper_files;
-      assignments;
-      lane_ids;
-    }
+  let* read = decode_preset_detail_read json in
+  match read with
+  | Preset_detail_found detail -> Ok detail
+  | Preset_detail_not_found { name } ->
+      Error (Printf.sprintf "preset %S not found" name)
+  | Preset_detail_unavailable { name; reason } ->
+      Error (Printf.sprintf "preset %S unavailable: %s" name reason)
 
 let decode_preset_restore_report json =
   let* _, body = unwrap_v2_or_raw json in
@@ -8105,78 +8106,163 @@ type exact_lane_run_detail = {
   raw_json : Yojson.Safe.t;
 }
 
+type exact_lane_run_detail_read =
+  | Lane_run_detail_found of exact_lane_run_detail
+  | Lane_run_detail_not_found of { run_id : string }
+  | Lane_run_detail_ambiguous of { run_id : string; reason : string }
+  | Lane_run_detail_changed of { run_id : string }
+
+let lane_run_detail_status_name :
+    Lane_run_detail_graphql_t.lane_run_status -> string = function
+  | Running -> "running"
+  | Succeeded -> "succeeded"
+  | Cancelled -> "cancelled"
+  | Failed -> "failed"
+  | Completion_persistence_failed -> "completion_persistence_failed"
+  | Completion_durability_unknown -> "completion_durability_unknown"
+  | Approved -> "approved"
+  | Rejected -> "rejected"
+  | Infrastructure_unavailable -> "infrastructure_unavailable"
+  | Not_reviewed -> "not_reviewed"
+  | Commit_failed -> "commit_failed"
+  | Execution_pending -> "execution_pending"
+  | Execution_repair_required -> "execution_repair_required"
+  | Raised -> "raised"
+  | Review_cancelled -> "review_cancelled"
+  | Superseded_by -> "superseded_by"
+  | Reviewed -> "reviewed"
+  | Committed -> "committed"
+  | Superseded -> "superseded"
+  | Deferred -> "deferred"
+
+let parse_lane_run_payload_json ~field raw =
+  match Yojson.Safe.from_string raw with
+  | `Null -> Ok None
+  | v -> Ok (Some v)
+  | exception Yojson.Json_error msg ->
+      Error (Printf.sprintf "laneRun.%s invalid JSON: %s" field msg)
+
+let lane_payload_changed (p : Lane_run_detail_graphql_t.lane_run_payload_availability) =
+  match p.avail_state, p.error with
+  | Avail_unavailable, Some { code = Snapshot_changed } -> true
+  | (Avail_available | Avail_not_loaded), _
+  | Avail_unavailable, (None | Some { code =
+      Source_unavailable | Missing_registration | Missing_completion | Invalid_payload }) -> false
+
+let decode_exact_lane_run_detail_read json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Lane_run_detail_graphql_t.query_root) =
+    try
+      Ok
+        (Lane_run_detail_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("laneRun GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("laneRun GraphQL JSON error: " ^ msg)
+  in
+  let nonblank_opt raw =
+    let t = String.trim raw in
+    if String.equal t "" then None else Some t
+  in
+  let required_run_id raw =
+    match nonblank_opt raw with
+    | Some s -> Ok s
+    | None -> Error "laneRun.run.runId must not be blank"
+  in
+  match root.lane_run with
+  | Lane_run_detail_graphql_t.LaneRunDetailNotFound { not_found_run_id } ->
+      Ok (Lane_run_detail_not_found { run_id = not_found_run_id })
+  | Lane_run_detail_graphql_t.LaneRunDetailAmbiguous
+      { ambiguous_run_id; ambiguous_reason } ->
+      Ok
+        (Lane_run_detail_ambiguous
+           { run_id = ambiguous_run_id; reason = ambiguous_reason })
+  | Lane_run_detail_graphql_t.LaneRunDetailFound found
+    when lane_payload_changed found.input_availability
+         || Option.fold ~none:false ~some:lane_payload_changed found.output_availability ->
+      let* run_id = required_run_id found.run.row_run_id in
+      Ok (Lane_run_detail_changed { run_id })
+  | Lane_run_detail_graphql_t.LaneRunDetailFound found ->
+      let r = found.run in
+      let* run_id = required_run_id r.row_run_id in
+      let run_kind =
+        match r.run_kind with
+        | Lane_run_detail_graphql_t.Exact_output -> "exact_output"
+        | Lane_run_detail_graphql_t.Task_verification -> "task_verification"
+        | Lane_run_detail_graphql_t.Goal_verification -> "goal_verification"
+      in
+      let lane = Option.value (nonblank_opt r.lane) ~default:"unknown" in
+      let subject_id = Option.bind r.subject_id nonblank_opt in
+      let actor = nonblank_opt r.actor in
+      let status = lane_run_detail_status_name r.status in
+      let started_at =
+        if Float.is_finite r.started_at then Some r.started_at else None
+      in
+      let elapsed_s =
+        match r.elapsed_seconds with
+        | Some f when Float.is_finite f -> Some f
+        | Some _ | None -> None
+      in
+      let selected_slot = Option.bind r.selected_slot nonblank_opt in
+      let skill_evidence_state =
+        match found.skill_evidence_state with
+        | Lane_run_detail_graphql_t.No_keeper_skills -> Some "no_keeper_skills"
+      in
+      let* input_json =
+        match found.input_availability.avail_state with
+        | Lane_run_detail_graphql_t.Avail_available ->
+            parse_lane_run_payload_json ~field:"inputJson" found.input_json
+        | Lane_run_detail_graphql_t.(Avail_not_loaded | Avail_unavailable) ->
+            Ok None
+      in
+      let* output_json =
+        match (found.output_availability, found.output_json) with
+        | Some { avail_state = Lane_run_detail_graphql_t.Avail_available }, Some raw
+        | None, Some raw ->
+            parse_lane_run_payload_json ~field:"outputJson" raw
+        | Some { avail_state = Lane_run_detail_graphql_t.(Avail_not_loaded | Avail_unavailable) }, _
+        | _, None ->
+            Ok None
+      in
+      let raw_json =
+        match member "data" json with
+        | `Assoc _ as data -> (
+            match member "laneRun" data with
+            | `Null -> data
+            | lane_run_json -> lane_run_json)
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+            json
+      in
+      Ok
+        (Lane_run_detail_found
+           {
+             run_id;
+             run_kind;
+             lane;
+             subject_id;
+             actor;
+             status;
+             started_at;
+             elapsed_s;
+             selected_slot;
+             skill_evidence_state;
+             input_json;
+             output_json;
+             raw_json;
+           })
+
 let decode_exact_lane_run_detail json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* run_id = required_nonblank_string body "run_id" in
-  let run_kind =
-    match optional_nonblank_string body "run_kind" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "exact_output"
-  in
-  let lane =
-    match optional_nonblank_string body "lane" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
-  in
-  let subject_id =
-    match optional_nonblank_string body "subject_id" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let actor =
-    match optional_nonblank_string body "actor" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let status =
-    match optional_nonblank_string body "status" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
-  in
-  let started_at =
-    match optional_float_field body "started_at" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let elapsed_s =
-    match optional_float_field body "elapsed_s" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let selected_slot =
-    match optional_nonblank_string body "selected_slot" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let skill_evidence_state =
-    match optional_object_field body "skill_evidence" with
-    | Ok (Some se) -> (
-        match optional_nonblank_string se "state" with
-        | Ok v -> v
-        | Error _ -> None)
-    | Ok None | Error _ -> None
-  in
-  let opt_field k =
-    if has_field body k then
-      match member k body with `Null -> None | v -> Some v
-    else None
-  in
-  Ok
-    {
-      run_id;
-      run_kind;
-      lane;
-      subject_id;
-      actor;
-      status;
-      started_at;
-      elapsed_s;
-      selected_slot;
-      skill_evidence_state;
-      input_json = opt_field "input";
-      output_json = opt_field "output";
-      raw_json = body;
-    }
+  let* read = decode_exact_lane_run_detail_read json in
+  match read with
+  | Lane_run_detail_found detail -> Ok detail
+  | Lane_run_detail_changed { run_id } ->
+      Error (Printf.sprintf "lane run %S changed during payload read" run_id)
+  | Lane_run_detail_not_found { run_id } ->
+      Error (Printf.sprintf "lane run %S not found" run_id)
+  | Lane_run_detail_ambiguous { run_id; reason } ->
+      Error (Printf.sprintf "lane run %S ambiguous: %s" run_id reason)
 
 type verifier_run_row = {
   run_id : string;

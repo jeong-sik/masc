@@ -9996,23 +9996,29 @@ let test_wave4_layer3_wire_codecs () =
       (Wire_runtime.decode_preset_detail
          (parse_json
             {|{
-              "ok": true,
-              "preset": {
-                "name": "baseline",
-                "description": "Stable",
-                "created_at": "2026-11-24T00:00:00Z",
-                "prompt_overrides": [{ "key": "a", "value": "x", "bytes": 1 }],
-                "instructions": [{ "keeper_file": "alpha", "bytes": 10, "text": "Be concise" }],
-                "assignments": [{ "keeper": "alpha", "runtime": "claude" }],
-                "lanes": [{ "id": "verifier_exact", "available": true, "enabled": true, "slots": [], "cli_slots": [] }]
-              },
-              "directory": "/tmp/.masc/presets/baseline",
-              "saved_settings": { "status": "matches" },
-              "default_prompts": { "status": "matches", "changes": [] }
+              "data": {
+                "preset": {
+                  "__typename": "PresetDetailFound",
+                  "preset": {
+                    "name": "baseline",
+                    "description": "Stable",
+                    "createdAt": "2026-11-24T00:00:00Z",
+                    "promptOverrides": [{ "key": "a" }],
+                    "instructions": [{ "keeperFile": "alpha" }],
+                    "assignments": [{ "keeper": "alpha", "runtime": "claude" }],
+                    "lanes": [{ "laneId": "verifier_exact" }]
+                  },
+                  "directory": "/tmp/.masc/presets/baseline",
+                  "savedSettings": { "status": "MATCHES", "reason": null },
+                  "defaultPrompts": { "status": "MATCHES", "changes": [] }
+                }
+              }
             }|}))
   in
   Alcotest.(check string) "preset detail saved_settings" "matches"
     pdet.saved_settings_status;
+  Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
+    pdet.lane_ids;
   let prep =
     expect_ok "decode_preset_restore_report"
       (Wire_runtime.decode_preset_restore_report
@@ -10121,13 +10127,55 @@ let test_wave4_layer4_wire_codecs () =
     expect_ok "decode_exact_lane_run_detail"
       (Wire_runtime.decode_exact_lane_run_detail
          (parse_json
-            {|{"run_id":"run-99","run_kind":"exact_output","lane":"verifier","status":"succeeded",
-               "subject_id":"task-1","actor":"alpha","selected_slot":"s1","elapsed_s":1.25,
-               "skill_evidence":{"state":"verified"},"input":{"q":"hi"},"output":{"ok":true}}|}))
+            {|{
+              "data": {
+                "laneRun": {
+                  "__typename": "LaneRunDetailFound",
+                  "generatedAt": "2026-11-24T00:00:00Z",
+                  "run": {
+                    "runId": "run-99",
+                    "runKind": "EXACT_OUTPUT",
+                    "lane": "verifier",
+                    "subjectId": "task-1",
+                    "status": "SUCCEEDED",
+                    "startedAt": 1700000000.0,
+                    "actor": "alpha",
+                    "elapsedSeconds": 1.25,
+                    "selectedSlot": "s1"
+                  },
+                  "inputJson": "{\"q\":\"hi\"}",
+                  "outputJson": "{\"ok\":true}",
+                  "inputAvailability": { "state": "AVAILABLE", "error": null },
+                  "outputAvailability": { "state": "AVAILABLE", "error": null },
+                  "skillEvidenceState": "NO_KEEPER_SKILLS"
+                }
+              }
+            }|}))
   in
   Alcotest.(check string) "exact run detail run_id" "run-99" rd.run_id;
-  Alcotest.(check (option string)) "exact run skill evidence" (Some "verified")
-    rd.skill_evidence_state;
+  Alcotest.(check (option string)) "exact run skill evidence"
+    (Some "no_keeper_skills") rd.skill_evidence_state;
+  let with_error field code =
+    let unavailable =
+      `Assoc [ "state", `String "UNAVAILABLE"; "error", `Assoc ["code", `String code] ]
+    in
+    let fields = Yojson.Safe.Util.to_assoc rd.raw_json in
+    let run = `Assoc ((field, unavailable) :: List.remove_assoc field fields) in
+    expect_ok "lane payload availability"
+      (Wire_runtime.decode_exact_lane_run_detail_read
+         (`Assoc ["data", `Assoc ["laneRun", run]]))
+  in
+  List.iter (fun field ->
+    Alcotest.(check bool) "changed row requires a fresh read" true
+      (with_error field "SNAPSHOT_CHANGED"
+       = Wire_runtime.Lane_run_detail_changed { run_id = rd.run_id }))
+    ["inputAvailability"; "outputAvailability"];
+  Alcotest.(check bool) "one missing payload keeps the usable side" true
+    (with_error "outputAvailability" "MISSING_COMPLETION"
+     |> function
+     | Wire_runtime.Lane_run_detail_found d -> d.input_json = rd.input_json && d.output_json = None
+     | Wire_runtime.Lane_run_detail_changed _ | Wire_runtime.Lane_run_detail_ambiguous _
+     | Wire_runtime.Lane_run_detail_not_found _ -> false);
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let vr =
     expect_ok "decode_verification_runs"

@@ -28,26 +28,32 @@ let stage_input ?raw_trace_run ?clock ~turn agent =
       agent.options.hooks.before_turn
       (Hooks.BeforeTurn { turn; messages = agent.state.messages })
   in
-  let prepared = match before_decision with
+  (* The callback answers the new question. If this turn resumes a wait,
+     persist the answer and consumption together before publishing. *)
+  let accept ?message ?(after = Fun.id) () =
+    let* result = Agent_input_checkpoint.accept agent previous_pending ~message in
+    (match result with Accepted -> after () | Replaced -> ());
+    Ok ()
+  in
+  match before_decision with
   | Hooks.ElicitInput req ->
     (match agent.options.elicitation with
      | Some cb ->
        let response = cb req in
-       (match agent.options.event_bus with
-        | Some bus ->
-          safe_publish
-            bus
-            (Event_bus.mk_event
-               (ElicitationCompleted
-                  { agent_name = agent.state.config.name
-                  ; question = req.question
-                  ; response
-                  }))
-        | None -> ());
-       let message = Agent_elicitation.message_of_response
-           ~metadata:[] ~question:req.question response in
-       update_state agent (fun s -> {s with messages=Util.snoc s.messages message});
-       Ok ()
+       let message = Agent_elicitation.message_of_response ~question:req.question response in
+       let after () =
+         match agent.options.event_bus with
+         | Some bus ->
+           safe_publish bus
+             (Event_bus.mk_event
+                (ElicitationCompleted
+                   { agent_name = agent.state.config.name
+                   ; question = req.question
+                   ; response
+                   }))
+         | None -> ()
+       in
+       accept ~message ~after ()
      | None ->
        let input_required =
          Agent_elicitation.input_required_of_request
@@ -62,22 +68,9 @@ let stage_input ?raw_trace_run ?clock ~turn agent =
               {Agent_input_request.run_id;request=input_required} in
           Error (Error.Agent (InputRequired input_required))))
   | Hooks.Nudge nudge_msg ->
-    (* Keep BeforeTurn nudge behavior identical to the inlined pipeline path:
-         append it as a User message so it is seen in this same turn. *)
-    update_state agent (fun s ->
-      { s with
-        messages =
-          Util.snoc
-            s.messages
-            { origin = Recovery_instruction; role = User
-            ; content = [ Text nudge_msg ]
-            ; name = None
-            ; tool_call_id = None
-            ; metadata = []
-            }
-      });
-    Ok ()
-  | Hooks.Continue -> Ok ()
+    let message = { (Types.user_msg nudge_msg) with origin = Recovery_instruction } in
+    accept ~message ()
+  | Hooks.Continue -> accept ()
   | Hooks.HookFailed { stage; detail } ->
     Error
       (Pipeline_common.hook_failed_core_error
@@ -96,14 +89,6 @@ let stage_input ?raw_trace_run ?clock ~turn agent =
          ~hook_name:"before_turn"
          ~stage:Hooks.Before_turn
          ~decision:before_decision)
-  in
-  match prepared with
-  | Error _ as error -> error
-  | Ok () ->
-    (* The accepted input stage is shared by sync, streaming, low-level and
-       restored execution drivers. Started/validation rejection never gets
-       here; a replacement that arrived during a callback remains current. *)
-    Agent_input_checkpoint.consume agent previous_pending
 ;;
 
 

@@ -51,7 +51,13 @@ Print Assumptions Input.failed_save.
 Print Assumptions Input.stale_keeps_replacement.
 Print Assumptions Input.no_owner_no_write.
 Print Assumptions Input.once_only.
-Print Assumptions Input.latest_survives_stale_prefix.
+Print Assumptions Input.declined_step.
+Print Assumptions Input.retry_preserves_wait.
+Print Assumptions Input.first_saved_wins.
+Print Assumptions Input.no_previous_wait.
+Print Assumptions Input.replacement_untouched.
+Print Assumptions Input.acceptance_iff.
+Print Assumptions Input.failure_blocks.
 Print Assumptions Slot.refused_preserves.
 Print Assumptions Slot.enter_iff.
 Print Assumptions Slot.no_reentry.

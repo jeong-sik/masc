@@ -186,6 +186,27 @@ module Input =
      | Ok _ -> Stored next
      | Error error -> Unwritten error)
   | Error reason -> Refused reason
+
+  type ('state, 'e) acceptance =
+  | Applied of 'state
+  | Blocked of 'e
+  | Superseded
+
+  (** val accept :
+      ('a1 option -> 'a1 -> ('a1, 'a2) result) -> 'a1 option -> 'a1 option ->
+      (unit -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a3, 'a4) acceptance **)
+
+  let accept claim prior current build write =
+    match prior with
+    | Some expected ->
+      (match commit (fun _ -> build ()) write (claim current expected) with
+       | Refused _ -> Superseded
+       | Unwritten err -> Blocked err
+       | Stored next -> Applied next)
+    | None ->
+      (match current with
+       | Some _ -> Superseded
+       | None -> Applied (build ()))
  end
 
 module Slot =

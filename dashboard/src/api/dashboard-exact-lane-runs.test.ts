@@ -144,6 +144,33 @@ describe('fetchExactLaneRuns', () => {
     expect(requests[1]!.laneId ?? null).toBeNull()
   })
 
+  it.each([null, 0, 0.125])('preserves usage with costUsd=%s on both GraphQL reads', async costUsd => {
+    const usage = { inputTokens: 7, outputTokens: 4, cacheCreationInputTokens: 2, cacheReadInputTokens: 1 }
+    const run = {
+      runKind: 'EXACT_OUTPUT', runId: 'sample', lane: 'librarian_exact', subjectId: null,
+      actor: 'fixture', startedAt: 100, cursor: encodeLaneRunCursor({ startedAt: 100, runId: 'sample' }),
+      status: 'SUCCEEDED', failure: null, elapsedSeconds: 1, selectedSlot: null, completionOrigin: 'PRODUCER',
+      usage: { ...usage, costUsd }, persistenceFailure: null, slotObservations: null,
+    }
+    const generatedAt = '2026-09-08T00:00:00Z'
+    const laneRunsPage = { generatedAt, count: 1, total: 1, hasMore: false, nextCursor: null, runs: [run] }
+    const laneRun = {
+      __typename: 'LaneRunDetailFound', generatedAt, run, skillEvidenceState: 'NO_KEEPER_SKILLS',
+      inputJson: JSON.stringify({ kind: 'exact', payload: null }), outputJson: 'null',
+      inputAvailability: { state: 'AVAILABLE', error: null }, outputAvailability: { state: 'AVAILABLE', error: null },
+    }
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const operation = new URL(input, 'http://fixture.invalid').searchParams.get('operationName')
+      const data = operation === 'DashboardExactLaneRunsPageQuery' ? { laneRunsPage } : { laneRun }
+      return new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } })
+    }))
+    const expected = costUsd === null ? usage : { ...usage, costUsd }
+    const detail = await fetchLaneRunDetailGql(run.runId)
+    expect.soft(detail).toMatchObject({ ok: true, value: { runKind: 'exact_output', usage: expected } })
+    if (detail.ok && detail.value.runKind === 'exact_output') expect(detail.value.usage).toEqual(expected)
+    expect((await fetchExactLaneRuns()).runs[0]?.usage).toEqual(expected)
+  })
+
   it('maps GraphQL LaneRunDetailNotFound and LaneRunDetailAmbiguous honestly', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
       const url = new URL(input, 'http://fixture.invalid')

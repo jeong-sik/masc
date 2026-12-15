@@ -846,7 +846,7 @@ function mapGqlUsage(
       output_tokens: raw.outputTokens,
       cache_creation_input_tokens: raw.cacheCreationInputTokens,
       cache_read_input_tokens: raw.cacheReadInputTokens,
-      cost_usd: raw.costUsd ?? null,
+      cost_usd: raw.costUsd ?? undefined,
     },
     `${context}.usage`,
   )

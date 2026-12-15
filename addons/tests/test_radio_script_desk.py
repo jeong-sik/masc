@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -870,7 +871,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("제작진만 볼 메모", str(seen))
         page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
         self.assertEqual(page["songs"][0]["starts"], 1)
-        self.assertEqual(page["songs"][0]["track_ids"], [self.track["id"]])
+        self.assertEqual(page["songs"][0]["last_track_id"], self.track["id"])
+        self.assertEqual(page["songs"][0]["recording_ids"], 1)
         self.assertIsNone(page["next_offset"])
         elsewhere = await self.call("host-b", "radio_status", channel="cinema", airplay_offset=0)
         self.assertEqual(elsewhere["songs"], [])
@@ -913,6 +915,40 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment()["text"], edit["text"])
         self.assertEqual(self.store.next_queued()["track_id"], other["id"])
 
+    async def test_airplay_pages_keep_the_cut_before_the_next_song(self):
+        def play(number, when):
+            track = self.store.upsert_track(track_id=f"{number:011}", source=TrackSource.YOUTUBE,
+                                            artist="연주자", title=f"제목 {number}", seconds=120)
+            seg = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=120,
+                                             title=track["title"], track_id=track["id"], now=when)
+            self.store.start_segment(seg["id"], when)
+            self.store.finish_segment(seg["id"], now=when + 120)
+
+        for number in range(21):
+            play(number, self.now - (21 - number) * 180)
+        page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.now += 300
+        play(0, self.now - 200)
+        after = await self.call("host-a", "radio_status", channel="main", airplay_at=page["now"],
+                                airplay_offset=page["next_offset"])
+        self.assertEqual(after["songs"][0]["aired_title"], "제목 0")
+        self.assertEqual(after["songs"][0]["starts"], 1)
+        newest = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(newest["songs"][0]["starts"], 2)
+
+    async def test_airplay_only_counts_station_music_from_the_audible_downbeat(self):
+        self.daily_request_reel()
+        await self.air.tick()
+        playing = await self.next_daily_item()
+        self.assertEqual(playing["title"], "Theme")
+        entry = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(entry["songs"], [])
+        self.now += 6
+        page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(page["songs"][0]["last_at"], self.now)
+        hit = await self.call("host-a", "radio_search", channel="main", query=self.track["id"])
+        self.assertEqual(hit["tracks"][0]["airplay"]["starts"], 1)
+
     async def test_requested_song_cannot_be_reselected(self):
         other = self.next_song_policy(daily=True)
         rid = self.request()
@@ -946,6 +982,10 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             missing = await self.call("host-a", "radio_status", channel="main", chart="apple_music")
             self.assertFalse(missing["available"])
             self.assertNotIn("songs", missing)
+            fetch.side_effect = IncompleteRead(b"partial")
+            cut = await self.call("host-a", "radio_status", channel="main", chart="apple_music")
+            self.assertFalse(cut["available"])
+            self.assertEqual((await self.call("host-a", "radio_status", channel="main"))["channel"]["id"], "main")
 
     async def test_daily_rotation_blocks_other_releases_until_local_midnight(self):
         self.daily_rotation()

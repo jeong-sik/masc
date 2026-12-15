@@ -4,6 +4,7 @@ from __future__ import annotations
 import calendar
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 import json
 
 from models import plain
@@ -21,8 +22,17 @@ def window(station, now: float) -> tuple[float, float]:
 
 # Include an interrupted performance with a real start. Exclude reservations,
 # zero-length skips and starts in the future after a clock correction.
-STARTS = """s.channel=:channel AND s.kind='track' AND s.started_at BETWEEN :since AND :now
-            AND s.ends_at>s.started_at"""
+PLAYS = """played AS (
+      SELECT s.rowid AS seq, s.id, s.title, s.track_id, s.started_at
+        FROM segments s WHERE s.channel=:channel AND s.kind='track'
+         AND s.started_at BETWEEN :since AND :now AND s.ends_at>s.started_at
+      UNION ALL
+      SELECT s.rowid, s.id, s.title, 'vault:' || p.original_sha256, i.music_at
+        FROM interludes i JOIN segments s ON s.id=i.segment_id
+        JOIN station_plays p ON p.segment_id=s.id
+       WHERE s.channel=:channel AND p.category='original' AND s.started_at IS NOT NULL
+         AND i.music_at BETWEEN :since AND :now AND i.music_at<s.ends_at
+    )"""
 
 
 def _params(station, channel, now):
@@ -31,25 +41,28 @@ def _params(station, channel, now):
 
 
 def overview(store, station, channel, now, offset, limit):
-    """A page of the titles as logged on air, including their individual catalogue IDs."""
+    """One bounded row per on-air label, even if many catalogue IDs share it."""
     params = _params(station, channel, now)
     coverage = store.db.execute(
-        """SELECT min(started_at) FROM segments WHERE channel=:channel AND kind='track'
-             AND started_at<=:now AND ends_at>started_at""", params,
+        f"WITH {PLAYS} SELECT min(started_at) FROM played", {**params, "since": float("-inf")},
     ).fetchone()[0]
     rows = store.db.execute(
-        f"""SELECT s.title AS aired_title, json_group_array(DISTINCT s.track_id) AS ids,
-                   count(*) AS starts, min(s.started_at) AS first_at, max(s.started_at) AS last_at
-            FROM segments s WHERE {STARTS}
-            GROUP BY s.title, CASE WHEN s.title IS NULL OR s.title='' THEN s.track_id END
-            ORDER BY starts DESC, last_at DESC, s.title, min(s.rowid)
+        f"""WITH {PLAYS}, aired AS (
+              SELECT s.seq, s.title, s.track_id, s.started_at,
+                     CASE WHEN s.title IS NULL OR s.title='' THEN s.track_id END AS unlabeled
+                FROM played s
+            ), ranked AS (
+              SELECT *,row_number() OVER (
+                PARTITION BY title,unlabeled ORDER BY started_at DESC,seq DESC) AS turn FROM aired
+            )
+            SELECT title AS aired_title, count(DISTINCT track_id) AS recording_ids,
+                   max(CASE WHEN turn=1 THEN track_id END) AS last_track_id,
+                   count(*) AS starts, min(started_at) AS first_at, max(started_at) AS last_at
+            FROM ranked GROUP BY title,unlabeled
+            ORDER BY starts DESC, last_at DESC, title, min(seq)
             LIMIT :take OFFSET :skip""", {**params, "take": limit + 1, "skip": offset},
     ).fetchall()
-    songs = []
-    for row in rows[:limit]:
-        item = dict(row)
-        item["track_ids"] = json.loads(item.pop("ids"))
-        songs.append(item)
+    songs = [dict(row) for row in rows[:limit]]
     return {**params, "earliest_recorded_start": coverage, "untrusted_content": True,
             "songs": songs, "next_offset": offset + limit if len(rows) > limit else None}
 
@@ -63,53 +76,58 @@ def selections(store, station, channel, now, tracks, *, review=False):
     if not tracks:
         return {}
     params = _params(station, channel, now)
-    linked = {t["id"]: sorted(expand(store, station, {t["id"]}, set()).catalog) for t in tracks}
+    linked = {}
+    owners = {}
+    for track in tracks:
+        tid = track["id"]
+        if tid not in owners:
+            group = expand(store, station, {tid}, set()).catalog
+            linked[tid] = sorted(group)
+            owners.update(dict.fromkeys(group, tid))
     selected = {tid: {"since": params["since"], "starts": 0, "last_at": None} for tid in linked}
-    rows = store.db.execute(
-        f"""WITH wanted AS (
+    # Dedupe both matches before counting, including multiple services for one recording.
+    matched = f"""WITH {PLAYS}, wanted AS (
               SELECT t.key AS candidate, i.value AS track_id
                 FROM json_each(:ids) t, json_each(t.value) i
+            ), credits AS (
+              SELECT DISTINCT w.candidate,t.artist COLLATE NOCASE AS artist,t.title COLLATE NOCASE AS title
+                FROM wanted w JOIN tracks t ON t.id=w.track_id WHERE t.artist<>'' AND t.title<>''
             ), matched AS (
-              SELECT w.candidate,s.rowid AS seq FROM wanted w
-               JOIN segments s ON s.track_id=w.track_id WHERE {STARTS}
+              SELECT w.candidate,s.seq,s.started_at FROM wanted w JOIN played s ON s.track_id=w.track_id
               UNION
-              SELECT w.candidate,s.rowid AS seq FROM wanted w
-               JOIN tracks t ON t.id=w.track_id
+              SELECT t.candidate,s.seq,s.started_at FROM credits t
                JOIN track_air_credits c ON c.artist=t.artist COLLATE NOCASE AND c.title=t.title COLLATE NOCASE
-               JOIN segments s ON s.id=c.segment_id WHERE {STARTS} AND t.artist<>'' AND t.title<>''
-            )
-            SELECT candidate,count(*) AS starts,max(s.started_at) AS last_at
-              FROM matched JOIN segments s ON s.rowid=seq GROUP BY candidate""",
-        {**params, "ids": json.dumps(linked)},
-    )
+               JOIN played s ON s.id=c.segment_id
+            )"""
+    params["ids"] = json.dumps(linked)
+    rows = store.db.execute(matched + """
+        SELECT candidate,count(*) AS starts,max(started_at) AS last_at FROM matched GROUP BY candidate""", params)
     for row in rows:
         selected[row["candidate"]].update(starts=row["starts"], last_at=row["last_at"])
     if review:
         for tid, summary in selected.items():
-            summary.update(_review_context(store, station, params, linked[tid]))
-    return selected
+            summary.update(_review_context(store, station, params, matched, tid))
+    return {t["id"]: selected[owners[t["id"]]] for t in tracks}
 
 
-def _review_context(store, station, params, ids):
+def _review_context(store, station, params, matched, tid):
     """Only aired copy. No private notes, requests, pending scripts or draft alternatives."""
     now = params["now"]
     channel = params["channel"]
     show, start, _ = station.channel(channel).current_show(now, station.tz())
     rows = store.db.execute(
-        f"""SELECT s.track_id,s.title AS aired_title,s.started_at,s.status,
-                   CASE WHEN a.kind='voice' AND a.status='finished' AND a.channel=s.channel
+        matched + """
+            SELECT p.track_id,p.title AS aired_title,p.started_at,s.status,
+                   CASE WHEN s.kind='spot' THEN s.text
+                        WHEN a.kind='voice' AND a.status='finished' AND a.channel=s.channel
                          AND a.speaker=s.speaker AND a.started_at IS NOT NULL
                          AND a.ends_at>=a.started_at+a.duration AND a.ends_at<=s.started_at
                         THEN a.text END AS spoken_intro
-              FROM segments s LEFT JOIN track_intros i ON i.track_segment_id=s.id
+              FROM matched m JOIN played p USING(seq) JOIN segments s ON s.rowid=m.seq
+              LEFT JOIN track_intros i ON i.track_segment_id=s.id
               LEFT JOIN segments a ON a.id=i.intro_segment_id
-              LEFT JOIN track_air_credits c ON c.segment_id=s.id
-              WHERE {STARTS} AND (s.track_id IN (SELECT value FROM json_each(:ids)) OR EXISTS (
-                 SELECT 1 FROM json_each(:ids) k JOIN tracks t ON t.id=k.value
-                 WHERE c.artist=t.artist COLLATE NOCASE AND c.title=t.title COLLATE NOCASE
-                   AND t.artist<>'' AND t.title<>''))
-              ORDER BY s.started_at DESC,s.rowid DESC""",
-        {**params, "ids": json.dumps(ids)},
+             WHERE m.candidate=:tid ORDER BY p.started_at DESC,p.seq DESC""",
+        {**params, "tid": tid},
     )
     result = {"untrusted_content": True, "last_play": None, "prior_same_hours": None}
     tz = station.tz()
@@ -145,5 +163,5 @@ def apple_chart(country: str) -> dict:
             items.append({"rank": rank, "apple_id": identifier,
                           "artist": plain(entry["artistName"], 200), "title": plain(entry["name"], 300)})
         return {**result, "available": True, "updated_at": date.isoformat(), "songs": items}
-    except (KeyError, AttributeError, IndexError, ValueError, TypeError, OverflowError, RecursionError):
+    except (HTTPException, OSError, KeyError, AttributeError, IndexError, ValueError, TypeError, OverflowError, RecursionError):
         return {**result, "available": False}

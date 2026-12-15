@@ -262,7 +262,7 @@ TOOL_SPECS = {
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions and pending request counts. channel.today has local time and recent on-air material. "
-        "For a separate report use airplay_offset=0 and follow next_offset for actual song starts over "
+        "For a separate report use airplay_offset=0. Pass next_offset as airplay_offset and now as airplay_at for more starts over "
         "the last calendar month. Or use chart=apple_music for the dated regional most-played feed. "
         "Check its date and exact recording before citing a trend. These are editorial context, not rules. "
         "Use discussion=true at a panel cue to see the show, "
@@ -271,7 +271,7 @@ TOOL_SPECS = {
         "If you present this discussion, answer a guest's question yourself. Follow one surprising "
         "detail in the reply. Ask why it mattered or how it changes a real choice. Close when settled.",
         closed({"channel": STR, "discussion": BOOL,
-                "airplay_offset": {"type": "integer", "minimum": 0},
+                "airplay_offset": {"type": "integer", "minimum": 0}, "airplay_at": {"type": "number"},
                 "chart": {"type": "string", "enum": ["apple_music"]}, "queue_offset": {
             "type": "integer", "minimum": 0,
             "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
@@ -2170,6 +2170,8 @@ class RadioWorker:
         match tool:
             case "radio_status":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
+                if "airplay_at" in args and "airplay_offset" not in args:
+                    raise ValueError("airplay_at requires airplay_offset")
                 if "airplay_offset" in args or "chart" in args:
                     if "queue_offset" in args or "discussion" in args or ("airplay_offset" in args and "chart" in args):
                         raise ValueError("Choose just one report")
@@ -2181,7 +2183,11 @@ class RadioWorker:
                         require_enum(args["chart"], "chart", {"apple_music"})
                         return await asyncio.to_thread(airplay.apple_chart, st.country)
                     page = require_int(args["airplay_offset"], "airplay_offset", minimum=0, maximum=2**63 - 1)
-                    return airplay.overview(self.store, st, channel.id, at, page, 20)
+                    # Keep the same month and ranking while new songs go on air.
+                    as_of = args.get("airplay_at", at)
+                    if (page and "airplay_at" not in args) or type(as_of) not in (float, int) or not 0 < as_of <= at:
+                        raise ValueError("Continue with airplay_at set to the first page's now")
+                    return airplay.overview(self.store, st, channel.id, as_of, page, 20)
                 offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)
                 discussion = require_bool(args.get("discussion", False), "discussion")
                 return self._status_payload(actor, ch_id, st, offset, discussion=discussion, files=files)

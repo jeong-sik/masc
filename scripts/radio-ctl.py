@@ -201,6 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     plays = sub.add_parser("airplay", help="Read a month of song starts on a channel")
     plays.add_argument("--channel", required=True)
     plays.add_argument("--offset", type=int, default=0)
+    plays.add_argument("--at", type=float, help="Use the first page's now when continuing")
     chart = sub.add_parser("chart", help="Read the current dated most-played feed for the station country")
     chart.add_argument("--channel", required=True)
     sub.add_parser("voices", help="Show registered speakers, preset choices and edit revision")
@@ -408,6 +409,8 @@ def main():
             out = client.invoke("radio_configure", {"action": "status"})
         elif args.cmd in ("airplay", "chart"):
             report = {"airplay_offset": args.offset} if args.cmd == "airplay" else {"chart": "apple_music"}
+            if args.cmd == "airplay" and args.at is not None:
+                report["airplay_at"] = args.at
             out = client.invoke("radio_status", {"channel": _slug(args.channel, "channel"), **report})
         elif args.cmd == "voices":
             out = client.invoke("radio_voices", {"action": "status"})

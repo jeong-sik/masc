@@ -5980,6 +5980,231 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         return self.store.current_segment(channel)
 
+    def _buffer_discussion(self, seconds=80):
+        self.air.prepare_panel = True
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\npanel_buffer_seconds = {seconds}", 1,
+        ))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def test_buffered_discussion_waits_for_real_replies_and_the_presenters_close(self):
+        self._buffer_discussion()
+        turn = await self.ask_without_track()
+        thread = turn["panel_ask"]["thread_id"]
+        order = []
+        for question in ("Which detail?", "How can you tell?", "Would you still choose it?", None):
+            self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+            self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+            self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+            answer = await self.answer_panel(turn)
+            order.extend((turn["voice_segment"]["id"], answer["id"]))
+            self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+            self.assertFalse(self.store.aired_thread_history("main", thread, 20))
+            self.assertNotIn(answer["id"], [v["id"] for v in self.air.public_on_air("main")["up_next"]])
+            if question:
+                turn = await self._prepared_followup(turn, question=question)
+        close = await self.air.speak(
+            actor="host-a", channel="main", thread_id=thread, text="Now I hear the difference.", consent=True,
+        )
+        order.append(close["voice_segment"]["id"])
+        for expected in order:
+            self.assertEqual((await self.finish_current())["id"], expected)
+        self.assertEqual(len(set(order)), 9)
+
+    async def test_buffered_discussion_releases_after_the_original_deadline(self):
+        self._buffer_discussion(16)
+        turn = await self.ask_without_track()
+        first = self.store.current_segment()
+        self.assertEqual(first["audio_file"], "station-notice.mp3")
+        await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        second = await self._prepared_followup(turn)
+        original = await self.finish_current()
+        self.assertEqual(original["started_at"], first["started_at"] + 16)
+        self.assertEqual(original["id"], turn["voice_segment"]["id"])
+        self.assertTrue((await self.finish_current())["is_panel"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+
+    async def test_buffered_discussion_releases_on_a_lost_route(self):
+        self._buffer_discussion()
+        turn = await self.ask_without_track()
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
+
+    async def test_buffered_discussion_resumes_without_waiting_for_an_unsent_invitation(self):
+        self._buffer_discussion()
+        self.store.set_mode(PlaybackMode.OFF)
+        turn = await self.ask_without_track()
+        self.store.set_mode(PlaybackMode.LIVE)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+        live, = await self._pump_invitations()
+        self.assertEqual(live.args[3], "panel-guest-c")
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
+
+    async def test_buffered_discussion_releases_after_a_failed_invitation(self):
+        self._buffer_discussion()
+        turn = await self.ask_without_track()
+        cue, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(cue["id"], self.now, terminal="max_attempts")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_checks_each_open_invitation(self):
+        self._buffer_discussion()
+        first = await self.ask_without_track()
+        cue, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                if s["kind"] == SignalKind.PANEL_ASK]
+        await self._prepared_followup(first)
+        self.store.fail_signal(cue["id"], self.now, terminal="max_attempts")
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_buffered_discussion_uses_the_last_turn_in_either_storage_order(self):
+        self._buffer_discussion()
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        second = await self._prepared_followup(first)
+        await self.answer_panel(second)
+        last = next(s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_REPLY
+                    and json.loads(s["payload_json"])["ask_id"] == second["panel_ask"]["ask_id"])
+        self.store.fail_signal(last["id"], self.now, terminal="max_attempts")
+        # queued_ownership does not promise the order in which those turns were admitted.
+        self.store.db.execute("PRAGMA reverse_unordered_selects=ON")
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_buffered_discussion_cannot_change_the_pinned_return(self):
+        self._buffer_discussion()
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        turn = await self.ask_without_track()
+        self.air.wired_outputs.remove("return-guest-c")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_keeps_an_already_delivered_invitation(self):
+        self._buffer_discussion()
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.ask_without_track()
+        sent, = await self._pump_invitations()
+        self.assertEqual(sent.args[3], "return-guest-c")
+        self.air.wired_outputs.remove("return-guest-c")
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_buffered_discussion_releases_when_the_presenter_cannot_get_the_answer(self):
+        self._buffer_discussion()
+        self.air.wired_outputs.add("return-host-a")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        self.air.wired_outputs.remove("return-host-a")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_buffered_discussion_airs_before_the_guest_takes_another_channel(self):
+        self._buffer_discussion()
+        shift = _kst_ts(16, 0)
+        self.now = shift - 20 - self.track["seconds"] - 6
+        await self.air.speak(actor="host-a", text="Next, {song}.", track_id=self.track["id"], consent=True)
+        self.assertEqual((await self.finish_current())["ends_at"], shift - 20)
+        self.now = shift - 25
+        turn = await self.air.speak(actor="host-a", text="What changed?", consent=True, ask_guest="host-b")
+        self.now += 1
+        answer = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "I changed my mind."})
+        self.assertFalse(answer["isError"], answer)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["structuredContent"]["segment"]["id"])
+        self.assertLess(reply["ends_at"], shift)
+
+    async def test_buffered_discussion_never_steals_the_handover(self):
+        self._buffer_discussion()
+        self.now = _kst_ts(18, 0) - 15
+        turn = await self.air.speak(actor="host-b", channel="cinema", text="One more thought?",
+                                    ask_guest="guest-c", consent=True)
+        self.assertEqual(self.store.current_segment("cinema")["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_does_not_delay_explicitly_paired_music(self):
+        self._buffer_discussion()
+        turn = await self.ask_before_music()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
+
+    async def test_buffered_discussion_restarts_without_extending_the_wait(self):
+        self._buffer_discussion(16)
+        turn = await self.ask_without_track()
+        start = self.now
+        self.now += 4
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        actual = await self.finish_current()
+        self.assertEqual((actual["id"], actual["started_at"]), (turn["voice_segment"]["id"], start + 16))
+
+    async def test_buffered_discussion_cannot_replay_a_withdrawn_answer(self):
+        self._buffer_discussion()
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        result = await self._call_keeper("guest-c", "radio_panel_withdraw",
+                                         {"ask_id": turn["panel_ask"]["ask_id"]})
+        self.assertFalse(result["isError"], result)
+        await self.finish_current()
+        self.assertFalse(self.store.aired_thread_history("main", turn["panel_ask"]["thread_id"], 20))
+        self.assertIsNone(self.store.get_segment(answer["id"])["started_at"])
+        self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+
+    async def test_buffered_discussion_needs_a_full_notice(self):
+        self._buffer_discussion(4)
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_decline_ends_the_wait(self):
+        self._buffer_discussion()
+        turn = await self.ask_without_track()
+        self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+        result = await self._call_keeper("guest-c", "radio_panel_reply",
+                                        {"ask_id": turn["panel_ask"]["ask_id"], "decision": "decline"})
+        self.assertFalse(result["isError"], result)
+        self.assertFalse(self.air.public_on_air("main")["up_next"])
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "cancelled")
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_buffered_discussion_releases_for_a_separate_presenter_line(self):
+        self._buffer_discussion()
+        turn = await self.ask_without_track()
+        await self.air.speak(actor="host-a", text="Another piece of news.", consent=True)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_counts_time_already_spent_behind_the_song(self):
+        self._buffer_discussion()
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        turn = await self.ask_without_track()
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_stays_live_without_a_presenter_route(self):
+        self._buffer_discussion()
+        self.air.wired_outputs.remove("mic-host-a")
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_discussion_is_opt_in_and_validates_the_wait(self):
+        self.assertEqual(self.config.station.panel_buffer_seconds, 0)
+        for value in ("true", "-1", "901", "5.5"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "panel_buffer_seconds"):
+                self._buffer_discussion(value)
+        self._buffer_discussion(0)
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+
     async def test_ready_panel_reply_plays_immediately_after_its_question(self):
         self.air.dialogue_chime = DialogueChime(b"test", 3.0)
         turn = await self.ask_before_music()

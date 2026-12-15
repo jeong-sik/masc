@@ -3917,6 +3917,24 @@ class RadioStore:
     def _signal_id(binding: str, kind: SignalKind, dedup_key: str) -> str:
         return identity("radio-sig-v2", binding, kind.value, dedup_key)
 
+    def preparation_cued(self, ask: dict, outputs: set[str], until: float) -> bool:
+        """Only a delivered or still deliverable private cue justifies delaying a show."""
+        if ask["state"] == AskState.OPEN:
+            route = binding_id("panel", ask["guest"])
+            signal = self._signal_id(route, SignalKind.PANEL_ASK, f"ask:{ask['id']}")
+            flag = "$.prepare"
+        else:
+            route = binding_id("mic", ask["host"])
+            signal = self._signal_id(route, SignalKind.PANEL_REPLY, f"reply:{ask['id']}:accept")
+            flag = "$.prepared"
+        row = self.db.execute(
+            """SELECT delivered_at, next_attempt_at, return_binding FROM signals
+               WHERE id=? AND terminal_error IS NULL AND json_type(payload_json, ?)='true'""",
+            (signal, flag),
+        ).fetchone()
+        return bool(row and (row["delivered_at"] is not None or
+                             (row["next_attempt_at"] < until and (row["return_binding"] or route) in outputs)))
+
     def activate_prepared_invitation(self, guest: str, dedup_key: str, now: float, *, outputs: set[str]) -> bool:
         """At playout, keep any delivery that could already have reached Patchbay."""
         panel = binding_id("panel", guest)

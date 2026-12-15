@@ -32,15 +32,15 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 ## 1. 지금 구조
 
 - 수신기 페이지(`addons/radio/site/app.js`)는 `/events` SSE 와 `/on-air` 로 지금 나오는 구간을 받는다.
-- `/on-air` 의 `up_next` 는 아직 나가지 않은 구간의 id·종류·제목을 공개한다(`air.py` 4947행 근처).
-- 기존 공개 읽기는 이미 나간 구간만 준다. 멘트·안내 기록(`script_history`)은 `started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''` 를 본다. 곡 목록(`playlist`)은 `started_at` 만 본다.
+- `/on-air` 의 `up_next` 는 아직 나가지 않은 구간의 id·종류·제목을 공개한다(`air.py` 의 `public_on_air`).
+- 멘트·안내 기록(`script_history`)은 `started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''` 를 본다. 곡 목록(`playlist`)은 일반 곡의 `started_at` 과 방송국 안내 뒤 실제 연주가 시작된 시각(`interludes.music_at`)을 구분한다.
 - 곡 구간의 `text` 는 진행자가 들을 대목(`listen_for`)을 줄 때만 채워진다. 대기 채움·Auto-DJ·곡만 트는 경로의 곡은 `text` 가 비어 있다.
 - 곡 행(`store.py` 의 `tracks`)에는 `artist` 와 `title` 이 자유 문자열로만 있다. MusicBrainz ID 같은 식별자는 없다.
 - 멘트는 `segments.text` 에 있다. 원고(`scripted`)는 검수를 거쳐, 즉흥 발화(`ad_lib`)는 검수 없이 `queued` 로 들어간다. 앞 구간이 끝나면 `playing` 이 된다. 그래서 멘트 글은 방송 전에 이미 있다.
 - 패널 답을 거둬들이면(`panel_withdraw`, `ANSWERED` 상태) 답 구간의 `text` 가 지워진다. 이미 방송된 답도 지워진다. 질문을 철회하면(`OPEN` 상태) 지워지는 글은 없다.
 - `panel_withdraw` 는 끝에서 변경 알림(`notify_change(channel, "panel_withdraw")`)을 내지만 어느 구간인지는 싣지 않는다. 그 앞의 `panel_mix.retire` 와 로컬 정지가 예외를 내면 알림은 나가지 않는다. 변경 알림을 받는 쪽의 예외는 조용히 삼켜진다(`air.py` 의 `notify_change`).
 - 신청곡을 받으면 `listener_requests.reply_segment_id` 는 **곡** 구간을 가리킨다(`air.py` 의 `attach_listener_request(…, track_seg or voice_seg)`). 사연을 읽는 소개 멘트는 `track_intros` 로만 곡에 이어진다. `radio_speak` 의 `request_id` 는 빠질 수 있다.
-- 뉴스 속보 구간은 두 길로 알 수 있다. 방송이 시작된 속보는 `newsroom_items.aired_segment_id` 가 가리킨다. 검수를 거치는 속보는 이 연결이 방송 시작 때에야 생긴다. 대기 중에는 `radio_scripts.voice_segment_id` 와 그 판본의 `copy_json.newsroom` 으로만 알 수 있다(`store.py` 의 대기 뉴스 조회).
+- 직접 넣은 속보는 대기할 때부터 `newsroom_items.aired_segment_id` 가 가리킨다. 검수를 거친 속보는 방송이 시작돼야 이 연결이 생긴다. 그 전에는 `radio_scripts.voice_segment_id` 와 해당 판본의 `copy_json.newsroom` 으로 확인한다.
 - 웹 서버와 방송 시계는 같은 이벤트 루프에서 돈다. `radio.sqlite3` 는 WAL 이다.
 - 웹 서버는 방송국 변경 알림(`air.add_change_listener`)을 받아 SSE 로 내보낸다. SSE 큐는 구독자마다 32개이고, 넘치면 오래된 것부터 버린다(`web.py` 의 `SSE_QUEUE_MAX`).
 - 페이지 CSP 는 `connect-src 'self'`, `img-src 'self' data:` 와 음원 서비스 썸네일 몇 곳만 허용한다(`web.py` 의 `CSP`).
@@ -74,7 +74,7 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 ### 2.3 화면
 
-- 곡이 시작하면 가수 카드가 오른쪽 띠에 들어온다.
+- 곡이 시작하면 가수 카드가 오른쪽 띠에 들어온다. 같은 구간에서도 수신기마다 듣는 곡이 다르다. 그 수신기에서 원곡 재생을 확인한 동안만 현재 듣는 가수로 표시한다. 대체곡이나 신호를 듣거나 재생이 확인되지 않았을 때는 「선곡한 곡의 가수」라고 적는다. 같은 구간에서 재생기를 바꾸면 표시도 다시 정한다.
 - 멘트가 시작하면 그 멘트의 이름 카드가 차례로 펼쳐진다. 멘트 하나에 카드는 최대 넷이다. 다섯째부터는 이름만 칩으로 보인다.
 - 카드는 그 구간이 끝나도 띠에 남는다. 띠에는 최근 여덟 장까지 남고, 오래된 것부터 접힌다.
 - 모든 카드 아래에 출처 줄이 있다(5.4).
@@ -83,7 +83,7 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 ### 3.1 곡
 
-곡 구간이 대기열에 들어갈 때 `artist` 문자열을 이름으로 넘긴다. 종류는 「음악가」다. 곡은 소개 멘트와 함께 대기열에 들어가므로, 곡이 시작할 때 카드가 준비되어 있을 수 있다.
+곡 구간(`kind=track`)이 대기열에 들어가면 `artist` 를 「음악가」로 찾는다. 소개 멘트가 있으면 그동안 준비할 수 있다. Auto-DJ 와 낭독 뒤 곡은 등록과 시작이 한 트랜잭션이라 별도 프로세스에서는 처음부터 `playing` 으로 보인다. 이때도 구간 id 별로 빠진 카드를 준비한다.
 
 - `A & B`, `A feat. B` 는 나누지 않고 통째로 먼저 찾는다. 없을 때만 나눠서 찾는다.
 - Spotify 결과는 여러 가수를 `", "` 로 이어 붙여 저장한다(`search.py` 625행). 이것도 통째로 먼저 찾는다. 「Crosby, Stills, Nash & Young」처럼 이름 안에 쉼표가 있는 가수가 있기 때문이다. 없을 때만 `", "` 로 나눠 각각 찾는다.
@@ -91,7 +91,7 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 ### 3.2 멘트
 
-멘트 구간이 `queued` 가 되면, 3.3 의 거름을 통과한 글만 추출기에 넣는다.
+멘트 구간(`kind=voice`)이 `queued` 이거나 처음 확인할 때 이미 `playing` 이면 3.3 의 거름을 통과한 `segments.text` 만 추출기에 넣는다. 회차별 제작 메모와 미승인 원고는 입력에서 뺀다.
 
 - 추출기는 로컬 모델이다. 처음 후보는 Ollama `qwen3:8b` 다. 출력은 JSON `[{"name": "...", "kind": "person|film|book|song|album", "role": "singer|actor|director|writer|politician|athlete|null"}]` 하나로 받는다. 형식이 틀리면 그 멘트는 카드 없이 넘어간다.
 - 「」《》 안의 제목은 모델 없이도 후보로 넣는다. 종류는 영화·책·곡·앨범 가운데 하나여야 하고, 4장의 규칙을 그대로 거친다.
@@ -101,10 +101,10 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 청취자 이름과 사연 속 사람은 카드가 되면 안 된다. Wikidata 에 같은 이름의 항목이 있으면 동명이인 카드가 공개 페이지에 뜬다.
 
-추출기에 넣지 않는 구간:
+다음 구간에서는 멘트의 이름을 뽑지 않는다. 신청곡 자체의 가수 정보는 3.1 을 따른다.
 
-- 신청과 이어진 구간. `listener_requests.reply_segment_id` 가 가리키는 구간과, 그 구간이 곡이면 `track_intros` 로 이어진 소개 멘트.
-- 뉴스 속보 구간. 사건 기사에는 공인이 아닌 이름이 나온다. 대기 중에는 원고 판본의 `newsroom` 표시로, 방송 뒤에는 `newsroom_items.aired_segment_id` 로 가린다. 카드를 내보내기 직전에도 두 길로 다시 확인한다.
+- 신청과 이어진 구간. `listener_requests.reply_segment_id` 가 가리키는 멘트와, 곡을 가리킬 때 `track_intros` 로 이어진 소개 멘트를 뺀다. 곡을 취소하고 같은 신청을 다시 예약하면 연결은 새 곡으로 옮겨 간다. 이미 제외한 소개는 다시 처리하지 않는다. 시작 전에 취소된 곡의 소개를 뒤늦게 발견해도 건너뛴다.
+- 뉴스 속보 구간. 대기 때부터 카드를 내보내기 직전까지 `newsroom_items.aired_segment_id` 와 원고 판본의 `newsroom` 표시 중 하나라도 있으면 제외한다.
 - 방송국 안내(spot) 구간.
 
 다른 멘트에서 나와도 카드를 만들지 않는 이름:
@@ -116,9 +116,9 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 - 방송국 출연진(진행자·패널)의 이름과 크레딧.
 - Wikidata 항목이 있어도 ko·en 위키백과 문서가 둘 다 없는 사람. 공인이 아닐 가능성이 높다.
 
-이 거름은 4장의 모든 규칙(지정표·맥락 포함)보다 먼저 돈다.
+청취자·사연·출연진은 지정표나 맥락을 쓰기 전에 로컬에서 거른다. 4장에서 위키백과 문서가 있는지 확인할 때는 지정표나 맥락으로 찾은 항목에도 같은 기준을 적용한다.
 
-이름이 밖으로 나가는 때: 거름을 통과한 이름만 Wikidata 검색으로 보낸다. 방송 전에 보낸다. 카드를 미리 준비하려면 피할 수 없고, 이 시점에는 공인 이름만 남아 있다.
+위키백과 문서가 있는지는 Wikidata 의 `sitelinks` 를 읽고 나서야 안다. 이 확인으로 검색 전의 이름이 공인인지 보장할 수 없다. 멘트에서 뽑은 사람 이름은 먼저 로컬의 지정표, 곡 맥락이나 이미 확인한 공개 인물 목록에서 찾는다. 확인할 수 없으면 이름을 외부로 보내지 않고 카드를 생략한다. 이런 누락도 7장의 재현율에 넣는다.
 
 ## 4. 이름에서 항목으로
 
@@ -127,7 +127,7 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 3. 맥락: 추출기가 종류를 사람으로, 역할을 가수로 주거나 비워 두었고, 이름이 지금 곡이나 직전 곡의 가수 이름과 접은 값이 같으면, 그 곡에서 푼 QID 를 쓴다. 「김광석의 노래였습니다」 같은 멘트가 여기서 풀린다.
    - 앨범·곡·영화로 뽑힌 이름에는 쓰지 않는다. 「The Beatles」「Carpenters」는 같은 이름의 앨범이 있고, 「Johnny Cash」는 같은 이름의 곡이 있다.
    - 역할이 정치인·운동선수처럼 가수가 아니면 쓰지 않는다. 같은 이름의 다른 사람이다.
-4. Wikidata `wbsearchentities` 로 찾는다. 언어는 글자로 고른다: 한글은 ko, 가나·한자는 ja, 그 밖은 en.
+4. 아직 항목이 정해지지 않았고 3.3 에서 외부 검색을 허용한 후보만 Wikidata `wbsearchentities` 로 찾는다. 한글은 ko, 가나·한자는 ja, 그 밖은 en 으로 검색한다.
 5. 후보 전부를 `wbgetentities` 한 번으로 읽는다(`props=labels|aliases|claims|sitelinks|descriptions`, `languages=ko|en|ja|mul`). 접은 라벨이나 접은 별칭이 접은 이름과 같은 후보만 남긴다. 조사 때 Carpenters 와 Tom Jobim 은 별칭으로만 맞았다.
 6. 종류 조건을 만족하는 후보만 남긴다.
    - 음악가: P434(MusicBrainz ID)가 있다.
@@ -201,20 +201,31 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 | 종류 | 조건 | 기준이 된 기존 읽기 |
 |---|---|---|
-| 곡 | `started_at` 이 있고 상태가 `cancelled` 가 아니다 | 곡 목록(`playlist`)은 `started_at` 만 본다. 곡 구간은 `text` 가 비어 있는 일이 많아 글 조건을 걸지 않는다 |
-| 멘트·안내 | 위 조건에 더해 `text` 가 비지 않았다 | 멘트 기록(`script_history`). 철회된 답은 글이 지워져 빠진다 |
+| 곡(`track`) | `started_at` 이 있고 상태가 `cancelled` 가 아니다 | `playlist` 의 일반 곡. `text` 가 비어도 된다 |
+| 멘트(`voice`) | 위 조건에 더해 3.3 을 통과하고 `text` 가 비지 않았다 | `script_history` 에서 철회된 답은 글이 지워져 빠진다 |
 
 `cancelled` 조건은 기존 읽기에 없던 것이다. `finish_segment(CANCELLED)` 는 상태를 가리지 않아, 시작했던 구간이 `started_at` 을 지닌 채 취소될 수 있다.
 
-- `GET /cards?ch=<id>` 는 그 채널의 최근 띠(방송된 구간의 카드, 여덟 장까지)를 준다. 페이지를 열 때와 다시 접속할 때 쓴다.
+- `GET /cards?ch=<id>` 는 그 채널에서 방송된 카드 중 최근 여덟 장까지 준다. 페이지를 열거나 채널을 바꾸거나 다시 접속할 때 읽는다. SSE 없이도 따라가도록 `/on-air` 의 구간이 바뀔 때와 기존 30초 주기 기록 갱신 때도 읽는다. 성공하면 빈 목록을 포함해 띠 전체를 바꾼다. 요청한 뒤 채널을 바꿨거나 더 최신 응답이나 카드·철회 알림을 받았다면 늦은 응답을 버린다.
 - 구간 id 로 카드를 묻는 길은 두지 않는다. `up_next` 가 아직 나가지 않은 구간의 id 를 공개하기 때문이다.
 - 보내는 때는 둘이다.
-  - 구간이 `playing` 이 될 때: 웹 서버는 이미 방송국 변경 알림을 받는다. 그 알림에서 새로 시작한 구간의 카드를 `cards.sqlite3` 에서 읽어 `card` 이벤트로 보낸다.
-  - 카드가 늦게 준비될 때: 웹 서버는 1초마다 `cards.sqlite3` 의 `PRAGMA data_version` 을 본다. 바뀌었으면, 방송된 구간의 새 카드만 보낸다.
-- 구간 하나의 카드는 `card` 이벤트 하나에 담는다. SSE 큐가 32개라서, 카드마다 이벤트를 따로 보내면 앞 카드가 밀려 사라질 수 있다.
-- 철회: `panel_withdraw` 가 답 구간의 글을 지우면, 그 구간 id 를 실은 변경 알림(`data={"segment": <id>}`)을 낸다. 이 알림은 `panel_mix.retire` 와 로컬 정지보다 먼저 내서, 그 둘이 예외를 내도 빠지지 않게 한다. 웹 서버는 이 알림을 `card-withdrawn {segment}` 이벤트로 페이지에 보낸다. 공개 읽기는 글이 빈 구간의 카드를 주지 않으므로, 다시 접속한 페이지도 `GET /cards` 로 맞는 띠를 받는다. `card_desk` 는 글이 빈 구간의 카드와 사진 참조를 지운다.
+  - 구간이 `playing` 이 되면 웹 서버가 방송국 변경 알림을 받아 새로 시작한 구간의 카드를 `cards.sqlite3` 에서 읽어 `card` 이벤트로 보낸다.
+  - 카드가 늦게 준비되는 경우를 위해 웹 서버는 1초마다 같은 읽기 연결에서 `cards.sqlite3` 의 `PRAGMA data_version` 을 비교한다. 값이 바뀌거나 연결을 다시 열면 방송된 구간의 새 카드를 확인한다.
+- 기존 `/events` 는 `hello` 와 `cue` 를 보낸다. 송수신 양쪽에 `card` 와 `card-withdrawn` 처리를 추가한다. 기존 재생용 `cue` 는 유지한다. 구간 하나의 카드는 이벤트 하나에 담고, 청취 화면은 채널과 구간 id 가 같은 카드를 교체한다.
+- `panel_withdraw` 가 답을 지우면 `panel_mix.retire` 와 로컬 정지 전에 구간 id 를 담아 변경을 알린다. 웹 서버는 페이지로 `card-withdrawn {segment}` 를 보낸다. `card_desk` 는 철회된 카드와 사진 참조를 지운다.
+- 목록, 이벤트와 사진은 내보낼 때마다 송출 기록으로 공개 조건을 다시 확인한다. 카드 저장소의 청소가 늦거나 변경 알림이 누락돼도 철회된 구간을 근거로 내보내지 않는다. 같은 사진을 다른 공개 카드가 쓰고 있다면 그 참조는 남는다.
 
 ## 7. 측정
+
+구현 단계에서 다음 순서를 모의 송출로 확인한다.
+
+| 상황 | 확인할 결과 |
+|---|---|
+| 낭독 뒤 곡을 다른 DB 연결에서 처음 읽었을 때 이미 재생 중이다 | 가수 카드를 한 번 준비한다 |
+| 같은 구간에서 수신기마다 원곡 재생, 대체곡 재생, 재생 대기로 갈린다 | 원곡을 듣는 수신기만 원곡 가수를 지금 듣는 가수로 표시한다 |
+| 소개를 내보낸 뒤 신청곡을 취소하고 다시 예약한다 | 이전 소개에서 이름을 뽑지 않는다 |
+| 카드 준비 중 답을 철회하고 알림이 큐에서 밀려난다 | 다음 목록에서 카드가 빠지고, 철회된 카드에서만 쓰던 사진을 읽을 수 없다 |
+| 채널을 옮겼다가 돌아오는 동안 예전 목록 응답이 늦게 도착한다 | 새 목록을 유지한다 |
 
 카드가 맞는지는 고정된 시험 묶음으로 잰다.
 
@@ -236,7 +247,7 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 0. 시험 묶음과 측정 스크립트. 묶음은 저장소 밖 데이터 폴더에 둔다. 해석기가 생기기 전에 끝낸다.
 1. 해석과 보관: 이름 접기, Wikidata 해석, truthy 읽기, `cards.sqlite3`, 재생 시험. 화면은 없다.
-2. 가수 카드: 곡이 대기열에 들어갈 때 해석, Commons 사진, MusicBrainz 정규 앨범, `/cards`·`card` 이벤트, 페이지 카드 띠. 페이지 파일이 바뀌므로 게시 뒤 공개 수신기를 다시 띄운다.
+2. 가수 카드는 대기 중인 곡과 처음 볼 때 이미 재생 중인 곡을 모두 다룬다. Commons 사진, MusicBrainz 정규 앨범, `/cards`·`card` 이벤트, 페이지 카드 띠를 더한다. 페이지 파일이 바뀌므로 게시 뒤 공개 수신기를 다시 띄운다.
 3. 멘트 이름 카드: 추출기, 제목 괄호 후보, 3.3 의 거름, `card-withdrawn`. `air.py` 의 `panel_withdraw` 가 구간 id 를 실은 변경 알림을 먼저 내도록 바꾼다.
 4. 최근 공연: setlist.fm 키(`info-cards.toml` 의 `setlistfm_key_file`)가 있을 때만 켜진다.
 5. 게시 절차: `card_desk` launchd 작업과 install-radio 게시 뒤 경로 교체.

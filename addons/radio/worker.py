@@ -167,7 +167,8 @@ TOOL_SPECS = {
         "SoundCloud, local music files, vault-generated audio, and the shared station catalog. "
         "Search by artist and full title. Check the version and uploader. For public shows compare auto_sources: "
         "original sources Automatic can try without a connected service. An empty list means listeners may "
-        "hear a station substitute. A candidate does not guarantee autoplay.",
+        "hear a station substitute. When prefer_auto_sources is enabled, mixed search favors those "
+        "candidates within the same rotation and label tier. Playback is never guaranteed.",
         closed({
             "query": {**STR, "maxLength": 1024},
             "queue_revision": QUEUE_REVISION,
@@ -859,6 +860,9 @@ class RadioWorker:
             {**tr, "recently_played": False}
             for tr in self.store.list_tracks(limit=8, exclude=recently)
         ]
+        suggestions = list(self._song_choices(fresh, st).values())
+        if st.prefer_auto_sources:
+            suggestions.sort(key=lambda tr: not tr["auto_sources"])
 
         extra_busy = self.air.busy_hosts(st, now, ch.id)
         if active_host:
@@ -929,6 +933,7 @@ class RadioWorker:
                 "adaptive_pre_break_seconds": ch_rt.get("adaptive_pre_break_seconds", float(st.pre_break_seconds)),
                 "script_delivery": st.script_delivery.value,
                 "one_play_per_day": st.one_play_per_day,
+                "prefer_auto_sources": st.prefer_auto_sources,
                 "review_repeated_questions": st.review_repeated_questions,
                 "active_shift": active_shift,
                 "next_break": channel_break,
@@ -996,7 +1001,7 @@ class RadioWorker:
                 # Never embed raw untrusted listener text inside radio_status; hosts read via radio_requests.
                 "pending_request_count": self.store.count_pending_requests(ch.id),
                 "reactions": self.store.reaction_counts(ch.id, slot_start),
-                "suggested_tracks": list(self._song_choices(fresh, st).values()),
+                "suggested_tracks": suggestions,
             },
         }
         if not discussion:
@@ -1006,7 +1011,7 @@ class RadioWorker:
         focus = {k: status["channel"][k] for k in (
             "id", "active_host", "show", "available_panelists", "panel_opening", "panel_recap",
             "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
-            "script_delivery", "next_break", "pending_request_count", "now_playing",
+            "script_delivery", "prefer_auto_sources", "next_break", "pending_request_count", "now_playing",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
         focus["preparable_panelists"] = (
@@ -1714,6 +1719,7 @@ class RadioWorker:
                 "config_error": self.config.last_error,
                 "script_delivery": st.script_delivery.value,
                 "review_repeated_questions": st.review_repeated_questions,
+                "prefer_auto_sources": st.prefer_auto_sources,
                 "channels": [
                     {
                         "id": ch.id, "name": ch.name, "frequency": ch.frequency,
@@ -1923,10 +1929,16 @@ class RadioWorker:
                         return None
                     return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()), previews=previews)
 
+                def prefer_auto(rows: list[dict]) -> set[str] | None:
+                    if not self.config.station.prefer_auto_sources:
+                        return None
+                    sources = self.store.auto_sources(rows, self.config.approved_recordings)
+                    return {tid for tid, options in sources.items() if options}
+
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
                     vault=self.hub.vault if src == "all" else None,
-                    rotation=rotation,
+                    rotation=rotation, prefer_auto=prefer_auto,
                 )
                 # A provider lookup can outlive the caller's place on the roster.
                 # Only disclose current recording choices to a current participant.

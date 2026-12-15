@@ -41,7 +41,7 @@ participating Keepers through Patchbay cables.
   For an artist and full title, the first round of matches favors station audio
   and YouTube uploads from a matching Topic or artist channel. Mixed searches
   rotate through providers. Within YouTube, a matching Topic channel ranks first.
-  Local and vault audio must pass file checks before they can displace another
+  Direct local and vault results must pass file checks before they can displace another
   result. Confirm the uploader and recording version before selection.
   Explicit provider searches and supported direct lookups keep their selected
   source. Search does not change requests or scheduled recordings.
@@ -54,6 +54,12 @@ participating Keepers through Patchbay cables.
   or `vault`. A different station instrumental never counts. An empty list can still
   work for a listener with a connected player. Embeds may fail and files still require
   authorization and validation when played.
+  Enable `prefer_auto_sources = true` in `[station]` to put candidates with an
+  automatic source first within each rotation and artist/title match group of
+  `radio_search(source="all")`. It also reorders the recent suggestions already
+  shown by `radio_status`. The default is off. Provider and catalog searches,
+  direct links, requests and scheduled recordings keep their existing selection.
+
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.

@@ -736,10 +736,12 @@ class TrackSearcher:
     async def _mixed_catalog(
         self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,
         excluded: set[str] | None = None,
+        preferred: set[str] | None = None,
     ) -> list[dict]:
         """Verify station audio before truncating. Keep vault DB reads on their owning thread."""
         await asyncio.to_thread(rows.sort, key=lambda row: (
             bool(excluded and row["id"] in excluded), _suggestion_rank(label, row),
+            preferred is not None and row["id"] not in preferred,
         ))
         kept = []
         for row in rows:
@@ -772,6 +774,7 @@ class TrackSearcher:
         vault: MediaVault | None = None,
         country: str = "US",
         rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
+        prefer_auto: Callable[[list[dict]], set[str] | None] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -871,7 +874,13 @@ class TrackSearcher:
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
         if mixed:
-            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault, daily)
+            matches = self.store.matching_tracks(q)
+            # A playable recording can already be below the catalog cutoff.
+            # Resolve grants here, before the sort moves to a different thread.
+            preferred = prefer_auto(matches) if prefer_auto else None
+            catalog = await self._mixed_catalog(
+                matches, norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
+            )
         elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
             matches.sort(key=lambda row: row["id"] in recently)
@@ -991,15 +1000,19 @@ class TrackSearcher:
                             merged.append(buckets[k][i])
                 return merged
 
-            def ranked(items: list[dict]) -> list[dict]:
+            def ranked(items: list[dict], preferred: set[str] | None) -> list[dict]:
                 out = []
                 for played in (False, True):
                     rows = [tr for tr in items if tr["recently_played"] == played]
-                    out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
-                    out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
+                    for exact in (True, False):
+                        group = _interleave([tr for tr in rows if _matches_label(norm_q, tr) == exact])
+                        if preferred:
+                            group.sort(key=lambda tr: tr["id"] not in preferred)
+                        out.extend(group)
                 return out
 
-            selected = ranked(annotated)[:lim]
+            # Both station policy and recording declarations can change during discovery.
+            selected = ranked(annotated, prefer_auto(annotated) if prefer_auto else None)[:lim]
             uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
             if not uploads:
                 return selected
@@ -1013,9 +1026,14 @@ class TrackSearcher:
             # Two returned uploads can acquire matching credits together.
             # Recheck the actual page without committing any other candidates.
             used = rotation({}) if rotation else None
-            if used is not None and any(t["recently_played"] != (t["id"] in used) for t in result):
-                page = {t["id"]: {**t, "recently_played": t["id"] in used} for t in result}
-                return ranked([page[tid] for tid in by_id if tid in page])
+            rotation_changed = used is not None and any(
+                t["recently_played"] != (t["id"] in used) for t in result
+            )
+            current = prefer_auto(result) if prefer_auto else None
+            if rotation_changed or current is not None:
+                page = {t["id"]: {**t, "recently_played": t["id"] in used} if used is not None else t
+                        for t in result}
+                return ranked([page[tid] for tid in by_id if tid in page], current)
             return result
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))

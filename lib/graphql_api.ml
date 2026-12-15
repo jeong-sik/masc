@@ -14255,6 +14255,16 @@ let keeper_cost_window_typ =
 (* What gateways said the requests of one Keeper spent, per billing label the
    gateway sent. [requestsWithAllowance] counts the requests that carried an
    allowance; this schema does not say which labels should. *)
+(* A read of the dated ledger files can fail on a file that will not open. The
+   field reports that as its error, as it reports the reader's own [Error]. *)
+let ledger_read_result (read : unit -> ('a, string) result) =
+  try read () |> Result.map_error Gql_field_error.failed with
+  | Sys_error detail -> Error (Gql_field_error.Failed detail)
+  | Unix.Unix_error (err, op, arg) ->
+      Error
+        (Gql_field_error.Failed
+           (Printf.sprintf "%s(%s): %s" op arg (Unix.error_message err)))
+
 let keeper_gateway_spend_row_typ =
   Schema.obj "KeeperGatewaySpendRow"
     ~fields:
@@ -18598,16 +18608,8 @@ let schema : ctx Schema.schema =
                 Keeper_efficiency.month_of_unix_time (Unix.time ())
               in
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  try
-                    Keeper_efficiency.read_month ~masc_root ~month
-                    |> Result.map_error Gql_field_error.failed
-                  with
-                  | Sys_error detail -> Error (Gql_field_error.Failed detail)
-                  | Unix.Unix_error (err, op, arg) ->
-                      Error
-                        (Gql_field_error.Failed
-                           (Printf.sprintf "%s(%s): %s" op arg
-                              (Unix.error_message err)))))
+                  ledger_read_result (fun () ->
+                      Keeper_efficiency.read_month ~masc_root ~month)))
     ; Schema.io_field "keeperCosts"
         ~typ:(Schema.non_null keeper_cost_window_typ)
         ~args:Arg.[ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int) ]
@@ -18633,19 +18635,12 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (* The ledger keeps [jsonl_retention_days] days, and a window
-                 longer than that reads days that no longer exist. A retention
-                 of zero or less keeps everything, so no day count is a
-                 limit; the reader refuses rather than guessing one. *)
+              (* The ledger keeps [jsonl_retention_days] days (1 or more), and
+                 a window longer than that reads days that no longer exist. *)
               let retention_days =
                 Env_config_runtime_services.Maintenance.jsonl_retention_days ()
               in
-              if retention_days < 1 then
-                Error
-                  (Gql_field_error.Failed
-                     "gateway spend window needs maintenance.jsonl_retention_days \
-                      above zero")
-              else if days < 1 || days > retention_days then
+              if days < 1 || days > retention_days then
                 Error
                   (Gql_field_error.Failed
                      (Printf.sprintf "days must be between 1 and %d, got %d"
@@ -18654,17 +18649,9 @@ let schema : ctx Schema.schema =
                 let masc_root = Workspace.masc_dir live.workspace_config in
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                   (fun () ->
-                    try
-                      Keeper_efficiency.read_gateway_spend_window ~masc_root
-                        ~now:(Unix.time ()) ~days
-                      |> Result.map_error Gql_field_error.failed
-                    with
-                    | Sys_error detail -> Error (Gql_field_error.Failed detail)
-                    | Unix.Unix_error (err, op, arg) ->
-                        Error
-                          (Gql_field_error.Failed
-                             (Printf.sprintf "%s(%s): %s" op arg
-                                (Unix.error_message err)))))
+                    ledger_read_result (fun () ->
+                        Keeper_efficiency.read_gateway_spend_window ~masc_root
+                          ~now:(Unix.time ()) ~days)))
     ; Schema.io_field "runtimeProbe"
         ~typ:(Schema.non_null runtime_probe_typ)
         ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]

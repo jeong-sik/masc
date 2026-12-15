@@ -3251,6 +3251,81 @@ let test_keeper_gateway_spend_query () =
         (List.length (errors (run days)) >= 1))
     [ 0; -1; 1_000_000 ]
 
+(* A request's gateway spend reaches the five fields of its row. A swap of
+   [requests] and [requestsWithAllowance], or of the label and the Keeper, would
+   draw a line that looks right and is wrong. The window is two days so a row
+   written just after UTC midnight is still inside it. *)
+let test_keeper_gateway_spend_rows_reach_their_fields () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let ts = Unix.gettimeofday () -. 30.0 in
+  let tm = Unix.gmtime ts in
+  let timestamp =
+    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
+      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+      tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+  in
+  let request_row ~turn gateway =
+    Cost_ledger.to_json
+      ~extra_fields:(Gateway_spend_fields.to_fields (Some gateway))
+      { Cost_ledger.agent = "keeper-gql-gs"
+      ; task_id = None
+      ; model = "gateway_fixture"
+      ; usage =
+          Cost_ledger.Usage_reported
+            { input_tokens = 10; output_tokens = 5; cost_usd = 0.0 }
+      ; usage_projection =
+          Cost_ledger.Raw_observation Runtime_usage_scope.Per_request
+      ; timestamp
+      ; ts_unix = ts
+      ; source =
+          Cost_ledger.Auto_trajectory
+            { trace_id = "trace-gql-gs"
+            ; keeper_turn_id = turn
+            ; agent_core_turn_ordinal = 0
+            }
+      }
+  in
+  let store = Cost_ledger.store_of_base_path ~base_path in
+  Fun.protect
+    ~finally:(fun () -> Dated_jsonl.close store)
+    (fun () ->
+      Dated_jsonl.append_at store ~ts
+        (request_row ~turn:1
+           { Gateway_spend_fields.billing_source = Some "go-plus"
+           ; list_cost_usd = Some 0.2
+           ; allowance_usd = Some 0.25
+           });
+      Dated_jsonl.append_at store ~ts
+        (request_row ~turn:2
+           { Gateway_spend_fields.billing_source = Some "go-plus"
+           ; list_cost_usd = Some 0.1
+           ; allowance_usd = None
+           }));
+  let answered =
+    exec_ok ~config
+      "{ keeperGatewaySpend(days: 2) { daysWithRows rows { keeperName \
+       billingSource requests requestsWithAllowance allowanceUsd } } }"
+  in
+  Alcotest.(check bool) "no errors" true
+    (match answered |> member "errors" with `Null -> true | _ -> false);
+  let window = answered |> member "data" |> member "keeperGatewaySpend" in
+  Alcotest.(check int) "one day carries a row" 1
+    (window |> member "daysWithRows" |> to_int);
+  match window |> member "rows" |> to_list with
+  | [ row ] ->
+      Alcotest.(check string) "keeper" "keeper-gql-gs"
+        (row |> member "keeperName" |> to_string);
+      Alcotest.(check string) "label as the gateway wrote it" "go-plus"
+        (row |> member "billingSource" |> to_string);
+      Alcotest.(check int) "requests" 2 (row |> member "requests" |> to_int);
+      Alcotest.(check int) "requests that carried an allowance" 1
+        (row |> member "requestsWithAllowance" |> to_int);
+      Alcotest.(check (float 1e-9)) "allowance" 0.25
+        (row |> member "allowanceUsd" |> to_float)
+  | rows ->
+      Alcotest.failf "expected one row, got %d" (List.length rows)
+
 (* Query.runtimeProbe hands the probe the server's loop last found over as
    typed fields: the refresh state, the overall status, each provider's outcome
    and its transport are enum values, a provider that was not asked says
@@ -11061,6 +11136,8 @@ let () =
     ; ( "keeperGatewaySpend"
       , [ test_case "answers an empty ledger as an empty window and refuses a window outside the kept days"
             `Quick test_keeper_gateway_spend_query
+        ; test_case "puts a request's label, counts and allowance on the fields of its row"
+            `Quick test_keeper_gateway_spend_rows_reach_their_fields
         ] )
     ; ( "runtimeProbe"
       , [ test_case "hands the loop's probe over typed, passes force through and fails closed without a reader"

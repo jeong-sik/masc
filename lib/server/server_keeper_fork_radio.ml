@@ -228,7 +228,7 @@ let capture ~config (row : Store.row) =
 let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   let keeper = row.input.keeper in
   match live ~reject_replaced:true ~config row with
-  | Error why -> Runner.Failed why
+  | Error why -> Runner.Prepared (fun _ -> Runner.Failed why)
   | Ok None -> Runner.Wait_for_station
   | Ok (Some (d,original,tools,reader,writer)) ->
     let send intent arguments =
@@ -254,8 +254,21 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
     in
     match inbox ~config ~keeper ~owner:(Some (original,row)) ~tools reader d with
     | Error Unready -> Runner.Wait_for_station
-    | Error (Refused why | Unknown why) -> Runner.Failed why
-    | Ok payload -> Radio.prepare d.wire row ~read:(fun () -> Ok payload) ~compute ~send
+    | Error (Refused why | Unknown why) -> Runner.Prepared (fun _ -> Runner.Failed why)
+    | Ok payload ->
+      Runner.Prepared (fun running ->
+        (* A preflight may have waited behind another branch. Rebind
+           its authority after the disposable workspace exists and before
+           any question leaves for the model. This is a local check. *)
+        let authorize () =
+          let* current = restore ~config running in
+          let visible = (exports ~config ~keeper current).exports in
+          let* () = check (current.origin = d.origin
+                            && List.exists ((==) reader) visible && List.exists ((==) writer) visible)
+              "invitation authority changed before model dispatch" in
+          same_host ~base_path:config.base_path original running in
+        Radio.prepare d.wire running ~read:(fun () -> Ok payload)
+          ~compute:(fun () -> compute ~authorize) ~send)
 ;;
 
 let observe ~(config : Workspace.config) (row : Store.row) =

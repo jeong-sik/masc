@@ -452,6 +452,11 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         check bool "assignment changed before dispatch" true
           (Result.is_error (run (fun () -> Error "route changed")));
         check bool "nothing dispatched for a retired route" false (exists cwd_marker);
+        let first = ref true in
+        let revoked () =
+          if !first then (first := false; Ok ()) else Error "authority withdrawn before client entry" in
+        check bool "revoked after workspace creation" true (Result.is_error (run revoked));
+        check bool "client never receives the revoked request" false (exists cwd_marker);
         let draft = match run (fun () -> Ok ()) with
           | Ok draft -> draft
           | Error reason -> fail reason in
@@ -509,6 +514,7 @@ let test_fork_replay_and_delivery () =
           let hooks : Runner.hooks =
             { now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 0)
             ; capture=(fun _ -> fail "unexpected capture")
+            ; panel=(fun _ -> fail "unexpected panel preflight")
             ; active_trace=(fun ~keeper:_ -> None); prepare=(fun _ -> fail "unexpected start")
             ; deliver=(fun _ ~receipt:_ -> fail "unexpected delivery"); observe=(fun _ -> None)
             ; error=(fun ~keeper:_ reason -> fail reason) } in

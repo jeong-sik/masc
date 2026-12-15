@@ -34,11 +34,11 @@ let answer (named : Keeper_turn_driver.named_run_result) =
       Error "provider stopped before a complete fork answer"
 ;;
 
-let execute ~workspace ~system_prompt (input : Fork.input) =
+let execute ~workspace ~recheck ~system_prompt (input : Fork.input) =
   let goal = Yojson.Safe.to_string (`Assoc
     ["subject", `String input.subject; "context", `String input.context]) in
   let* named =
-    Keeper_turn_driver.run_fork ~workspace ~owner:input.keeper ~runtime_id:input.route
+    Keeper_turn_driver.run_fork ~workspace ~recheck ~owner:input.keeper ~runtime_id:input.route
       ~system_prompt ~goal
     |> Result.map_error (fun error ->
       (* Error details can quote the private prompt or a raw provider body. *)
@@ -53,7 +53,7 @@ let run ~base_path ~config_dir ~recheck input =
   let* base = Walk.base (Forks {base_path}) ~walk_id:(Fork.id input) in
   let use workspace =
     let* () = recheck () in
-    execute ~workspace ~system_prompt input
+    execute ~workspace ~recheck ~system_prompt input
   in
   let* outcome, cleanup = Walk.with_workspace ~config_dir Fork base use
     |> Result.map_error (function

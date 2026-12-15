@@ -14,10 +14,11 @@ type capture =
   | Refusal of string
 
 type plan =
-  | Wait_for_station
   | Proposal of Keeper_fork.draft
   | Authorized_effect of Keeper_fork.draft * (Store.row -> effect_result)
   | Failed of string
+
+type preflight = Wait_for_station | Prepared of (Store.row -> plan)
 
 type io = { run : 'a. (unit -> 'a) -> 'a }
 
@@ -27,17 +28,19 @@ type hooks =
   ; slots : keeper:string -> int
   ; active_trace : keeper:string -> string option
   ; capture : Store.row -> capture
+  ; panel : Store.row -> preflight
   ; prepare : Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
   ; error : keeper:string option -> string -> unit
   }
 (** [capture] reads the station outside intake and model capacity. Reads
-    of the same Keeper are ordered so their conversation keys become
-    known in ticket order. [Not_available] defers a read and
-    [Wait_for_station] defers a model start until a readiness pulse.
-    [prepare] can compute and read one branch's allowed input. It must not
-    perform a write to a destination. [Authorized_effect] supplies a closure
+    of the same installation resolve conversation keys in ticket order.
+    [panel] verifies an already sealed question before any slot is claimed.
+    [Not_available] and [Wait_for_station] wait for a readiness pulse.
+    [Prepared] returns the computation bound to that exact waiting row.
+    [prepare] computes a private thought. Neither computation may perform
+    a write to a destination. [Authorized_effect] supplies a closure
     that revalidates the destination and issues exactly one scoped decision
     after the durable intent. [deliver] must return the identity the parent
     actually committed or previously accepted. [observe] returns evidence

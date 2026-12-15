@@ -17,3 +17,13 @@
  (name test_keeper_fork_radio)
  (modules test_keeper_fork_radio)
  (libraries masc.keeper_fork alcotest eio eio_main unix yojson))
+
+(test
+ (name test_keeper_fork_pressure)
+ (modules test_keeper_fork_pressure)
+ (libraries masc.keeper_fork masc.keeper_scheduling_laws alcotest eio eio_main unix))
+
+(executable
+ (name bench_keeper_fork)
+ (modules bench_keeper_fork)
+ (libraries masc.keeper_fork masc.keeper_scheduling_laws eio eio_main eio.unix unix mtime mtime.clock))

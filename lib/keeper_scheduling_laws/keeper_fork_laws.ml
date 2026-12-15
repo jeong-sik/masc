@@ -304,3 +304,29 @@ let schedule same slots busy holds waiting =
 let replay_delivery equal expected = function
 | Some seen -> if equal expected seen then Already_accepted else Not_confirmed
 | None -> Not_confirmed
+
+(** val reserve :
+    ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2)
+    list -> ('a1 * 'a2) list **)
+
+let reserve same =
+  let rec reserve0 fuel slots busy holds waiting =
+    (fun z s n -> if n = 0 then z () else s (n - 1))
+      (fun _ -> [])
+      (fun n ->
+      match schedule same slots busy holds waiting with
+      | Some r -> r :: (reserve0 n slots ((fst r) :: busy) holds waiting)
+      | None -> [])
+      fuel
+  in reserve0
+
+(** val prepared : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
+
+let prepared equal now = function
+| Some prior -> equal now prior
+| None -> false
+
+(** val may_launch : bool -> bool -> bool **)
+
+let may_launch busy_at_scan busy_now =
+  (&&) (negb busy_at_scan) (negb busy_now)

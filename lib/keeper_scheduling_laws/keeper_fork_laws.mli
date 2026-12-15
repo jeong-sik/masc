@@ -103,3 +103,11 @@ val schedule :
   ('a1 * 'a2) option
 
 val replay_delivery : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> delivery
+
+val reserve :
+  ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2)
+  list -> ('a1 * 'a2) list
+
+val prepared : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+
+val may_launch : bool -> bool -> bool

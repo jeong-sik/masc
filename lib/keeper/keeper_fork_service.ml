@@ -7,7 +7,7 @@ module Policy = Keeper_fork_policy
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
   ; capture : Store.row -> Runner.capture
-  ; prepare : Store.row -> compute:(unit -> (Keeper_fork.draft, string) result) -> Runner.plan
+  ; prepare : Store.row -> compute:(authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, string) result) -> Runner.preflight
   ; observe : Store.row -> string option
   }
 
@@ -52,17 +52,20 @@ let deliver ~base_path (row : Store.row) ~receipt =
   | Claimed _ -> .
 ;;
 
-let prepare ~base_path ~(panel : panel) (row : Store.row) =
-  let recheck () = Access.recheck ~base_path row.input |> Result.map ignore in
-  let compute () = Keeper_fork_walk.run ~base_path ~recheck row.input in
-  match recheck () with
-  | Error why -> Runner.Failed why
-  | Ok () ->
-    match row.input.source with
-    | Thought _ ->
-      (match compute () with Ok draft -> Runner.Proposal draft | Error why -> Runner.Failed why)
-    | Panel _ -> panel.prepare row ~compute
-    | Panel_delivery _ -> Runner.Failed "the station has not sealed a question"
+let compute ~base_path (row : Store.row) ~authorize =
+  let recheck () =
+    let* _ = Access.recheck ~base_path row.input in
+    authorize () in
+  Keeper_fork_walk.run ~base_path ~recheck row.input
+;;
+
+let prepare ~base_path (row : Store.row) =
+  match row.input.source with
+  | Thought _ ->
+    (match compute ~base_path row ~authorize:(fun () -> Ok ()) with
+     | Ok draft -> Runner.Proposal draft
+     | Error why -> Runner.Failed why)
+  | Panel _ | Panel_delivery _ -> Runner.Failed "a panel requires a verified question"
 ;;
 
 (* Intake reads only local authority and the retained delivery. A slow
@@ -104,7 +107,9 @@ let start ~sw ~base_path ~(panel : panel) =
   let active_trace ~keeper =
     Access.current_trace ~base_path ~keeper |> Result.to_option in
   let hooks : Runner.hooks =
-    { now=Time_compat.now; io; slots; active_trace; capture=panel.capture; prepare=prepare ~base_path ~panel
+    { now=Time_compat.now; io; slots; active_trace; capture=panel.capture
+    ; panel=(fun row -> panel.prepare row ~compute:(compute ~base_path row))
+    ; prepare=prepare ~base_path
     ; deliver=deliver ~base_path; observe=panel.observe; error } in
   let prepare () =
     let* store = io.run (fun () ->

@@ -62,6 +62,13 @@ val claim : ?blocked:Fork.resource list -> t -> keeper:string -> trace:string ->
     candidates. Occupied resources and unresolved effects span lifetimes.
     [blocked] holds keys awaiting an external readiness notification. *)
 
+val claim_pass :
+  t -> keeper:string -> trace:string -> slots:int -> now:float ->
+  blocked:Fork.resource list -> prepared:row list -> (row list, error) result
+(** Reserve the free slots in one transaction. Only an exact waiting
+    revision in [prepared] can run. An earlier unprepared ticket still
+    owns its place within that resource. Other resources can pass. *)
+
 type change =
   | Capture of Fork.invitation * string
       (** Resolve the authenticated delivery once, keeping the original
@@ -83,6 +90,10 @@ type change =
     resource without changing the original uncertain outcome. *)
 
 val change : t -> now:float -> row -> change -> (row, error) result
+val accept_receipt : t -> now:float -> row -> string -> (row, error) result
+(** Acknowledgement of the original settlement survives an intervening
+    readback of the destination. Recheck the exact receipt under the
+    current revision without delivering it a second time. *)
 val request_cancel : t -> now:float -> row -> (row, error) result
 (** A stop belongs to the immutable invocation. Re-read under the writer
     lock so a concurrent start can be stopped and a lost stop receipt is

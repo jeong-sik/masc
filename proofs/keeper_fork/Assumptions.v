@@ -37,3 +37,10 @@ Print Assumptions no_unsealing.
 Print Assumptions snapshot_at_most_once.
 Print Assumptions unsealed_cannot_run.
 Print Assumptions issue_allowed_iff.
+Print Assumptions pass_capacity.
+Print Assumptions pass_unique.
+Print Assumptions pass_admitted.
+Print Assumptions pass_progress.
+Print Assumptions prepared_exact.
+Print Assumptions no_repeat_in_pass.
+Print Assumptions pass_complete.

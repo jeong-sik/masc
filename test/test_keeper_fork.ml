@@ -189,7 +189,8 @@ module Promise = Eio.Promise
 let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
     slots = (fun ~keeper:_ -> slots); active_trace = (fun ~keeper:_ -> Some "lifetime");
-    capture = (fun _ -> failwith "unexpected delivery"); prepare; deliver; observe = (fun _ -> None);
+    capture = (fun _ -> failwith "unexpected delivery");
+    panel = (fun _ -> Runner.Prepared prepare); prepare; deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
 ;;
 
@@ -411,9 +412,10 @@ let cancellation_isolation db _ _ =
     else if r.id = second.id then Runner.Authorized_effect (draft "panel", fun _ -> local_cancel ())
     else Runner.Proposal (draft "next")
   in
-  let done_, finish = Promise.create () in
+  let done_, finish = Promise.create () and remaining = ref [first.id; second.id; third.id] in
   let deliver (r : S.row) ~receipt =
-    if r.id = third.id then Promise.resolve finish ();
+    remaining := List.filter ((<>) r.id) !remaining;
+    if !remaining = [] then Promise.resolve finish ();
     Ok receipt
   in
   Eio_main.run (fun _ ->
@@ -599,10 +601,12 @@ let restart_readiness db reopen _ =
   in
   let prepare (row : S.row) =
     if row.id = personal.id || row.input.keeper <> keeper then Runner.Proposal (draft "independent")
-    else (
-      incr attempts;
-      if !attempts = 1 then (Promise.resolve deferred (); Runner.Wait_for_station)
-      else Runner.Authorized_effect (draft "answer",fun _ -> incr sends; Runner.Confirmed "done"))
+    else Runner.Authorized_effect (draft "answer",fun _ -> incr sends; Runner.Confirmed "done")
+  in
+  let panel _ =
+    incr attempts;
+    if !attempts = 1 then (Promise.resolve deferred (); Runner.Wait_for_station)
+    else Runner.Prepared prepare
   in
   let deliver (r : S.row) ~receipt =
     if r.id = personal.id then Promise.resolve work_done ()
@@ -612,7 +616,7 @@ let restart_readiness db reopen _ =
   let active_trace ~keeper:_ = if !owner_ready then Some "lifetime" else None in
   Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
     Eio.Switch.run (fun sw ->
-      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture;active_trace} in
+      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture;active_trace;panel} in
       Eio.Fiber.yield ();
       owner_ready := true; Runner.pulse runner;
       Promise.await first;

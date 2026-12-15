@@ -73,6 +73,7 @@ from station_breaks import PreparedBreak, StationBreaks, StationClip
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
+from traffic import TrafficDesk
 from weather_desk import WeatherDesk
 
 LOG = logging.getLogger("radio.air")
@@ -309,6 +310,7 @@ class AirEngine:
         # Per-channel runtime clocks & spot guards
         self.breaks: StationBreaks | None = None
         self.weather = WeatherDesk()
+        self.traffic = TrafficDesk()
         self._spot_streak: dict[str, int] = {}
         # Remember an opted-in reel across restarts. A missing file is not
         # authorization to resume the generic catalogue or old commercials.
@@ -2549,7 +2551,8 @@ class AirEngine:
         # Read the current edition once in unclaimed airtime. Never displace
         # a booked intro, a guest answer or a timed campaign.
         if not timed_only and queued is None and not pending_request and not reel.suspended:
-            report = self.weather.fill(self.store, ch.id, now, left)
+            report = (self.weather.fill(self.store, ch.id, now, left)
+                      or self.traffic.fill(self.store, ch.id, now, left))
             if report:
                 return report
         if not timed_only:

@@ -863,6 +863,27 @@ feed can send `news_unavailable` once per channel and local date. Check the
 the delivery. Omitting an editor keeps the existing presenter workflow. No editor
 alert starts playback or adds a repeating Keeper job.
 
+### Seoul road conditions
+
+To opt in, write a private `traffic.json` in the station data directory. Without it,
+or with an empty channel list, the desk does no network or synthesis work.
+
+```json
+{"version":1,"source":"seoul_topis","channels":["main"],"interval_minutes":15}
+```
+
+Use your own channel IDs. This source covers the whole city and central Seoul.
+It never asks for a listener location. The interval is a whole number of minutes
+from 5 through 1440. Each channel counts from its own last actual traffic start,
+including after a restart. The station shares one current recording across eligible channels.
+
+When there is a gap the desk checks [Seoul TOPIS](https://topis.seoul.go.kr/openMain.do)
+off the playout path. It gives the lookup time in Korea because this summary
+has no measurement timestamp. Both speeds and traffic classifications must
+be present. A report must finish within five minutes of retrieval. A ready
+weather report goes first. Queued items, guest exchanges, requests and timed
+promotions retain their priority. Removing the file withdraws unplayed reports.
+
 ### National and local weather
 
 Weather is optional. A live station with an approved break library can put a

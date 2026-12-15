@@ -1937,16 +1937,13 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     | Ok _ -> fail "observation failure silently continued")
 ;;
 
-(* The stalled-write prompt must dwarf the pipe buffer (64KiB on Linux,
-   less elsewhere) and leave the writer blocked after the fixture's partial
-   read: [partial_read_bytes] went out, the rest did not. 1_100_000 bytes
-   satisfies both on every platform this suite runs on. [0.3s] is this
-   file's admission-timeout convention (see the admission cases below). *)
-let stalled_turn_prompt_bytes = 1_100_000
+(* Leave the writer blocked even after the fixture's partial read.
+   Linux can double the transport's requested 1 MiB SO_SNDBUF. *)
+let stalled_turn_prompt_bytes = 4 * 1024 * 1024
 
 let partial_read_bytes = 100_000
 
-(* A turn/start larger than the pipe buffer, written to an app-server that
+(* A turn/start larger than the socket buffer, written to an app-server that
    answered thread/start, drains only [partial_read_bytes] bytes, then
    neither reads nor exits: the client's admission-bounded write expires
    mid-payload. That is an input-write failure, never a pre-turn [Timeout],

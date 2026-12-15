@@ -19,7 +19,7 @@ The UI projects source facts from:
 
 - Keeper lanes, turns, transcripts (including offline or archived Keepers read
   directly from durable transcript stores), multi-turn prompt captures and turn
-  diffs (`CanAdmin` `/prompt-captures`, `/prompt-capture`, `/prompt-diff`), Jobs,
+  diffs (`/prompt-captures`, `/prompt-capture`, `/prompt-diff`), Jobs,
   and lifecycle events;
 - Task and Goal versions, judgments, and evidence references;
 - Board posts, comments, reactions, mentions, and LLM curation snapshots;

@@ -342,7 +342,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 풀에 든 Keeper 는 `Private_read` 로 판정하는 것을 모두 풀이 읽는다. 원문도 든다.
   - 채팅 기록. 턴마다 도구 인자와 결과를 담은 Trace 블록이 붙는다(`lib/server/server_dashboard_http_keeper_api_trace.ml:48`, `lib/server/server_dashboard_http_keeper_chat_history.ml:101`).
   - 실시간 채팅 사건. 추론과 도구 인자를 frame 마다 싣는다(`lib/server/server_keeper_chat_agui_projection.ml:406`, `:503`).
-  - Keeper GET 길. 이 길은 `Private_read` 로만 판정한다(`lib/server/server_routes_http_routes_keepers.ml:263`). 그래서 `CanAdmin` 표(`lib/server/server_dashboard_http_keeper_get_route.ml:124`)의 raw trace, 프롬프트 캡처, 도구 호출과 결과, 기억 기록도 풀에 열린다.
+  - Keeper GET 길. 이 길은 `Private_read` 로만 판정한다(`lib/server/server_routes_http_routes_keepers.ml`). 그래서 raw trace, 프롬프트 캡처, 도구 호출과 결과, 기억 기록도 풀에 열린다.
   - 셸 출력(`/api/v1/dashboard/execute-output/:keeper`, `lib/server/server_routes_http_routes_dashboard.ml:146`).
 - 도구 결과에 비밀값이 섞이면 풀 전체가 본다. 설정 주석, 사람 Keeper 스위치 설명, changelog 에 이것을 적는다.
 - Keeper composite 의 `secret_projection` 도 같은 판정을 따른다. 이 칸은 비밀값 없이 env 이름과 비밀 폴더·파일 mount 경로를 싣는다(`lib/keeper/keeper_secret_projection.ml:420`). 운영자가 정했다(2026-12-04).

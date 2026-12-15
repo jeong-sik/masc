@@ -17,10 +17,10 @@ type get_route =
   | Chat_events of { keeper_name : string }
   | Turn_events of { keeper_name : string; raw_turn_ref : string }
 
-(* Operation reads carry state and input the dashboard already shows. The
-   event log carries the turn's reasoning in full, which /raw-trace and
-   /trajectory?include_thinking already put behind CanAdmin: same data, same
-   gate (server_dashboard_http_keeper_get_route.ml, permission). *)
+(* The capability a chat read needs where the router has no Keeper to judge.
+   A path that names a Keeper is judged by Private_read in the router, which
+   needs no CanAdmin. Operation reads carry state and input the dashboard
+   already shows. The event log carries the turn's reasoning in full. *)
 let get_permission = function
   | Operation_list _ | Operation_exact _ | Direct_requests _ -> Masc_domain.CanReadState
   | Chat_events _ | Turn_events _ -> Masc_domain.CanAdmin

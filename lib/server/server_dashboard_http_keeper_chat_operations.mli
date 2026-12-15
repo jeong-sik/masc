@@ -36,9 +36,10 @@ type mutation_route =
   }
 
 val get_permission : get_route -> Masc_domain.permission
-(** Operation reads are [CanReadState]. [Chat_events] is [CanAdmin]: the
-    journal carries reasoning in full, the same data [/raw-trace] and
-    [/trajectory?include_thinking] already gate that way. *)
+(** The capability a read needs where the router has no Keeper to judge; a
+    path that names a Keeper is judged by [Private_read] in the router
+    instead. Operation reads are [CanReadState]. [Chat_events] and
+    [Turn_events] are [CanAdmin]: the journal carries reasoning in full. *)
 
 (** What a missing journal means for an operation the store may hold. *)
 type missing_journal =

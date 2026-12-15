@@ -271,23 +271,10 @@ let add_routes ~sw ~clock router =
                 Keeper_api.handle_keeper_get_subroutes state req request reqd)
               request reqd
           | None ->
-            (match
-               Keeper_api.keeper_get_permission
-                 ~include_thinking:
-                   (Server_utils.bool_query_param request "include_thinking"
-                      ~default:false)
-                 path
-             with
-             | Some permission ->
-               Server_auth_gate_wrappers.with_token_permission_auth ~permission
-                 (fun state _agent_name req reqd ->
-                   Keeper_api.handle_keeper_get_subroutes state req request reqd)
-                 request reqd
-             | None ->
-               Server_auth_gate_wrappers.with_ready_read_signed_in
-                 (fun state req reqd ->
-                   Keeper_api.handle_keeper_get_subroutes state req request reqd)
-                 request reqd)))
+            Server_auth_gate_wrappers.with_ready_read_signed_in
+              (fun state req reqd ->
+                Keeper_api.handle_keeper_get_subroutes state req request reqd)
+              request reqd))
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/turn/run-next" (fun state actor req reqd -> Server_routes_http_keeper_control.handle_keeper_run_next state ~actor req reqd)
 

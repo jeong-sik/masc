@@ -346,8 +346,8 @@ let test_presence_last_seen_ms_shared_projection () =
     (Server_presence.last_seen_ms ~context:"test presence" invalid)
 ;;
 
-(* The rows carry keeper-written file text, the same content
-   [/api/v1/keepers/:name/file-changes] keeps behind CanAdmin. *)
+(* The rows carry keeper-written file text, so the route needs a signed-in
+   caller. *)
 let test_file_activity_requires_auth () =
   with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx:_ ->
     let request =

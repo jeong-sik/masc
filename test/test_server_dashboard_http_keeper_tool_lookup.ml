@@ -312,8 +312,6 @@ let test_raw_io_routes_require_admin () =
             "workspace_precondition_failed" (wrong_body |> member "code" |> to_string))
           [ original_target (Filename.concat expected_base "different-workspace") expected_root
           ; original_target expected_base (Filename.concat expected_root "different-root") ];
-        Alcotest.(check bool) "safe chat history does not acquire raw-record permission" true
-          (Api.keeper_get_permission "/api/v1/keepers/editor/chat/history" = None);
         let worker_on_operator_status, _ = get ~router ~headers:worker state
           "/api/v1/keepers/editor/chat/history" in
         Alcotest.(check int) "Worker denied private chat history of Operator Keeper (D4)" 403

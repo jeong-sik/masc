@@ -1670,16 +1670,21 @@ class AirEngine:
 
     def _check_panel_room(self, ch: ChannelConfig, line: dict, now: float):
         """Use playout order, including a timely answer moving ahead of a paired song."""
-        if not ch.shows and not line["is_panel"]:
+        st = self.config.station
+        # A live queue can still move forward by the time a guest goes on
+        # duty elsewhere. Reject a projected conflict at admission only when
+        # the station has opted into holding questions for a reply.
+        reserve_guest = line["is_panel"] and (st.panel_buffer_seconds or st.panel_followup_seconds)
+        if not ch.shows and not reserve_guest:
             return
-        end = ch.current_show(now, self.config.station.tz())[2] if ch.shows else math.inf
+        end = ch.current_show(now, st.tz())[2] if ch.shows else math.inf
         current = self.current_air(ch, now)
         cut = current["ends_at"] if current else now
         # Only walk the actual queue when the total could reach a handover.
         # A timely answer can still fit ahead of a reserved song.
         horizon = cut + self.store.reserved_seconds(ch.id)
         if horizon + AIR_TICK_SECONDS < end and not (
-            line["is_panel"] and self.shift_conflict(line["speaker"], ch.id, int(cut), math.ceil(horizon))
+            reserve_guest and self.shift_conflict(line["speaker"], ch.id, int(cut), math.ceil(horizon))
         ):
             return
         inserted = None
@@ -1700,7 +1705,9 @@ class AirEngine:
                         raise ValueError("Not enough airtime for the panel turn before handover")
                     if not seg["is_panel"]:
                         return
-                    if self.shift_conflict(seg["speaker"], ch.id, int(cut - seg["duration"]), math.ceil(cut)):
+                    if reserve_guest and self.shift_conflict(
+                        seg["speaker"], ch.id, int(cut - seg["duration"]), math.ceil(cut)
+                    ):
                         raise ValueError("The reply overlaps the guest's shift on another channel")
                     inserted = seg["duration"]
             offset += len(batch)
@@ -1744,7 +1751,7 @@ class AirEngine:
             return 0
         replies = set()
         guests = set()
-        unanswered = set()
+        pending = []
         latest = opening
         for line in queue:
             if (line["thread_id"] != first["thread_id"] or line["kind"] != SegmentKind.VOICE
@@ -1765,15 +1772,12 @@ class AirEngine:
             if ask["turn_index"] > latest["turn_index"]:
                 latest = ask
             if ask["state"] == AskState.OPEN:
-                unanswered.add(ask["guest"])
-                if (not self.question_preparing(ask, now)
-                        or not self.store.preparation_cued(ask, self.wired_outputs, now + left)):
+                if not self.question_preparing(ask, now):
                     return 0
+                pending.append(ask)
             else:
                 replies.add(ask["reply_segment_id"])
-        if (latest["state"] == AskState.ANSWERED
-                and not self.store.preparation_cued(latest, self.wired_outputs, now + left)):
-            return 0
+        unanswered = {a["guest"] for a in pending}
         # An unanswered invitation has no recorded length to reserve yet.
         # Leave the handover window after the queued lines for that answer,
         # including when the guest moves to a different channel.
@@ -1781,6 +1785,10 @@ class AirEngine:
             left = min(left, end - now - reserved - HANDOVER_SECONDS)
             if left <= 0:
                 return 0
+        if latest["state"] == AskState.ANSWERED:
+            pending.append(latest)
+        if any(not self.store.preparation_cued(ask, self.wired_outputs, now + left) for ask in pending):
+            return 0
         for guest in guests:
             until = now + left + reserved + (HANDOVER_SECONDS if guest in unanswered else 0)
             if self.shift_conflict(guest, ch.id, int(now), math.ceil(until)):

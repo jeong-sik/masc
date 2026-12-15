@@ -23,7 +23,7 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from air import AirEngine, LocalPlayback, THREAD_HISTORY_TURNS
+from air import AirEngine, HANDOVER_SECONDS, LocalPlayback, THREAD_HISTORY_TURNS
 from models import (
     AskState,
     ControlCommand,
@@ -6307,7 +6307,21 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.finish_current()
         return await self._prepared_followup(turn, guest=guest)
 
+    async def test_buffered_discussion_does_not_wait_for_a_retry_after_handover_protection(self):
+        self._buffer_discussion()
+        self.now = _kst_ts(18, 0) - HANDOVER_SECONDS - 24
+        turn = await self.air.speak(actor="host-b", channel="cinema", text="무슨 소리였죠?",
+                                    ask_guest="guest-c", consent=True)
+        cue, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                if s["kind"] == SignalKind.PANEL_ASK]
+        # At the next boundary the notice could fit, but the retry cannot
+        # reach the panel before the question and handover need the floor.
+        self.store.db.execute("UPDATE signals SET next_attempt_at=? WHERE id=?", (self.now + 22, cue["id"]))
+        self.store.db.commit()
+        self.assertEqual((await self.finish_current("cinema"))["id"], turn["voice_segment"]["id"])
+
     async def test_panel_answer_needs_time_before_the_guest_takes_another_channel(self):
+        self._buffer_followups()
         self.now = _kst_ts(16, 0) - 10
         turn = await self.air.speak(actor="host-a", text="어느 대목이었죠?", consent=True, ask_guest="host-b")
         answer = await self._call_keeper("host-b", "radio_panel_reply", {

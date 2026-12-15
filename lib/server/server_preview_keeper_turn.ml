@@ -164,10 +164,13 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
   | Runtime_account_access.Not_a_declared_home
   | Runtime_account_access.Account_unavailable _
   | Runtime_account_access.Host_account _
+  | Runtime_account_access.Runtime_lent
   | Runtime_account_access.Turn_refused Authz_keeper_turn.Not_bootstrapped ->
     (* None of these reaches a turn of the preview:
        - it publishes its access before it listens;
        - a turn is no operator call and no turn of an operator Keeper;
+       - [Runtime_lent] answers a guest walk, and the preview runs Keeper
+         turns;
        - an admission makes the membership;
        - the runtime declares its home;
        - [Account_unavailable] answers a check of a person's own account. A

@@ -215,6 +215,16 @@ type request =
       ; runtime_id : string  (** The Runtime of the runtime table that runs the turn. *)
       }
       (** A turn of a person's Keeper, which the log records. *)
+  | Guest_walk of
+      { owner : Authz_types.User_id.t  (** Whose Keeper answers the guest. *)
+      ; keeper_id : Authz_types.Keeper_id.t
+      ; runtime_id : string  (** The Runtime of the runtime table that runs the walk. *)
+      }
+      (** A walk that answers a Slack guest of a person's Keeper, with its
+          persona and on its Runtime. It is no turn of the Keeper. The log
+          judges it as a Slack turn of the Keeper: the [Direct] channel and no
+          personal access token. It runs only on a Runtime of the owner's
+          own: on one another person lent the owner it is {!Runtime_lent}. *)
   | Operator_keeper_turn of
       { keeper_name : string  (** The name of its TOML. *)
       ; runtime_id : string option
@@ -270,6 +280,9 @@ type refusal =
       { requested : string
       ; assigned : Authz_types.Runtime_id.t
       }  (** The turn runs on another Runtime than the one its owner gave the Keeper. *)
+  | Runtime_lent
+      (** A guest walk of a person's Keeper whose Runtime another person
+          lent the owner: a guest walk runs only on the owner's own Runtime. *)
   | Not_active of Authz_types.User_id.t  (** The log has no active principal of this id. *)
   | No_membership of Authz_types.User_id.t
   | Home_unresolved of string  (** The home of the account could not be spelled. *)
@@ -362,7 +375,8 @@ val authorize : request -> 'client sealed -> ('client authorized, refusal) resul
     again inside the call, on the state of that time, with the account.
 
     [Error Not_published] for every request before the process published
-    its access. After that, [Ok ()] for a request that is no [Keeper_turn],
+    its access. After that, [Ok ()] for a request that is no [Keeper_turn]
+    and no [Guest_walk],
     and in a single-user process: {!authorize} judges those whole. So
     [Ok ()] is no promise that {!authorize} lets the request through: in a
     multi-account process it refuses an operator's call and a turn of an
@@ -430,16 +444,16 @@ type host_refusal =
   | Host_unpublished  (** The process has not published its access. *)
   | Host_not_shared  (** The process cannot share host accounts for this caller. *)
 
-(** Authorizes the accounts of the host for [request]. [Keeper_turn] and
-    [Own_account] are ALWAYS refused with {!Host_not_shared}.
+(** Authorizes the accounts of the host for [request]. [Keeper_turn],
+    [Guest_walk] and [Own_account] are ALWAYS refused with {!Host_not_shared}.
     [Operator_keeper_turn] requires the keeper to be registered as [Operator]
     in [authz.jsonl] and the runtime not to belong to a person.
     [Operator_call] succeeds in a host-tool, test-operator, or trusted
     multi-account process. *)
 val host_access_for : request -> (host_account, host_refusal) result
 
-(** Authorizes a host client for [request]. [Keeper_turn] and [Own_account]
-    are ALWAYS refused with {!Host_account}. [Operator_keeper_turn] requires
+(** Authorizes a host client for [request]. [Keeper_turn], [Guest_walk] and
+    [Own_account] are ALWAYS refused with {!Host_account}. [Operator_keeper_turn] requires
     the keeper to be registered as [Operator] in [authz.jsonl] and the
     runtime not to belong to a person. [Operator_call] succeeds in a
     host-tool, test-operator, or trusted multi-account process. *)
@@ -517,7 +531,8 @@ val api_declaration : api_sealed -> Llm_provider.Provider_config.t
 
 (** Authorizes [api_sealed] for a specific [request]. A host configuration
     requires {!authorize_host_for} [request] [Api_provider]. A person
-    configuration requires [Keeper_turn] or [Own_account] via {!Authz_zone.read},
+    configuration requires [Keeper_turn], [Guest_walk] or [Own_account] via
+    {!Authz_zone.read},
     verifies owner, active principal, account availability and key-account kind,
     reads the current-generation key file ({!Runtime_api_key_file.read}), and
     injects the person's key and wire-default headers into the template. *)
@@ -590,8 +605,8 @@ val native_refusal_to_string : native_refusal -> string
 (** Whether a model turn may run with the native tools of [posture] for
     [request]. {!Runtime_native_tools.Native_none} runs once access is
     published. In [Multi_account] mode:
-    - [Keeper_turn] and [Own_account] ALWAYS refuse [Native_read]/[Native_full]
-      with {!Native_tools_reach_other_homes}.
+    - [Keeper_turn], [Guest_walk] and [Own_account] ALWAYS refuse
+      [Native_read]/[Native_full] with {!Native_tools_reach_other_homes}.
     - [Operator_keeper_turn] (for a registered [Operator] Keeper) and
       [Operator_call] allow [Native_read]/[Native_full] only when
       {!Runtime_account_home_layout.persons_remain} returns [Ok false]. *)

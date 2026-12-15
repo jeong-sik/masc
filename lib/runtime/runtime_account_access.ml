@@ -246,6 +246,11 @@ type request =
       ; pat : Authz_types.Pat_binding.t
       ; runtime_id : string
       }
+  | Guest_walk of
+      { owner : Authz_types.User_id.t
+      ; keeper_id : Authz_types.Keeper_id.t
+      ; runtime_id : string
+      }
   | Operator_keeper_turn of
       { keeper_name : string
       ; runtime_id : string option
@@ -268,6 +273,7 @@ type refusal =
       { requested : string
       ; assigned : Authz_types.Runtime_id.t
       }
+  | Runtime_lent
   | Not_active of Authz_types.User_id.t
   | No_membership of Authz_types.User_id.t
   | Home_unresolved of string
@@ -313,6 +319,9 @@ let refusal_to_string = function
       "the turn asks for the Runtime %s, and its owner gave the Keeper %s"
       requested
       (Authz_types.Runtime_id.to_string assigned)
+  | Runtime_lent ->
+    "the Keeper runs on a Runtime another person lent its owner, and a guest walk runs \
+     only on the owner's own Runtime"
   | Not_active user_id ->
     Printf.sprintf "%s is not an active person of the log" (Authz_types.User_id.to_string user_id)
   | No_membership user_id ->
@@ -492,6 +501,30 @@ let decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_
            { requested = runtime_id; assigned = turn.Authz_keeper_turn.runtime_id })
 ;;
 
+(* The turn the log gives a guest walk of a person's Keeper. It is judged as
+   a Slack turn of that Keeper is: a direct turn with no token. A guest
+   borrows the Keeper and its Runtime, so the Runtime must be the owner's own:
+   one another person lent the owner serves the owner, not their guests. *)
+let decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now =
+  let pat = Authz_types.Pat_binding.Not_pat in
+  match
+    decided_turn
+      trusted
+      ~owner
+      ~keeper_id
+      ~channel:Authz_types.Channel.Direct
+      ~stored_scope:(Authz_types.Pat_binding.scope pat)
+      ~pat
+      ~runtime_id
+      ~now
+  with
+  | Error _ as refused -> refused
+  | Ok turn ->
+    if Authz_types.User_id.equal turn.Authz_keeper_turn.runtime_owner owner
+    then Ok turn
+    else Error Runtime_lent
+;;
+
 let admit_by_engine_name ~engine_name ~owner ~channel ~pat =
   match Atomic.get state with
   | Unpublished -> Error Not_published
@@ -621,6 +654,18 @@ let is_person_declared_home ~base_path claim =
   || Option.fold ~none:false ~some:(Layout.under_persons ~base_path) claim.key_file
 ;;
 
+(* The account a decided turn runs on: the one the log gives the turn, under
+   the root of the person whose Runtime it is. *)
+let decided_turn_account ~base_path state (turn : Authz_keeper_turn.turn) claim =
+  let ( let* ) = Result.bind in
+  let owner = turn.Authz_keeper_turn.runtime_owner in
+  let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
+  let* runtime_root = person_root ~base_path state owner in
+  let* () = own_home ~runtime_root provider_account_id claim in
+  let* () = asks_for_nothing provider_account_id claim in
+  own_key ~runtime_root state provider_account_id claim
+;;
+
 (* The person, the turn and the home are read in the same state. *)
 let multi_account ~zone ~base_path ~now request claim =
   let on_trusted judge = on_trusted zone judge in
@@ -658,16 +703,14 @@ let multi_account ~zone ~base_path ~now request claim =
         else check_not_person_runtime state runtime_id)
   | Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ->
     on_trusted (fun trusted state ->
-      let ( let* ) = Result.bind in
-      let* turn =
-        decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
-      in
-      let owner = turn.Authz_keeper_turn.runtime_owner in
-      let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
-      let* runtime_root = person_root ~base_path state owner in
-      let* () = own_home ~runtime_root provider_account_id claim in
-      let* () = asks_for_nothing provider_account_id claim in
-      own_key ~runtime_root state provider_account_id claim)
+      Result.bind
+        (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
+        (fun turn -> decided_turn_account ~base_path state turn claim))
+  | Guest_walk { owner; keeper_id; runtime_id } ->
+    on_trusted (fun trusted state ->
+      Result.bind
+        (decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now)
+        (fun turn -> decided_turn_account ~base_path state turn claim))
 ;;
 
 let judge request claim =
@@ -675,7 +718,7 @@ let judge request claim =
   | Unpublished -> Error Not_published
   | Test_operator { base_path } ->
     (match request with
-     | Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Operator_call ->
        if is_person_declared_home ~base_path claim then Error No_operator else Ok ()
@@ -685,7 +728,7 @@ let judge request claim =
        else Ok ())
   | Published (Host_tool { base_path }) ->
     (match request with
-     | Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
        Error (No_operator_keeper keeper_name)
@@ -700,12 +743,18 @@ let judge request claim =
    nothing: a client starts only on what [authorize] gives. *)
 let admit request =
   match Atomic.get state, request with
-  | Unpublished, (Keeper_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) ->
-    Error Not_published
+  | ( Unpublished
+    , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
+    -> Error Not_published
   | ( Published (Multi_account { zone; base_path = _; now })
     , Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ) ->
     on_trusted zone (fun trusted (_ : Authz_state.t) ->
       decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
+      |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
+  | ( Published (Multi_account { zone; base_path = _; now })
+    , Guest_walk { owner; keeper_id; runtime_id } ) ->
+    on_trusted zone (fun trusted (_ : Authz_state.t) ->
+      decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now
       |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
   | ( Published (Multi_account { zone; base_path = _; now = _ })
     , Operator_keeper_turn { keeper_name; runtime_id } ) ->
@@ -714,12 +763,14 @@ let admit request =
       | Some Authz_keeper_state.Operator -> check_not_person_runtime state runtime_id
       | Some (Authz_keeper_state.Person _) | None -> Error (No_operator_keeper keeper_name))
   | Published (Multi_account { zone = _; base_path = _; now = _ }), (Own_account _ | Operator_call)
-  | Test_operator _, (Keeper_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) ->
-    Ok ()
+  | ( Test_operator _
+    , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
+    -> Ok ()
   | Published (Host_tool _), Operator_call -> Ok ()
   | Published (Host_tool _), Operator_keeper_turn { keeper_name; runtime_id = _ } ->
     Error (No_operator_keeper keeper_name)
-  | Published (Host_tool _), Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+  | Published (Host_tool _), (Keeper_turn _ | Guest_walk _) ->
+    Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
   | Published (Host_tool _), Own_account { user_id; provider_account_id = _ } ->
     Error (Not_active user_id)
 ;;
@@ -821,6 +872,27 @@ let capture_person_account
           Error (Home_unresolved detail)))
 ;;
 
+(* The sealed account of a person a decided turn runs on: the one the log
+   gives the turn, under the root of the person whose Runtime it is. *)
+let decided_turn_person_account
+      ~base_path
+      state
+      (turn : Authz_keeper_turn.turn)
+      (person : _ person_sealed)
+  =
+  let ( let* ) = Result.bind in
+  let owner = turn.Authz_keeper_turn.runtime_owner in
+  let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
+  let* runtime_root = person_root ~base_path state owner in
+  let* expected_home = person_expected_home ~runtime_root provider_account_id person in
+  match
+    Authz_provider_account_state.find state.Authz_state.provider_accounts provider_account_id
+  with
+  | None -> Error (Not_the_account_home provider_account_id)
+  | Some { Authz_provider_account_state.kind; owner = _ } ->
+    capture_person_account ~runtime_root ~expected_home ~provider_account_id ~kind person
+;;
+
 let authorize_person request (person : _ person_sealed) =
   match Atomic.get state with
   | Unpublished -> Error Not_published
@@ -837,7 +909,9 @@ let authorize_person request (person : _ person_sealed) =
          ; stored_scope = _
          ; pat = _
          ; runtime_id = _
-         } -> Error (No_membership user_id))
+         }
+     | Guest_walk { owner = user_id; keeper_id = _; runtime_id = _ } ->
+       Error (No_membership user_id))
   | Published (Multi_account { zone; base_path; now }) ->
     (match request with
      | Operator_call -> Error No_operator
@@ -871,31 +945,18 @@ let authorize_person request (person : _ person_sealed) =
          else Error (Not_active user_id))
      | Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ->
        on_trusted zone (fun trusted state ->
-         let ( let* ) = Result.bind in
-         let* turn =
-           decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
-         in
-         let owner = turn.Authz_keeper_turn.runtime_owner in
-         let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
-         let* runtime_root = person_root ~base_path state owner in
-         let* expected_home = person_expected_home ~runtime_root provider_account_id person in
-         match
-           Authz_provider_account_state.find
-             state.Authz_state.provider_accounts
-             provider_account_id
-         with
-         | None -> Error (Not_the_account_home provider_account_id)
-         | Some { Authz_provider_account_state.kind; owner = _ } ->
-           capture_person_account
-             ~runtime_root
-             ~expected_home
-             ~provider_account_id
-             ~kind
-             person))
+         Result.bind
+           (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
+           (fun turn -> decided_turn_person_account ~base_path state turn person))
+     | Guest_walk { owner; keeper_id; runtime_id } ->
+       on_trusted zone (fun trusted state ->
+         Result.bind
+           (decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now)
+           (fun turn -> decided_turn_person_account ~base_path state turn person)))
 ;;
 
 let request_is_person = function
-  | Keeper_turn _ | Own_account _ -> true
+  | Keeper_turn _ | Guest_walk _ | Own_account _ -> true
   | Operator_keeper_turn _ | Operator_call -> false
 ;;
 
@@ -917,15 +978,16 @@ let host_access_for request =
   | Unpublished -> Error Host_unpublished
   | Published (Host_tool _) ->
     (match request with
-     | Keeper_turn _ | Own_account _ | Operator_keeper_turn _ -> Error Host_not_shared
+     | Keeper_turn _ | Guest_walk _ | Own_account _ | Operator_keeper_turn _ ->
+       Error Host_not_shared
      | Operator_call -> Ok Shared_by_host)
   | Test_operator _ ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error Host_not_shared
+     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error Host_not_shared
      | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_host)
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error Host_not_shared
+     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error Host_not_shared
      | Operator_call ->
        (match Authz_zone.read zone with
         | Ok (_ : Authz_zone.trusted) -> Ok Shared_by_host
@@ -948,17 +1010,17 @@ let authorize_host_for request client =
   | Unpublished -> Error Not_published
   | Published (Host_tool _) ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error (Host_account client)
+     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error (Host_account client)
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
        Error (No_operator_keeper keeper_name)
      | Operator_call -> Ok Shared_by_host)
   | Test_operator _ ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error (Host_account client)
+     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error (Host_account client)
      | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_host)
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error (Host_account client)
+     | Keeper_turn _ | Guest_walk _ | Own_account _ -> Error (Host_account client)
      | Operator_call ->
        on_trusted zone (fun (_ : Authz_zone.trusted) (_ : Authz_state.t) -> Ok Shared_by_host)
      | Operator_keeper_turn { keeper_name; runtime_id } ->
@@ -1077,6 +1139,20 @@ let read_person_api_key ~base_path (state : Authz_state.t) ~owner provider_accou
     Error (Not_the_account_key provider_account_id)
 ;;
 
+(* The key of a person's API account a decided turn sends with: only the
+   account the log gives the turn, read under the root of the person whose
+   Runtime it is. *)
+let decided_turn_api_key ~base_path state (turn : Authz_keeper_turn.turn) ~provider_account_id =
+  if not (Authz_types.Provider_account_id.equal turn.Authz_keeper_turn.provider_account_id provider_account_id)
+  then Error (Not_the_account_key turn.Authz_keeper_turn.provider_account_id)
+  else
+    read_person_api_key
+      ~base_path
+      state
+      ~owner:turn.Authz_keeper_turn.runtime_owner
+      provider_account_id
+;;
+
 let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id request =
   let ( let* ) = Result.bind in
   match request with
@@ -1099,14 +1175,11 @@ let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id reques
   | Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ->
     on_trusted zone (fun trusted state ->
       let* turn = decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now in
-      if not (Authz_types.Provider_account_id.equal turn.Authz_keeper_turn.provider_account_id provider_account_id)
-      then Error (Not_the_account_key turn.Authz_keeper_turn.provider_account_id)
-      else
-        read_person_api_key
-          ~base_path
-          state
-          ~owner:turn.Authz_keeper_turn.runtime_owner
-          provider_account_id)
+      decided_turn_api_key ~base_path state turn ~provider_account_id)
+  | Guest_walk { owner; keeper_id; runtime_id } ->
+    on_trusted zone (fun trusted state ->
+      let* turn = decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now in
+      decided_turn_api_key ~base_path state turn ~provider_account_id)
 ;;
 
 let authorize_person_api ~provider_account_id request =
@@ -1119,7 +1192,7 @@ let authorize_person_api ~provider_account_id request =
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
-     | Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
+     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
 ;;
 
 let authorize_api_for request = function
@@ -1206,18 +1279,20 @@ let authorize_native_for request posture =
     , Runtime_native_tools.Native_none ) -> Ok ()
   | Published (Host_tool { base_path }), (Runtime_native_tools.Native_read | Native_full) ->
     (match request with
-     | Keeper_turn _ | Own_account _ | Operator_keeper_turn _ ->
+     | Keeper_turn _ | Guest_walk _ | Own_account _ | Operator_keeper_turn _ ->
        Error (Native_tools_reach_other_homes posture)
      | Operator_call -> authorize_native_when_no_person_homes ~base_path posture)
   | Test_operator { base_path }, (Runtime_native_tools.Native_read | Native_full) ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error (Native_tools_reach_other_homes posture)
+     | Keeper_turn _ | Guest_walk _ | Own_account _ ->
+       Error (Native_tools_reach_other_homes posture)
      | Operator_keeper_turn _ | Operator_call ->
        authorize_native_when_no_person_homes ~base_path posture)
   | ( Published (Multi_account { zone; base_path; now = _ })
     , (Runtime_native_tools.Native_read | Native_full) ) ->
     (match request with
-     | Keeper_turn _ | Own_account _ -> Error (Native_tools_reach_other_homes posture)
+     | Keeper_turn _ | Guest_walk _ | Own_account _ ->
+       Error (Native_tools_reach_other_homes posture)
      | Operator_call ->
        (match Authz_zone.read zone with
         | Error (_ : Authz_zone.uncertain) -> Error (Native_tools_reach_other_homes posture)

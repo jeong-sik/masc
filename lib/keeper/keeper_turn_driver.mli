@@ -252,9 +252,34 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
+(** The Keeper a guest walk borrows its persona and its Runtime from.
+    [Person_host]: a person's Keeper, by its owner, its id and the engine
+    name it runs as. [Operator_host]: a Keeper of the operator, by the name
+    of its TOML. *)
+type guest_host =
+  | Person_host of
+      { owner : Authz_types.User_id.t
+      ; keeper_id : Authz_types.Keeper_id.t
+      ; engine_name : string
+      }
+  | Operator_host of { keeper_name : string }
+
+(** [Guest_walk host]: a walk that answers a Slack guest of [host]. It is no
+    turn of [host]: like [One_shot_walk] it records no failed-attempt mark,
+    while its 429 and 402 evidence is recorded as any walk's. It asks for its
+    accounts as [host], never by the name the walk runs under: a person's
+    Keeper as {!Runtime_account_access.Guest_walk}, which runs only on the
+    owner's own Runtime, and an operator's Keeper as
+    {!Runtime_account_access.Operator_keeper_turn}. It starts with no tools:
+    {!run_named} empties both [tools] and [agent_core_tools] for it, so the
+    tools an operator gives the guests of its Keeper (RFC guest walk §3.7)
+    must change that gate for [Operator_host]. {!run_named} refuses it on any
+    input but [Keeper_request_source.Sessionless Slack_guest], and refuses
+    that input to every other owner. *)
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Guest_walk of guest_host
   | One_shot_walk
 
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
@@ -268,7 +293,7 @@ val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
     the fallback kept answering and the head never came back until restart
     (#38174). Failed attempts other Keepers recorded still demote.
     [Every_mark_demotes]: a failed turn's deferred suffix, a rotation inside a
-    walk, or a one-shot walk. Every failed attempt demotes. *)
+    walk, a guest walk, or a one-shot walk. Every failed attempt demotes. *)
 type walk_start = Runtime_candidate_standing.walk_start =
   | Fresh_walk_by of Runtime_candidate_backpressure.recorder
   | Every_mark_demotes

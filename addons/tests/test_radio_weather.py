@@ -186,6 +186,11 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(still["weather"], current["weather"])
         self.assertEqual(self.desk.playing(short, self.now).on_air()["endings"], {})
         self.assertEqual(self.desk.catalog("main", self.now)["observed_at"], AT + 3600)
+        before = self.now
+        self.now = AT + VALID_FOR
+        await self.update()
+        self.now = before
+        self.assertEqual(self.air.public_on_air("main")["playing"]["weather"], current["weather"])
         self.assertIsNone(self.desk.playing(short, AT + 3600 + VALID_FOR))
         self.desk.configure(frozenset())
         self.desk.configure(frozenset({"main"}))
@@ -203,6 +208,18 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         current = self.air.public_on_air("main")["playing"]
         self.assertEqual(current["weather"]["endings"]["108"]["audio_url"], self.desk.latest.alternatives["108"])
+
+    async def test_clock_returns_from_expiry_without_a_replacement_edition(self):
+        await self.update()
+        self.now = AT + VALID_FOR
+        self.fetch.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            await self.update()
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now = AT + 1
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertEqual(current["weather"]["observed_at"], AT)
 
     async def test_disabled_weather_cannot_reappear_when_a_late_region_finishes(self):
         async def withdrawn(voice, report, eligible, *, publish):

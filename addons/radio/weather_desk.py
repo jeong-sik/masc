@@ -137,9 +137,6 @@ class WeatherDesk:
     async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None):
         self.home = home
         now = air.clock()
-        # A backward clock correction hides a future cut from listeners.
-        # Keep it until expiry so it can be used again with the same catalog.
-        self.cuts = {name: cut for name, cut in self.cuts.items() if now < cut.report.expires}
         self._reconcile()
         if now < self.next_check or not self.channels or air.store.mode() != PlaybackMode.LIVE:
             return
@@ -170,6 +167,11 @@ class WeatherDesk:
                     and self.latest.audio.clip.filename == audio.clip.filename)
             if same and self.latest.audio.endings.keys() >= audio.endings.keys():
                 return
+            # Retire cuts by the new observation, independent of wall-clock
+            # jumps between fetches. A 75-minute validity period spans at most
+            # two hourly editions. Reads still check the actual time.
+            self.cuts = {name: cut for name, cut in self.cuts.items()
+                         if report.observed < cut.report.expires}
             self.latest = Edition.build(report, audio)
             self.cuts[audio.clip.filename] = self.latest
             self.next_check = report.observed + 3600

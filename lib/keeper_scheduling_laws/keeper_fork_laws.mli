@@ -11,6 +11,8 @@ module Nat :
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 val free : ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) -> bool
@@ -83,3 +85,15 @@ val step :
 val transition :
   ('a4 -> 'a4 -> bool) -> scope -> 'a4 -> 'a4 -> ('a1, 'a2, 'a3) phase ->
   ('a1, 'a2, 'a3) action -> ('a1, 'a2, 'a3) phase option
+
+type observation =
+| Unresolved
+| Destination_closed
+
+val quarantined : ('a1, 'a2, 'a3) phase -> observation -> bool
+
+val schedule :
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list ->
+  ('a1 * 'a2) option
+
+val replay_delivery : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> delivery

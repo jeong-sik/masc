@@ -24,6 +24,14 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -210,3 +218,37 @@ let step mode s a =
 
 let transition equal mode current expected s a =
   if equal current expected then step mode s a else None
+
+type observation =
+| Unresolved
+| Destination_closed
+
+(** val quarantined : ('a1, 'a2, 'a3) phase -> observation -> bool **)
+
+let quarantined s obs =
+  match settled s with
+  | Some o ->
+    (match o with
+     | Proposed _ -> false
+     | Applied (_, _) -> false
+     | Failed _ -> false
+     | Cancelled -> false
+     | Uncertain (_, _) ->
+       (match obs with
+        | Unresolved -> true
+        | Destination_closed -> false))
+  | None -> false
+
+(** val schedule :
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list
+    -> ('a1 * 'a2) option **)
+
+let schedule same slots busy holds waiting =
+  pick same slots busy (filter (free same holds) waiting)
+
+(** val replay_delivery :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> delivery **)
+
+let replay_delivery equal expected = function
+| Some seen -> if equal expected seen then Already_accepted else Not_confirmed
+| None -> Not_confirmed

@@ -27,3 +27,7 @@ Print Assumptions replay_idempotent.
 Print Assumptions independent_join.
 Print Assumptions stale_writer_rejected.
 Print Assumptions exact_transition.
+Print Assumptions unknown_keeps_key.
+Print Assumptions held_key_excluded.
+Print Assumptions no_head_of_line_blocking.
+Print Assumptions replay_requires_receipt.

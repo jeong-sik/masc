@@ -382,3 +382,77 @@ Proof.
   unfold transition. destruct (equal current expected); intuition congruence.
 Qed.
 End Fence.
+
+(** A remote write may outlive its local writer. Never charge the stopped
+    writer a model slot. Hold its resource until the destination can
+    establish the write has ended. A join does not clear this uncertainty. *)
+Inductive observation := Unresolved | Destination_closed.
+
+Definition quarantined {D R P : Type} (s : phase D R P) (obs : observation) :=
+  match settled s, obs with
+  | Some (Uncertain _ _), Unresolved => true
+  | _, _ => false
+  end.
+
+Theorem unknown_keeps_key {D R P : Type} (d : D) (p : P) :
+  let o : outcome D R P := Uncertain d p in
+  occupied (Ready o) = false /\ occupied (Joined o) = false /\
+  quarantined (Ready o) Unresolved = true /\
+  quarantined (Joined o) Unresolved = true /\
+  quarantined (Joined o) Destination_closed = false.
+Proof. auto. Qed.
+
+Section Schedule.
+Context {key ticket : Type}.
+Variable same : key -> key -> bool.
+
+Definition schedule slots busy holds (waiting : list (key * ticket)) :=
+  pick same slots busy (filter (free same holds) waiting).
+
+Theorem held_key_excluded slots busy holds waiting k r :
+  schedule slots busy holds waiting = Some r ->
+  In k holds -> same (fst r) k = false.
+Proof.
+  unfold schedule. rewrite pick_first.
+  intros (_ & _ & p & t & H & _) K.
+  assert (F : In r (filter (free same holds) waiting)).
+  { rewrite H. apply in_or_app. right. simpl. auto. }
+  apply filter_In in F as [_ F]. unfold free in F.
+  destruct (same (fst r) k) eqn:E; [|reflexivity].
+  assert (existsb (same (fst r)) holds = true) by
+    (apply existsb_exists; exists k; auto).
+  rewrite H0 in F. discriminate.
+Qed.
+
+Theorem no_head_of_line_blocking slots busy holds waiting r :
+  length busy < slots -> In r waiting ->
+  free same holds r = true -> free same busy r = true ->
+  schedule slots busy holds waiting <> None.
+Proof.
+  intros Space InW H B. unfold schedule. rewrite no_idle_slot.
+  intros [Full|All]; [lia|]. rewrite Forall_forall in All.
+  assert (In r (filter (free same holds) waiting)) by (apply filter_In; auto).
+  specialize (All r H0). congruence.
+Qed.
+End Schedule.
+
+(** A source invitation is not an acknowledgement of its result. A replay
+    must supply the identity of the exact pocket, including its digest. *)
+Definition replay_delivery {identity : Type} (equal : identity -> identity -> bool)
+    (expected : identity) (stored : option identity) :=
+  match stored with
+  | Some seen => if equal expected seen then Already_accepted else Not_confirmed
+  | None => Not_confirmed
+  end.
+
+Theorem replay_requires_receipt {identity : Type} (eqb : identity -> identity -> bool)
+    expected stored :
+  replay_delivery eqb expected stored = Already_accepted <->
+  exists seen, stored = Some seen /\ eqb expected seen = true.
+Proof.
+  destruct stored as [seen|]; simpl.
+  - destruct (eqb expected seen) eqn:E.
+    + split; [intro; now exists seen | auto].
+    + split; [discriminate|intros (s & H & K); congruence].
+  - split; [discriminate|intros (s & H & _); discriminate].
+Qed.

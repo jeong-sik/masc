@@ -144,7 +144,7 @@ let with_workspace f =
       (Eio.Stdenv.domain_mgr env)
   in
   Eio.Switch.on_release sw (fun () -> rm_rf dir);
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" "1";
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();

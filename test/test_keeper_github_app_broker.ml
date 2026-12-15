@@ -117,7 +117,7 @@ let test_parse_mint_response () =
 
 let with_workspace f =
   let dir = temp_dir () in
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   let config = Masc.Workspace.default_config dir in
   ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
   f config

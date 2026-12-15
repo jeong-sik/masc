@@ -265,7 +265,7 @@ let test_a_missing_declaration_or_absent_worker_fails_the_occurrence () =
     ignore (create_schedule ~installation_id:"nobody" ~schedule_id:"quiz-missing" config);
     check string "no declaration" "lane_act declaration_missing"
       (failure_of (dispatch_of (tick config ~now:201.) "quiz-missing"));
-    write (Filename.concat (Sys.getenv "MASC_BASE_PATH") ".masc/broken.toml")
+    write (Filename.concat (Env_config_core.base_path ()) ".masc/broken.toml")
       (Str.global_replace (Str.regexp_string "quiz-package") "broken-package" manifest);
     declare ~id:"broken" ~manifest:"../../broken.toml" "broken.toml";
     ignore (create_schedule ~installation_id:"broken" ~schedule_id:"quiz-broken" config);

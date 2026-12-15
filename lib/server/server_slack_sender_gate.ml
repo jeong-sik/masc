@@ -3,17 +3,22 @@
 module Gw = Slack_gateway_state
 module Access = Slack_sender_access
 
-type path =
-  | Turn
-  | Ambient
-  | Home
+type takes_guests = Takes_guests
+type takes_no_guests = Takes_no_guests
 
-type verdict =
-  | Admitted
-  | Turned_away of
+type _ path =
+  | Turn : takes_guests path
+  | Ambient : takes_no_guests path
+  | Home : takes_no_guests path
+
+type _ verdict =
+  | Admitted : _ verdict
+  | Guest_admitted : Authz_types.Slack_guest_grant_id.t -> takes_guests verdict
+  | Turned_away :
       { notice : string option
       ; receipt : (Gw.ingress_receipt, Gw.ingress_refusal) result
       }
+      -> _ verdict
 
 let link_page_url ~base_url ~sender_team_id =
   match base_url with
@@ -37,24 +42,41 @@ let not_linked_notice = function
 
 let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
 
-let told_on path notice =
+let told_on : type paths. paths path -> string -> string option =
+  fun path notice ->
   match path with
   | Turn -> Some notice
   | Ambient | Home -> None
 ;;
 
-let verdict ~path ~link_page = function
+let not_linked ~path ~link_page =
+  Turned_away
+    { notice = told_on path (not_linked_notice link_page)
+    ; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_linked)
+    }
+;;
+
+let not_allowed ~path =
+  Turned_away
+    { notice = told_on path not_allowed_notice
+    ; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+    }
+;;
+
+let verdict : type paths. path:paths path -> link_page:string option -> Access.decision -> paths verdict =
+  fun ~path ~link_page -> function
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> Admitted
-  | Access.Not_linked ->
-    Turned_away
-      { notice = told_on path (not_linked_notice link_page)
-      ; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_linked)
-      }
-  | Access.Linked_not_allowed (_ : Access.refusal) ->
-    Turned_away
-      { notice = told_on path not_allowed_notice
-      ; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-      }
+  | Access.Guest { grant; linked } ->
+    (match path with
+     | Turn -> Guest_admitted grant
+     | Ambient | Home ->
+       (* Neither takes a guest: turned away as the link left them, told
+          nothing. *)
+       if linked then not_allowed ~path else not_linked ~path ~link_page)
+  | Access.Not_linked | Access.Guest_refused { linked = false; refusal = _ } ->
+    not_linked ~path ~link_page
+  | Access.Linked_not_allowed (_ : Access.refusal) | Access.Guest_refused { linked = true; refusal = _ }
+    -> not_allowed ~path
   | Access.Zone_uncertain uncertain ->
     Turned_away
       { notice = None
@@ -64,7 +86,7 @@ let verdict ~path ~link_page = function
     Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_unjudged) }
 ;;
 
-let path_label = function
+let path_label : type paths. paths path -> string = function
   | Turn -> "turn"
   | Ambient -> "ambient"
   | Home -> "home"
@@ -80,13 +102,26 @@ let refusal_detail = function
   | Access.Keeper_refuses (_ : Authz_types.User_id.t) -> "-"
 ;;
 
-let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id =
+let gate
+  : type paths.
+    path:paths path
+    -> tell:(string -> unit)
+    -> keeper_name:string
+    -> channel_id:string
+    -> event_id:string
+    -> user_id:string
+    -> sender_team_id:string option
+    -> place:Access.place
+    -> paths verdict
+  =
+  fun ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ->
   let decision =
     Access.decide
       (Runtime_account_access.keeper_access_environment ())
       ~keeper:keeper_name
       ~sender_team_id
       ~sender_user_id:user_id
+      ~place
   in
   let link_page =
     link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
@@ -100,8 +135,14 @@ let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id
   in
   (match decision with
    | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> ()
+   | Access.Guest { grant = _; linked = _ } ->
+     (match path with
+      | Turn -> ()
+      | Ambient | Home -> turned_away "a guest is answered on the turn path only")
    | Access.Not_linked -> turned_away "-"
    | Access.Linked_not_allowed refusal -> turned_away (refusal_detail refusal)
+   | Access.Guest_refused { linked = _; refusal } ->
+     turned_away (Authz_slack_guest.refusal_to_string refusal)
    | Access.Zone_uncertain uncertain ->
      Log.Server.error
        "Slack sender not judged, the authorization zone is uncertain path=%s keeper=%s channel=%s event=%s: %s"
@@ -113,15 +154,18 @@ let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id
   let verdict = verdict ~path ~link_page decision in
   (match verdict with
    | Turned_away { notice = Some text; receipt = _ } -> tell text
-   | Turned_away { notice = None; receipt = _ } | Admitted -> ());
+   | Turned_away { notice = None; receipt = _ } | Admitted -> ()
+   | Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) -> ());
   verdict
 ;;
 
 let presser_of_decision = function
   | Access.Links_not_in_force -> Slack_tool_approval.Links_not_in_force
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) -> Slack_tool_approval.Linked_and_allowed
-  | ( Access.Not_linked
+  | ( Access.Guest { grant = _; linked = _ }
+    | Access.Not_linked
     | Access.Linked_not_allowed (_ : Access.refusal)
+    | Access.Guest_refused { linked = _; refusal = _ }
     | Access.Zone_uncertain (_ : Authz_zone.uncertain)
     | Access.No_access_environment ) as refused ->
     Slack_tool_approval.Not_allowed (Access.decision_code refused)
@@ -147,8 +191,10 @@ let judge_presser ~keeper_name ~user_team_id ~user_id =
       keeper_name user_id (Authz_zone.uncertain_detail uncertain);
     Error (Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Guest { grant = _; linked = _ }
   | Access.Not_linked
   | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Guest_refused { linked = _; refusal = _ }
   | Access.Links_not_in_force
   | Access.No_access_environment -> Ok { presser = presser_of_decision decision; operator_keeper }
 ;;

@@ -67,7 +67,10 @@ type received =
   ; grant_id : Authz_types.Slack_guest_grant_id.t
         (** The grant the gate saw. Only a record: the executor judges again
             and does not trust it. *)
-  ; text : string  (** [""] for a message that only carries a file. *)
+  ; text : string
+        (** What the guest wrote, mentions written as names. The gateway
+            writes no row for a message without text, and keeps no file a
+            message carries. *)
   ; ts : Ts.t
   ; dm_thread : dm_thread option
         (** A reply in a direct message uses this root without splitting the DM history. *)

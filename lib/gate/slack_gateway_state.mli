@@ -166,6 +166,9 @@ type slack_event =
       ; text : string
       ; ts : string
       ; files : inbound_file list
+      ; team_id : string option
+          (** The workspace the Events API wrapper names ([payload.team_id]),
+              as on the [message] event of the same mention. *)
       ; sender_team_id : string option
           (** The writer's own workspace ({!sender_team_id}). *)
       }

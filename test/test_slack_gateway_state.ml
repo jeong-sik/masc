@@ -213,6 +213,7 @@ let test_app_mention_always_emits () =
       ; text = "hey"
       ; ts = "1"
       ; files = []
+      ; team_id = None
       ; sender_team_id = None
       }
   in

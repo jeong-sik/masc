@@ -12,15 +12,36 @@ type refusal =
 
 type decision =
   | Linked_and_allowed of Authz_types.User_id.t
+  | Guest of
+      { grant : Authz_types.Slack_guest_grant_id.t
+      ; linked : bool
+      }
   | Not_linked
   | Linked_not_allowed of refusal
+  | Guest_refused of
+      { linked : bool
+      ; refusal : Authz_slack_guest.refusal
+      }
   | Links_not_in_force
   | Zone_uncertain of Authz_zone.uncertain
   | No_access_environment
 
+let guest_refusal_code = function
+  | Authz_slack_guest.Not_a_guest -> "not_a_guest"
+  | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) ->
+    "grant_revocation_pending"
+  | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t) -> "owner_inactive"
+  | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) ->
+    "owner_revocation_pending"
+;;
+
 let decision_code = function
   | Linked_and_allowed (_ : Authz_types.User_id.t) -> "linked_and_allowed"
+  | Guest { grant = _; linked = true } -> "linked_guest"
+  | Guest { grant = _; linked = false } -> "guest"
   | Not_linked -> "not_linked"
+  | Guest_refused { linked = true; refusal } -> "linked_guest_refused_" ^ guest_refusal_code refusal
+  | Guest_refused { linked = false; refusal } -> "guest_refused_" ^ guest_refusal_code refusal
   | Linked_not_allowed Link_revocation_pending -> "link_revocation_pending"
   | Linked_not_allowed (Principal_inactive (_ : Authz_types.User_id.t)) -> "principal_inactive"
   | Linked_not_allowed (Principal_revocation_pending (_ : Authz_types.User_id.t)) ->
@@ -60,7 +81,7 @@ let holds_turn_permission state person =
        ~pat_binding:Authz_types.Pat_binding.Not_pat)
 ;;
 
-let judge (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_user_id =
+let judge_link (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_user_id =
   let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   match state.Authz_state.mode with
   | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
@@ -91,14 +112,75 @@ let judge (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_user_id
              else Linked_not_allowed (Keeper_refuses person))))
 ;;
 
-let decide environment ~keeper ~sender_team_id ~sender_user_id =
+type place =
+  | Direct_message
+  | Channel of
+      { team_id : string option
+      ; channel_id : string
+      }
+
+(* The channel a grant of a channel would name. A direct message, a
+   workspace that is [None] and ids outside Slack's alphabet name none. *)
+let granted_channel = function
+  | Direct_message -> None
+  | Channel { team_id = None; channel_id = _ } -> None
+  | Channel { team_id = Some team; channel_id } ->
+    (match
+       Authz_types.Slack_team_id.of_string team, Authz_types.Slack_channel_id.of_string channel_id
+     with
+     | Ok channel_team_id, Ok channel_id -> Some { Authz_slack_guest.channel_team_id; channel_id }
+     | Ok (_ : Authz_types.Slack_team_id.t), Error (_ : Authz_id.error)
+     | Error (_ : Authz_id.error), (Ok (_ : Authz_types.Slack_channel_id.t) | Error (_ : Authz_id.error))
+       -> None)
+;;
+
+(* RFC a-keeper-answers-its-slack-guests §3.1: the guest grants, read on the
+   snapshot the link was judged on. A Keeper name or an account a grant
+   cannot hold is no guest. *)
+let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place =
+  match Authz_types.Engine_name.of_string keeper, account ~sender_team_id ~sender_user_id with
+  | Error (_ : Authz_id.error), (Some (_ : Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) | None)
+  | Ok (_ : Authz_types.Engine_name.t), None ->
+    Guest_refused { linked; refusal = Authz_slack_guest.Not_a_guest }
+  | Ok engine_name, Some (team_id, slack_user_id) ->
+    (match
+       Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id
+         ~channel:(granted_channel place)
+     with
+     | Ok grant -> Guest { grant; linked }
+     | Error refusal -> Guest_refused { linked; refusal })
+;;
+
+(* Only an account no link names and a linked person the Keeper refuses
+   fall through to the guest grants. A held unlink, a person who is
+   disabled or whose revocation is held, and a person without the turn
+   permission stay refused, so a grant of a channel does not undo them. *)
+let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place =
+  let guest ~linked = judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place in
+  match judge_link trusted ~keeper ~sender_team_id ~sender_user_id with
+  | Not_linked -> guest ~linked:false
+  | Linked_not_allowed (Keeper_refuses (_ : Authz_types.User_id.t)) -> guest ~linked:true
+  | ( Linked_and_allowed (_ : Authz_types.User_id.t)
+    | Guest { grant = _; linked = _ }
+    | Linked_not_allowed
+        ( Link_revocation_pending
+        | Principal_inactive (_ : Authz_types.User_id.t)
+        | Principal_revocation_pending (_ : Authz_types.User_id.t)
+        | Lacks_turn_permission { person = _; reason = _ } )
+    | Guest_refused { linked = _; refusal = _ }
+    | Links_not_in_force
+    | Zone_uncertain (_ : Authz_zone.uncertain)
+    | No_access_environment ) as decided -> decided
+;;
+
+let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
   match environment with
   | Runtime_account_access.No_keeper_access -> No_access_environment
   | Runtime_account_access.Test_operator_access -> Links_not_in_force
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> Zone_uncertain uncertain
-     | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id)
+     | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
 type presser =
@@ -107,7 +189,8 @@ type presser =
   }
 
 (* [Keeper_access.check_in_process] for [Operator_keeper_turn], on the
-   snapshot the decision read. *)
+   snapshot the decision read. A guest grant lets a person talk to the
+   Keeper, never settle its tool approvals, so only the link is judged. *)
 let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
   match environment with
   | Runtime_account_access.No_keeper_access ->
@@ -118,7 +201,7 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
     (match Authz_zone.read zone with
      | Error uncertain -> { decision = Zone_uncertain uncertain; operator_keeper = false }
      | Ok trusted ->
-       { decision = judge trusted ~keeper ~sender_team_id ~sender_user_id
+       { decision = judge_link trusted ~keeper ~sender_team_id ~sender_user_id
        ; operator_keeper =
            Keeper_access.check
              ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state

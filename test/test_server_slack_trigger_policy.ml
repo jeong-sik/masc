@@ -1469,7 +1469,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
-      ; ts = "1710000010.000002"; files = []; sender_team_id = None });
+      ; ts = "1710000010.000002"; files = []; team_id = None; sender_team_id = None });
   triggered (message "1710000010.000003");
   check (list string) "the Keeper reads its own mention as itself"
     [ "@luna 듄 @luna @Vincent"; "@luna 듄 @luna @Vincent"

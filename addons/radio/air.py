@@ -1722,15 +1722,26 @@ class AirEngine:
                 return result
             cursor += len(batch)
 
+    def _closed_reviewed_question(self, seg: dict, key: str | None) -> bool:
+        if not key or seg["programme_key"] != key or not seg["thread_id"] or seg["is_panel"]:
+            return False
+        ask = self.store.question_for_segment(seg["id"])
+        return bool(ask and ask["reply_review_id"] and ask["state"] in (AskState.DECLINED, AskState.WITHDRAWN))
+
     def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
         """Retire invalid work during playback and report whether anything playable remains."""
         queued = self.store.queued_ownership(ch.id)
-        stale = [s["id"] for s in queued if not self._matches_programme(s, ch, key, now)]
+        stale = [s for s in queued if not self._matches_programme(s, ch, key, now)]
         if stale:
             with self.store.transaction():
-                for segment_id in stale:
-                    self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
-                    self.scripts.cancel_unplayed(segment_id, "programme_changed", now)
+                # Retire a declined question immediately. Only the clip currently
+                # playing may hand off to its fallback, even across a restart.
+                if (any(self._closed_reviewed_question(s, key) for s in stale)
+                        and (current := self.store.current_segment(ch.id))):
+                    self.store.set_meta(f"missed_answer:{ch.id}", current["id"])
+                for seg in stale:
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
         return len(queued) > len(stale)
 
     def _voice_ready(self, segment: dict) -> bool:
@@ -1994,6 +2005,7 @@ class AirEngine:
                 late_request = self._late_song_request(ch, seg, now, end)
                 if (stale_notice or late_relief or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
                         or (seg["is_panel"] and not self.store.reply_origin_current(seg["id"], now, starting=True))):
+                    missed_answer = missed_answer or self._closed_reviewed_question(seg, key)
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
                     continue
@@ -2305,6 +2317,9 @@ class AirEngine:
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
+            if (ended and ended["programme_key"] == key
+                    and self.store.get_meta(f"missed_answer:{ch.id}") == ended["id"]):
+                missed_answer = True
             cur = self._start_station_break(
                 ch, st, now, key, slot_end, ended=ended, reading=bool(books),
                 missed_answer=missed_answer and not books and not has_open_panel,

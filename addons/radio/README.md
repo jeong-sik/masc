@@ -1052,11 +1052,14 @@ An invitation that failed in transit becomes due again at that moment.
 Preparation failures do not use up the live retry limit. Patchbay keeps
 the same delivery ID. Confirmed deliveries and permanent rejections stay closed.
 The worker reads installed outputs at startup. An empty output list pauses
-panel notifications without consuming retries. A new live invitation with
-no panel output waits for `cue`. The reply deadline still applies.
+panel invitations without consuming retries. If neither output is installed
+at airtime, an unsent invitation waits for the guest’s panel output or the
+shared `cue`. The reply deadline still applies.
 If a reinstall removes the panel output and any assigned return, the station can use the shared `cue`
 once the question airs if it can prove that no request left the station.
-This includes a local connection refusal. The payload contains the kind and
+This includes a local connection refusal. A replacement worker rechecks
+these invitations immediately, even if the missing output's next retry
+was due after the reply deadline. The payload contains the kind and
 channel. Connect a recipient to this output in Patchbay.
 
 A timeout or missing receipt leaves the result uncertain, even if the next
@@ -1162,11 +1165,11 @@ ordinary route. A cue does not imply an appearance or a response.
 The station keeps each event ID tied to its original cable. Retries use that
 cable and the same ID across worker replacement. If only the assigned
 `return-…` output disappears, the station waits for it. If both private
-outputs disappear, a prepared invitation that has never left the station
-can be replaced by a new shared cue at airtime. See `signals.return_binding`
+outputs disappear, an unsent invitation can move to a new shared cue once
+the question is on air. See `signals.return_binding`
 for a selected return cable. A null value uses `signals.binding`.
-`signals.reserved` is 1 for a prepared invitation that no attempt has handed
-to the transport. Only such a row can move to the shared cue.
+`signals.reserved` is 1 only while the station knows a private invitation
+has not been sent. This applies both to advance and live invitations.
 
 While Patchbay is slow the station can wait for receipts on up to eight
 different destinations. Each destination has only one outstanding delivery.

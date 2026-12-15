@@ -496,10 +496,6 @@ class AirEngine:
             return specific
         return "cue"
 
-    def _panel_binding(self, guest: str) -> str:
-        specific = binding_id("panel", guest)
-        return specific if specific in self.wired_outputs else "cue"
-
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
         if self.store.mode() != PlaybackMode.LIVE:
@@ -709,8 +705,8 @@ class AirEngine:
             if b != "cue":
                 return b
         if candidate in panels:
-            b = self._panel_binding(candidate)
-            if b != "cue":
+            b = binding_id("panel", candidate)
+            if b in self.wired_outputs:
                 return b
         return "cue"
 
@@ -726,6 +722,7 @@ class AirEngine:
         recovered += self.store.reconcile_orphaned_playing(ts)
         self.expire_queue(ts)
         self.store.recover_expired_panel_asks(ts)
+        self.store.recheck_unwired_invitations(ts, self.wired_outputs)
         self.scripts.recover_expired_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
@@ -2695,11 +2692,14 @@ class AirEngine:
 
     def _invite_panel(self, ask: dict, now: float, *, prepare: bool = False):
         dedup_key = f"ask:{ask['id']}"
-        binding = self._panel_binding(ask["guest"])
         if not prepare and self.store.activate_prepared_invitation(
             ask["guest"], dedup_key, now, outputs=self.wired_outputs,
         ):
             return
+        # With neither output installed, keep the invitation reserved locally.
+        # The first available panel output or shared cue can then carry it.
+        panel = binding_id("panel", ask["guest"])
+        binding = "cue" if "cue" in self.wired_outputs and panel not in self.wired_outputs else panel
         self.store.enqueue_signal(
             binding=binding,
             kind=SignalKind.PANEL_ASK,

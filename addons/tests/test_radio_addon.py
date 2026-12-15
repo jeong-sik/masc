@@ -2344,12 +2344,54 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
                          ["panel-guest-c"])
 
+    async def _live_panel_during_backoff(self, first_error):
+        await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")
+        start = self.now
+        for elapsed in (0, 2, 6, 14, 30, 62):
+            self.now = start + elapsed
+            sid = await self._attempt_panel_wake(first_error if elapsed == 0 else 7)
+        self.now = start + 63
+        return sid
+
+    async def test_live_invitation_can_change_output_before_private_backoff_expires(self):
+        sid = await self._live_panel_during_backoff(7)
+        # The next attempt on the private output is due at 126s. The question
+        # closes at 120s. Reopening with the same output must keep its backoff.
+        await self._restart_for_panel(connected=True)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertNotEqual(shared.args[4], sid)
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_backoff_survives_reinstall_after_timeout(self):
+        sid = await self._live_panel_during_backoff(28)
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(sid))
+        await self._restart_for_panel(connected=True)
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_unwired_live_invitation_can_use_the_first_panel_output(self):
+        self.air.wired_outputs.clear()
+        await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        self.air.wired_outputs.add("panel-guest-c")
+        notice, = await self._pump_invitations()
+        self.assertEqual(notice.args[3], "panel-guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+
     async def test_live_invitation_does_not_send_without_declared_outputs(self):
         self.air.wired_outputs.clear()
         await self.air.speak(actor="host-a", text="어떤 소리가 먼저 들려요?", consent=True, ask_guest="guest-c")
         self.assertEqual(await self._pump_invitations(), [])
         self.now += 1
         self.air.wired_outputs.add("cue")
+        self.assertEqual(await self._pump_invitations(), [])
         notice, = await self._pump_invitations()
         self.assertEqual(notice.args[3], "cue")
         self.assertEqual(notice.kwargs["context"], {"channel": "main"})
@@ -2388,6 +2430,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
+        await self._restart_for_panel(connected=True)
         sent = await self._pump_invitations()
         self.assertEqual([call.args[3] for call in sent], ["cue"])
         self.assertEqual(sent[0].kwargs["context"], {"channel": "main"})
@@ -2457,6 +2500,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         return [call for call in send.await_args_list if call.args[5] == SignalKind.PANEL_ASK]
 
     async def _restart_for_panel(self, *, connected):
+        prepare = self.air.prepare_panel
         await self.air.shutdown()
         self.store.close()
         self.store = RadioStore(self.root / "state")
@@ -2465,7 +2509,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         outputs = {"mic-host-a", "cue"}
         if connected:
             outputs.add("panel-guest-c")
-        self.air = AirEngine(self.store, self.config, self.voice, prepare_panel=True,
+        self.air = AirEngine(self.store, self.config, self.voice, prepare_panel=prepare,
                              wired_outputs=outputs, clock=lambda: self.now)
         self.air.reconcile_on_boot()
         self.search = TrackSearcher(self.store, allow_youtube=False)
@@ -2634,7 +2678,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         shared, = await self._pump_invitations()
         self.assertEqual(shared.args[3], "cue")
 
-    async def _attempt_prepared_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
+    async def _attempt_panel_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
         import patchbay_signal
         from worker import deliver_signal
 
@@ -2658,7 +2702,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_can_switch_if_curl_cannot_start(self):
         await self._question_during_music()
-        await self._attempt_prepared_wake(None, spawn_error=FileNotFoundError())
+        await self._attempt_panel_wake(None, spawn_error=FileNotFoundError())
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         await self.finish_current()
@@ -2668,7 +2712,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_cannot_switch_after_a_pipe_error(self):
         await self._question_during_music()
-        original = await self._attempt_prepared_wake(1, response=BrokenPipeError())
+        original = await self._attempt_panel_wake(1, response=BrokenPipeError())
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])
@@ -2679,9 +2723,9 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_can_switch_after_connection_refused(self):
         await self._question_during_music()
-        await self._attempt_prepared_wake(7)
+        await self._attempt_panel_wake(7)
         self.now += 2
-        await self._attempt_prepared_wake(7)
+        await self._attempt_panel_wake(7)
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         await self.finish_current()
@@ -2693,7 +2737,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
         turn = await self._question_during_music()
         for _ in range(count):
-            sid = await self._attempt_prepared_wake(7)
+            sid = await self._attempt_panel_wake(7)
             self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?", (sid,)).fetchone()[0]
         self.assertLess(self.now, self.store.current_segment("main")["ends_at"])
         return turn["panel_ask"]["ask_id"], sid
@@ -2736,7 +2780,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_partial_http_receipt_never_reopens_routing(self):
         original_turn = await self._question_during_music()
-        original = await self._attempt_prepared_wake(0, response=b'{"state":\n202')
+        original = await self._attempt_panel_wake(0, response=b'{"state":\n202')
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])
@@ -2748,9 +2792,9 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_connection_refused_cannot_erase_an_earlier_timeout(self):
         await self._question_during_music()
-        original = await self._attempt_prepared_wake(28)
+        original = await self._attempt_panel_wake(28)
         self.now += 2
-        self.assertEqual(await self._attempt_prepared_wake(7), original)
+        self.assertEqual(await self._attempt_panel_wake(7), original)
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])

@@ -116,7 +116,13 @@ fi
 
 if [[ "$WITH_TESTS" == 1 ]]; then
   # Keep the real extraction fixture on the same toolchain as this run.
-  python3 -I -B -m unittest discover -s "$ROOT/scripts/ci/tests" -p 'test_rocq_*.py' >&2
+  # -B prevents writes but still reads existing caches in a local checkout.
+  (
+    cache="$(mktemp -d)"
+    trap 'rm -rf "$cache"' EXIT
+    python3 -I -B -X "pycache_prefix=$cache" -m unittest discover \
+      -s "$ROOT/scripts/ci/tests" -p 'test_rocq_*.py' >&2
+  )
 fi
 
 REPORT="$ROOT/proofs/verification_report.py"

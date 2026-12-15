@@ -55,8 +55,8 @@ must resolve to a distinct definition in that suite's decision module.
 - Each `cross_suite_proofs` entry gives a fully qualified theorem,
   decision constants it depends on and their owning suites. Two or
   more distinct owners in the same theorem are required. Imports,
-  types alone, separate proofs and a pair of unrelated lemmas about
-  `True` do not count.
+  inductive type references alone, separate proofs and a pair of unrelated lemmas about
+  `True` do not count. An explicitly extracted type alias is a definition.
 - `participating` lists suites in such entries. `components` groups
   these suites by undirected paths of shared entries. A path alone
   establishes neither causality nor a shared runtime value.

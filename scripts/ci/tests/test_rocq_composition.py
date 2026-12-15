@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "proofs"))
@@ -106,8 +107,10 @@ class CompositionReportTest(unittest.TestCase):
             stale = b"raise AssertionError('stale verifier code')\n"
             path.write_bytes(stale.ljust(len(current)))
             stamp = path.stat().st_mtime_ns
-            py_compile.compile(str(path), doraise=True,
-                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+            # Put it where the child checks, even under --with-tests.
+            with patch.object(sys, "pycache_prefix", None):
+                py_compile.compile(str(path), doraise=True,
+                                   invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
             path.write_bytes(current)
             os.utime(path, ns=(stamp, stamp))
 

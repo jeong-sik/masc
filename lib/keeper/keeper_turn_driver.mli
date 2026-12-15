@@ -390,8 +390,9 @@ val assignment_next_dated_release : now:float -> spill:Runtime.spill -> string -
     serves, else waits as {!deferred_lane_rest} says.
     Without a suffix a multi-candidate assignment uses its fresh walk's rest:
     a serving head returns [None] (ordinary cadence), while a resting head
-    waits for that walk's release. A single or unresolved assignment also
-    retains the failed response's own rest. When available,
+    waits for that walk's release. A walk of one candidate, with no spare
+    candidate joined, or an unresolved assignment also retains the failed
+    response's own rest. When available,
     [failure_release_at] is its original deadline. An elapsed response
     gives a zero-duration wait unless the path still rests. Every other failure without a
     suffix reads its fresh walk's rest the same way, without a rest of its

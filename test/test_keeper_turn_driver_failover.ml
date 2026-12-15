@@ -7717,6 +7717,55 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
       Alcotest.(check bool) "a newer wait remains authoritative" false (before ~now:(at 0.9))))
 ;;
 
+(* A sub-second 429 on an assignment of one candidate: a walk that keeps to
+   the assignment waits out the retry floor, while an operator Keeper's walk
+   holds the spare candidates too, so its next turn keeps the ordinary cadence
+   and starts on a spare candidate. *)
+let test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare () =
+  let module B = Runtime_candidate_backpressure in
+  let module Route = Keeper_runtime_failure_route in
+  let assignment_id = "own_a.wide_model" in
+  with_spare_lane (fun () ->
+    let candidate = spare_lane_candidate assignment_id in
+    let err = rate_limit_error_from_a_429
+        ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
+    let terminal = ref None and mark = ref None in
+    let result = Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:assignment_id ~runtime_id_of:Fun.id
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
+          mark := (fst (B.standing_evidence ~candidate ~now:0.)).rate_limit)
+        ~on_lane_terminal_error:(fun t -> terminal := Some t)
+        ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error err) None)
+        [assignment_id] in
+    Alcotest.(check bool) "the refusal reached the caller" true (Result.is_error result);
+    let noted_at, failure_release_at, route = match !mark, !terminal with
+      | Some (B.Unknown_scope_rate_limit { noted_at; retry_after = Some _ }),
+        Some { Driver.failure_release_at = Some floor; lane_error; _ } ->
+        noted_at, floor, Route.route_of_error ~boundary:Route.Agent_core_execution lane_error
+      | _ -> Alcotest.fail "a 429 should supply both the hint and its retry floor" in
+    let now = noted_at +. 0.1 in
+    let next spill =
+      Driver.next_dispatch_after_failure ~keeper_name:"failover-test" ~spill ~now
+        ~failure_release_at ~route ~assignment_id None in
+    (match next Runtime.Own_assignment_only with
+     | Some (Driver.Wait_until { basis = Driver.Retry_floor _; _ }) -> ()
+     | Some (Driver.Wait_until _ | Driver.Dispatch_now _) | None ->
+       Alcotest.fail "a walk of its one candidate waits out the retry floor");
+    (match next Runtime.Operator_keeper_spill with
+     | None -> ()
+     | Some (Driver.Wait_until _ | Driver.Dispatch_now _) ->
+       Alcotest.fail "an operator turn keeps the ordinary cadence while a spare candidate serves");
+    match
+      Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
+        ~now assignment_id
+    with
+    | Driver.Walk_head_serving { runtime_id } ->
+      Alcotest.(check string) "the next turn starts on a spare candidate" "own_b.wide_model" runtime_id
+    | Driver.Walk_waits_until _ -> Alcotest.fail "a spare candidate can answer now")
+;;
+
 let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
   let keeper_name = "wait-dependency" in
   let config route =
@@ -12153,6 +12202,8 @@ let () =
       ( "spare_lane"
       , [ Alcotest.test_case "an operator walk goes on into the spare lane" `Quick
             test_an_operator_walk_goes_on_into_the_spare_lane
+        ; Alcotest.test_case "a short 429 on a lone candidate sends an operator turn to the spare"
+            `Quick test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare
         ; Alcotest.test_case "without a spare an operator walk keeps its lane" `Quick
             test_without_a_spare_an_operator_walk_keeps_its_lane
         ; Alcotest.test_case "an effect fence holds the walk before the spare" `Quick

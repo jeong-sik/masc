@@ -15,7 +15,7 @@ import './patchbay-diagram-view.css'
 import { useState, type ReactNode } from 'react'
 import { PeleCanvas } from '../../components/common/pele-canvas'
 import { html } from '../../lib/html'
-import { diagramEdgeIds, patchDiagram } from './patchbay-diagram'
+import { diagramEdgeId, diagramEdgeIds, patchDiagram, type PatchDiagramOverview } from './patchbay-diagram'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import { cableFlowStateLabel, type CableFlowState, type PatchbayPatch, type PatchbayRackLayout } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
@@ -46,7 +46,8 @@ const LEGEND_ORDER: readonly CableFlowState[] = ['live', 'warm', 'standby', 'und
 export function diagramInk(
   layout: Pick<PatchbayRackLayout, 'cables'>,
   states: ReadonlyMap<string, CableFlowState>,
-): { readonly edgeColors: ReadonlyMap<string, string>; readonly cables: ReadonlyMap<CableFlowState, readonly string[]> } {
+  overview?: Pick<PatchDiagramOverview, 'cableIds'>,
+) {
   const edgeColors = new Map<string, string>()
   const cables = new Map<CableFlowState, string[]>()
   for (const [cableId, edgeId] of diagramEdgeIds(layout)) {
@@ -54,9 +55,23 @@ export function diagramInk(
     if (state === undefined) continue
     cables.set(state, [...(cables.get(state) ?? []), cableId])
     const ink = FLOW_STATE_INK[state]
-    if (ink !== null) edgeColors.set(edgeId, ink)
+    if (!overview && ink !== null) edgeColors.set(edgeId, ink)
   }
-  return { edgeColors, cables }
+  // A single busy cable must not make a whole bundle look busy. Keep
+  // the legend in cable order and colour only unanimous sets of lines.
+  let mixed = 0
+  overview?.cableIds.forEach((ids, index) => {
+    const statuses = new Set(ids.map((id) => states.get(id)))
+    if (statuses.size > 1) {
+      mixed += 1
+      return
+    }
+    const [state] = statuses
+    if (state === undefined) return
+    const ink = FLOW_STATE_INK[state]
+    if (ink !== null) edgeColors.set(diagramEdgeId(index), ink)
+  })
+  return { edgeColors, cables, mixed }
 }
 
 /** Each state shown, its colour and its lines. The colour is for the eye; the words carry the same for anyone. */
@@ -99,6 +114,7 @@ export function PatchDiagram(props: {
   readonly states?: ReadonlyMap<string, CableFlowState>
 }) {
   const { patch, layout } = props
+  const [individual, setIndividual] = useState(false)
   if (layout === undefined) {
     return html`<${DiagramNote}
       text="서버가 이 패치의 단 배치를 보내지 않아 그림을 그릴 수 없습니다."
@@ -109,15 +125,44 @@ export function PatchDiagram(props: {
   const diagram = patchDiagram(patch, layout, props.groupNameById)
   switch (diagram.kind) {
     case 'text': {
-      const ink = props.states === undefined ? null : diagramInk(layout, props.states)
+      const { overview } = diagram
+      const grouped = overview !== null && !individual
+      const source = grouped ? overview.text : diagram.text
+      const ink = props.states === undefined ? null : diagramInk(layout, props.states, grouped ? overview : undefined)
+      const filename = `masc-patch-${patch.id}${grouped ? '-overview' : ''}`
       return html`
-        <${PeleCanvas}
-          source=${diagram.text}
-          filename=${`masc-patch-${patch.id}.svg`}
-          label=${`${patch.name || patch.id} 흐름 그림`}
-          edgeColors=${ink?.edgeColors}
-        />
-        ${ink !== null && html`<${DiagramLegend} cables=${ink.cables} />`}
+        <div className="pb-diagram-figure">
+          <div className="pb-diagram-options">
+            ${overview && html`
+              <div className="pb-diagram-modes" role="group" aria-label="선 표시 방식">
+                <button type="button" className="pc-btn" aria-pressed=${grouped} onClick=${() => setIndividual(false)}>
+                  연결 묶음 ${overview.cableIds.length}
+                </button>
+                <button type="button" className="pc-btn" aria-pressed=${!grouped} onClick=${() => setIndividual(true)}>
+                  개별 케이블 ${layout.cables.length}
+                </button>
+              </div>
+            `}
+            <a
+              className="pc-btn"
+              download=${`${filename}.mmd`}
+              href=${`data:text/plain;charset=utf-8,${encodeURIComponent(source)}`}
+            >Mermaid 파일 저장</a>
+          </div>
+          <${PeleCanvas}
+            key=${filename}
+            source=${source}
+            edgeColors=${ink?.edgeColors}
+            filename=${`${filename}.svg`}
+            label=${`${patch.name || patch.id} 흐름 그림 · ${grouped ? '연결 묶음' : '개별 케이블'}`}
+          />
+          ${ink !== null && html`
+            <${DiagramLegend} cables=${ink.cables} />
+            ${ink.mixed > 0 && html`<p className="pb-diagram-note">
+              여러 상태가 섞인 묶음 ${ink.mixed}개는 회색입니다. 개별 케이블을 펼쳐 각 선의 상태를 확인하세요.
+            </p>`}
+          `}
+        </div>
       `
     }
     case 'layout_mismatch':

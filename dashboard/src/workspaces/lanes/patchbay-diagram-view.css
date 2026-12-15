@@ -49,3 +49,40 @@
   block-size: 3px;
   border-radius: 2px;
 }
+
+.pb-diagram-figure { min-inline-size: 0; }
+
+.pb-diagram-options,
+.pb-diagram-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.pb-diagram-options { margin-block-end: var(--sp-2); }
+.pb-diagram-options a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: auto;
+  text-decoration: none;
+}
+.pb-diagram-options .pc-btn[aria-pressed="true"] {
+  color: var(--fg-1);
+  border-color: var(--focus);
+  background: var(--bg-2);
+}
+
+/* Keep the whole graph visible at reset, including tall patches. */
+.pb-diagram-figure .pc-transform { block-size: clamp(240px, 52vh, 410px); }
+.pb-diagram-figure .pc-img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+@media (min-width: 800px) {
+  .pb-diagram-figure .pc-stage { max-block-size: none; }
+  .pb-diagram-figure .pc-transform { block-size: clamp(400px, 68vh, 670px); }
+}

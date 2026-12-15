@@ -16,6 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { html } from '../../lib/html'
+import { copyToClipboard } from './copyable-code'
 import {
   clamp,
   computeCursorCenteredTransform,
@@ -68,7 +69,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
   const [rawSvg, setRawSvg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<boolean | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
@@ -259,17 +260,14 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
   }, [])
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard?.writeText(source)
-      setCopied(true)
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => {
-        copyTimerRef.current = null
-        setCopied(false)
-      }, 1400)
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
-    }
+    const copied = await copyToClipboard(source, hostRef.current ?? undefined)
+    if (hostRef.current === null) return
+    setCopied(copied)
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null
+      setCopied(null)
+    }, 1400)
   }
 
   const endMermaidDrag = (e: ReactPointerEvent) => {
@@ -322,7 +320,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
           >+</button>
           <button type="button" className="pc-btn" onClick=${() => applyTransform(1, { x: 0, y: 0 })}>맞춤</button>
           <button type="button" className="pc-btn" onClick=${() => void handleCopy()}>
-            ${copied ? '복사됨' : 'Mermaid 복사'}
+            ${copied === null ? 'Mermaid 복사' : copied ? '복사됨' : '복사 실패'}
           </button>
           ${svgMarkup && html`
             <button type="button" className="pc-btn" onClick=${() => downloadSvg(svgMarkup, filename)}>

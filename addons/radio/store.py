@@ -1602,10 +1602,10 @@ class RadioStore:
         return [self._row_to_segment(r) for r in rows]
 
     def queued_ownership(self, channel: str) -> list[dict]:
-        """Read the full queue for a tick without loading audio, text or track metadata."""
+        """Read the queue in admission order without audio, text or track metadata."""
         rows = self.db.execute(
             """SELECT id, kind, programme_key, created_at, speaker, is_panel, thread_id, status
-               FROM segments WHERE channel = ? AND status = ?""",
+               FROM segments WHERE channel = ? AND status = ? ORDER BY rowid""",
             (slug(channel, "channel"), SegmentStatus.QUEUED.value),
         )
         return [dict(row) for row in rows]

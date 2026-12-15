@@ -281,7 +281,7 @@ TOOL_SPECS = {
         "Use discussion=true at a panel cue to see the show, "
         "opening, latest replies, private preparations and queue together. Use your own my_speech. "
         "During channel.panel_preparation wait for the guest's actual reply in queued. "
-        "Its until field estimates the current preparation deadline (Unix seconds). "
+        "hold_limit_at caps the wait (Unix seconds). If no audio fits, the exchange can air at the next cut. "
         "If channel.previous_exchange is present, notice where this conversation has already been. "
         "As presenter, take a guest's question seriously. Respond to the detail that changed your "
         "thinking or made you disagree. Choose whether to follow up or close. Never write their reply.",

@@ -1809,9 +1809,11 @@ line releases the exchange on the next cut. The separate review rule for
 a single question with a submitted reply still applies. The presenter can
 read `channel.panel_preparation` in `radio_status(discussion=true)` while
 the clock is holding the exchange. Its `thread_id` identifies the exchange
-and `until` gives the current estimate in Unix seconds. Inspect `queued`
-for the guest's actual reply. A guest can disagree or ask back. Let the
-participants decide whether the discussion needs another turn.
+and `hold_limit_at` caps the current wait in Unix seconds. If no filler
+fits, voices may start at the next cut. A late reply behind a song or a
+backward jump between recordings cannot reopen an expired wait.
+Inspect `queued` for the guest's actual reply. A guest can disagree or ask
+back. Let the participants decide whether the discussion needs another turn.
 
 When preparation is waiting for a guest, or the presenter has yet to
 respond to a finished guest turn, enabled channels can use current weather

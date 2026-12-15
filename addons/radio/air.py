@@ -2106,12 +2106,12 @@ class AirEngine:
                     and self.scripts.has_pending_song_request(ch.id, seg["id"]))
 
     def panel_preparation(self, ch: ChannelConfig, host: str, now: float, end: int) -> dict | None:
-        """Private estimate at this cut. Never invite, reserve, or publish from a read."""
+        """The private preparation ceiling. Actual playout still needs material at every cut."""
         if self.store.mode() != PlaybackMode.LIVE or not (head := self.store.next_queued(ch.id)):
             return None
         key = self._programme_key(ch, now)
         if key and (wait := self._panel_lead(ch, self.config.station, head, host, key, now, end)) > 0:
-            return {"thread_id": head["thread_id"], "until": now + wait}
+            return {"thread_id": head["thread_id"], "hold_limit_at": now + wait}
         return None
 
     def _panel_lead(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
@@ -2139,12 +2139,18 @@ class AirEngine:
         queue = self.store.queued_ownership(ch.id)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
-            # Only new, playable contributions in this same exchange can buy
-            # more time. The full queue is validated below. A draft, receipt
-            # or restart does not change either recording timestamp.
-            last = max((line["created_at"] for line in queue if line["created_at"] <= now),
-                       default=first["created_at"])
-            ordinary = min(ordinary, st.panel_idle_seconds - (now - last))
+            # Replay admission order. A long song can hide a missed deadline,
+            # and a clock correction can put a newer recording before an old
+            # one. Neither may reopen an expired window after a restart.
+            last = first["created_at"]
+            for line in queue:
+                at = line["created_at"]
+                if at > now or at < last or at - last >= st.panel_idle_seconds:
+                    ordinary = 0
+                    break
+                last = at
+            else:
+                ordinary = min(ordinary, st.panel_idle_seconds - (now - last))
         if followup:
             if opening["state"] != AskState.OPEN or len(queue) != 1:
                 return 0

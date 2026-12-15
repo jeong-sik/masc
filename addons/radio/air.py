@@ -29,7 +29,7 @@ import time
 
 from inputs import Refusal
 from media_vault import MediaVault
-from editorial import Preview, editorial_current
+from editorial import Preview, awaiting_refresh, editorial_current
 from models import (
     AIR_TICK_SECONDS,
     TIMED_REST_SECONDS,
@@ -80,7 +80,7 @@ from reserve_music import MusicReserve
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
-from store import RadioStore
+from store import LIVE_ONLY_SIGNALS, RadioStore
 from voice import DialogueChime, DialogueVoices, HandoverTone, SpeechTiming, VoiceSynthesizer, voice_stamp
 from traffic import TrafficDesk
 from weather_desk import WeatherDesk
@@ -708,13 +708,52 @@ class AirEngine:
             return self._host_binding(host)
         return "requests" if not self.wired_outputs or "requests" in self.wired_outputs else "cue"
 
-    def signal_current(self, sig: dict, payload: dict, now: float) -> bool | None:
+    def waiting_for_desk(self, sig: dict, payload: dict, now: float) -> bool:
+        if sig["kind"] != SignalKind.NEWSROOM_BRIEF:
+            return False
+        if payload.get("source") == "wire":
+            if self.news_config_error:
+                return True
+            st = self.config.station
+            ch = next((c for c in st.channels if c.enabled and c.id == payload.get("channel")), None)
+            return bool(ch and not self.effective_host(ch, now, st.tz())[0]
+                        and self.store.edition_pending(ch.id, payload.get("items"), now))
+        return payload.get("source") == "editorial" and awaiting_refresh(self, sig["binding"], payload, now)
+
+    def receipt_current(self, sig: dict) -> bool:
+        """Use the same assignment as the pump, including the original role before steering."""
+        try:
+            if sig["kind"] == SignalKind.STUDIO_CUE:
+                return self.studio.current(sig["id"])
+            now = self.clock()
+            payload = json.loads(sig["payload_json"])
+            if sig["kind"] in LIVE_ONLY_SIGNALS and self.store.mode() != PlaybackMode.LIVE:
+                # Pausing holds the wire. It cannot reopen a handled request
+                # or bulletin or extend a preparation past the handover.
+                if sig["kind"] == SignalKind.SHIFT_PREPARE:
+                    return now < payload["slot_start"]
+                if sig["kind"] not in (SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF):
+                    return True
+            if sig.get("return_binding"):
+                ready = self.return_ready(sig, payload, now)
+                if ready is not True:
+                    # The pump holds a missing output and retires a superseded assignment.
+                    return ready is None
+            if self.waiting_for_desk(sig, payload, now):
+                return True
+            return self.signal_current(sig, payload, now, include_paused=True) is not False
+        except Exception as exc:
+            # A diagnostic cannot reject an authenticated receipt or change its retry budget.
+            LOG.debug("Could not check the current assignment for a receipt (%s)", type(exc).__name__)
+            return False
+
+    def signal_current(self, sig: dict, payload: dict, now: float, *, include_paused: bool = False) -> bool | None:
         """False retires a stale wake. None waits for its original output."""
         kind = sig["kind"]
         if kind == SignalKind.SHIFT_PREPARE:
             return self._incoming_ready(sig, payload, now)
         if kind == SignalKind.NEWSROOM_BRIEF:
-            if self.store.mode() != PlaybackMode.LIVE:
+            if not include_paused and self.store.mode() != PlaybackMode.LIVE:
                 return False
             st = self.config.station
             ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)

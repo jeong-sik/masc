@@ -1831,6 +1831,8 @@ station view. `station.realtime.receipt_mismatches_pending` counts pending
 calls for which this running station has seen a conflicting receipt. A
 restart clears this diagnostic and preserves the delivery queue. A matching
 receipt settles the call. Expiration or withdrawal can also lower the count.
+Stopping a conversation retires both question and reply notifications.
+A listener request alert stays current while the channel has another pending request.
 Check the host and Radio webhook versions before resending. Check the
 script and playlist separately for the response and actual airtime.
 

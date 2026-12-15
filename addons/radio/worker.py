@@ -29,7 +29,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
-from editorial import awaiting_refresh, desk_binding, refresh_calendar
+from editorial import desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
@@ -1082,7 +1082,7 @@ class RadioWorker:
                     "heartbeat_age_s": rt["heartbeat_age_s"],
                     "last_tick_ms": rt["last_tick_ms"],
                     "signals_pending": self.store.pending_signals_count(),
-                    "receipt_mismatches_pending": self.store.receipt_mismatches_pending(),
+                    "receipt_mismatches_pending": self.store.receipt_mismatches_pending(self.air.receipt_current),
                 },
                 "broadcast": {
                     "media": self.hub.vault.summary(),
@@ -2664,7 +2664,7 @@ SIGNAL_POLL_SECONDS = 0.15
 
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict,
-    *, context: dict | None = None, clock=None,
+    *, context: dict | None = None, clock=None, current=None,
 ) -> None:
     if clock is None:
         clock = time.time
@@ -2694,7 +2694,7 @@ async def _deliver_one_signal(
     except ReceiptMismatch:
         # The request reached Patchbay. Never release its reserved route or
         # treat the unrelated ID as authority to read a script.
-        store.note_receipt_mismatch(sig["id"])
+        store.note_receipt_mismatch(sig["id"], current=current)
         store.fail_signal(sig["id"], clock(), controller=controller)
         return
     except NotSent:
@@ -2711,7 +2711,7 @@ async def _deliver_one_signal(
         return
 
     if receipt:
-        store.mark_signal_delivered(sig["id"], receipt, clock())
+        store.mark_signal_delivered(sig["id"], receipt, clock(), current=current)
     elif terminal:
         store.fail_signal(sig["id"], clock(), terminal="rejected_or_unconfigured")
     else:
@@ -2852,21 +2852,25 @@ async def pump_signals_once(
 async def deliver_signal(air: AirEngine, workspace: Path, port: int, installation: str, sig: dict):
     store = air.store
     if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
-        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
+        return await _deliver_one_signal(
+            store, workspace, port, installation, sig, clock=air.clock, current=air.receipt_current,
+        )
     if not store.signal_pending(sig["id"]):
         return
     if sig["kind"] == SignalKind.STUDIO_CUE:
         if not air.studio.prepare_dispatch(sig["id"], sig["binding"]):
             store.fail_signal(sig["id"], air.clock(), terminal="superseded")
             return
-        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
+        return await _deliver_one_signal(
+            store, workspace, port, installation, sig, clock=air.clock, current=air.receipt_current,
+        )
     if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_ONLY_SIGNALS:
         return
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])
     wire = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire"
     editorial = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "editorial"
-    if (wire and air.news_config_error) or (editorial and awaiting_refresh(air, sig["binding"], payload, now)):
+    if air.waiting_for_desk(sig, payload, now):
         store.defer_signal(sig["id"], now + 15)
         return
     current = air.signal_current(sig, payload, now)
@@ -2875,11 +2879,6 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return
     if not current:
         if wire and store.edition_pending(payload["channel"], payload.get("items"), now):
-            st = air.config.station
-            ch = next((c for c in st.channels if c.enabled and c.id == payload["channel"]), None)
-            if ch and not air.effective_host(ch, now, st.tz())[0]:
-                store.defer_signal(sig["id"], now + 15)
-                return
             with store.transaction():
                 store.fail_signal(sig["id"], now, terminal="superseded")
                 notify_desk(air, payload["channel"], sig["id"], now, payload.get("items"))
@@ -2908,7 +2907,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         if remaining > 0:
             try:
                 async with asyncio.timeout(remaining):
-                    await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
+                    await _deliver_one_signal(
+                        store, workspace, port, installation, sig, context=context, clock=air.clock, current=air.receipt_current,
+                    )
                 return
             except TimeoutError:
                 pass
@@ -2917,7 +2918,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     if context and sig["kind"] in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
         # A guest's private decline reason may coincide with a station cue.
         context = {"channel": context.get("channel")}
-    await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
+    await _deliver_one_signal(
+        store, workspace, port, installation, sig, context=context, clock=air.clock, current=air.receipt_current,
+    )
 
 
 async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):

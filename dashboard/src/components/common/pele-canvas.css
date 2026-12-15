@@ -1,0 +1,113 @@
+/* A Mermaid picture drawn by Pele: controls above, the picture in a stage that pans and zooms, the text below. */
+
+.pc-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.pc-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pc-hint {
+  font-size: 0.78rem;
+  color: var(--fg-3);
+}
+
+.pc-zoom-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pc-zoom-value {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-3);
+}
+
+.pc-btn {
+  appearance: none;
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 0.24rem 0.48rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pc-btn:hover {
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+.pc-empty {
+  padding: 1.4rem;
+  text-align: center;
+  color: var(--fg-3);
+  font-size: 0.82rem;
+  border: 1px dashed var(--line-1);
+  border-radius: var(--r-sm, 8px);
+}
+
+.pc-stage {
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-1);
+  padding: 0.85rem;
+  overflow: hidden;
+  min-height: 260px;
+  max-height: 460px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+.pc-stage:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.pc-stage.is-panning {
+  cursor: grabbing;
+}
+
+.pc-transform {
+  transform-origin: 50% 0;
+  will-change: transform;
+}
+
+.pc-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.pc-src {
+  margin: 0;
+  padding: 0.65rem;
+  border-radius: 6px;
+  background: var(--bg-0);
+  border: 1px solid var(--line-1);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--fg-2);
+  overflow-x: auto;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .pc-btn {
+    min-height: var(--mobile-touch-target-min, 44px);
+    padding-inline: 0.75rem;
+  }
+}

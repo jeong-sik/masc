@@ -27,7 +27,13 @@ import {
   type SyntheticEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from '../../components/common/rich-code-preview'
+import {
+  clamp,
+  computeCursorCenteredTransform,
+  normalizeGraphWheelDelta,
+  prefersReducedMotion,
+} from '../../components/common/pan-zoom'
+import { PeleCanvas } from '../../components/common/pele-canvas'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
@@ -137,7 +143,6 @@ const ATLAS_REPLACEMENT_DASH = '9 3 2 3'
 const MIN_ZOOM = 0.45
 const MAX_ZOOM = 2.0
 const ZOOM_STEP = 0.2
-const KEYBOARD_PAN_STEP = 48
 const STAGE_VIEW_W = 920
 const STAGE_VIEW_H = 460
 const READABLE_ZOOM = 0.85
@@ -186,68 +191,6 @@ function boxIntersectsViewport({ x, y, w, h }: Pick<GraphNodeBox, 'x' | 'y' | 'w
   return x < bounds.right && x + w > bounds.left && y < bounds.bottom && y + h > bounds.top
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v))
-}
-
-export function normalizeGraphWheelDelta(e: {
-  readonly deltaX: number
-  readonly deltaY: number
-  readonly deltaMode: number
-}): { readonly dx: number; readonly dy: number } {
-  const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 240 : 1
-  return {
-    dx: Number.isFinite(e.deltaX) ? e.deltaX * scale : 0,
-    dy: Number.isFinite(e.deltaY) ? e.deltaY * scale : 0,
-  }
-}
-
-export function computeCursorCenteredTransform(params: {
-  readonly curZoom: number
-  readonly curPan: { readonly x: number; readonly y: number }
-  readonly factor: number
-  readonly anchorX: number
-  readonly anchorY: number
-  readonly minZoom: number
-  readonly maxZoom: number
-}): { readonly zoom: number; readonly pan: { readonly x: number; readonly y: number } } {
-  const { curZoom, curPan, factor, anchorX, anchorY, minZoom, maxZoom } = params
-  const safeZoom = Math.max(minZoom, curZoom)
-  const nextZoom = clamp(Number((safeZoom * factor).toFixed(3)), minZoom, maxZoom)
-  const ratio = nextZoom / safeZoom
-  return {
-    zoom: nextZoom,
-    pan: {
-      x: anchorX - (anchorX - curPan.x) * ratio,
-      y: anchorY - (anchorY - curPan.y) * ratio,
-    },
-  }
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof document !== 'undefined' && document.documentElement.getAttribute('data-reduce-motion') === 'on') {
-    return true
-  }
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-  return false
-}
-
-function useThemeRevision(): number {
-  const [rev, setRev] = useState(0)
-  useEffect(() => {
-    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
-    const observer = new MutationObserver(() => setRev((v) => v + 1))
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
-    })
-    return () => observer.disconnect()
-  }, [])
-  return rev
-}
-
 function relationLabel(edge: GraphEdge): string {
   if (edge.label) return edge.label
   switch (edge.kind) {
@@ -268,334 +211,6 @@ function splitNodeTitleLines(text: string, maxChars = 34): readonly [string, str
   const rest = clean.slice(breakAt).trim()
   const line2 = rest.length > maxChars ? `${rest.slice(0, maxChars - 1).trimEnd()}…` : rest
   return [line1, line2]
-}
-
-function downloadSvg(svgMarkup: string, filename: string): void {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') return
-  const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' })
-  const href = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = href
-  a.download = filename
-  a.style.display = 'none'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => {
-    try { URL.revokeObjectURL(href) } catch { /* ignore */ }
-  }, 1200)
-}
-
-function PeleMermaidPane({ source, filename }: { readonly source: string; readonly filename: string }) {
-  const hostRef = useRef<HTMLDivElement>(null)
-  const stageRef = useRef<HTMLDivElement>(null)
-  const imgRef = useRef<HTMLImageElement>(null)
-  const themeRevision = useThemeRevision()
-  const [rawSvg, setRawSvg] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState(false)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 })
-  const [dragging, setDragging] = useState(false)
-  const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
-  const panRef = useRef(pan)
-  panRef.current = pan
-  const wheelRafRef = useRef<number | null>(null)
-  const dragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
-
-  const cancelWheelRaf = () => {
-    if (wheelRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(wheelRafRef.current)
-      wheelRafRef.current = null
-    }
-  }
-
-  const clampMermaidPan = (
-    rawPan: { readonly x: number; readonly y: number },
-    curZoom: number,
-  ): { readonly x: number; readonly y: number } => {
-    const stage = stageRef.current
-    const img = imgRef.current
-    if (!stage || !img) return rawPan
-    const stageW = stage.clientWidth
-    const stageH = stage.clientHeight
-    if (stageW <= 0 || stageH <= 0) return rawPan
-    const baseW = img.offsetWidth || img.naturalWidth || stageW
-    const baseH = img.offsetHeight || img.naturalHeight || stageH
-    const contentW = baseW * curZoom
-    const contentH = baseH * curZoom
-    const pad = 28
-    const minX = contentW > stageW - pad ? stageW - contentW - pad : 0
-    const maxX = contentW > stageW - pad ? pad : 0
-    const minY = contentH > stageH - pad ? stageH - contentH - pad : 0
-    const maxY = contentH > stageH - pad ? pad : 0
-    return {
-      x: clamp(rawPan.x, minX, maxX),
-      y: clamp(rawPan.y, minY, maxY),
-    }
-  }
-
-  const applyTransform = (nextZoom: number, nextPan: { readonly x: number; readonly y: number }) => {
-    cancelWheelRaf()
-    const clampedPan = clampMermaidPan(nextPan, nextZoom)
-    zoomRef.current = nextZoom
-    panRef.current = clampedPan
-    setZoom(nextZoom)
-    setPan(clampedPan)
-  }
-
-  useEffect(() => {
-    let active = true
-    dragRef.current = null
-    setDragging(false)
-    setLoading(true)
-    setError(null)
-    setRawSvg(null)
-    applyTransform(1, { x: 0, y: 0 })
-
-    void import('pele/lazy')
-      .then(async (pele) => {
-        if (!active) return
-        const res = await pele.renderAsync(source)
-        if (!active) return
-        const candidate = res?.svg?.trim() ?? ''
-        if (!isValidSvgDocument(candidate)) {
-          setError('Pele 다이어그램 SVG를 생성하지 못했습니다.')
-          return
-        }
-        setRawSvg(candidate)
-      })
-      .catch((err) => {
-        if (!active) return
-        setError(err instanceof Error && err.message.trim() ? err.message.trim() : 'Mermaid 렌더링에 실패했습니다.')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-
-    return () => { active = false }
-  }, [source])
-
-  const svgMarkup = useMemo(() => {
-    if (!rawSvg) return null
-    const themeVars = resolvePeleThemeVars(hostRef.current)
-    return injectPeleThemeIntoSvg(rawSvg, themeVars)
-  }, [rawSvg, themeRevision])
-
-  const dataUri = useMemo(
-    () => (svgMarkup ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}` : null),
-    [svgMarkup],
-  )
-
-  // Non-passive smooth wheel pan & pinch-zoom on the Pele / Mermaid canvas
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el || loading || error || !dataUri) return
-    let pendingZoom = zoomRef.current
-    let pendingPan = panRef.current
-
-    const flush = () => {
-      wheelRafRef.current = null
-      zoomRef.current = pendingZoom
-      panRef.current = pendingPan
-      setZoom(pendingZoom)
-      setPan(pendingPan)
-    }
-
-    const schedule = () => {
-      if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
-        flush()
-        return
-      }
-      if (wheelRafRef.current === null) wheelRafRef.current = requestAnimationFrame(flush)
-    }
-
-    const onWheel = (e: WheelEvent) => {
-      if (wheelRafRef.current === null) {
-        pendingZoom = zoomRef.current
-        pendingPan = panRef.current
-      }
-      const { dx, dy } = normalizeGraphWheelDelta(e)
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault()
-        const rect = el.getBoundingClientRect()
-        const anchorX = rect.width > 0 ? e.clientX - rect.left : 0
-        const anchorY = rect.height > 0 ? e.clientY - rect.top : 0
-        const factor = clamp(Math.exp(-dy * 0.008), 0.75, 1.35)
-        const next = computeCursorCenteredTransform({
-          curZoom: pendingZoom,
-          curPan: pendingPan,
-          factor,
-          anchorX,
-          anchorY,
-          minZoom: MIN_ZOOM,
-          maxZoom: 3.0,
-        })
-        pendingZoom = next.zoom
-        pendingPan = clampMermaidPan(next.pan, next.zoom)
-        schedule()
-        return
-      }
-      const horizontalDominant = Math.abs(dx) > Math.abs(dy) * 1.1
-      const nextPan = clampMermaidPan(
-        { x: pendingPan.x - dx, y: pendingPan.y - dy },
-        pendingZoom,
-      )
-      const movedX = Math.abs(nextPan.x - pendingPan.x) > 0.25
-      const movedY = Math.abs(nextPan.y - pendingPan.y) > 0.25
-      // Pass vertical scroll through to the page when diagram fits vertically or is already at its top/bottom edge
-      if (!horizontalDominant && !movedY) return
-      if (!movedX && !movedY) return
-
-      e.preventDefault()
-      pendingPan = nextPan
-      schedule()
-    }
-
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => {
-      el.removeEventListener('wheel', onWheel)
-      cancelWheelRaf()
-      dragRef.current = null
-      setDragging(false)
-    }
-  }, [dataUri, loading, error])
-
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-  }, [])
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard?.writeText(source)
-      setCopied(true)
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => {
-        copyTimerRef.current = null
-        setCopied(false)
-      }, 1400)
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
-    }
-  }
-
-  const endMermaidDrag = (e: ReactPointerEvent) => {
-    dragRef.current = null
-    setDragging(false)
-    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
-  }
-
-  const handlePanKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const { x, y } = panRef.current
-    let next: { x: number; y: number }
-    switch (event.key) {
-      case 'ArrowLeft':
-        next = { x: x + KEYBOARD_PAN_STEP, y }
-        break
-      case 'ArrowRight':
-        next = { x: x - KEYBOARD_PAN_STEP, y }
-        break
-      case 'ArrowUp':
-        next = { x, y: y + KEYBOARD_PAN_STEP }
-        break
-      case 'ArrowDown':
-        next = { x, y: y - KEYBOARD_PAN_STEP }
-        break
-      default:
-        return
-    }
-    event.preventDefault()
-    applyTransform(zoomRef.current, next)
-  }
-
-  return html`
-    <div ref=${hostRef} className="mg-mermaid-panel" data-testid="mg-mermaid-pane">
-      <div className="mg-controls-row">
-        <span className="mg-subtitle">방향키·스와이프로 이동 · 핀치/⌘ 확대</span>
-        <div className="mg-zoom-bar">
-          <button
-            type="button"
-            className="mg-zoom-btn"
-            aria-label="다이어그램 축소"
-            onClick=${() => applyTransform(clamp(Number((zoomRef.current - ZOOM_STEP).toFixed(2)), MIN_ZOOM, 3.0), panRef.current)}
-          >−</button>
-          <span className="mg-seg-count">${Math.round(zoom * 100)}%</span>
-          <button
-            type="button"
-            className="mg-zoom-btn"
-            aria-label="다이어그램 확대"
-            onClick=${() => applyTransform(clamp(Number((zoomRef.current + ZOOM_STEP).toFixed(2)), MIN_ZOOM, 3.0), panRef.current)}
-          >+</button>
-          <button type="button" className="mg-zoom-btn" onClick=${() => applyTransform(1, { x: 0, y: 0 })}>맞춤</button>
-          <button type="button" className="mg-zoom-btn" onClick=${() => void handleCopy()}>
-            ${copied ? '복사됨' : 'Mermaid 복사'}
-          </button>
-          ${svgMarkup && html`
-            <button type="button" className="mg-zoom-btn" onClick=${() => downloadSvg(svgMarkup, filename)}>
-              SVG 저장
-            </button>
-          `}
-        </div>
-      </div>
-
-      ${loading && html`<div className="mg-empty" role="status">Pele 다이어그램 렌더링 중…</div>`}
-      ${!loading && error && html`
-        <div className="ap-error" role="alert" data-testid="mg-mermaid-error">
-          다이어그램 렌더링 오류: ${error}
-        </div>
-      `}
-      ${!loading && !error && dataUri && html`
-        <div
-          ref=${stageRef}
-          className=${`mg-mermaid-stage ${dragging ? 'is-panning' : ''}`}
-          role="region"
-          tabIndex=${0}
-          aria-label="Mermaid 다이어그램"
-          aria-description="방향키로 이동"
-          onKeyDown=${handlePanKeyDown}
-          onPointerDown=${(e: ReactPointerEvent) => {
-            if (e.button !== 0) return
-            cancelWheelRaf()
-            setDragging(true)
-            dragRef.current = { x: e.clientX, y: e.clientY, panX: panRef.current.x, panY: panRef.current.y }
-            try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* ignore */ }
-          }}
-          onPointerMove=${(e: ReactPointerEvent) => {
-            if (!dragRef.current) return
-            const next = clampMermaidPan(
-              {
-                x: dragRef.current.panX + (e.clientX - dragRef.current.x),
-                y: dragRef.current.panY + (e.clientY - dragRef.current.y),
-              },
-              zoomRef.current,
-            )
-            panRef.current = next
-            setPan(next)
-          }}
-          onPointerUp=${endMermaidDrag}
-          onPointerCancel=${endMermaidDrag}
-        >
-          <div
-            className="mg-mermaid-transform"
-            style=${{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }}
-          >
-            <img ref=${imgRef} className="mg-mermaid-img" src=${dataUri} alt="Memory Mermaid Diagram" draggable=${false} />
-          </div>
-        </div>
-      `}
-
-      <details className="ap-disclosure">
-        <summary className="ap-disclosure-trigger">Mermaid 원본 코드 보기</summary>
-        <div className="ap-disclosure-body">
-          <pre className="mg-mermaid-src"><code>${source}</code></pre>
-        </div>
-      </details>
-    </div>
-  `
 }
 
 const TREE_NODES_PER_PAGE = 24
@@ -2510,9 +2125,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `}
 
       ${tab === 'mermaid' && html`
-        <${PeleMermaidPane}
+        <${PeleCanvas}
           source=${mermaidSource}
           filename=${`masc-memory-${activeGraphLayout.mode}.svg`}
+          label="기억 Mermaid 다이어그램"
         />
       `}
 

@@ -8,6 +8,7 @@ type t = private
   ; basis : string option
   }
 
+val current_entry : base_path:string -> keeper:string -> (Keeper_registry.registry_entry, string) result
 val current_trace : base_path:string -> keeper:string -> (string, string) result
 (** Requires a live, active operator Keeper. Result delivery stays available
     after the operator stops new starts. *)

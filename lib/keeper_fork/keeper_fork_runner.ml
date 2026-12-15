@@ -50,7 +50,8 @@ let change t row c =
 ;;
 
 let cancel t row =
-  let result = change t row Cancel in
+  let now = t.hooks.now () in
+  let result = t.hooks.io.run (fun () -> Store.request_cancel t.store ~now row) in
   pulse t;
   result
 ;;

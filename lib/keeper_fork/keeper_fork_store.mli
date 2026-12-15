@@ -75,6 +75,11 @@ type change =
     resource without changing the original uncertain outcome. *)
 
 val change : t -> now:float -> row -> change -> (row, error) result
+val request_cancel : t -> now:float -> row -> (row, error) result
+(** A stop belongs to the immutable invocation. Re-read under the writer
+    lock so a concurrent start can be stopped and a lost stop receipt is
+    replayed without appending another transition. *)
+
 val receipt : row -> string option
 (** Digest over the exact input, fork id, immutable result and settlement
     sequence. None until settlement. Only the destination's confirmation

@@ -56,19 +56,20 @@ let same_origin (row : Store.row) channel =
   | Thought {channel=Some _; _}, None -> false
 ;;
 
-let original ~trace ~source_context ~turn_ref ~tool_use_id =
+let original ~keeper ~trace ~source_context ~turn_ref =
+  let agent = Option.bind source_context (fun c -> c.Context.agent_name) in
   let context_trace = Option.bind source_context (fun c -> c.Context.trace_id) in
   let observed_turn = Option.bind source_context (fun c -> c.Context.keeper_turn_id) in
   let turn_ref = match turn_ref with
     | None -> Option.bind source_context Context.source_turn_ref
     | Some _ as value -> value in
-  match turn_ref, tool_use_id with
-  | Some turn, Some call when String.trim call <> "" && not (String.contains call '\000')
+  match turn_ref with
+  | Some turn when Option.fold ~none:true ~some:(String.equal keeper) agent
       && String.equal trace (Ids.Turn_ref.trace_id turn)
       && Option.fold ~none:true ~some:(String.equal trace) context_trace
       && Option.fold ~none:true ~some:(Int.equal (Ids.Turn_ref.absolute_turn turn)) observed_turn ->
-    Ok (Ids.Turn_ref.to_string turn, call)
-  | None, _ | Some _, _ -> refuse "fork requires one consistent originating turn and tool_use_id"
+    Ok (Ids.Turn_ref.to_string turn)
+  | None | Some _ -> refuse "fork requires one consistent originating turn"
 ;;
 
 let text fields key =
@@ -114,6 +115,7 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
       if String.equal trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
          && Option.fold ~none:true ~some:(String.equal trace) trace_id
       then Ok () else refuse "fork belongs to another Keeper lifetime" in
+    let* turn = original ~keeper ~trace ~source_context ~turn_ref in
     let db = Runner.store runner in
     let read id = stored (io (fun () -> Store.get db ~keeper ~id)) in
     let visible (row : Store.row) =
@@ -128,21 +130,18 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
       let* context = text fields "context" in
       let* resource = if List.mem_assoc "resource" fields
         then Result.map Option.some (text fields "resource") else Ok None in
-      let* turn, call = original ~trace ~source_context ~turn_ref ~tool_use_id in
-      let* host = policy (Access.capture ~base_path ~keeper) in
+      let* call = match tool_use_id with
+        | Some call when String.trim call <> "" && not (String.contains call '\000') -> Ok call
+        | Some _ | None -> refuse "fork requires a tool_use_id" in
       let* () =
         match continuation_channel with
         | Some c when not (Channel.is_routable c) -> refuse "unresolved fork destination"
         | None | Some _ -> Ok () in
       let channel = Option.map Channel.to_yojson continuation_channel in
       let source = F.Thought {turn;call;channel;resource} in
-      let snapshot = Access.input host ~subject ~context ~source ~parent:turn in
       let task = Option.bind source_context (fun c -> c.Context.task_id) in
-      let input = {snapshot with task} in
-      let id = F.id input in
+      let id = F.thought_id ~keeper ~trace ~turn ~call in
       write ~base_path ~keeper ~trace (fun () ->
-        if not (String.equal input.trace trace) then refuse "Keeper changed during capture"
-        else
           (* A replay keeps its original basis even when the parent has
              progressed. A different request cannot reuse the invocation. *)
           let* existing = read id in
@@ -152,7 +151,12 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
                             && row.input.context = context && row.input.task = task ->
               Ok (Store.Existing row)
             | Some _ -> refuse (Store.describe Input_conflict)
-            | None -> stored ~mutation:id (Runner.submit runner input)
+            | None ->
+              let* host = policy (Access.capture ~base_path ~keeper) in
+              if not (String.equal host.trace trace) then refuse "Keeper changed during capture"
+              else
+                let input = Access.input host ~subject ~context ~source ~parent:turn in
+                stored ~mutation:id (Runner.submit runner {input with task})
           in
           let row, replay = match result with
             | Created row -> row, false | Existing row -> row, true in

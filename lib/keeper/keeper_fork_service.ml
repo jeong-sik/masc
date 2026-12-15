@@ -11,10 +11,11 @@ type panel =
 
 let ( let* ) = Result.bind
 
-let wake ~base_path keeper =
-  match Keeper_registry.wakeup_running ~base_path ~intent:Keeper_registry.Reactive_signal keeper with
-  | Signaled -> ()
-  | Deferred_unregistered | Deferred_not_running _ | Deferred_lifecycle _ ->
+let wake keeper expected =
+  match Keeper_registry.wakeup_running_exact ~intent:Keeper_registry.Reactive_signal expected with
+  | Exact_wake_signaled -> ()
+  | Exact_wake_missing | Exact_wake_replaced | Exact_wake_not_running _
+  | Exact_wake_lifecycle_denied _ | Exact_wake_lifecycle_reserved _ ->
     Log.Keeper.routine ~keeper_name:keeper "fork accepted, wake deferred"
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn ->
@@ -27,21 +28,22 @@ let deliver ~base_path (row : Store.row) ~receipt =
   let keeper = row.input.keeper in
   let* stimulus = Keeper_fork_join.stimulus row ~receipt in
   let check_owner () =
-    let* trace = Access.current_trace ~base_path ~keeper in
-    if String.equal trace row.input.trace then Ok ()
+    let* entry = Access.current_entry ~base_path ~keeper in
+    let trace = Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id in
+    if String.equal trace row.input.trace then Ok entry
     else Error "fork delivery belongs to another Keeper lifetime"
   in
-  let* () = check_owner () in
+  let* expected = check_owner () in
   (* A restart may have replaced the owner between discovery and intake.
      Check again under both intake and queue locks before a fresh insert. *)
   let claim () =
-    let* () = check_owner () in
+    let* _ = check_owner () in
     Ok (None : no_claim option)
   in
   match Queue.enqueue_or_claim_once_durable_result ~base_path ~not_before:row.created
           keeper ~claim stimulus with
   | Ordinary (Stimulus_enqueued | Stimulus_already_present) ->
-    wake ~base_path keeper;
+    wake keeper expected;
     Ok receipt
   | Ordinary (Stimulus_shutdown_reserved op) -> Error (Queue.shutdown_reserved_detail op)
   | Ordinary (Stimulus_storage_error why) -> Error why
@@ -74,12 +76,11 @@ let start ~sw ~base_path ~(panel : panel) =
   let hooks : Runner.hooks =
     { now=Time_compat.now; io; slots; active_trace; prepare=prepare ~base_path ~panel
     ; deliver=deliver ~base_path; observe=panel.observe; error } in
-  match Keeper_fork_workspace.find ~base_path with
-  | Some _ -> Error "a fork supervisor already owns the workspace"
-  | None ->
+  let prepare () =
     let* store = io.run (fun () ->
       Store.open_store ~directory:(Common.masc_dir_from_base_path ~base_path))
       |> Result.map_error Store.describe in
     let* () = Keeper_fork_walk.sweep ~base_path in
-    Keeper_fork_workspace.start ~sw ~base_path store hooks
+    Ok store in
+  Keeper_fork_workspace.start ~sw ~base_path ~prepare hooks
 ;;

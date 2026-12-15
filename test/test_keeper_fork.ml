@@ -135,6 +135,8 @@ let recovery db reopen _ =
     check "authority required" (S.change db ~now:104. retry (Begin_effect (answer,clearance))
        = Error Invalid_transition)) L.[Stale;Revoked;Unreadable];
   let sending = step db retry (Begin_effect (answer,Authorized)) in
+  check "stop after dispatch refuses even with stale input"
+    (S.request_cancel db ~now:105. first = Error Invalid_transition);
   check "cancel cannot erase intent" (S.change db ~now:105. sending Cancel = Error Invalid_transition);
   let db = reopen () in
   let unknown = step db (find db first.id) (Writer_exited "station effect unknown") |> ack db in
@@ -150,14 +152,20 @@ let recovery db reopen _ =
 ;;
 
 let cancellation db reopen _ =
-  ignore (create db (input "a"));
+  let before_start = create db (input "a") in
   let b = create db (input "b") in
   let a = some (claim db) in
-  let stopping = step db a Cancel in
+  let stop () = ok (S.request_cancel db ~now:102. before_start) in
+  let stopping = stop () in
+  check "start race stops the original worker" (stopping.phase = Stopping);
+  check "idempotent while stopping" (stop () = stopping);
   check "stopping does not free capacity" (claim db = None);
   check "late answer cannot win" (S.change db ~now:103. a (Propose (draft "late")) = Error Stale_revision);
   let stopped = step db stopping Worker_stopped in
   check "worker exit settles cancellation" (stopped.phase = Ready Cancelled);
+  check "lost cancellation receipt" (stop () = stopped);
+  let joined = ack db stopped in
+  check "no second delivery after stop replay" (stop () = joined);
   check "waiting cancellation" ((step db b Cancel).phase = Ready Cancelled);
   check "no duplicate work on reopen" (claim (reopen ()) = None)
 ;;

@@ -498,7 +498,7 @@ let test_fork_replay_and_delivery () =
           let meta = require (Masc_test_deps.meta_of_json_fixture
             (`Assoc ["name", `String keeper; "trace_id", `String "fork-test"])) in
           let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-          ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+          let registered = Keeper_registry.For_testing.register ~base_path keeper meta in
           Eio.Switch.on_release sw Keeper_registry.For_testing.clear;
           let module Owners = Keeper_owner_registry in
           ignore (Owners.install_from_store ~sw ~operation_runner:None config
@@ -511,7 +511,7 @@ let test_fork_replay_and_delivery () =
             ; active_trace=(fun ~keeper:_ -> None); prepare=(fun _ -> fail "unexpected start")
             ; deliver=(fun _ ~receipt:_ -> fail "unexpected delivery"); observe=(fun _ -> None)
             ; error=(fun ~keeper:_ reason -> fail reason) } in
-          ignore (require (Keeper_fork_workspace.start ~sw ~base_path store hooks));
+          ignore (require (Keeper_fork_workspace.start ~sw ~base_path ~prepare:(fun () -> Ok store) hooks));
           let route thread_id = require (Channel.dashboard ~thread_id) in
           let call ?(channel=route "one") ?(origin=trace) ?(invocation="call-fork") name args =
             Keeper_fork_tool.handle ~config ~meta ~source_context:None
@@ -534,6 +534,8 @@ let test_fork_replay_and_delivery () =
           let first = success (call "keeper_fork" original) in
           let id = J.(first |> member "fork_id" |> to_string) in
           let exact = `Assoc ["fork_id", `String id] in
+          refused (call ~origin:"retired" "keeper_fork_cancel" exact);
+          refused (call ~origin:"retired" "keeper_fork_status" exact);
           let replay = success (call "keeper_fork" original) in
           check bool "original invocation replays" true J.(replay |> member "replayed" |> to_bool);
           check string "stable id" id J.(replay |> member "fork_id" |> to_string);
@@ -567,11 +569,16 @@ let test_fork_replay_and_delivery () =
           refused (call ~channel:(Channel.unrouted "missing") ~invocation:"absent"
             "keeper_fork" original);
           enroll 0;
+          let again = success (call "keeper_fork" original) in
+          check bool "lost receipt after pause" true J.(again |> member "replayed" |> to_bool);
+          refused (call ~invocation:"new" "keeper_fork" original);
           let safe = success (call "keeper_fork_status" exact) in
           check bool "status carries no prompt" false
             (contains ~sub:"chosen context only" (Yojson.Safe.to_string safe));
           ignore (success (call "keeper_fork_cancel" exact));
           let cancelled = row () in
+          ignore (success (call "keeper_fork_cancel" exact));
+          check int64 "cancel replays without a journal update" cancelled.revision (row ()).revision;
           let receipt = Option.get (Store.receipt cancelled) in
           let deliver () = require (Service.deliver ~base_path cancelled ~receipt) in
           check string "durable commit" receipt (deliver ());
@@ -579,6 +586,12 @@ let test_fork_replay_and_delivery () =
           check int "one arrival" 1
             (List.length (require (Keeper_registry_event_queue.pending_selections_result
               ~base_path keeper)));
+          let retired = require (Masc_test_deps.meta_of_json_fixture
+            (`Assoc ["name", `String keeper; "trace_id", `String "retired"])) in
+          Keeper_registry.For_testing.unsafe_put_entry ~base_path keeper {registered with meta=retired};
+          check bool "registration is checked before replacing its metadata" true
+            (Option.is_none (Keeper_registry.current_owner_entry ~base_path keeper));
+          refused (call "keeper_fork_status" exact);
           check bool "no model call" false (exists cwd_marker))))
 ;;
 

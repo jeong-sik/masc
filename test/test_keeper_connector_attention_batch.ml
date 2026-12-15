@@ -470,9 +470,14 @@ let test_fork_delivery_protects_one_source () =
         ; prepare = (fun _ -> fail "no running forks expected")
         ; deliver = (fun _ ~receipt:_ -> fail "manual delivery only")
         ; observe = (fun _ -> None); error = (fun ~keeper:_ detail -> fail detail) } in
-      ignore (require (Keeper_fork_workspace.start ~sw:ctx.sw ~base_path store hooks));
-      check bool "one supervisor per workspace" true
-        (Result.is_error (Keeper_fork_workspace.start ~sw:ctx.sw ~base_path store hooks));
+      let start prepare = Keeper_fork_workspace.start ~sw:ctx.sw ~base_path ~prepare hooks in
+      let loser () = fail "second start reached destructive recovery" in
+      check bool "failed preparation releases reservation" true
+        (Result.is_error (start (fun () -> Error "startup failed")));
+      ignore (require (start (fun () ->
+        check bool "reserved before recovery" true (Result.is_error (start loser));
+        Ok store)));
+      check bool "one supervisor per workspace" true (Result.is_error (start loser));
       let fork call channel =
         let request : Keeper_fork.input =
           {keeper; trace; parent="turn"; task=None; basis=None; persona="private persona"

@@ -441,6 +441,8 @@ let resolve ~config ~keeper_name =
                   ("native_posture_rejected", Agent_core.Error.to_string error)
               | Ok native_posture ->
                 (let snapshot = Keeper_lane_addon_runtime.snapshot ~config ~keeper_name in
+                let authority = Keeper_turn_tool_authority.capture_with_exports
+                    ~config ~keeper_name ~snapshot:skill_snapshot ~exports:snapshot.exports in
                 (match
                    project
                      ~masc_enabled:(Keeper_meta_contract.effective_masc_tools_enabled meta)
@@ -457,7 +459,7 @@ let resolve ~config ~keeper_name =
                      ~skill_names:profile_defaults.skill_names
                      ~current_task_id
                      ~skills_left_out:[]
-                     ~tool_authority:None
+                     ~tool_authority:(Some authority)
                      ~skill_snapshot
                  with
                  | Ok surface -> Available surface

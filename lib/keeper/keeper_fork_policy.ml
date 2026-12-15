@@ -8,6 +8,15 @@ type t = (string * enrollment) list
 let ( let* ) = Result.bind
 let ( let+ ) result f = Result.map f result
 
+let one_destination channels =
+  let module C = Keeper_continuation_channel in
+  match channels with
+  | [] -> true
+  | None :: rest -> List.for_all Option.is_none rest
+  | Some first :: rest ->
+    C.is_routable first && List.for_all (Option.exists (C.same_route first)) rest
+;;
+
 let exact_keys allowed fields =
   match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
   | None -> Ok ()

@@ -509,7 +509,7 @@ let run_keeper_cycle
                    ~config ~keeper_name:meta.name
                    ~turn_ref:preparation_turn_ref
                    ~phase:Keeper_skill_preparation_runtime_observation.Autonomous_turn_capture @@ fun () ->
-                 Keeper_turn_tool_authority.capture
+                 Keeper_turn_tool_authority.capture_for_wake ~wake
                    ~config ~keeper_name:meta.name ~snapshot:skill_snapshot
                in
                let active_goal_summaries =

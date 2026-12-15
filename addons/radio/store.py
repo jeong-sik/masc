@@ -716,6 +716,37 @@ class RadioStore:
                 (key, value),
             )
 
+    def save_mic_wait(self, channel: str, scope: str, segment: str, since: float):
+        self.set_meta(f"mic_wait:{channel}", json.dumps([scope, segment, since]))
+
+    def clear_mic_wait(self, channel: str):
+        self.db.execute("DELETE FROM meta WHERE key=?", (f"mic_wait:{channel}",))
+
+    def mic_wait(self, channel: str, scope: str, programme: str, now: float) -> float | None:
+        """Recover a presenter's clock, never a previous delivery receipt."""
+        raw = self.get_meta(f"mic_wait:{channel}")
+        if not raw:
+            return None
+        try:
+            owner, segment, since = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        if (owner != scope or not isinstance(segment, str)
+                or type(since) not in (float, int) or not 0 <= since <= now):
+            return None
+        # Boot may have completed the last item before the first clock tick.
+        # A booked spot or bulletin can cover the same outstanding call.
+        anchor = self.get_segment(segment)
+        last = self._last_start(channel)
+        if (not anchor or not last or anchor["channel"] != channel
+                or any(row["programme_key"] != programme or row["started_at"] is None
+                       or row["started_at"] > now or row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
+                       for row in (anchor, last))):
+            return None
+        if last["id"] != segment and last["kind"] != SegmentKind.SPOT and self.segment_role(last["id"]) != "newsroom":
+            return None
+        return since
+
     def station_reel_required(self) -> bool:
         if self.get_meta("station_reel_required") == "yes":
             return True
@@ -745,6 +776,7 @@ class RadioStore:
         with self.transaction():
             self.set_meta("mode", mode.value)
             if mode != PlaybackMode.LIVE:
+                self.db.execute("DELETE FROM meta WHERE key GLOB 'mic_wait:*'")
                 # A presenter introduction, guest reply or ad cannot resume halfway through.
                 ts = time.time() if now is None else now
                 self.reconcile_orphaned_playing(ts)

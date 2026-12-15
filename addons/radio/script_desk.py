@@ -175,7 +175,7 @@ class ScriptDesk:
         if delivery["status"] == DeliveryState.RETAINED:
             ch = self.air.config.station.channel(row["channel"])
             current = self.air.current_air(ch, now)
-            if (current is None or current["is_fill"]
+            if (current is None or current["is_fill"] or self.air.awaiting_after_song(ch.id, current)
                     or (current["speaker"] != row["author"] and self.store.segment_role(current["id"]) == "newsroom")):
                 return None
         return row["author"]

@@ -1526,6 +1526,29 @@ id = "lounge"''',
         self.store.db.execute("UPDATE segments SET is_panel=0, programme_key='elsewhere' WHERE id=?", (voice["id"],))
         self.assertIsNone(await history())
 
+    async def test_repeat_relief_respects_closure_and_a_same_clock_reopening(self):
+        await self._finish_relief("Before closing.")
+        self.store.record_channel_closure("main", self.clock())
+        offer = self._cover_song()
+        inbox = await self._keeper("relief-e", "radio_inbox", {})
+        self.assertNotIn("previous_relief", inbox["structuredContent"]["standby_offers"][0])
+        self.store.resolve_standby_offer(offer["offer_id"], StandbyState.DECLINED, now=self.clock())
+        reopened = await self._finish_relief("After reopening.")
+        self._cover_song()
+        inbox = await self._keeper("relief-e", "radio_inbox", {})
+        prior = inbox["structuredContent"]["standby_offers"][0]["previous_relief"]
+        self.assertEqual(prior["text"], reopened["text"])
+
+    async def test_repeat_relief_does_not_cross_a_shift_observed_without_speech(self):
+        await self._finish_relief("My last train.")
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES(?,?,?,?)",
+            ("other-shift", "main", self.clock(), "other-programme"),
+        )
+        self._cover_song()
+        inbox = await self._keeper("relief-e", "radio_inbox", {})
+        self.assertNotIn("previous_relief", inbox["structuredContent"]["standby_offers"][0])
+
     async def test_repeat_relief_stops_at_a_different_assignment_even_when_the_key_returns(self):
         voice = await self._finish_relief("A long way home.")
         # A free-running channel can return to an earlier programme key.

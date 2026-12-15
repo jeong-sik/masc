@@ -76,7 +76,7 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
-from shift_log import report as shift_report
+from shift_log import previous_relief, report as shift_report
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
@@ -1165,7 +1165,7 @@ class RadioWorker:
                 "remaining_seconds": int(offer["expires_at"] - now),
             }
             if include_history and actor is not None and actor == offer["relief_host"]:
-                if previous := self.store.previous_relief(offer, now):
+                if previous := previous_relief(self.store, offer, now):
                     entry["previous_relief"] = previous
             standby_list.append(entry)
         return {

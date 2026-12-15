@@ -1,5 +1,6 @@
 """A closed airtime window from the station ledger, independent of media retention."""
 
+import math
 from bisect import bisect_left
 from collections import Counter, defaultdict
 
@@ -39,6 +40,37 @@ def _last_other_start(db, channel, start, end, key):
            )""", {"channel": channel, "start": start, "key": key, "end": end},
     ).fetchone()[0]
     return other if other is not None else float("-inf")
+
+
+def previous_relief(store, offer: dict, now: float) -> dict | None:
+    """The invitee's last completed cover in this slot and assignment."""
+    # The report window is half-open. Include interruptions at the exact inbox read time.
+    end = math.nextafter(now, math.inf)
+    after = _last_other_start(store.db, offer["channel"], end, end, offer["programme_key"])
+    row = store.db.execute(
+        """SELECT s.text, s.ends_at AS ended_at, EXISTS (
+               SELECT 1 FROM segments h
+               WHERE h.channel=s.channel AND h.programme_key=s.programme_key
+                 AND h.speaker=o.primary_host AND h.kind='voice' AND h.is_panel=0
+                 AND h.status='finished' AND h.started_at>=s.ends_at
+                 AND h.ends_at>h.started_at AND h.ends_at<=:now AND NULLIF(h.audio_file,'') IS NOT NULL
+           ) AS spoke
+           FROM segments s JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
+           WHERE s.channel=:channel AND s.programme_key=:programme_key AND s.speaker=:relief_host
+             AND o.channel=s.channel AND o.programme_key=s.programme_key AND o.slot_start=:slot_start
+             AND o.relief_host=s.speaker AND o.primary_host=:primary_host AND o.state='accepted'
+             AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
+             AND s.started_at>=:slot_start AND s.started_at<:now AND s.ends_at>s.started_at AND s.ends_at<=:now
+             AND NULLIF(s.audio_file,'') IS NOT NULL AND TRIM(COALESCE(s.text,''))!=''
+             AND s.started_at>:after
+             AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=s.channel
+                             AND c.closed_at=s.started_at AND c.segment_id=s.id)
+           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
+        {**offer, "now": now, "after": after},
+    ).fetchone()
+    if row is None:
+        return None
+    return {"text": row["text"], "ended_at": row["ended_at"], "primary_spoke_since": bool(row["spoke"])}
 
 
 def _events(db, channel, start, end, key, after):

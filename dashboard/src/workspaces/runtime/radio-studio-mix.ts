@@ -45,7 +45,55 @@ export function planMix(turns: readonly StudioTurn[], voices: RadioVoices,
 const MIX_RATE = 44_100
 
 type Track = { stem: Stem; offset: number; samples: Float32Array }
-export type Tape = { length: number; tracks: Track[]; omitted: string[] }
+type Span = { start: number; end: number }
+export type Tape = { length: number; tracks: Track[]; omitted: string[]; pauses: Span[]; longestPauseMs: number }
+
+// Measure before gain or mute changes. Only exact zero padding at a join
+// is removable. A cue and the line it overlaps occupy one time span.
+function measurePauses(tracks: readonly Track[]) {
+  const spans: Span[] = []
+  for (const { stem, offset, samples } of tracks) {
+    const first = samples.findIndex(sample => sample !== 0)
+    if (first === -1) {
+      // Keep a silent line's full duration. Silent overlays add no sound.
+      if (stem.at === null) spans.push({ start: offset, end: offset + samples.length })
+      continue
+    }
+    let end = samples.length
+    while (samples[end - 1] === 0) end--
+    const prior = spans.at(-1)
+    if (stem.at !== null && prior) {
+      prior.start = Math.min(prior.start, offset + first)
+      prior.end = Math.max(prior.end, offset + end)
+    } else spans.push({ start: offset + first, end: offset + end })
+  }
+  const pauses: Span[] = []
+  let longest = 0
+  for (let i = 1; i < spans.length; i++) {
+    const start = spans[i - 1]!.end
+    const end = spans[i]!.start
+    if (end <= start) continue
+    pauses.push({ start, end })
+    longest = Math.max(longest, end - start)
+  }
+  return { pauses, longestPauseMs: Math.ceil(longest * 1000 / MIX_RATE) }
+}
+
+// Compact the new mix in one pass. The decoded tracks and cue offsets are
+// kept intact so moving the control back restores the original timing.
+function limitPauses(mixed: Float32Array, pauses: readonly Span[], limitMs: number) {
+  const keep = Math.round(limitMs * MIX_RATE / 1000)
+  let read = 0
+  let write = 0
+  for (const { start, end } of pauses) {
+    if (end - start <= keep) continue
+    mixed.copyWithin(write, read, start + keep)
+    write += start + keep - read
+    read = end
+  }
+  mixed.copyWithin(write, read)
+  return mixed.subarray(0, write + mixed.length - read)
+}
 
 interface RenderOptions {
   session: RadioVoiceSession
@@ -103,11 +151,14 @@ export async function renderMix(options: RenderOptions): Promise<Tape | null> {
   }
   if (!current()) return null
   if (!length) throw new Error('소리로 만들 발언이 없습니다.')
-  return { length, tracks, omitted }
+  return { length, tracks, omitted, ...measurePauses(tracks) }
 }
 
 // Adjust only the locally decoded tracks. No further speech requests or edits to the take.
-export function mixdown({ length, tracks }: Tape, levels: ReadonlyMap<string, number>, muted: ReadonlySet<number>) {
+export function mixdown(tape: Tape, levels: ReadonlyMap<string, number>, muted: ReadonlySet<number>,
+                        pauseMs = tape.longestPauseMs) {
+  const { length, tracks, pauses, longestPauseMs } = tape
+  if (!Number.isSafeInteger(pauseMs) || pauseMs < 0) throw new Error('발언 사이 무음 길이를 확인하세요.')
   const mixed = new Float32Array(length)
   let peak = 1
   for (const { stem, offset, samples } of tracks) {
@@ -120,5 +171,6 @@ export function mixdown({ length, tracks }: Tape, levels: ReadonlyMap<string, nu
     }
   }
   if (peak > 1) for (let i = 0; i < length; i++) mixed[i] = mixed[i]! / peak
-  return new Blob([encodeWav16(mixed, MIX_RATE)], { type: 'audio/wav' })
+  const frames = pauseMs < longestPauseMs ? limitPauses(mixed, pauses, pauseMs) : mixed
+  return new Blob([encodeWav16(frames, MIX_RATE)], { type: 'audio/wav' })
 }

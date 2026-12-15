@@ -20,10 +20,21 @@ if TYPE_CHECKING:
 MAX_WIRE_INT = 2**53 - 1
 
 
+def _copies_direction(text: str, directions: tuple[str | None, ...]) -> bool:
+    # The complete private value is reserved in every output, regardless of language or spacing.
+    line = " ".join(text.split())
+    return any(" ".join(direction.split()) in line for direction in directions if direction)
+
+
 class Decision(StrEnum):
     SPEAK = "speak"
     NOTE = "note"
     PASS = "pass"
+
+
+class Continuation(StrEnum):
+    INVITE = "invite"
+    FINISH = "finish"
 
 
 class Dispatch(StrEnum):
@@ -62,6 +73,14 @@ class StudioDesk:
             name: asdict(port) for name, port in self._ports().items() if port.binding in self.air.wired_outputs
         })
 
+    def _invitation_wiring(self):
+        # Patchbay chooses the recipient after dispatch. Bind the invitation
+        # to all speaker directions without persisting private text or tying
+        # completed takes to later voice settings.
+        return identity(self._wiring(), {
+            name: profile.direction for name, profile in self.air.config.station.speech.items() if profile.direction
+        })
+
     def _revision(self, row):
         return identity(row["nonce"], self._wiring(), {name: asdict(port) for name, port in self._ports().items()})
 
@@ -77,7 +96,7 @@ class StudioDesk:
 
     def current(self, delivery: str) -> bool:
         row = self._row()
-        return bool(row["delivery_id"] == delivery and row["wiring"] == self._wiring()
+        return bool(row["delivery_id"] == delivery and row["wiring"] == self._invitation_wiring()
                     and not self.air.config.last_error)
 
     def _pending(self, row):
@@ -138,7 +157,7 @@ class StudioDesk:
                                              dedup_key=nonce, now=self.air.clock())
         self.db.execute(
             """UPDATE radio_studio SET nonce=?,role=?,delivery_id=?,event_id=?,wiring=? WHERE desk=1""",
-            (nonce, name, delivery, event_id(self.installation, port.binding, delivery), self._wiring()),
+            (nonce, name, delivery, event_id(self.installation, port.binding, delivery), self._invitation_wiring()),
         )
 
     def operate(self, args, mark_effect):
@@ -235,23 +254,28 @@ class StudioDesk:
 
     def turn(self, actor, grant, args, mark_effect):
         decision = Decision(require_enum(args["decision"], "decision", set(Decision)))
-        required = ("webhook_event_id", "decision")
+        continuation = Continuation(require_enum(args.get("continuation"), "continuation", set(Continuation)))
+        required = ("webhook_event_id", "decision", "continuation")
         with self.store.transaction():
             row = self._authorize(grant)
-            following = args.get("next_role")
-            if "next_role" in args:
+            following = None
+            if continuation == Continuation.INVITE:
                 if not row["handoff"]:
-                    raise Refusal("studio_manual", "Only the operator can offer the next turn")
+                    raise Refusal("studio_manual", "Only the operator can offer the next turn. Use finish.")
+                if "next_role" not in args:
+                    raise Refusal("invalid_fields", "Invite requires next_role from the cue. To stop, use finish.")
+                following = args["next_role"]
                 self._port(following)
+                required += ("next_role",)
 
             text = cue = None
             if decision == Decision.PASS:
-                fields(args, required, ("next_role",))
+                fields(args, required)
             elif decision == Decision.NOTE:
-                fields(args, (*required, "text"), ("next_role",))
+                fields(args, (*required, "text"))
                 text = plain(args["text"], 600)
             else:
-                fields(args, (*required, "text", "consent"), ("next_role", "backchannel"))
+                fields(args, (*required, "text", "consent"), ("backchannel",))
                 if not require_bool(args["consent"], "consent"):
                     raise Refusal("studio_consent", "Speaking requires consent to private rehearsal")
                 text = spoken(args["text"], 80)
@@ -262,6 +286,18 @@ class StudioDesk:
                     cue = {"text": spoken(raw["text"], 80), "at_ms": require_int(
                         raw["at_ms"], "at_ms", minimum=0, maximum=MAX_WIRE_INT)}
 
+            # Keep the invitation open for the recipient. Production directions
+            # may describe a voice, but they are not dialogue or a shared note.
+            if text is not None:
+                speech = self.air.config.station.speech.get(actor)
+                directions = (self._port(row["role"]).direction, speech.direction if speech else None)
+                if _copies_direction(text, directions) or (cue and _copies_direction(cue["text"], directions)):
+                    raise Refusal(
+                        "studio_direction",
+                        "Private direction copied verbatim. This invitation is still open. "
+                        "Respond to the topic in your own words or pass using the same webhook_event_id.",
+                    )
+
             self._retire(row)
             self.db.execute(
                 """INSERT INTO radio_studio_turns(role,actor,decision,text,backchannel,next_role)
@@ -271,4 +307,4 @@ class StudioDesk:
             if following is not None:
                 self._invite(following)
             mark_effect()
-        return {"decision": decision, "next_role": following}
+        return {"invitation_closed": True, "decision": decision, "continuation": continuation, "next_role": following}

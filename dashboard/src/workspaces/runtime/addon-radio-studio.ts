@@ -18,7 +18,7 @@ const invitation = {
   pending: 'Patchbay로 초대를 보내는 중',
   retained: '신호 접수 · 응답 대기 중',
   failed: '전달 실패 · 배선을 확인하고 중단한 뒤 다시 초대하세요.',
-  changed: '역할 구성이 달라졌습니다. 중단한 뒤 다시 초대하세요.',
+  changed: '역할이나 말투 지시가 달라졌습니다. 중단한 뒤 다시 초대하세요.',
 }
 const choice = { note: '제작 메모', speak: '발언', pass: '패스' }
 
@@ -162,7 +162,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
         ${!pending && installed.length > 0 && html`
           <fieldset className="rv-form rs-direct" disabled=${busy || mixing || !!issue || erase}>
             ${!state.studio_id && html`<label>기획과 주제
-              <textarea rows=${3} maxLength=${600} value=${topic} placeholder="지금 함께 이야기하고 싶은 것을 적어 주세요."
+              <textarea rows=${3} maxLength=${600} value=${topic} placeholder="무엇이 궁금한가요? 누구의 관점을 듣고 무엇을 알게 되면 마칠지 적어 주세요."
                 onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => setTopic(e.currentTarget.value)} />
             </label>`}
             <label>초대할 역할
@@ -178,7 +178,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
               Keeper가 다음 역할을 계속 초대할 수 있게 허용
             </label>
             <div className="rv-actions">
-              <p className="rv-hint">${handoff ? 'Keeper가 끝내거나 운영자가 중단할 때까지 호출 비용이 누적될 수 있습니다.'
+              <p className="rv-hint">${handoff ? '배선하지 않은 역할도 초대할 수 있습니다. 모든 역할의 연결을 확인하세요. 중단하거나 대화가 끝날 때까지 호출 비용이 누적될 수 있습니다.'
                 : '초대받은 Keeper의 모델 호출 비용이 발생할 수 있습니다.'}</p>
               <button type="button" className="rv-save" onClick=${invite} disabled=${!selected || (!state.studio_id && !topic.trim())}>
                 ${state.studio_id ? '다음 역할 초대' : '기획 시작'}

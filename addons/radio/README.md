@@ -1237,27 +1237,43 @@ writes to the programme queue.
    exclude_actor = false
    ```
 
-4. Enter a brief, choose any starting role and press **기획 시작**. The operator tool
+4. In the brief, describe what you want to find out, whose perspective would help and
+   what would resolve the question. Each Keeper interprets that brief. A model may repeat
+   itself or keep inviting others. Choose a starting role and press **기획 시작**. The operator tool
    `radio_studio` supports `status`, `start`, `invite`, `stop` and `clear`. Use the current
    `revision` for edits and `studio_id` for stop. Each manual invitation has a fresh stop
    handle. To change an outstanding invitation, stop it and invite again after rewiring.
    The operator chooses the next role by default. Enabling `handoff` lets recipients
-   keep inviting roles until they finish or the operator selects **초대 중단**. Closing the
-   page leaves invitations active and further Keeper calls can incur charges.
+   keep inviting roles until they finish or the operator selects **초대 중단**.
+   Every installed role can be offered. Check that each output has a cable and a recipient
+   before enabling handoff. Closing the page leaves invitations active and further Keeper
+   calls can incur charges.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
    The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
    once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
    Only the recipient can read the brief for that invitation. They can consent to a line,
-   share a silent production note or pass. With handoff enabled they can choose a `next_role`
-   from the offered roles, including their own. Omitting it ends the exchange.
+   share a silent production note or pass. A verbatim copy of the current role or speaker
+   direction anywhere in a line, reaction or note is refused. Matching uses the whole private
+   value after whitespace normalization. Move general style cues that may occur in dialogue
+   from `direction` to the **말투 · 사투리** (`dialect`) field. The recipient can retry
+   or pass on the same invitation. After changing a speaker direction, stop the pending invitation
+   and invite again. Voice route changes alone leave the invitation intact.
+   Each response, even a pass, requires an explicit `continuation`. With handoff enabled, choose
+   `invite` and a `next_role` from the offered roles, including your own. To end the exchange or
+   when handoff is disabled, send `finish` and omit `next_role`. A missing or inconsistent choice
+   leaves the invitation open without recording anything. Neither the wording nor the number of
+   turns determines who is invited.
 6. After invitations settle, load earlier entries and assign any missing voice profiles for
    this audition. **대화 합성** renders the consented lines. It uses the first available route
    in each saved plan, asks before using potentially paid routes and stops on failure.
    Each clip uses the current rehearsal revision and turn ID. A submitted call can still cost
    money if the operator stops or the reaction is too long to fit. A transient read failure
    can retry the approved preview ID without resending the line. **청음 믹서** adjusts levels
-   and individual reactions locally. Save the WAV before closing the panel. **이번 기획 지우기**
+   and individual reactions locally. When two lines meet at digital silence, **발언 사이 무음**
+   caps that gap in milliseconds. Apply the mix to hear it. Moving the slider all the way right
+   restores the original gaps. Pauses inside each line and overlapping reactions stay intact.
+   Save the WAV before closing the panel. **이번 기획 지우기**
    clears the studio's saved brief and transcript. Keeper histories and downloaded files
    remain separate.
 

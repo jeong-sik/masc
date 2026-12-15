@@ -2153,7 +2153,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const outputs = usePresetOutputs(
     showPresetSheet && props.isAdmin ? activePreset : null, snapshot?.availableAddons ?? [],
-    epoch, saving, () => setPresetChoices(new Map()),
+    epoch, saving, groups => setPresetChoices(previous =>
+      new Map([...previous].filter(([, group]) => groups.has(group)))),
   )
   const outputBlocked = bindingPreview && (!outputs?.patch || outputs.stale)
   const personal = (name: string) => bindingPreview && props.personalKeepers?.has(name)

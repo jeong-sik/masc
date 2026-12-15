@@ -21,8 +21,10 @@ import { Webhook, Zap } from 'lucide-react'
 import {
   fetchLaneAddonWebhooks,
   isDynamicWebhookPackage,
+  POKE_ARMED_LABEL,
   pokeInboundWebhook,
   pokeReceiptLabel,
+  webhookSelectionKey,
   signalTransportForBinding,
   protocolShortLabel,
   signalTransportLabelForPort,
@@ -870,6 +872,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [props.isAdmin, practice])
 
   const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
+  // The poke button one more press sends. See pressCanvasPoke.
+  const [armedPoke, setArmedPoke] = useState<{
+    key: string
+    source: string
+    button: HTMLButtonElement
+  } | null>(null)
+  const canvasPokeArmedKey = armedPoke?.key ?? null
+  // Removing a focused control need not fire blur. A refresh can also
+  // reuse that control for a different output under the same binding ID.
+  useLayoutEffect(() => {
+    if (armedPoke && (!armedPoke.button.isConnected || armedPoke.button.disabled
+      || !webhookDecls.some(decl => webhookSelectionKey(decl) === armedPoke.source))) setArmedPoke(null)
+  })
   const canvasPokeGenRef = useRef(0)
   const canvasPokeInFlightRef = useRef(false)
 
@@ -884,6 +899,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
+      setArmedPoke(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) {
         setWebhookInventory({ declarations: [], complete: false, id: 0 })
@@ -898,6 +914,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
+      setArmedPoke(null)
       setWebhookDrawerOpen(false)
     }
   }, [canMutateWebhooks])
@@ -909,6 +926,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
+      setArmedPoke(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) {
         setWebhookInventory({ declarations: [], complete: false, id: 0 })
@@ -1287,6 +1305,31 @@ export function PatchbayRack(input: PatchbayRackProps) {
       }
     }
   }, [props.isAdmin, props.canWrite, practice, activePresetId, activeWalkthroughId, rereads])
+
+  // A test signal reaches the active patch and can start a Keeper's work, so
+  // the first press of a poke button only arms it and the second one sends.
+  // `clickCount` is the click's `detail`: the second click of a double click
+  // is the same press, so it neither arms nor sends.
+  const pressCanvasPoke = useCallback((
+    decl: WebhookDeclarationInventory,
+    binding: WebhookBindingInventory,
+    clickCount: number,
+    button: HTMLButtonElement,
+  ) => {
+    if (clickCount > 1) return
+    const pokeKey = `${decl.installationId}:${binding.id}`
+    const source = webhookSelectionKey(decl)
+    if (armedPoke?.key !== pokeKey || armedPoke.source !== source || armedPoke.button !== button) {
+      setArmedPoke({ key: pokeKey, source, button })
+      return
+    }
+    setArmedPoke(null)
+    void handleCanvasPoke(decl, binding)
+  }, [armedPoke, handleCanvasPoke])
+
+  const disarmCanvasPoke = useCallback((pokeKey: string) => {
+    setArmedPoke(armed => armed?.key === pokeKey ? null : armed)
+  }, [])
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
@@ -3887,6 +3930,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 .map((readyBinding, _idx, arr) => {
                   const pokeKey = `${webhookDecl.installationId}:${readyBinding.id}`
                   const isPoking = canvasPokeBusyKey === pokeKey
+                  const isArmed = canvasPokeArmedKey === pokeKey
                   return html`
                     <button
                       key=${readyBinding.id}
@@ -3895,13 +3939,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       data-testid=${`pb-canvas-poke-${webhookDecl.installationId}-${readyBinding.id}`}
                       disabled=${canvasPokeBusyKey !== null}
                       title=${`${readyBinding.id} (out.${readyBinding.port}) 테스트 · 활성 패치에서 실제 작업이 시작될 수 있습니다`}
+                      onMouseDown=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                        // Safari clears focus when a button is pressed, which would
+                        // disarm it before the click that should send. The press
+                        // leaves focus alone, and the click focuses the button.
+                        e.preventDefault()
+                      }}
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         e.stopPropagation()
-                        void handleCanvasPoke(webhookDecl, readyBinding)
+                        e.currentTarget.focus({ preventScroll: true })
+                        pressCanvasPoke(webhookDecl, readyBinding, e.detail, e.currentTarget)
                       }}
+                      onKeyDown=${preventRepeatedEnter}
+                      onBlur=${() => disarmCanvasPoke(pokeKey)}
                     >
                       <${Zap} size=${11} aria-hidden="true" />
-                      ${isPoking ? '전송 중...' : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
+                      ${isPoking ? '전송 중...' : isArmed ? POKE_ARMED_LABEL : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
                     </button>
                   `
                 })}
@@ -6215,8 +6268,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onOpenWebhookDrawer=${canMutateWebhooks
             ? (installationId: string) => openWebhookDrawer(installationId, 'webhooks')
             : undefined}
-          onPokeWebhook=${canMutateWebhooks ? handleCanvasPoke : undefined}
+          onPokeWebhook=${canMutateWebhooks ? pressCanvasPoke : undefined}
           pokingWebhookKey=${canvasPokeBusyKey}
+          armedPokeWebhookKey=${canvasPokeArmedKey}
+          onPokeWebhookBlur=${disarmCanvasPoke}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
               ? '프리셋 미리보기에서는 선반에서 이어요.'

@@ -11,7 +11,7 @@ import type { ApiError } from '../../core/transport'
 import { patchbayPath, patchbayTriggerSetupPath, patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from './patchbay-model'
-import type { PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
 import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
@@ -121,15 +121,15 @@ const snapshotWithWebhook: PatchbaySnapshot = {
 
 // A successful declaration save is followed by a real inventory refresh.
 // Returning the default 404 here tells the rack the installation is gone.
-function savedUdpInventory(revision: string) {
+function savedUdpInventory(revision: string, port = 'udp') {
   return jsonResponse({ complete: true, declarations: [{
     installation_id: 'webhook', run_id: 'ops', package_id: 'webhook', file_name: 'webhook.toml',
     source_path: multiPortWebhookDecl.sourcePath, source_revision: revision, enabled: true,
     operator_authority: true, forbids_binding_sources: true, forbids_binding_records: true,
-    available_outputs: ['udp'], available_actions: [], bindings: [{
-      id: 'udp-in', direction: 'inbound', port: 'udp', identity: { kind: 'installation' },
+    available_outputs: [port], available_actions: [], bindings: [{
+      id: 'udp-in', direction: 'inbound', port, identity: { kind: 'installation' },
       protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/webhook/udp-in',
-      patchbay_jack: 'addon:ops/webhook.out.udp', secret_name: 'udp-in_key',
+      patchbay_jack: 'addon:ops/webhook.out.' + port, secret_name: 'udp-in_key',
       timestamp_tolerance_seconds: null, credential_status: 'ready', can_provision: true,
     }],
   }] })
@@ -541,7 +541,58 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
   })
 
-  it('pokes a ready inbound webhook directly from the Patchbay canvas strip card in 1 click', async () => {
+  it.each(['replace', 'remove', 'unchanged'])('confirms only the binding still shown after an inventory refresh (%s)', async mode => {
+    const calls: Record<string, unknown>[] = []
+    let revision = 'a'.repeat(64)
+    let port = 'udp'
+    let present = true
+    let reads = 0
+    vi.spyOn(defaultPatchbayTransport, 'loadSnapshot').mockResolvedValue(ok(snapshotWithWebhook))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/webhooks')) {
+        reads++
+        return present ? savedUdpInventory(revision, port) : jsonResponse({ complete: true, declarations: [] })
+      }
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        calls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'example', delivery_id: 'mock', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const rack = (token: number) => html`<${PatchbayRack} isAdmin=${true} canWrite=${true}
+      initialSnapshot=${snapshotWithWebhook} refreshToken=${token} />`
+    const view = render(rack(1))
+    const id = 'pb-canvas-poke-webhook-udp-in'
+    const initial = await view.findByTestId(id)
+    const press = async (button: HTMLElement) => act(async () => { fireEvent.click(button, { detail: 1 }) })
+    await press(initial)
+    expect(calls).toHaveLength(0)
+    expect(document.activeElement).toBe(initial)
+    if (mode === 'remove') {
+      present = false
+      await act(async () => view.rerender(rack(2)))
+      await vi.waitFor(() => expect(view.queryByTestId(id)).toBeNull())
+      present = true
+    }
+    if (mode === 'replace') {
+      revision = 'b'.repeat(64)
+      port = 'midi'
+    }
+    await act(async () => view.rerender(rack(3)))
+    await vi.waitFor(() => expect(reads).toBe(mode === 'remove' ? 3 : 2))
+    const current = await view.findByTestId(id)
+    expect(current.title).toContain('out.' + port)
+    await press(current)
+    if (mode !== 'unchanged') {
+      expect(calls).toHaveLength(0)
+      await press(current)
+    }
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ expected_source_revision: revision })
+  })
+
+  it('pokes a ready inbound webhook from the Patchbay canvas strip card on the second press', async () => {
     const pokeCalls: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -567,11 +618,63 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => {
       fireEvent.click(pokeBtn)
     })
+    // The first press only arms the signal, and holds focus so leaving the button can disarm it.
+    expect(pokeCalls).toHaveLength(0)
+    expect(document.activeElement).toBe(pokeBtn)
+    await act(async () => {
+      fireEvent.click(pokeBtn)
+    })
 
     expect(pokeCalls).toHaveLength(1)
     expect(pokeCalls[0]?.installation_id).toBe('webhook')
     expect(pokeCalls[0]?.binding_id).toBe('gh-pr')
     expect((pokeCalls[0]?.payload as Record<string, unknown>)?.source).toBe('patchbay_canvas')
+  })
+
+  it('sends no test signal on a double click or after focus leaves the armed button', async () => {
+    const pokeCalls: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'evt-canvas-2', delivery_id: 'poke-canvas-2', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayRack}
+        isAdmin=${true}
+        canWrite=${true}
+        transport=${makeStubTransport()}
+        initialSnapshot=${snapshotWithWebhook}
+        initialWebhookDeclarations=${[multiPortWebhookDecl]}
+      />
+    `)
+    const pokeBtn = view.getByTestId('pb-canvas-poke-webhook-gh-pr')
+
+    // A double click is one press: its second click neither arms nor sends.
+    await act(async () => { fireEvent.click(pokeBtn, { detail: 1 }) })
+    await act(async () => { fireEvent.click(pokeBtn, { detail: 2 }) })
+    expect(pokeCalls).toHaveLength(0)
+
+    // Focus leaving the armed button disarms it, so the next press arms again.
+    await act(async () => { fireEvent.blur(pokeBtn) })
+    await act(async () => { fireEvent.click(pokeBtn, { detail: 1 }) })
+    expect(pokeCalls).toHaveLength(0)
+
+    await act(async () => { fireEvent.click(pokeBtn, { detail: 1 }) })
+    expect(pokeCalls).toHaveLength(1)
+
+    // A held Enter repeats its keydown; a repeat does not press the button again.
+    const heldEnter = createEvent.keyDown(pokeBtn, { key: 'Enter', repeat: true })
+    fireEvent(pokeBtn, heldEnter)
+    expect(heldEnter.defaultPrevented).toBe(true)
+
+    // Safari clears focus on mousedown, which would disarm the button between
+    // its two presses. The press leaves focus where it is.
+    const press = createEvent.mouseDown(pokeBtn)
+    fireEvent(pokeBtn, press)
+    expect(press.defaultPrevented).toBe(true)
   })
 
   it('keeps wizard choices and presets aligned with each registered protocol and its directions', () => {
@@ -2857,6 +2960,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       />
     `)
     await act(async () => { fireEvent.click(view.getByTestId('pb-canvas-poke-webhook-git-watch')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-canvas-poke-webhook-git-watch')) })
     expect(pokeCalls.map((request) => request.payload.trigger_kind)).toEqual(['git_watch'])
     expect(view.container.querySelector('.pb-pulse-packet')).toBeNull()
   })
@@ -2908,9 +3012,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       loadSnapshot: vi.fn(async () => ok(makeLiveSnapshot())),
     }
 
+    let stagePokes = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        stagePokes += 1
         return jsonResponse({ event_id: 'evt-stage-poke', delivery_id: 'del-stage-poke', state: 'retained' }, 202)
       }
       return jsonResponse({}, 404)
@@ -2937,6 +3043,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         />
       `)
 
+      // Removing the shelf need not dispatch blur. Its first press cannot
+      // confirm a new button for the same binding in the stage view.
+      await act(async () => { fireEvent.click(view.getByTestId('pb-canvas-poke-webhook-gh-pr')) })
       // Switch to Stage view (`신호 단`). Initial load must NOT invent a false pulse.
       const stageBtn = Array.from(view.container.querySelectorAll('button')).find(
         (btn) => btn.textContent?.trim() === '신호 단',
@@ -2967,9 +3076,21 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       try {
-        await act(async () => {
-          fireEvent.click(view.getByTestId('pb-stage-poke-webhook-gh-pr'))
-        })
+        const stagePoke = () => view.getByTestId('pb-stage-poke-webhook-gh-pr')
+        await act(async () => { fireEvent.click(stagePoke()) })
+        expect(stagePokes).toBe(0)
+        await act(async () => { fireEvent.blur(stagePoke()) })
+        await act(async () => { fireEvent.click(stagePoke()) })
+        expect(stagePokes).toBe(0)
+        expect(document.activeElement).toBe(stagePoke())
+        const heldEnter = createEvent.keyDown(stagePoke(), { key: 'Enter', repeat: true })
+        fireEvent(stagePoke(), heldEnter)
+        expect(heldEnter.defaultPrevented).toBe(true)
+        const press = createEvent.mouseDown(stagePoke())
+        fireEvent(stagePoke(), press)
+        expect(press.defaultPrevented).toBe(true)
+        await act(async () => { fireEvent.click(stagePoke()) })
+        expect(stagePokes).toBe(1)
         expect(transport.loadSnapshot).toHaveBeenCalled()
         expect(wire().dataset.pulsing).toBe('false')
         expect(card().dataset.pulsed).toBe('false')

@@ -7,14 +7,24 @@
  * from the answer, so this file holds no copy of the layout rules.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'
 import {
   isDynamicWebhookPackage,
+  POKE_ARMED_LABEL,
   protocolShortLabel,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
@@ -91,10 +101,20 @@ export interface PatchbayStageViewProps {
   readonly webhookByAddress?: ReadonlyMap<string, WebhookDeclarationInventory>
   /** Open the inline Patchbay Webhook drawer focused on an installation. */
   readonly onOpenWebhookDrawer?: (installationId: string) => void
-  /** Directly poke a ready inbound Webhook/Signal binding from a stage card. */
-  readonly onPokeWebhook?: (decl: WebhookDeclarationInventory, binding: WebhookBindingInventory) => void | Promise<void>
+  /** Press a ready inbound Webhook/Signal binding's poke button on a stage card.
+   *  `clickCount` is the click's `detail`, 0 for a key press. */
+  readonly onPokeWebhook?: (
+    decl: WebhookDeclarationInventory,
+    binding: WebhookBindingInventory,
+    clickCount: number,
+    button: HTMLButtonElement,
+  ) => void | Promise<void>
   /** Active `installationId:bindingId` currently being poked from the canvas. */
   readonly pokingWebhookKey?: string | null
+  /** The `installationId:bindingId` whose next press sends the test signal. */
+  readonly armedPokeWebhookKey?: string | null
+  /** Focus left the poke button with this `installationId:bindingId`. */
+  readonly onPokeWebhookBlur?: (pokeKey: string) => void
 }
 
 /** The modules a reader can put on the rack, in the order the drawer lists
@@ -498,6 +518,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 .map((readyBinding, _idx, arr) => {
                   const pokeKey = `${webhookDecl.installationId}:${readyBinding.id}`
                   const isPoking = props.pokingWebhookKey === pokeKey
+                  const isArmed = props.armedPokeWebhookKey === pokeKey
                   return html`
                     <button
                       key=${readyBinding.id}
@@ -506,9 +527,20 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                       data-testid=${`pb-stage-poke-${webhookDecl.installationId}-${readyBinding.id}`}
                       disabled=${drawn?.behind || props.pokingWebhookKey != null}
                       title=${`${readyBinding.id} (out.${readyBinding.port}) 테스트 · 활성 패치에서 실제 작업이 시작될 수 있습니다`}
-                      onClick=${() => void props.onPokeWebhook?.(webhookDecl, readyBinding)}
+                      onMouseDown=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                        // Safari clears focus when a button is pressed, which would
+                        // disarm it before the click that should send. The press
+                        // leaves focus alone, and the click focuses the button.
+                        e.preventDefault()
+                      }}
+                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                        e.currentTarget.focus({ preventScroll: true })
+                        void props.onPokeWebhook?.(webhookDecl, readyBinding, e.detail, e.currentTarget)
+                      }}
+                      onKeyDown=${preventRepeatedEnter}
+                      onBlur=${() => props.onPokeWebhookBlur?.(pokeKey)}
                     >
-                      <${Zap} size=${11} aria-hidden="true" /> ${isPoking ? '전송 중…' : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
+                      <${Zap} size=${11} aria-hidden="true" /> ${isPoking ? '전송 중…' : isArmed ? POKE_ARMED_LABEL : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
                     </button>
                   `
                 })}

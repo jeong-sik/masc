@@ -191,6 +191,20 @@ class StudioDesk:
             mark_effect()
         return self._status({})
 
+    def preview_text(self, ref, *, backchannel: bool):
+        """Resolve consented words for a single preview, on the worker loop before accepting it."""
+        fields(ref, ("revision", "turn_id"))
+        row = self._row()
+        if not row["studio_id"] or row["delivery_id"] or token(ref["revision"]) != self._revision(row):
+            raise Refusal("studio_changed", "Read the settled rehearsal before auditioning it")
+        turn = self.db.execute(
+            "SELECT text,backchannel FROM radio_studio_turns WHERE id=? AND decision=?",
+            (require_int(ref["turn_id"], "turn_id", minimum=1, maximum=MAX_WIRE_INT), Decision.SPEAK),
+        ).fetchone()
+        if not turn or (backchannel and not turn["backchannel"]):
+            raise Refusal("studio_no_audio", "This turn has no such recording to preview")
+        return json.loads(turn["backchannel"])["text"] if backchannel else turn["text"]
+
     def _authorize(self, grant):
         row = self._row()
         if not grant or grant != row["event_id"] or not self.current(row["delivery_id"]):

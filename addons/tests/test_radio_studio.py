@@ -18,6 +18,7 @@ from patchbay_signal import event_id
 from radio_mcp import frame_bytes, serve_frames
 from search import TrackSearcher
 from store import RadioStore
+from voice import DialogueVoices, VoiceSynthesizer
 from worker import RadioWorker, pump_signals_once
 
 
@@ -336,6 +337,42 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.run_tool(action="invite", role="window", revision=stopped["revision"])
         await self.run_tool(action="stop", studio_id=start["studio_id"], reject=True)
         self.event("window")
+
+    async def test_previews_resolve_only_consented_audio_in_the_current_stopped_take(self):
+        self.air.dialogue_voice = DialogueVoices(self.config, "runtime", audio_dir=self.store.audio_dir,
+                                                 voices_path=self.config.voices_path)
+        revision = (await self.run_tool(tool="radio_voices", action="status"))["revision"]
+        await self.start(handoff=True)
+        await self.run_tool("a", tool="radio_studio_turn", grant=self.event("window"), decision="note",
+                            text="편집 참고", next_role="old-records")
+        await self.run_tool("b", tool="radio_studio_turn", grant=self.event("old-records"), decision="speak",
+                            text="어디서 들었어요?", consent=True, next_role="window")
+        waiting = await self.status()
+        await self.run_tool("c", tool="radio_studio_turn", grant=self.event("window"), decision="speak",
+                            text="마지막 줄이요.", consent=True, backchannel={"at_ms": 20, "text": "아!"})
+        take = await self.status()
+        note, first, second = take["turns"]
+
+        async def preview(turn, *, state=take, reject=False, **kwargs):
+            return await self.run_tool(tool="radio_voices", action="preview", revision=revision,
+                                       speaker="on-air", route={"model": "runtime"}, allow_paid=True,
+                                       studio_line={"revision": state["revision"], "turn_id": turn["id"]},
+                                       reject=reject, **kwargs)
+
+        with patch.object(VoiceSynthesizer, "_synthesize_sync", return_value=(None, 0)) as voice:
+            await preview(note, reject=True)
+            await preview(first, backchannel=True, reject=True)
+            await preview(second, text="다른 말", reject=True)
+            await preview(first, state=waiting, reject=True)
+            voice.assert_not_called()
+            await preview(first)
+            await self.worker._voice_desk._preview
+            await preview(second, backchannel=True)
+            await self.worker._voice_desk._preview
+            await self.run_tool(action="clear", revision=take["revision"])
+            await preview(second, reject=True)
+            self.assertEqual([call.args[1] for call in voice.call_args_list], ["어디서 들었어요?", "아!"])
+        self.assertEqual((await self.run_tool(tool="radio_voices", action="status"))["revision"], revision)
 
     async def test_large_catalog_survives_mutations_and_each_role_page_fits_the_mcp_frame(self):
         self.path.write_text(STATION+"".join(f'[studio.r{i:04d}]\nlabel="{"한"*80}"\n' for i in range(1750)))

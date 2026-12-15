@@ -531,6 +531,7 @@ TOOL_SPECS = {
             "speaker": STR, "profile": SPEECH_PROFILE, "revision": STR, "route": VOICE_ROUTE,
             "text": {**STR, "maxLength": 80},
             "allow_paid": BOOL, "backchannel": BOOL, "preview_id": STR,
+            "studio_line": closed({"revision": STR, "turn_id": STUDIO_CURSOR}, ("revision", "turn_id")),
         }, ("action",)),
     ),
     "radio_configure": (
@@ -2428,6 +2429,13 @@ class RadioWorker:
                 return self._handle_shifts(actor, args, mark_effect)
 
             case "radio_voices":
+                if "studio_line" in args:
+                    if args["action"] != "preview" or "text" in args:
+                        raise Refusal("invalid_fields", "Preview either a studio line or custom text")
+                    args = dict(args)
+                    args["text"] = self.air.studio.preview_text(
+                        args.pop("studio_line"), backchannel=require_bool(args.get("backchannel", False), "backchannel")
+                    )
                 if self._voice_desk is None:
                     self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice, self.max_reply_bytes)
                     self.store.register_close(self._voice_desk.close)

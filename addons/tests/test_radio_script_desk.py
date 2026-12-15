@@ -5381,6 +5381,17 @@ frequency = "FM 98.7"
         self.store.fail_signal(draft["delivery"]["delivery_id"], self.now, terminal="rejected")
         self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
 
+    async def test_review_window_does_not_wait_on_a_failed_revision_request(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        decision = await self.review(EDITOR, **answer, decision="revise", feedback="그날의 일을 알려 주세요.")
+        self.store.fail_signal(decision["delivery"]["delivery_id"], self.now, terminal="rejected")
+        await self.next_daily_item()
+        closed = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(closed["state"], "withdrawn")
+        self.assertEqual(self.store.get_segment(closed["ask_segment_id"])["status"], "cancelled")
+
     async def test_review_window_releases_when_the_review_route_disappears(self):
         ask = await self.review_invitation()
         self.review_window()
@@ -5402,7 +5413,13 @@ frequency = "FM 98.7"
         await self.call("host-b", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
                         consent=True, submit_for_review=True, text="기타 소리요.")
         await self.next_daily_item()
-        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        pending = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(pending["state"], "open")
+        question = self.store.get_segment(pending["ask_segment_id"])
+        self.now = question["created_at"] + 120
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        self.assertEqual(self.store.get_segment(question["id"])["status"], "cancelled")
 
     async def test_review_window_cannot_wait_for_a_retry_after_the_handover_cut(self):
         self.now = _kst_ts(23, 52)

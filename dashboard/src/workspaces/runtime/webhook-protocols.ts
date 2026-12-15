@@ -63,10 +63,10 @@ const catalog = {
   },
   slack_v1: {
     id: 'wh-slack',
-    label: 'Slack 채널 알림 / Events API',
-    summary: 'Keeper 결과를 Slack 채널로 바로 보내거나(발신), Slack 멘션·메시지로 깨울 수 있습니다(수신).',
+    label: 'Slack 채널 알림 · 이벤트 · 명령 · 버튼',
+    summary: '채널로 알림을 보내거나 멘션, 슬래시 명령, 버튼 클릭을 받아 Keeper를 실행합니다.',
     popular: true,
-    keywords: ['slack', '슬랙', '알림', '멘션', 'incoming webhook', 'events api'],
+    keywords: ['slack', '슬랙', '알림', '멘션', 'incoming webhook', 'events api', 'slash', 'command', 'button', 'block_actions', '슬래시', '명령', '버튼', '상호작용'],
     defaultDirection: 'outbound',
     inboundId: 'slack-events',
     keyMode: 'issued',
@@ -84,7 +84,10 @@ const catalog = {
     suggestedInboundPort: 'slack_event',
     suggestedOutboundPort: 'notify_slack',
     setupSteps: [
-      'Slack App → Event Subscriptions → Request URL 에 아래 수신 주소를 넣고 Signing Secret 을 키로 저장하세요 (url_verification 자동 응답).',
+      'Slack 앱의 Signing Secret을 키로 저장하고 아래 수신 주소를 복사하세요.',
+      '멘션과 메시지는 Event Subscriptions의 Request URL에 등록하세요. 주소 확인에 자동 응답합니다.',
+      '명령은 Slash Commands에서 원하는 명령의 Request URL을, 버튼은 Interactivity & Shortcuts의 Request URL을 설정하세요.',
+      '명령과 버튼은 수신을 확인하면 빈 응답을 보냅니다. 채널에 답하려면 별도 발신 연결을 사용하세요.',
     ],
   },
   discord_v1: {

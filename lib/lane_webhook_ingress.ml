@@ -8,6 +8,7 @@ type error =
 type receipt = { event_id : string; acceptance : S.acceptance }
 type http_receipt =
   | Event_retained of receipt
+  | Slack_acknowledged of receipt
   | Challenge_response of Yojson.Safe.t
 
 let binding_error = function
@@ -97,11 +98,14 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
       External_activity_capture.webhook ~base_path ~connection
         ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
       after_commit row;
-      Ok (Event_retained {event_id=row.event_id;acceptance})
+      let receipt = {event_id=row.event_id;acceptance} in
+      if Lane_webhook_wire.slack_form ~protocol:connection.protocol ~body
+      then Ok (Slack_acknowledged receipt)
+      else Ok (Event_retained receipt)
 
 let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
   match accept_resolved_http ~allow_challenge:false ~resolve ~after_commit ~config ~now ~headers ~body with
-  | Ok (Event_retained receipt) -> Ok receipt
+  | Ok (Event_retained receipt | Slack_acknowledged receipt) -> Ok receipt
   | Ok (Challenge_response _) -> Error (Invalid_payload "unexpected challenge response")
   | Error _ as err -> err
 

@@ -18,6 +18,7 @@ import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibil
 import { receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
+import { formatPayloadPreview, WebhookOutput } from './connector-webhook-output'
 import './connector-timeline.css'
 
 const outcomes = {
@@ -117,9 +118,9 @@ const WebhookReceiptPanel = memo(function WebhookReceiptPanel({ receiptId }: { r
     return html`<div className="ct-receipt-body ct-receipt-error" role="alert">${state.message}</div>`
   }
   const { data } = state
-  const formatted = JSON.stringify(data.payload, null, 2) ?? 'null'
+  const { full, preview } = formatPayloadPreview(data.payload)
   const copyPayload = () => {
-    void navigator.clipboard?.writeText(formatted).then(
+    void navigator.clipboard?.writeText(full).then(
       () => {
         setCopied(true)
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
@@ -139,7 +140,7 @@ const WebhookReceiptPanel = memo(function WebhookReceiptPanel({ receiptId }: { r
           <${Copy} size=${13} aria-hidden="true" /> ${copied ? '복사됨' : 'JSON 복사'}
         </button>
       </div>
-      <pre className="ct-receipt-json"><code>${formatted}</code></pre>
+      <${WebhookOutput} evidence=${data} preview=${preview} className="ct-receipt-json" />
     </div>
   `
 })
@@ -773,7 +774,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
                 </div>`}
               ${row.flow === 'tool' && (!compact || openTools.has(row.id)) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
               ${receipt?.service === 'webhook' && receipt.receiptId && openReceipts.has(row.id) && html`
-                <${WebhookReceiptPanel} receiptId=${receipt.receiptId} />
+                <${WebhookReceiptPanel} key=${receipt.receiptId} receiptId=${receipt.receiptId} />
               `}
             </article>
           </div>`

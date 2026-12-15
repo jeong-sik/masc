@@ -7,6 +7,7 @@ type error =
 type receipt = { event_id : string; acceptance : Lane_webhook_ingress_store.acceptance }
 type http_receipt =
   | Event_retained of receipt
+  | Slack_acknowledged of receipt
   | Challenge_response of Yojson.Safe.t
 val accept : config:Workspace.config -> installation_id:string -> binding_id:string ->
   headers:(string * string) list -> body:string -> (receipt,error) result

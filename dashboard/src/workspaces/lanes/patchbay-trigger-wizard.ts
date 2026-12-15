@@ -98,7 +98,7 @@ import {
   type WebhookTunnelStatus,
 } from '../runtime/addon-webhooks'
 import { fetchWebhookReceipt, type WebhookReceiptEvidence } from '../keepers/external-activity'
-import { formatPayloadPreview } from './patchbay-trigger-logs'
+import { formatPayloadPreview, WebhookOutput } from '../keepers/connector-webhook-output'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
@@ -3230,7 +3230,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 <${Copy} size=${12} aria-hidden="true" /> JSON 복사
               </button>
             </div>
-            <pre className="pb-receipt-pre"><code>${preview}</code></pre>
+            <${WebhookOutput} evidence=${pokeEvidence} preview=${preview} className="pb-receipt-pre" />
           </div>
         `
       })()}

@@ -40,7 +40,7 @@ function slackSender(row: Row): ConnectorPerson | undefined {
   return { field: 'sender', name, avatar }
 }
 
-function slackMessage(row: Row, envelope: Row | null, transcript = false): ConnectorItem | null {
+export function slackMessage(row: Row, envelope: Row | null, transcript = false): ConnectorItem | null {
   const { excerpt, message } = slackText(row, transcript)
   const sender = slackSender(row)
   const files = Array.isArray(row.files) ? row.files.flatMap(raw => {

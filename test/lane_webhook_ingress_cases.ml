@@ -9,6 +9,12 @@ let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun ch -> output_string ch bytes)
 
+let request_fields headers =
+  let headers =
+    if List.exists (fun (k,_) -> String.lowercase_ascii k = "content-type") headers
+    then headers else ("Content-Type", "application/json") :: headers in
+  headers |> List.map (fun (key,value) -> key ^ ": " ^ value ^ "\r\n") |> String.concat ""
+
 (* Parse the real HTTP/1 wire and dispatch through the same self-authenticated
    route used by the production H1/H2 router; no listening socket is opened. *)
 let request ~router ~meth ~path ~headers ~body =
@@ -18,8 +24,8 @@ let request ~router ~meth ~path ~headers ~body =
     let response = Buffer.create 512 in
     let connection = Httpun.Server_connection.create (fun reqd ->
       H.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
-    let fields = headers |> List.map (fun (key,value) -> key ^ ": " ^ value ^ "\r\n") |> String.concat "" in
-    let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: localhost:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+    let fields = request_fields headers in
+    let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: localhost:8935\r\nConnection: close\r\n%sContent-Length: %d\r\n\r\n%s"
       meth path fields (String.length body) body in
     let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
     ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
@@ -57,9 +63,9 @@ let with_transport ~protocol ~clock ~router use =
           `Stop_daemon);
         let send ~meth ~path ~headers ~body = Eio.Switch.run (fun client ->
           let flow = Eio.Net.connect ~sw:client net addr in
-          let fields = headers |> List.map (fun (key,value) -> key ^ ": " ^ value ^ "\r\n") |> String.concat "" in
+          let fields = request_fields headers in
           Eio.Flow.copy_string (Printf.sprintf
-            "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+            "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n%sContent-Length: %d\r\n\r\n%s"
             meth path host port fields (String.length body) body) flow;
           let reader = Eio.Buf_read.of_flow ~max_size:H.Request.max_body_bytes flow in
           let status = int_of_string (List.nth (String.split_on_char ' ' (Eio.Buf_read.line reader)) 1) in
@@ -121,6 +127,56 @@ let inbox_sql config sql =
   with_inbox_db config (fun db ->
     let rc = Db.exec db sql in
     if not (Db.Rc.is_success rc) then fail (Db.errmsg db))
+
+let check_slack ~send ~url ~key ~now ~admin ~await ~queued =
+  let open Yojson.Safe.Util in
+  let call ?(timestamp=now) ?(headers=[]) ?signed body =
+    let signature = wire Config.Slack_v1 ~key ~delivery_id:"unused"
+      ~body:(Option.value signed ~default:body) ~timestamp in
+    send ~meth:"POST" ~path:url ~headers:(signature @ headers) ~body in
+  let content = ["Content-Type", "application/x-www-form-urlencoded; charset=UTF-8"] in
+  let status, reply = call {|{"type":"url_verification","challenge":"challenge-value"}|} in
+  check int "Events API verification" 200 status;
+  check string "challenge is still echoed" "challenge-value" (Yojson.Safe.from_string reply |> member "challenge" |> to_string);
+  let slash = "token=private&command=%2Fstatus&text=a%2Bb+%26+c%2Cd&team_id=T1&channel_id=C1&user_id=U1&trigger_id=temp&response_url=private" in
+  check int "forms require the declared media type" 400 (fst (call slash));
+  check int "MAC covers exact form encoding" 401 (fst (call ~headers:content ~signed:slash (slash ^ "&x=a")));
+  List.iter (fun body ->
+    check int "reject ambiguous form" 400 (fst (call ~headers:content body)))
+    [slash ^ "&%63ommand=%2Fother"; slash ^ "&payload=%7B%7D"; "command=%2Fx&text=%FF";
+     "command=%2Fx&text=%2"; "payload=%7B%22type%22%3A%22url_verification%22%7D"];
+  let receive ?timestamp body =
+    let status, reply = call ?timestamp ~headers:content body in
+    check int "HTTP 200 after retention" 200 status;
+    check string "no message posted back" "" reply in
+  receive slash;
+  receive ~timestamp:(now+1) slash;
+  await (fun () -> queued () <> []);
+  let original = match queued () with
+    | [id,_,_] -> id
+    | _ -> fail "one command expected" in
+  let payload id =
+    let path = "/api/v1/lane-webhook-receipts/" ^ id in
+    let read suffix = send ~meth:"GET" ~path:(path ^ suffix) ~headers:admin ~body:"" in
+    check int "raw Slack callback credentials stay private" 404 (fst (read "/body"));
+    let status, data = read "" in
+    check int "the operator can read safe fields" 200 status;
+    let result = Yojson.Safe.from_string data |> member "payload" in
+    List.iter (fun name -> check bool name true (member name result = `Null))
+      ["token"; "response_url"; "trigger_id"; "message"; "state"; "bot_access_token"];
+    result in
+  let command = payload original in
+  check string "decoded form text" "a+b & c,d" (member "text" command |> to_string);
+  check string "explicit team" "T1" (member "team_id" command |> to_string);
+  let action = {|{"type":"block_actions","team":null,"user":{"id":"U1","team_id":"OTHER"},"channel":{"id":"C2"},"response_url":"private","bot_access_token":"private","message":{"text":"other"},"actions":[{"type":"button","action_id":"show","block_id":"buttons","action_ts":"1700000000.123","value":"details"}]}|} in
+  receive ("payload=" ^ Uri.pct_encode action);
+  await (fun () -> List.length (queued ()) >= 2);
+  let ids = List.map (fun (id,_,_) -> id) (queued ()) in
+  check int "no extra rows for verification, invalid forms or retry" 2 (List.length ids);
+  let click = payload (List.find (fun id -> id <> original) ids) in
+  check bool "no workspace inferred from the user" true (member "team" click = `Null);
+  check string "channel identity" "C2" (click |> member "channel" |> member "id" |> to_string);
+  check string "button identity" "show" (click |> member "actions" |> index 0 |> member "action_id" |> to_string)
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
@@ -206,6 +262,10 @@ sources=[]
     let id = "stable-provider-id" in
     let body = body_for protocol id payload in
     let now = int_of_float (Time_compat.now ()) in
+    if protocol = Config.Slack_v1 then
+      check_slack ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+        ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
+    else
     let post ?(key=key) ?(timestamp=now) ?(delivery=id) body =
       send ~meth:"POST" ~path:url ~headers:(wire protocol ~key ~delivery_id:delivery ~body ~timestamp) ~body in
     let disabled = "/api/v1/lane-webhooks/" ^ installation ^ "/never-installed" in

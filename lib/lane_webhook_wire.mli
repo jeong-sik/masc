@@ -13,6 +13,10 @@ val authenticate :
 val payload : protocol:Lane_webhook_config.protocol -> body:string -> (Yojson.Safe.t, string) result
 (** Decode the body of a previously authenticated, retained delivery. *)
 
+val slack_form : protocol:Lane_webhook_config.protocol -> body:string -> bool
+(** Slack commands and actions carry credentials in form fields. Keep
+    their raw bytes private and return only a decoded projection. *)
+
 val slack_challenge : protocol:Lane_webhook_config.protocol -> Yojson.Safe.t -> string option
 (** Return the challenge string when an authenticated [Slack_v1] payload is a
     Slack Events API [url_verification] handshake. *)

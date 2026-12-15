@@ -485,6 +485,31 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
 CREATE INDEX IF NOT EXISTS idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
+
+-- One private desk. The current invitation and its wake commit together.
+-- Only the outbox is shared with playout. No rehearsal writes a segment.
+CREATE TABLE IF NOT EXISTS radio_studio (
+    desk INTEGER PRIMARY KEY CHECK(desk=1),
+    nonce TEXT NOT NULL,
+    studio_id TEXT,
+    topic TEXT,
+    handoff INTEGER NOT NULL DEFAULT 0,
+    role TEXT,
+    delivery_id TEXT,
+    event_id TEXT,
+    wiring TEXT
+);
+INSERT OR IGNORE INTO radio_studio(desk,nonce) VALUES(1,lower(hex(randomblob(32))));
+
+CREATE TABLE IF NOT EXISTS radio_studio_turns (
+    id INTEGER PRIMARY KEY,
+    role TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK(decision IN ('speak','note','pass')),
+    text TEXT,
+    backchannel TEXT,
+    next_role TEXT
+);
 """
 
 

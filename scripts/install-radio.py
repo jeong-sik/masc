@@ -71,6 +71,7 @@ PACKAGE_FILES = (
     "station_breaks.py",
     "station_service.py",
     "store.py",
+    "studio_desk.py",
     "traffic.py",
     "voice.py",
     "voice_buffer.py",

@@ -1,15 +1,22 @@
 """Private studio work moves between Patchbay recipients, never onto the air."""
 
+import json
 import sys
 from pathlib import Path
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import _load_script
-from models import MAX_CONFIG_BYTES, StationConfig
+from test_radio_addon import FakeVoice
+from air import AirEngine
+from models import LiveConfig, MAX_CONFIG_BYTES, SignalKind, StationConfig
+from patchbay_signal import event_id
+from search import TrackSearcher
+from store import RadioStore
+from worker import RadioWorker, pump_signals_once
 
 
 STATION = """
@@ -97,3 +104,192 @@ exclude_actor = false
         self.data.write_text(STATION + 'keeper = "someone"\n')
         with self.assertRaises(ValueError):
             StationConfig.load(self.data)
+
+
+class StudioTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.path = self.root / "station.toml"
+        self.path.write_text(STATION)
+        self.path.chmod(0o600)
+        self.boot()
+        self.addAsyncCleanup(self.shutdown)
+
+    def boot(self):
+        self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.root)
+        self.voice = FakeVoice(self.store.audio_dir)
+        self.air = AirEngine(self.store, self.config, self.voice, installation="evening",
+                             wired_outputs={"studio-window", "studio-old-records", "studio-fact-check"})
+        self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store), self.air)
+
+    async def shutdown(self):
+        await self.air.shutdown()
+        self.store.close()
+
+    async def run_tool(self, actor=None, *, tool="radio_studio", grant=None, reject=False, **args):
+        request = {"tool": tool, "arguments": args}
+        if actor:
+            request["caller"] = {"kind": "keeper", "name": actor}
+        if grant:
+            args.setdefault("webhook_event_id", grant)
+            request["webhook_event_id"] = grant
+        reply = await self.worker.call("lane_call" if actor else "lane_operator", request)
+        body = reply["structuredContent"]
+        if actor:
+            self.assertEqual(reply["isError"], reject, body)
+            return body
+        self.assertEqual(body["status"], "failed_before_effect" if reject else "confirmed", body)
+        return body["result"]
+
+    async def status(self, **args):
+        return await self.run_tool(action="status", **args)
+
+    async def start(self, handoff=False):
+        state = await self.status()
+        return await self.run_tool(action="start", revision=state["revision"], role="window",
+                                   topic="무대와 객석에서 다르게 들리는 소리", handoff=handoff)
+
+    def event(self, role):
+        sig, = self.store.due_signals(self.air.clock())
+        self.assertEqual(sig["kind"], SignalKind.STUDIO_CUE)
+        self.assertEqual(sig["binding"], "studio-" + role)
+        self.assertEqual(json.loads(sig["payload_json"]), {})
+        return event_id("evening", sig["binding"], sig["id"])
+
+    async def test_private_handoffs_follow_recipient_choices_across_restart(self):
+        await self.start(handoff=True)
+        first = self.event("window")
+        cue = await self.run_tool("scribe", tool="radio_studio_cue", grant=first)
+        self.assertEqual(cue["direction"], "보고 들은 차이를 좁혀 보기")
+        self.assertNotIn("just for this guest", str(cue))
+        self.assertEqual(cue["turns"], [])
+        await self.run_tool("scribe", tool="radio_studio_turn", grant=first, decision="speak",
+                            text="기타를 못 들었어. 다들 같이 부르지 않았나?", consent=True, next_role="fact-check")
+        second = self.event("fact-check")
+        await self.shutdown()
+        self.boot()
+        self.assertEqual(self.event("fact-check"), second)
+        await self.run_tool("scribe", tool="radio_studio_cue", grant=first, reject=True)
+        cue = await self.run_tool("guest", tool="radio_studio_cue", grant=second)
+        self.assertEqual(cue["my_speech"], {"direction": "just for this guest"})
+        self.assertNotIn("보고 들은 차이를 좁혀 보기", str(cue))
+        self.assertEqual(cue["turns"][0]["actor"], "scribe")
+        await self.run_tool("guest", tool="radio_studio_turn", grant=second, decision="pass", next_role="old-records")
+        third = self.event("old-records")
+        await self.run_tool("alternate", tool="radio_studio_turn", grant=third, decision="speak",
+                            consent=True, text="난 앰프 옆에 있었거든.")
+        take = await self.status()
+        self.assertIsNone(take["pending"])
+        self.assertEqual([t["actor"] for t in take["turns"]], ["scribe", "guest", "alternate"])
+        self.assertEqual([t["decision"] for t in take["turns"]], ["speak", "pass", "speak"])
+        self.assertIsNone(take["turns"][1]["text"])
+        self.assertTrue(all(t["backchannel"] is None for t in take["turns"]))
+        self.assertEqual(self.voice.calls, [])
+        self.assertEqual(self.store.db.execute("select count(*) from segments").fetchone()[0], 0)
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+
+    async def test_only_current_host_authorized_event_has_a_turn(self):
+        await self.start()
+        current = self.event("window")
+        await self.run_tool("on-air", action="status", reject=True)
+        await self.run_tool("guest", tool="radio_studio_cue", webhook_event_id=current, reject=True)
+        await self.run_tool("guest", tool="radio_studio_cue", grant="webhook:" + "0"*64, reject=True)
+        await self.run_tool("guest", tool="radio_studio_cue", grant=current, webhook_event_id="wrong", reject=True)
+        await self.run_tool("guest", tool="radio_scripts", grant=current, reject=True)
+        await self.run_tool(tool="radio_studio_turn", webhook_event_id=current, decision="pass", reject=True)
+        for args in ({"decision": "speak", "text": "말할게."},
+                     {"decision": "pass", "text": "전달해 줘."},
+                     {"decision": "pass", "next_role": "old-records"},
+                     {"decision": "speak", "consent": True, "text": "먼저요.",
+                      "backchannel": {"text": "어?", "at_ms": 0}}):
+            await self.run_tool("guest", tool="radio_studio_turn", grant=current, reject=True, **args)
+        await self.run_tool("guest", tool="radio_studio_turn", grant=current, decision="pass")
+        await self.run_tool("alternate", tool="radio_studio_turn", grant=current, decision="pass", reject=True)
+        self.assertEqual(len((await self.status())["turns"]), 1)
+
+    async def test_cancel_then_rewire_retains_copy_and_revokes_the_old_invitation(self):
+        empty = await self.status()
+        await self.start(handoff=True)
+        first = self.event("window")
+        await self.run_tool("a", tool="radio_studio_turn", grant=first, decision="speak", text="어떻게 생각해?",
+                            consent=True, next_role="old-records")
+        outdated = self.event("old-records")
+        waiting = await self.status()
+        await self.run_tool(action="stop", studio_id=waiting["studio_id"])
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        state = await self.status()
+        await self.run_tool(action="invite", role="old-records", revision=empty["revision"], reject=True)
+        await self.run_tool(action="invite", role="old-records", revision=state["revision"])
+        new = self.event("old-records")
+        self.assertNotEqual(new, outdated)
+        await self.run_tool("old", tool="radio_studio_turn", grant=outdated, decision="pass", reject=True)
+        cue = await self.run_tool("new", tool="radio_studio_cue", grant=new)
+        self.assertFalse(cue["handoff"])
+        self.assertEqual(len(cue["turns"]), 1)
+        cue_in = {"text": "뒷자리!", "at_ms": 1120}
+        await self.run_tool("new", tool="radio_studio_turn", grant=new, decision="speak", consent=True,
+                            text="뒤가 더 잘 들려요.", backchannel=cue_in)
+        state = await self.status()
+        self.assertEqual(state["turns"][-1]["backchannel"], cue_in)
+        await self.run_tool(action="clear", revision=waiting["revision"], reject=True)
+        await self.run_tool(action="clear", revision=state["revision"])
+        self.assertIsNone((await self.status())["studio_id"])
+        self.assertFalse((await self.status())["turns"])
+        await self.start()
+        await self.run_tool(action="stop", studio_id=waiting["studio_id"], reject=True)
+        self.event("window")
+
+    async def test_receipt_carries_no_script_and_never_counts_as_a_reply(self):
+        await self.start()
+        grant = self.event("window")
+        with patch("worker.deliver", new=AsyncMock(return_value=("retained", False))) as send:
+            await pump_signals_once(self.store, self.root, 8935, "evening", air=self.air)
+        self.assertEqual(send.await_args.args[3], "studio-window")
+        self.assertEqual(send.await_args.kwargs, {})
+        state = await self.status()
+        self.assertEqual(state["pending"]["state"], "retained")
+        self.assertEqual(state["turns"], [])
+        self.assertEqual((await self.run_tool("outside", tool="radio_studio_cue", grant=grant))["topic"], state["topic"])
+
+    async def test_missing_or_replaced_port_never_falls_back_to_live_cue(self):
+        state = await self.status()
+        self.air.wired_outputs.discard("studio-window")
+        await self.run_tool(action="start", role="window", revision=state["revision"], topic="질문", reject=True)
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        self.air.wired_outputs.add("studio-window")
+        await self.start(handoff=True)
+        grant = self.event("window")
+        await self.run_tool("guest", tool="radio_studio_turn", grant=grant, decision="pass",
+                            next_role="unknown-role", reject=True)
+        self.assertFalse((await self.status())["turns"])
+        self.path.write_text(STATION.replace("[studio.window]", "[studio.lobby]"))
+        self.config.reload_strict()
+        with patch("worker.deliver", new=AsyncMock()) as send:
+            await pump_signals_once(self.store, self.root, 8935, "evening", air=self.air)
+        send.assert_not_awaited()
+        self.assertEqual((await self.status())["pending"]["state"], "changed")
+        await self.run_tool("guest", tool="radio_studio_cue", grant=grant, reject=True)
+
+    async def test_editorial_feedback_is_not_speech_and_earlier_work_can_be_read(self):
+        from air import THREAD_HISTORY_TURNS
+        await self.start(handoff=True)
+        current = self.event("window")
+        for index in range(THREAD_HISTORY_TURNS + 1):
+            await self.run_tool("desk", tool="radio_studio_turn", grant=current, decision="note",
+                                text=f"취재 참고 {index}", next_role="fact-check")
+            current = self.event("fact-check")
+        recent = await self.run_tool("reader", tool="radio_studio_cue", grant=current)
+        earlier = await self.run_tool("reader", tool="radio_studio_cue", grant=current, before=recent["before"])
+        self.assertIsNone(earlier["before"])
+        self.assertEqual([t["text"] for t in earlier["turns"] + recent["turns"]],
+                         [f"취재 참고 {i}" for i in range(THREAD_HISTORY_TURNS + 1)])
+        await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="note",
+                            text="조용한 검토", consent=True, reject=True)
+        await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="speak",
+                            text="이제 내 얘기.", consent=True, backchannel={"at_ms": 0, "text": "오!"}, reject=True)
+        await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="pass")
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.due_signals(self.air.clock()))

@@ -66,6 +66,7 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk
+from studio_desk import StudioDesk
 from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
 from standby import Standby
@@ -302,6 +303,7 @@ class AirEngine:
         self._incarnation = ContextVar("radio_controller", default=secrets.token_hex())
         self.clock = clock or time.time
         self.scripts = ScriptDesk(self, installation)
+        self.studio = StudioDesk(self, installation, THREAD_HISTORY_TURNS)
         self._tick_lock = asyncio.Lock()
         self._next_tick_done: asyncio.Event | None = None
         self._host_turns: dict[str, _Booth] = {}

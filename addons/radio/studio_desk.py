@@ -1,0 +1,244 @@
+"""One private rehearsal desk per Radio installation, independent of playout."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from enum import StrEnum
+import json
+import secrets
+from typing import TYPE_CHECKING
+
+from inputs import Refusal, fields, require_bool, require_enum, require_int
+from models import SignalKind, identity, plain, slug, spoken, token
+from patchbay_signal import event_id
+
+if TYPE_CHECKING:
+    from air import AirEngine
+
+
+class Decision(StrEnum):
+    SPEAK = "speak"
+    NOTE = "note"
+    PASS = "pass"
+
+
+class Dispatch(StrEnum):
+    PENDING = "pending"
+    RETAINED = "retained"
+    FAILED = "failed"
+    CHANGED = "changed"
+
+
+class Operation(StrEnum):
+    STATUS = "status"
+    START = "start"
+    INVITE = "invite"
+    STOP = "stop"
+    CLEAR = "clear"
+
+
+class StudioDesk:
+    """The current event chooses who may work. The responding Keeper chooses what happens next."""
+
+    def __init__(self, air: AirEngine, installation: str, page_size: int):
+        self.air = air
+        self.store = air.store
+        self.db = self.store.db
+        self.installation = installation
+        self.page_size = page_size
+
+    def _row(self):
+        return self.db.execute("SELECT * FROM radio_studio WHERE desk=1").fetchone()
+
+    def _ports(self):
+        return self.air.config.station.studio
+
+    def _wiring(self):
+        return identity(self.installation, {
+            name: asdict(port) for name, port in self._ports().items() if port.binding in self.air.wired_outputs
+        })
+
+    def _revision(self, row):
+        return identity(row["nonce"], self._wiring())
+
+    def _port(self, name):
+        port = self._ports().get(slug(name, "studio role"))
+        if self.air.config.last_error or not port or port.binding not in self.air.wired_outputs:
+            raise Refusal("studio_output_missing", "Install the configured studio output before inviting this role")
+        return port
+
+    def current(self, delivery: str) -> bool:
+        row = self._row()
+        return bool(row["delivery_id"] == delivery and row["wiring"] == self._wiring()
+                    and not self.air.config.last_error)
+
+    def _pending(self, row):
+        delivery = row["delivery_id"]
+        if not delivery:
+            return None
+        signal = self.db.execute("SELECT delivered_at,terminal_error FROM signals WHERE id=?", (delivery,)).fetchone()
+        if not self.current(delivery):
+            state = Dispatch.CHANGED
+        elif not signal or signal["terminal_error"]:
+            state = Dispatch.FAILED
+        elif signal["delivered_at"] is not None:
+            state = Dispatch.RETAINED
+        else:
+            state = Dispatch.PENDING
+        return {"role": row["role"], "delivery_id": delivery, "state": state}
+
+    def _history(self, args):
+        before = require_int(args["before"], "before", minimum=1) if "before" in args else None
+        rows = self.db.execute(
+            """SELECT id,role,actor,decision,text,backchannel,next_role FROM radio_studio_turns
+               WHERE (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?""",
+            (before, before, self.page_size + 1),
+        ).fetchall()
+        lines = [
+            {**dict(row), "backchannel": json.loads(row["backchannel"]) if row["backchannel"] else None}
+            for row in reversed(rows[:self.page_size])
+        ]
+        return {"turns": lines, "before": lines[0]["id"] if len(rows) > self.page_size else None}
+
+    def _status(self, args):
+        row = self._row()
+        return {
+            "revision": self._revision(row), "studio_id": row["studio_id"], "topic": row["topic"],
+            "handoff": bool(row["handoff"]), "pending": self._pending(row), **self._history(args),
+            "ports": [{"role": name, "label": port.label, "installed": port.binding in self.air.wired_outputs,
+                       "output": f"addon:{self.installation}/{self.installation}.out.{port.binding}"}
+                      for name, port in self._ports().items()],
+        }
+
+    def _retire(self, row):
+        if row["delivery_id"]:
+            self.db.execute(
+                """UPDATE signals SET terminal_error='superseded'
+                   WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""",
+                (row["delivery_id"],),
+            )
+        self.db.execute(
+            """UPDATE radio_studio SET nonce=?,role=NULL,delivery_id=NULL,event_id=NULL,wiring=NULL WHERE desk=1""",
+            (secrets.token_hex(),),
+        )
+
+    def _invite(self, name):
+        port = self._port(name)
+        nonce = secrets.token_hex()
+        delivery = self.store.enqueue_signal(binding=port.binding, kind=SignalKind.STUDIO_CUE, payload={},
+                                             dedup_key=nonce, now=self.air.clock())
+        self.db.execute(
+            """UPDATE radio_studio SET nonce=?,role=?,delivery_id=?,event_id=?,wiring=? WHERE desk=1""",
+            (nonce, name, delivery, event_id(self.installation, port.binding, delivery), self._wiring()),
+        )
+
+    def operate(self, args, mark_effect):
+        op = Operation(require_enum(args["action"], "action", set(Operation)))
+        if op == Operation.STATUS:
+            fields(args, ("action",), ("before",))
+            return self._status(args)
+
+        with self.store.transaction():
+            row = self._row()
+            if op == Operation.STOP:
+                # A handoff can race the stop button. Stop this take at whichever
+                # microphone it reached, never a replacement take.
+                fields(args, ("action", "studio_id"))
+                if token(args["studio_id"]) != row["studio_id"]:
+                    raise Refusal("studio_changed", "This rehearsal has been cleared")
+                self._retire(row)
+                self.db.execute("UPDATE radio_studio SET handoff=0 WHERE desk=1")
+            else:
+                if token(args.get("revision")) != self._revision(row):
+                    raise Refusal("studio_changed", "Read the current rehearsal before changing it")
+                if row["delivery_id"]:
+                    raise Refusal("studio_busy", "Stop the current invitation before making changes")
+                if op == Operation.CLEAR:
+                    fields(args, ("action", "revision"))
+                    self.db.execute("DELETE FROM radio_studio_turns")
+                    self.db.execute(
+                        "UPDATE radio_studio SET nonce=?,studio_id=NULL,topic=NULL,handoff=0 WHERE desk=1",
+                        (secrets.token_hex(),),
+                    )
+                else:
+                    required = ("action", "revision", "role")
+                    handoff = require_bool(args.get("handoff", False), "handoff")
+                    if op == Operation.START:
+                        fields(args, (*required, "topic"), ("handoff",))
+                        if row["studio_id"]:
+                            raise Refusal("studio_busy", "Clear the existing rehearsal before starting another")
+                        self.db.execute(
+                            "UPDATE radio_studio SET studio_id=?,topic=? WHERE desk=1",
+                            (secrets.token_hex(), spoken(args["topic"], 600)),
+                        )
+                    else:
+                        fields(args, required, ("handoff",))
+                        if not row["studio_id"]:
+                            raise Refusal("studio_empty", "Start a rehearsal first")
+                    self.db.execute("UPDATE radio_studio SET handoff=? WHERE desk=1", (handoff,))
+                    self._invite(args["role"])
+            mark_effect()
+        return self._status({})
+
+    def _authorize(self, grant):
+        row = self._row()
+        if not grant or grant != row["event_id"] or not self.current(row["delivery_id"]):
+            raise Refusal("studio_invitation_closed", "Only the current Patchbay invitation opens this rehearsal")
+        return row
+
+    def cue(self, actor, grant, args):
+        row = self._authorize(grant)
+        port = self._port(row["role"])
+        speech = self.air.config.station.speech.get(actor)
+        return {
+            "topic": row["topic"], "role": row["role"], "label": port.label,
+            "direction": port.direction, "my_speech": speech.directions() if speech else {},
+            "handoff": bool(row["handoff"]),
+            "next_roles": [{"role": name, "label": target.label}
+                           for name, target in self._ports().items()
+                           if row["handoff"] and target.binding in self.air.wired_outputs],
+            **self._history(args),
+        }
+
+    def turn(self, actor, grant, args, mark_effect):
+        decision = Decision(require_enum(args["decision"], "decision", set(Decision)))
+        required = ("webhook_event_id", "decision")
+        with self.store.transaction():
+            row = self._authorize(grant)
+            following = args.get("next_role")
+            if "next_role" in args:
+                if not row["handoff"]:
+                    raise Refusal("studio_manual", "Only the operator can offer the next turn")
+                self._port(following)
+
+            text = cue = None
+            if decision == Decision.PASS:
+                fields(args, required, ("next_role",))
+            elif decision == Decision.NOTE:
+                fields(args, (*required, "text"), ("next_role",))
+                text = plain(args["text"], 600)
+            else:
+                fields(args, (*required, "text", "consent"), ("next_role", "backchannel"))
+                if not require_bool(args["consent"], "consent"):
+                    raise Refusal("studio_consent", "Speaking requires consent to private rehearsal")
+                text = spoken(args["text"], 80)
+                if "backchannel" in args:
+                    previous = self.db.execute(
+                        "SELECT actor,decision FROM radio_studio_turns ORDER BY id DESC LIMIT 1"
+                    ).fetchone()
+                    if not previous or previous["decision"] != Decision.SPEAK or previous["actor"] == actor:
+                        raise Refusal("studio_no_overlap", "A reaction needs another speaker's preceding line")
+                    raw = fields(args["backchannel"], ("text", "at_ms"))
+                    cue = {"text": spoken(raw["text"], 80), "at_ms": require_int(
+                        raw["at_ms"], "at_ms", minimum=0, maximum=2**53 - 1)}
+
+            self._retire(row)
+            self.db.execute(
+                """INSERT INTO radio_studio_turns(role,actor,decision,text,backchannel,next_role)
+                   VALUES(?,?,?,?,?,?)""",
+                (row["role"], actor, decision, text, json.dumps(cue, ensure_ascii=False) if cue else None, following),
+            )
+            if following is not None:
+                self._invite(following)
+            mark_effect()
+        return {"decision": decision, "next_role": following}

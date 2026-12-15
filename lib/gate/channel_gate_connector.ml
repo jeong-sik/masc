@@ -54,7 +54,9 @@ type slack_app_row = {
   connected : bool;
   gateway_state : gateway_state;
   bot_user_id : string option;
+  bot_name : string option;
   workspace_id : string option;
+  workspace_name : string option;
   error : string option;
   remaining_channels : string list;
   remaining_direct_messages : string list;
@@ -355,7 +357,9 @@ let slack_app_row_json (row : slack_app_row) =
     ; "connected", `Bool row.connected
     ; "gateway_state", `String (gateway_state_label row.gateway_state)
     ; "bot_user_id", opt_string_json row.bot_user_id
+    ; "bot_name", opt_string_json row.bot_name
     ; "workspace_id", opt_string_json row.workspace_id
+    ; "workspace_name", opt_string_json row.workspace_name
     ; "error", opt_string_json row.error
     ; "remaining_channels", strings row.remaining_channels
     ; "remaining_direct_messages", strings row.remaining_direct_messages

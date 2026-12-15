@@ -106,7 +106,9 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             connected: true,
             gateway_state: 'connected',
             bot_user_id: 'USHARED',
+            bot_name: null,
             workspace_id: 'T0123ABC',
+            workspace_name: null,
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
@@ -118,7 +120,9 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             connected: true,
             gateway_state: 'connected',
             bot_user_id: 'U0987SANGSU',
+            bot_name: null,
             workspace_id: 'T0123ABC',
+            workspace_name: null,
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
@@ -130,7 +134,9 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             connected: false,
             gateway_state: 'disconnected',
             bot_user_id: null,
+            bot_name: null,
             workspace_id: null,
+            workspace_name: null,
             error: 'shared-app binding rows still name this Keeper',
             remaining_channels: ['C045OPS99'],
             remaining_direct_messages: ['T0123ABC'],
@@ -901,6 +907,64 @@ describe('SlackConnectorSection', () => {
     expect(view.queryAllByTestId('slack-shared-unbind-btn')).toHaveLength(0)
   })
 
+  it('names the workspace and bot of a dedicated app, keeping the ids on hover, and shows ids when a name is blank', () => {
+    const base = sampleSlackRow()
+    const apps = base.gateway?.slackApps?.apps ?? []
+    const named = apps.map((app) =>
+      app.keeper_name === 'sangsu'
+        ? { ...app, workspace_name: 'Acme Labs', bot_name: 'sangsu-bot' }
+        : app,
+    )
+    const rowWith = (rowApps: typeof apps) =>
+      sampleSlackRow({
+        gateway: base.gateway && {
+          ...base.gateway,
+          slackApps: base.gateway.slackApps && { ...base.gateway.slackApps, apps: rowApps },
+        },
+      })
+    const metaOf = (row: GateConnectorRow) => {
+      const view = render(
+        html`
+          <${SlackConnectorSection}
+            row=${row}
+            canAdmin=${false}
+            keeperNames=${['sangsu', 'luna']}
+            refreshNonce=${0}
+            onMutated=${vi.fn()}
+          />
+        `,
+      )
+      const sangsu = view
+        .getAllByTestId('slack-dedicated-app-row')
+        .find((el) => el.getAttribute('data-keeper') === 'sangsu')
+      const meta = sangsu?.querySelector('[data-testid="slack-app-meta"]')
+      const parts = Array.from(meta?.querySelectorAll('span') ?? []).map((span) => ({
+        text: span.textContent,
+        title: span.getAttribute('title'),
+      }))
+      view.unmount()
+      return { text: meta?.textContent ?? null, parts }
+    }
+
+    expect(metaOf(rowWith(named))).toEqual({
+      text: '팀 Acme Labs · 봇 sangsu-bot',
+      parts: [
+        { text: '팀 Acme Labs', title: 'T0123ABC' },
+        { text: '봇 sangsu-bot', title: 'U0987SANGSU' },
+      ],
+    })
+    const blank = apps.map((app) =>
+      app.keeper_name === 'sangsu' ? { ...app, workspace_name: '\u3000', bot_name: ' ' } : app,
+    )
+    expect(metaOf(rowWith(blank))).toEqual({
+      text: '팀 T0123ABC · 봇 U0987SANGSU',
+      parts: [
+        { text: '팀 T0123ABC', title: null },
+        { text: '봇 U0987SANGSU', title: null },
+      ],
+    })
+  })
+
   it('shows friendly disabled callout, hides raw disabled error, disables bot submit, and enables Slack in 1 click', async () => {
     const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1035,7 +1099,9 @@ describe('SlackConnectorSection', () => {
               connected: false,
               gateway_state: 'disconnected',
               bot_user_id: null,
+              bot_name: null,
               workspace_id: null,
+              workspace_name: null,
               error: invalidReason,
               remaining_channels: [],
               remaining_direct_messages: [],

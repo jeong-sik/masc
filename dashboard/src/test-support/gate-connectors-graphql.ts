@@ -187,7 +187,9 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
                 connected: a.connected === true,
                 gatewayState: mapEnumUpper(a.gateway_state, 'DISCONNECTED'),
                 botUserId: nonBlankOrNull(a.bot_user_id),
+                botName: nonBlankOrNull(a.bot_name),
                 workspaceId: nonBlankOrNull(a.workspace_id),
+                workspaceName: nonBlankOrNull(a.workspace_name),
                 error: nonBlankOrNull(a.error),
                 remainingChannels: Array.isArray(a.remaining_channels) ? a.remaining_channels : [],
                 remainingDirectMessages: Array.isArray(a.remaining_direct_messages)

@@ -128,7 +128,8 @@ let test_build_auth_test_request_url_and_headers () =
 let test_bots_info_names_the_app () =
   let answer ~status body =
     match R.parse_bots_info_response ~status ~body with
-    | Ok app_id -> "app " ^ app_id
+    | Ok { R.app_id; name = None } -> "app " ^ app_id
+    | Ok { R.app_id; name = Some name } -> Printf.sprintf "app %s named %s" app_id name
     | Error (R.Slack_api { error }) -> "slack " ^ error
     | Error (R.Http_status { code; _ }) -> Printf.sprintf "http %d" code
     | Error (R.Other _) -> "malformed"
@@ -136,6 +137,10 @@ let test_bots_info_names_the_app () =
   in
   check string "the app id" "app A0KEEPER"
     (answer ~status:200 {|{"ok":true,"bot":{"id":"B42","app_id":"A0KEEPER","user_id":"U42"}}|});
+  check string "the bot's name" "app A0KEEPER named sangsu"
+    (answer ~status:200 {|{"ok":true,"bot":{"id":"B42","name":" sangsu ","app_id":"A0KEEPER"}}|});
+  check string "a blank name" "app A0KEEPER"
+    (answer ~status:200 {|{"ok":true,"bot":{"name":" ","app_id":"A0KEEPER"}}|});
   check string "no app id" "malformed" (answer ~status:200 {|{"ok":true,"bot":{"id":"B42"}}|});
   check string "an empty app id" "malformed" (answer ~status:200 {|{"ok":true,"bot":{"app_id":" "}}|});
   check string "a refusal" "slack missing_scope"

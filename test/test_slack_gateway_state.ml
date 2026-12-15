@@ -484,7 +484,7 @@ let test_the_loop_closes_on_another_apps_hello () =
 module Apps = Slack_apps
 
 let keeper name = Slack_app.Keeper_app { keeper_name = name }
-let bot app_id = { Slack_app.bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = app_id }
+let bot app_id = { Slack_app.bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = app_id; bot_name = None; team_name = None }
 
 let entry_label name =
   match Apps.keeper_app ~keeper_name:name with

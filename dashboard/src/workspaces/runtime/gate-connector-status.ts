@@ -14,6 +14,7 @@ import type {
   SlackAppsStatus,
 } from '../../api/schemas/gate-connectors'
 import { slackTokenCheckMessage } from './gate-slack-token-check'
+import { slackAppMeta } from './slack-app-meta'
 import { formatIsoTime } from './types'
 
 const GATEWAY_STATE_DISPLAY: Record<GatewayState, { readonly label: string; readonly color: string }> = {
@@ -314,10 +315,7 @@ function SlackAppsList({
         const key = app.kind === 'shared' ? 'shared' : `keeper:${app.keeper_name ?? ''}`
         const title = app.kind === 'shared' ? '공유 앱 (env)' : `전용 앱 · ${app.keeper_name ?? '(unknown)'}`
         const view = slackAppPhaseView(app)
-        const metaParts = [
-          app.workspace_id ? `팀 ${app.workspace_id}` : null,
-          app.bot_user_id ? `봇 ${app.bot_user_id}` : null,
-        ].filter((part): part is string => part !== null)
+        const meta = slackAppMeta(app)
         const remainingParts = [
           app.remaining_channels.length > 0 ? `채널 ${app.remaining_channels.join(', ')}` : null,
           app.remaining_direct_messages.length > 0 ? `DM ${app.remaining_direct_messages.join(', ')}` : null,
@@ -387,7 +385,7 @@ function SlackAppsList({
                     `)}
               </div>
             </div>
-            ${metaParts.length > 0 && html`<div className="mono" style=${{ color: 'var(--fg-3)' }}>${metaParts.join(' · ')}</div>`}
+            ${meta.length > 0 && html`<div style=${{ color: 'var(--fg-3)' }} data-testid="slack-app-meta">${meta}</div>`}
             ${remainingParts.length > 0 && html`<div style=${{ color: 'var(--warn-fg)' }}>공유 바인딩 제거 필요: ${remainingParts.join(' / ')}</div>`}
             ${app.error && html`<div style=${{ color: app.phase === 'not_configured' ? 'var(--fg-3)' : 'var(--err-fg)' }}>${app.error}</div>`}
           </div>

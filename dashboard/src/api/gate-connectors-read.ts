@@ -131,7 +131,9 @@ export const gateConnectorsReadQuery = graphql`
             connected
             gatewayState
             botUserId
+            botName
             workspaceId
+            workspaceName
             error
             remainingChannels
             remainingDirectMessages
@@ -558,7 +560,10 @@ function decodeGateway(
         connected: app.connected,
         gateway_state: appGatewayState.value,
         bot_user_id: bot_user_id.value,
+        // Names are only text to show; a blank one falls back to the id in slack-app-meta.
+        bot_name: app.botName ?? null,
         workspace_id: workspace_id.value,
+        workspace_name: app.workspaceName ?? null,
         error: error.value,
         remaining_channels: [...remaining_channels.value],
         remaining_direct_messages: [...remaining_direct_messages.value],

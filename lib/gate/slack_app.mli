@@ -82,7 +82,15 @@ val close_reason_to_string : close_reason -> string
 type token_kind = App_token | Bot_token
 
 (** What [auth.test] and [bots.info] said about the app's bot token. *)
-type bot_identity = { bot_user_id : string; team_id : string; bot_app_id : string }
+type bot_identity = {
+  bot_user_id : string;
+  team_id : string;
+  bot_app_id : string;
+  bot_name : string option;
+      (** [bots.info]'s [bot.name], for people to read; [None] when Slack sent none. *)
+  team_name : string option;
+      (** [auth.test]'s [team], for people to read; [None] when Slack sent none. *)
+}
 
 type keeper_app_state =
   | Verifying

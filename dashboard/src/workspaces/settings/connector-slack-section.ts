@@ -34,6 +34,7 @@ import { bindRequestBody, unbindRequestBody } from '../runtime/connector-binding
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
+import { slackAppMeta } from '../runtime/slack-app-meta'
 import {
   useConnectorAudit,
   useConnectorNameDirectory,
@@ -1294,10 +1295,7 @@ export function SlackConnectorSection({
                 : keeperApps.map((app) => {
                     const rowKeeper = app.keeper_name ?? '(unknown)'
                     const phase = slackAppPhaseView(app)
-                    const metaParts = [
-                      app.workspace_id ? `팀 ${app.workspace_id}` : null,
-                      app.bot_user_id ? `봇 ${app.bot_user_id}` : null,
-                    ].filter((part): part is string => part !== null)
+                    const meta = slackAppMeta(app)
                     const liveOverlap = app.phase === 'rows_remain'
                       ? liveRemainingOverlap(app)
                       : { channels: [], directMessages: [] }
@@ -1319,8 +1317,8 @@ export function SlackConnectorSection({
                           <div className="conn-row-head">
                             <strong>${rowKeeper}</strong>
                             <span className="kp-pill" data-tone=${phase.tone ?? undefined}>${phase.label}</span>
-                            ${metaParts.length > 0 && html`
-                              <span className="conn-muted mono">${metaParts.join(' · ')}</span>
+                            ${meta.length > 0 && html`
+                              <span className="conn-muted" data-testid="slack-app-meta">${meta}</span>
                             `}
                           </div>
                           ${app.phase === 'rows_remain' && html`

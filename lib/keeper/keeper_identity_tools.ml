@@ -1306,6 +1306,18 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
     else force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
 ;;
 
+(* Recheck both the publication token and the credential itself. A host
+   GitHub login can change outside the OAuth publication registry. *)
+let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
+let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
+  let expected = bearer_fingerprint token in
+  fun () ->
+    Keeper_oauth_pending.attachment_current attachment
+    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
+        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
+        | Ok (Endpoint _) | Error _ -> false)
+    && Keeper_oauth_pending.attachment_current attachment
+
 (* The operator can answer only for an attachment this host can still
    identify. Rebind after renewal, never by re-capturing the current
    account under its old name. An SSH endpoint can switch its own login
@@ -1314,14 +1326,7 @@ let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~prov
     ~post ~catalog_authority client ~name ~arguments =
   match input, presented with
   | Some host, Bearer token ->
-    let digest value = Agent_core_sha256.(to_hex (digest_string value)) in
-    let expected = digest token in
-    let current () =
-      Keeper_oauth_pending.attachment_current attachment
-      && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
-          | Ok (Bearer token) -> Eqaf.equal expected (digest token)
-          | Ok (Endpoint _) | Error _ -> false)
-      && Keeper_oauth_pending.attachment_current attachment in
+    let current = current_host_bearer ~config ~keeper_name ~provider ~attachment ~token in
     let handler = Keeper_mcp_pending.bind host ~current in
     let ask ~deadline prompt =
       let+ reply = handler.ask ~deadline prompt in
@@ -1531,18 +1536,6 @@ type catalog_watch = {
     on_event:(Mcp_client_listen.event -> bool) ->
     Mcp_client_listen.ending;
 }
-
-(* Recheck both the publication token and the credential itself. A host
-   GitHub login can change outside the OAuth publication registry. *)
-let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
-let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
-  let expected = bearer_fingerprint token in
-  fun () ->
-    Keeper_oauth_pending.attachment_current attachment
-    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
-        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
-        | Ok (Endpoint _) | Error _ -> false)
-    && Keeper_oauth_pending.attachment_current attachment
 
 let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
     ~(provider : Provider.t) ~account ~authorized ~now =

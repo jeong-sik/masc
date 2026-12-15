@@ -203,7 +203,7 @@ val fold : probe:section list -> snapshot:snapshot_view -> t
 - probe 계산이 맡는 구역: `internal_mcp_auth`, `schedule_runner`, `runtime_startup_degradation`, `dashboard_surface`, `auxiliary_startup`, `rocq_source_observation`.
 - snapshot 계산은 이 여섯을 만들지 않는다. `:576-580` 과 목록의 `:608-609`, `:617-618`, `:620-621` 을 지운다.
 - `runtime_startup_degradation` 은 요청마다 한 번 계산된다. 롤업과 본문이 그 한 값을 쓴다.
-- `auxiliary_startup`과 `rocq_source_observation`은 일반 `/health`와 `?full=1` 모두에 싣는다. 두 구역은 메모리에서 읽는다(`lib/server/server_rocq_source_events.ml`의 `health_json`과 `lib/server/server_auxiliary_startup.ml`). 첫 snapshot을 기다리는 동안에도 둘을 계산한다.
+- `auxiliary_startup`과 `rocq_source_observation`은 인증된 `CanReadState` 사용자의 `/health`와 `CanAdmin` 사용자의 `/health?full=1`에 싣는다. 공개 응답에는 감시 상태를 싣지 않는다. 두 구역은 메모리에서 읽는다(`lib/server/server_rocq_source_events.ml`의 `health_json`과 `lib/server/server_auxiliary_startup.ml`). 첫 snapshot을 기다리는 동안에도 둘을 계산한다.
 - 앞으로 누가 같은 구역을 두 계산에 다시 넣어도 판정은 틀리지 않는다. 합치는 규칙이 probe 값 하나만 남기고, 롤업은 그 값을 읽는다. 남는 것은 헛계산뿐이다.
 
 ### D5. 운영자 필드

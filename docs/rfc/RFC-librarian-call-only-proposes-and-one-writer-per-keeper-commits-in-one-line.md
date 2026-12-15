@@ -2403,7 +2403,9 @@ purge 규칙(§5.6, #54283)은 이 stack 에 들지 않는다. 컷 앞에 따로
 
 ### 21.3 `LibrarianWriter`
 
-현재의 쓰는 쪽 상태 기계·등록부·복구·묻기·관측·경보 규칙의 증명은 [Rocq 검증 안내](../../proofs/writer_progress/README.md)와 [Composition.v](../../proofs/writer_progress/Composition.v)에 있다. `ReadsAllOnceRunning`은 실행 중인 쓰는 쪽 주기에서의 약한 공정성 추적으로 증명했고, 운영자 행동의 티켓 결합, 창-장부·장부-포괄·등록부-우편함 결합 불변식, 즉시 재시도 상계(`NoAskLoop`), 모든 오류 주입 반례와 도달 예제를 함께 닫았다.
+현재의 쓰는 쪽 상태 기계·등록부·복구·묻기·관측·경보 규칙의 증명은 [Rocq 검증 안내](../../proofs/writer_progress/README.md)와 [Composition.v](../../proofs/writer_progress/Composition.v)에 있다. 운영자 행동의 티켓 결합, 창과 장부, 장부와 포괄, 등록부와 우편함의 결합 불변식, 즉시 재시도 상계(`NoAskLoop`), 반례와 도달 예제를 다룬다.
+
+`Drain.reads_all_once_running`은 선언된 lane이 있고 복구 불가능한 기록 손상이나 영구적인 바닥 거절 없이 쓰는 쪽이 어느 시점부터 `Running`으로 유지된다고 가정한다. 추가 도착, `Hold`, 폭 거절, 일시 휴식도 결국 멎어야 한다. 이때 보류 해제, 휴식과 유휴 상태의 pulse, 작업 완료, 우편함 처리에 약한 공정성이 있으면 결국 `Idle`이고 읽지 않은 수가 0인 상태를 유지한다. 응답 시간의 상한은 보장하지 않는다.
 
 Keeper 하나와 그 쓰는 쪽이다. Memory 는 fact 이름의 집합이고, 턴 기록은 종류가 붙은 단위의 줄이다.
 걸음은 사건이다. 턴이 닫힌다, 묻기가 끝난다, 쓰기가 온다, pulse 가 돈다, Keeper 를 끄고 켠다, 프로세스가 죽는다, 운영자가 행동한다.
@@ -2430,7 +2432,8 @@ Keeper 하나와 그 쓰는 쪽이다. Memory 는 fact 이름의 집합이고, �
 | `E4OnlyOnBytesHeldNow` | E4 는 지금 Memory 와 지금 lane 값을 두고 한 판정 위에만 선다 |
 | `E4OffWhileAskingAlone` | 선언한 slot 이 모두 입력 크기로 거절해 항목만 묻는 동안 E4 는 꺼져 있다 |
 | `PulseKeepsE4` | pulse 가 시작한 묻기는 E4 를 바꾸지 않는다 |
-| `QueuedWriteEnds`, `ReadsAllOnceRunning` | boot 를 기다린 쓰기는 끝난다. 쓰는 쪽이 계속 돌면 운영자 없이 다 읽는다 |
+| `QueuedWriteEnds` | 쓰는 쪽의 이탈이 결국 멎고 대기 중인 작업이 공정하게 처리되면 쓰기가 `Done`에 도달한다. 결과는 거절이나 `Unknown`일 수도 있다 |
+| `ReadsAllOnceRunning` | 위의 진행 전제가 성립하면 읽지 않은 항목이 결국 없어진다 |
 
 | 옛 규칙이나 심은 버그 | 어긴 속성 |
 |---|---|

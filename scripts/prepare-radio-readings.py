@@ -80,6 +80,22 @@ class PlannedBook:
         return (self.intro, self.resume, *self.pieces)
 
 
+def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str, ...]]:
+    """Use the same split for a cached take during planning and recording."""
+    seconds = probe_audio_duration(ffmpeg, take)
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        raise SystemExit(f"Cannot measure take {take.name}")
+    if seconds > PIECE_MAX_SECONDS:
+        try:
+            halves = split_pieces(text, low=1, high=math.ceil(len(text) / 2))
+        except ValueError:
+            halves = ()
+        if len(halves) < 2:
+            raise SystemExit(f"A {seconds:.0f}s take cannot be cut at a sentence or a space")
+        return seconds, halves
+    return seconds, ()
+
+
 def record(voice: VoiceSynthesizer, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
            budget: Budget) -> list[dict]:
     """Record one text. A take too long to prefetch is cut in two and both halves are recorded."""
@@ -92,16 +108,8 @@ def record(voice: VoiceSynthesizer, text: str, *, takes: Takes, masters: Path, f
             raise SystemExit("ElevenLabs did not record a piece; readings use no other voice. The failed request "
                              "may already be billed. Run again later: finished takes are kept.")
         print(f"  recorded {len(text)} characters in {time.monotonic() - started:.1f}s", flush=True)
-    seconds = probe_audio_duration(ffmpeg, take)
-    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
-        raise SystemExit(f"Cannot measure take {take.name}")
-    if seconds > PIECE_MAX_SECONDS:
-        try:
-            halves = split_pieces(text, low=1, high=math.ceil(len(text) / 2))
-        except ValueError:
-            halves = ()
-        if len(halves) < 2:
-            raise SystemExit(f"A {seconds:.0f}s take cannot be cut at a sentence or a space")
+    seconds, halves = measured_take(take, text, ffmpeg)
+    if halves:
         print(f"  {seconds:.0f}s is too long to prefetch; recording it in {len(halves)} parts", flush=True)
         return [p for half in halves
                 for p in record(voice, half, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)]
@@ -221,9 +229,21 @@ def main():
     if not voice_id:
         raise SystemExit(f"voices.json names no voice for {SPEAKER}")
     takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+    counted: set[Path] = set()
+
+    def new_characters(text: str) -> int:
+        take = takes.path(text)
+        if take in counted:
+            return 0
+        counted.add(take)
+        if not take.is_file():
+            return len(text)
+        _, parts = measured_take(take, text, ffmpeg)
+        return sum(new_characters(part) for part in parts)
+
     needed = 0
     for book in books:
-        new = sum(len(t) for t in book.texts() if not takes.path(t).is_file())
+        new = sum(new_characters(t) for t in book.texts())
         needed += new
         print(f"{book.row['id']}: {len(book.pieces)} pieces, {new} new characters", flush=True)
     print(f"Total new characters: {needed} (limit {args.max_characters})", flush=True)

@@ -213,10 +213,10 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int,
     digest, seconds = raw["sha256"], raw["seconds"]
     if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
         raise BookRefused(RefusalReason.INVALID_ENTRY, "invalid recording digest")
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+    if type(seconds) not in (int, float) or not 0 < seconds < math.inf:
         raise BookRefused(RefusalReason.INVALID_ENTRY, "invalid recording length")
     if seconds > PIECE_MAX_SECONDS:
-        raise BookRefused(RefusalReason.PIECE_TOO_LONG, f"{seconds:.1f}s is longer than {PIECE_MAX_SECONDS:.0f}s")
+        raise BookRefused(RefusalReason.PIECE_TOO_LONG, f"recording {digest} exceeds {PIECE_MAX_SECONDS:.0f}s")
     try:
         text = spoken(raw["text"], max_chars)
     except ValueError as exc:
@@ -235,12 +235,18 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int,
     except (OSError, ValueError):
         current = False
     if not current:
-        _atomic_write_mp3(target, audio)
+        try:
+            _atomic_write_mp3(target, audio)
+        except OSError:
+            raise BookRefused(RefusalReason.AUDIO_MISMATCH, f"cannot install recording {digest}") from None
     # Only a previously measured, content-addressed copy skips the probe.
     length = (measurements or {}).get(piece.filename)
     if not isinstance(length, float) or abs(length - piece.seconds) > DURATION_TOLERANCE_SECONDS:
         length = probe_audio_duration(ffmpeg or shutil.which("ffmpeg") or "ffmpeg", target)
-    if length is None or not math.isfinite(length) or abs(length - piece.seconds) > DURATION_TOLERANCE_SECONDS:
+    if length is not None and length > PIECE_MAX_SECONDS:
+        raise BookRefused(RefusalReason.PIECE_TOO_LONG, f"recording {digest} exceeds {PIECE_MAX_SECONDS:.0f}s")
+    if (length is None or not math.isfinite(length) or length <= 0
+            or abs(length - piece.seconds) > DURATION_TOLERANCE_SECONDS):
         raise BookRefused(RefusalReason.AUDIO_MISMATCH, f"recording {digest} is not {piece.seconds:.2f}s long")
     return piece
 

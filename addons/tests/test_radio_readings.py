@@ -137,6 +137,29 @@ class ReadingsLibraryTest(unittest.TestCase):
         self.assertEqual(self.reasons(self.book(pieces=[self.recording("너무 긴 조각", seconds=120.5)])),
                          [RefusalReason.PIECE_TOO_LONG])
 
+    def test_actual_length_cannot_exceed_the_piece_limit_within_rounding_tolerance(self):
+        book = self.book("over", pieces=[self.recording("A short line.", seconds=120.0)])
+        name = f"reading-{book['pieces'][0]['sha256']}.mp3"
+        with patch("readings.probe_audio_duration", return_value=120.021):
+            for cached in (True, False):
+                if cached:
+                    self.measurements[name] = 120.021
+                else:
+                    self.measurements.pop(name)
+                with self.subTest(cached=cached):
+                    result = self.load(book, self.book("kept"))
+                    self.assertEqual([b.id for b in result.books], ["kept"])
+                    self.assertEqual([r.reason for r in result.refused], [RefusalReason.PIECE_TOO_LONG])
+
+    def test_out_of_range_seconds_and_a_failed_copy_do_not_hide_other_books(self):
+        huge, broken = self.book("huge"), self.book("broken")
+        huge["pieces"][0]["seconds"] = 10**321
+        (self.audio_dir / f"reading-{broken['pieces'][0]['sha256']}.mp3").mkdir()
+        result = self.load(huge, broken, self.book("kept"))
+        self.assertEqual([b.id for b in result.books], ["kept"])
+        self.assertEqual([r.reason for r in result.refused],
+                         [RefusalReason.PIECE_TOO_LONG, RefusalReason.AUDIO_MISMATCH])
+
     def test_a_missing_or_changed_master_refuses_only_its_book(self):
         changed, missing = self.book("changed"), self.book("missing")
         (self.data_dir / "readings" / f"{changed['pieces'][0]['sha256']}.mp3").write_bytes(b"ID3changed")
@@ -301,6 +324,35 @@ class PrepareScriptTest(unittest.TestCase):
         output, takes = self.run_plan(self.row(), "--max-characters", "10")
         self.assertIn("Raise --max-characters", output)
         self.assertEqual(takes, 0)
+
+    def test_shared_lines_use_one_take_and_one_character_charge_across_books(self):
+        self.write_text("other.txt", "다음 이야기.")
+        rows = [self.row(id="first"), self.row(id="second", text_file="other.txt")]
+        needed = self.characters(rows[0]) + len("다음 이야기.")
+        output, takes = self.run_plan(rows, "--max-characters", str(needed), "--dry-run")
+        self.assertIn(f"Total new characters: {needed} ", output)
+        self.assertEqual(takes, 0)
+        output, takes = self.run_plan(rows, "--max-characters", str(needed))
+        self.assertNotIn("exit:", output)
+        self.assertEqual(takes, 4)
+        first, second = self.staged()["books"]
+        self.assertEqual(first["resume"], second["resume"])
+
+    def test_resume_counts_only_missing_parts_of_a_cached_long_take(self):
+        row = self.row()
+        self.write_text("book.txt", "가나다" + " 가나다" * 174 + ".")
+        with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
+            partial, _ = self.run_plan(row, "--max-characters", str(self.characters(row)))
+            self.assertIn("would pass --max-characters", partial)
+            # The two identical sections share one take. The tail needs its own.
+            needed = 347 + 4
+            dry, calls = self.run_plan(row, "--max-characters", str(needed), "--dry-run")
+            self.assertIn(f"Total new characters: {needed} ", dry)
+            self.assertEqual(calls, 0)
+            complete, calls = self.run_plan(row, "--max-characters", str(needed))
+            self.assertNotIn("exit:", complete)
+            self.assertEqual(calls, 2)
+            self.assertEqual(len(self.staged()["books"][0]["pieces"]), 3)
 
     def test_a_dry_run_counts_characters_without_recording(self):
         row = self.row()

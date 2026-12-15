@@ -35,6 +35,8 @@ function usageSourceGql(source: string): string {
       return 'ANTIGRAVITY_USAGE_READ'
     case 'muse.usage':
       return 'MUSE_USAGE_READ'
+    case 'opencode_go.usage':
+      return 'OPENCODE_GO_USAGE_READ'
     default:
       return 'CLAUDE_CODE_RATE_LIMIT_EVENT'
   }

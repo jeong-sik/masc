@@ -581,7 +581,8 @@ let usage_source_of_accounts_graphql ?(model_group : Accounts_gql.model_group op
   | Accounts_gql.Kimi_coding_usages_read
   | Accounts_gql.Ollama_balance_read
   | Accounts_gql.Deepseek_balance_read
-  | Accounts_gql.Muse_usage_read ->
+  | Accounts_gql.Muse_usage_read
+  | Accounts_gql.Opencode_go_usage_read ->
       Other_usage
 
 let usage_role_of_accounts_graphql :

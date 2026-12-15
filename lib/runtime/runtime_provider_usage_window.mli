@@ -79,6 +79,8 @@ type source = Runtime_provider_usage_types.source =
   | Antigravity_usage_read
       (** Antigravity [agy -p "/usage" --output-format json], no turn. *)
   | Muse_usage_read  (** Muse Code [muse usage --json], no turn. *)
+  | Opencode_go_usage_read
+      (** OpenCode Go [GET https://opencode.ai/inference/go/v1/usage]. *)
 [@@deriving enumerate]
 
 (** What a window limits, set by each decoder from the provider's own
@@ -95,8 +97,10 @@ type window_role = Runtime_provider_usage_types.window_role =
   | Counts_other_use
       (** It counts something that does not independently refuse every model
           call: Z.AI's TIME_LIMIT, OpenRouter's free-model daily requests,
-          uncapped usage totals, observation-only Credit balances, and
-          Ollama's included allowance while purchased Credit pays past it. *)
+          uncapped usage totals, observation-only Credit balances,
+          Ollama's included allowance while purchased Credit pays past it,
+          and OpenCode Go's three meters, which stop at a limit only when
+          the account's "Use balance" is off. *)
   | Unclassified_limit
       (** A Z.AI limit type this decoder does not know. *)
 [@@deriving enumerate]
@@ -268,6 +272,16 @@ val decode_deepseek_balance : Yojson.Safe.t -> (report, decode_error) result
     clamp [remaining] to [0.0], and [is_available = false] with empty
     [balance_infos] emits a spent account-balance window. Duplicate currencies
     are refused with {!Duplicate_window}. *)
+
+val decode_opencode_go_usage : Yojson.Safe.t -> (report, decode_error) result
+(** OpenCode Go [GET https://opencode.ai/inference/go/v1/usage]. Requires
+    [usage.rolling], [usage.weekly] and [usage.monthly]. Each meter is one
+    window: [rolling] is {!Five_hour}, [weekly] is {!Seven_day}, and
+    [monthly] is {!Provider_label} ["monthly"]. {!Percent} [percent], a whole
+    number within [0..100], and [resetsAt] read as RFC 3339 are required;
+    [status] is not read. Every window is {!Counts_other_use}: with
+    "Use balance" on, Go pays past its limits from the workspace balance
+    instead of blocking requests, and the answer does not state that setting. *)
 
 val decode_antigravity_usage : Yojson.Safe.t -> (report, decode_error) result
 (** The whole JSON answer of [agy -p "/usage" --output-format json] (agy

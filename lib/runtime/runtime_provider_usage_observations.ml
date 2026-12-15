@@ -40,6 +40,7 @@ module Source_map = Map.Make (struct
       | Antigravity_usage_read -> 8
       | Muse_usage_read -> 9
       | Deepseek_balance_read -> 10
+      | Opencode_go_usage_read -> 11
     let compare a b = Int.compare (source_rank a) (source_rank b)
   end)
 
@@ -61,8 +62,8 @@ let empty =
 
 let report_shape = function
   | Openrouter_key_read | Openrouter_credits_read | Zai_quota_limit_read | Kimi_coding_usages_read
-  | Ollama_balance_read | Deepseek_balance_read | Antigravity_usage_read | Muse_usage_read ->
-    Complete_snapshot
+  | Ollama_balance_read | Deepseek_balance_read | Antigravity_usage_read | Muse_usage_read
+  | Opencode_go_usage_read -> Complete_snapshot
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
   | Codex_account_rate_limits_read -> Sparse_update
 ;;
@@ -80,7 +81,7 @@ let is_codex_source = function
   | Codex_account_rate_limits_updated | Codex_account_rate_limits_read -> true
   | Claude_code_rate_limit_event | Openrouter_key_read | Openrouter_credits_read
   | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read | Deepseek_balance_read
-  | Antigravity_usage_read | Muse_usage_read -> false
+  | Antigravity_usage_read | Muse_usage_read | Opencode_go_usage_read -> false
 ;;
 
 let same_retraction_scope source held_source =

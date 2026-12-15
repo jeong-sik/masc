@@ -117,6 +117,7 @@ type usage_read_shape =
   | Kimi_coding_usages
   | Ollama_balance
   | Deepseek_balance
+  | Opencode_go_usage
 [@@deriving show, eq]
 
 val all_usage_read_shapes : usage_read_shape list

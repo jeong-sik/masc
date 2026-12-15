@@ -68,6 +68,7 @@ type usage_source = [
   | Deepseek_balance_read <json name="DEEPSEEK_BALANCE_READ">
   | Antigravity_usage_read <json name="ANTIGRAVITY_USAGE_READ">
   | Muse_usage_read <json name="MUSE_USAGE_READ">
+  | Opencode_go_usage_read <json name="OPENCODE_GO_USAGE_READ">
 ] <ocaml repr="classic">
 
 type window_role = [

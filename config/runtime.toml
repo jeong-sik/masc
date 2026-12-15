@@ -2080,6 +2080,15 @@ key = "OPENCODE_API_KEY"
 # keepers; per-conversation ids would improve routing/cache affinity.
 x-opencode-session = "masc-keeper-fleet"
 
+# The 5-hour, weekly and monthly limits for the operator view, read at server
+# start with no model call, then again refresh-s seconds after each read.
+# Documented at https://opencode.ai/docs/go/ and answered for the same key the
+# models use.
+[providers.opencode_go.usage-read]
+shape = "opencode-go-usage"
+url = "https://opencode.ai/inference/go/v1/usage"
+refresh-s = 600.0
+
 
 # ── OpenRouter models ────────────────────────────────────────────────────────
 # Twelve ids probed live on 2026-09-10; every one answered HTTP 200 on a plain

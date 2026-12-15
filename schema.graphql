@@ -566,6 +566,138 @@ enum CompletionAuthorityKind {
   HUMAN_OPERATOR
 }
 
+type ConfigBoolValue {
+  value: Boolean!
+}
+
+enum ConfigFieldType {
+  BOOLEAN
+  INTEGER
+  FLOAT
+  STRING
+  TEXT
+  ENUM
+  RUNTIME_TARGET
+  STRING_LIST
+  STRUCTURED
+  SECRET
+}
+
+union ConfigFieldValue = ConfigBoolValue | ConfigFloatValue | ConfigIntValue | ConfigSecretValue | ConfigStringListValue | ConfigStringValue | ConfigStructuredValue
+
+type ConfigFloatRange {
+  minInclusive: Float
+  minExclusive: Float
+  maxInclusive: Float
+}
+
+type ConfigFloatValue {
+  value: Float!
+}
+
+type ConfigIntRange {
+  minInclusive: Int
+  maxInclusive: Int
+}
+
+type ConfigIntValue {
+  value: Int!
+}
+
+enum ConfigProvenance {
+  DEFAULT
+  GLOBAL
+  PROJECT
+  KEEPER
+  ENV_OVERRIDE
+}
+
+enum ConfigReloadScope {
+  HOT_RELOAD
+  NEXT_TURN
+  RESTART_REQUIRED
+}
+
+type ConfigSchemaCategory {
+  categoryId: String!
+  category: ConfigSchemaCategoryKind!
+  title: String!
+  fieldCount: Int!
+  fields: [ConfigSchemaField!]!
+}
+
+enum ConfigSchemaCategoryKind {
+  RUNTIME_PROVIDERS
+  ROUTING_FAILOVER
+  KEEPERS_AUTONOMY
+  SANDBOX_INFRA
+  MEMORY_KNOWLEDGE
+  ECONOMY_CONNECTORS
+  OBSERVABILITY_OPS
+}
+
+type ConfigSchemaDocument {
+  target: String!
+  keeper: String
+  fileExists: Boolean!
+  fileSha256: String!
+  categories: [ConfigSchemaCategory!]!
+}
+
+type ConfigSchemaField {
+  table: String!
+  key: String!
+  fullKey: String!
+  env: String
+  fieldType: ConfigFieldType!
+  enumValues: [String!]
+  intRange: ConfigIntRange
+  floatRange: ConfigFloatRange
+  currentValue: ConfigFieldValue
+  defaultValue: ConfigFieldValue
+  provenance: ConfigProvenance!
+  reloadScope: ConfigReloadScope!
+  secret: Boolean!
+  writable: Boolean!
+  description: String!
+  label: String
+  entityGroup: String
+  entityTitle: String
+  subGroup: String
+}
+
+type ConfigSchemaNotFound {
+  detail: String!
+}
+
+union ConfigSchemaResult = ConfigSchemaDocument | ConfigSchemaNotFound | ConfigSchemaUnavailable | ConfigSchemaValidationFailed
+
+type ConfigSchemaUnavailable {
+  detail: String!
+}
+
+type ConfigSchemaValidationFailed {
+  detail: String!
+}
+
+type ConfigSecretValue {
+  configured: Boolean!
+  masked: String!
+  source: String!
+}
+
+type ConfigStringListValue {
+  values: [String!]!
+}
+
+type ConfigStringValue {
+  value: String!
+}
+
+type ConfigStructuredValue {
+  json: String!
+}
+
 type DashboardCacheComputingEntry {
   key: String!
   computingForMs: Int!
@@ -1967,6 +2099,11 @@ type GoalCompletionIdle {
 
 union GoalCompletionState = GoalCompletionIdle | GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted | GoalStaleCriterion
 
+enum GoalConfirmationAuthorityKind {
+  SYSTEM_LLM_AGENT
+  HUMAN_OPERATOR
+}
+
 type GoalConfirmationAwaitingTiming {
   creationToProofSeconds: Float
   provenAt: String
@@ -1977,7 +2114,92 @@ type GoalConfirmationCompletedTiming {
   proofToConfirmationSeconds: Float
 }
 
+union GoalConfirmationCompletion = GoalConfirmationHumanConfirmed | GoalConfirmationIdle | GoalConfirmationProofPending | GoalConfirmationProofProven | GoalConfirmationProofRefuted | GoalConfirmationStaleCriterion
+
+type GoalConfirmationHumanConfirmed {
+  verdict: GoalConfirmationVerdict!
+  operatorId: String!
+  confirmedAt: String!
+}
+
+type GoalConfirmationIdle {
+  state: String!
+}
+
+type GoalConfirmationInvalidWorkspace {
+  detail: String!
+}
+
+type GoalConfirmationProofBackendUnavailable {
+  detail: String!
+}
+
+type GoalConfirmationProofPending {
+  requestId: String!
+  requestedAt: String!
+  criterionRevision: String!
+}
+
+type GoalConfirmationProofProven {
+  verdict: GoalConfirmationVerdict!
+}
+
+type GoalConfirmationProofRefuted {
+  verdict: GoalConfirmationVerdict!
+  reason: String!
+}
+
+type GoalConfirmationReady {
+  inspectionOperatorId: String!
+  runtimeInstanceId: String!
+  goal: Goal!
+  verification: GoalConfirmationVerification
+}
+
+type GoalConfirmationRejected {
+  detail: String!
+}
+
+union GoalConfirmationResult = GoalConfirmationInvalidWorkspace | GoalConfirmationProofBackendUnavailable | GoalConfirmationReady | GoalConfirmationRejected | GoalConfirmationWorkspaceMismatch | GoalStoreUnavailable
+
+type GoalConfirmationStaleCriterion {
+  historicalState: String!
+  historicalVerdict: GoalConfirmationVerdict
+  historicalRequestId: String
+  historicalRequestedAt: String
+  historicalOperatorId: String
+  historicalConfirmedAt: String
+}
+
 union GoalConfirmationTiming = GoalConfirmationAwaitingTiming | GoalConfirmationCompletedTiming
+
+type GoalConfirmationVerdict {
+  outcome: GoalConfirmationVerdictOutcome!
+  reason: String
+  requestId: String!
+  criterionRevision: String!
+  verificationRunId: String!
+  authorityKind: GoalConfirmationAuthorityKind!
+  actor: String!
+  evidence: String!
+  recordedAt: String!
+}
+
+enum GoalConfirmationVerdictOutcome {
+  PROVEN
+  REFUTED
+}
+
+type GoalConfirmationVerification {
+  goalId: String!
+  updatedAt: String!
+  submittedEvidenceCount: Int!
+  completion: GoalConfirmationCompletion!
+}
+
+type GoalConfirmationWorkspaceMismatch {
+  detail: String!
+}
 
 type GoalCountMeasure {
   noun: String!
@@ -3294,6 +3516,212 @@ type KeeperMemoryVisionErrorReason {
   count: Int!
 }
 
+type KeeperMemoryDiff {
+  keeper: String!
+  range: MemoryDiffRange!
+  coverage: KeeperMemoryDiffCoverage!
+  counts: KeeperMemoryDiffCounts!
+  retrievalHeat: MemoryRetrievalHeat!
+  revisions: [KeeperMemoryDiffRevision!]!
+  added: [KeeperMemoryDiffAddedFact!]!
+  updated: [KeeperMemoryDiffUpdatedFact!]!
+  retracted: [KeeperMemoryDiffRetractedFact!]!
+  invalidated: [KeeperMemoryDiffInvalidatedFact!]!
+  unresolvedLinks: [KeeperMemoryDiffUnresolvedLink!]!
+  writerStatus: KeeperMemoryWriterStatus!
+}
+
+type KeeperMemoryDiffAddedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  addedAtRev: Int
+  fact: KeeperMemoryDiffFact!
+}
+
+enum KeeperMemoryDiffBodySource {
+  SAME_COMMIT
+  HELD_BEFORE
+  CURRENT_SNAPSHOT
+  ARCHIVED_FACT
+}
+
+type KeeperMemoryDiffCounts {
+  totalFactsNow: Int!
+  added: Int!
+  updated: Int!
+  retracted: Int!
+  invalidated: Int!
+  journalFailuresInWindow: Int!
+  journalQuarantinesInWindow: Int!
+  undecodableJournalLines: Int!
+}
+
+type KeeperMemoryDiffCoverage {
+  status: KeeperMemoryDiffCoverageStatus!
+  foldedDetail: KeeperMemoryFoldedHistory
+  retentionApplies: Boolean!
+  inputLimited: Boolean!
+  outputLimited: Boolean!
+  limitCauses: [KeeperMemoryDiffLimitCause!]!
+  rowLimit: Int!
+  byteLimit: Int!
+  conflictingSequences: Int!
+  unsequencedInWindow: Int!
+  unplacedInRevisionRange: Int!
+  missingSequences: [KeeperMemorySequenceGap!]!
+  snapshotAhead: Boolean!
+  snapshotBehind: Boolean!
+  unreadableLines: Int!
+  unresolvedSuccessors: Int!
+}
+
+enum KeeperMemoryDiffCoverageStatus {
+  COMPLETE
+  PARTIAL
+}
+
+type KeeperMemoryDiffFact {
+  memoryId: String!
+  category: String!
+  origin: String!
+  text: String!
+  firstSeenUnix: Float!
+  lastSeenUnix: Float!
+  retrievalCount: Int
+  lastRetrievedAtUnix: Float
+  heat: MemoryRetrievalHeatTier
+}
+
+type KeeperMemoryDiffInvalidatedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  memoryId: String!
+  text: String!
+  atRev: Int
+  missingPremiseIds: [String!]!
+}
+
+enum KeeperMemoryDiffLimitCause {
+  LIVE_ROWS
+  LIVE_BYTES
+  ARCHIVE_ROWS
+  ARCHIVE_BYTES
+  RESULT_ROWS
+  RESULT_BYTES
+}
+
+enum KeeperMemoryDiffRelation {
+  REVISION
+  PROGRAM_REVISION
+  PROGRAM_ABSORPTION
+}
+
+type KeeperMemoryDiffRetractedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  memoryId: String!
+  category: String!
+  text: String!
+  removedAtRev: Int
+  removedBy: String
+  dropReason: String
+}
+
+type KeeperMemoryDiffRevision {
+  seq: Int!
+  rev: Int!
+  atUnix: Float!
+  source: String!
+  added: Int!
+  removed: Int!
+  invalidated: Int!
+}
+
+type KeeperMemoryDiffUnresolvedLink {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  beforeId: String!
+  afterId: String!
+  relation: KeeperMemoryDiffRelation!
+  atRev: Int
+}
+
+type KeeperMemoryDiffUpdatedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  relation: KeeperMemoryDiffRelation!
+  atRev: Int
+  before: KeeperMemoryDiffFact!
+  after: KeeperMemoryDiffFact!
+  afterSource: KeeperMemoryDiffBodySource!
+}
+
+type KeeperMemoryFoldedHistory {
+  throughSeq: Int!
+  minRevision: Int!
+  maxRevision: Int!
+  minAt: Float!
+  maxAt: Float!
+}
+
+type KeeperMemorySequenceGap {
+  first: Int!
+  last: Int!
+}
+
+type KeeperMemorySnapshotFile {
+  kind: KeeperMemorySnapshotKind!
+  sha: String
+  bytes: Int
+}
+
+enum KeeperMemorySnapshotKind {
+  PRESENT
+  ABSENT
+  NOT_A_SNAPSHOT_FILE
+  NOT_READ
+}
+
+enum KeeperMemoryWriterAct {
+  RESUME
+  ADOPT
+  RESTART_READING
+  SKIP_ITEM
+  SKIP_LINE
+}
+
+type KeeperMemoryWriterActive {
+  state: KeeperMemoryWriterState!
+  stopReason: String
+  availableActs: [KeeperMemoryWriterAct!]!
+  snapshotFile: KeeperMemorySnapshotFile
+}
+
+type KeeperMemoryWriterNone {
+  keeper: String!
+}
+
+type KeeperMemoryWriterNoneInProcess {
+  available: Boolean!
+}
+
+enum KeeperMemoryWriterState {
+  BOOTING
+  RETIRED
+  IDLE
+  ASKING
+  RESTING
+  REFUSED_AT_BOTTOM
+  STOPPED
+}
+
+union KeeperMemoryWriterStatus = KeeperMemoryWriterActive | KeeperMemoryWriterNone | KeeperMemoryWriterNoneInProcess
+
 type KeeperMetrics {
   keeper: String!
   summary: KeeperMetricsSummary!
@@ -4126,6 +4554,57 @@ type McpClientsSnapshot {
   generatedAt: String!
   clients: [McpClient!]!
   readFailures: [String!]!
+}
+
+type MemoryDiffRange {
+  window: MemoryDiffWindow
+  endTotal: Int
+  fromRev: Int
+  toRev: Int
+  fromUnix: Float
+  toUnix: Float
+}
+
+union MemoryDiffResult = KeeperMemoryDiff | MemoryDiffUnavailable | WorldMemoryDiff
+
+enum MemoryDiffScope {
+  WORLD
+  KEEPER
+}
+
+type MemoryDiffUnavailable {
+  detail: String!
+}
+
+enum MemoryDiffWindow {
+  WINDOW_24H
+  WINDOW_7D
+  WINDOW_30D
+}
+
+union MemoryRetrievalHeat = MemoryRetrievalHeatComplete | MemoryRetrievalHeatIncomplete
+
+type MemoryRetrievalHeatComplete {
+  hot: Int!
+  warm: Int!
+  cold: Int!
+  neverRetrieved: Int!
+  totalEvents: Int!
+  unreadableEventLines: Int!
+}
+
+type MemoryRetrievalHeatIncomplete {
+  inventoryUnavailable: Boolean!
+  failedEventSources: Int!
+  failedSnapshots: Int!
+  unreadableEventLines: Int!
+}
+
+enum MemoryRetrievalHeatTier {
+  HOT
+  WARM
+  COLD
+  NEVER_RETRIEVED
 }
 
 type ModelsMetrics {
@@ -5493,6 +5972,11 @@ type Query {
   keeperMemoryOsInternals(keeper: String!): KeeperMemoryOsInternals!
   keeperPersonalMemory(keeper: String!): KeeperPersonalMemoryResult!
   keeperMemoryHealth(keeper: String): KeeperMemoryHealth!
+  memoryDiff(fromRev: Int, keeper: String, scope: MemoryDiffScope!, toRev: Int, window: MemoryDiffWindow): MemoryDiffResult!
+  goalConfirmation(expectedBasePath: String, expectedMascRoot: String, goalId: String!): GoalConfirmationResult!
+  configSchema(keeper: String, target: String!): ConfigSchemaResult!
+  taskHistoryPage(cursor: String, limit: Int!, taskId: String!): TaskHistoryPageResult!
+  taskInspection(taskId: String!): TaskInspectionResult!
 }
 
 type Repository {
@@ -7133,6 +7617,11 @@ type TaskContract {
   verifyGateEvidence: [String!]!
 }
 
+enum TaskDeletionCleanupState {
+  REQUIRED
+  VERIFIED
+}
+
 type TaskDone {
   assignee: String!
   completedAt: String!
@@ -7160,9 +7649,104 @@ type TaskHandoffUnreadable {
   detail: String!
 }
 
+type TaskHistoryEvent {
+  source: TaskHistorySource!
+  file: String!
+  offset: Int!
+  eventJson: String!
+}
+
+type TaskHistoryInvalidCursor {
+  detail: String!
+}
+
+type TaskHistoryInvalidEvent {
+  detail: String!
+  file: String!
+  offset: Int!
+}
+
+type TaskHistoryInvalidLayout {
+  detail: String!
+  entry: String!
+}
+
+type TaskHistoryInvalidRequest {
+  detail: String!
+}
+
+type TaskHistoryPage {
+  schema: String!
+  taskId: String!
+  cursor: String
+  sources: [TaskHistorySourceStatus!]!
+  events: [TaskHistoryEvent!]!
+  nextCursor: String
+}
+
+union TaskHistoryPageResult = TaskHistoryInvalidCursor | TaskHistoryInvalidEvent | TaskHistoryInvalidLayout | TaskHistoryInvalidRequest | TaskHistoryPage | TaskHistorySourceChanged | TaskHistoryUnavailable
+
+enum TaskHistorySource {
+  ACTIVITY
+  AUDIT
+}
+
+type TaskHistorySourceChanged {
+  detail: String!
+}
+
+enum TaskHistorySourceState {
+  OBSERVED
+  NOT_CREATED
+}
+
+type TaskHistorySourceStatus {
+  source: TaskHistorySource!
+  state: TaskHistorySourceState!
+}
+
+type TaskHistoryUnavailable {
+  detail: String!
+}
+
 type TaskInProgress {
   assignee: String!
   startedAt: String!
+}
+
+type TaskInspectionArchive {
+  schema: String!
+  taskId: String!
+  task: Task!
+}
+
+type TaskInspectionBacklog {
+  schema: String!
+  taskId: String!
+  task: Task!
+}
+
+type TaskInspectionDeletionRecorded {
+  schema: String!
+  taskId: String!
+  deletionId: String!
+  requestedAt: String!
+  cleanup: TaskDeletionCleanupState!
+}
+
+type TaskInspectionInvalidRequest {
+  detail: String!
+}
+
+type TaskInspectionNotObserved {
+  schema: String!
+  taskId: String!
+}
+
+union TaskInspectionResult = TaskInspectionArchive | TaskInspectionBacklog | TaskInspectionDeletionRecorded | TaskInspectionInvalidRequest | TaskInspectionNotObserved | TaskInspectionUnavailable
+
+type TaskInspectionUnavailable {
+  detail: String!
 }
 
 union TaskLifecycle = TaskAwaitingVerification | TaskCancelled | TaskClaimed | TaskDone | TaskInProgress | TaskTodo
@@ -8088,6 +8672,96 @@ type WorldMemoryConflict {
   toFactId: String!
   reason: String!
   members: [WorldMemoryClaim!]!
+}
+
+type WorldMemoryDiff {
+  source: String!
+  observedRev: Int!
+  range: MemoryDiffRange!
+  counts: WorldMemoryDiffCounts!
+  history: WorldMemoryDiffHistory!
+  retrievalHeat: MemoryRetrievalHeat!
+  revisions: [WorldMemoryDiffRevision!]!
+  added: [WorldMemoryDiffChangeEntry!]!
+  updated: [WorldMemoryDiffUpdatedEntry!]!
+  retracted: [WorldMemoryDiffChangeEntry!]!
+  unparseableTimestamps: Int!
+}
+
+type WorldMemoryDiffChangeEntry {
+  seq: Int!
+  factId: String!
+  claimId: String!
+  summary: String!
+  recordedAt: String!
+  claimText: String!
+  beforeText: String
+  authorKeeper: String!
+  ts: Float
+  batchId: String!
+  payloadJson: String!
+  currentRevision: Int!
+  currentLifecycle: String!
+}
+
+type WorldMemoryDiffCounts {
+  totalClaimsNow: Int!
+  added: Int!
+  updated: Int!
+  retracted: Int!
+  incompleteBatches: Int!
+  abortedBatches: Int!
+}
+
+type WorldMemoryDiffHistory {
+  edgeChanges: Int!
+  indexUpdates: Int!
+  digestCommits: Int!
+  missingEvidence: Int!
+  retainedFromSeq: Int
+}
+
+enum WorldMemoryDiffOp {
+  ADDED
+  UPDATED
+  RETRACTED
+  EDGE_ADDED
+  INDEX_UPSERTED
+  DIGEST_COMMITTED
+}
+
+type WorldMemoryDiffReplacement {
+  predecessor: WorldMemoryDiffReplacementEndpoint!
+  successor: WorldMemoryDiffReplacementEndpoint!
+}
+
+type WorldMemoryDiffReplacementEndpoint {
+  factId: String!
+  claim: String!
+}
+
+type WorldMemoryDiffRevision {
+  rev: Int!
+  batchId: String!
+  factId: String!
+  recordedAt: String!
+  op: WorldMemoryDiffOp!
+  replacement: WorldMemoryDiffReplacement
+}
+
+type WorldMemoryDiffUpdatedEntry {
+  seq: Int!
+  factId: String!
+  claimId: String!
+  summary: String!
+  recordedAt: String!
+  claimText: String!
+  beforeText: String
+  authorKeeper: String!
+  ts: Float
+  afterJson: String!
+  currentRevision: Int!
+  currentLifecycle: String!
 }
 
 type WorldMemoryDigest {

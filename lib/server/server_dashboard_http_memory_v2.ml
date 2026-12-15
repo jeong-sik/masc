@@ -634,70 +634,11 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
            ; "writer_status", Keeper_memory_writer_health.keeper_rows_for_binding ~config binding keeper_id ]))
 ;;
 
-(* Cache decoded inputs per Keeper. Heat still uses the request's clock, since
-   a fact can move to another bucket without a write to either file. *)
-let fleet_event_tables : event_heat_table File_version_cache.t = File_version_cache.create ()
-let fleet_current_ids : string list File_version_cache.t = File_version_cache.create ()
-
-let load_fleet_projection cache path ~decode =
-  (* A change to read permission can leave a file's content version intact. *)
-  match Unix.access path [Unix.R_OK] with
-  | () -> File_version_cache.load cache path ~decode
-  | exception Unix.Unix_error _ -> decode ()
-;;
-
-let fleet_event_table ~keepers_dir ~keeper_id =
-  let path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let decode () =
-    match read_event_heat_table ~keepers_dir ~keeper_id () with
-    | Ok (table, Events.Complete_rows) -> Ok table
-    | Ok (table, Events.Unterminated_row) -> Error (`Uncached table)
-    | Error error -> Error (`Read_failed error)
-  in
-  match load_fleet_projection fleet_event_tables path ~decode with
-  | Ok table | Error (`Uncached table) -> event_heat_of_read (Ok table)
-  | Error (`Read_failed _) -> Unavailable_event_source
-;;
-
+(* Reuse the shared warm-read File_version_cache from Memory_diff_projection so
+   REST /api/v1/memory/diff and GraphQL Query.memoryDiff share decoded heat tables. *)
 let fleet_retrieval_heat_json ~now ~keepers_dir =
-  match Cur.list_keeper_ids_with_suffix ~keepers_dir ~suffix:Cur.suffix with
-  | Error _ ->
-    incomplete_heat_json ~inventory_unavailable:true ~failed_event_sources:0
-      ~failed_snapshots:0 ~unreadable_event_lines:0
-  | Ok keeper_ids ->
-    let tally = ref empty_heat_tally in
-    let total_events = ref 0 in
-    let unreadable_event_lines = ref 0 in
-    let failed_event_sources = ref 0 in
-    let failed_snapshots = ref 0 in
-    List.iter
-      (fun keeper_id ->
-         let heat = fleet_event_table ~keepers_dir ~keeper_id in
-         let current_path = Cur.path_for_keepers_dir ~keepers_dir ~keeper_id in
-         let current_ids =
-           load_fleet_projection fleet_current_ids current_path ~decode:(fun () ->
-             Cur.read_for_keepers_dir ~keepers_dir ~keeper_id
-             |> Result.map (function
-                  | None -> []
-                  | Some (snap : Cur.t) -> List.map Types.memory_id snap.facts))
-         in
-         (match current_ids with Ok _ -> () | Error _ -> incr failed_snapshots);
-         match heat with
-         | Complete_events table ->
-           total_events := !total_events + table.total_events;
-           (match current_ids with
-            | Ok ids -> tally := List.fold_left (count_heat ~now table) !tally ids
-            | Error _ -> ())
-         | Unreadable_rows count ->
-           unreadable_event_lines := !unreadable_event_lines + count
-         | Unavailable_event_source -> incr failed_event_sources)
-      keeper_ids;
-    if !failed_event_sources = 0 && !failed_snapshots = 0 && !unreadable_event_lines = 0
-    then complete_heat_json ~total_events:!total_events !tally
-    else
-      incomplete_heat_json ~inventory_unavailable:false
-        ~failed_event_sources:!failed_event_sources ~failed_snapshots:!failed_snapshots
-        ~unreadable_event_lines:!unreadable_event_lines
+  Memory_diff_projection.fleet_retrieval_heat ~now ~keepers_dir
+  |> Memory_diff_projection.retrieval_heat_summary_to_json
 ;;
 
 let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =

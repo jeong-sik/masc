@@ -902,6 +902,11 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperMemoryOsInternals", "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper } }")
     ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
+    ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
+    ; ("goalConfirmation", "{ goalConfirmation(goalId: \"g1\") { __typename } }")
+    ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
+    ; ("taskHistoryPage", "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }")
+    ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -990,6 +995,9 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperMemoryOsInternals"
     ; "keeperPersonalMemory"
     ; "keeperMemoryHealth"
+    ; "memoryDiff"
+    ; "taskHistoryPage"
+    ; "taskInspection"
     ; "tuiPreferences"
     ; "node"
     ];
@@ -1030,6 +1038,24 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "providerUsageHistory"
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  Alcotest.(check bool)
+    "field_permissions declares Query.goalConfirmation with CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "goalConfirmation"
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  Alcotest.(check bool)
+    "field_permissions declares Query.configSchema with CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "configSchema"
          && perm = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions);
   Alcotest.(check bool)
@@ -4329,6 +4355,11 @@ let test_runtime_defaults_query () =
     ; ("keeperMemoryOsInternals", "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper } }")
     ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
+    ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
+    ; ("goalConfirmation", "{ goalConfirmation(goalId: \"g1\") { __typename } }")
+    ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
+    ; ("taskHistoryPage", "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }")
+    ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables
@@ -10206,6 +10237,12 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "worker on CanAdmin providerUsageHistory" ~caller:worker
        "{ providerUsageHistory { __typename } }");
   ignore
+    (check_forbidden "worker on CanAdmin goalConfirmation" ~caller:worker
+       "{ goalConfirmation(goalId: \"g1\") { __typename } }");
+  ignore
+    (check_forbidden "worker on CanAdmin configSchema" ~caller:worker
+       "{ configSchema(target: \"runtime\") { __typename } }");
+  ignore
     (check_forbidden "player on CanReadState preset" ~caller:player
        "{ preset(name: \"default\") { __typename } }");
   ignore
@@ -10248,6 +10285,10 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "admin denied on unshared Keeper keeperAsks"
        ~reads_keeper:deny_all_keepers ~caller:operator
        "{ keeperAsks(keeper: \"unshared-keeper\") { __typename } }");
+  ignore
+    (check_forbidden "admin denied on unshared Keeper memoryDiff"
+       ~reads_keeper:deny_all_keepers ~caller:operator
+       "{ memoryDiff(scope: KEEPER, keeper: \"unshared-keeper\") { __typename } }");
   (* 3. Misconfiguration, input validation and ordinary store errors omit
      extensions. Only a typed Keeper roster read failure has a separate code. *)
   check_failed_no_extensions "input validation invalid Keeper roster offset"
@@ -10276,7 +10317,13 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     "{ goalCandle(goalId: \"   \", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }";
   check_failed_no_extensions "input validation invalid providerUsageHistory days"
     ~caller:operator
-    "{ providerUsageHistory(days: 30) { __typename } }"
+    "{ providerUsageHistory(days: 30) { __typename } }";
+  check_failed_no_extensions "unconfigured reads_keeper on keeper memoryDiff"
+    ~caller:operator
+    "{ memoryDiff(scope: KEEPER, keeper: \"alpha\") { __typename } }";
+  check_failed_no_extensions "input validation invalid configSchema target"
+    ~caller:operator
+    "{ configSchema(target: \"bogus\") { __typename } }"
 
 let test_gate_connectors_parity_and_names_cursor_pagination () =
   let open Yojson.Safe.Util in

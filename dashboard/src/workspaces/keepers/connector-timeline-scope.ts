@@ -11,6 +11,7 @@ export const scopeGroups = {
   installation: 'Webhook 설치',
   binding: 'Webhook 연결',
   task: 'Task',
+  goal: 'Goal',
   patch: '패치',
 } as const
 
@@ -81,6 +82,20 @@ function googleChatSpace(raw: unknown): string | null {
   return coordinate(trimmed)
 }
 
+// Work IDs have their own contracts (Validation.Task_id and Goal_id_rule).
+// A Goal keeps its exact spelling, including interior spaces and punctuation.
+export function workGoalId(raw: unknown): string | null {
+  return typeof raw === 'string' && raw !== '' && !/^[ \t\n\r\f]|[ \t\n\r\f]$/.test(raw)
+    && !isSecretJsonValue(raw) ? raw : null
+}
+
+export function workScopes(task?: unknown, goal?: unknown): ActivityScope[] {
+  const taskId = typeof task === 'string' && /^[A-Za-z0-9_:-]{1,128}$/.test(task) && !isSecretJsonValue(task)
+    ? task : null
+  const goalId = workGoalId(goal)
+  return [...(taskId ? [activityScope('task', taskId)] : []), ...(goalId ? [activityScope('goal', goalId)] : [])]
+}
+
 export function callScopes(provider: string, entry: KeeperToolCallEntry, args: unknown = entry.input): ActivityScope[] {
   const scopes: ActivityScope[] = []
   if (isRecord(args)) {
@@ -137,7 +152,5 @@ export function callScopes(provider: string, entry: KeeperToolCallEntry, args: u
       }
     }
   }
-  const task = coordinate(entry.task_id)
-  if (task) scopes.push(activityScope('task', task))
-  return scopes
+  return scopes.concat(workScopes(entry.task_id))
 }

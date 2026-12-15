@@ -71,7 +71,7 @@ import {
 } from './task-inspection'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
-import { ROUTE, entityPath } from '../../routes/paths'
+import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
 
 interface TaskReadOwner {
@@ -1038,6 +1038,8 @@ export function TasksTab(props: TasksTabProps) {
               <div className="wk-section-head">
                 <div className="wk-min-w-0">
                   <div className="mono wk-sub-id">${selectedTask.id}</div>
+                  <button type="button" className="btn-ghost"
+                    onClick=${() => props.onNavigate(connectorTimelinePath({ kind: 'task', id: selectedTask.id }))}>커넥터 타임라인</button>
                   <h2 className="wk-heading">${selectedTask.title}</h2>
                 </div>
                 <span className=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${selectedTask.status}</span>

@@ -114,11 +114,12 @@ let activity scope state _actor request reqd =
 
 (* An explicit projection. No raw arguments, execution references, output,
    file targets or diagnostic text, even if the tool log gains more fields. *)
-let personal_call_json (row : Keeper_tool_call_view.row) =
+let personal_call_json ~task_id (row : Keeper_tool_call_view.row) =
   let outcome = match row.outcome with
     | Succeeded -> "succeeded" | Deferred -> "deferred" | Failed -> "failed"
     | Unsettled -> "unsettled" | Malformed -> "malformed" in
-  `Assoc [ "ts", `Float row.ts; "tool", `String row.tool; "outcome", `String outcome;
+  `Assoc [ "ts", `Float row.ts; "task_id", (match task_id with None -> `Null | Some id -> `String id);
+           "tool", `String row.tool; "outcome", `String outcome;
            "duration_ms", (match row.duration_ms with None -> `Null | Some ms -> `Float ms) ]
 
 let personal_call_page ~config ~keeper_name ~limit =
@@ -134,7 +135,8 @@ let personal_call_page ~config ~keeper_name ~limit =
         match kind with
         | Some Keeper_tool_call_log.Tool_call ->
             let* call = Keeper_tool_call_view.row_of_json row in
-            project (personal_call_json call :: acc) rest
+            let task_id = Safe_ops.json_string_opt "task_id" row in
+            project (personal_call_json ~task_id call :: acc) rest
         | Some (Composition_run | Lifecycle_event) -> project acc rest
         | None -> Error "unrecognised tool activity"
   in

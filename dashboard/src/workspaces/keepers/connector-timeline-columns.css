@@ -97,6 +97,16 @@
 .ct-column-head button { min-width: 0; font: inherit; color: var(--ct-ink); text-align: start; cursor: pointer; }
 .ct-column-head button:is(:hover, :focus-visible) { color: var(--info-fg); text-decoration: underline; }
 .ct-column-head bdi { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ct-column-head button.ct-lane-wait {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 3px 8px;
+  color: var(--warn-fg);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-12);
+}
+.ct-column-head .ct-lane-wait + small { margin-inline-start: 0; }
 .ct-column-head small { margin-left: auto; padding: 1px 7px; border-radius: 12px; font-size: var(--fs-12); color: var(--ct-muted); background: var(--bg-2); }
 .ct-column-head svg { flex: none; color: var(--info-fg); }
 .ct-grid-divider {
@@ -124,7 +134,13 @@
 .ct-cell .ct-row::before { content: none; }
 .ct-cell .ct-row:is(:hover,:focus-within) { border-color: var(--line-2); box-shadow: 0 2px 8px color-mix(in srgb,var(--ct-ink) 7%,transparent); }
 .ct-cell .ct-row[data-outcome="waiting"] { border-color: color-mix(in srgb,var(--warn-fg) 44%,var(--line-1)); }
-.ct-cell .ct-line { gap: 4px 8px; font-size: var(--fs-13); }
+.ct-cell .ct-row:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ct-cell .ct-line { gap: 3px 8px; font-size: var(--fs-13); }
+/* The expand control lives below the metadata in narrow columns. */
+.ct-cell .ct-row:has(.connector-frame) .ct-line { padding-inline-end: 0; }
+.ct-view[data-layout="service"] .ct-cell .ct-service { display: none; }
+.ct-view[data-layout="service"] .ct-cell .ct-operation { font-weight: 650; }
+.ct-grid-events:is(:hover,:focus-within) { background: color-mix(in srgb, var(--info-fg) 3%, transparent); }
 .ct-cell .ct-line time { width: auto; font-size: var(--fs-12); }
 .ct-cell .ct-line .ct-service { font-size: var(--fs-14); }
 .ct-cell .ct-decision { padding: 10px; }

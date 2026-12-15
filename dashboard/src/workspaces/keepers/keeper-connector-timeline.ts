@@ -3,7 +3,7 @@ import { ArrowLeft, Plus, RefreshCw, Server, UserRound, X } from 'lucide-react'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath } from '../../routes/paths'
+import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath, type ConnectorTimelineTarget } from '../../routes/paths'
 import { currentRoute, KEEPER_TIMELINE, navigate } from '../../routes/router'
 import { loadSetupInventory, readSetupInventory, runtimeAccountEmail } from '../runtime/setup-inventory-read'
 import type { TimelineAccounts } from './connector-timeline-columns'
@@ -151,7 +151,8 @@ interface HistoryRead {
 function ConnectedTimeline(props: ConnectedProps) {
   const personal = props.personal === true
   const summaries = personal && !canAccessAdmin(authSession.value)
-  const target = personal ? undefined : connectorTimelineTarget(currentRoute.value.query)
+  const requested = connectorTimelineTarget(currentRoute.value.query)
+  const target = !personal || requested?.kind === 'task' || requested?.kind === 'goal' ? requested : undefined
   const [readers] = useState(() => new Set(props.readers))
   const preferences = useTimelinePreferences(props.preferenceKey)
   const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')
@@ -234,11 +235,11 @@ function ConnectedTimeline(props: ConnectedProps) {
       <${ArrowLeft} size=${14} aria-hidden="true" /><span>Keeper 목록</span>
     </button>
   `
-  const scopeSwitch = html`<div className="ct-scope-switch" role="group" aria-label="조회 계정">
+  const scopeSwitch = (work?: ConnectorTimelineTarget) => html`<div className="ct-scope-switch" role="group" aria-label="조회 계정">
     ${canAccessAdmin(authSession.value) && html`<button type="button" aria-pressed=${!personal}
-      onClick=${() => navigate(KEEPER_TIMELINE.path)}><${Server} size=${14} aria-hidden="true" />서버 전체</button>`}
+      onClick=${() => personal && navigate(connectorTimelinePath(work))}><${Server} size=${14} aria-hidden="true" />서버 전체</button>`}
     <button type="button" aria-pressed=${personal} title=${props.accountLabel}
-      onClick=${() => navigate(KEEPER_TIMELINE.personal)}><${UserRound} size=${14} aria-hidden="true" />내 계정</button>
+      onClick=${() => !personal && navigate(connectorTimelinePath(work, true))}><${UserRound} size=${14} aria-hidden="true" />내 계정</button>
   </div>`
   const notice = html`
     ${decisions.feedback && html`<span className="ct-feedback" role=${decisions.feedback.ok ? 'status' : 'alert'}>
@@ -292,7 +293,8 @@ function ConnectedTimeline(props: ConnectedProps) {
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
-    onResetTarget=${() => navigate(KEEPER_TIMELINE.path, { replace: true })}
+    onResetTarget=${() => navigate(personal ? KEEPER_TIMELINE.personal : KEEPER_TIMELINE.path, { replace: true })}
+    onWorkTarget=${(item: ConnectorTimelineTarget) => navigate(connectorTimelinePath(item, personal))}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`
 }

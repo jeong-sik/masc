@@ -148,7 +148,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
     : row.flow === 'decision' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
   const operation = row.operation
   return html`
-    <article className="ct-row" data-flow=${row.flow} data-outcome=${outcome} aria-label=${(row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용') + ' · ' + label + ' · ' + operation}>
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} data-flow=${row.flow} data-outcome=${outcome} aria-label=${(row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용') + ' · ' + label + ' · ' + operation}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
         <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}

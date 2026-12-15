@@ -531,7 +531,7 @@ sources=[]
       Keeper_tool_call_log.init ~base_path ();
       Keeper_tool_call_log.log_call ~keeper_name:target ~tool_name:"github_get_pr_info"
         ~input:(`Assoc ["title", `String "private input"]) ~output_text:"private output"
-        ~wire_outcome:Tool_result.Ok ~duration_ms:8. ();
+        ~wire_outcome:Tool_result.Ok ~duration_ms:8. ~task_id:"task-personal" ();
       Keeper_tool_call_log.flush_now ();
       let status, body = mine (calls target) worker in
       check int "owner reads call summaries" 200 status;
@@ -539,7 +539,8 @@ sources=[]
       match rows with
       | [`Assoc fields] ->
           check (list string) "only summary fields cross the account boundary"
-            ["duration_ms"; "outcome"; "tool"; "ts"] (List.sort String.compare (List.map fst fields));
+            ["duration_ms"; "outcome"; "task_id"; "tool"; "ts"] (List.sort String.compare (List.map fst fields));
+          check bool "owner can follow the task" true (List.assoc "task_id" fields = `String "task-personal");
           check bool "outcome of the call" true (List.assoc "outcome" fields = `String "succeeded")
       | _ -> fail "expected one personal tool summary");
     if protocol = Config.Masc_v1 then check_gate_scope ~base_path ~fx ~send ~target ~stranger;

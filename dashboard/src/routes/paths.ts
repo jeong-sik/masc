@@ -181,9 +181,10 @@ export type ConnectorTimelineTarget =
   | { kind: 'tools'; keeper: string }
   | { kind: 'webhook'; installation: string; binding?: string }
   | { kind: 'patch'; id: string }
+  | { kind: 'task' | 'goal'; id: string }
 
 /** Only record identifiers travel between the settings and timeline routes. */
-export function connectorTimelinePath(target?: ConnectorTimelineTarget): string {
+export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal = false): string {
   const params = new URLSearchParams({ view: CONNECTOR_VIEW })
   switch (target?.kind) {
     case 'service':
@@ -197,10 +198,13 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget): string 
       params.set('installation', target.installation)
       if (target.binding) params.set('binding', target.binding)
       break
+    case 'task':
+    case 'goal':
     case 'patch':
-      params.set('patch', target.id)
+      params.set(target.kind, target.id)
       break
   }
+  if (personal) params.set('scope', 'personal')
   return `${ROUTE.keepers}?${params}`
 }
 
@@ -211,6 +215,8 @@ export function connectorSetupPath(target?: ConnectorTimelineTarget): string {
 export function connectorTimelineTarget(query: Readonly<Record<string, string>>): ConnectorTimelineTarget | undefined {
   if (query.installation) return { kind: 'webhook', installation: query.installation, binding: query.binding }
   if (query.patch) return { kind: 'patch', id: query.patch }
+  if (query.task) return { kind: 'task', id: query.task }
+  if (query.goal) return { kind: 'goal', id: query.goal }
   if (query.tools) return { kind: 'tools', keeper: query.tools }
   if (query.service) return { kind: 'service', service: query.service, keeper: query.keeper }
   return undefined

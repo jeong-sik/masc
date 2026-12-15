@@ -3,6 +3,7 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
+import { workScopes } from './connector-timeline-scope'
 import { connectorTemplate } from './connector-results'
 import { matchedService, calendarDay, normalizeActivity, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
 import type { KeeperCalls } from './connector-timeline-read'
@@ -66,7 +67,8 @@ export async function readPersonalCalls(source: TimelineSource, limit: number, s
   const rows: TimelineCallSummary[] = []
   for (const [index, value] of body.entries.entries()) {
     if (!isRecord(value)) return invalid()
-    const { ts, tool, duration_ms, outcome } = value
+    const { ts, tool, duration_ms, outcome, task_id } = value
+    const scopes = workScopes(typeof task_id === 'string' ? task_id : null)
     if (typeof ts !== 'number' || !Number.isFinite(ts) || typeof tool !== 'string'
       || (duration_ms !== null && (typeof duration_ms !== 'number' || !Number.isFinite(duration_ms)))
       || (outcome !== 'succeeded' && outcome !== 'failed' && outcome !== 'deferred'
@@ -83,8 +85,8 @@ export async function readPersonalCalls(source: TimelineSource, limit: number, s
       summary: true, flow: 'tool', id: JSON.stringify(['summary', name, tool, ts, index]),
       entry: { keeper: name, ts, tool, duration_ms }, source, connection, operation, outcome, instant,
       operationKey: template?.service === connection.providerId ? tool : undefined,
-      day: instant ? calendarDay(instant) : '', scopes: [],
-      search: normalizeActivity([name, tool, operation, connection.providerLabel].join(' ')),
+      day: instant ? calendarDay(instant) : '', scopes,
+      search: normalizeActivity([name, tool, operation, connection.providerLabel, ...scopes.map(scope => scope.label)].join(' ')),
     })
   }
   return { name, rows, warning, full: body.scanned === limit }

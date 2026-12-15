@@ -48,6 +48,7 @@
     stop.textContent = session?.stream ? "카메라 끄기" : "연결 취소";
     decline.hidden = Boolean(session) || name !== "requested";
     list.disabled = !session?.stream || session.switching || list.options.length < 2;
+    if (session?.stream && session.switching) hint.textContent = "새 카메라의 영상을 기다리는 동안 기존 카메라를 표시합니다.";
     if (!navigator.mediaDevices?.getUserMedia) hint.textContent = "카메라를 지원하는 브라우저에서 열어 주세요.";
   }
 
@@ -61,6 +62,7 @@
   async function finish(run, reason) {
     if (session !== run) return;
     session = null;
+    if (run.probe) run.probe.srcObject = null;
     dispose(run.pending);
     dispose(run.stream);
     view.srcObject = null;
@@ -68,7 +70,9 @@
     hint.textContent = "";
     render(null);
     const next = await release(run, reason);
-    if (!session && !closed && next) render(next);
+    // A poll may already have seen another request or a restarted worker.
+    if (!session && !closed && next &&
+        (!state || (next.epoch === state.epoch && next.revision >= state.revision))) render(next);
   }
 
   async function report(run, event) {
@@ -134,6 +138,22 @@
           else if (run.pending === stream) reject(new Error("Camera disconnected during startup"));
         }, { once: true });
       });
+      // A live track can still have no frames. Keep showing the current
+      // camera until the replacement can actually play.
+      if (run.stream) {
+        const probe = run.probe = document.createElement("video");
+        probe.muted = true;
+        probe.playsInline = true;
+        probe.srcObject = stream;
+        try {
+          await Promise.race([probe.play(), removed]);
+        } finally {
+          probe.srcObject = null;
+          run.probe = null;
+        }
+        if (!active(run)) return dispose(stream);
+        if (track.readyState !== "live") throw new Error("Video ended during switch");
+      }
       view.srcObject = stream;
       await Promise.race([view.play(), removed]);
       if (!active(run)) return dispose(stream);
@@ -148,7 +168,7 @@
       run.pending = null;
       if (!run.stream) return finish(run, error.name === "NotAllowedError" ? "denied" : "unavailable");
       try {
-        view.srcObject = run.stream;
+        if (view.srcObject !== run.stream) view.srcObject = run.stream;
         await view.play();
       } catch {
         return finish(run, "lost");

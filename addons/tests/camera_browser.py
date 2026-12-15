@@ -122,7 +122,19 @@ def verify(camera, browser, output):
     assert page.evaluate("view.srcObject.getVideoTracks()[0] === tracks[0] && !view.paused")
     assert page.locator("#devices").input_value() == original
     print("PASS removed candidate leaves current camera playing after its delayed play settles", flush=True)
+    # A new track can be live before it has supplied its first frame.
+    page.evaluate("""() => {
+        delete view.play;
+        const play = HTMLVideoElement.prototype.play;
+        HTMLVideoElement.prototype.play = function () {
+          HTMLVideoElement.prototype.play = play;
+          return new Promise(resolve => { window.resumePlay = () => resolve(play.call(this)); });
+        };
+    }""")
     page.select_option("#devices", index=1)
+    page.wait_for_function("!!window.resumePlay")
+    assert page.evaluate("view.srcObject.getVideoTracks()[0] === tracks[0] && !view.paused")
+    page.evaluate("window.resumePlay()")
     expect(page.locator("#devices")).to_be_enabled()
     assert page.evaluate("tracks.map(t=>t.readyState)") == ["ended", "ended", "live"]
     current = page.locator("#devices").input_value()
@@ -154,8 +166,30 @@ def verify(camera, browser, output):
     page.evaluate("window.delay = false")
     page.click("#start")
     shows("live")
-    page.evaluate("tracks.at(-1).stop(); tracks.at(-1).dispatchEvent(new Event('ended'))")
+    # Hold the local reply after the worker has recorded the track loss.
+    page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = async (url, options) => {
+          const reply = await fetch(url, options);
+          if (options.body && JSON.parse(options.body).event === 'lost') {
+            window.fetch = fetch;
+            const value = await reply.json();
+            await new Promise(resolve => { window.resumeLost = resolve; });
+            return {ok: true, json: async () => value};
+          }
+          return reply;
+        };
+        tracks.at(-1).stop();
+        tracks.at(-1).dispatchEvent(new Event('ended'));
+    }""")
+    page.wait_for_function("!!window.resumeLost")
     shows("lost")
+    assert camera.call("request_preview")["state"] == "requested"
+    shows("requested")
+    page.evaluate("window.resumeLost()")
+    assert status.get_attribute("data-state") == "requested"
+    page.click("#decline")
+    shows("declined")
     print("PASS disconnection, refusal, cancelled grant and simulated removal", flush=True)
     page.set_viewport_size({"width": 360, "height": 780})
     page.click("#start")

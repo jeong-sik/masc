@@ -14,6 +14,7 @@ Extraction "keeper_state_machine_laws.ml"
   phase_eqb
   is_terminal
   can_execute_turn
+  plan_turn
   can_transition
   default_conditions
   derive_phase

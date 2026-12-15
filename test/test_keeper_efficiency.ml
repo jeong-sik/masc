@@ -875,6 +875,63 @@ let gateway_spend_tests =
           append_gateway_row costs ~agent:"keeper-a" ~turn:2 ~billing_source:"go-plus"
             ~allowance_usd:0.25 Raw_per_request;
           check int "after an append" 2 (requests ())) )
+  ; ( "a cache that repeats a Keeper and label is recomputed from the ledger"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.25 Raw_per_request;
+          let requests () =
+            let window =
+              KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1
+              |> Result.get_ok
+            in
+            match gateway_row window ~keeper:"keeper-a" ~billing_source:(Some "go-plus") with
+            | Some row -> row.KE.Gateway_spend.requests
+            | None -> 0
+          in
+          check int "ledger read" 1 (requests ());
+          (* Write the day's gateway row twice into the cache file. A section
+             that names one (Keeper, label) twice cannot be trusted, so the
+             day is rebuilt from the ledger instead of read as two rows. *)
+          let cache_file =
+            KE.cache_path ~masc_root:root ~month:(today_month ()) |> Result.get_ok
+          in
+          let doubled =
+            match Yojson.Safe.from_file cache_file with
+            | `Assoc fields ->
+              let day_entry = function
+                | `Assoc entry ->
+                  let section = function
+                    | `Assoc section_fields ->
+                      `Assoc
+                        (List.map
+                           (fun (key, value) ->
+                              match key, value with
+                              | "gateway", `List rows -> key, `List (rows @ rows)
+                              | _ -> key, value)
+                           section_fields)
+                    | other -> other
+                  in
+                  `Assoc
+                    (List.map
+                       (fun (key, value) ->
+                          if String.equal key "section" then key, section value else key, value)
+                       entry)
+                | other -> other
+              in
+              `Assoc
+                (List.map
+                   (fun (key, value) ->
+                      match key, value with
+                      | "days", `List days -> key, `List (List.map day_entry days)
+                      | _ -> key, value)
+                   fields)
+            | other -> other
+          in
+          Yojson.Safe.to_file cache_file doubled;
+          check int "a repeated row does not double the count" 1 (requests ())) )
   ; ( "a window needs at least one day and a real time"
     , `Quick
     , fun () ->
@@ -885,6 +942,9 @@ let gateway_spend_tests =
           check bool "a time that is not finite is an error" true
             (Result.is_error
                (KE.read_gateway_spend_window ~masc_root:root ~now:Float.nan ~days:1));
+          check bool "a time outside the calendar is an error" true
+            (Result.is_error
+               (KE.read_gateway_spend_window ~masc_root:root ~now:1e300 ~days:1));
           check int "an empty ledger is an empty window" 0
             (List.length
                (KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1

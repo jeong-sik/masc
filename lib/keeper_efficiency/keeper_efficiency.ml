@@ -1562,25 +1562,29 @@ let read_gateway_spend_window ~masc_root ~now ~days =
     let day_at ~back =
       utc_day_of_unix_time (now -. (float_of_int back *. seconds_per_day))
     in
-    let window_days = List.init days (fun back -> day_at ~back) in
-    let months =
-      List.sort_uniq String.compare (List.map (fun day -> String.sub day 0 7) window_days)
-    in
-    let rec read_months collected = function
-      | [] -> Ok collected
-      | month :: rest ->
-        (match read_month_with_gateway ~masc_root ~month with
-         | Ok (_view, gateway_days) -> read_months (gateway_days @ collected) rest
-         | Error detail -> Error detail)
-    in
-    match read_months [] months with
-    | Ok gateway_days ->
-      Ok
-        (gateway_window_of_days
-           ~first_day:(day_at ~back:(days - 1))
-           ~last_day:(day_at ~back:0)
-           ~days:window_days
-           gateway_days)
-    | Error detail -> Error detail
+    (* A time far outside the calendar makes [Unix.gmtime] raise. *)
+    match List.init days (fun back -> day_at ~back) with
+    | exception Unix.Unix_error (err, _, _) ->
+      Error ("invalid now: " ^ Unix.error_message err)
+    | window_days ->
+      let months =
+        List.sort_uniq String.compare (List.map (fun day -> String.sub day 0 7) window_days)
+      in
+      let rec read_months collected = function
+        | [] -> Ok collected
+        | month :: rest ->
+          (match read_month_with_gateway ~masc_root ~month with
+           | Ok (_view, gateway_days) -> read_months (gateway_days @ collected) rest
+           | Error detail -> Error detail)
+      in
+      (match read_months [] months with
+       | Ok gateway_days ->
+         Ok
+           (gateway_window_of_days
+              ~first_day:(day_at ~back:(days - 1))
+              ~last_day:(day_at ~back:0)
+              ~days:window_days
+              gateway_days)
+       | Error detail -> Error detail)
   end
 ;;

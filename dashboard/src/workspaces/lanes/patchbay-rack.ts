@@ -6408,6 +6408,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           edited=${dirty && draft !== laidOutDraftRef.current}
           viewDraft=${transport.viewDraft}
           groupNameById=${groupNameById}
+          states=${cableStates}
         />
       `}
       ${rackView === 'shelf' && html`

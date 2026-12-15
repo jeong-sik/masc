@@ -5,8 +5,8 @@ import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { FlowSection } from './lanes-flows-view'
 import { patchDiagram } from './patchbay-diagram'
-import { PatchDiagram, RackDiagram } from './patchbay-diagram-view'
-import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import { diagramInk, FLOW_STATE_INK, PatchDiagram, RackDiagram } from './patchbay-diagram-view'
+import type { CableFlowState, PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 
 const cable = (id: string, fromJack: string, toJack: string, more: Partial<PatchbayCable> = {}): PatchbayCable => ({
   id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, ...more,
@@ -145,5 +145,49 @@ describe('the patch flowchart on screen', () => {
     }))
     expect(stale.getByTestId('pb-diagram-mismatch').textContent).toContain('new')
     expect(stale.container.querySelector('[data-testid="pele-canvas"]')).toBeNull()
+  })
+
+  it('gives each known state its own colour and leaves a line whose record is unread in the picture\'s colour', () => {
+    const inks = Object.values(FLOW_STATE_INK)
+    expect(inks.filter((ink) => ink === null)).toHaveLength(1)
+    expect(FLOW_STATE_INK.unknown).toBeNull()
+    const named = inks.filter((ink): ink is string => ink !== null)
+    expect(new Set(named).size).toBe(named.length)
+    const ink = diagramInk(HANDOFF.layout!, new Map<string, CableFlowState>([['ab', 'live'], ['back', 'unknown'], ['gone', 'warm']]))
+    expect(ink.edgeColors).toEqual(new Map([['c0', '--pb-orange']]))
+    expect(ink.counts).toEqual(new Map([['live', 1], ['unknown', 1]]))
+  })
+
+  it('paints the rack picture with the cables\' states, and a change of state repaints it without Pele', async () => {
+    // The page defines the rack's colours on the rack; here they sit on the canvas itself, which the test DOM
+    // reads without inheritance.
+    const style = document.createElement('style')
+    style.textContent = '.pc-panel { --pb-orange: #ff5a26; --pb-blue: #4a8eff; }'
+    document.head.appendChild(style)
+    const props = { patch: HANDOFF, edited: false, viewDraft: vi.fn(), groupNameById: GROUP_NAMES }
+    const view = render(h(RackDiagram, { ...props, states: new Map<string, CableFlowState>([['ab', 'live'], ['back', 'unknown']]) }))
+    await drawnSource(view.container)
+    const svgOf = () => decodeURIComponent(view.container.querySelector<HTMLImageElement>('.pc-img')!.src.replace(/^data:image\/svg\+xml;charset=utf-8,/u, ''))
+    const edgeStyle = (svg: string, id: string) =>
+      new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector(`g.pele-edge[data-id="${id}"]`)!.getAttribute('style')
+    expect(edgeStyle(svgOf(), 'c0')).toBe('--_l:#ff5a26;stroke:#ff5a26')
+    expect(edgeStyle(svgOf(), 'c1')).toBeNull()
+    const legend = view.getByTestId('pb-diagram-legend')
+    expect([...legend.querySelectorAll('li')].map((li) => [li.dataset.state, li.textContent?.replace(/\s+/gu, ' ').trim()])).toEqual([
+      ['live', '최근 활동 1'],
+      ['unknown', '통과 기록 모름 1'],
+    ])
+
+    view.rerender(h(RackDiagram, { ...props, states: new Map<string, CableFlowState>([['ab', 'warm'], ['back', 'unknown']]) }))
+    // Pele draws out of turn; the repaint is in the same render, so the picture never goes away.
+    expect(view.container.querySelector('.pc-img')).not.toBeNull()
+    expect(edgeStyle(svgOf(), 'c0')).toBe('--_l:#4a8eff;stroke:#4a8eff')
+    style.remove()
+  })
+
+  it('draws a preview or a list row without states and without a legend', async () => {
+    const view = render(h(PatchDiagram, { patch: HANDOFF, layout: HANDOFF.layout, groupNameById: GROUP_NAMES }))
+    await drawnSource(view.container)
+    expect(view.queryByTestId('pb-diagram-legend')).toBeNull()
   })
 })

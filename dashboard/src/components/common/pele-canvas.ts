@@ -23,6 +23,8 @@ import {
   prefersReducedMotion,
   useThemeRevision,
 } from './pan-zoom'
+import { resolveCssColorToRgba } from './alphatab-score'
+import { paintPeleEdges } from './pele-edges'
 import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from './rich-code-preview'
 
 const MIN_ZOOM = 0.45
@@ -46,9 +48,14 @@ function downloadSvg(svgMarkup: string, filename: string): void {
   }, 1200)
 }
 
-export function PeleCanvas({ source, filename, label }: {
+export function PeleCanvas({ source, filename, label, edgeColors }: {
   /** The Mermaid text to draw. */
   readonly source: string
+  /**
+   * Lines to colour, by the `data-id` Pele gives each line, to the name of a CSS colour variable read where the
+   * canvas sits, as the theme colours are. A colour change repaints the drawn picture; Pele does not run again.
+   */
+  readonly edgeColors?: ReadonlyMap<string, string>
   /** The file name 「SVG 저장」 offers. */
   readonly filename: string
   /** What the picture shows, read out for the canvas and the image. */
@@ -146,11 +153,23 @@ export function PeleCanvas({ source, filename, label }: {
     return () => { active = false }
   }, [source])
 
+  // The map is new on every render of the caller; its entries decide whether the picture is painted again.
+  const edgeColorsRef = useRef(edgeColors)
+  edgeColorsRef.current = edgeColors
+  const edgeKey = JSON.stringify(edgeColors === undefined ? [] : [...edgeColors])
   const svgMarkup = useMemo(() => {
     if (!rawSvg) return null
-    const themeVars = resolvePeleThemeVars(hostRef.current)
-    return injectPeleThemeIntoSvg(rawSvg, themeVars)
-  }, [rawSvg, themeRevision])
+    const host = hostRef.current
+    const themed = injectPeleThemeIntoSvg(rawSvg, resolvePeleThemeVars(host))
+    const styles = host && typeof getComputedStyle === 'function' ? getComputedStyle(host) : null
+    const painted = new Map<string, string>()
+    for (const [edgeId, variable] of edgeColorsRef.current ?? []) {
+      // A variable the page does not define leaves the line in Pele's colour.
+      const color = resolveCssColorToRgba(styles?.getPropertyValue(variable), '')
+      if (color) painted.set(edgeId, color)
+    }
+    return paintPeleEdges(themed, painted)
+  }, [rawSvg, themeRevision, edgeKey])
 
   const dataUri = useMemo(
     () => (svgMarkup ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}` : null),

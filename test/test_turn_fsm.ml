@@ -417,6 +417,10 @@ let oracle_classify ctx from_any to_any : F.transition_action option =
     Some F.ProviderError
   | F.Any F.Streaming, F.Any (F.Cancelled F.Cancelled_provider_timeout) when not stop_before ->
     Some F.ProviderTimeout
+  | F.Any F.Streaming, F.Any (F.Cancelled F.Cancelled_external) when not stop_before ->
+    Some F.ExternalCancel
+  | F.Any F.Streaming, F.Any (F.Cancelled F.Cancelled_input_required) when not stop_before ->
+    Some F.InputRequired
   | F.Any F.Completing, F.Any F.Done when not stop_before -> Some F.FinishTurn
   | F.Any F.Completing, F.Any (F.Failed (F.Failure_receipt_lost _)) when not stop_before ->
     Some F.ReceiptLost
@@ -503,6 +507,8 @@ let test_exhaustive_1445_matrix_and_laws_parity () =
     ; "SupervisorRequestsStop"
     ; "HonorStopSignal"
     ; "TerminalStutter"
+    ; "ExternalCancel"
+    ; "InputRequired"
     ]
   in
   Alcotest.(check (list string))

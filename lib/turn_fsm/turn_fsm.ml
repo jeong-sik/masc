@@ -164,6 +164,8 @@ type transition_action =
   | SupervisorRequestsStop
   | HonorStopSignal
   | TerminalStutter
+  | ExternalCancel
+  | InputRequired
 
 let action_of_laws = function
   | Laws.Act_start_turn -> StartTurn
@@ -184,6 +186,8 @@ let action_of_laws = function
   | Laws.Act_supervisor_requests_stop -> SupervisorRequestsStop
   | Laws.Act_honor_stop_signal -> HonorStopSignal
   | Laws.Act_terminal_stutter -> TerminalStutter
+  | Laws.Act_external_cancel -> ExternalCancel
+  | Laws.Act_input_required -> InputRequired
 
 (* Every constructor above, sourced from the proved Rocq enumeration
    [Turn_fsm_laws.all_transition_actions]. [transition_action_label] is
@@ -210,6 +214,8 @@ let transition_action_label = function
   | SupervisorRequestsStop -> "SupervisorRequestsStop"
   | HonorStopSignal -> "HonorStopSignal"
   | TerminalStutter -> "TerminalStutter"
+  | ExternalCancel -> "ExternalCancel"
+  | InputRequired -> "InputRequired"
 
 type transition_context = {
   stop_signaled_before : bool;

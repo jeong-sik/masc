@@ -76,6 +76,8 @@ type transition_action =
   | SupervisorRequestsStop
   | HonorStopSignal
   | TerminalStutter
+  | ExternalCancel
+  | InputRequired
 (** Runtime image of the proved [Turn_fsm_laws.transition_action] set. *)
 
 (** Every [transition_action] constructor, sourced from the proved

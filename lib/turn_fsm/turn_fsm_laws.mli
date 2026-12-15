@@ -48,6 +48,8 @@ type transition_action =
 | Act_supervisor_requests_stop
 | Act_honor_stop_signal
 | Act_terminal_stutter
+| Act_external_cancel
+| Act_input_required
 
 type ctx_opt =
 | Ctx_omitted

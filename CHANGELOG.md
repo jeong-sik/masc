@@ -1,5 +1,486 @@
 ## [Unreleased]
 
+## [0.83.67] - 2026-12-15
+
+### Upgrade notes
+
+- A Slack app's bot needs the `reactions:write` scope to show that a Keeper's queue took a message. An app installed without it shows nothing on receipt and logs `slack receipt reaction failed`; add the scope and reinstall the app (#59528).
+- Finish active prompted calls before upgrading. A version 1 locator cannot resume the same prompted call, even with a matching message. See [execution journals](docs/guides/DURABLE-STORE-HARD-CUT.md#execution-journals) (#59740).
+- `start-masc.sh` 를 `MASC_BASE_PATH` 만 주고 부르면 exit 2 로 멈춥니다. `./start-masc.sh --base-path DIR` 로 부르세요. `make run` 은 `make run BASE_PATH=DIR` 로 작업 폴더를 받습니다. (#59930)
+
+### Fresh state required
+
+- A Keeper record with a conflicting automatic operation ID or sender can now be refused. Stop writers, run validate-stores and preserve the refused queue snapshot, transition journal, paused receipts and reaction ledger together. Restore consistent state or start with a separate fresh base path if abandoning the work is acceptable. See [Keeper queue operations](docs/guides/DURABLE-STORE-HARD-CUT.md#keeper-queue-operations) (#59655).
+- Prompted restarts require the matching checkpoint and a locator with its saved input position and digest. Stop writers, preserve the original journal and locator, and check tool outcomes before starting a separate call when prompt evidence is unavailable. Upgrade readers and writers together. See [execution journals](docs/guides/DURABLE-STORE-HARD-CUT.md#execution-journals) (#59709).
+- The webhook inbox `<base-path>/.masc/lane-webhook-inbound.sqlite3` is read only in the format this release writes. Until it is deleted, every webhook arrival is answered with 503 and Dashboard receipts, Keeper webhook evidence and the Patchbay handoff fail; validate-stores names the file. Let Patchbay take the arrivals that are still waiting, stop the server, then delete the file with its `-journal` file. Deleting it removes earlier receipts, their bodies and redelivery records, and a retry of a delivery sent before the upgrade becomes one new event. See [Lane webhook inbox](docs/guides/DURABLE-STORE-HARD-CUT.md#lane-webhook-inbox) (#59855).
+
+### Added
+
+- Google Drive OAuth attachments now report cloud storage quota and account email via `GET /api/v1/keepers/oauth/google-drive-quota`, rendered alongside a Google Workspace 8-service suite strip in Settings → Storage and a fleet-wide OAuth MCP connector overview in Settings → Connectors (#59536).
+- Extend the GraphQL schema for Work and Infra reads: add `Task.handoff` (`TaskHandoff` union), optional `taskId` filtering on `Query.verificationRequests`, `syncInterval`/`updatedAt`/`aliases` on `Repository`, and `RepositoryPulls.keepers` (`PullsKeepers` union) (#59538).
+- GraphQL `Query.runtimeResolved` now exposes per-runtime effective context limits, default flag, last answered timestamp, and quota rest (`RuntimeQuotaRest`), plus exact lane admission (`RuntimeExactLanesResult`) and keeper assignments (`RuntimeKeeperAssignment`) (#59540).
+- GraphQL `Query.worldMemory` now exposes the unified index count, change log union (`WorldMemoryLog`), digest revision and category counts, claim facets/revision/sequence metadata with workspace-scrubbed proposals (`WorldMemoryProposal`), and edge creation sequences (#59540).
+- Add standalone `Graphql_board` module exposing read-only GraphQL queries `Query.boardSubBoards`, `Query.boardPost`, and `Query.boardPosts` with human-member `CanReadState` authorization and `Board_access.reader` Direct-post privacy (#59545).
+- **GraphQL Gate & Scheduled Automation Queries (`lib/graphql_gate.{mli,ml}`)**: Added standalone polymorphic-`'ctx` queries `Query.keeperAsks` (fail-closed `reads_keeper` authorization, single-keeper & fleet discovery, sanitized read errors) and `Query.scheduledAutomation` (paginated listing with REST-compatible v2 cursors, exact `scheduleId` lookup, batch queue/reaction evidence snapshot, typed recurrences/watches/definitions), byte-exact `schema.graphql` updates, and OCaml contract tests (#59546).
+- Add standalone `Graphql_dashboard_shell` module exposing `Query.dashboardShell(light: Boolean): DashboardShell!` with wait-free `Dashboard_snapshot` physical-identity decode caching and `Domain_pool_ref` live fallback (#59549).
+- Add standalone `Graphql_keepers` module exposing `Query.keepers` (`CanBroadcast` gate matching `channel_gate`, Admin-session-only Candle gating, ownership, workspace-scope `observerInstanceId`, and `authz_head`-bound `rosterRevision`) and `Query.keeperTurns` (`CanReadState` gate with `reads_keeper`-filtered live Owner turn and waiting projections) (#59551).
+- Standalone `Graphql_dashboard_gate` module exposing `Query.dashboardGate(force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!` with `CanReadState` gating, closed union/enum projections for the Keeper Gate queue, recent resolved history, approval rules, and HITL status, host-path-sanitized error details, and versioned/audit-generation warm caching (#59553).
+- Expose `RuntimeResolvedRuntime.failedAttempt` (`notedAt`, `failure` as `RuntimeAttemptFailure`, `recordedBy`) in `Query.runtimeResolved` with full parity to `/api/v1/runtime/resolved` (#59555).
+- Add standalone `Graphql_published_artifacts` module exposing `Query.publishedArtifacts` and `Query.publishedArtifact` with human-member authz, Admin-session host-detail withholding, and optional workspace precondition attestation (#59558).
+- Expose `VerificationRequestsResult.total` and `VerificationRequest.requiredArtifactsError` on GraphQL `Query.verificationRequests` for full parity with `GET /api/v1/verification/requests` (#59564).
+- A Slack guest's conversation is stored per thread (per DM channel for a
+  direct message) under the Keeper's `slack-guests/conversations/`, one
+  exchange per row in a 0600 file. A row that cannot be read stops the walk
+  back instead of the whole conversation (#59596).
+- `runtime.toml` gains `[slack_guests]`: `history_exchanges`,
+  `history_bytes` and `max_concurrent_walks` (#59596).
+- The Slack gate admits a person or channel that the Keeper owner granted as
+  a guest. The guest's message is written to the Keeper's guest inbox before
+  Slack is acknowledged; other people's replies in a guest's thread keep the
+  route they had before (#59601).
+- A Keeper answers its Slack guests. A runner takes each message from the
+  guest inbox, checks the grant again, runs a tool-less guest walk with the
+  Keeper's persona on the owner's runtime, and replies in the thread or the
+  direct message. Notices to a guest in a channel thread are visible only to
+  that guest (#59602).
+- Verify Vercel inbound notifications and accept the native Svix and Sentry signature headers with stable retries (#59606).
+- Receive signed Slack slash commands and button interactions and read the resulting cards in the timeline and Patchbay (#59608).
+- Support DeepSeek-V4.1-Flash-1214 across MASC runtimes: add `deepseek/deepseek-v4.1-flash-1214` (OpenRouter), `deepseek-v4.1-flash:1214` (Ollama Cloud), and `deepseek-flash` (Direct DeepSeek API / Anthropic / Responses) catalog rows and update OpenCode Go `deepseek-v4.1-flash` with its vision support and reasoning-effort ladder (`low`/`high`/`max`) (#59629).
+- `masc stop` asks this workspace's running server to stop and waits until no process holds the workspace. It sends one SIGTERM to the lease owner that announces the selected port, with the host-user kernel authority `masc restart` uses, and forces nothing down. It returns 0 only when no process holds the workspace lease at the end; a lease owner that announces another port, or none, is named and left running (#59630).
+- Upgrade GraphQL schema parity for `GateConnector` (including `channel`, `connected`, `enabled`, `botTokenPresent`, `credentialSource`, `bindingShape`, Slack `directMessages`, and iMessage status/config) and `Query.gateConnectorNames` cursor pagination (`afterId`, `limit`, `nextAfterId`), add `Query.preset(name:)` returning a typed `PresetDetailResult` union backed by a stat-validated `Prompt_preset` detail cache, and extend `Query.laneRuns` with optional `status`/`laneId`/`runKind`/`cursor` filters alongside `Query.laneRunsPage` and `Query.laneRun(runId:)` (#59634).
+- Exposed nullable `observedAt` and `absoluteTurn` fields on GraphQL `KeeperContextObservation` (`Query.keepers`) to match the REST keeper context observation projection (#59635).
+- Keep declared remote MCP output schemas and displayable app references with the selected tool. Exclude app-only or ambiguous tool names and check the supported schema constraints before projecting a response (#59636).
+- Read structured tables, Markdown resources, GitHub files and diffs, Figma code and inert resource references from recorded MCP results in chat and the timeline (#59638).
+- Radio stations can enable `review_repeated_questions` to send a repeated panel question to the script desk with the earlier exchange, even during live improvisation. Withdrawing the guest's answer removes it from review history (#59641).
+- Standalone `Graphql_candle` module exposing read-only `Query.candleLedger(keeper, limit)` (`CanReadState`) and `Query.goalCandle(expectedBasePath, expectedMascRoot, goalId)` (`CanAdmin`) with full 64-bit decimal milli-Candle string precision, workspace-precondition union arms, and REST parity with `/api/v1/candle/ledger` and `/api/v1/dashboard/goals/candle` (#59643).
+- Add standalone GraphQL sandbox inventory queries (`Query.sandboxes` and `Query.keeperSandbox`) backed by `lib/graphql_sandboxes`, sharing the server's non-blocking sandbox probe cache with `CanAdmin` and `Sandbox_or_stop` authorization parity with `/api/v1/infra/sandboxes` (#59645).
+- Standalone `Graphql_runtime_tools_usage` module exposing read-only `Query.dashboardTools(keeper)` (`CanReadState` plus per-Keeper `Sandbox_or_stop` + PAT scope when `keeper` is provided) and `Query.providerUsageHistory(days)` (`CanAdmin`, `days` in `{1, 7, 14}`) with wait-free published tools snapshot reuse, incremental `Dated_jsonl_kept_days` caching, and REST parity with `/api/v1/dashboard/tools` and `/api/v1/dashboard/provider-usage-history` (#59646).
+- `scripts/measure-patchbay-head-stalls.py` reads the patchbay passage records, the webhook ingress store and the Goal ledger, and reports store heads that stood with a refusal, the receivers that refused them, and the webhook and Goal events that waited behind them (#59648).
+- Read connector receipts, tool-call summaries and Gate activity for your own Keepers without requesting workspace-wide logs. (#59663).
+- Answer AskUser questions and handle authorized tool and Gate requests directly in the connector timeline, with a personal view for signed-in members. (#59664).
+- Compare activity by Keeper, owner, runtime account or service against one shared clock and switch back to a single chronological feed. (#59665).
+- Follow a Task, Goal or Patchbay patch across connector activity. Jump to pending decisions from a column and open the timeline from a Task or Goal. (#59666).
+- Read Datadog, Linear, PagerDuty, Vercel and Zendesk results in the dashboard. Retry unavailable profile photos and preview common fields of supported unindexed results. (#59667).
+- Revisit recorded AskUser choices and page through recent tool approval outcomes without exposing free-text answers or tool arguments in the history index (#59668).
+- Decode single CloudEvents 1.0 HTTP requests with structured JSON or binary data, preserving event identity, occurrence time and opaque bytes (#59673).
+- Receive CloudEvents with a configured Bearer token or a signed JSON body. Track accepted retries on the original receipt and keep one Patchbay event per occurrence (#59674).
+- Show safe source and time summaries on authorized webhook activity and the latest 100 accepted delivery attempts on each receipt (#59675).
+- Configure CloudEvents from the connection picker and explore events by source or occurrence time. Read Markdown, diffs, properties and delivery history in the timeline and Patchbay (#59676).
+- Add multi-account Google Drive quota stack, inline secondary Google account app/OAuth workflow, Google Workspace suite account tabs, clickable connected Keeper chips, and a Connectors OAuth scroll shortcut on `Settings → Storage` and `Settings → 커넥터` (#59680)
+- `usage-read` gains the `opencode-go-usage` shape: MASC reads an OpenCode Go account's 5-hour, weekly and monthly meters (percent used and reset time) without a model call, and the Dashboard limit tab and TUI show them. The meters rest no provider, because the answer does not state whether the account's "Use balance" setting lets calls continue past a limit (#59685).
+- 라디오에서 음악이 나가는 동안 패널과 대담을 준비할 수 있으면 진행자에게 알립니다. 한 번의 조회로 처음 나눈 문답과 최근의 답, 미리 질문할 수 있는 패널과 대기 중인 초대를 함께 볼 수 있습니다. (#59691)
+- Open a status or log level from a connector timeline summary to inspect just those results and keep keyboard focus in the reader when filtering. GitHub branch pairs, change counts and monitor states are easier to scan in narrow columns (#59695).
+- 대담 프로그램별로 진행자가 음악을 트는 이유를 원고와 함께 검수받도록 설정할 수 있습니다. 제작 메모는 방송되지 않으며 이미 예약한 음악이 시작되기 전에는 진행자가 새 음악을 겹쳐 넣을 수 없습니다. (#59697)
+- Add standalone GraphQL Fusion run queries (`Query.fusionRuns` and `Query.fusionRun`) backed by `lib/graphql_fusion_runs` and shared `lib/fusion_run_projection`, matching `/api/v1/dashboard/fusion-runs` authorization, per-Keeper RFC D6 privacy, and Board evidence projection (#59698).
+- Allow the host to continue an MCP call after an explicit input round, preserving the original catalog binding and deadline (#59713).
+- Keep live connector questions with their owner and attached account. Recheck the connection before continuing and stop after a stale decision (#59714).
+- Let the owning browser session read and answer active connector prompts. Notify that Keeper’s readers when the pending set changes (#59715).
+- Answer MCP questions in the connector timeline. Review the service, account, masked arguments and remaining time before responding or stopping (#59716).
+- Radio stations can set `one_song_ahead = true` to keep only the next song in review or in the live queue on each channel. Hosts can still prepare questions and talk with guests while a song plays. (#59722)
+- Add standalone polymorphic `Graphql_lane_addons` module exposing `Query.laneAddons`, `Query.laneAddonAsks`, `Query.laneAddonPackageCatalog`, `Query.laneAddonPackagePreview`, `Query.laneAddonDeclaration`, `Query.laneAddonSlice`, and `Query.laneAddonActionStatus` (#59723).
+- Route Radio speech by presenter and named local preset in `station.toml`. Short reactions can use a separate fallback order. Discard recordings when a speaker's plan changes during synthesis. (#59734)
+- Run Radio voice models in separate local Python processes. Reuse a loaded model across lines and select named Korean voices, speaking styles and regional presets. (#59735)
+- Inspect and edit one Radio speaker at a time through the operator API or `radio-ctl.py`. Audition a selected voice privately before putting it on air. (#59736)
+- Choose voices for each Radio presenter and panelist in Dashboard Add-ons. Preview a preset, arrange fallbacks and save separate settings for short reactions. (#59737)
+- Add standalone `Graphql_logs_and_keeper_memory` exposing `Query.dashboardLogs`, `Query.keeperSandboxLogs`, `Query.keeperMemoryFacts`, `Query.keeperMemoryJournal`, `Query.keeperMemoryOsInternals`, `Query.keeperPersonalMemory`, and `Query.keeperMemoryHealth` with full REST authz, privacy, and warm-read parity (#59744).
+- Add standalone GraphQL operational read queries (`Query.memoryDiff`, `Query.goalConfirmation`, `Query.configSchema`, `Query.taskHistoryPage`, and `Query.taskInspection`) backed by `lib/graphql_ops_core` and shared `lib/memory_diff_projection` / `lib/config_schema_projection`, preserving REST authorization, per-Keeper privacy, secret redaction, workspace preconditions, and warm-read cache parity (#59745).
+- Listen for MCP tool, prompt and resource changes on supported services and invalidate the observed tool list when the service reports a change (#59747).
+- Keep each subscription tied to its selected Keeper and host login. Stop if the connection or viewer loses access (#59748).
+- Let an administrator select a connected account and receive its accepted MCP changes in the same workspace (#59749).
+- Follow MCP list and resource notifications on the connector timeline. Filter by connected account and review supported changes before leaving the subscription dialog (#59750).
+- 라디오에서 첫 질문을 내보내기 전에 패널의 실제 답과 후속 질문을 이어 준비할 시간을 정할 수 있습니다. (#59754)
+- `addons/trpg-table`, a Lane Add-on that runs a tabletop role-playing table. The table holds the state and rolls the dice, a model narrates each scene through an exact output, Keeper seats declare through `lane_act` and the operator's seat declares through a question in Approvals. The `scene` output rings once a round, so a Patchbay cable from it wakes the party when a scene is narrated (#59755).
+- A Keeper can declare remote MCP servers under `[keeper.tools.mcp_servers]` (`name = "https://…"`). Only that Keeper's own Claude Code turns launch them, and their calls bypass masc tool handlers and Gates. Log in once per Claude account home first; see `docs/rfc/RFC-keeper-declares-remote-mcp-servers.md` (#59757).
+- 라디오에서 같은 안내를 다시 내보내기까지의 최소 간격을 설정할 수 있습니다. 각 채널의 실제 안내 시작 시간을 기준으로 합니다. (#59758)
+- A Keeper OAuth provider file may set `client_name`, the name masc sends at dynamic registration. Providers that omit it still register as `masc`; `config/identity/figma.toml` sets `masc system` (#59762).
+- 라디오 대담 원고를 수정할 때 마무리 멘트에서 패널 초대만 뺀 뒤 같은 원고로 다시 검수받을 수 있습니다. (#59764)
+- Radio 방송국에서 기상청 전국 관측을 읽은 뒤, 청취자가 직접 선택하거나 기기 위치로 찾은 지역의 날씨를 같은 방송 시간 안에 이어서 들려줍니다. (#59765)
+- 라디오 대담에서 진행자와 패널이 각자의 진행 지시와 방송 기획을 함께 읽을 수 있습니다. 앞서 같은 상대와 나눈 질문이나 답변이 다시 나오면 송출을 마친 문답을 참고할 수 있습니다. 철회한 답변은 제외합니다. (#59767)
+- Follow the visible history of a Task, Goal or patch in chronological order with read-only playback. Pause and step between events without submitting a decision (#59775).
+- 공개 방송에서는 같은 조건이라면 자동 선택으로 재생을 시도할 수 있는 녹음을 먼저 추천하도록 설정할 수 있습니다. (#59787)
+- Keeper OAuth supports per-provider registration names, scopes and confidential clients. Keeper settings and Tools offer remote MCP configuration for Claude Code, Codex, Cursor and VS Code. Figma explains the supported client requirement before login (#59788).
+- 브라우저에서 직접 허용한 내장·USB 카메라의 미리보기를 켜고 장치를 바꿀 수 있습니다. 별도 Camera Lane을 설치하면 Patchbay에서 미리보기를 요청하거나 연결 상태를 확인할 수 있습니다. (#59790)
+- 패널이 별도로 허락한 직전 답을 같은 대담의 후속 질문 담당 검수자가 방송 전에 확인할 수 있습니다. (#59792)
+- 같은 회차에 대타로 다시 초대받으면 수신함에서 직전에 방송한 내 멘트와 그 뒤 원 진행자가 말했는지를 확인할 수 있습니다. (#59795)
+- Import a Google web client's JSON locally, confirm the callback and save one app per account for nine Workspace services. Google Tasks now connects through Keeper OAuth and displays task lists, completion and due dates in the connector timeline (#59797).
+- 이미 시작한 대담도 새 꼬리질문을 답변과 이어 들을 수 있게 설정할 수 있습니다. 패널의 다른 채널 교대 시각까지 확인합니다. (#59798)
+- 방송국이 선택한 채널에서 빈 시간에 서울시 전체와 도심 평균 통행 속도를 알려 줍니다. 운영자는 정보원과 방송 간격을 지정하고 사용하지 않는 채널은 제외할 수 있습니다. (#59801)
+- Connect Todoist and regional Intercom workspaces. Slack and Asana include app setup instructions. Slack keeps a configured HTTPS callback and can also use a local callback when HTTPS is unavailable (#59803).
+- 라디오 대담의 후속 질문과 곡 소개를 검수할 때, 실제 방송된 첫 문답과 직전 문답을 나란히 읽고 그사이 곡이 시작됐는지 확인할 수 있습니다. (#59805)
+- 라디오가 저작권이 끝난 책의 낭독 목록(`readings.json`)을 읽습니다. 권리·출처·길이 규칙을 어긴 책은 빠집니다. 원고를 한 번 녹음해 목록 후보를 만드는 `scripts/prepare-radio-readings.py` 도 추가했습니다. 방송 시계는 아직 이 목록을 틀지 않습니다. (#59807)
+- Radio 설치마다 `station.toml`에 청음실 역할을 선언하고 Patchbay에서 원하는 Keeper나 그룹으로 연결할 수 있습니다. 설치 미리보기에서 각 역할의 출력 주소를 확인할 수 있습니다. (#59808)
+- Radio 비공개 청음실에서 초대받은 Keeper가 기획과 앞선 대화를 읽고 발언, 제작 메모, 패스를 선택합니다. 운영자가 허용하면 다음 역할을 직접 초대할 수 있습니다. (#59809)
+- 대시보드에서 Radio 청음실 기획을 시작하고 참여 기록을 확인할 수 있습니다. 동의한 발언만 합성하고 믹서로 화자별 음량과 맞장구를 조절한 뒤 WAV로 저장할 수 있습니다. (#59810)
+- 라디오 편성 칸에 `format = "reading"` 을 적으면 Keeper 가 진행하지 않는 낭독 칸이 됩니다. 이 칸에서는 근무 예약과 청취자 신청을 받지 않고, 편성표에는 진행자 대신 방송국 이름이 나옵니다. 실행 중에 편성을 고쳐도 낭독 칸이 유지됩니다. (#59812)
+- Show the latest permitted receipt for each kind of connector activity and delivery outcome, including quiet channels behind busy Webhooks (#59817).
+- Let administrators check a Discord, Slack or Telegram bot identity or prepare the local iMessage receive query without sending a message (#59818).
+- Check one enabled Keeper account against its MCP server and compare the live tool names with the saved catalog without invoking tools or renewing credentials (#59820).
+- Keeper OAuth can publish a Client ID Metadata Document over HTTPS and use it for remote MCP login. Configure the name, paths, local callbacks and consent window in `runtime.toml`. A saved app still takes priority, and Figma dynamic registration uses the name `MASC` from its provider file (#59832).
+- Per-request cost ledger rows keep the gateway-reported spend (`gateway_billing_source`, `gateway_list_cost_usd`, `gateway_allowance_usd`; `null` on every other row), and `Keeper_efficiency.read_gateway_spend_window` sums it per Keeper and billing label over a caller-chosen number of days. The Keeper efficiency cache schema is now `v6`; an older cache is rebuilt from the ledger (#59836).
+- 패치베이의 비공개 청음실 프리셋에서 실행 중인 방송국의 역할 출력을 진행·패널·검토 그룹에 연결할 수 있습니다. 꺼진 상태로 저장한 뒤 수신자를 확인하고 켤 수 있습니다. (#59840)
+- 라디오 낭독 칸에서 승인된 책 목록(`readings.json`)을 소개나 이어 읽기 안내 뒤에 조각 하나씩 읽습니다. 칸이 끝나거나 매시 정해진 분의 광고가 나가기 전에 다 읽을 수 있을 때만 시작합니다. 책갈피는 실제로 끝까지 나간 조각으로 정해지므로, 일시정지·재시작·목록 변경으로 끊긴 조각은 다시 읽습니다. (#59843)
+- 비공개 청음실에서 Keeper가 발언·메모·패스와 별도로 다음 역할을 초대할지 마칠지 직접 선택합니다. `radio_studio_turn` 호출에는 `continuation`이 필요합니다. (#59844)
+- Radio 비공개 청음 믹서에서 발언 사이에 붙은 무음만 줄이고 원래 간격으로 되돌릴 수 있습니다. 음성을 다시 합성하지 않습니다. (#59844)
+- 청음실 응답이 역할이나 말투 지시를 그대로 복사하면 기록하지 않고 같은 초대로 다시 답할 수 있습니다. (#59844)
+- Keeper settings and Tools link to Figma’s client application and setup guide. The dashboard reads the provider notice and public links from TOML. Opening the guide leaves Keeper login and OAuth registration unchanged (#59846).
+- The limits tab shows what the OpenCode Go gateway said each Keeper's requests spent over the last 7 days, one line per Keeper and billing label, when an account reports the `opencode_go.usage` window. It reads the new `Query.keeperGatewaySpend(days)`, which accepts 1 up to `maintenance.jsonl_retention_days` days (#59854).
+- Start connector history at a specific receipt and page through earlier events from the same source within your current permissions (#59856).
+- `keeper_surface_read` reads one Slack thread live from Slack with `mode=thread`, `channel_id` and `thread_ts`, so a Keeper called into a thread can read what was said before the call. A Keeper with its own Slack app names the channel; a Keeper on shared rows reaches only its bound channels. (#59875)
+- 방송국이 준비 대담의 패널 답변도 첨삭하고 승인본만 녹음하도록 설정할 수 있습니다. 방송 순서까지 준비하지 못한 문답은 건너뛰고 새 곡이나 방송 준비 안내로 이어갑니다. 즉흥 문답은 그대로 유지합니다. (#59881)
+- 라디오 제작진과 패널이 같은 채널의 오늘 방송 시각, 실제 선곡과 유효한 날씨·교통·보도를 함께 읽습니다. 이후 정정이 확인된 소식은 자료에서 빼고 송출 기록을 보존합니다. (#59882)
+- 진행 공백이 길어지면 같은 채널에서 검수하고 방송했던 외부 곡을 오늘 선곡과 겹치지 않게 골라 새로 소개합니다. 채널별로 켤 수 있고 진행자와 신청곡, 대담, 정시 편성이 우선합니다. (#59885)
+- 공개 라디오 수신기의 `--serve-site` 옵션으로 방송 중에 청취 화면과 재생기를 별도로 업데이트할 수 있습니다. (#59893)
+- 방송국 비공개 청음실에서 발언과 다음 초대를 별도 Keeper에게 검수받을 수 있습니다. 검수자는 승인하거나 수정과 보류를 요청하고, 기획이나 이미 채택된 발언에 대해 다른 역할에게 답을 청할 수 있습니다. (#59897)
+- 방송국 설정에서 청음실 검수 역할을 고르고, 반려한 초안과 검수 이유를 채택된 대화와 구분해 확인할 수 있습니다. 패널마다 다른 관점을 설정하는 방법도 안내합니다. (#59898)
+- `scripts/install-trpg-table.py` publishes the package under a digest of its content and writes the installation declaration and a Patchbay patch with one cable per player. Without a mode flag it prints the plan and what `--write` would refuse (#59900).
+- Patchbay 복귀선을 연결하면 교대 4분 전부터 다음 진행자에게 첫 대화를 준비하라고 알립니다. 실제 방송 시작과 권한 전환은 기존 편성 시각을 따릅니다. (#59901)
+- The dashboard's Keeper Slack app card and the runtime Slack app list show the workspace and bot names instead of ids, with the id on hover (#59902).
+- 방송국 청음실에서 합성할 발언을 선택할 수 있습니다. 이미 합성한 녹음에서는 발언과 연결된 맞장구를 추가 비용 없이 빼거나 되살릴 수 있습니다. (#59913)
+- 라디오 낭독 칸에서 조각을 15분쯤 읽거나 책 한 권이 끝나면, 그 채널에서 진행자가 지난 7일 안에 끝까지 튼 곡 가운데 가장 오래전에 나간 곡을 방송국 목소리로 소개하고 틉니다. 안내와 곡이 칸 끝과 다음 정시 광고 전에 모두 끝날 때만 나가고, 원고가 예약한 곡은 빠집니다. 묶음 길이는 `station.toml` `[station]`의 `reading_block_seconds`(기본 900초)로 정합니다. (#59915)
+- 패치베이에서 같은 방향과 조건의 케이블을 한 줄로 묶거나 개별 연결로 펼쳐 볼 수 있습니다. 선택한 화면을 Mermaid 파일이나 SVG로 저장할 수 있습니다. (#59931)
+- 라디오 DJ와 검수자가 한 달 송출 이력과 차트 기준일을 확인합니다. 검수자가 선곡을 돌려보내면 DJ가 다른 곡과 소개를 같은 원고에 올리고 다시 검수받습니다. (#59934)
+- 방송국이 회차별 오프닝과 대기 시그널을 등록할 수 있습니다. 정시 예약과 진행 중인 대담을 지키고 준비된 발언을 마이크 지점이나 다음 박에 이어 줍니다. (#59941)
+- A Keeper group file can define named checks as `[check.<name>]` tables
+  (`runner`, `harness_sha256`, `argv`, `steps`). `runner` names the SSH
+  endpoint in `runtime.toml` that runs the check, so a check needs no Docker.
+  `saveKeeperGroup` takes `checks` (omitted keeps them, `[]` clears them), and
+  `PatchbayGroup.checks` and `PatchbayTemplateGroup.checks` read them (#59944).
+- 라디오 뉴스 데스크에서 연합뉴스 정치 피드(`yonhap-politics`)를 고를 수 있습니다. 피드마다 그 언론사의 기사 주소와 페이지 제목으로만 출처를 확인하고, 요약이 기호뿐인 [속보] 페이지는 확인된 출처로 넘기지 않습니다. 국회 보도자료는 기사 페이지로 리드를 확인할 수 없어 넣지 않았습니다. (#59947)
+- `scripts/install-trpg-table.py` 가 선언 없는 플레이어를 거절할 때 그 Keeper 를 만드는 `masc keeper-create` 명령을 함께 보여 줍니다. 이미지 이름과 네트워크 모드 자리는 채워 넣어야 합니다. (#59952)
+- 수신기에서 오프닝과 시그널을 구별해 음악 페이더로 재생합니다. 방송국이 인계 시각을 알리면 다음 발언을 위해 악기 소리를 미리 줄입니다. (#59953)
+- 검수한 일반 선곡과 방송국 비상 선곡에서 재생이 끊긴 청취자에게 안내가 포함된 대체곡을 제공할 수 있습니다. 신청곡을 보호하고 채널별 재생 이력을 공유합니다. (#59963)
+- An operator opening a tool call whose recorded result is a single stored-result reference now sees the stored body, paged, instead of the reference text. The new `GET /api/v1/keeper-tool-result-artifacts/<keeper>?execution_id=` route needs the operator permission and private-read access to that Keeper, takes no digest from the request, and answers `private, no-store`. The existing `tool-result` route still returns the recorded text (#59972).
+- `scripts/prepare-radio-readings.py --supertonic-voice <preset>` records readings with a local
+  Supertonic preset instead of the ElevenLabs station voice. It checks every text for characters the
+  model cannot read before the first take, reuses a take only while the model files, the preset,
+  `say_live.py` and the installed Supertonic are unchanged, and publishes nothing if one of them
+  changes during the run (#59982).
+- 라디오 편집팀과 진행자가 한 회차의 질문과 근거를 미리 적어 두면 진행자와 지정 패널이 방송 전과 방송 중에 참고할 수 있습니다. 메모는 녹음하거나 송출하지 않습니다. (#59983)
+- TRPG 탁자 Add-on 0.4.0에서 Keeper가 도구로 캠페인을 열고 장면을 읽고 행동을 선언하거나 라운드를 닫을 수 있습니다. `trpg-party` 그룹에 넣은 Keeper는 처음 행동할 때 자신의 이름으로 참여합니다. `trpg_turn`과 `trpg_resolve`에는 `trpg_table`에서 읽은 라운드 번호를 넣어야 합니다. 패치베이의 TRPG 탁자 프리셋이 장면을 파티에 전달하고 파티의 행동이 끝나면 진행자를 호출합니다. (#59991)
+- Patchbay jacks now parse `walk:<id>.in.run` and `walk:<id>.out.answered`, `out.blocked` and `out.failed`. `in.run` needs operator authority, and a cable to an undeclared walk is refused with `Undeclared_walk`; until patches can declare walks, every walk cable and walk card is refused at save (#59992).
+- Radio presenters and panelists can compare the last requested edit with the words they aired when preparing their next turn. The note stays with its author in the current show or discussion. (#59995)
+- A Keeper group's `[check.<name>]` definition takes an optional
+  `timeout_sec`, the whole seconds after which masc cuts the run, from 1 to
+  the largest GraphQL `Int`. `saveKeeperGroup` takes it as `timeoutSec`, and
+  `PatchbayGroupCheck.timeoutSec` reads it back, null when the file names
+  none (#59996).
+
+### Changed
+
+- The dashboard's connector settings read each connector's on/off state from the row's `enabled` field for Slack, Discord, Telegram and iMessage, and a status row without it is rejected as schema drift. The text filters that hid the "disabled" sentence from a switched-off connector's error are merged into one function (#59526).
+- When a Keeper's queue takes a Slack message, the gateway adds a 👀 reaction to that message instead of posting "<keeper> accepted operation … (queued)" into the thread, as Discord does; the Keeper's turn posts the answer (#59528).
+- Migrated Dashboard Knowledge/Wiki (`wikiIndex`, `wikiPage`, `wikiLint`, `wikiLog`, `wikiSearch`, `boardHearths`, `publishedArtifactChecks`), Markdown Wiki embed metadata, Shell (`verificationRequests`, `tasks`), and Work (`verificationRequests`, `verificationEvidence`) GET reads from REST to typed Relay/GraphQL queries over weak-ETag `GET /graphql`, eliminating the duplicate Wiki index fetch and moving Wiki facet derivation, filtering, and sorting client-side (#59539).
+- Migrate MASC TUI filtered/summary tool-metrics series reads (`Cmd.Get_tool_series_filtered`) from REST `/api/v1/tool-metrics/series` to GraphQL `Query.toolSeries(bucket:, sinceHours:, toolName:)` via `tool_series_summary_graphql.atd` and nullable variable codegen in `scripts/gen_tui_graphql_query.py`, keeping `/api/v1/tool-metrics/series/stream` SSE decoding unchanged (#59543).
+- Dashboard Runtime tabs (`efficiency-tab.ts`, `tools-tab.ts`, `quotas-tab.ts`) now read Keeper costs, tool metrics series snapshots, and 24-hour runtime metrics via Relay GraphQL (`Query.keeperCosts`, `Query.toolSeries`, `Query.runtimeMetrics`) while keeping the 24-hour live tool-metrics SSE stream on REST (#59547).
+- Migrate the Knowledge World Memory dashboard tab from `GET /api/v1/memory/world` to Relay GraphQL `Query.worldMemory` while preserving `WorldMemoryLog` revision tracking, claim provenance, edges, conflicts, and Librarian writer health (#59550).
+- Migrated Dashboard Infra repository list (`Query.repositories`), GitHub pull request snapshot (`Query.repositoryPulls`), API repository listing (`fetchRepositoriesList`), and Work execution task source (`Query.tasks` including `Task.handoff` and backlog omitted counts) GET reads from REST to typed Relay/GraphQL queries over weak-ETag `GET /graphql` (#59552).
+- Dashboard Pulse workspace now reads 24-hour runtime metrics and World Memory digest through Relay GraphQL (`Query.runtimeMetrics` and `Query.worldMemory`) instead of `/api/v1/runtime/metrics` and `/api/v1/memory/world`, preserving shared cache parity, Admin gating, and error surfacing. (#59557)
+- Migrate `BoardTab` and shell Board notification reads from REST (`/api/v1/dashboard/board`, `/api/v1/board/sub-boards`, `/api/v1/board/:id`) to Relay GraphQL (`Query.boardPosts`, `Query.boardSubBoards`, `Query.boardPost`) while preserving partial-degradation filter errors, comment pagination and focused-comment ancestry, same-origin attachment validation, and typed `metaJson` audio/MIDI playback (#59559).
+- Dashboard Shell host disk observation, Quick-Peek queue counts, Discord operator authority, and Worker workspace precondition reads now use Relay GraphQL (`Query.dashboardShell`) instead of `/api/v1/dashboard/shell`. (#59561)
+- Emit typed `extensions.code = "FORBIDDEN"` on GraphQL authorization denials via `Gql_field_error.Schema` across all GraphQL schema modules, classify GraphQL `FORBIDDEN` errors in TUI (`Cmd_executor`) and Dashboard (`relay-environment.ts` with `scheduleForbiddenRoleRecheck`), and migrate Dashboard operator accounts reads (`operator-accounts-read.ts`) from REST `/api/v1/runtime/accounts` to Relay `Query.runtimeAccounts` (#59562).
+- Migrate MASC TUI Board feed (`Wire_knowledge.board_list_path`), Board thread (`Wire_knowledge.board_post_path`), and Fusion board evidence (`Wire_runtime.fusion_board_post_path`) reads from REST `/api/v1/board*` to GraphQL `Query.boardPosts` and `Query.boardPost` via generated ATD queries (`board_posts_graphql`, `board_post_graphql`, `fusion_board_post_graphql`), keeping all Board write mutations and SSE on REST (#59563).
+- Migrated TUI dashboard shell, keeper asks, and scheduled automation read paths and decoders from REST to typed ATD-backed GraphQL `GET /graphql` queries (`Query.dashboardShell`, `Query.keeperAsks`, and `Query.scheduledAutomation`) (#59567).
+- Dashboard Keeper asks (Shell HITL, Inbox, Shell Notifications) and Scheduled Automation (Schedules tab, Keeper schedule cards, Add-on schedules, Quick-Peek, Notifications) reads now use Relay GraphQL (`Query.keeperAsks`, `Query.scheduledAutomation`) instead of `/api/v1/keepers/asks` and `/api/v1/dashboard/scheduled-automation`. (#59568)
+- Migrate Dashboard Pulse `shell`, `board`, and `asks` reads in `pulse-data.ts` from REST endpoints (`/api/v1/dashboard/shell`, `/api/v1/dashboard/board`, `/api/v1/keepers/asks`) to Relay GraphQL (`Query.dashboardShell`, `Query.boardPosts`, `Query.keeperAsks`) with exhaustive union handling and full field parity (#59569).
+- Migrated Dashboard resolved-runtime (`loadRuntimeResolved`) GET reads from `/api/v1/runtime/resolved` to typed Relay/GraphQL `Query.runtimeResolved` over weak-ETag `GET /graphql`, preserving `failedAttempt` blocked-account details, provider admission / `api_max_concurrent` parity, and fail-closed enum/union decoding (#59571).
+- Migrated Dashboard Work `TasksTab` per-task verification history reads from `/api/v1/verification/requests` to typed Relay/GraphQL `Query.verificationRequests(view: ALL, taskId:, limit: 10)` over weak-ETag `GET /graphql`, preserving `total` truncation counts, explicit `requiredArtifactsError` / `submittedEvidenceError` handling, and exhaustive `VerificationReviewState` mapping (#59572).
+- A patch template may now be a folder, `config/patch-templates/<id>/patch.toml` beside `groups/<group>.toml`, and `PatchbayTemplate.groups` lists the groups it carries as they would be saved (`PatchbayTemplateGroup`: id, name, description, instructions, goals, requiredIdentities). The eleven presets that wire groups now ship as folders carrying the group text the dashboard used to hold in its own code. A folder template whose patch names a group it does not carry, a carried group file that does not read, and an id shipped both as `<id>.toml` and `<id>/` are listed in `refusedTemplates` (RFC #59499 D1, #59575). (#59575)
+- Applying a preset on the Lanes rack creates the groups the workspace lacks from the group files the template carries (`PatchbayTemplate.groups`), with their goals and `[requires]` list, and the role sheet marks a group the workspace already has 「기존 그룹 사용」: that group is used as it is. The preset catalog in dashboard code no longer holds group names, descriptions or instructions; the sheet shows each group's description as its role (RFC #59499 D1, #59576). (#59576)
+- A Claude Code run without session history (a completion review, a Slack
+  guest walk) starts with `--no-session-persistence` and is never resumed;
+  a second completion review on the same root starts fresh instead of
+  resuming the first, and the store keeps the session it held before (#59598).
+- Report proof inputs through one native Rocq observer and emit verification_rocq when the result needs refreshing (#59617).
+- Read proof reports with Query.verificationRocq and reject incomplete snapshots in the terminal client (#59619).
+- Name Rocq relations and proof checks after their product transitions (#59621).
+- Keep the audit state names and execution receipt tags used by Keeper stores and remove unused symbol tables (#59622).
+- Cover all Agent Core lifecycle transitions and check cancellation and input ownership against live run IDs (#59623).
+- Link verification contracts to current Rocq theorems, their assumptions and the OCaml paths they cover (#59624).
+- `keeper_surface_react` is loaded on every Keeper turn instead of waiting for a tool search, and its description says a reaction can answer a message that wants only an acknowledgement, agreement, thanks or a laugh. The Keeper can also react alongside a written answer (#59626).
+- When `masc restart` cannot send its stop request because the workspace owner could not be verified, the refusal says why, for example that the system gives no handle on the process that holds the lease (#59630).
+- Migrated TUI keeper turns, dashboard gate, and published artifacts list/detail read paths and decoders from REST to typed ATD-backed GraphQL `GET /graphql` queries (`Query.keeperTurns`, `Query.dashboardGate`, `Query.publishedArtifacts`, and `Query.publishedArtifact`) (#59631).
+- Migrate authenticated Dashboard published-artifact list and detail reads (`api/published-artifacts.ts`, `workspaces/knowledge/artifact-observations.ts`, `workspaces/knowledge/artifacts-tab.ts`, `components/common/markdown-embed-runtime.ts`) from REST to Relay GraphQL (`Query.publishedArtifacts` and `Query.publishedArtifact`), preserving workspace-precondition attestation, host-detail withholding, and unauthenticated public share reads (#59642).
+- Exercise verdict and schedule delivery after repeated transfers back to an earlier owner (#59654).
+- Migrate TUI keepers roster and single-keeper row reads from REST `/api/v1/gate/keepers` to GraphQL `Query.keepers` with full `KeeperContextObservation` (`observedAt`, `absoluteTurn`), diagnostics, and Candle parity (#59658).
+- Migrate TUI preset detail (`/api/v1/presets/show`) and exact lane run detail (`/api/v1/dashboard/exact-lane-runs/:run_id`) reads to GraphQL `Query.preset` and `Query.laneRun`, preserving 404/503/409 retry and error semantics (#59670).
+- Preserve a mounted Keeper chat draft during a temporary roster read failure. The Dashboard recognizes the new `KEEPER_ROSTER_UNAVAILABLE` GraphQL error code (#59672).
+- Migrate all Dashboard Keeper roster (`/api/v1/gate/keepers`) and active-turns (`/api/v1/keepers/turns`) read callers (`keepers-api.ts`, `keeper-roster-pages.ts`, `pulse-data.ts`, `tools-tab.ts`, `connectors-shared.ts`, `storage-cloud-oauth.ts`) from REST to Relay GraphQL (`Query.keepers` and `Query.keeperTurns`), preserving pagination, observer-instance fencing, Candle projection scope, and exhaustive fail-closed union/enum decoding (#59672).
+- Dashboard preset detail (`preset-detail.ts`) and exact lane runs / detail reads (`dashboard-exact-lane-runs.ts`, `workspaces/runtime/types.ts`, `use-running-lane-runs.ts`) now read through Relay GraphQL (`Query.preset`, `Query.laneRunsPage`, `Query.laneRun`) with exhaustive union/enum decoding and byte-exact Relay cursor encoding (#59682).
+- The Dashboard limit tab draws a percent window whose blocking is unknown (`unclassified_limit`, including Z.AI limit types MASC does not know) as a named meter instead of a text note. It takes no part in the account's gauge or status (#59685).
+- Agent-written HTML documents no longer get a gradient box around their
+  title, an uppercase letter-spaced label above it, or a coloured stripe on
+  the left of callouts. The title area is the head of the page with a thin
+  line below it, labels keep the author's case, and a callout's tone shows
+  as a light tint with an even border (#59687).
+- Scan connector activity and requests in aligned rows, see the services involved in each work item and preview a Slack post with its destination before deciding. Jump to the first pending request even when it is outside the visible page (#59694).
+- Dashboard Candle ledger (Work Candle tab, Pulse Candle digest, Keeper Portrait & Candle wallet) and Goal Candle inspection reads now use Relay GraphQL (`Query.candleLedger`, `Query.goalCandle`) instead of `/api/v1/candle/ledger` and `/api/v1/dashboard/goals/candle`. (#59699)
+- Migrate Dashboard `/api/v1/gate/connectors` and `/api/v1/gate/connector/names` reads to Relay GraphQL `Query.gateConnectors` and `Query.gateConnectorNames` (#59711).
+- TUI Fleet Candle Ledger reads (`Wire_work.candle_ledger_path`, `Wire_work.decode_candle_ledger`, and `Cmd.Get_candle_ledger`) now use GraphQL `Query.candleLedger` (`TuiCandleLedgerQuery`) instead of `/api/v1/candle/ledger`. (#59719)
+- Dashboard Gate reads (Shell HITL queue, Work Inbox Channel Gate, and `fetchDashboardGate`) now use Relay GraphQL (`Query.dashboardGate`) instead of `GET /api/v1/dashboard/gate`. (#59724)
+- Migrate Dashboard reads of `/api/v1/infra/sandboxes`, `/api/v1/infra/sandboxes/:keeper`, and `/api/v1/dashboard/provider-usage-history` to Relay GraphQL (`Query.sandboxes`, `Query.keeperSandbox`, and `Query.providerUsageHistory`), preserving `POST /api/v1/infra/sandboxes/probe` on REST (#59725).
+- Migrate TUI reads of `/api/v1/infra/sandboxes`, `/api/v1/infra/sandboxes/:keeper`, and `/api/v1/dashboard/tools` to GraphQL `Query.sandboxes`, `Query.keeperSandbox`, and `Query.dashboardTools` with ATD-generated query modules and live `Graphql_api.handle_query` roundtrip tests (#59728).
+- Dashboard Runtime Tools Catalog reads (`ToolsTab`) now use Relay GraphQL (`Query.dashboardTools`) instead of `/api/v1/dashboard/tools`. (#59743)
+- Align AskUser and approval controls in adjacent columns, keep short forms close to their buttons on phones, and reveal repeated work references on demand (#59775).
+- The test signal buttons on a Patchbay card and in the stage view send on
+  the second press. The first press only arms the button, which then says the
+  signal will start work. Moving focus away disarms it (#59794).
+- A webhook that names no delivery ID is a new event each time it arrives, so
+  a repeated alert reaches the Keeper again. Before, a body seen once was
+  treated as already received however much later it came again. A sender
+  that retries without an ID now wakes the Keeper once per retry, and Sentry
+  retries are no longer grouped by their body (#59800).
+- Separate connector configuration, current status, received messages, confirmed sends and delivery problems in Settings (#59819).
+- Find messengers, Webhooks and MCP services under External connections. Filter services by Keeper, check each account and inspect recent service call outcomes (#59821).
+- Keeper settings and Tools distinguish automatic login from a new MCP client registration, even with a single configured name. The Keeper identity guide explains public client metadata and local callback setup in English and Korean (#59833).
+- The Patchbay preset sheet seats Keepers one template group at a time. Each
+  step lists current members first, then Keepers that hold every service the
+  group names, and notes what each Keeper lacks and where it sits now; nothing
+  is picked for the operator (#59838).
+- Configure the external MCP client menu and copyable commands, JSON and URLs in `dashboard/config/remote-mcp.toml`. The dashboard validates the examples at build time. Keeper OAuth still uses the provider declaration (#59845).
+- Dashboard: a patch can be written as Mermaid flowchart text from its rack layout, one box per bay and one line per cable; a layout that no longer matches the patch's cables is reported instead of drawn. No screen uses it yet. (#59850)
+- The webhook inbox keeps only a delivery ID the sender chose. An arrival without one and a Dashboard test signal keep none, so they can never be taken for a sender's retry. A receipt's 전달 ID shows the sender's ID, 「없음 (보낸 쪽이 주지 않음)」 or 「없음 (테스트 신호)」, and the test signal reply names only its event (#59855).
+- Select a timestamp in External connections to see that event first, then return to your saved timeline filters. Messenger and workspace filters also reach past busy Webhooks (#59857).
+- The Infra Logs view reads its recent-lines snapshot through `Query.dashboardLogs` instead of `GET /api/v1/dashboard/logs`. A row whose level or time the dashboard cannot read now fails the whole snapshot instead of showing a guessed level or the current time. The live stream is unchanged (#59858).
+- The Keeper Host Container / VM Logs panel reads through `Query.keeperSandboxLogs` instead of `GET /api/v1/gate/keeper-sandbox-logs`. The panel, its statuses and its error messages are unchanged (#59859).
+- The Memory tab reads a Keeper's per-account personal Memory through `Query.keeperPersonalMemory` instead of `GET /api/v1/keepers/:name/memory/personal`, and keeps that answer out of the browser cache and the dashboard's ETag cache (#59860).
+- Dashboard: the knowledge tab's Pele diagram canvas moves to a shared component so other screens can draw Mermaid pictures with it; the knowledge tab draws as before. (#59865)
+- Dashboard: a patch can be seen as a flowchart — a 그림 view in the Patchbay rack beside 선반 and 신호 단, and a folded 흐름 그림 on every Lanes flow row and in the preset apply sheet, which draws the patch 적용 would save. (#59884)
+- `addons/trpg-table` runs as a host process. The Docker image is gone: the published package directory is the worker and its log is a plain file in the state directory the host names. A workspace that installed the image form must remove that declaration and its state before it installs this one (#59900).
+- The Memory tab and the Keeper debug companion read a Keeper's Memory facts, journal and OS internals through `Query.keeperMemoryFacts`, `Query.keeperMemoryJournal` and `Query.keeperMemoryOsInternals` instead of the matching `GET /api/v1/keepers/:name/memory-*` routes. A journal entry no longer shows a made-up source, revision or count for a field the server always sends (#59906).
+- Dashboard: the Patchbay rack's 그림 view colours each line by its cable's state with the rack's own colours, and a legend under the picture names each state, its line count and its cables; a change of state repaints the picture without drawing it again. (#59908)
+- 작업 폴더를 지정할 때 `MASC_BASE_PATH` 대신 스크립트의 경로 인자를 사용하세요. `measure-keeper-denial-streaks.py`, `measure-patchbay-head-stalls.py`와 tinker librarian은 `--base`를 받습니다. 도구 호출 측정, 준비 상태 점검, 시스템 모니터링은 `--base-path`를 받습니다. Docker playground 정리·fd 상태·nofile·배포 전 점검 스크립트는 지금 폴더를 기본값으로 씁니다. 설치 스크립트가 안내하는 명령과 하네스·수락 시험도 이 변수를 넘기지 않습니다. (#59912)
+- `start-masc.sh` 는 작업 폴더를 `--base-path`(또는 `--path`)에서만 받고, `MASC_BASE_PATH`·`MASC_BASE_PATH_RESOLUTION_SOURCE` 를 내보내지 않습니다. `make run`·`make install` 은 `BASE_PATH=DIR` 를 `--base-path` 로 넘깁니다. `quickstart.sh` 와 launchd 템플릿은 `--base-path` 옆에 같은 값으로 두던 변수를 뺐습니다. (#59930)
+- `Query.keeperCheckpoints`, `keeperPromptCaptures`, `keeperToolCalls` and `keeperToolCallsByExecutionIds` require `CanReadState` instead of `CanAdmin`. Each resolver still asks the per-Keeper read check first, so the callers it admits now read these records over GraphQL: a Worker account for the Person Keepers it owns or that their owner shared, a service credential for the Person Keepers shared with it, and a PAT whose scope includes `Read_state` on the same terms. Operator Keepers stay with Admin sessions unless `[keeper_readers] operator_keepers = "everyone"`. Tool arguments and results can contain secret values, and every reader of a shared Keeper sees them (#59939).
+- 라디오 낭독 칸 다음 진행자 칸의 인계(`previous_show_handover`)가 자정 전 진행자의 마지막 말 대신, 낭독 칸에서 마지막으로 읽은 책(`last_reading`)과 그 뒤 마지막 곡을 넘깁니다. 사이에 편성이 빈 시간이 있어도 같습니다. 그 칸에서 읽은 것도 튼 곡도 없으면 인계는 비어 있습니다. (#59951)
+
+### Removed
+
+- The `masc_slack_outbound_replies_total` counter, which counted only the receipt line (#59528).
+- Use the Rocq verifier for formal checks and retire the model checker, its command targets and its cleanup flags (#59616).
+- Cycle through evidence, summary and Rocq in the terminal verification view without a separate model checker results tab (#59618).
+- Remove external specification scanning and checker log caching from the dashboard libraries (#59620).
+- 모델 라우팅의 독립 Fusion 실행 및 이력 화면을 제거했습니다. 명령 팔레트의 Fusion·퓨전 검색과 이전 북마크는 패치베이로 연결됩니다 (#59763).
+- TUI Runtime에서 독립 Fusion 탭과 실행·편집 명령을 제거했습니다. 프리셋 배선은 웹 Lanes의 패치베이에서 관리합니다 (#59769).
+- 독립 화면이 쓰던 GraphQL `Query.fusionRuns`와 `Query.fusionRun` 및 전용 타입을 제거했습니다. Patchbay와 목표의 실행 근거 참조는 유지합니다 (#59770).
+- 독립 Fusion 화면의 실행 목록과 프리셋 설정 GET을 제거했습니다. Add-on의 실행 ID별 상세 조회와 설정 저장, Patchbay 실행은 유지합니다 (#59771).
+
+### Fixed
+
+- A JSON tool output no longer drops the object members that follow a long member that had to be cut: the cut member leaves the members after it the bytes they need to stay whole, so a tool call log keeps its `exit_code`, `ok`, `is_error` and `error` after a long `output` (#59517).
+- `keeper_image_read` no longer tells the model that an absent artifact handle's bytes "were never stored": the attachment store's ephemeral LRU prune now leaves an eviction marker behind when it deletes an entry's pin, metadata and bytes, so the failure names the eviction and suggests re-running the producing tool, names ephemeral attachments reserved for another Keeper as a retention boundary instead of eviction, and reports a failed pin check as undetermined rather than evicted (#59524).
+- A completion review whose `verifier_exact` slot answered without calling `report_review_verdict` is asked again on the next maintenance pulse, instead of waiting for another slot's quota reset (#59527).
+- Added the missing `googlecontacts` SVG glyph, complete brand colors for all 8 Google Workspace services in Connector Timeline and result cards, and Google Workspace scope facets in Connector Timeline (#59536).
+- A Codex app-server that exits before turn/start writes a turn is reported as a turn never sent, so the retained review walk can move to its next slot (#59556).
+- Age out ephemeral eviction markers in `Attachment_store` after a 14-day retention window: `prune_evicted_markers` runs from the startup `Evicted_marker_prune` maintenance task and from each ephemeral eviction on the shard it touched, so `meta/<shard>/<sha>.json.evicted` files no longer accumulate without bound (#59565).
+- A release build no longer stops when `musl.libc.org` cannot be reached while packaging the exec shim's license notices: the packaging reads the same pinned musl release tarball from Alpine's distfiles mirror and Debian's pool in turn, and still refuses any tarball whose sha512 differs from the pin (#59570).
+- `Query.dashboardGate` builds on `Gql_field_error.Schema`, so main compiles again after #59553 and #59562 met, and a denial of the field carries `extensions.code = "FORBIDDEN"` (#59574).
+- Packaging the exec shim's license notices moves on to the next musl source when a reply is cut off mid-body or is not HTTP, instead of stopping the release build (#59578).
+- Packaging the exec shim's license notices moves on to the next musl source when a chunked reply carries a negative chunk size, instead of stopping the release build (#59581).
+- `keeper_skill` now says why a name reads nothing. A Skill outside this Keeper's `[skills] names` selection, a Skill this turn cannot execute, and a name no source holds each get their own sentence, where all three read "no instruction Skill is named" (#59587).
+- Packaging the exec shim's license notices names the exception class in front of each fetch refusal, so an unreachable host, a broken reply and an unreadable URL no longer read the same (#59588).
+- The dashboard no longer shows a decided tool approval, Gate approval, Ask, Goal confirmation or verification request again for one read after the decision. A queue read that was still out when the server accepted the decision may have sampled the queue before it, so that read is now dropped and the queue is read again (#59604).
+- Reconnecting Apple Music now retries a failed station-approved recording when the listener chose Apple Music. A new pause, selection, song or withdrawn recording cancels that retry (#59605).
+- Share webhook defaults across Patchbay and Add-ons, separate new HTTP ports and distinguish issued keys from custom sender keys (#59607).
+- Radio holds panel invitations when no outputs are installed. Unsent live invitations can move to the shared cue. A lost receipt still requires the original output. Direct operator replies follow the ticket owner. (#59610)
+- Radio ties a panel invitation, reply and follow-up to the host's recorded question. If the question changes or the station pauses while rendering, the answer stays off air. (#59611)
+- Radio can send the presenter one return reminder while station clips cover an unanswered break. The original Patchbay receipt sets the reminder time, and a new clip or station restart preserves the delivery identity (#59613).
+- Preserve escaped punctuation in S3 and R2 folder and file names when opening and saving files, and suggest checking the name when a file is missing (#59614).
+- An announced station recording keeps playing during a connection loss until its scheduled end. Reconnecting preserves the introduction already heard (#59615).
+- A Keeper can take a Patchbay delivery on a `now` or `steer` cable during its proactive startup delay. Other queue entries and the first periodic turn keep their original schedule (#59627).
+- Keep room before shift handover for a shorter listener request when an earlier introduction and song can no longer play, and retire station notices with missing playback times (#59628).
+- Radio can start and follow live speech when a status response takes longer than the polling interval, including on a background tab with push disconnected. (#59632)
+- Patchbay no longer stops the webhook store when a recipient Keeper's owner account is disabled: the Keeper gets the body grant and its queue row, and reads the body once its owner is active again (#59633).
+- Bind shared MCP result sections to the original execution. Mask assistant-only content and mixed structured fields in operator views, previews and routing details (#59637).
+- Direct DeepSeek Flash now sends a requested low reasoning effort when the model declares support. An omitted thinking toggle keeps the requested effort, and turning thinking off omits it (#59640).
+- Radio hosts and editors can see which sources Automatic can try for the original recording without a connected music service. Mixed searches also surface matching artist uploads while keeping recent plays behind fresh choices. (#59644)
+- The cost ledger labels a usage record that carried a cost of zero (OpenCode Go inside its plan limits, OpenRouter free models) as `cost_status=reported` with `cost_usd_source=reported_zero`, and keeps `agent_core_cost_unreported` for a record with no cost field. The `cost_usd` number and dashboard totals do not change. The unreachable `known_free` and `runtime_unknown` cost statuses are removed (#59649).
+- Recheck the supplied reason, source and admission against both recorded digests before confirming a compacted cancellation (#59650).
+- Reject compact completion and source acknowledgement records whose transition digest cannot be reconstructed (#59651).
+- Confirm an ordinary transfer after the sender has compacted its receipt, including when the recipient has already consumed the work (#59652).
+- Reserve automatic turn completion and schedule withdrawal IDs and prevent retired IDs from claiming another queue action (#59653).
+- Confirm a paused acknowledgement only at its original application time and retry any unfinished ledger publication (#59656).
+- Require the saved paused request before background recovery publishes an acknowledged Fusion or human decision (#59657).
+- Preserve signed zero across queue snapshots and refuse an invalid replacement before withdrawing a pending wake (#59659).
+- Check paused operation paths and individual schedule receipts during deployment preflight, including blocked Keeper directories (#59660).
+- 긴 라디오 대담에서도 진행자와 패널이 처음 주고받은 질문과 답을 다시 읽을 수 있습니다. 끝까지 방송되지 않았거나 철회한 문답은 제외합니다. (#59662)
+- Radio now shows the official Spotify play button promptly when the site's content policy blocks automatic control. (#59671)
+- Keep webhook edits, credentials and test deliveries tied to the configuration the operator selected. Keep fresh delivery counts when changing filters without retaining hidden payloads (#59677).
+- 라디오 대담에서 패널의 답변을 기다리거나 진행자가 말을 이어받기 전에 자동으로 노래가 시작되는 문제를 고쳤습니다. 곡 없는 질문은 검수가 끝난 뒤부터 패널이 답할 차례를 지킵니다. (#59679)
+- Radio operators can use `repeat_break_music = false` to keep one short theme from recurring between announcements during the same gap. (#59681)
+- 라디오에서 방송국 시간대의 하루를 기준으로 채널별 중복 선곡을 막을 수 있습니다. 검수 중인 선곡, 다른 서비스의 같은 곡, 같은 원음으로 만든 방송국 테마를 함께 확인합니다. (#59684)
+- Radio unlocks the official Spotify controls if Soloist stops on this computer while the song is still on air. (#59688)
+- A Codex app-server protocol or RPC failure before turn/start now reports the turn as never sent, so a retained review keeps rotating instead of stopping (#59692).
+- A concurrent attachment-store read under Eio no longer raises `Sys_error "Mutex.lock: Resource deadlock avoided"`: the store lock is now a cooperative `Cross_context_mutex` instead of a `Stdlib.Mutex` held across an Eio suspension (#59693).
+- Preserve explicit worker and runtime actor assignments across Agent Core lifecycle updates (#59700).
+- Enter the running state before completing a turn restored from an execution journal (#59701).
+- Keep trace IDs local to their invocation and record completion, failure or tool continuation after a single streamed turn (#59702).
+- Reject overlapping calls on the same Agent without clearing the active execution or its worker trace (#59704).
+- Retain the caller's conversation, input wait and result when using handoff targets, and expire those targets when the call ends (#59705).
+- Keep completed trace references separate across clones and allow an input checkpoint callback to copy the preceding state (#59706).
+- Prevent nested calls from borrowing the parent journal or its handoff delegates and protect an acknowledged input write from logging errors (#59707).
+- Save a resumed turn's callback answer or nudge together with the input transition before continuing (#59708).
+- Keeper의 최근 승인 기록을 일부만 읽은 경우, 항목이 시각 순서와 다르게 기록되어도 이력 누락을 표시합니다 (#59712).
+- 라디오에서 곡이 끝날 때 다음 순서를 다시 확인합니다. 전환 알림이 늦거나 이전 곡의 정보가 뒤늦게 도착해도 짧은 멘트를 놓칠 가능성이 줄어듭니다. (#59718)
+- 라디오 대담 중 질문을 20건 넘게 예약한 뒤에도 해당 대기열 페이지에서 초대와 준비 상태를 확인할 수 있습니다 (#59720).
+- 하루 한 번 선곡하는 방송에서 원고 검수 중인 신청곡을 방송국 테마가 먼저 재생하지 않도록 했습니다 (#59721).
+- Radio keeps the selected YouTube recording while more audio loads. Listeners can still retry a stalled song or switch players when autoplay is blocked (#59726).
+- Radio now retries a mid-song YouTube HTML5 failure once in a fresh player at the current broadcast position when no other source is available. (#59727)
+- 대시보드 회귀 시험에서 개인 타임라인 진입과 관리자 설정을 구분하고, 새 바로가기와 역할 표시 순서를 확인합니다 (#59729).
+- 라디오 진행자가 지난 회차 신청을 놓치지 않으면서 다음 대담을 준비할 수 있습니다. 이번 회차에 새로 들어온 미예약 신청은 오래된 신청이 많아도 먼저 보입니다. (#59731)
+- Saving an operator OAuth app again with the same client id no longer erases its client secret or its scope override. The secret is never shown back, so the Storage `앱 설정 변경` form and the shared app drawer open with an empty secret field, and the Storage form has no scope field: a save that leaves the secret or the scopes out now keeps what that client id has on file. A different client id still starts from what the save gives, an explicitly blank secret still records an app without one, and blank scopes from the drawer still ask for what the service publishes. When the app file on record cannot be read, a save that leaves either field out is refused instead of overwriting it, and `POST /api/v1/keepers/oauth/client` refuses a `client_secret` or `scopes` value that is not a string (#59732).
+- The calendar agenda's `일정 상세` shows a plain event description as plain text and keeps its line breaks. A description with a lone `<`, such as `ETA < 5 min`, is no longer replaced by the note that points to the original. A description that looks like HTML renders as before (#59733).
+- 라디오 패널이 전체 기록을 열지 않아도 진행자가 실제로 녹음한 질문을 읽고 답할 수 있습니다. 초대 참고 문구는 다른 진행자나 패널의 방송 상태 조회에서 숨깁니다. (#59742)
+- Radio 독립 송출기에 MASC가 다시 연결되면 전송에 실패했던 유효한 DJ·패널·대타 호출을 기존 재시도 시간까지 기다리지 않고 다시 확인합니다. (#59746)
+- 패널 수신함에서 다른 채널의 예약이 방송 중인 질문을 가리지 않으며, 25건을 넘는 질문도 이어서 읽을 수 있습니다 (#59752).
+- 대담 중에는 패널의 답변과 진행자 복귀 사이에 대타가 노래를 넣지 못하도록 하고, 대타 수신함에 말로만 이을 차례를 표시합니다. (#59761)
+- 라디오 패널 수신함에서 대화 기록이 길어도 한 번에 받을 수 있는 크기만큼 질문을 나누어 전달합니다. 이어 읽을 위치는 마지막으로 전달한 질문 다음을 가리킵니다. (#59766)
+- Radio reports an unfilled round of standby offers to the presenter once over the original Patchbay route. A new presenter or an accepted offer cancels the notice. The station keeps playing while the presenter decides how to return (#59772).
+- Keep GitHub pull request summaries compact in timeline columns, preserve the keyboard path into descriptions and diffs, and open recorded links only when their repository, thread and comment coordinates agree (#59774).
+- Prevent a delayed writer from linking a Task after cancellation or Goal closure, or overwriting a newer Goal or link registry (#59781).
+- Preserve the winning Task and its Goal links when single or batch creation loses a lease. Restore the previous registry after a failed backlog commit and run observers after releasing the index (#59782).
+- Reserve Task numbers still referenced by Goals after a restore, including alternate numeric spellings. Reject ambiguous registry reads and report failures to restore a link copy (#59783).
+- 진행자 멘트의 재생 시간을 읽지 못해도 MP3 프레임 길이를 계산해 뒤에 긴 무음이 남거나 다음 곡이 일찍 시작되는 문제를 줄입니다. (#59791)
+- 라디오 검색 중 같은 녹음으로 승인되거나 새 영상이 저장된 곡을 첫 검색에서도 자동 재생 후보에 반영합니다 (#59793).
+- YouTube에서 첫 소리 전 버퍼링 중 HTML5 오류가 날 때 새 재생기로 한 번 복구합니다. 일시정지는 유지되고 무대 영상도 반복해서 다시 열리지 않습니다. (#59796)
+- 카메라 전환 시험에서 첫 영상이나 늦게 도착한 해제 응답을 기다릴 때 브라우저의 콘텐츠 보안 정책을 지키도록 수정했습니다. (#59802)
+- Remote MCP discovery can read Figma's public OAuth metadata. Bodyless GETs no longer add a zero Content-Length automatically. Keeper and Tools preserve a Google app’s scope restrictions when you re-enter the same client ID or import its JSON for the same account. Editing the scopes still updates them (#59803).
+- When the available registration names change, both new and existing accounts submit only the choice still shown in Keeper OAuth (#59803).
+- 자동 선곡에서 사라지거나 교체된 방송국 파일을 재생 가능한 녹음으로 추천하지 않습니다. 다른 후보를 다시 찾고, 신청곡과 검수 원고의 곡은 그대로 유지합니다. (#59804)
+- 라디오에서 비상 안내 중에 시작된 멘트도 첫마디부터 들을 수 있습니다. 이미 들은 말은 탭으로 돌아올 때도 반복하지 않습니다. (#59814)
+- 진행자가 Patchbay의 수정 요청과 편성 알림에서 자기 원고와 검수 의견을 바로 열 수 있습니다. 지난 판본과 송출 전 만료된 원고는 구분하고 실제로 방송한 기록은 유지합니다. (#59815)
+- 라디오에서 교대까지 다른 채널을 진행하는 사람 때문에 대타 결과 알림이 막히던 문제를 고쳤습니다. 보도팀이 소식을 전하는 동안에도 원래 진행자에게 보낼 복귀 알림이 유지됩니다. (#59816)
+- Use one registry entry for the turn gate and prove that a stopped or paused Keeper cannot route a turn on that observation (#59823).
+- Distinguish an input request and an external interruption from a supervisor stop throughout streaming and tool waits (#59824).
+- Drain the tool event tail after joining the consumer and preserve operator and supervisor interruption causes at the actual audit phase (#59825).
+- Close a run once on interruption, preserving the confirmed receipt and incomplete tool history without fabricating provider success edges (#59827).
+- Move expired retries and input restarts behind waiting requests once, preserving queue order and the correct revalidation after an uncertain commit (#59828).
+- Bind turn manifests to confirmed receipt paths across midnight, preserve gate decisions on interruption and count only routed candidates (#59829).
+- 방송국의 다음 회차가 전날 미처리 신청 때문에 광고와 날씨를 건너뛰던 문제를 고쳤습니다. 신청함은 보존되며, 진행자가 검수에 올리거나 답변을 예약한 신청은 우선합니다. (#59835)
+- 방송국에서 선곡이나 뉴스 뒤에 다음 멘트가 비면 담당 진행자를 다시 부릅니다. 예약 광고와 대타 호출 시한을 지키고, 같은 공백에서 안내가 바뀌거나 송출기를 재시작해도 첫 호출을 반복하지 않습니다. (#59841)
+- 라디오에서 `explicit_panel_turns`를 켜면 패널 초대가 빠진 후속 질문을 검수나 녹음 전에 돌려보냅니다. 대담을 맺을 때는 `no_reply=true`로 표시할 수 있습니다. (#59842)
+- The dashboard's artifact preview applies the artifact's styles again. The dashboard page's style policy also governed the preview frame and blocked every sheet inside it, so HTML artifacts showed in browser defaults; each answer of the page now carries its own nonce, and the preview puts it on the artifact's sheets. Downloads stay free of it. (#59848)
+- 라디오 진행자가 직전 답에서 한 가지씩 더 묻고, 대타가 끝까지 방송된 문답을 확인하도록 도구 안내와 방송국 기본 지시를 고쳤습니다. 역할별 문답 연습을 한국어 설명서에 연결했습니다. (#59849)
+- Keep prepared arguments in registered Keeper handlers, prevent replay on lost span results and deliver Wiki observations once (#59851).
+- Resolve the task producer consistently during capture and live review, refusing ambiguous evidence roots and preserving previous requests on failed resubmission (#59852).
+- 라디오에서 재생이 늦게 시작돼 끝부분을 듣고 있을 때 짧은 비상 안내가 마지막 말을 자르던 문제를 고쳤습니다. 다음 순서는 최신 방송에서 다시 확인합니다. (#59862)
+- 방송국은 전국 날씨와 먼저 준비된 권역부터 송출하고, 다른 관측소의 음성이 완성되면 차례로 추가합니다. 이미 듣던 날씨는 지역 정보가 더 들어와도 첫 문장으로 되돌아가지 않습니다. (#59864)
+- Allow a matching note or collaboration submission to be reviewed without a live file grant when its producer tree cannot be resolved (#59867).
+- 패널이 첫 답을 준비하거나 진행자가 마이크로 돌아오는 시간이 길어지면 같은 안내를 반복하는 사이에 최신 날씨와 교통정보를 전합니다. 방송한 질문의 답변 순서와 청취자 신청은 유지됩니다. (#59868)
+- 라디오 화면과 음성 안내에서 첫 청취는 방송 듣기 한 번으로 시작하고, 재생기는 자동 선택으로 돌릴 수 있음을 알립니다. 로그인이 필요한 곡과 방송국 음원 선택도 설명합니다. (#59869)
+- The automatic merge worker checks native stack membership against the open pull request list when an individual response omits it. It reviews the complete stack through its top and withdraws outstanding per-layer reservations (#59871).
+- 검수하는 프로그램에서는 패널 답변을 들은 진행자가 같은 대담에서 곡을 소개하고 선곡을 함께 검수받을 수 있습니다. 안내는 곡을 예약하지 않으며, 검수 전 별도 예고를 피하도록 돕습니다. (#59872)
+- Reserve distinct startup tasks once per boot batch and ignore late results after reset, duplicate completion or a new reservation (#59877).
+- Retire superseded Rocq source watchers without overwriting current coverage and reject late verification replies after a delivered invalidation (#59878).
+- 라디오 진행자가 녹음을 구별할 정보는 살리고 영상 홍보 문구는 덜어 내도록 첫 선곡 원고와 재검수 안내를 고쳤습니다. (#59880)
+- 라디오 대타가 진행자의 마지막 방송을 확인할 수 있습니다. 채널을 다시 열어도 이전 대담과 패널 지목이 새 초대로 이어지지 않습니다. (#59887)
+- Match the complete installed answer and its destination to the original queued request in one transaction, preserving the exact serialized input on retries (#59889).
+- Bind queue claims to the selected chat executor, revoke unused claims before interruption or teardown, and keep the claimed row through settlement (#59890).
+- 비공개 라디오 청음실에서, 웹훅 접수함 형식 변경 전에 전송을 기다리던 초대를 수신자가 다시 열 수 있습니다. 이미 전달했거나 취소한 초대는 다시 보내지 않습니다. (#59891)
+- 대시보드가 불완전한 로그·샌드박스·개인 메모리 응답을 받으면 로딩 상태에 머무르거나 조회 중에 예외가 나던 문제를 고쳤습니다. (#59895)
+- 방송국 신호음을 사용하는 채널에서 교대까지 마지막 안내가 들어가지 않으면 남은 시간만큼 말 없는 전환음을 냅니다. 다 들려줄 수 있는 안내는 그대로 끝까지 재생합니다. (#59896)
+- A Slack guest's walk reads only that guest's own exchanges: two guests in one channel thread no longer share a conversation (#59903).
+- `Query.keeperMemoryFacts` and `Query.keeperMemoryJournal` require `CanReadState` instead of `CanAdmin`, so a Worker account that owns a Person Keeper reads that Keeper's Facts and Journal over GraphQL the way it does over REST. The per-Keeper read check in the resolver is unchanged (#59905).
+- 라디오 채널을 다시 열고 시각을 되돌렸을 때 새 대담의 후속 질문이 거절되거나 대타에게 이전 멘트가 전달되는 문제를 고쳤습니다. (#59909)
+- 라디오 진행자가 곡이 나가는 동안 도착한 답을 확인해 다음 질문을 검수에 맡기도록 안내했습니다. 검수자에게는 미방송 답의 공개 범위와 가수 표기가 다른 중복 선곡을 확인하는 법을 덧붙였습니다. (#59910)
+- 방송국 청음실에서 참여자와 검수자가 설정된 방송 언어를 확인할 수 있습니다. 초대 도중 방송 언어나 개인 말투가 바뀌면 이전 요청을 중단하고 다시 초대할 수 있습니다. (#59911)
+- `scripts/monitor-system-health.sh` 의 파일 핸들 상위 목록이 지금 폴더 대신 `--base-path` 아래 Docker playground 를 봅니다. (#59912)
+- Every row of the Patchbay preset menu, including the server templates that
+  are off by default, draws its cover and kind from the template patch, and the
+  dashboard no longer keeps its own copy of each preset's kind and cover (#59914).
+- 방송국이 다른 이벤트의 Patchbay 접수증을 받으면 경고를 남기고, `radio_status`에서 해당 호출 중 아직 기다리는 건수를 보여 줍니다. 이미 보낸 신호는 원래 케이블과 ID로 다시 확인합니다. (#59917)
+- 대시보드에서 로컬 이미지를 포함한 HTML 산출물을 미리 볼 때 코드와 입력란의 첫 빈 줄이 사라지던 문제를 고쳤습니다. (#59918)
+- Retain Board candidate admissions across acknowledgement, cancellation and transfer, and recover older canonical receipts without enqueueing the event again (#59919).
+- Keeper turns retain their `Constitution_amendments` block after tool results when an observation suffix is appended to the issued System text (#59920).
+- Hold only the affected Board completion after a private receipt failure and stop the walk on shared storage errors (#59921).
+- Use the effective group membership, receiver permissions and quorum for live Patchbay routing and loop checks (#59923).
+- 라디오가 공개 재생기에서 재생이 거부된 영상을 확인하면 방송국에서 영상 ID로 자동 선곡 후보와 예비곡에서 뺄 수 있습니다. 신청곡과 대담에서 지정한 원본은 유지합니다. (#59924)
+- 라디오에서 패널의 답변을 검수하거나 수정하는 동안만 더 기다리도록 `panel_review_seconds`를 설정할 수 있습니다. 이미 승인된 문답과 답을 기다리는 초대는 기존 준비 시간을 따릅니다. (#59926)
+- 대담을 중지하면 아직 전달하지 않은 질문과 답변 알림이 함께 닫힙니다. 늦게 온 접수증은 호출이 여전히 유효할 때만 불일치 경고와 복구에 반영합니다. (#59927)
+- 라디오 비상곡이 진행자 없이 이어진 방송국 안내 시간을 셀 때 교통·날씨 소식을 더하고, 예약 광고와 캠페인은 세지 않고 건너뜁니다. 그동안 이 소식이 나가면 대기 시간을 처음부터 다시 세어 같은 안내가 더 오래 반복됐습니다. (#59928)
+- 낭독 중 곡을 소개하다 재시작해도 같은 곡을 이어서 틉니다. 교대 시간에 맞지 않거나 재생에서 제외된 곡은 건너뛰고 다음 낭독을 이어갑니다. (#59932)
+- 라디오 대담에서 미리 준비한 꼬리질문의 답을 검수하고 있다면 앞 문답이 끝나도 남은 검수 시간을 쓸 수 있습니다. 패널이 답변 원고를 보내기 전에는 추가로 기다리지 않습니다. (#59933)
+- 방송국에서 같은 곡을 다시 틀기까지 기다릴 시간을 지정할 수 있습니다. 채널별로 실제 송출 시각을 기록해 자정이나 서비스 변경 뒤에도 제한을 유지합니다. (#59935)
+- 라디오 원고를 고칠 때 `drop_listen_for=true`로 화면의 감상 안내만 뺄 수 있습니다. 작성자의 동의와 검수는 새 판본마다 필요합니다. 진행자와 검수자 안내에는 귀로 듣고도 알아듣기 쉬운 대답과 꼬리질문 연습을 더했습니다. (#59938)
+- 일시정지 중 시계를 되돌려도 진행자가 복귀하기 전의 안내를 비상곡 대기 시간에 다시 넣지 않습니다. 재시작하면 실제 송출한 시간부터 이어서 셉니다. (#59940)
+- `schema.graphql` lists the `KeeperMemoryDiff` types where the generated SDL puts
+  them, so the SDL parity test passes again (#59943).
+- 라디오 낭독 목록의 녹음 길이를 ffprobe 가 없거나 시간 안에 끝나지 않아 재지 못하면, 그 책을 목록을 고칠 때까지 빼지 않고 30초 뒤 다시 잽니다. 깨진 파일처럼 다시 재도 같은 답이 나오는 녹음은 지금처럼 거절합니다. 길이 기록을 읽다 DB 오류가 나도 목록을 내리지 않고, 모든 녹음을 다시 재서 방송 중인 낭독이 끊기지 않습니다. (#59949)
+- 시계를 자정 이전으로 되돌리거나 전환곡 소개 중에 반복 제한을 바꿔도 같은 곡이 다시 시작되지 않습니다. 다음 음성 예고도 새 설정을 따릅니다. (#59950)
+- Patchbay에서 같은 그룹의 필수 계정과 검사를 동시에 저장해도 생략한 목록을 이전 값으로 덮어쓰지 않습니다. (#59958)
+- 방송 일시정지 중 배정이 바뀌거나 대담 마감이 지나면 해당 호출의 접수증 경고가 다시 나타나지 않습니다. 유효한 호출은 재개할 때까지 보존합니다. (#59959)
+- Keep attachment garbage collection available in workspaces with an external activity index (#59960).
+- Keeper routes no longer let the route the router judged and the route the handler served differ. The auth gate hands handlers the request path as received instead of rewriting it, and the chat-operations read and change routes judge the Keeper the route itself names, so a caller is always checked against the Keeper whose records are read or changed. A request that spells a route with unusual percent-escapes is no longer rewritten into a known route and gets 404 or `keeper name is required` (#59962).
+- 일반 선곡이 끊기면 같은 녹음으로 복구를 시도하고, 허용된 경우에만 안내부터 방송국 곡을 한 번 재생합니다. 대체곡이 없으면 다시 듣기 버튼이 유지됩니다. (#59965)
+- Reject quoted failure-streak counts in TUI Keeper roster replies (#59968).
+- A Keeper group save is refused when the file it would write does not read
+  back, instead of leaving a group file that no longer loads. A value with
+  bytes that are not UTF-8, in the name, the instructions or a check's
+  `argv`, used to save and then cost the group's Keepers their instructions
+  (#59970).
+- Keep overlapping provider waits and prevent a late failure from overriding a newer successful attempt (#59973).
+- Order account refusals and answers by observation time across credential aliases and undated quota windows (#59974).
+- Preserve provider return times across request evidence, manifest writes and failed quota probes (#59975).
+- Carry the original rest deadline from a failed response through turn completion and the next Keeper dispatch (#59976).
+- Keep the Keeper retry floor after a short Retry-After expires and release it on recovery (#59977).
+- Use each Exact visit’s own receipt time and a single standing decision per slot (#59978).
+- Record official CLI pressure once and retain ACP answers and usage before closing the session (#59979).
+- Keep completed HTTP observations when validation raises or the next Exact dispatch is cancelled (#59980).
+- A failed live Supertonic line now logs Supertonic's own reason instead of dropping it (#59982).
+- 한 책의 길이를 재지 못해도 낭독 목록에서 뺀 다른 책을 제때 내리고, 시계를 되돌리거나 곡을 건너뛰어도 이미 내보낸 곡을 인계하고 반복 제한에 반영합니다. (#59984)
+- 계정의 한도 종료 시각에 상태를 조회해도 이전에 발생한 거절이 늦게 기록되면서 대기가 다시 시작되지 않습니다. (#59986)
+- Retain the latest throttle timestamp after the last provider wait expires so a delayed undated rate limit cannot restart a rest (#59987).
+- Prevent delayed quota and usage observations from undoing a newer answer or reopening a settled probe (#59988).
+- 라디오가 자정부터 오전 9시까지 기상청 관측소 링크의 시각 앞에 0이 없어도 같은 시각의 전국·지역 날씨를 읽습니다. (#59993)
+- A question answering a listener comment can wait for its required panel review within the existing time limit. Requests for specific recordings keep their priority. (#59995)
+- Read reports Docker image inspection timeouts as inspection timeouts. (#60003)
+
+### Performance
+
+- Add bounded version-validated caches for incremental `Dated_jsonl` / `Dated_jsonl_kept_days` reads, `Model_inference_metrics` (`modelsMetrics`), `Keeper_efficiency`, `World_memory_view`, `Tool_metrics_store` (`toolSeries`), `Lane_addon` carried/manifest/config loads, `Keeper_group_config`, `Patchbay_toml`, and `Graphql_patchbay` layouts/available tools so warm GraphQL and dashboard reads avoid repeated file opens, SQLite scans, TOML parses, and re-aggregations while reflecting mutations immediately (#59537).
+- Cache warm GraphQL-backing reads for verification request pages, keeper cost views, task-loop summaries, trajectory tool activity, telemetry coverage gaps, and tool-quality aggregates under settled-`lstat`, write-generation, and exact window-boundary guards (#59542).
+- Speed up warm `/graphql` responses by handling tiny payloads (`<= 2048` bytes) inline without CPU-pool scheduling overhead, caching compressed `GET /graphql` 200 bodies by `(digest, length, encoding)` under strict LRU and byte bounds, and adding a caller-authorized, generation-stamped pre-encoded response fast path for pure `planning`, `workspaceMemoryLedger`, `workspaceMemoryContext`, and `harnessHealth` queries (#59544).
+- Add bounded settled stat-validated and snapshot-identity caches across the remaining Layer 4 GraphQL Query backing stores (`Skill_catalog_view`, `Repo_store`, `Runtime.load_config_observation`, `Server_runtime_setup_actions`, `Dashboard_tla_specs`, `Runtime_account_email`, and `Published_artifact_check_store`) with immediate write/edit/tamper invalidation (#59548).
+- Add bounded settled stat-validated caches for Tier B2 Gate and artifact backing stores (`Keeper_approval.Audit.list_recent_resolved`, `Keeper_gate_mode`, `Keeper_approval_queue_rules`, and `Published_artifact_store.list`) with immediate write, append, and tamper invalidation (#59554).
+- Preserve Dashboard browser ETag entries across unrelated POST/PUT/PATCH/DELETE mutations (revalidating via `If-None-Match` while still clearing immediately on auth, role, workspace, base URL, origin, or session-epoch transitions), raise ETag cache capacity from 64 to 256, alias `presetId: id` on non-`Node` `SharedStoragePreset`, and compact `InboxGoalConfirmationsQuery` by reusing `GoalsTabCoreGoal_goal` (#59560).
+- Add bounded transparent HTTP `gzip` response decoding in `Masc_http_client.Pool` when callers offer `Accept-Encoding: gzip`, and enable `Accept-Encoding: gzip` plus bounded per-`Io_domain` endpoint/credential/workspace-scoped `If-None-Match` / `304 Not Modified` revalidation in `Masc_tui_net.Http_client.get_raw` (#59566).
+
+### Documentation
+
+- The tool explains that MASC tries to mark queued Discord and Slack messages with 👀. It suggests a different emoji when the bot already used 👀. The Slack guide explains how `reactions:write` helps and what happens if the mark fails (#59626).
+- Explain how to offer handoffs after an input wait and which messages a concurrent Agent clone sees during an input save (#59739).
+
+### Internal
+
+- Migrated dashboard Keepers, Personal Keepers, Provider Accounts, Integrations, and Pulse Keeper-costs REST GET reads to typed Relay GraphQL queries (`keeperToolApprovalModes`, `tasks`, `personalKeepers`, `providerAccounts`, `personIntegrations`, and `keeperCosts`) with exhaustive union/enum handling and full `workspaceScope` backlog parity (#59533).
+- Keeper request sources that carry no session history are grouped under one
+  `Sessionless` constructor (completion review, Slack guest), so a new one
+  cannot be mistaken for a Keeper history input (#59594).
+- The turn driver gains a `Guest_walk` owner that runs only for a Slack guest
+  input. A Person Keeper's guest walk may use only its owner's own runtime,
+  and native read and write tools are refused for it (#59595).
+- Adds the Slack guest prompt `keeper.slack_guest.md` and the guest walk's
+  parts: the guest system prompt around the Keeper's persona, a throwaway
+  walk base under `slack-guests/walks/`, and removal of the official-client
+  folders made for it without following links (#59597).
+- An ACP host reports from its own reaper when it ends and which of its
+  folders it could not remove; `Keeper_acp_runtime.evict_keeper` returns that
+  outcome for every host closed under the name, including one closed by a
+  turn error, a rollover or a lane move (#59598).
+- `Keeper_slack_guest_walk` runs one guest walk on a throwaway base and
+  cleans up after it on every exit path; a Kimi Code or Mistral Vibe runtime,
+  whose sessions land in the server's home, is refused for a guest walk
+  (#59598).
+- Each Keeper keeps a Slack guest inbox (`slack-guests/inbox.jsonl`) with a
+  state table built from the whole file: a message is received, claimed,
+  answered or failed, never answered twice, and a message that acted is
+  never run again (#59599).
+- Use the Rocq decision for Agent Core input settlement and test concurrent replies during a checkpoint save (#59703).
+- Prove when a Keeper queue receipt can retire a Task verdict, including a concurrent retry and an uncertain write (#59777).
+- Check Task assignment against the extracted Goal phase rule. Prove that approving a Task preserves a suspended Goal and cannot complete a revised criterion (#59779).
+- Prove that an operator retry remains identifiable before the first queue projection and after compaction. Check cancellation generation and source clocks separately (#59780).
+- The OpenAI-compatible parser reads `usage.opencode` (billing source, list cost, allowance) into `reported_gateway_spend` on streamed and non-streamed responses. A response-cache hit does not replay it (#59806).
+- Compose chat operation claims, receipt waits and resumable checkpoints across a restart (#59826).
+
 ## [0.83.66] - 2026-12-14
 
 ### Added

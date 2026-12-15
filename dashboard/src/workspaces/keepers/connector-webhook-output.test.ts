@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
 import type { WebhookReceiptSource } from './external-activity'
 
-const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload })
+const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload, githubEvent: null })
 
 function show(payload: unknown, source: WebhookReceiptSource = { kind: 'sender', deliveryId: 'sample' }) {
   return render(html`<${WebhookOutput} evidence=${{ ...slack(payload), outputId: 'slack', source, bodySha256: 'a'.repeat(64) }}
@@ -38,7 +38,7 @@ describe('verified webhook receipt presentations', () => {
     expect(view.getByText('studio · T1')).toBeTruthy()
     expect(view.getByText('Ada · U1')).toBeTruthy()
     expect(JSON.parse(original.querySelector('pre')!.textContent!)).toEqual(payload)
-    expect(webhookResult({ protocol: 'bearer_v1', payload })).toBeNull()
+    expect(webhookResult({ protocol: 'bearer_v1', payload, githubEvent: null })).toBeNull()
   })
 
   it('records selected values without inventing a team or a clickable button', () => {
@@ -96,5 +96,36 @@ describe('verified webhook receipt presentations', () => {
     const view = show(data)
     expect(view.container.querySelector('details.connector-original')).toBeNull()
     expect(view.container.querySelector('pre')?.textContent).toBe(formatted.preview)
+  })
+
+  // The body of a GitHub delivery does not name its event. Only the event the
+  // sender put in X-GitHub-Event chooses the card.
+  it('shows a GitHub pull request by the event its sender named', () => {
+    const payload = {
+      action: 'opened', number: 7, repository: { full_name: 'octo/repo' },
+      pull_request: { number: 7, title: 'Keep the header row', state: 'open', draft: false,
+        html_url: 'https://github.com/octo/repo/pull/7', user: { login: 'ada' },
+        head: { ref: 'feat/header' }, base: { ref: 'main' } },
+    }
+    const github = (githubEvent: string | null) => webhookResult({ protocol: 'github_v1', payload, githubEvent })
+    const card = github('pull_request')
+    expect(card?.operation).toBe('PR · opened')
+    expect(card?.kind === 'list' && card.items[0]?.title).toBe('#7 · Keep the header row')
+    expect(card?.kind === 'list' && card.items[0]?.href).toBe('https://github.com/octo/repo/pull/7')
+    expect(github('issues')).toBeNull()
+    expect(github(null)).toBeNull()
+    expect(webhookResult({ protocol: 'hmac_sha256_v1', payload, githubEvent: null })).toBeNull()
+  })
+
+  it('keeps a release link only inside the repository the delivery names', () => {
+    const release = (html_url: string) => webhookResult({ protocol: 'github_v1', githubEvent: 'release', payload: {
+      action: 'published', repository: { full_name: 'octo/repo' },
+      release: { tag_name: 'v1.2.0', name: 'v1.2.0', html_url, author: { login: 'ada' } },
+    } })
+    const own = release('https://github.com/octo/repo/releases/tag/v1.2.0')
+    expect(own?.operation).toBe('릴리스 · published')
+    expect(own?.kind === 'list' && own.items[0]?.href).toBe('https://github.com/octo/repo/releases/tag/v1.2.0')
+    const other = release('https://github.com/elsewhere/repo/releases/tag/v1.2.0')
+    expect(other?.kind === 'list' && other.items[0]?.href).toBeNull()
   })
 })

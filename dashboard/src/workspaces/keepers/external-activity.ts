@@ -82,6 +82,9 @@ export interface WebhookDelivery {
     readonly type: string | null
     readonly occurredAt: number | null
   }
+  /** The event a github_v1 sender named in X-GitHub-Event. null: named, but
+   * not a label the list may show. */
+  readonly githubEvent?: string | null
 }
 
 /** Who named the arrival: the sender, by its delivery ID; the sender, without
@@ -102,6 +105,8 @@ export interface WebhookReceiptEvidence {
   readonly bindingId: string
   readonly outputId: string
   readonly bodySha256: string
+  /** The event a github_v1 sender named; the body does not carry it. */
+  readonly githubEvent: string | null
   readonly payload: unknown
 }
 
@@ -151,6 +156,10 @@ function decodeDelivery(raw: unknown): WebhookDelivery {
   if (!isRecord(raw) || typeof raw.count !== 'number' || !Number.isSafeInteger(raw.count) || raw.count < 1) return invalid()
   const delivery = { count: raw.count, firstAt: seconds(raw.first_at), lastAt: seconds(raw.last_at) }
   if (delivery.count === 1 && delivery.firstAt !== delivery.lastAt) return invalid()
+  if (raw.github_event !== undefined) {
+    if (raw.cloud_event !== undefined) return invalid()
+    return { ...delivery, githubEvent: eventLabel(raw.github_event) }
+  }
   const event = raw.cloud_event
   if (event === undefined) return delivery
   if (!isRecord(event) || (event.mode !== 'binary' && event.mode !== 'structured')) return invalid()
@@ -164,7 +173,8 @@ function decodeHistory(raw: Record<string, unknown>, protocol: string) {
   if (raw.delivery === undefined && raw.attempts === undefined) return {}
   const delivery = decodeDelivery(raw.delivery)
   if (!!delivery.cloudEvent !== isCloudEventProtocol(protocol)
-    || (protocol === 'cloudevents_hmac_v1' && delivery.cloudEvent?.mode !== 'structured')) return invalid()
+    || (protocol === 'cloudevents_hmac_v1' && delivery.cloudEvent?.mode !== 'structured')
+    || (delivery.githubEvent !== undefined && protocol !== 'github_v1')) return invalid()
   if (!Array.isArray(raw.attempts) || raw.attempts.length !== Math.min(delivery.count, ACTIVITY_PAGE_SIZE)) return invalid()
   const attempts = raw.attempts.map((item, index) => {
     const number = delivery.count - index
@@ -236,8 +246,13 @@ export function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEviden
     return v
   }
   const protocol = str('protocol')
+  const githubEvent = raw.github_event
+  if (githubEvent !== undefined && (protocol !== 'github_v1' || typeof githubEvent !== 'string' || !githubEvent)) {
+    throw new Error('수신 영수증 github_event 형식이 올바르지 않습니다.')
+  }
   return {
     ...decodeHistory(raw, protocol),
+    githubEvent: githubEvent ?? null,
     eventId: str('event_id'),
     source: receiptSource(raw.delivery_id, raw.test_signal),
     protocol,

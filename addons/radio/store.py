@@ -269,6 +269,13 @@ CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel
 CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
     WHERE state IN ('declined','expired');
 
+-- Only a song already on air at admission can start a new discussion window.
+-- Keep the evidence out of the invitation and public thread payloads.
+CREATE TABLE IF NOT EXISTS panel_returns (
+    ask_id TEXT PRIMARY KEY REFERENCES panel_asks(id) ON DELETE CASCADE,
+    track_segment_id TEXT NOT NULL UNIQUE REFERENCES segments(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
 -- Only pending, private references between a guest's own recordings.
 -- A finished source is public. A cancelled source also retires any
 -- unplayed reply that could repeat it, including indirect quotations.
@@ -1677,6 +1684,7 @@ class RadioStore:
             # Advance once per aired track, even with no listeners. A rolled-back
             # start, a station break and a receiver poll must not consume a turn.
             if row["kind"] == SegmentKind.TRACK:
+                self.set_meta(f"last_track:{row['channel']}", seg_id)
                 self.db.execute(
                     """INSERT INTO track_air_credits(segment_id, artist, title)
                        SELECT s.id, t.artist, t.title FROM segments s JOIN tracks t ON t.id=s.track_id
@@ -3003,6 +3011,45 @@ class RadioStore:
              programme, now),
         ).fetchone()
         return float(row["ends_at"]) if row else None
+
+    def record_panel_return(self, ask: dict, programme: str) -> None:
+        """Capture the song inside the question transaction, before the clock can start a queued track."""
+        admitted = ask["created_at"]
+        end = self.preceding_reply_end(ask, programme, admitted)
+        if end is None:
+            return
+        # Only the last real start can qualify. A time correction must not
+        # revive an older song, and an idle channel needs no history scan.
+        track = self.get_meta(f"last_track:{ask['channel']}")
+        if not track:
+            return
+        self.db.execute(
+            """INSERT INTO panel_returns(ask_id, track_segment_id)
+               SELECT ?, s.id FROM segments s
+               JOIN track_intros t ON t.track_segment_id=s.id
+               JOIN segments i ON i.id=t.intro_segment_id AND i.channel=s.channel
+                 AND i.programme_key=s.programme_key AND i.speaker=s.speaker
+               WHERE s.id=? AND s.channel=? AND s.kind='track'
+                 AND s.programme_key=? AND s.speaker=? AND s.track_id IS NOT NULL
+                 AND s.status IN ('playing','finished') AND s.started_at BETWEEN ? AND ?
+                 AND i.thread_id IS s.thread_id AND COALESCE(i.thread_id, (
+                     SELECT q.thread_id FROM segments q JOIN panel_asks a ON a.ask_segment_id=q.id
+                     WHERE q.channel=i.channel AND q.kind='voice' AND q.programme_key=i.programme_key
+                       AND q.started_at<=i.started_at
+                     ORDER BY q.started_at DESC, q.rowid DESC LIMIT 1
+                 ))=?
+                 AND i.kind='voice' AND i.is_panel=0 AND i.status='finished'
+                 AND i.started_at>=? AND i.ends_at<=s.started_at
+                 AND NOT EXISTS (SELECT 1 FROM panel_returns p WHERE p.track_segment_id=s.id)""",
+            (ask["id"], track, ask["channel"], programme, ask["host"], end, admitted, ask["thread_id"], end),
+        )
+
+    def panel_return_active(self, ask_id: str) -> bool:
+        # A skip or cancellation after admission releases the normal follow-up.
+        return self.db.execute(
+            """SELECT 1 FROM panel_returns p JOIN segments s ON s.id=p.track_segment_id
+               WHERE p.ask_id=? AND s.status IN ('playing','finished')""", (ask_id,),
+        ).fetchone() is not None
 
     def panel_opening(self, channel: str, thread_id: str) -> dict | None:
         """Keep the original exchange available as the recent conversation moves on."""

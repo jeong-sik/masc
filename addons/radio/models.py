@@ -955,6 +955,7 @@ class StationConfig:
     reading_block_seconds: int = 900
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
+    buffer_panel_after_song: bool = False
     panel_idle_seconds: int = 0
     panel_followup_seconds: int = 0
     panel_review_seconds: int = 0
@@ -1365,7 +1366,7 @@ class StationConfig:
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds", "reading_block_seconds", "request_hold_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds",
-            "panel_followup_seconds", "panel_review_seconds",
+            "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
             "review_repeated_questions",
             "explicit_panel_turns", "review_prepared_replies", "require_station_music_choice",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
@@ -1456,6 +1457,9 @@ class StationConfig:
         review_replies = st.get("review_prepared_replies", False)
         if type(review_replies) is not bool:
             raise ValueError("review_prepared_replies must be a boolean")
+        buffer_returns = st.get("buffer_panel_after_song", False)
+        if type(buffer_returns) is not bool:
+            raise ValueError("buffer_panel_after_song must be a boolean")
         station_music = st.get("station_music", True)
         if type(station_music) is not bool and station_music != "on_failure":
             raise ValueError('station_music must be a boolean or "on_failure"')
@@ -1577,6 +1581,7 @@ class StationConfig:
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout, panel_buffer_seconds=panel_buffer,
+            buffer_panel_after_song=buffer_returns,
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             notice_repeat_seconds=notice_repeat, reading_block_seconds=reading_block,
             request_hold_seconds=request_hold,
@@ -1589,6 +1594,8 @@ class StationConfig:
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
         snapshot = asdict(cfg)
+        if not buffer_returns:
+            snapshot.pop("buffer_panel_after_song")
         if not require_choice:
             snapshot.pop("require_station_music_choice")
         if not cooldown:

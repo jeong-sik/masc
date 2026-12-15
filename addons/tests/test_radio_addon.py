@@ -7133,6 +7133,253 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual((await self.finish_current())["id"], answer["id"])
         self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
 
+    async def _return_during_song(self, *, enabled=True, seconds_left=14, idle=32, while_intro=False,
+                                  before_tick=None):
+        self._buffer_discussion(80, idle=idle)
+        settings = "panel_followup_seconds = 16"
+        if enabled:
+            settings += "\nbuffer_panel_after_song = true"
+        self.cfg_path.write_text(self.cfg_path.read_text().replace("[station]", "[station]\n" + settings, 1))
+        self.config.reload_strict()
+        first = await self.ask_without_track()
+        answer = await self.answer_panel(first)
+        track = await self.air.speak(
+            actor="host-a", thread_id=first["panel_ask"]["thread_id"], consent=True,
+            text="저는 목소리에 끌렸어요. {song} 듣겠습니다.", track_id=self.track["id"],
+        )
+        for item in (first["voice_segment"], answer, track["voice_segment"]):
+            self.assertEqual((await self.finish_current())["id"], item["id"])
+        if while_intro:
+            return await self._prepared_followup(first)
+        if before_tick is not None:
+            self.now = self.store.current_segment()["ends_at"] + before_tick
+            return await self._prepared_followup(first)
+        playing = await self.finish_current()
+        self.assertEqual(playing["id"], track["track_segment"]["id"])
+        self.now = playing["ends_at"] - seconds_left
+        await self.air.tick()
+        return await self._prepared_followup(first)
+
+    async def test_panel_return_allows_a_rebuttal_and_close_after_a_real_song(self):
+        again = await self._return_during_song()
+        thread = again["panel_ask"]["thread_id"]
+        self.assertEqual(again["panel_ask"]["turn_index"], 2)
+        reply = await self.answer_panel(again)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self._discussion_wait())["thread_id"], thread)
+        challenge = await self._prepared_followup(again, question="저는 반대로 들었는데요. 왜 그럴까요?")
+        self.now += 1
+        answer = await self.answer_panel(challenge)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        close = await self.air.speak(actor="host-a", text="그 부분은 다시 들어 봐야겠네요.",
+                                     thread_id=thread, consent=True, no_reply=True)
+        self.assertIsNone(await self._discussion_wait())
+        for item in (again["voice_segment"], reply, challenge["voice_segment"], answer, close["voice_segment"]):
+            self.assertEqual((await self.finish_current())["id"], item["id"])
+
+    async def test_panel_return_defaults_to_the_ready_followup_pair(self):
+        again = await self._return_during_song(enabled=False)
+        reply = await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_panel_return_never_uses_a_song_queued_but_not_yet_started(self):
+        again = await self._return_during_song(while_intro=True)
+        reply = await self.answer_panel(again)
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_panel_return_spends_time_under_the_song_and_keeps_the_deadline_after_restart(self):
+        again = await self._return_during_song(seconds_left=10, idle=20)
+        self.now += 1
+        reply = await self.answer_panel(again)
+        due = self.now + 20
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], due)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], due)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_panel_return_cannot_borrow_the_same_song_for_the_next_live_question(self):
+        again = await self._return_during_song(idle=10)
+        reply = await self.answer_panel(again)
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        await self.finish_current()
+        live = await self._prepared_followup(again, question="베이스 말고 또 있나요?")
+        answer = await self.answer_panel(live)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], live["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_panel_return_does_not_hold_a_pair_after_the_host_skips_the_song(self):
+        again = await self._return_during_song()
+        reply = await self.answer_panel(again)
+        self.assertIsNotNone(await self._discussion_wait())
+        await self.air.control(actor="host-a", command=ControlCommand.SKIP, channel="main")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_panel_return_keeps_an_expired_wait_after_clock_rollback(self):
+        again = await self._return_during_song(seconds_left=45, idle=20)
+        reply = await self.answer_panel(again)
+        self.now += 21
+        await self.air.tick()
+        self.now -= 10
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_panel_return_preserves_a_campaign_but_cannot_book_a_second_song(self):
+        again = await self._return_during_song(idle=60)
+        reply = await self.answer_panel(again)
+        plan = self.data_dir / "music-reserve.json"
+        plan.write_text(json.dumps({"version": 1, "channels": ["main"], "before_panel": True,
+                                    "after_seconds": 1, "min_seconds": 120,
+                                    "introductions": ["지난 {month}월 {day}일의 선곡입니다. {artist}, {title}."]}))
+        plan.chmod(0o600)
+        reserve = self.air.reserve
+        reserve.home = self.data_dir
+        reserve._configure()
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.now += 2
+        channel = self.config.station.channel("main")
+        self.assertIsNotNone(reserve._opening(self.air, channel, self.now, booking=True))
+        self.assertGreater(self.store.announcement_seconds("main", self.air._programme_key(channel, self.now),
+                                                          self.now), 1)
+        self.assertIsNone(reserve._opening(self.air, channel, self.now))
+        self._book_return_campaign()
+        self.assertEqual((await self.finish_current())["title"], "Campaign")
+        self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
+        self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
+
+    def _book_return_campaign(self):
+        start = self.store.current_segment()["ends_at"]
+        minute = datetime.fromtimestamp(start, self.config.station.tz()).minute
+        spot = StationClip("Campaign", "Our campaign", "campaign.mp3", 9, None,
+                           Rotation("campaign", minute=minute))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3EXAMPLE")
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, spot])
+
+    async def test_panel_return_queued_before_the_tick_cannot_borrow_an_equal_song_start(self):
+        again = await self._return_during_song(before_tick=0.25)
+        track = self.store.current_segment()
+        self.assertEqual(track["kind"], "track")
+        self.assertEqual(track["started_at"], self.store.get_segment(again["voice_segment"]["id"])["created_at"])
+        await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+
+    async def test_panel_return_already_playing_at_the_same_time_as_admission_qualifies(self):
+        again = await self._return_during_song(seconds_left=self.track["seconds"])
+        question = self.store.get_segment(again["voice_segment"]["id"])
+        self.assertEqual(self.store.current_segment()["started_at"], question["created_at"])
+        await self.answer_panel(again)
+        self.assertIsNotNone(await self._discussion_wait())
+
+    async def test_panel_return_can_air_a_booking_with_no_reserve_plan(self):
+        again = await self._return_during_song(idle=60)
+        await self.answer_panel(again)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self._book_return_campaign()
+        self.assertEqual((await self.finish_current())["title"], "Campaign")
+        self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
+
+    async def _song_between_discussions(self, *, threaded):
+        self._buffer_discussion(80, idle=32)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\nbuffer_panel_after_song = true", 1))
+        self.config.reload_strict()
+        older = await self.ask_without_track()
+        await self.answer_panel(older)
+        await self.air.speak(actor="host-a", thread_id=older["panel_ask"]["thread_id"],
+                             text="그 얘기는 다시 하죠.", consent=True, no_reply=True)
+        for _ in range(3):
+            await self.finish_current()
+        recent = await self.ask_without_track()
+        await self.answer_panel(recent)
+        thread = recent["panel_ask"]["thread_id"]
+        if not threaded:
+            await self.air.speak(actor="host-a", text="잠깐 쉬어갈게요.", thread_id=thread,
+                                 consent=True, no_reply=True)
+        await self.air.speak(actor="host-a", thread_id=thread if threaded else None, consent=True,
+                             text="다음은 {song}입니다.", track_id=self.track["id"])
+        for _ in range(4 if threaded else 5):
+            await self.finish_current()
+        playing = self.store.current_segment()
+        self.assertEqual(playing["kind"], "track")
+        self.now = playing["ends_at"] - 10
+        return older, recent
+
+    async def test_panel_return_cannot_take_music_introduced_in_another_discussion(self):
+        older, _ = await self._song_between_discussions(threaded=True)
+        turn = await self._prepared_followup(older)
+        await self.answer_panel(turn)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_panel_return_one_unthreaded_song_cannot_hold_two_discussions(self):
+        older, recent = await self._song_between_discussions(threaded=False)
+        turn = await self._prepared_followup(recent)
+        await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        end = await self.air.speak(actor="host-a", consent=True, text="그런 뜻이군요.", no_reply=True,
+                                   thread_id=recent["panel_ask"]["thread_id"])
+        for _ in range(3):
+            await self.finish_current()
+        self.assertEqual(self.store.current_segment()["id"], end["voice_segment"]["id"])
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        other = await self._prepared_followup(older)
+        await self.answer_panel(other)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], other["voice_segment"]["id"])
+
+    async def test_panel_return_unthreaded_song_belongs_to_the_latest_conversation(self):
+        older, _ = await self._song_between_discussions(threaded=False)
+        turn = await self._prepared_followup(older)
+        await self.answer_panel(turn)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_panel_return_clock_rollback_cannot_revive_the_older_song(self):
+        _, recent = await self._song_between_discussions(threaded=False)
+        await self.air.speak(actor="host-a", text="다음 곡은 {song}입니다.", track_id=self.track["id"],
+                             consent=True, thread_id=recent["panel_ask"]["thread_id"])
+        await self.finish_current()
+        song = await self.finish_current()
+        self.assertEqual(song["kind"], "track")
+        self.now += 1
+        await self.air.tick()
+        self.now -= 1.5
+        again = await self._prepared_followup(recent)
+        self.now += 2.5
+        await self.answer_panel(again)
+        await self.air.control(actor="host-a", command=ControlCommand.SKIP, channel="main")
+        await self.air.tick()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual(self.store.current_segment()["id"], again["voice_segment"]["id"])
+
+    async def test_panel_return_rejects_non_boolean_policy(self):
+        revision = self.config.station.revision
+        for enabled in (False, True):
+            self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+                "[station]", f"[station]\nbuffer_panel_after_song = {str(enabled).lower()}", 1))
+            self.config.reload_strict()
+            self.assertEqual(self.config.station.revision != revision, enabled)
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", '[station]\nbuffer_panel_after_song = "true"', 1))
+        with self.assertRaisesRegex(ValueError, "buffer_panel_after_song"):
+            self.config.reload_strict()
+
     async def test_buffered_followup_stays_live_by_default_and_rejects_invalid_waits(self):
         self.assertEqual(self.config.station.panel_followup_seconds, 0)
         for value in ("true", "-1", "901", "5.5"):

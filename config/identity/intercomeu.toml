@@ -1,0 +1,14 @@
+# https://developers.intercom.com/docs/guides/mcp
+# The EU issuer and grants are independent of the US workspace.
+id = "intercomeu"
+label = "Intercom (EU)"
+keywords = ["인터콤", "유럽", "고객 지원", "support", "conversations"]
+mcp_url = "https://mcp.eu.intercom.com/mcp"
+
+access_token_env = "INTERCOM_EU_ACCESS_TOKEN"
+expires_at_env = "INTERCOM_EU_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.intercomeu/refresh_token"
+renew_before_sec = 600
+
+[oauth]
+scope = "mcp"

@@ -51,7 +51,7 @@ let callback_path = "/api/v1/keepers/oauth/callback"
    A wildcard bind is read as reachable on 127.0.0.1. That holds when the
    operator's browser runs on this machine, which is the case the Identity
    tab and the manual tell the operator they need. *)
-let loopback_redirect_uri () =
+let loopback_origin () =
   let host = Env_config_runtime.Transport.host () in
   let port = Env_config_core.masc_http_port () in
   let literal =
@@ -66,7 +66,7 @@ let loopback_redirect_uri () =
     | Ok (Ipaddr.V4 _ | Ipaddr.V6 _) | Error _ -> None
   in
   match literal with
-  | Some literal -> Ok (Printf.sprintf "http://%s:%s%s" literal port callback_path)
+  | Some literal -> Ok (Printf.sprintf "http://%s:%s" literal port)
   | None ->
     Error
       (Printf.sprintf
@@ -119,15 +119,15 @@ let https_redirect_uri ?request_authority () =
          "this provider requires an https:// callback; set MASC_HTTP_BASE_URL to an https:// URL that reaches this server")
 ;;
 
-let redirect_uri ?request_authority () =
+let server_origin ?request_authority () =
   match request_authority with
   | Some authority
     when Server_request_authority.trust_class authority
          <> Server_request_authority.Webhook_tunnel_host ->
-    Ok (origin_of_authority authority ^ callback_path)
+    Ok (origin_of_authority authority)
   | Some _ | None ->
     (match Env_config_core.masc_http_base_url_opt () with
-     | Some base_url -> Ok (base_url ^ callback_path)
+     | Some base_url -> Ok base_url
      | None ->
        (* Zero-config local launch: when MASC_HTTP_BASE_URL is unset and MASC_HOST
           is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
@@ -139,22 +139,59 @@ let redirect_uri ?request_authority () =
          | Some host -> Host_address.is_unspecified_host host
        in
        let resolved =
-         if use_loopback then loopback_redirect_uri ()
-         else
-           Result.map
-             (fun base_url -> base_url ^ callback_path)
-             (Env_config_core.masc_http_base_url_result ())
+         if use_loopback then loopback_origin ()
+         else Env_config_core.masc_http_base_url_result ()
        in
        Result.map_error
          (fun message -> Printf.sprintf "this server does not know its own base URL: %s" message)
          resolved)
 ;;
 
-let redirect_uri_for ?request_authority (provider : Provider.t) =
+let with_callback origin = Result.map (fun base_url -> base_url ^ callback_path) origin
+
+let redirect_uri ?request_authority () =
+  with_callback (server_origin ?request_authority ())
+;;
+
+let local_http_callback ?request_authority () =
+  let allowed_origin origin =
+    match Server_request_authority.parse_serialized_origin origin with
+    | Ok { Http_origin.scheme = Http_origin.Http
+         ; authority = { host = ("127.0.0.1" | "localhost"); _ } } ->
+      Some (origin ^ callback_path)
+    | Ok { Http_origin.scheme = (Http_origin.Http | Http_origin.Https); _ }
+    | Error `Malformed -> None
+  in
+  match request_authority with
+  | Some authority
+    when Server_request_authority.trust_class authority = Server_request_authority.Webhook_tunnel_host ->
+    None
+  | Some _ | None ->
+    Option.bind (Result.to_option (server_origin ?request_authority ())) allowed_origin
+;;
+
+(* Resolve the selected kind and the URL together. The address in setup must
+   be exactly the one used at login, including when an existing public HTTPS
+   deployment is opened from a local browser. *)
+let callback_override ?request_authority (provider : Provider.t) =
   match provider.Provider.callback with
-  | Provider.Server_callback -> redirect_uri ?request_authority ()
-  | Provider.Loopback_callback -> loopback_redirect_uri ()
-  | Provider.Https_callback -> https_redirect_uri ?request_authority ()
+  | Provider.Server_callback -> None
+  | Provider.Loopback_callback -> Some ("loopback", with_callback (loopback_origin ()))
+  | Provider.Https_callback -> Some ("https", https_redirect_uri ?request_authority ())
+  | Provider.Https_or_loopback_callback ->
+    (match https_redirect_uri ?request_authority () with
+     | Ok url -> Some ("https", Ok url)
+     | Error _ ->
+       match local_http_callback ?request_authority () with
+       | Some url -> Some ("loopback", Ok url)
+       | None ->
+         Some ("https", Error "Use an HTTPS base URL or open MASC locally at http://127.0.0.1 or http://localhost."))
+;;
+
+let redirect_uri_for ?request_authority provider =
+  match callback_override ?request_authority provider with
+  | None -> redirect_uri ?request_authority ()
+  | Some (_, result) -> result
 ;;
 
 let callback_result_json = function
@@ -169,12 +206,12 @@ let callback_json ?request_authority () =
   callback_result_json (redirect_uri ?request_authority ())
 ;;
 
-(* A row names its own callback only when it is not the server's: the
-   loopback and https-only providers. The kind is on the wire so a reader
-   decodes it into its own variant instead of inferring it from the key being
-   there. *)
+(* A row reports the resolved transport. The client does not need to
+   interpret the provider's callback policy. *)
 let row_callback_fields ?request_authority (provider : Provider.t) =
-  let tagged kind result =
+  match callback_override ?request_authority provider with
+  | None -> []
+  | Some (kind, result) ->
     [ ( "callback"
       , `Assoc
           (("kind", `String kind)
@@ -182,11 +219,6 @@ let row_callback_fields ?request_authority (provider : Provider.t) =
                | Ok url -> [ "url", `String url ]
                | Error problem -> [ "problem", `String problem ])) )
     ]
-  in
-  match provider.Provider.callback with
-  | Provider.Server_callback -> []
-  | Provider.Loopback_callback -> tagged "loopback" (loopback_redirect_uri ())
-  | Provider.Https_callback -> tagged "https" (https_redirect_uri ?request_authority ())
 ;;
 
 let provider_of_id provider_id =

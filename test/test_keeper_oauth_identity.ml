@@ -2741,11 +2741,10 @@ let test_the_shipped_loopback_providers_declare_it () =
     ; "make"; "mintlify"; "mixpanel"; "monday"; "netlify"; "posthog"; "prisma"
     ; "prismic"; "ramp"; "rootly"; "rudderstack"; "shortcut"; "square"
     ; "storyblok"; "stripe"; "turso"; "upstash"; "vercel"; "webflow" ];
-  List.iter
-    (fun id ->
-      check Alcotest.bool (id ^ " names the https callback") true
-        (callback id = Keeper_oauth_provider.Https_callback))
-    [ "calendly"; "slack" ];
+  check Alcotest.bool "calendly requires HTTPS" true
+    (callback "calendly" = Keeper_oauth_provider.Https_callback);
+  check Alcotest.bool "slack prefers HTTPS and accepts local MCP callbacks" true
+    (callback "slack" = Keeper_oauth_provider.Https_or_loopback_callback);
   check Alcotest.bool "linear keeps the server's callback" true
     (callback "linear" = Keeper_oauth_provider.Server_callback);
   check Alcotest.bool "asana v2 uses the server's callback" true

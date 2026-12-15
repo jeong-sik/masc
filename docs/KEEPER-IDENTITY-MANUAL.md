@@ -34,6 +34,12 @@ On the dashboard, open `업무 서비스 연결` on the Keeper page and press `K
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
 
+[Todoist](https://www.todoist.com/ai-tools) requests task read and write access.
+Choose [Intercom](https://developers.intercom.com/docs/guides/mcp) by workspace URL.
+Use **Intercom (US)** for `app.intercom.com` or **Intercom (EU)** for
+`app.eu.intercom.com`. Each region keeps its own app and login. New MASC
+registrations request only the `mcp` scope. AU hosting is unsupported.
+
 ## Figma and other remote MCP clients
 
 In Keeper settings or Tools → Keeper OAuth, open **Figma → 지원 클라이언트 설정**.
@@ -54,6 +60,10 @@ Review the account and permissions in the selected client. After consent, check
 the Figma identity with `whoami`. The grant stays with that client. Connecting a
 Keeper directly requires Figma to admit MASC. **Keeper 연결** requests registration
 under MASC's own name. If you have an approved app, file it under **앱 설정**.
+
+When diagnosing a connection, check public OAuth metadata, client registration,
+user consent and tool discovery separately. A public metadata response does
+not imply that the application is admitted.
 
 ### Registration names on remote servers
 
@@ -132,25 +142,24 @@ address uses that public callback. Without a live request context,
 `MASC_HTTP_BASE_URL` decides the base URL (or the bind address when unset).
 The app-setup drawer shows the exact callback URL for that provider.
 
-**Slack and Calendly require that URL to be https (`callback = "https"`).**
-Slack's documentation says a "Redirect URL must also use HTTPS", and Calendly
-refuses plain `http://` loopback redirects in production, so neither accepts
-`http://127.0.0.1:8935/...`. Even when you start the login from loopback HTTP,
-services declared `callback = "https"` use the `https://` `MASC_HTTP_BASE_URL`
-(or an `https://` request address). Point `MASC_HTTP_BASE_URL` at an https
-address that reaches this server and restart. That value does more than the
-callback: it is also the Host the server will answer to, and a request arriving
-through a tunnel it does not recognise is refused with
-`request_authority_untrusted`.
+**Slack prefers the configured HTTPS callback.** If none is available, open
+the dashboard on this machine using `http://127.0.0.1` or `http://localhost`.
+Slack distinguishes those hosts. Copy the exact callback including the port
+and path. Calendly still requires HTTPS. For remote access set
+`MASC_HTTP_BASE_URL` to an HTTPS address that reaches this server.
 
 **1. Slack**
 
-1. Create an app at `api.slack.com/apps`.
-2. OAuth & Permissions → Redirect URLs → add the callback.
-3. Set the user token scopes you want.
-4. Copy the Client ID and Client Secret from Basic Information.
-5. Dashboard → that Keeper → `업무 서비스 연결` → `앱 설정` on the Slack row.
-6. Press Slack to connect.
+1. Select or create an app in [Slack app settings](https://api.slack.com/apps).
+2. Follow the [Slack MCP guide](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)
+   and turn on **Agents → Slack Model Context Protocol (MCP) Server**.
+3. In **OAuth & Permissions**, add the required **User Token Scopes** and
+   paste the exact MASC callback in **Redirect URLs**.
+4. Copy the Client ID and Client Secret from **Basic Information** to the
+   Keeper's **앱 설정** form. If entering scopes, use a space-separated list
+   of user scopes allowed for this app.
+5. Press **Keeper 연결** and review the permissions. If tools do not appear,
+   check the Agents toggle and the workspace's app installation policy.
 
 **2. Google Workspace personal setup**
 
@@ -165,10 +174,11 @@ through a tunnel it does not recognise is refused with
    **Google OAuth JSON 불러오기**. The browser checks the redirect URL and fills
    the ID and secret locally. It never uploads the file. Desktop and service
    account files are rejected. Manual entry is available if you have no file.
-4. OAuth scopes apply to the entire Google account group. Leave the field
-   blank to request each service's published scopes. Importing a new app clears
-   this field. Press **공용 앱 저장** or **앱 저장**, then connect each service and
-   review the account and permissions on the consent screen.
+4. Press **공용 앱 저장** or **앱 저장**. An import with untouched scopes preserves
+   existing restrictions for the same account and client ID. New apps with
+   no scopes and explicitly cleared scopes request all permissions published
+   by each service. A custom scope list applies across the account's Google
+   services. Review the permissions when connecting each service.
 5. For an existing project adding [Google Tasks](https://developers.google.com/workspace/tasks/guides/configure-mcp-server),
    enable `tasksmcp.googleapis.com`. Try `list_task_lists` after connecting.
    Sending Chat messages also requires Chat app configuration.
@@ -687,7 +697,7 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `oauth.alternative_client_names` | Optional list of other names for an operator to choose for a single login. Requires a default name. |
 | `oauth.scope` | Optional space-separated scopes for dynamic registration and consent. Without this key, consent uses the resource's published scopes. A filed app keeps its own scopes. |
 | `oauth.token_endpoint_auth_method` | Defaults to `none`. Use `client_secret_post` to require a secret from the registration server for the token exchange and renewal. Keep secrets out of TOML. |
-| `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
+| `callback` | `"loopback"` selects the RFC 8252 local callback. `"https"` requires HTTPS. `"https_or_loopback"` prefers HTTPS and allows local HTTP on `127.0.0.1` or `localhost`. Omit to follow the request origin. |
 | `[authorize_params]` | anything the service asks for beyond the specs |
 | `client_setup = "group"` | Load the shared guide from `config/identity-client-setup/<client_group>.toml` with top-level `url`, `limits` and `[[steps]]`. |
 | `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `limits` what an app made there cannot do. What to do on that page goes in `[[client_setup.steps]]`, in order. `look` is `type_in` (a text field: `value` or `value_from = "callback_url"`, and an optional `button`), `tick` (a checkbox), `press` (a button) or `copy_back` (`fields` brought back to masc); `field` is the page's own label and `say` the instruction. The dashboard's app form draws each step as that control |

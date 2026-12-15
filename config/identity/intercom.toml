@@ -1,0 +1,14 @@
+# https://developers.intercom.com/docs/guides/mcp
+id = "intercom"
+label = "Intercom (US)"
+keywords = ["인터콤", "미국", "고객 지원", "support", "conversations"]
+mcp_url = "https://mcp.intercom.com/mcp"
+
+access_token_env = "INTERCOM_ACCESS_TOKEN"
+expires_at_env = "INTERCOM_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.intercom/refresh_token"
+renew_before_sec = 600
+
+# Request only MCP access. The issuer also advertises a separate operator scope.
+[oauth]
+scope = "mcp"

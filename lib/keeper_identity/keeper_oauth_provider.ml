@@ -31,6 +31,7 @@ type callback =
   | Server_callback
   | Loopback_callback
   | Https_callback
+  | Https_or_loopback_callback
 
 type entry =
   | Text of string
@@ -437,19 +438,18 @@ let load ~file_name ~contents =
       | Some (key, _) -> Error (Wrong_type { field = "authorize_params." ^ key; expected = "under [oauth]" })
     in
     let* client_setup = client_setup_field ~client_group pairs in
-    (* Absent is this server's own callback; any spelling other than
-       "loopback" or "https" is an error, for the same reason as
-       credential_source. *)
+    (* An unknown policy must not silently use the request scheme. *)
     let* callback =
       let* declared = optional_string_field pairs "callback" in
       match declared with
       | None -> Ok Server_callback
       | Some "loopback" -> Ok Loopback_callback
       | Some "https" -> Ok Https_callback
+      | Some "https_or_loopback" -> Ok Https_or_loopback_callback
       | Some _ ->
         Error
           (Wrong_type
-             { field = "callback"; expected = "\"loopback\", \"https\", or absent" })
+             { field = "callback"; expected = "\"loopback\", \"https\", \"https_or_loopback\", or absent" })
     in
     let* access_token_env = string_field pairs "access_token_env" in
     let* expires_at_env = string_field pairs "expires_at_env" in

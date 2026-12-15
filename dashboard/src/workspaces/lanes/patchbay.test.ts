@@ -4431,6 +4431,26 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['', 'stored role'])('keeps the reused group role %j across preview and apply', async (description) => {
+    const base = makeFixtureSnapshot()
+    const stored = { ...base.groups[0]!, id: 'app-builders', name: 'Local builders', description, instructions: '' }
+    const transport = makeMockTransport([])
+    await mountRack({ ...base, groups: [...base.groups, stored] }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const role = q('pb-mod-group-app-builders')!.querySelector('.pb-role-sub')
+    expect.soft(role?.textContent ?? '').toBe(description)
+    expect.soft(role?.getAttribute('title') ?? '').toBe(description)
+    await act(async () => { fireEvent.click(q('pb-preset-apply')!) })
+    const row = within(q('pb-preset-sheet')!).getByText('기존 그룹 사용').closest('li')!
+    expect.soft(row.querySelector('.pb-sheet-role-desc')!.textContent).toBe(description)
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    expect(transport.saveGroup).not.toHaveBeenCalledWith(expect.objectContaining({ id: stored.id }))
+    expect(transport.saveGroup).toHaveBeenCalledTimes(2)
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+  })
+
   it('does not repeat an accepted move on retry after an external group change', async () => {
     const first = makeFixtureSnapshot()
     const next = { current: first }

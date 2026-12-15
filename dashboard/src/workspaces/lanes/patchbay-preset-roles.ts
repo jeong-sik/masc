@@ -36,7 +36,7 @@ export function presetRoster(
   // Applying uses a group the workspace has as it is, whatever the template says,
   // so its row shows the stored description.
   const reused = groups.filter(group => existing.has(group.id))
-  const duty = (group: PatchbayTemplateGroup) => existing.get(group.id)?.description || group.description
+  const duty = (group: PatchbayTemplateGroup) => existing.get(group.id)?.description ?? group.description
   return { current, groups, names, canJoin, moves, invalid, creating, reused, unread, label, duty }
 }
 

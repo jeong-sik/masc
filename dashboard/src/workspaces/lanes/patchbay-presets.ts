@@ -218,11 +218,9 @@ export function buildPresetPreviewGroups(
   const ids = new Set([...roles.keys(), ...wiredGroupIds(displayedCables)])
   const groups: PatchbayGroup[] = [...ids].map((id) => {
     const spec = roles.get(id)
-    if (spec) roleByGroupId.set(id, spec.description)
     const live = liveById.get(id)
-    if (live !== undefined) {
-      return spec ? { ...live, instructions: live.instructions || spec.instructions } : live
-    }
+    if (spec) roleByGroupId.set(id, live?.description ?? spec.description)
+    if (live !== undefined) return live
     previewOnlyGroupIds.add(id)
     return {
       id,

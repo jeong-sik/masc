@@ -1882,20 +1882,25 @@ class RadioStore:
     def save_station_measurements(self, lengths: dict[str, float]):
         self.set_meta("station_durations_v1", json.dumps(lengths, allow_nan=False, sort_keys=True))
 
-    def opening_available(self, channel, start, end, now, previous_tick):
+    def opening_available(self, channel, start, end, now, previous_tick, duration):
         """The first clock turn of this slot, possibly behind its timed break."""
         stopped = self.stopped_at(channel)
         if stopped is not None and stopped >= start:
             return False
         row = self.db.execute(
-            """SELECT max(p.slot=?1) AS booked,
+            """SELECT max(CASE WHEN p.slot=?1 AND s.started_at<?5 THEN s.ends_at END) AS booked_end,
                       max(p.slot IS NULL OR s.status<>?2) AS occupied
                FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
                WHERE s.channel=?3 AND s.started_at>=?1 AND s.started_at<?4""",
-            (start, SegmentStatus.FINISHED, channel, end),
+            (start, SegmentStatus.FINISHED, channel, end, start + duration),
         ).fetchone()
-        crossed = now == start or (previous_tick is not None and previous_tick < start)
-        return not row["occupied"] and (crossed or bool(row["booked"]))
+        # A delayed first tick can still catch the opening. Once the whole
+        # recording would have ended, neither a clock gap nor a restart can
+        # revive it. Only a spot begun at the transition moves that window.
+        at = row["booked_end"]
+        if at is None and (now == start or (previous_tick is not None and previous_tick < start)):
+            at = start
+        return not row["occupied"] and at is not None and at <= now < at + duration
 
     def end_music_at(self, segment_id: str, cut: float) -> bool:
         """Commit only an earlier end of the current instrumental, never a speech."""

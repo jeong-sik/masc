@@ -184,7 +184,7 @@ class ProgrammeMusic:
             return None
         # Only an observed transition or the end of its booked announcements
         # can offer the slot. Reconnection, a roster edit and STOP are not starts.
-        if not store.opening_available(ch.id, start, end, now, previous_tick):
+        if not store.opening_available(ch.id, start, end, now, previous_tick, cue.seconds):
             return None
         return cue
 

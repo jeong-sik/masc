@@ -256,12 +256,71 @@ sha256 = "{self.signal}"
         self.assertEqual(later["title"], "Cinema doors")
         self.assertNotEqual(opened["id"], later["id"])
 
+    async def test_signal_preserves_a_campaign_that_can_return_inside_its_window(self):
+        # A campaign may air up to eight minutes after its reserved minute.
+        # Four hours after a late start the same recording can be used again.
+        path = self.home / "station.toml"
+        path.write_text(path.read_text().replace("start_hour = 16", "start_hour = 8"))
+        self.config.reload_strict()
+        start = self.now
+        campaign = StationClip("Booked", "Campaign", "station-booked.mp3", 12, None, Rotation(
+            "campaign", minute=0, channels=("cinema",), start=start - 8 * 3600, end=start + 3600))
+        (self.store.audio_dir / campaign.filename).write_bytes(b"ID3AUDIO")
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, campaign])
+        self.assertEqual((await self.at(_kst_ts(12, 7) + 30))["title"], "Booked")
+        signal = await self.at(_kst_ts(16, 7) + 10)
+        self.assertEqual(signal["title"], "Blue signal")
+        self.assertEqual(signal["ends_at"], _kst_ts(16, 7) + 30)
+        self.assertEqual((await self.at(signal["ends_at"]))["title"], "Booked")
+
+    async def test_opening_leaves_a_short_campaign_window_after_a_late_previous_start(self):
+        path = self.home / "station.toml"
+        path.write_text(MULTI_CHANNEL_TOML.replace("start_hour = 16", "start_hour = 8"))
+        self.config.reload_strict()
+        start = self.now
+        campaign = StationClip("Booked", "Campaign", "station-booked.mp3", 12, None, Rotation(
+            "campaign", minute=0, channels=("cinema",), start=start - 8 * 3600, end=start + 18))
+        (self.store.audio_dir / campaign.filename).write_bytes(b"ID3AUDIO")
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, campaign])
+        self.assertEqual((await self.at(_kst_ts(12, 0) + 5))["title"], "Booked")
+        # The next showing starts at 16. The same spot can air at 16:00:05
+        # and has to finish by 16:00:18. The uncut opening would hide it.
+        path.write_text(MULTI_CHANNEL_TOML)
+        self.config.reload_strict()
+        bridge = await self.at(start)
+        self.assertEqual(bridge["ends_at"], start + 5)
+        self.assertEqual((await self.at(bridge["ends_at"]))["title"], "Booked")
+
     async def test_short_signal_yields_at_slot_end(self):
         until = _kst_ts(18, 0)
         item = await self.at(until - 4)
         self.assertEqual(item["title"], "Blue signal")
         self.assertEqual(item["ends_at"], until)
         self.assertIsNone(await self.at(until))
+
+    async def test_restart_long_after_a_booked_spot_does_not_open_midshow(self):
+        await self.boot(campaign=True)
+        booked = await self.at(self.now)
+        self.assertEqual(booked["title"], "Booked")
+        self.now = _kst_ts(16, 36)
+        await self.boot(campaign=True)
+        self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(self.now))["title"], "Blue signal")
+
+    async def test_long_clock_gap_cannot_replay_an_unobserved_opening(self):
+        await self.at(_kst_ts(15, 59))
+        self.assertEqual((await self.at(_kst_ts(16, 36)))["title"], "Blue signal")
+
+    async def test_restart_at_the_end_of_a_booked_spot_still_opens_the_show(self):
+        await self.boot(campaign=True)
+        booked = await self.at(self.now)
+        self.assertEqual(booked["title"], "Booked")
+        self.now = booked["ends_at"] + .1
+        await self.boot(campaign=True)
+        self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(self.now))["title"], "Cinema doors")
 
     async def test_rejected_or_withdrawn_programme_files_cannot_play(self):
         self.listing.write_text(self.plan.replace('station_owned = true', 'station_owned = false'))

@@ -2260,6 +2260,24 @@ class AirEngine:
     def _stop_grace(stopped: float | None, st: StationConfig, now: float) -> bool:
         return stopped is not None and now < stopped + st.idle_spot_delay_seconds
 
+    def _music_deadline(self, ch, st, now, end, cue, panel_lead=0):
+        limit = min(end if ch.shows else now + cue.seconds,
+                    self.breaks.next_timed_at(ch.id, now, st.tz()) or now + cue.seconds)
+        if panel_lead:
+            limit = min(limit, now + panel_lead)
+        # A late campaign can come off its repeat limit inside the current
+        # booked window. The next hourly minute alone would miss that cut.
+        recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
+        if recent:
+            missed = self.breaks.missed_opening(
+                StationClip("", "", cue.filename, min(cue.seconds, limit - now), None),
+                channel=ch.id, now=now, tz=st.tz(), remaining=end - now if ch.shows else None,
+                last_slot=self.store.last_station_slot(ch.id), recent_timed=recent,
+            )
+            if missed and now < missed.earliest < limit:
+                limit = missed.earliest
+        return limit
+
     def _opening(self, ch, st, show, start, end, now, key, host):
         if (not self.music.library or not show or show.format != SlotFormat.HOSTED or not host
                 or self.config.last_error or self.breaks_error or not self.breaks or self.breaks.suspended
@@ -2289,7 +2307,7 @@ class AirEngine:
             # A booked spot wins even with a ready presenter. A request may
             # prevent inserting it; leave the caller's queue untouched then.
             return self._start_station_break(ch, st, now, key, end, timed_only=True) if head else None
-        limit = min(end, self.breaks.next_timed_at(ch.id, now, st.tz()) or end)
+        limit = self._music_deadline(ch, st, now, end, cue)
         if now + cue.seconds > limit or now + cue.timing.talk_at + self.store.reserved_seconds(ch.id) > end:
             return None
         if head:
@@ -2336,10 +2354,7 @@ class AirEngine:
         cue = self.music.lookup(ch.id)
         if cue is None or self.config.last_error or self.breaks_error or self.breaks.suspended:
             return None
-        limit = min(end if ch.shows else now + cue.seconds,
-                    self.breaks.next_timed_at(ch.id, now, st.tz()) or now + cue.seconds)
-        if panel_lead:
-            limit = min(limit, now + panel_lead)
+        limit = self._music_deadline(ch, st, now, end, cue, panel_lead)
         return self.music.start(self.store, cue, now=now, until=limit, programme=key, station=st.name)
 
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:

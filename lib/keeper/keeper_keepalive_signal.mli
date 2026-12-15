@@ -263,9 +263,10 @@ val adaptive_idle_after_reaction_at_boundary :
 val adaptive_idle_pull_in_on_reactive :
   now:float -> adaptive_idle_state -> adaptive_idle_state
 (** A reaction cycle off the boundary, whether its turn finished or failed. The
-    stage returns to [Idle_30m] and the next self-wake moves to
-    [min next_spontaneous_at (now + start)]. It never moves later, so a
-    boundary that came due during the reaction is still served. *)
+    stage returns to [Idle_30m]. The first self-wake keeps its startup time
+    and sees the reaction. Later deadlines move to
+    [min next_spontaneous_at (now + start)], so a boundary that came due
+    during the reaction is still served. *)
 val adaptive_idle_stage : adaptive_idle_state -> idle_backoff_stage
 val adaptive_idle_hold_stage : now:float -> adaptive_idle_state -> adaptive_idle_state
 val adaptive_idle_due_at : base_interval_sec:float -> adaptive_idle_state -> float

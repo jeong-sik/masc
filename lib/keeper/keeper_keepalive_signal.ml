@@ -340,9 +340,10 @@ let adaptive_idle_pull_in_on_reactive ~now state = adaptive_idle_apply ~now Pull
 let adaptive_idle_due_at ~base_interval_sec (state : adaptive_idle_state) =
   let interval = adaptive_idle_interval ~base_interval_sec (idle_stage_of_laws state.boundary_stage) in
   let periodic_at = periodic_due_at ~interval state.boundary in
-  match state.first_reaction_at with
-  | None -> periodic_at
-  | Some at -> Float.min periodic_at (at +. adaptive_idle_interval ~base_interval_sec Idle_30m)
+  match state.boundary, state.first_reaction_at with
+  | Initial_due _, _ | After_periodic _, None -> periodic_at
+  | After_periodic _, Some at ->
+    Float.min periodic_at (at +. adaptive_idle_interval ~base_interval_sec Idle_30m)
 ;;
 
 let adaptive_idle_remaining ~now ~base_interval_sec state =

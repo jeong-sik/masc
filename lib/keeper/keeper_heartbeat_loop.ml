@@ -1217,9 +1217,9 @@ let adaptive_idle_after_cycle
       (Keeper_world_observation.cycle_source wake)
       (cadence_status cycle_status) (cadence_channel decided_channel) delivered
   in
-  (* Pulling the first boundary into the startup delay can leave the
-     requester spinning on an already due clock it cannot yet serve. *)
-  if proactive_warmup_elapsed
+  (* Remember an early reaction for the first self-wake. Its startup
+     deadline is fixed even when the configured interval shrinks. *)
+  if proactive_warmup_elapsed || action = Cadence.Pull_in
   then Keeper_keepalive_signal.adaptive_idle_apply ~now action state
   else state
 ;;

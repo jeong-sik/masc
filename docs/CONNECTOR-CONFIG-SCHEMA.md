@@ -393,7 +393,8 @@ Slack-specific setup (`features.agent_view`):
    `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
    channels it was not invited to; add `im:write` only if the Keeper should open
    new DMs. `reactions:read` authorizes the `reaction_added` bot event,
-   `reactions:write` lets `keeper_surface_react` call `reactions.add`,
+   `reactions:write` lets the gateway mark a message its Keeper's queue took
+   with 👀 and lets `keeper_surface_react` call `reactions.add`,
    `users:read` lets the gateway call `bots.info` (app ID verification for
    per-Keeper apps) and `users.info` (`Slack_user_directory`), `files:read`
    authorizes downloading inbound Slack image attachments, and `files:write`

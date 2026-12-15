@@ -2,16 +2,16 @@ defer_loading = true
 name = "keeper_surface_react"
 description = """
 Add one emoji reaction to a Discord or Slack message. Use it to answer a \
-message without posting a new message; it does not end the turn. Discord: \
-a channel bound to this Keeper or a thread under one. When a Keeper's queue \
-takes a Discord message, MASC itself marks it with 👀 from the same bot \
-account, so adding 👀 to that message shows nothing new; pick another emoji \
-there. Reacting needs the bot's Read Message History permission, and Add \
-Reactions when nobody has used that emoji on the message yet. Slack: a \
-channel bound to this Keeper, the direct message this turn came from, or any \
-Slack channel or DM this Keeper's own Slack app belongs to (passed by \
-channel/DM id); the app needs the reactions:write scope. A Slack reaction the \
-app already added counts as done."""
+message without posting a new message; it does not end the turn. When a \
+Keeper's queue takes a Discord or Slack message, MASC itself marks it with \
+👀 from the same bot account, so adding 👀 to that message shows nothing \
+new; pick another emoji there. Discord: a channel bound to this Keeper or a \
+thread under one; reacting needs the bot's Read Message History permission, \
+and Add Reactions when nobody has used that emoji on the message yet. Slack: \
+a channel bound to this Keeper, the direct message this turn came from, or \
+any Slack channel or DM this Keeper's own Slack app belongs to (passed by \
+channel/DM id); the app needs the reactions:write scope. A Slack reaction \
+the app already added counts as done."""
 
 [[params]]
 name = "surface"

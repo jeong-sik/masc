@@ -45,6 +45,9 @@ files and directories under `proofs/` and `lib/`. The extraction unit writes its
 declared pair into the suite directory. Compiler startup files and ambient Python
 module paths are excluded from the run.
 
+[Follow a decision across suites](COMPOSITION.md) maps checked theorems
+to product code and the assumptions at each handoff.
+
 `bash proofs/verify.sh --composition` lists explicit extraction targets that
 occur together in a checked composition theorem. The
 [report guide](../docs/guides/ROCQ-VERIFICATION.md#check-which-suites-meet-in-one-theorem)
@@ -83,7 +86,7 @@ the product.
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
-| `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 147 |
+| `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 152 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` | 97 |
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 85 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
@@ -750,8 +753,9 @@ The loop reader groups cables by module kind and slug. Its graph input
 can name the same walk in two patches. The reader uses the extracted
 `Patch_walk_laws.Fanout.on_patch` to keep only the owner's part of
 that group. Add-ons and Fusions can still connect patches. The current
-grammar requires a record reference to enter a walk. A turn ending
-has none, nor do the three walk outputs in this version of the grammar.
+grammar requires a record reference to enter a walk. The actual
+`Patchbay_producer.envelope` for `Keeper_turn_closed` carries no references.
+The three walk outputs carry no record reference in this grammar.
 Revisit the filter and payload rules when an answer reference ships.
 
 [ReturnPath.following_iff](patch_walk/Composition.v) connects that
@@ -858,6 +862,34 @@ may go undetected. The turn result assumes registry lookup and finite
 local reads return. It says nothing about provider availability or time
 to finish the turn.
 
+### A refusal at the last item
+
+[BottomAlarm.stored](writer_progress/Composition.v) uses the issued slots
+to filter the result of a one-item ask. `Librarian_machine.no_answer`
+judges that result on the declaration at completion. At least one current
+slot has to refuse without a size, each current key must have exactly one
+non-silent vote and no slot can be awaiting admission. The question's
+snapshot must still be current. With a declared lane, these conditions
+characterize the `Rest_unsized` branch.
+
+`BottomAlarm.visible_iff` follows that refusal while it is still the
+last read. `Librarian_level` checks the snapshot and the judged lane
+again. Both must be present and equal to the saved values, with unread
+work. `visible_sources` proves the error level and recovers one non-silent
+vote per judged key, each from the issued set. This assumes faithful
+key, lane and digest equality and the same classification of slot
+outcomes as `Librarian_bottom`. Changing the lane can hide a refusal
+without deleting it. A later completion can replace it.
+
+`Librarian_ask` can replay a size fact for the same question and slot.
+`BottomAlarm.uncached_visit` assumes that `fill` constructs the slot
+outcomes and the verdict is `Rest_unsized`. It proves that at least
+one of the current keys must have an uncached visit
+that refused without a size. Replays supply measured votes. Missing
+visits supply silence. `replay_with_one_call` shows a two-slot refusal
+with only one new visit. The proof assumes that the adapter passes
+the matching question's facts and faithfully records each visit.
+
 ### Memory growth through writer handover
 
 [Growth.committed_source](writer_budget/Composition.v) connects a saved
@@ -875,7 +907,7 @@ the observer runs. After a successful boot, the undeclared writer takes
 the wake into its pending batch. A later lane declaration can schedule
 the batch. At this scheduling decision a failed measurement
 keeps growth. A successful reading at or below the threshold can discharge
-it if no compaction epoch is pending. `interrupted_ordinary` follows an
+it if no compaction epoch is pending. `interrupted_ordinary` follows a
 newly issued but undispatched batch through interruption after the
 writer has published its state. A completed dispatch or a smaller
 measurement can consume the request before sealing. `unstable_threshold` shows
@@ -1081,7 +1113,10 @@ admit it. An independent observation in `Cycle.grounded_alternative`
 permits restoration.
 
 The proof assumes ordinary fact IDs, parsed derivations, matching original
-rules, the finite-set laws and exact list equality. The journal reader
+rules, the finite-set laws and exact list equality. The product supplies
+membership and canonical ordering through `StringSet`. The extraction
+check covers the decision functions. Correct projection of stored facts
+into those sets is a separate adapter obligation. The journal reader
 checks the stored bytes, the snapshot boundary and the membership of
 individual rows. A hypothetical opening can establish consistency only.
 
@@ -1106,13 +1141,16 @@ partition triggers a new pass with both change flags off.
 `Replay.queued_to_repair` runs the queue decision through the new pass
 and reconstruction. The comparison assumes an unchanged canonical
 payload, a unique reference per source, a shared backlog read within
-one capture and a committed partition. Unreadable and superseded rows
-both hide text but still have distinct storage consequences.
+one capture and a committed partition.
 
 The adapters build the sets from one capture. Tool previews, Librarian
 capture and recall check verdict input and current rejection standing.
-A failed authority read prevents retirement. A confirmed obsolete
-rejection is withheld. The proofs assume truthful readership and set
+Both a failed authority read and a superseded rejection hide the text.
+`Keeper_librarian_context_io.capture` records the failed read as an
+unavailable store, so the missing evidence cannot authorize retirement.
+A confirmed obsolete rejection is withheld without making that store
+unavailable. A complete capture can then retire the old evidence.
+The proofs assume truthful readership and set
 membership. They neither inspect text produced by a model nor promise
 that the next pass runs or that a stored summary is accurate.
 

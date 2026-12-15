@@ -1,0 +1,72 @@
+# Following a decision across suites
+
+Pick a row below, open its theorem and check the hypotheses against the
+OCaml code in the last column. The [suite registry](README.md#suites)
+links each decision module to the generated OCaml pair and its callers.
+The adapter supplies identities, snapshots and effect results. Extraction
+produces the local decisions. The composition theorems are checked at
+build time and produce no runtime module.
+
+Run [the composition check](../docs/guides/ROCQ-VERIFICATION.md#check-which-suites-meet-in-one-theorem)
+to reproduce the index. For example, to inspect every listed theorem
+using both the Task lifecycle and queue transitions, run
+
+```sh
+jq -r '.cross_suite_proofs[] |
+  select(.suites | contains(["task_lifecycle", "event_queue_transition"])) |
+  .proof' artifacts/rocq/composition.json
+```
+
+Each row names one representative theorem. The report also includes
+negative examples and indirect dependencies of the requested extraction targets. Check
+`components` before inferring how far a chain goes. Two suites in the
+same component can still have different identifiers, clocks and storage
+transactions. An end-to-end property needs a theorem relating those values.
+
+## Work, dispatch and delivery
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `goal_phase`, `task_lifecycle` | [Membership.serialized_attachment](task_lifecycle/Composition.v) | Read the Goal, then the Task, then the index. Each lease must remain valid from its own read until publication. |
+| `sandbox_profile`, `task_lifecycle` | [Capture.approved_producer](task_lifecycle/Composition.v) | Approval of the matching submission retains the producer and verification ID. The evidence tree is resolved again for review. |
+| `tool_dispatch`, `task_lifecycle`, `sandbox_profile` | [SubmittedArtifact.projection](tool_dispatch/Composition.v) | Registered MCP dispatch passes the selected Task and the producer of its submission to review. A note cannot supply that producer. |
+| `task_lifecycle`, `event_queue_transition` | [Approval.after_consumption](event_queue_transition/Composition.v) | The approval outbox rechecks the Task and the retained receipt after queue consumption. The storage operations can fail separately. |
+| `board_attention`, `event_queue_transition` | [Board.producer_retry_after_ack](event_queue_transition/Composition.v) | A trace reaches settlement through a retry after acknowledgement. [Board.one_admission_one_consumption](event_queue_transition/Composition.v) bounds admissions and consumption across the modeled histories. |
+| `queue_operation`, `compact_cancellation`, `event_queue_transition` | [Cancellation.projected_retry](queue_operation/Composition.v) | For the same operation and finite snapshots, replay needs the exact snapshot, revision and reason. The address must characterize the fields and timestamps. The reason code and digest must distinguish reasons. |
+| `keeper_working_context`, `event_queue_transition`, `task_lifecycle` | [Replay.queued_to_repair](keeper_working_context/Composition.v) | A captured rejection can become obsolete after resubmission. The working context pass checks the surviving sources of a mixed pocket. |
+
+## A Keeper turn
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `keeper_cycle`, `keeper_heartbeat` | [mixed_turn_uses_admitted_duty](keeper_cycle/Composition.v) | A reaction can carry a scheduled duty. The heartbeat uses the admitted channel and the observed service result when advancing the idle clock. |
+| `keeper_scheduling`, `chat_operation_reducer`, `receipt_wait_state` | [Handoff.from_selection](keeper_scheduling/Composition.v) | The Owner permits a child to ask for work. The store checks the current queue again when claiming a row. |
+| `agent_lifecycle`, `chat_operation_reducer`, `receipt_wait_state` | [Answer.release_and_queue](chat_operation_reducer/Composition.v) | The input response must belong to the pending Agent request. The installed response and the original operation determine which row can resume. |
+| `receipt_wait_state`, `turn_fsm`, `turn_phase` | [Answer.parked](chat_operation_reducer/Composition.v) | Once the input wait commits, completing earlier receipts alone cannot resume the deferred turn. |
+| `keeper_state_machine`, `turn_fsm`, `turn_phase` | [Provider.dispatch_iff](turn_phase/Composition.v) | The phase plan checks admission and the current turn route before provider dispatch. |
+| `turn_fsm`, `turn_phase`, `runtime_standing` | [Return.provider_result](runtime_standing/Composition.v) | The selected candidate keeps its standing on a request for input. Otherwise the result updates the time boundary and latest success. The adapter supplies the outcome and observation time. |
+| `curator_narrowing`, `runtime_standing` | [Curator.rest_exact](runtime_standing/Composition.v) | `rest_exact` checks the visited positions and vetoed candidates. [Curator.every_position](runtime_standing/Composition.v) extends this to the lane if the visits are a permutation of the eligible positions. |
+| `row_facts`, `turn_fsm` | [Receipt.settled_before_notification](row_facts/Composition.v) | With no pending writes, a current append at the end selects the new receipt at callback entry. An earlier-day receipt can publish its own link while a newer row stays selected. |
+
+## Reading and writing memory
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `turn_log`, `turn_delivery`, `turn_reader` | [Example.second_reading](turn_delivery/Composition.v) | A worked history follows log entries through a reader cursor and a second collection. The surrounding lemmas describe the invariant over histories. |
+| `turn_delivery`, `writer_recovery`, `writer_registry` | [Call.journaled_exactly_after_settle](writer_recovery/Composition.v) | For a joint collected result and completed call, with publication outside `Installed`, early collection gives `Unknown` and later collection gives `Journaled`. |
+| `writer_progress`, `writer_questions`, `writer_registry` | [Confirmed.receipt_before_follow](writer_progress/Composition.v) | On the writer’s `settle` path a visible reply and a compatible earlier result preserve the answer. Before dispatch, recovery includes the pending follow-up. |
+| `librarian_bottom`, `writer_progress` | [BottomAlarm.visible_sources](writer_progress/Composition.v) | When a stored refusal raises E4, each key in the judged declaration was issued and has one non-silent vote, possibly a replayed size. The reported level is an error. |
+| `librarian_width`, `writer_progress`, `writer_questions` | [JointInvariants.ImmediateChain.no_ask_loop_combined](writer_progress/Composition.v) | A valid immediate chain bounds the number of asks by its initial potential. Fresh external requests can start another chain. |
+| `writer_observation`, `writer_recovery` | [JointInvariants.unmarked_read_is_checked_joint](writer_progress/Composition.v) | If the observations around the read follow legal paths and the middle state matches a trusted reachable ledger, the absence of a warning identifies the settled head and its bytes. |
+| `writer_budget`, `writer_progress` | [Growth.committed_source](writer_budget/Composition.v) | A committed source can trigger a mailbox wake across handover. The store, threshold and ticket assumptions matter. |
+| `memory_balance`, `writer_recovery` | [append_iff](memory_balance/Composition.v) | Applying the journal tail requires the next revision, a changed snapshot digest and the matching prior basis. |
+| `memory_balance`, `memory_support` | [Inventory.rooted_loss](memory_support/Composition.v) | The inventory can trace a withdrawn premise to an observation under the closure and root assumptions. A matching count alone cannot certify that lineage. |
+
+## Routing and observation
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `patchbay_heard_at`, `patchbay_loop` | [Routing.group_authority](patchbay_loop/Composition.v) | Given the same roster, a live group target without wake authority must be unrestricted and its group must be heard. |
+| `patch_walk`, `patchbay_loop` | [ReturnPath.withheld_through_walk](patch_walk/Composition.v) | The loop reader follows a possible return through an action and a named Walk in its owning patch. The graph is an input to this check. |
+| `runtime_concurrency`, `server_state_product` | [Startup.readiness_barrier](runtime_concurrency/Composition.v) | Bootstrap consumes results for the current batch. Serving and completion of every required task have separate state. |
+| `runtime_concurrency`, `verification_report` | [Observation.rebound_rejects_old_answer](verification_report/Composition.v) | When a recovery notice reaches the client, a response for the old ticket cannot restore freshness. Notification delivery is an assumption. |

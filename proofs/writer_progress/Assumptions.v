@@ -148,3 +148,8 @@ Print Assumptions Composition.Confirmed.receipt_before_follow.
 Print Assumptions Composition.Confirmed.same_ask_is_spent.
 Print Assumptions Composition.Confirmed.hidden_growth_preserved.
 Print Assumptions Composition.Confirmed.primary_only_mutant.
+Print Assumptions Composition.BottomAlarm.stored.
+Print Assumptions Composition.BottomAlarm.visible_iff.
+Print Assumptions Composition.BottomAlarm.visible_sources.
+Print Assumptions Composition.BottomAlarm.uncached_visit.
+Print Assumptions Composition.BottomAlarm.replay_with_one_call.

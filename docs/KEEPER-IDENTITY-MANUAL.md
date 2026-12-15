@@ -104,7 +104,10 @@ and copy its configuration. For other remote services use **다른 앱에서 MCP
 
 Review the account and permissions in the selected client. After consent, check
 the Figma identity with `whoami`. The grant stays with that client. Connecting a
-Keeper directly requires Figma to admit MASC. [Figma's provider file](../config/identity/figma.toml)
+Keeper directly requires Figma to admit MASC. Client developers can open
+Figma's waitlist form with **클라이언트 등록 신청** in the Figma row.
+Submitting the form and signing in are separate steps.
+[Figma's provider file](../config/identity/figma.toml)
 declares `MASC` for dynamic registration. Changing the external setup example
 has no effect on Keeper login. If you have an approved app, file it under **앱 설정**.
 
@@ -124,6 +127,9 @@ and a copy `format`. Rebuild the dashboard after editing the file.
   Set `transport = "http"` to include `"type": "http"` alongside the URL.
 - For `url`, the clipboard receives the public MCP address alone.
 
+For services that require client approval, add a `[catalogs.<provider ID>]`
+table with a `notice`, a `guide_url` for the official instructions and a
+`request_url` for the application form. Use public HTTPS links for both.
 The browser receives these settings. Keep secrets and tokens out of the file.
 The provider declaration below supplies the name Keeper registers.
 

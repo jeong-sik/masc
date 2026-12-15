@@ -40,6 +40,26 @@ format = "command"
     expect(setting('url')).toBe(url)
   })
 
+  it('accepts public catalog links and rejects unsafe or incomplete pairs', () => {
+    const config = (link: string) => `
+      [[clients]]
+      id = "url"
+      label = "URL"
+      format = "url"
+      help = "Copy address"
+      [catalogs.example]
+      notice = "Requires approval"
+      guide_url = "https://example.org/guide"
+      ${link}
+    `
+    const link = 'https://example.org/request?type=client&source=guide'
+    expect(parseRemoteMcp(config(`request_url = "${link}"`)).catalogs?.example?.request_url).toBe(link)
+    expect(() => parseRemoteMcp(config(''))).toThrow()
+    for (const url of ['javascript:alert(1)', '/path', 'http://example.org', 'https://user@example.org']) {
+      expect(() => parseRemoteMcp(config(`request_url = "${url}"`))).toThrow()
+    }
+  })
+
   it('keeps a delayed copy result with the client that requested it', async () => {
     let finishCopy!: () => void
     const pending = new Promise<void>(resolve => { finishCopy = resolve })

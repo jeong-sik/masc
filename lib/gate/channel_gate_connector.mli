@@ -174,10 +174,45 @@ type bindings =
   | Bindings_read of bound_target list
   | Bindings_unreadable of string
 
+(** Provenance of a connector's bot credential. *)
+type credential_source =
+  | Credential_file
+  | Credential_env
+  | Credential_none
+
+type imessage_poll_state =
+  | Imessage_not_started
+  | Imessage_polling
+  | Imessage_degraded
+
+type imessage_reply_mode =
+  | Imessage_self_chat
+  | Imessage_source_chat
+
+(** Redacted iMessage configuration values exposed by the connector descriptor. *)
+type imessage_config = {
+  reply_mode : string;
+  poll_interval_sec : float;
+  chat_db_path : string;
+  self_chat_guid : string;
+  self_chat_guid_configured : bool;
+  cursor_path : string;
+}
+
+(** Live iMessage poll and reply-mode diagnostics. *)
+type imessage_status = {
+  poll_state : imessage_poll_state;
+  reply_mode : imessage_reply_mode;
+  self_chat_guid : string;
+  cursor_rowid : int;
+  chat_db_readable : bool;
+}
+
 type snapshot = {
   available : bool;
   connected : bool;
   stale : bool;
+  enabled : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
   target_rows : target_rows;
@@ -185,6 +220,11 @@ type snapshot = {
   audit_path : string;
   recent_audit : Yojson.Safe.t list;
   updated_at : string;
+  bot_token_present : bool option;
+  credential_source : credential_source option;
+  workspace_id : string option;
+  imessage : imessage_status option;
+  imessage_config : imessage_config option;
   gateway : gateway option;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;

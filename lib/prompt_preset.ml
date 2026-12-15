@@ -679,20 +679,38 @@ type cached_listing =
   ; listing : listing
   }
 
+type cached_detail =
+  { detail_tracked : tracked_stat list
+  ; detail_snapshot : snapshot
+  }
+
 let list_cache_max_entries = 16
+let detail_cache_max_entries = 64
 let list_cache : (string, cached_listing) Hashtbl.t = Hashtbl.create 8
+let detail_cache : (string, cached_detail) Hashtbl.t = Hashtbl.create 16
 let list_cache_mu = Stdlib.Mutex.create ()
 let list_cache_gen = Atomic.make 0
 
 let forget_list_cache ~base_path =
   let dir = presets_dir ~base_path in
+  let prefix = dir ^ Filename.dir_sep in
   Stdlib.Mutex.protect list_cache_mu (fun () ->
     Atomic.incr list_cache_gen;
-    Hashtbl.remove list_cache dir)
+    Hashtbl.remove list_cache dir;
+    Hashtbl.filter_map_inplace
+      (fun key entry ->
+         if String.equal key dir || String.starts_with ~prefix key
+         then None
+         else Some entry)
+      detail_cache)
 ;;
 
 let drop_list_cache_entry dir =
   Stdlib.Mutex.protect list_cache_mu (fun () -> Hashtbl.remove list_cache dir)
+;;
+
+let drop_detail_cache_entry target_dir =
+  Stdlib.Mutex.protect list_cache_mu (fun () -> Hashtbl.remove detail_cache target_dir)
 ;;
 
 let tracked_stat_matches = function
@@ -853,7 +871,58 @@ let load_tracked ~base_path name =
         , tracked ))
 ;;
 
+type load_detail =
+  | Preset_loaded of snapshot
+  | Preset_invalid_name of string
+  | Preset_not_found of string
+  | Preset_unavailable of { name : string; reason : string }
+
 let load ~base_path name = Result.map fst (load_tracked ~base_path name)
+
+let load_detail ~base_path name =
+  if not (is_valid_name name)
+  then Preset_invalid_name name
+  else (
+    let dir = preset_dir ~base_path name in
+    let cached =
+      Stdlib.Mutex.protect list_cache_mu (fun () -> Hashtbl.find_opt detail_cache dir)
+    in
+    match cached with
+    | Some entry when List.for_all tracked_stat_matches entry.detail_tracked ->
+      Preset_loaded entry.detail_snapshot
+    | Some _ | None ->
+      (match File_version_cache.Strict.lstat_any dir with
+       | None ->
+         drop_detail_cache_entry dir;
+         Preset_not_found name
+       | Some _ ->
+         let gen_before = Atomic.get list_cache_gen in
+         let tracked_dir = add_tracked_lstat (Some []) dir in
+         (match load_tracked ~base_path name with
+          | Error reason ->
+            drop_detail_cache_entry dir;
+            Preset_unavailable { name; reason }
+          | Ok (snapshot, preset_tracked) ->
+            let full_tracked =
+              match tracked_dir, preset_tracked with
+              | Some d, Some files -> Some (List.rev_append files d)
+              | (Some _ | None), (Some _ | None) -> None
+            in
+            (match full_tracked with
+             | Some tracked
+               when Int.equal (Atomic.get list_cache_gen) gen_before
+                    && List.for_all tracked_stat_matches tracked ->
+               Stdlib.Mutex.protect list_cache_mu (fun () ->
+                 if Int.equal (Atomic.get list_cache_gen) gen_before
+                 then (
+                   if not (Hashtbl.mem detail_cache dir)
+                      && Hashtbl.length detail_cache >= detail_cache_max_entries
+                   then Hashtbl.clear detail_cache;
+                   Hashtbl.replace detail_cache dir
+                     { detail_tracked = tracked; detail_snapshot = snapshot }))
+             | Some _ | None -> drop_detail_cache_entry dir);
+            Preset_loaded snapshot)))
+;;
 
 let list ~base_path =
   let dir = presets_dir ~base_path in

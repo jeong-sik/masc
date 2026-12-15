@@ -32,6 +32,9 @@ val run_kind_of_string : string -> (run_kind, string) result
 
 type status_filter = Running_only
 
+val all_of_status_filter : status_filter list
+val status_filter_label : status_filter -> string
+
 val status_filter_of_string : string -> (status_filter, string) result
 (** The closed [status] HTTP query vocabulary: [running] only. An omitted
     query selects every status; any other value is a request error. *)
@@ -80,6 +83,21 @@ val select_page :
     [runs] is newest first, older than [before] when it is given. [limit] below
     one yields no runs. *)
 
+type intended_status =
+  | Intended_succeeded
+  | Intended_cancelled
+  | Intended_failed
+
+val all_of_intended_status : intended_status list
+val intended_status_label : intended_status -> string
+
+type persistence_failure =
+  { intended_status : intended_status
+  ; intended_failure : Lane_run_status.failure option
+  ; error : string
+  ; state : Exact_lane_run_registry.persistence_state
+  }
+
 type row =
   { run_id : string
   ; run_kind : run_kind
@@ -90,9 +108,43 @@ type row =
   ; failure : Lane_run_status.failure option
         (** Present exactly when an exact output run [Failed]. *)
   ; started_at : float
+  ; actor : string
+  ; elapsed_s : float option
+  ; selected_slot : string option
+  ; completion_origin : Exact_lane_run_registry.completion_origin option
+  ; usage : Exact_lane_run_registry.usage option
+  ; persistence_failure : persistence_failure option
+  ; slot_observations :
+      (Exact_lane_slot_observation.t list, string) result option option
+        (** [None] for verification runs; [Some obs] for exact-output runs. *)
   }
 
 val row : t -> row
+
+type lookup_result =
+  | Lookup_found of t
+  | Lookup_not_found
+  | Lookup_ambiguous
+
+val lookup_with :
+  run_id:string ->
+  exact_runs:Exact_lane_run_registry.run list ->
+  verification_runs:Verification_run_registry.run list ->
+  goal_verification_runs:Goal_verification_run_registry.run list ->
+  lookup_result
+
+val lookup : run_id:string -> lookup_result
+(** Looks up one retained run across all three registries, loading exact-output
+    payloads through {!Exact_lane_run_registry.get}. *)
+
+type payload =
+  { input_json : Yojson.Safe.t
+  ; output_json : Yojson.Safe.t option
+  ; input_availability : Exact_lane_run_registry.payload_availability
+  ; output_availability : Exact_lane_run_registry.payload_availability option
+  }
+
+val payload_of : t -> payload
 
 val rows_with :
   limit:int ->

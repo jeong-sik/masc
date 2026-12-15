@@ -127,10 +127,42 @@ type bindings =
   | Bindings_read of bound_target list
   | Bindings_unreadable of string
 
+type credential_source =
+  | Credential_file
+  | Credential_env
+  | Credential_none
+
+type imessage_poll_state =
+  | Imessage_not_started
+  | Imessage_polling
+  | Imessage_degraded
+
+type imessage_reply_mode =
+  | Imessage_self_chat
+  | Imessage_source_chat
+
+type imessage_config = {
+  reply_mode : string;
+  poll_interval_sec : float;
+  chat_db_path : string;
+  self_chat_guid : string;
+  self_chat_guid_configured : bool;
+  cursor_path : string;
+}
+
+type imessage_status = {
+  poll_state : imessage_poll_state;
+  reply_mode : imessage_reply_mode;
+  self_chat_guid : string;
+  cursor_rowid : int;
+  chat_db_readable : bool;
+}
+
 type snapshot = {
   available : bool;
   connected : bool;
   stale : bool;
+  enabled : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
   target_rows : target_rows;
@@ -138,6 +170,11 @@ type snapshot = {
   audit_path : string;
   recent_audit : Yojson.Safe.t list;
   updated_at : string;
+  bot_token_present : bool option;
+  credential_source : credential_source option;
+  workspace_id : string option;
+  imessage : imessage_status option;
+  imessage_config : imessage_config option;
   gateway : gateway option;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
@@ -329,6 +366,38 @@ let config_state_json = function
     in
     `Assoc [ "state", `String "invalid"; "reason", `String reason ]
 
+let credential_source_label = function
+  | Credential_file -> "file"
+  | Credential_env -> "env"
+  | Credential_none -> "none"
+
+let imessage_poll_state_label = function
+  | Imessage_not_started -> "not_started"
+  | Imessage_polling -> "polling"
+  | Imessage_degraded -> "degraded"
+
+let imessage_reply_mode_label = function
+  | Imessage_self_chat -> "self-chat"
+  | Imessage_source_chat -> "source-chat"
+
+let imessage_config_json (cfg : imessage_config) =
+  `Assoc
+    [ "reply_mode", `String cfg.reply_mode
+    ; "poll_interval_sec", `Float cfg.poll_interval_sec
+    ; "chat_db_path", `String cfg.chat_db_path
+    ; "self_chat_guid", `String cfg.self_chat_guid
+    ; "self_chat_guid_configured", `Bool cfg.self_chat_guid_configured
+    ; "cursor_path", `String cfg.cursor_path
+    ]
+
+let imessage_status_fields (im : imessage_status) =
+  [ "poll_state", `String (imessage_poll_state_label im.poll_state)
+  ; "reply_mode", `String (imessage_reply_mode_label im.reply_mode)
+  ; "self_chat_guid", `String im.self_chat_guid
+  ; "cursor_rowid", `Int im.cursor_rowid
+  ; "chat_db_readable", `Bool im.chat_db_readable
+  ]
+
 let gateway_fields (gateway : gateway) =
   [ "gateway_state", `String (gateway_state_label gateway.state)
   ; "bot_token_present", `Bool gateway.bot_token_present
@@ -336,8 +405,7 @@ let gateway_fields (gateway : gateway) =
   @ (match gateway.app_token_present with
      | None -> []
      | Some present -> [ "app_token_present", `Bool present ])
-  @ [ "enabled", `Bool gateway.enabled
-    ; "config_state", config_state_json gateway.config_state
+  @ [ "config_state", config_state_json gateway.config_state
     ; "trigger_policy", `String gateway.trigger_policy
     ; "last_ready_at", `String (Option.value ~default:"" gateway.last_ready_at)
     ]
@@ -380,6 +448,7 @@ let snapshot_fields snapshot =
   ; "connected", `Bool snapshot.connected
   ; "status", `String (connection_label (connection ~available:snapshot.available
       ~connected:snapshot.connected ~stale:snapshot.stale))
+  ; "enabled", `Bool snapshot.enabled
   ; "error", `String snapshot.error
   ; "binding_store_path", `String snapshot.binding_store_path
   ; "audit_path", `String snapshot.audit_path
@@ -391,13 +460,35 @@ let snapshot_fields snapshot =
   ; "recent_audit", `List snapshot.recent_audit
   ; "updated_at", `String snapshot.updated_at
   ]
+  @ (match snapshot.gateway, snapshot.bot_token_present with
+     | None, Some present -> [ "bot_token_present", `Bool present ]
+     | Some _, (Some _ | None) | None, None -> [])
+  @ (match snapshot.credential_source with
+     | None -> []
+     | Some src -> [ "credential_source", `String (credential_source_label src) ])
   @ (match snapshot.target_rows with
      | Channel_rows -> []
      | Stanced_rows targets -> [ "configured_targets", `List (List.map target_json targets) ]
      | Channel_and_direct_messages_rows (Ok rows) ->
-       [ "configured_direct_messages", `List (List.map direct_messages_json rows) ]
+       [ "configured_direct_messages", `List (List.map direct_messages_json rows)
+       ; ( "workspace_id"
+         , match snapshot.workspace_id with
+           | Some id -> `String id
+           | None -> `Null )
+       ]
      | Channel_and_direct_messages_rows (Error error) ->
-       [ "direct_messages_error", `String error ])
+       [ "direct_messages_error", `String error
+       ; ( "workspace_id"
+         , match snapshot.workspace_id with
+           | Some id -> `String id
+           | None -> `Null )
+       ])
+  @ (match snapshot.imessage with
+     | None -> []
+     | Some im -> imessage_status_fields im)
+  @ (match snapshot.imessage_config with
+     | None -> []
+     | Some cfg -> [ "imessage_config", imessage_config_json cfg ])
   @ (match snapshot.gateway with
      | None -> []
      | Some gateway -> gateway_fields gateway)

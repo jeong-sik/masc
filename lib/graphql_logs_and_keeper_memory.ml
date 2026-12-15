@@ -751,11 +751,15 @@ let add_search_line ~keeper records line =
   | exception Yojson.Json_error _ ->
       { records with shr_unreadable = records.shr_unreadable + 1 }
 
+(* Matches [masc.dashboard]'s [decision_tail_max_bytes] (500 KiB) without
+   depending on the downstream [masc.dashboard] library. *)
+let decision_tail_max_bytes = 500_000
+
 let read_search_history_inline ~config ~keeper =
   let path = Keeper_types_support.keeper_decision_log_path config keeper in
   match
     Keeper_memory_recall.read_tail_of_file path
-      ~max_bytes:Dashboard_http_keeper_types.decision_tail_max_bytes
+      ~max_bytes:decision_tail_max_bytes
       ~max_lines:max_int
   with
   | Error cause ->
@@ -1819,7 +1823,7 @@ let decode_server_row_json json =
 
 (* Standalone fallback computation when no live [masc.server] reader is
    installed (e.g., offline unit tests). Uses the exact same domain modules and
-   alert rules as [Server_dashboard_http_keeper_memory_health]. *)
+   alert rules as the REST keeper-memory-health route. *)
 
 let librarian_failures_metric =
   Keeper_metrics.(to_string MemoryOsLibrarianFailures)

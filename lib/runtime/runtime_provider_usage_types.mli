@@ -36,6 +36,7 @@ type source =
   | Deepseek_balance_read
   | Antigravity_usage_read
   | Muse_usage_read
+  | Opencode_go_usage_read
 [@@deriving enumerate]
 
 type window_role =

@@ -252,6 +252,8 @@ function mapUsageSource(raw: RelayUsageWindow['source']): string | null {
       return 'antigravity.usage'
     case 'MUSE_USAGE_READ':
       return 'muse.usage'
+    case 'OPENCODE_GO_USAGE_READ':
+      return 'opencode_go.usage'
     default: {
       const _: '%future added value' = raw
       void _

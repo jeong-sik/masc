@@ -29560,6 +29560,21 @@ let test_antigravity_subscription_gates () =
     (spent_at ~now_unix no_end);
   (match no_end.state with
    | Wire_runtime.Account_reported [ short; long ] ->
+       let meter = { long with role = Wire_runtime.Role_unclassified_limit;
+                               utilization = Wire_runtime.Util_percent 100 } in
+       Alcotest.(check string) "a billing month has no fixed day count" "1mo"
+         (Usage_window_text.compact_label (Wire_runtime.Window_provider_label "monthly"));
+       let awaiting = Runtime_store.meter_awaits_observation in
+       let boundary = Option.get meter.resets_at_unix in
+       Alcotest.(check bool) "meter before its reset" false (awaiting ~now_unix meter);
+       Alcotest.(check bool) "meter at reset awaits a new observation" true
+         (awaiting ~now_unix:boundary meter);
+       Alcotest.(check bool) "a fresh report at reset counts" false
+         (awaiting ~now_unix:boundary { meter with observed_at_unix = boundary });
+       Alcotest.(check bool) "fraction meters expire too" true
+         (awaiting ~now_unix:boundary { meter with utilization = Wire_runtime.Util_fraction 0.5 });
+       Alcotest.(check bool) "a gating limit keeps its existing display" false
+         (awaiting ~now_unix:boundary long);
        let reset_of = Runtime_store.window_reset_for_display ~now_unix in
        Alcotest.(check bool) "spent reset has no end" true (Option.is_none (reset_of short));
        Alcotest.(check bool) "future reset stays known" true (Option.is_some (reset_of long))

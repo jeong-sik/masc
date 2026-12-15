@@ -510,11 +510,14 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
   `x-auth-token` are stripped (case-insensitively) and never reach the
   request — authentication uses the credentials table only.
 - `usage-read` reads usage windows without a model call: `shape` is one of
-  `openrouter-key`, `zai-quota-limit`, `kimi-coding-usages`, `ollama-balance`;
-  plus `url` and `refresh-s`. With `shape = "openrouter-key"`, an optional
+  `openrouter-key`, `zai-quota-limit`, `kimi-coding-usages`, `ollama-balance`,
+  `opencode-go-usage`; plus `url` and `refresh-s`. With `shape = "openrouter-key"`, an optional
   `[providers.<id>.usage-read.credit]` table adds `url` for the account Credit
   endpoint. It uses the same credential and refresh period; its URL follows
   the same HTTPS and provider-host checks as the primary `url`.
+  `opencode-go-usage` is shown only: a spent meter does not rest the
+  provider, because whether it blocks calls depends on the account's
+  "Use balance" setting, which the answer does not state.
 - `capabilities`: `supports-inline-tools`,
   `argv-prompt-preflight`, `uses-messages-caching`.
 

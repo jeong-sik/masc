@@ -1144,6 +1144,37 @@ let test_deepseek_balance () =
        {|{"balance_infos":[]}|})
 ;;
 
+(* The body is the example in opencode.ai/docs/go/ for the usage endpoint. *)
+let opencode_go_usage_response =
+  {|{"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"2026-11-21T15:00:00.000Z"},"weekly":{"status":"rate-limited","percent":100,"resetsAt":"2026-11-23T00:00:00.000Z"},"monthly":{"status":"ok","percent":50,"resetsAt":"2026-12-01T00:00:00.000Z"}}}|}
+;;
+
+let test_opencode_go_usage () =
+  check (list string) "the three meters are the 5-hour, weekly and monthly windows"
+    [ "limit=- five_hour percent 30 resets=1795273200 role=unclassified"
+    ; "limit=- seven_day percent 100 resets=1795392000 role=unclassified"
+    ; "limit=- label \"monthly\" percent 50 resets=1796083200 role=unclassified"
+    ]
+    (decoded_windows Usage.decode_opencode_go_usage ~source:"opencode_go.usage"
+       opencode_go_usage_response);
+  check string "a percent above 100 is refused"
+    "opencode-go-usage.usage.rolling.percent must be within 0..100"
+    (refused Usage.decode_opencode_go_usage
+       {|{"usage":{"rolling":{"status":"ok","percent":101,"resetsAt":"2026-11-21T15:00:00.000Z"},"weekly":{"status":"ok","percent":0,"resetsAt":"2026-11-23T00:00:00.000Z"},"monthly":{"status":"ok","percent":0,"resetsAt":"2026-12-01T00:00:00.000Z"}}}|});
+  check string "a percent that is not a whole number is refused"
+    "opencode-go-usage.usage.weekly.percent must be an integer"
+    (refused Usage.decode_opencode_go_usage
+       {|{"usage":{"rolling":{"status":"ok","percent":0,"resetsAt":"2026-11-21T15:00:00.000Z"},"weekly":{"status":"ok","percent":30.5,"resetsAt":"2026-11-23T00:00:00.000Z"},"monthly":{"status":"ok","percent":0,"resetsAt":"2026-12-01T00:00:00.000Z"}}}|});
+  check string "a meter the answer leaves out is refused"
+    "opencode-go-usage.usage.monthly is missing"
+    (refused Usage.decode_opencode_go_usage
+       {|{"usage":{"rolling":{"status":"ok","percent":0,"resetsAt":"2026-11-21T15:00:00.000Z"},"weekly":{"status":"ok","percent":0,"resetsAt":"2026-11-23T00:00:00.000Z"}}}|});
+  check string "a reset time that is not RFC 3339 is refused"
+    "opencode-go-usage.usage.rolling.resetsAt must be an RFC 3339 timestamp"
+    (refused Usage.decode_opencode_go_usage
+       {|{"usage":{"rolling":{"status":"ok","percent":0,"resetsAt":"soon"},"weekly":{"status":"ok","percent":0,"resetsAt":"2026-11-23T00:00:00.000Z"},"monthly":{"status":"ok","percent":0,"resetsAt":"2026-12-01T00:00:00.000Z"}}}|})
+;;
+
 let test_claude_overage_status () =
   check (list string) "rejected overage without unifiedWindows decodes to a retraction"
     [ "limit=- label \"overage credits\" credit_retracted resets=- role=other" ]
@@ -2329,6 +2360,7 @@ let test_gate_coverage_by_source () =
     ; Usage.Kimi_coding_usages_read, Some Usage.One_spent_window_refuses
     ; Usage.Ollama_balance_read, Some Usage.One_spent_window_refuses
     ; Usage.Deepseek_balance_read, Some Usage.Every_window_must_be_spent
+    ; Usage.Opencode_go_usage_read, None
     ; Usage.Claude_code_rate_limit_event, None
     ; Usage.Codex_account_rate_limits_updated, None
     ; Usage.Codex_account_rate_limits_read, None
@@ -2547,6 +2579,7 @@ let () =
         ; test_case "kimi booster wallet" `Quick test_kimi_booster_wallet
         ; test_case "ollama-balance" `Quick test_ollama_balance
         ; test_case "deepseek-balance" `Quick test_deepseek_balance
+        ; test_case "opencode-go-usage" `Quick test_opencode_go_usage
         ; test_case "Claude Code overage status" `Quick test_claude_overage_status
         ; test_case "Claude overage first retraction orders allowances" `Quick
             test_claude_first_retraction_orders_allowances

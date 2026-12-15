@@ -93,6 +93,9 @@ let collect_subscription_windows (accounts : Wire_runtime.account_usage list) =
 
 let window_used_pct = Usage_window_text.used_pct
 
+let awaiting_observation lang =
+  Say.resolve lang (Say.make ~ko:"리셋 후 관측 대기" ~en:"Awaiting update")
+
 let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~now_unix ~(rt : Runtime_store.t) ~hidden_unusable_n
     (sub_rows : flat_sub_window list)
@@ -205,7 +208,13 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~style:(H.secondary_style ~theme ())
                win_lbl);
           cx := !cx + win_w + 1;
-          (match window_used_pct w with
+          let awaiting = Runtime_store.meter_awaits_observation ~now_unix w in
+          if awaiting then
+            ignore
+              (H.put_clipped ~grid ~clip:content ~x:!cx ~y:!y
+                 ~max_w:(Rect.right content - !cx)
+                 ~style:(H.secondary_style ~theme ()) (awaiting_observation lang))
+          else (match window_used_pct w with
            | Some used_pct ->
                ignore
                  (Chart.draw_ratio_bar_run ~clip:content grid ~x:!cx ~y:!y
@@ -253,7 +262,7 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ~style:(H.status_style ~theme tone)
                     (Glyph.to_utf8 Glyph.Live_healthy ^ " " ^ label));
                cx := !cx + bar_w + pct_w + 1);
-          if show_eta && !cx + 2 < Rect.right content then begin
+          if not awaiting && show_eta && !cx + 2 < Rect.right content then begin
             let eta_txt =
               match Runtime_store.window_reset_for_display ~now_unix w with
               | Some ts ->
@@ -1800,8 +1809,10 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                  (fun (w : Wire_runtime.usage_window) ->
                    if !dy < det_bot then begin
                      let wlbl = compact_window_label w.kind in
+                     let awaiting = Runtime_store.meter_awaits_observation ~now_unix w in
                      let util_s =
-                       match w.utilization with
+                       if awaiting then awaiting_observation lang
+                       else match w.utilization with
                        | Wire_runtime.Util_fraction f ->
                            Usage_window_text.format_used_pct (f *. 100.0)
                        | Wire_runtime.Util_percent p -> Printf.sprintf "%d%%" p
@@ -1825,7 +1836,8 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                            Say.resolve lang (Say.make ~ko:"철회됨" ~en:"retracted")
                      in
                      let eta_s =
-                       match Runtime_store.window_reset_for_display ~now_unix w with
+                       if awaiting then ""
+                       else match Runtime_store.window_reset_for_display ~now_unix w with
                        | Some ts ->
                            Say.resolve lang (Say.make ~ko:"리셋 " ~en:"rst ")
                            ^ H.format_countdown ~now_unix ts
@@ -1845,7 +1857,8 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                      in
                      H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy
                        ~max_w:kv_max_w ~theme ~key_w:10 ~key:wlbl
-                       ~value_style:(H.status_style ~theme tone) util_s;
+                       ~value_style:(if awaiting then H.secondary_style ~theme ()
+                                     else H.status_style ~theme tone) util_s;
                      if show_eta then
                        ignore
                          (H.put_right ~grid ~clip:inner ~right_x ~y:!dy

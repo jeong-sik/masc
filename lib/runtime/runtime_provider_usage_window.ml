@@ -74,6 +74,7 @@ let source_to_string = function
   | Deepseek_balance_read -> "deepseek.balance"
   | Antigravity_usage_read -> "antigravity.usage"
   | Muse_usage_read -> "muse.usage"
+  | Opencode_go_usage_read -> "opencode_go.usage"
 ;;
 
 (* The inverses of the two word functions above, for a reader of rows those
@@ -97,6 +98,7 @@ let source_of_string = function
   | "deepseek.balance" -> Some Deepseek_balance_read
   | "antigravity.usage" -> Some Antigravity_usage_read
   | "muse.usage" -> Some Muse_usage_read
+  | "opencode_go.usage" -> Some Opencode_go_usage_read
   | _ -> None
 ;;
 
@@ -1299,6 +1301,58 @@ let decode_deepseek_balance json =
   distinct_windows ~path:root { source = Deepseek_balance_read; windows }
 ;;
 
+(* OpenCode Go, GET https://opencode.ai/inference/go/v1/usage
+   (opencode.ai/docs/go/). [usage] holds one meter per limit: [rolling] is the
+   5-hour limit, [weekly] resets Monday 00:00 UTC, and [monthly] resets with
+   the billing cycle. A meter states [percent] (a whole number 0..100),
+   [resetsAt] (ISO 8601) and [status] ("ok", or "rate-limited" once the limit
+   is used up); [status] is not read, because [percent] is the utilization and
+   says the same. With "Use balance" on, Go pays past its limits from the
+   workspace balance instead of blocking requests, and this response does not
+   state that setting, so whether a spent meter blocks calls is not known
+   ([Unclassified_limit]) and no meter rests a path. *)
+let opencode_go_meter ~path ~kind name fields =
+  let meter_path = member_path path name in
+  let* meter = required_as fields_at ~path name fields in
+  let* percent = required_as int_at ~path:meter_path "percent" meter in
+  let* percent =
+    count_within_limit
+      ~path:(member_path meter_path "percent")
+      ~limit:percent_whole
+      percent
+  in
+  let* resets_at = required_rfc3339 ~path:meter_path "resetsAt" meter in
+  Ok
+    { limit_id = None
+    ; model_group = None
+    ; kind
+    ; role = Unclassified_limit
+    ; utilization = Percent percent
+    ; resets_at = Some resets_at
+    }
+;;
+
+let opencode_go_monthly_label = "monthly"
+
+let decode_opencode_go_usage json =
+  let root = "opencode-go-usage" in
+  let* fields = fields_at ~path:root json in
+  let* usage = required_as fields_at ~path:root "usage" fields in
+  let usage_path = member_path root "usage" in
+  let* rolling = opencode_go_meter ~path:usage_path ~kind:Five_hour "rolling" usage in
+  let* weekly = opencode_go_meter ~path:usage_path ~kind:Seven_day "weekly" usage in
+  let* monthly =
+    opencode_go_meter
+      ~path:usage_path
+      ~kind:(Provider_label opencode_go_monthly_label)
+      "monthly"
+      usage
+  in
+  distinct_windows
+    ~path:root
+    { source = Opencode_go_usage_read; windows = [ rolling; weekly; monthly ] }
+;;
+
 (* Antigravity, [agy -p "/usage" --output-format json]. agy 1.1.11 answers
    the read-only slash commands in print mode "without starting an agent
    turn, spending quota, or leaving a conversation behind" (its bundled
@@ -1544,14 +1598,17 @@ type gate_coverage =
    sparse source holds only the windows it has stated so far, so a window it
    never stated is no evidence of room, and a spent one cannot say it covers
    every model; those sources have typed refusals of their own. OpenRouter's
-   auxiliary account Credit report is observation-only. *)
+   auxiliary account Credit report is observation-only, and so is OpenCode
+   Go's: whether a spent meter blocks calls depends on the account's "Use
+   balance" setting, which the answer does not state. *)
 let gate_coverage = function
   | Antigravity_usage_read -> Some Every_model_group_must_be_spent
   | Deepseek_balance_read -> Some Every_window_must_be_spent
   | Openrouter_key_read | Zai_quota_limit_read | Kimi_coding_usages_read
   | Ollama_balance_read | Muse_usage_read -> Some One_spent_window_refuses
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
-  | Codex_account_rate_limits_read | Openrouter_credits_read -> None
+  | Codex_account_rate_limits_read | Openrouter_credits_read
+  | Opencode_go_usage_read -> None
 
 (* One gating window as the table holds it, read at [now]. *)
 type gating_reading =

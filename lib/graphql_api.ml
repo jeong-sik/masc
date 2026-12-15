@@ -11393,6 +11393,8 @@ let usage_source_name = function
   | Runtime_provider_usage_window.Antigravity_usage_read ->
       "ANTIGRAVITY_USAGE_READ"
   | Runtime_provider_usage_window.Muse_usage_read -> "MUSE_USAGE_READ"
+  | Runtime_provider_usage_window.Opencode_go_usage_read ->
+      "OPENCODE_GO_USAGE_READ"
 
 let usage_source_typ =
   Schema.enum "UsageSource"

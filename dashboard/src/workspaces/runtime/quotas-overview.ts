@@ -37,6 +37,7 @@ import {
   humanRuntimeLabel,
   type AccountQuotaRow,
   type AccountWindowChip,
+  isMeteredChip,
   type ProviderPoolQuotaView,
   type ProviderPoolRow,
   type RowObservation,
@@ -409,13 +410,28 @@ function WindowChipView(props: {
           <span>${chip.text}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: true }} nowUnix=${nowUnix} /></span>
         </span>
       `
-    case 'credit_or_note':
+    case 'credit_or_note': {
+      const meter = chip.meter
+      const resetHint = meter && meter.resetsAt !== null ? ` · ${resetText(meter.resetsAt, nowUnix)}` : ''
+      const spent = meter !== undefined && meter.remainingPct <= 0
+      // Room a held-back account cannot use now is grey, as on a gating meter.
+      const waiting = meter !== undefined && !accountUsable && !spent
+      const look = chip.isCredit
+        ? 'qo-wchip-credit'
+        : meter === undefined || waiting ? 'qo-wchip-dim' : spent ? 'qo-wchip-spent' : ''
+      const reason = waiting ? ' · 계정 대기 중' : ''
       return html`
-        <span className=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text}`}>
+        <span className=${`qo-wchip ${look}`} title=${`${chip.label} · ${chip.text}${reason}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
+          ${meter && html`
+            <span className="qo-mini-meter" aria-hidden="true">
+              <span className=${`qo-meter-fill ${waiting ? 'qo-meter-idle' : meterToneClass(meter.remainingPct, !spent)}`} style=${{ width: `${meter.remainingPct}%` }}></span>
+            </span>
+          `}
+          <span className=${chip.isCredit || meter ? 'mono tnum' : ''}>${chip.text}${resetHint}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
         </span>
       `
+    }
   }
 }
 
@@ -443,7 +459,7 @@ function SingleAccountPoolRow(props: {
       ? acc.windows.filter((w) => !(w.kind === 'credit_or_note' && w.isCredit))
       : acc.status === 'reset_ready'
         ? (acc.windows.length > 1 ? acc.windows : [])
-        : acc.windows.filter((w) => w.kind === 'gating_pct')
+        : acc.windows.filter((w) => w.kind === 'gating_pct' || isMeteredChip(w))
 
   return html`
     <div

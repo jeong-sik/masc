@@ -7960,6 +7960,7 @@ enum UsageSource {
   DEEPSEEK_BALANCE_READ
   ANTIGRAVITY_USAGE_READ
   MUSE_USAGE_READ
+  OPENCODE_GO_USAGE_READ
 }
 
 union UsageUtilization = UsageUtilizationCreditBalance | UsageUtilizationCreditMark | UsageUtilizationCreditOverage | UsageUtilizationFraction | UsageUtilizationPercent | UsageUtilizationUsd

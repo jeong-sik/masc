@@ -333,6 +333,7 @@ let usage_read_shape_of_string = function
   | "kimi-coding-usages" -> Some Runtime_schema.Kimi_coding_usages
   | "ollama-balance" -> Some Runtime_schema.Ollama_balance
   | "deepseek-balance" -> Some Runtime_schema.Deepseek_balance
+  | "opencode-go-usage" -> Some Runtime_schema.Opencode_go_usage
   | _ -> None
 ;;
 
@@ -455,7 +456,8 @@ let parse_credit_url ~path ~transport ~shape tbl =
       match shape with
       | Runtime_schema.Openrouter_key -> []
       | Runtime_schema.Zai_quota_limit | Runtime_schema.Kimi_coding_usages
-      | Runtime_schema.Ollama_balance | Runtime_schema.Deepseek_balance ->
+      | Runtime_schema.Ollama_balance | Runtime_schema.Deepseek_balance
+      | Runtime_schema.Opencode_go_usage ->
         error path "credit is valid only for shape \"openrouter-key\""
     in
     let unknown_key_errors =

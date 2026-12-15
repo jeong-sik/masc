@@ -79,6 +79,8 @@ type source = Runtime_provider_usage_types.source =
   | Antigravity_usage_read
       (** Antigravity [agy -p "/usage" --output-format json], no turn. *)
   | Muse_usage_read  (** Muse Code [muse usage --json], no turn. *)
+  | Opencode_go_usage_read
+      (** OpenCode Go [GET https://opencode.ai/inference/go/v1/usage]. *)
 [@@deriving enumerate]
 
 (** What a window limits, set by each decoder from the provider's own
@@ -98,7 +100,10 @@ type window_role = Runtime_provider_usage_types.window_role =
           uncapped usage totals, observation-only Credit balances, and
           Ollama's included allowance while purchased Credit pays past it. *)
   | Unclassified_limit
-      (** A Z.AI limit type this decoder does not know. *)
+      (** Whether spending it refuses model calls is not known: a Z.AI limit
+          type this decoder does not know, and OpenCode Go's three meters,
+          which stop at a limit only when the account's "Use balance" is off,
+          a setting the answer does not state. *)
 [@@deriving enumerate]
 
 module Model_group : sig
@@ -269,6 +274,16 @@ val decode_deepseek_balance : Yojson.Safe.t -> (report, decode_error) result
     [balance_infos] emits a spent account-balance window. Duplicate currencies
     are refused with {!Duplicate_window}. *)
 
+val decode_opencode_go_usage : Yojson.Safe.t -> (report, decode_error) result
+(** OpenCode Go [GET https://opencode.ai/inference/go/v1/usage]. Requires
+    [usage.rolling], [usage.weekly] and [usage.monthly]. Each meter is one
+    window: [rolling] is {!Five_hour}, [weekly] is {!Seven_day}, and
+    [monthly] is {!Provider_label} ["monthly"]. {!Percent} [percent], a whole
+    number within [0..100], and [resetsAt] read as RFC 3339 are required;
+    [status] is not read. Every window is {!Unclassified_limit}: with
+    "Use balance" on, Go pays past its limits from the workspace balance
+    instead of blocking requests, and the answer does not state that setting. *)
+
 val decode_antigravity_usage : Yojson.Safe.t -> (report, decode_error) result
 (** The whole JSON answer of [agy -p "/usage" --output-format json] (agy
     1.1.11 or later). [status] must be [SUCCESS]; [num_turns] must be 0, because an agy that sends "/usage" to
@@ -371,7 +386,8 @@ type gate_coverage =
 val gate_coverage : source -> gate_coverage option
 (** [None] for a sparse source (Claude Code events, Codex), whose unstated
     windows and model attribution are unknown, and for OpenRouter's auxiliary
-    account Credit report, which is observation-only. Sparse-source refusals
+    account Credit report and OpenCode Go's meters, which are
+    observation-only. Sparse-source refusals
     reach the quota table through the typed paths of
     {!Runtime_provider_usage_read} and the Keeper runtimes. *)
 

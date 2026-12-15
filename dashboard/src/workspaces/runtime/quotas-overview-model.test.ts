@@ -538,3 +538,27 @@ describe('provider pool grouping and human naming', () => {
     ])
   })
 })
+
+describe('display-only usage provenance', () => {
+  const meter = window({
+    source: 'opencode_go.usage', role: 'unclassified_limit',
+    window: { kind: 'provider_label', label: 'monthly' },
+    utilization: { unit: 'percent', value: 100 }, observed_at: NOW - 300,
+  })
+  const row = (windows: ProviderUsageWindow[]) =>
+    buildProviderPoolView(enrich([scope('go', { windows })]), new Map(), NOW).pools[0]!.accounts[0]!
+
+  it('timestamps the named meter only when the summary uses standing alone', () => {
+    const account = row([meter])
+    expect(account.summaryText).toBe('가용')
+    expect(account.windows[0]).toMatchObject({ observedAt: NOW - 300, meter: { remainingPct: 0 } })
+    expect(account.summaryObserved).toBeNull()
+  })
+
+  it('uses the observation of the displayed note, excluding older named meters', () => {
+    const note = window({ role: 'counts_other_use', observed_at: NOW - 30 })
+    const account = row([meter, note])
+    expect(account.summaryText).toContain('40%')
+    expect(account.summaryObserved).toEqual({ at: NOW - 30, lastBeforeReset: false })
+  })
+})

@@ -324,3 +324,115 @@ describe('Quotas overview tabs', () => {
     expect(capacityText).toContain('활동 Keeper 조회 실패(HTTP 503)')
   })
 })
+
+describe('Quotas limit row for windows whose blocking is unknown', () => {
+  let host: HTMLElement
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+  })
+
+  afterEach(() => {
+    render(null, { container: host })
+    host.remove()
+  })
+
+  // The three meters OpenCode Go reports. It does not say whether spending one
+  // blocks calls, so none of them gates the account.
+  const meter = (
+    window: ProviderUsageScope['windows'][number]['window'],
+    value: number,
+    resetsAt = NOW + 5 * HOUR,
+  ): ProviderUsageScope['windows'][number] => ({
+    limit_id: null,
+    window,
+    utilization: { unit: 'percent', value },
+    resets_at: resetsAt,
+    observed_at: NOW - 60,
+    source: 'opencode_go.usage',
+    role: 'unclassified_limit',
+  })
+
+  const renderRow = (
+    windows: ProviderUsageScope['windows'],
+    standing: ProviderUsageScope['standing'] = UNVERIFIED,
+  ): Element => {
+    const scopes: ProviderUsageScope[] = [{
+      scope: 'account:1',
+      scope_id: 'go-1',
+      credential_source: { kind: 'env', name: 'OPENCODE_API_KEY' },
+      runtime_ids: ['opencode_go.opencode-go-deepseek-flash'],
+      credential_state: 'configured',
+      providers: [{ id: 'opencode_go', display_name: 'OpenCode Go' }],
+      standing,
+      state: 'reported',
+      windows,
+    }]
+    const runtimes = [runtimeRow('opencode_go.opencode-go-deepseek-flash', 'opencode_go', 'deepseek')]
+    const enriched = enrichQuotaScopes({
+      scopes,
+      accountEmails: new Map(),
+      runtimes,
+      lanes: [],
+      assignments: [],
+      history: null,
+      nowUnix: NOW,
+    })
+    act(() => {
+      render(html`
+        <${QuotasLimitsOverview}
+          resolved=${resolved(runtimes)}
+          accounts=${{ kind: 'ready', data: enriched }}
+          accountEmails=${new Map()}
+          metrics=${{ kind: 'loading' }}
+          keeperCosts=${null}
+          nowUnix=${NOW}
+          onInspect=${() => {}}
+          onOpenAccount=${() => {}}
+        />
+      `, { container: host })
+    })
+
+    return host.querySelector('[data-testid="qo-limit-row"]')!
+  }
+
+  const gaugeText = (row: Element) => row.querySelector('.qo-provider-gauge')?.textContent?.trim()
+
+  it('draws one named meter per percent window and claims no gauge for the row', () => {
+    const row = renderRow([
+      meter({ kind: 'five_hour' }, 30),
+      meter({ kind: 'seven_day' }, 100),
+      meter({ kind: 'provider_label', label: 'monthly' }, 50),
+    ])
+    const chips = Array.from(row.querySelectorAll('.qo-window-strip .qo-wchip'))
+    expect(chips).toHaveLength(3)
+    expect(row.querySelectorAll('.qo-window-strip .qo-mini-meter')).toHaveLength(3)
+    expect(chips.every((chip) => chip.textContent?.includes('차단 여부 미확인'))).toBe(true)
+    expect(row.textContent).toContain('monthly')
+    // No window gates, so the row itself draws no remaining-share gauge and
+    // repeats no unnamed percent next to it.
+    expect(row.querySelector('.qo-provider-gauge .qo-meter')).toBeNull()
+    expect(gaugeText(row)).toBe('가용')
+  })
+
+  it('greys the unspent meters of a held-back account, as gating meters do', () => {
+    const row = renderRow(
+      [meter({ kind: 'five_hour' }, 100), meter({ kind: 'seven_day' }, 60)],
+      standingOf('deferred', 'window', NOW + HOUR),
+    )
+    const fills = Array.from(row.querySelectorAll('.qo-window-strip .qo-meter-fill'))
+    expect(fills.map((fill) => fill.classList.contains('qo-meter-idle'))).toEqual([false, true])
+    expect(row.querySelectorAll('.qo-window-strip .qo-wchip-spent')).toHaveLength(1)
+  })
+
+  it('keeps a window whose reset passed under its own name in the strip', () => {
+    const row = renderRow([
+      meter({ kind: 'five_hour' }, 30, NOW - 1),
+      meter({ kind: 'seven_day' }, 40),
+    ])
+    expect(row.querySelectorAll('.qo-window-strip .qo-wchip')).toHaveLength(2)
+    expect(row.querySelector('.qo-window-strip')?.textContent).toContain('리셋 뒤 관측 없음')
+    expect(gaugeText(row)).toBe('가용')
+  })
+})

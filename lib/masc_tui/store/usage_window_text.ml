@@ -14,7 +14,7 @@ let compact_label = function
       | Wire_runtime.Window_label_session -> "sess"
       | Wire_runtime.Window_label_weekly -> "7d"
       | Wire_runtime.Window_label_daily -> "24h"
-      | Wire_runtime.Window_label_monthly -> "30d"
+      | Wire_runtime.Window_label_monthly -> "1mo"
       | Wire_runtime.Window_label_other raw ->
           Grapheme.truncate_to_width ~max_width:6
             (Text_util.sanitize_single_line raw))

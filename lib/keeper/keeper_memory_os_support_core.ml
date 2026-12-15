@@ -9,27 +9,16 @@ let fact_payload fact =
 ;;
 
 let derivations_supported current_ids derivations =
-  List.exists
-    (fun derivation ->
-       List.for_all
-         (fun premise_id -> Set_util.StringSet.mem premise_id current_ids)
-         derivation.premise_ids)
-    derivations
+  Memory_balance_laws.Support.available
+    (fun id -> Set_util.StringSet.mem id current_ids)
+    (List.map (fun d -> d.premise_ids) derivations)
 ;;
 
 let missing_premises_for current_ids derivations =
-  List.fold_left
-    (fun missing derivation ->
-       List.fold_left
-         (fun missing premise_id ->
-            if Set_util.StringSet.mem premise_id current_ids
-            then missing
-            else Set_util.StringSet.add premise_id missing)
-         missing
-         derivation.premise_ids)
-    Set_util.StringSet.empty
-    derivations
-  |> Set_util.StringSet.elements
+  let module Ids = Set_util.StringSet in
+  Memory_support_laws.Missing.collect Ids.add (fun id -> Ids.mem id current_ids)
+    (fun d -> d.premise_ids) Ids.empty derivations
+  |> Ids.elements
 ;;
 
 let support_closure_ids facts =

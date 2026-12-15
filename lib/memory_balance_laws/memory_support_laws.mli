@@ -76,3 +76,12 @@ module Witness :
     ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option
     -> 'a1 Seen.limit option
  end
+
+module Missing :
+ sig
+  val mark : ('a1 -> 'a2 -> 'a2) -> ('a1 -> bool) -> 'a2 -> 'a1 -> 'a2
+
+  val collect :
+    ('a1 -> 'a2 -> 'a2) -> ('a1 -> bool) -> ('a3 -> 'a1 list) -> 'a2 -> 'a3
+    list -> 'a2
+ end

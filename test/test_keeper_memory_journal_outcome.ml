@@ -331,6 +331,33 @@ let test_withdrawn_payload h =
   expect "forward replay checks the withdrawn body too" h []
 ;;
 
+let test_shared_missing_premise h =
+  let a = Types.memory_id_of_claim "first observation" in
+  let b = Types.memory_id_of_claim "second observation" in
+  let x = Types.memory_id absent in
+  let before = add_derived (reopen h) 14500. "shared"
+      [[a; x]; [a; b]] in
+  let after, removed = commit_write before 18100.
+      (Direct.Retract { id = a; reason = "withdrawn" }) in
+  let expected = List.sort String.compare [a; x] in
+  let snapshot = Store.memory after in
+  (match snapshot.change.invalidated with
+   | [{ fact; missing_premise_ids }] ->
+     check string "the dependent conclusion" "shared" fact.claim;
+     check (list string) "the snapshot counts the shared premise once" expected
+       missing_premise_ids
+   | _ -> fail "expected a single invalidation");
+  let recorded =
+    List.filter_map (function
+        | _, Masc.Librarian_effects.Support_lost { missing } -> Some missing
+        | _ -> None)
+      removed.effects.removed in
+  check (list (list string)) "the journal includes the earlier absence" [expected] recorded;
+  expect "backward replay accepts the loss report" h [1; 2; 2; 3; 1];
+  Sys.remove h.snapshot;
+  expect "replay can recover the same counts without the image" h [1; 2; 2; 3; 1]
+;;
+
 let test_alternative_support h =
   let a = Types.memory_id_of_claim "first observation" in
   let b = Types.memory_id_of_claim "second observation" in
@@ -552,6 +579,7 @@ let () =
       ; case "externally grounded cycles" test_rooted_cycle
       ; case "transient loss" test_transient_loss
       ; case "withdrawal after a touch" test_withdrawn_payload
+      ; case "one missing premise shared by two rules" test_shared_missing_premise
       ; case "alternative and transitive support" test_alternative_support
       ; case "fabricated support loss" test_fabricated_support_loss
       ; case "wrong direct claim" test_wrong_direct

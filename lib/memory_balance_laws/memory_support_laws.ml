@@ -171,3 +171,20 @@ module Witness =
     then Some (Seen.Exact earlier)
     else None
  end
+
+module Missing =
+ struct
+  (** val mark : ('a1 -> 'a2 -> 'a2) -> ('a1 -> bool) -> 'a2 -> 'a1 -> 'a2 **)
+
+  let mark put held s p =
+    if held p then s else put p s
+
+  (** val collect :
+      ('a1 -> 'a2 -> 'a2) -> ('a1 -> bool) -> ('a3 -> 'a1 list) -> 'a2 -> 'a3
+      list -> 'a2 **)
+
+  let collect put held premises empty rules =
+    (fun f keys seed -> Stdlib.List.fold_left f seed keys) (fun s d ->
+      (fun f keys seed -> Stdlib.List.fold_left f seed keys) (mark put held)
+        (premises d) s) rules empty
+ end

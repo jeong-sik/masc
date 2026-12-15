@@ -1,4 +1,5 @@
 From MascMemorySupport Require Import MemorySupportLaws.
+From MascMemorySupport Require Composition.
 
 Print Assumptions least.
 Print Assumptions enabled_iff.
@@ -40,3 +41,14 @@ Print Assumptions Witness.unchanged.
 Print Assumptions Witness.retained_payload.
 Print Assumptions Witness.consistent.
 Print Assumptions Witness.same_time.
+Print Assumptions Missing.collected.
+Print Assumptions Missing.reported.
+Print Assumptions Composition.Inventory.membership.
+Print Assumptions Composition.Inventory.withdrawn.
+Print Assumptions Composition.Inventory.report_exact.
+Print Assumptions Composition.Inventory.loss_witness.
+Print Assumptions Composition.Inventory.restored_loss.
+Print Assumptions Composition.Cycle.nominal_cycle.
+Print Assumptions Composition.Cycle.grounded_alternative.
+Print Assumptions Composition.Inventory.rooted_loss.
+Print Assumptions Composition.Cycle.other_target_as_root_mutant.

@@ -4289,7 +4289,8 @@ models = ["runtime", "eleven_flash_v2_5"]
     def _add_breaks(self):
         clips = [
             StationClip("Station notice", "Station notice begins", "station-notice.mp3", 8, None),
-            StationClip("Our instrumental", "Station original begins", "station-original.mp3", 37, 6),
+            StationClip("Our instrumental", "Station original begins", "station-original.mp3", 37, 6,
+                        Rotation("original")),
         ]
         for clip in clips:
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
@@ -4376,6 +4377,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual((await self._next_break())["title"], "Our instrumental")
         self.assertEqual((await self._next_break())["title"], "Station notice")
         await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels)
         self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now,
                              local_playback=LocalPlayback(enabled=False))
         self.air.reconcile_on_boot(self.now)
@@ -4401,6 +4405,21 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.store.finish_segment(self.store.current_segment("main")["id"], SegmentStatus.SKIPPED, self.now)
         await self.air.tick(self.now)
         self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_does_not_reset_for_skipped_speech_of_zero_length(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        for heard in [0, 1]:
+            await self.air.speak(actor="host-a", text="Back on air", consent=True)
+            voice = await self._next_break()
+            self.assertEqual(voice["speaker"], "host-a")
+            self.now += heard
+            self.store.finish_segment(voice["id"], SegmentStatus.SKIPPED, self.now)
+            await self.air.tick(self.now)
+            self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+            self.assertEqual((await self._next_break())["title"], "Our instrumental" if heard else "Station notice")
 
     async def test_single_theme_still_covers_a_missing_announcement(self):
         self._single_theme()

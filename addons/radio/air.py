@@ -2260,9 +2260,8 @@ class AirEngine:
                 if st.repeat_break_music and ch.id in self._spot_streak:
                     after_notice = self._spot_streak[ch.id] > 0
                 else:
-                    after_notice = self.store.follows_station_notice(ch.id, programme, playing_id=playing_id)
-                if after_notice and not st.repeat_break_music:
-                    after_notice = not self.store.break_music_in_gap(ch.id, programme)
+                    after_notice = self.store.break_music_due(ch.id, programme, repeat=st.repeat_break_music,
+                                                             playing_id=playing_id)
             except sqlite3.Error:
                 LOG.warning("No station history available on %s", ch.id)
                 after_notice = False

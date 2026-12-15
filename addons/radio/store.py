@@ -591,6 +591,7 @@ class RadioStore:
         self._close_callbacks: list = []
         self._signal_listeners: list = []
         self._return_outputs: dict[str, str] = {}
+        self._notice_history: dict[str, tuple[str, float, bool]] = {}
 
     def _migrate_schema(self):
         signals = {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}
@@ -1497,10 +1498,11 @@ class RadioStore:
                  WHERE i.segment_id=? AND i.music_at>=s.ends_at""", (segment_id,),
         ).fetchone() is not None
 
-    def follows_station_notice(self, channel: str, programme_key: str, *, playing_id: str | None = None) -> bool:
+    def break_music_due(self, channel: str, programme_key: str, *, repeat: bool,
+                        playing_id: str | None = None) -> bool:
         # Consult the very last start, even when it was a presenter or a song.
         row = self.db.execute(
-            """SELECT s.id,s.programme_key,s.status,p.category FROM segments s
+            """SELECT s.id,s.programme_key,s.started_at,s.status,p.category FROM segments s
                 LEFT JOIN station_plays p ON p.segment_id=s.id
                 WHERE s.channel=? AND s.started_at IS NOT NULL
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel,),
@@ -1509,25 +1511,40 @@ class RadioStore:
             return False
         # A preview may project the natural end of exactly the current notice.
         if playing_id is not None:
-            return row["status"] == SegmentStatus.PLAYING and row["id"] == playing_id
-        return row["status"] == SegmentStatus.FINISHED
+            if row["status"] != SegmentStatus.PLAYING or row["id"] != playing_id:
+                return False
+        elif row["status"] != SegmentStatus.FINISHED:
+            return False
+        if repeat:
+            return True
+
+        # Only cache history through a real *notice*. A playing theme could
+        # still be cut before its music starts. Include equal timestamps so a
+        # same-tick start is never lost. A new store recovers from the ledger.
+        at = row["started_at"]
+        previous = self._notice_history.get(channel)
+        since, heard = (-float("inf"), False)
+        if previous and previous[0] == programme_key and previous[1] <= at:
+            _, since, heard = previous
+        marker = self.db.execute(
+            """SELECT s.programme_key, i.music_at < s.ends_at AS heard
+               FROM segments s LEFT JOIN interludes i ON i.segment_id=s.id
+               WHERE s.channel=? AND s.started_at>=?
+                 AND (s.programme_key IS NOT ? OR (s.kind!='spot' AND s.ends_at>s.started_at)
+                      OR i.music_at<s.ends_at)
+               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
+            (channel, since, programme_key),
+        ).fetchone()
+        if marker:
+            heard = bool(marker["programme_key"] == programme_key and marker["heard"])
+        if not self.db.in_transaction:
+            self._notice_history[channel] = programme_key, at, heard
+        return not heard
 
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
         ).fetchone()[0]
-
-    def break_music_in_gap(self, channel: str, programme_key: str) -> bool:
-        """A voice, song or change of programme ends the run of station spots."""
-        row = self.db.execute(
-            """SELECT s.programme_key, i.music_at < s.ends_at AS heard
-               FROM segments s LEFT JOIN interludes i ON i.segment_id=s.id
-               WHERE s.channel=? AND s.started_at IS NOT NULL
-                 AND (s.programme_key IS NOT ? OR s.kind!='spot' OR i.music_at<s.ends_at)
-               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
-            (channel, programme_key),
-        ).fetchone()
-        return bool(row and row["programme_key"] == programme_key and row["heard"])
 
     def reserved_seconds(self, channel: str) -> float:
         return self.db.execute(

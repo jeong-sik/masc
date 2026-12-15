@@ -188,3 +188,9 @@ Print Assumptions Generation.linked_iff.
 Print Assumptions Generation.disjoint_intervals.
 Print Assumptions Generation.unbound.
 Print Assumptions Generation.retired_iff.
+Print Assumptions Generation.address_iff.
+Print Assumptions Generation.renamed.
+Print Assumptions Generation.retained_iff.
+Print Assumptions Generation.removal_refused.
+Print Assumptions Generation.reissue_iff.
+Print Assumptions Generation.old_receiver_refused.

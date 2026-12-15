@@ -2589,6 +2589,17 @@ let test_turn_batch_fences_reprioritized_schedule () =
     in
     (* A priority round trip changes only the incarnation. *)
     let elevated = change stale Keeper_event_queue.Immediate in
+    let module P = Keeper_event_queue_persistence in
+    let cancellation : P.accepted_cancellation =
+      { source = stale.source; source_incarnation = stale.admitted_revision; reason="superseded"
+      ; operator_operation_id = Keeper_event_queue_state.schedule_cancel_operation_id
+          ~keeper_name ~admitted_revision:stale.admitted_revision stale.source } in
+    check bool "a higher priority does not mean that the wake has left" true
+      (Result.is_error (P.cancel_pending_if_present_result ~base_path ~keeper_name
+         ~applied_at:202. ~cancellation ()));
+    check bool "a stale terminal cannot report the newer admission withdrawn" true
+      (Result.is_error (complete_turn ~base_path ~keeper_name ~applied_at:202. stale));
+    check bool "the live admission survives both stale requests" true (List.mem elevated (pending ()));
     let replacement = change elevated Keeper_event_queue.Normal in
     check bool "only the generation changed" true
       (not (Int64.equal stale.admitted_revision replacement.admitted_revision)
@@ -3628,9 +3639,76 @@ let test_invalid_replacement ?(now=202.) ?(seed=true) ~declared ~enqueued ~arriv
   check bool "invalid request leaves pending occurrences unchanged" true (rows = before);
   check bool "invalid replacement received no acceptance" true (Result.is_error result)
 
+let restore_schedule_row ~base_path ~keeper_name source =
+  match Keeper_event_queue_persistence.For_testing.checkpoint_with_sync ~base_path ~keeper_name
+      ~sync:Fs_compat.sync_file_and_parent_strict (`Add source) with
+  | Ok () -> ()
+  | Error reason -> fail reason
+
+let test_changed_post () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept:_ ->
+  let module P = Keeper_event_queue_persistence in
+  let require = function Ok value -> value | Error reason -> fail reason in
+  enqueue source;
+  check int "the original was withdrawn" 1
+    (Keeper_registry_event_queue.cancel_scheduled_wakes_result ~base_path keeper_name
+       ~applied_at:202. ~schedule_ids:[wake.schedule_id] ~reason:"withdraw" |> require);
+  let altered = {source with post_id="different"} in
+  restore_schedule_row ~base_path ~keeper_name altered;
+  let selected = pending_selection_exn ~base_path ~keeper_name in
+  let sibling = batch_wake ~schedule_id:"independent" ~occurrence_id:"sibling" in
+  enqueue sibling;
+  P.For_testing.reset_snapshot_cache_for_testing ();
+  let view = P.delivery_view_result ~base_path ~keeper_name ~order:`Intake |> require in
+  check bool "only the mismatched identity is in dispute" true
+    (List.map fst view.held = [selected]
+     && List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source)
+          view.deliverable = [sibling]);
+  check bool "a new post cannot spend the original payload" true
+    (Result.is_error (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+      ~selection:selected ~applied_at:203. ()));
+  check bool "the scheduler also withholds the mismatched identity" true
+    (Result.is_error (Server_schedule_consumers.resolve_keeper_wake_occurrence
+      ~base_path ~keeper_name ~stimulus_id:altered.post_id))
+
+let test_schedule_admission_address () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept:_ ->
+  let module P = Keeper_event_queue_persistence in
+  let different = {source with post_id="different"} in
+  let absent = {source with post_id=""; payload=Schedule_due {wake with occurrence_id=""}} in
+  let routed = {source with payload=Schedule_due {wake with occurrence_id="";
+    result_delivery=Some (radio_channel ())}} in
+  List.iter (fun row ->
+    check bool "ordinary insertion refuses a broken reference" true
+      (Result.is_error (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name row));
+    check bool "queue replacement checks a new reference" true
+      (Result.is_error (P.update_result ~base_path ~keeper_name (fun queue ->
+        Keeper_event_queue.enqueue queue row)));
+    let transfer : P.accepted_transfer = {source=row; source_incarnation=1L; from_keeper="source";
+      to_keeper=keeper_name; target_trace_id=Result.get_ok (Keeper_id.Trace_id.of_string "to");
+      operator_operation_id="transfer"} in
+    check bool "transfer preflight checks the receiving source" true
+      (Result.is_error (P.check_fresh_transfer_result ~base_path ~keeper_name ~transfer
+        ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name))))
+      [different; absent; routed];
+  enqueue source;
+  let selection = pending_selection_exn ~base_path ~keeper_name in
+  check bool "a bare ACK cannot erase a schedule's history" true
+    (Result.is_error (P.ack_pending_result ~base_path ~keeper_name ~selection ()));
+  check bool "guarded bare ACK also needs a terminal receipt" true
+    (Result.is_error (P.ack_pending_unless_result ~base_path ~keeper_name ~selection
+       ~withhold:(fun () -> Ok None) ()));
+  check bool "the selection can still be completed" true
+    (pending_selection_exn ~base_path ~keeper_name = selection);
+  check_turn_acked "completion through the schedule transition"
+    (complete_turn ~base_path ~keeper_name ~applied_at:205.0 selection)
+
 let test_conflicting_wake ~terminal change () =
   with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept ->
-  enqueue {source with payload = Schedule_due (change wake)};
+  let changed = change wake in
+  let altered = {source with payload = Schedule_due changed} in
+  if String.equal wake.occurrence_id changed.occurrence_id then enqueue altered
+  else restore_schedule_row ~base_path ~keeper_name altered;
   if terminal then (
     let selection = pending_selection_exn ~base_path ~keeper_name in
     match Keeper_registry_event_queue.terminalize_pending_turn_completed_result
@@ -3679,6 +3757,11 @@ let test_duplicate_pending_priority () =
   let before = load () and published = ref false in
   let chosen = List.find (fun (s : Keeper_event_queue_state.pending_selection) ->
     s.source = source) before in
+  check bool "a queue replacement cannot erase a held neighbor" true
+    (Result.is_error (P.update_result ~base_path ~keeper_name
+      ~after_commit:(fun () -> published := true)
+      (fun _ -> Keeper_event_queue.enqueue (Keeper_event_queue.enqueue
+        Keeper_event_queue.empty source) sibling)));
   check bool "changing the priority cannot erase a held neighbor" true
     (Result.is_error (P.reprioritize_pending_result ~base_path ~keeper_name
       ~after_commit:(fun _ -> published := true) ~selection:chosen ~urgency:other.urgency ()));
@@ -4634,11 +4717,8 @@ let test_interval_retry ~nested () =
       | Error detail -> fail detail in
     let wake = Option.get (Keeper_event_queue.scheduled_wake source) in
     let stored = {source with payload = Schedule_due {wake with occurrence_id = nested}} in
-    match Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
-        ~base_path ~keeper_name stored with
-    | Ok Enqueued -> Error (Schedule_runner.Retryable_dispatch_failure "before acceptance")
-    | Error detail -> fail detail
-    | Ok Already_present -> fail "fixture occurrence was already pending" in
+    restore_schedule_row ~base_path ~keeper_name stored;
+    Error (Schedule_runner.Retryable_dispatch_failure "before acceptance") in
   let consumer = { Server_schedule_consumers.consumer with Schedule_runner.dispatch } in
   let first = tick_ok ~consumer config ~now:201. in
   let id = single_occurrence_id first in
@@ -4764,10 +4844,16 @@ let test_keeper_wake_queue_evidence_rejects_stale_occurrence () =
   let base_path = config.Workspace_utils.base_path in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let request = create_keeper_wake_schedule config in
-  let occurrence_id = tick_ok config ~now:201.0 |> single_occurrence_id in
-  (match ack_queued_post_id ~base_path ~keeper_name ~post_id:occurrence_id with
-   | Error message -> fail ("drop failed: " ^ message)
-   | Ok () -> ());
+  ignore (tick_ok config ~now:201.0 |> single_occurrence_id : string);
+  (* Simulate a lost row without fabricating a terminal receipt. *)
+  let module P = Keeper_event_queue_persistence in
+  let state = match P.load_state_result ~base_path ~keeper_name with
+    | Ok state -> state | Error detail -> fail detail in
+  let path = Filename.concat
+    (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name) P.snapshot_filename in
+  write_file path (Keeper_event_queue_snapshot_codec.encode_state
+                     (Keeper_event_queue_state.with_pending Keeper_event_queue.empty state));
+  P.For_testing.reset_snapshot_cache_for_testing ();
   let stale_payload_json =
     `Assoc
       [ "kind", `String "masc.keeper_wake"
@@ -6317,6 +6403,8 @@ let () =
             (test_conflicting_wake ~terminal:false (fun w -> {w with message = "other"}))
         ; test_case "completed message conflict" `Quick
             (test_conflicting_wake ~terminal:true (fun w -> {w with message = "other"}))
+        ; test_case "a restored wake cannot change its post" `Quick test_changed_post
+        ; test_case "insertion and retirement need the same address" `Quick test_schedule_admission_address
         ; test_case "nested occurrence conflicts with the enclosing post" `Quick
             (test_conflicting_wake ~terminal:false (fun w -> {w with occurrence_id = "other"}))
         ; test_case "different result destination" `Quick

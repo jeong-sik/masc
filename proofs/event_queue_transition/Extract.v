@@ -32,6 +32,7 @@ Extraction "keeper_event_queue_transition_laws.ml"
   ReturnedVerdict.route
   VerdictArchive.store VerdictArchive.route
   Generation.select Generation.ordinary Generation.walk Generation.linked Generation.retired
+  Generation.address Generation.retained Generation.reissue
   Observation.reusable Observation.resolve
   TransferAdmission.plan
   Restoration.decide

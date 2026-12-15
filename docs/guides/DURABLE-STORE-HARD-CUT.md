@@ -245,7 +245,11 @@ the queue, ledger, stamps and retired receipts together when restoring
 a Keeper. Stop writers, compare the operation at both owners and restore
 matching evidence from the same history. Replaying an earlier operation
 cannot reconstruct the receiving revision. A file left by an interrupted
-insertion cannot authorize an attachment to another pending row.
+insertion cannot authorize an attachment to another pending row. A fresh
+insertion retry checks that the saved stamp follows every local disposition
+of this occurrence, including an archived departure. Preserve the receiver's
+queue and stamps together. If both are lost, the local files cannot establish
+whether a past operation was already consumed.
 
 ### Keeper reaction ledgers
 
@@ -260,8 +264,8 @@ from an arbitrary filename.
 
 The check reads each whole ledger with the reader the once-only wakes
 use. It also reads the separate schedule receipts described above.
-`rows` counts ledger lines, receipt files and each represented schedule
-history with an incoming transfer. The audit checks the receiving stamps
+`rows` counts ledger lines, receipt files and each schedule history
+represented in a durable queue. The audit checks the receiving stamps
 needed to resolve those histories. It does not count stray stamp files.
 `refused` counts malformed or incompatible entries. Follow the first refusal's path.
 

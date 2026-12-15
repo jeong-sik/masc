@@ -72,3 +72,5 @@ Print Assumptions Composition.Terminal.distinct_receivers.
 Print Assumptions Composition.Terminal.unbound_copy.
 Print Assumptions Composition.Terminal.closed_copy.
 Print Assumptions Composition.Terminal.return_control.
+Print Assumptions Composition.Terminal.prior_service_blocks_reissue.
+Print Assumptions Composition.Terminal.post_and_revision.

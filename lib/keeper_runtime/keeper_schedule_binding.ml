@@ -56,7 +56,9 @@ let lookup ~base_path ~keeper_name transfer =
   read target
 ;;
 
-let prepare ~base_path ~keeper_name (transfer : State.accepted_transfer) inserted =
+let earlier a b = Int64.compare a b < 0
+
+let prepare ~base_path ~keeper_name ~previous (transfer : State.accepted_transfer) inserted =
   let* ((_, path, key) as target) = address ~base_path ~keeper_name transfer in
   let* stored = read target in
   match inserted, stored with
@@ -66,6 +68,11 @@ let prepare ~base_path ~keeper_name (transfer : State.accepted_transfer) inserte
        Attaching to a different pending admission must never make that
        uncommitted insertion count as a receiving operation. *)
     Error ("uncommitted schedule receiving receipt at " ^ path)
+  | Some proposed, Some old when
+      not (Keeper_event_queue_transition_laws.Generation.reissue
+        earlier earlier
+        old proposed (Lazy.force previous)) ->
+    Error ("schedule receiving receipt predates a later departure at " ^ path)
   | Some stamp, _ ->
     Ok (fun () ->
       let* () =

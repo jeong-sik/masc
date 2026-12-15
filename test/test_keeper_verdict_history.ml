@@ -273,6 +273,38 @@ let moves ~base_path ~order one =
     in
     receive, project, move
 
+let without_receiving_projections state =
+  let module S = Keeper_event_queue_state in
+  let fields = S.to_yojson state |> Yojson.Safe.Util.to_assoc in
+  let key = "accepted_transfer_projections" in
+  ok (S.of_yojson (`Assoc ((key, `List []) :: List.remove_assoc key fields)))
+
+let lost_projection () =
+  let module S = Keeper_event_queue_state in
+  with_root (fun base_path ->
+    let wake = scheduled "lost-projection" in
+    let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+    let one owner = match S.pending_selections (load owner) with
+      | [row] -> row | _ -> Alcotest.fail "expected one admission" in
+    let _, _, move = moves ~base_path ~order:`Immediate one in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:"origin" wake));
+    let transfer, _ = move "origin" keeper_name "in" in
+    ignore (move keeper_name "other" "out");
+    let live = one "other" in
+    let snapshot = Filename.concat
+      (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
+      P.snapshot_filename in
+    let lost = without_receiving_projections (load keeper_name) in
+    ok (Fs_compat.save_file_atomic_strict snapshot (Keeper_event_queue_snapshot_codec.encode_state lost));
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let history = Ledger.transfer_history ~base_path ~keeper_name in
+    let retry = P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+        ~history ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ()) in
+    Alcotest.(check bool) "old receipt cannot be reissued past a later departure" true
+      (Result.is_error retry);
+    Alcotest.(check bool) "only the real recipient can run" true
+      (load keeper_name = lost && one "other" = live))
+
 let stale_receiver repeated () =
   let module S = Keeper_event_queue_state in
   with_root (fun base_path ->
@@ -401,6 +433,14 @@ let receiving_receipts () =
         (S.pending_selections rows.state = [last] && one keeper_name = last)
     in
     Alcotest.(check int) "preflight accepts the chain" 0 (audit ());
+    let snapshot = Filename.concat (Filename.dirname path) P.snapshot_filename in
+    let before = bytes snapshot in
+    let unbound = without_receiving_projections (view ()).state in
+    ok (Fs_compat.save_file_atomic_strict snapshot
+        (Keeper_event_queue_snapshot_codec.encode_state unbound));
+    blocked ();
+    ok (Fs_compat.save_file_atomic_strict snapshot before);
+    P.For_testing.reset_snapshot_cache_for_testing ();
     Sys.remove path;
     receive ~replay:true second;
     Alcotest.(check bool) "replaying the old request did not invent evidence" false (Sys.file_exists path);
@@ -777,6 +817,7 @@ let () =
       ; Alcotest.test_case "uncommitted stamp cannot authorize an attachment" `Quick
           uncommitted_receiving_stamp
       ; Alcotest.test_case "return needs its own receiving stamp" `Quick receiving_receipts
+      ; Alcotest.test_case "lost projection with a surviving receiving stamp" `Quick lost_projection
       ; Alcotest.test_case "a prior receipt at an intermediate owner" `Quick (stale_receiver false)
       ; Alcotest.test_case "a prior return to the same owner" `Quick (stale_receiver true)
       ; Alcotest.test_case "schedule returns twice, oldest first" `Quick

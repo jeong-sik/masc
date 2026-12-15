@@ -253,6 +253,8 @@ let registered_keeper base_path =
   let store = D.Id.Keeper_reaction_ledger in
   let root = Common.keepers_runtime_dir_of_base ~base_path in
   register base_path;
+  List.iter (fun dir -> Fs_compat.mkdir_p (Filename.concat root dir))
+    Common.keepers_root_store_dirnames;
   let siblings = ["audit.decisions.jsonl"; "audit.decisions.jsonl.1"; "notes"; "audit.lock"] in
   List.iter (fun name -> write (Filename.concat root name) "sibling") siblings;
   let dir = Filename.concat root keeper_name in

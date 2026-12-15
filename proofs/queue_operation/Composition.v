@@ -818,6 +818,45 @@ Proof.
   unfold authorized. rewrite traced_iff. tauto.
 Qed.
 
+
+(** If the receiver already used a stamp to explain the transition
+    from [x] to [y], losing the projection list cannot license the
+    re-issuance of that stamp after the disposition at [y]. The list
+    here contains local versions from both queue and archive. *)
+Theorem prior_service_blocks_reissue r target x y tail history
+    (lt : Ticket -> Ticket -> bool) proposed :
+  prior r = Q.PD_None ->
+  Q.Generation.ordered (before earlier) x (y :: tail) ->
+  service r target x (y :: tail) = true ->
+  In (revision y) history ->
+  exists t issued arrival, In t receipts /\
+    stamp t = Some (issued, arrival) /\
+    Q.Generation.reissue earlier lt (issued, arrival) proposed history = false.
+Proof.
+  intros Fresh Order Served Recorded. destruct proposed as [v b].
+  apply (receiving_service_iff _ _ _ _ Fresh Order) in Served.
+  destruct Served as [_ [Trace _]]. cbn [traced] in Trace.
+  destruct Trace as [_ [_ [[t [Member [_ [i [a [Read [Bound _]]]]]] ] _]]].
+  exists t, i, a. split; [exact Member|]. split; [exact Read|].
+  unfold Q.Generation.covers in Bound.
+  rewrite andb_true_iff, negb_true_iff in Bound.
+  exact (Q.Generation.old_receiver_refused earlier lt i a v b history
+            (revision y) Recorded (proj2 Bound)).
+Qed.
+
+(** Address validation precedes the history check on a new ACK.
+    A later priority edit also cannot make an old target current. *)
+Theorem post_and_revision r target x others named agrees omitted routed :
+  prior r = Q.PD_None ->
+  Q.Generation.ordered (before earlier) x others ->
+  (Q.Generation.address named agrees omitted routed && service r target x others) = true ->
+  named = true /\ (agrees = true \/ (omitted = true /\ routed = false)) /\
+  revision (Q.Generation.newest x others) = target.
+Proof.
+  intros Fresh Order. rewrite andb_true_iff, Q.Generation.address_iff.
+  rewrite (receiving_service_iff _ _ _ _ Fresh Order). cbv zeta. tauto.
+Qed.
+
 Theorem distinct_receivers r target x y z rest :
   prior r = Q.PD_None ->
   Q.Generation.ordered (before earlier) x (y :: z :: rest) ->

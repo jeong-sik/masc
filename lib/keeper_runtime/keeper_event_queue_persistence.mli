@@ -198,6 +198,9 @@ val ack_pending_result :
   unit ->
   (unit, string) result
 
+(** A bare ACK can remove a transient hint. Scheduled wakes must
+    instead record their terminal transition before leaving the queue. *)
+
 type 'kept guarded_ack =
   | Ack_committed
   | Ack_withheld of 'kept
@@ -701,7 +704,8 @@ val update_checked_for_owner :
   (unit, string) result
 (** Commit and publish under the same resolved queue owner. New scheduled
     entries require a fresh occurrence at that owner, including its archive.
-    Existing entries may be retained. Returns use transfer projection. *)
+    The callback must retain all scheduled entries. Returns use transfer
+    projection and removals use the source-bearing transition APIs. *)
 
 val reprioritize_pending_result :
   ?after_commit:(Keeper_event_queue.t -> unit) ->

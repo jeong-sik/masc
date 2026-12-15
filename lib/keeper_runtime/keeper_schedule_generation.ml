@@ -5,6 +5,20 @@ module Owner = Keeper_event_queue_operation_owner
 
 type choice = Law.choice = Keep | Replace | Conflict
 
+let valid_address (source : Queue.stimulus) =
+  match Queue.scheduled_wake source with
+  | None -> true
+  | Some wake ->
+    Law.address (String.trim source.post_id <> "")
+      (String.equal source.post_id wake.occurrence_id)
+      (String.equal wake.occurrence_id "") (Option.is_some wake.result_delivery)
+;;
+
+let validate_address source =
+  if valid_address source then Ok ()
+  else Error ("scheduled occurrence and queue post differ: " ^ source.post_id)
+;;
+
 let forwarded (row : State.schedule_occurrence) =
   match row.occurrence_state with
   | Occurrence_transfer_projecting_to _ | Occurrence_transferred_to _ -> true
@@ -79,6 +93,14 @@ let in_queue state receipt =
 
 let walk ~state compatible rows receipt =
   let open Result.Syntax in
+  let* () =
+    if List.for_all (fun (row : State.schedule_occurrence) ->
+      match row.occurrence_source with
+      | Full_source source ->
+        String.equal row.occurrence_id source.post_id && valid_address source
+      | Compact_source ref_ -> String.equal row.occurrence_id ref_.post_id) rows
+    then Ok () else Error "scheduled occurrence does not match its queue identity"
+  in
   let* rows = match receipt with
     | None -> Ok rows
     | Some witness ->
@@ -117,6 +139,7 @@ let resolve ~base_path ~keeper_name ~state =
 let plan_incoming ~base_path ~keeper_name ~current ~next ~inserted ~receipt
       (transfer : State.accepted_transfer) =
   let open Result.Syntax in
+  let* () = validate_address transfer.source in
   let occurrence_id = transfer.source.post_id in
   let* stamp =
     if not inserted then Ok None
@@ -125,7 +148,14 @@ let plan_incoming ~base_path ~keeper_name ~current ~next ~inserted ~receipt
     | [entry] -> Ok (Some (entry.admitted_revision, entry.arrival))
     | [] | _ :: _ :: _ -> Error "schedule transfer has no unique receiving entry"
   in
-  let* install = Binding.prepare ~base_path ~keeper_name transfer stamp in
+  let previous = lazy (
+    let prior = State.schedule_occurrences current
+      |> List.filter_map (fun (r : State.schedule_occurrence) ->
+        if String.equal r.occurrence_id occurrence_id then Some r.occurrence_incarnation else None) in
+    match receipt with
+    | None -> prior
+    | Some (w : State.projected_disposition_witness) -> w.source_incarnation :: prior) in
+  let* install = Binding.prepare ~base_path ~keeper_name ~previous transfer stamp in
   (* The proposed stamp is available only for a new insertion. An
      attachment must stand on previously committed bindings. *)
   let bindings = match stamp with
@@ -182,6 +212,7 @@ let pending_checker ~base_path ~keeper_name ~state ~receipt =
   in
   fun (source : Queue.stimulus) incarnation ->
     if Option.is_none (Queue.scheduled_wake source) then Deliverable
+    else if not (valid_address source) then Uncertain "invalid scheduled occurrence identity"
     else
       let occurrence_id = source.post_id in
       match receipt ~occurrence_id with

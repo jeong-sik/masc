@@ -2817,17 +2817,25 @@
       function hidden() {
         if (cancelDirectLoad !== cancel || document.visibilityState !== "hidden"
             || directElement.readyState >= 1 || ctx.state !== "running") return;
+        if (clock.position() >= clock.end) return finishInterval();
         releaseDirectMedia();
         bufferInterval();
       }
       function cancel() {
         directElement.removeEventListener("loadedmetadata", ready);
-        if (watchVisibility) document.removeEventListener?.("visibilitychange", hidden);
+        if (watchVisibility) {
+          document.removeEventListener?.("visibilitychange", hidden);
+          ctx.removeEventListener?.("statechange", hidden);
+        }
         cancelDirectLoad = null;
       }
       cancelDirectLoad = cancel;
       directElement.addEventListener("loadedmetadata", ready, { once: true });
-      if (watchVisibility) document.addEventListener?.("visibilitychange", hidden);
+      if (watchVisibility) {
+        // The user's resume can settle after the only visibility change.
+        document.addEventListener?.("visibilitychange", hidden);
+        ctx.addEventListener?.("statechange", hidden);
+      }
     }
     if (canBuffer && document.visibilityState === "hidden" && ctx.state === "running") bufferInterval();
     else stream(canBuffer);

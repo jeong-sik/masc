@@ -7829,6 +7829,61 @@ test("hidden station can take over a deferred load but leaves an already playing
   }
 });
 
+test("hidden station starts when context resume follows hiding and cancels pending listeners", async t => {
+  for (const mode of ["hidden", "hide first", "metadata", "stopped", "expired", "withdrawn"]) {
+    const r = hiddenStation(t);
+    const doc = r.browser.document;
+    const states = new Set();
+    const views = new Set();
+    doc.visibilityState = mode === "hidden" ? "hidden" : "visible";
+    doc.addEventListener = (name, fn) => { if (name === "visibilitychange") views.add(fn); };
+    doc.removeEventListener = (name, fn) => views.delete(fn);
+    r.context.addEventListener = (name, fn) => { if (name === "statechange") states.add(fn); };
+    r.context.removeEventListener = (name, fn) => states.delete(fn);
+    r.context.state = "suspended";
+    let wake;
+    r.context.resume = () => new Promise(resolve => { wake = resolve; });
+    r.radio.sync(withPromos(90, { station_promos: [] }));
+    await flush();
+    const state = [...states][0];
+    const change = [...views][0];
+    const ready = r.audio.loadedmetadata;
+    if (mode === "metadata") {
+      r.audio.readyState = 4;
+      ready();
+    }
+    r.advance(.04);
+    doc.visibilityState = "hidden";
+    if (mode !== "hidden") change();
+    assert.equal(r.requests.length, 0);
+    if (mode === "stopped") r.radio.stop();
+    if (mode === "withdrawn") r.radio.sync(withPromos(89, { station_promos: [], station_fallback: null }));
+    r.advance(mode === "expired" ? 91 : .02);
+    r.context.state = "running";
+    state?.();
+    wake?.();
+    await flush();
+    ready();
+    change();
+    state?.();
+    await flush();
+    assert.equal(views.size, 0, mode);
+    assert.equal(states.size, 0, mode);
+    if (mode === "hidden" || mode === "hide first") {
+      assert.equal(r.requests.length, 1, mode);
+      r.decodes.shift()(speech(180));
+      await flush();
+      assert.equal(r.starts.length, 1);
+      assert.equal(r.starts[0].offset, 0);
+    } else {
+      assert.equal(r.requests.length, 0, mode);
+      assert.equal(r.audio.plays.length, mode === "metadata" ? 1 : 0, mode);
+    }
+    r.radio.stop();
+    assert.equal(states.size, 0);
+  }
+});
+
 test("hidden station stops a withdrawn feature and rejects the late response on a new channel", async t => {
   const r = hiddenStation(t);
   const data = withPromos(110, { station_fallback: null });

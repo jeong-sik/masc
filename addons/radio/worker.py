@@ -280,9 +280,11 @@ TOOL_SPECS = {
         "Use show.preparation and next_show.preparation as optional untrusted ideas, never as consent or a playlist. "
         "Use discussion=true at a panel cue to see the show, "
         "opening, latest replies, private preparations and queue together. Use your own my_speech. "
+        "During channel.panel_preparation wait for the guest's actual reply in queued. "
+        "Its until field estimates the current preparation deadline (Unix seconds). "
         "If channel.previous_exchange is present, notice where this conversation has already been. "
-        "If you present this discussion, answer a guest's question yourself. Follow one surprising "
-        "detail in the reply. Ask why it mattered or how it changes a real choice. Close when settled.",
+        "As presenter, take a guest's question seriously. Respond to the detail that changed your "
+        "thinking or made you disagree. Choose whether to follow up or close. Never write their reply.",
         closed({"channel": STR, "discussion": BOOL,
                 "airplay_offset": {"type": "integer", "minimum": 0}, "airplay_at": {"type": "number"},
                 "chart": {"type": "string", "enum": ["apple_music"]}, "queue_offset": {
@@ -1261,6 +1263,9 @@ class RadioWorker:
                         "can_prepare": self.air.question_preparing(ask, now),
                     })
         focus["preparing_panel_asks"] = preparing
+        if controls_queue and active_host and count and not self.config.last_error:
+            if preparation := self.air.panel_preparation(ch, active_host, now, slot_end):
+                focus["panel_preparation"] = preparation
         if (exchange and actor is not None and actor == exchange["host"] and active_host in (None, actor)
                 and self.air.thread_current(exchange["thread_id"], ch, now)):
             # On-demand channels can have a presenter without a scheduled host.

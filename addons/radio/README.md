@@ -1790,10 +1790,28 @@ unpaired question, let each guest reply and follow up in the same thread.
 A final presenter line without an invitation releases the sequence at
 the next boundary. The budget starts when the opening enters the queue,
 includes time spent behind a song and survives restarts. It never renews
-on a follow-up. An untimed notice or a fresh report must fit in the time left.
+on a follow-up. The signal, notice or report must fit in the time left.
 When time runs out, a route disappears, other programming joins the
 queue or handover approaches, normal live rules apply. Guest consent and
 the live response deadline still apply.
+
+For an opening conversation, set `panel_idle_seconds` to release the
+prepared exchange if no new voice is ready. For example, set
+`panel_buffer_seconds = 840` and `panel_idle_seconds = 240` to allow
+four minutes between contributions within fourteen minutes of total
+preparation. Neither setting limits the length or number of spoken turns.
+The idle setting defaults to zero (disabled), accepts up to 900 seconds,
+and requires a positive opening budget.
+
+Each playable question or answer added to that exchange starts a new
+idle period. Drafts, reminders and restarts leave it unchanged. A closing
+line releases the exchange on the next cut. The separate review rule for
+a single question with a submitted reply still applies. The presenter can
+read `channel.panel_preparation` in `radio_status(discussion=true)` while
+the clock is holding the exchange. Its `thread_id` identifies the exchange
+and `until` gives the current estimate in Unix seconds. Inspect `queued`
+for the guest's actual reply. A guest can disagree or ask back. Let the
+participants decide whether the discussion needs another turn.
 
 When preparation is waiting for a guest, or the presenter has yet to
 respond to a finished guest turn, enabled channels can use current weather

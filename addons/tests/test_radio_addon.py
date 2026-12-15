@@ -6986,10 +6986,10 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         return self.store.current_segment(channel)
 
-    def _buffer_discussion(self, seconds=80):
+    def _buffer_discussion(self, seconds=80, *, idle=0):
         self.air.prepare_panel = True
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
-            "[station]", f"[station]\npanel_buffer_seconds = {seconds}", 1,
+            "[station]", f"[station]\npanel_buffer_seconds = {seconds}\npanel_idle_seconds = {idle}", 1,
         ))
         self.config.reload_strict()
         self._add_breaks()
@@ -7165,6 +7165,73 @@ models = ["runtime", "eleven_flash_v2_5"]
         for expected in order:
             self.assertEqual((await self.finish_current())["id"], expected)
         self.assertEqual(len(set(order)), 9)
+
+    async def _discussion_wait(self, actor="host-a"):
+        result = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]["channel"].get("panel_preparation")
+
+    async def test_discussion_idle_clock_tracks_actual_voices_then_releases_the_whole_exchange(self):
+        self._buffer_discussion(80, idle=16)
+        first = await self.ask_without_track()
+        opening = first["voice_segment"]["id"]
+        thread = first["panel_ask"]["thread_id"]
+        start = self.now
+        self.assertEqual(await self._discussion_wait(), {"thread_id": thread, "until": start + 16})
+        self.assertIsNone(await self._discussion_wait("host-b"))
+        self.assertIsNone(await self._discussion_wait("guest-c"))
+        self.assertNotIn("panel_preparation", self.air.public_on_air("main"))
+        await self.finish_current()
+        reply = await self.answer_panel(first)
+        self.assertEqual((await self._discussion_wait())["until"], start + 24)
+        await self.finish_current()
+        question = await self._prepared_followup(first, question="I disagree. What would you try instead?")
+        self.assertEqual((await self._discussion_wait())["until"], start + 32)
+        await self.finish_current()
+        answer = await self.answer_panel(question)
+        self.assertEqual((await self._discussion_wait())["until"], start + 40)
+        close = await self.air.speak(actor="host-a", channel="main", thread_id=thread,
+                                     text="That does change my mind.", consent=True)
+        self.assertIsNone(await self._discussion_wait())
+        for expected in [opening, reply["id"], question["voice_segment"]["id"],
+                         answer["id"], close["voice_segment"]["id"]]:
+            self.assertEqual((await self.finish_current())["id"], expected)
+
+    async def test_discussion_idle_clock_survives_restart_without_a_presenter_close(self):
+        self._buffer_discussion(80, idle=16)
+        first = await self.ask_without_track()
+        await self.finish_current()
+        answer = await self.answer_panel(first)
+        release = self.now + 16
+        self.now += 3
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual((await self._discussion_wait())["until"], release)
+        await self.finish_current()
+        self.assertEqual((await self._discussion_wait())["until"], release)
+        started = await self.finish_current()
+        self.assertEqual((started["id"], started["started_at"]), (first["voice_segment"]["id"], release))
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_discussion_idle_clock_never_extends_the_opening_budget(self):
+        self._buffer_discussion(24, idle=16)
+        first = await self.ask_without_track()
+        start = self.now
+        await self.finish_current()
+        reply = await self.answer_panel(first)
+        await self.finish_current()
+        second = await self._prepared_followup(first)
+        answer = await self.answer_panel(second)
+        self.assertEqual((await self._discussion_wait())["until"], start + 24)
+        for expected in [first["voice_segment"]["id"], reply["id"],
+                         second["voice_segment"]["id"], answer["id"]]:
+            self.assertEqual((await self.finish_current())["id"], expected)
+
+    async def test_discussion_idle_clock_cannot_enable_an_unbuffered_discussion(self):
+        self._buffer_discussion(0, idle=80)
+        turn = await self.ask_without_track()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
 
     async def test_buffered_discussion_releases_after_the_original_deadline(self):
         self._buffer_discussion(16)
@@ -7352,9 +7419,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_buffered_discussion_is_opt_in_and_validates_the_wait(self):
         self.assertEqual(self.config.station.panel_buffer_seconds, 0)
+        self.assertEqual(self.config.station.panel_idle_seconds, 0)
         for value in ("true", "-1", "901", "5.5"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "panel_buffer_seconds"):
                 self._buffer_discussion(value)
+            with self.subTest(idle=value), self.assertRaisesRegex(ValueError, "panel_idle_seconds"):
+                self._buffer_discussion(idle=value)
         self._buffer_discussion(0)
         turn = await self.ask_without_track()
         self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])

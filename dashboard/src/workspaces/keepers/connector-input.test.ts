@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { observerFrame, resetObserverStateForTests, type ObserverFrame } from '../../core/observer'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { decisionPage, inputRow } from './connector-decision-model'
+import { DecisionPanel } from './connector-decision-panel'
+import { useTimelineDecisions, type DecisionControls } from './connector-decision-read'
+import { answerInput, parseInputRequests, type InputField } from './connector-input'
+import { emptyForm, formAnswer, validateField } from './connector-input-draft'
+import { groupDecisions, timelineOptions } from './connector-timeline-model'
+
+const readers = new Set(['studio'])
+const fields: InputField[] = [
+  { name: 'name', title: '요청자', type: 'string', minLength: 2, required: true },
+  { name: 'count', type: 'integer', minimum: 0, default: 0, required: true },
+  { name: 'notify', type: 'boolean', required: true, default: false },
+  { name: 'reason', type: 'string', required: false },
+  { name: 'region', type: 'string', required: true, options: [{ value: 'kr', title: '서울' }] },
+  { name: 'teams', type: 'array', required: false, options: [{ value: 'ui', title: '화면' }, { value: 'db', title: '저장소' }] },
+]
+const form = { message: '검토자와 대상 팀을 선택하세요.', fields }
+const request = {
+  id: 'id-1', keeper: 'studio', provider: 'github', label: 'GitHub', server: 'https://mcp.example.org',
+  account: 'team-a', tool: 'pull_request_read', requested_at: '2026-12-15T09:10:11Z', remaining_seconds: 60,
+  arguments: { owner: 'Demo', repo: 'App', method: 'get_diff', pullNumber: 5, token: 'INVISIBLE' },
+  prompt: { kind: 'forms', forms: [form] },
+}
+const parse = (...pending: unknown[]) => parseInputRequests(JSON.stringify({ pending }), 10)
+
+describe('connector prompt contract', () => {
+  it('keeps tool and project keys consistent with calls, even without a catalog', () => {
+    const item = parseInputRequests(JSON.stringify({ pending: [request] }).replace('"pullNumber":5', '"pullNumber":9876543210987654321'), 10)[0]!
+    expect(item).toMatchObject({ arguments: { token: '[REDACTED]', pullNumber: 9876543210987654321n }, expires: 60010 })
+    const canonical = inputRow(item)
+    const rows = groupDecisions([canonical], [])
+    expect(rows[0]?.request).toBe(canonical)
+    expect(rows[0]?.scopes).toMatchObject([{ group: 'project', label: 'demo/app' }])
+    for (const tool of ['github_pull_request_read', 'github_pull_request_read:get_diff']) {
+      const options = timelineOptions(rows, { services: ['github'], tool, query: 'team-a' })
+      expect(options.results).toEqual(rows)
+      expect(Array.from(options.tools.keys())).toContain('github_pull_request_read:get_diff')
+    }
+    expect(timelineOptions(rows, { tool: 'github_pull_request_read:get_files' }).results).toHaveLength(0)
+    expect(rows[0]?.search).not.toContain('invisible')
+  })
+
+  it('excludes ambiguous addresses and malformed prompts without downgrading them to a resume', () => {
+    expect(() => parseInputRequests('{"pending":[],"pending":[]}', 1)).toThrow()
+    const rows = parse(request, { ...request, keeper: 'other' },
+      { ...request, id: '2', prompt: { kind: 'state', forms: [] } },
+      { ...request, id: '3', prompt: { kind: 'forms', forms: [{ ...form, fields: [...fields, fields[0]] }] } },
+      { ...request, id: '4', server: 'https://user@example.org' },
+      { ...request, id: '5', prompt: { kind: 'forms', forms: [{ ...form, fields: [{ ...fields[0], name: 'password' }] }] } },
+      { ...request, id: '6', server: 'https://example.org/connect?mode=silent' },
+      { ...request, id: '7', prompt: { kind: 'forms', forms: [] } },
+      { ...request, id: '8' })
+    const page = decisionPage(rows.map(row => row && inputRow(row)))
+    expect(page.issue).toBeTruthy()
+    expect(page.rows.map(row => row.requestId)).toEqual(['8'])
+  })
+
+  it('distinguishes empty, absent and false values and rejects changed numbers or invalid dates', () => {
+    expect(formAnswer(form, emptyForm)).toBeNull()
+    const optional = { ...form, fields: fields.filter(item => item.name !== 'region' && item.name !== 'name') }
+    expect(formAnswer(optional, emptyForm)).toEqual({ action: 'accept', content: { count: 0, notify: false } })
+    const edits = new Map<string, string | string[]>([['reason', ''], ['teams', []]])
+    expect(formAnswer(optional, { ...emptyForm, edits })).toEqual({
+      action: 'accept', content: { count: 0, notify: false, reason: '', teams: [] },
+    })
+    const field = { name: 'n', required: true }
+    for (const n of ['1.0000000000000001', '1e-5000', '3.1e999', '9007199254740993', '0x20']) {
+      expect(validateField({ ...field, type: 'number' }, n)).toHaveProperty('error')
+    }
+    expect(validateField({ ...field, type: 'number' }, '-023.500e-2')).toEqual({ value: -0.235 })
+    expect(validateField({ ...field, type: 'integer' }, '1.25')).toHaveProperty('error')
+    expect(validateField({ ...field, type: 'string', maxLength: 1 }, '👀')).toEqual({ value: '👀' })
+    expect(validateField({ ...field, type: 'string', format: 'date' }, '2026-02-29')).toHaveProperty('error')
+    expect(validateField({ ...field, type: 'string', format: 'date-time' }, '2028-02-29T00:00:00+09:00')).toHaveProperty('value')
+    expect(validateField(fields[5]!, ['db', 'db'])).toHaveProperty('error')
+  })
+})
+
+const listeners = new Set<(frame: ObserverFrame) => void>()
+vi.mock('../../core/observer', async importOriginal => ({
+  ...await importOriginal<typeof import('../../core/observer')>(),
+  subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  },
+}))
+
+async function changed(keeper: string) {
+  const frame = observerFrame('message', JSON.stringify({
+    type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'connector_inputs', scope: ['keeper', keeper],
+  }))
+  await act(async () => { for (const listener of listeners) listener(frame) })
+}
+
+function dashboard(initial: unknown[] = [request]) {
+  const data = { pending: initial, posts: [] as unknown[], gets: 0, response: () => Response.json({ id: request.id, state: 'recorded' }) }
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
+    if (url.pathname === '/api/v1/connector-inputs') {
+      if (init?.method === 'POST') {
+        data.posts.push(JSON.parse(String(init.body)))
+        return data.response()
+      }
+      data.gets++
+      return Response.json({ pending: data.pending })
+    }
+    if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
+      return Response.json({ data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, asks: [] } } })
+    }
+    return Response.json({ data: { keeperToolApprovals: [] } })
+  }))
+  let current: DecisionControls
+  function Reader({ hidden }: { hidden: boolean }) {
+    current = useTimelineDecisions(readers, true)
+    return html`<div>
+      ${current.feedback && html`<span role="status">${current.feedback.message}</span>`}
+      ${!hidden && current.rows.map(row => html`<${DecisionPanel} key=${row.id} row=${row} controls=${current} />`)}
+    </div>`
+  }
+  const view = render(html`<${Reader} hidden=${false} />`)
+  const button = (name: string | RegExp) => view.getByRole('button', { name }) as HTMLButtonElement
+  const type = (value: string) => fireEvent.change(view.getByRole('textbox', { name: /요청자/ }), { target: { value } })
+  const refresh = () => waitFor(() => expect(current.pending).toBe(false))
+  return { data, view, button, type, refresh, controls: () => current, hide: (hidden: boolean) => view.rerender(html`<${Reader} hidden=${hidden} />`) }
+}
+
+describe('live MCP answers', () => {
+  beforeEach(() => { authSession.value = makeSignedInSession() })
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetObserverStateForTests()
+    resetAuthStateForTests()
+  })
+
+  it('retains this draft through filters and a refresh, posts only the intended values once', async () => {
+    const { view, data, button, type, refresh, hide } = dashboard([request, { ...request, keeper: 'other', id: 'id-2' }])
+    await refresh()
+    expect(view.queryAllByRole('link')).toHaveLength(0)
+    expect(view.container.textContent).not.toContain('INVISIBLE')
+    expect(button('응답 보내기').disabled).toBe(true)
+    type('한')
+    fireEvent.click(button(/서울/))
+    fireEvent.click(button(/저장소/))
+    fireEvent.click(button(/화면/))
+    expect(button('응답 보내기').disabled).toBe(true)
+    type('한글')
+    hide(true)
+    expect(view.queryByRole('textbox', { name: /요청자/ })).toBeNull()
+    await changed('other')
+    expect(data.gets).toBe(1)
+    data.pending = [{ ...request, remaining_seconds: 45 }]
+    await changed('studio')
+    await refresh()
+    hide(false)
+    expect(view.getByDisplayValue('한글')).toBeTruthy()
+    data.pending = []
+    const submit = button('응답 보내기')
+    expect(submit.disabled).toBe(false)
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    await view.findByRole('status')
+    await refresh()
+    expect(data.posts).toEqual([{ id: request.id, response: [{ action: 'accept', content: {
+      name: '한글', count: 0, notify: false, region: 'kr', teams: ['db', 'ui'],
+    } }] }])
+    expect(view.queryByText(form.message)).toBeNull()
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('invalidates the stale submit handler and drops the draft after a binding change', async () => {
+    const { data, controls, type, view, refresh } = dashboard()
+    await refresh()
+    type('first account')
+    const previous = controls()
+    const row = previous.rows[0]!
+    data.pending = [{ ...request, account: 'team-b' }]
+    await changed('studio')
+    await refresh()
+    expect(view.queryByDisplayValue('first account')).toBeNull()
+    await previous.submit(row, { kind: 'input', response: 'stop' })
+    expect(data.posts).toHaveLength(0)
+    const item = parse(request)[0]!
+    expect((await answerInput({ ...item, expires: performance.now() }, 'stop')).ok).toBe(false)
+    expect(data.posts).toHaveLength(0)
+  })
+
+  it('preserves mixed decisions in order and does not accept an unrelated receipt', async () => {
+    const prompt = { kind: 'forms', forms: [form, { message: '두 번째', fields: [] }] }
+    const { data, view, button, refresh, controls } = dashboard([{ ...request, prompt }])
+    await refresh()
+    data.response = () => Response.json({ id: 'another', state: 'recorded' })
+    fireEvent.click(view.getAllByRole('button', { name: '이 질문 거절' })[0]!)
+    fireEvent.click(button('응답 보내기'))
+    await view.findByRole('status')
+    expect(controls().feedback?.ok).toBe(false)
+    expect(data.posts).toEqual([{ id: request.id, response: [{ action: 'decline' }, { action: 'accept', content: {} }] }])
+  })
+
+  it.each([['이어서 실행', 'resume'], ['여기서 중단', 'stop']])('requires an explicit %s for a state-only continuation', async (action, response) => {
+    const { data, button, refresh, view } = dashboard([{ ...request, prompt: { kind: 'state' } }])
+    await refresh()
+    expect(data.posts).toEqual([])
+    fireEvent.click(button(action))
+    await view.findByRole('status')
+    expect(data.posts).toEqual([{ id: request.id, response }])
+  })
+})

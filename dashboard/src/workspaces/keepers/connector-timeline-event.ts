@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Cable, FileCode2, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Cable, FileCode2, FormInput, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -98,7 +98,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           <${ServiceMark} id=${connection.providerId} label=${label} /><bdi>${label}</bdi>
         </button>
         ${request && html`<span className="ct-review-origin">
-          <${ShieldCheck} size=${14} aria-hidden="true" />${request.connection.providerLabel}
+          <${request.source === 'inputs' ? FormInput : ShieldCheck} size=${14} aria-hidden="true" />${request.connection.providerLabel}
         </span>`}
         <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : undefined}>
           ${receipt && html`<${row.flow === 'in' ? ArrowDownLeft : ArrowUpRight} size=${15} aria-hidden="true" />`}

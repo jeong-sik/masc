@@ -2,16 +2,22 @@ import { parseTree, visit, type Node } from 'jsonc-parser'
 
 // The browser's number parser rounds 64-bit IDs. Read integer tokens from the
 // original text, leaving strings and ordinary JSON numbers alone.
-export function parseDisplayJson(source: string): unknown {
+export function parseDisplayJson(source: string, options?: { rejectDuplicates?: boolean }): unknown {
   const parsed: unknown = JSON.parse(source)
-  if (!/\d{16}/.test(source)) return parsed
+  if (!options?.rejectDuplicates && !/\d{16}/.test(source)) return parsed
 
   function read(node: Node): unknown {
     if (node.type === 'array') return node.children!.map(read)
-    if (node.type === 'object') return Object.fromEntries(node.children!.map(property => {
-      const [key, value] = property.children!
-      return [key!.value, read(value!)]
-    }))
+    if (node.type === 'object') {
+      const fields = Object.fromEntries(node.children!.map(property => {
+        const [key, value] = property.children!
+        return [key!.value, read(value!)]
+      }))
+      if (options?.rejectDuplicates && Object.keys(fields).length !== node.children!.length) {
+        throw new Error('중복된 JSON 항목이 있습니다.')
+      }
+      return fields
+    }
     if (node.type === 'number' && !Number.isSafeInteger(node.value)) {
       const literal = source.slice(node.offset, node.offset + node.length)
       if (/^-?\d+$/.test(literal)) return BigInt(literal)

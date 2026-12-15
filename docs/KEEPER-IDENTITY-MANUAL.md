@@ -228,6 +228,32 @@ outside this view.
   Tool decision history starts when recording is enabled. A full queue or a
   failed write can leave gaps. Select **이전 도구 결정 더 보기** for an older page.
 
+#### When a connected tool asks for more input
+
+1. Select **응답 대기** and find **MCP 입력** in the service column. Check the
+   server and connected account. Expand **호출 내용** to inspect the call.
+   The connected service supplies the questions. Keep passwords, payment
+   details and tokens out of these forms.
+2. Fill in the starred fields and press **응답 보내기**. **제외** omits an
+   optional field. **빈 값** sends an empty string and **선택 없음** sends an
+   empty list. Zero and **아니요** also send explicit values. For a group of
+   questions, use **이 질문 거절** to decline one and send the rest together.
+3. **거절 전달** sends a decline to the service. **여기서 중단** stops waiting
+   without sending a reply. Earlier effects can remain. If the request asks
+   only whether to continue, **이어서 실행** resumes that operation.
+4. A receipt confirms that MASC recorded the answer. Look for the next question
+   or check the tool call for the final outcome. If a receipt is missing,
+   refresh the timeline and check the original record before starting another
+   operation. Starting the same work again can duplicate its effects.
+
+The host must be able to verify the attached account. This flow supports
+[MCP forms](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)
+and explicit [continuations](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr).
+SSH-delegated logins and URL mode are outside its scope. Drafts survive changes
+of filters or columns in memory on this screen. The original deadline remains
+in force. A restart, changed connection or answer from another tab can close
+a request.
+
 #### Admin connections and coverage
 
 Open **연결 추가** and search for a service or a device. From any screen,

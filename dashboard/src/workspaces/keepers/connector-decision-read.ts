@@ -9,22 +9,31 @@ import { apiGet, apiMutate } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { readGatePayload } from '../work/approval-input-preview'
-import { approvalRow, askRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type TimelineDecision } from './connector-decision-model'
+import { answerInput, inputTopic, loadInputRequests, type InputResponse } from './connector-input'
+import { useInputDrafts } from './connector-input-draft'
+import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type TimelineDecision } from './connector-decision-model'
 import { readTimelineAsks } from './connector-questions'
 
 type ReadSource = DecisionSource | 'history'
 const topics = {
+  inputs: [inputTopic],
   history: ['tool_approval', 'keeper_tool_approval_waits_changed'],
   asks: ['ask', 'keeper_ask', 'keeper_asks_changed'],
   approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
   gate: ['gate', 'approval:pending', 'approval:resolved', 'approval:summary_updated'],
 }
-const labels = { history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
+const labels = { inputs: 'MCP 입력', history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 
 async function load(source: ReadSource, readers: ReadonlySet<string>, personal: boolean,
   signal: AbortSignal, force: boolean, before?: string): Promise<DecisionPage> {
   if (!readers.size) return { rows: [] }
   switch (source) {
+    case 'inputs': {
+      if (!canWriteWorkspaceContent(authSession.peek())) return { rows: [] }
+      const items = await loadInputRequests(signal)
+      return decisionPage(items.filter(item => !item || (readers.has(item.keeper) && item.expires > performance.now()))
+        .map(item => item ? inputRow(item) : null))
+    }
     case 'asks': {
       const asks = await readTimelineAsks(signal)
       return decisionPage(asks.filter(ask => readers.has(ask.keeper)).map(askRow))
@@ -87,6 +96,7 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
   useEffect(() => {
     const epoch = currentSessionEpoch()
     const ctrl = new AbortController()
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined
     let dirty = false
     let running = false
     const active = () => !ctrl.signal.aborted && isEpochCurrent(epoch)
@@ -113,6 +123,15 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
           const next: DecisionPage = !snapshot
             ? { ...(history ?? { rows: [] }), issue: '기록을 불러오지 못했습니다.' }
             : history ? mergeHistory(history, snapshot, before) : snapshot
+          if (source === 'inputs') {
+            clearTimeout(expiryTimer)
+            const expires = next.rows.reduce((t, row) => row.decision.kind === 'input'
+              ? Math.min(t, row.decision.item.expires) : t, Infinity)
+            if (Number.isFinite(expires)) {
+              expiryTimer = setTimeout(() => { void read(true) },
+                Math.min(2_147_483_647, Math.max(1, Math.ceil(expires - performance.now()))))
+            }
+          }
           current.current = next
           prior = next
           setPage(next)
@@ -128,13 +147,17 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
     retry.current = () => void read(true, failedBefore)
     older.current = () => { if (prior?.next) void read(false, prior.next) }
     const unsubscribe = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).some(topic => topics[source].includes(topic))) refreshHead()
+      if (!extractObserverTopics(frame).some(topic => topics[source].includes(topic))) return
+      if (source === 'inputs' && isRecord(frame.data) && Array.isArray(frame.data.scope)
+        && frame.data.scope[0] === 'keeper' && !readers.has(frame.data.scope[1])) return
+      refreshHead()
     })
     const resync = subscribeObserverResync(refreshHead)
     const reconnect = subscribeObserverReconnect(refreshHead)
     void read(false)
     return () => {
       current.current = null
+      clearTimeout(expiryTimer)
       ctrl.abort()
       unsubscribe()
       reconnect()
@@ -152,6 +175,7 @@ export type Answer =
   | { readonly kind: 'wrote'; readonly text: string }
   | { readonly kind: 'skipped' }
 export type Submission =
+  | { readonly kind: 'input'; readonly response: InputResponse }
   | { readonly kind: 'ask'; readonly answers: readonly { question_id: string; response: Answer }[] }
   | { readonly kind: 'approval'; readonly decision: 'approve' | 'deny' }
   | { readonly kind: 'gate'; readonly decision: 'approve' }
@@ -161,6 +185,7 @@ type Receipt = { readonly ok: boolean; readonly message: string; readonly gateRe
 const unconfirmed: Receipt = { ok: false, message: '접수 여부를 확인할 수 없습니다. 최신 상태를 다시 확인해 주세요.' }
 
 async function send({ decision, keeper, requestId }: TimelineDecision, submission: Submission): Promise<Receipt> {
+  if (decision.kind === 'input' && submission.kind === 'input') return answerInput(decision.item, submission.response)
   if (decision.kind === 'ask' && submission.kind === 'ask') {
     const result = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
       name: keeper, ask_id: requestId, answers: submission.answers,
@@ -201,14 +226,16 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
 export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean) {
   const epoch = currentSessionEpoch()
   const settled = useMemo(() => new Set<string>(), [readers, personal, epoch])
+  const inputs = useSource('inputs', readers, personal)
+  const inputDrafts = useInputDrafts(inputs.page, readers, epoch)
   const asks = useSource('asks', readers, personal)
   const approvals = useSource('approvals', readers, personal)
   const gate = useSource('gate', readers, personal)
   const history = useSource('history', readers, personal, settled)
-  const sources = { asks, approvals, gate, history }
-  const rows = useMemo(() => [...asks.page?.rows ?? [], ...gate.page?.rows ?? [],
+  const sources = { inputs, asks, approvals, gate, history }
+  const rows = useMemo(() => [...inputs.page?.rows ?? [], ...asks.page?.rows ?? [], ...gate.page?.rows ?? [],
     ...history.page?.rows ?? [], ...approvals.page?.rows.filter(row => !settled.has(row.id)) ?? []],
-    [asks.page, approvals.page, gate.page, history.page, settled])
+    [inputs.page, asks.page, approvals.page, gate.page, history.page, settled])
   const [feedback, setFeedback] = useState<Receipt | null>(null)
   const [sending, setSending] = useState<string | null>(null)
   // Drafts only live for this observer and ownership scope. A filter or
@@ -240,6 +267,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   }
   const locked = useRef(false)
   const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper) && !settled.has(row.id)
+    && (row.decision.kind !== 'input' || row.decision.item.expires > performance.now())
     && (row.decision.kind === 'gate'
       ? row.decision.inputSource !== null && canManageWorkspaceContent(authSession.peek())
       : canWriteWorkspaceContent(authSession.peek()))
@@ -254,6 +282,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     locked.current = false
     if (!isEpochCurrent(epoch)) return
     if (result.gateResolved) setGateReason(row, '')
+    if (result.ok && submission.kind === 'input') inputDrafts.clear(row.id)
     if (result.ok && submission.kind === 'ask') setDrafts(previous => {
       const next = new Map(previous)
       next.delete(row.id)
@@ -263,6 +292,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     setFeedback({ ...result, message: `${row.keeper} · ${row.operation} — ${result.message}` })
     read.refresh.current()
     if (row.source === 'approvals') history.refresh.current()
+    if (row.source === 'inputs') return
     resourceCache.invalidateTopic(topics[row.source][0]!)
     // Shell Gate refreshes read the entire workspace, including unrelated requests.
     if (row.source === 'gate') return
@@ -271,7 +301,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   }
   const reads = Object.values(sources)
   return {
-    personal, history, rows, reads, submit, sending, canWrite, feedback, drafts, answer, gateReason, setGateReason,
+    personal, history, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),
     incomplete: reads.some(r => r.page?.issue),

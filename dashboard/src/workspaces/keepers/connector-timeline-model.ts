@@ -3,7 +3,7 @@ import { canAccessAdmin, type AuthSession } from '../../core/auth'
 import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
-import { callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
+import { argumentScopes, callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
 import { connectorOperation, connectorTemplate } from './connector-results'
 import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
@@ -96,7 +96,11 @@ export interface TimelinePatch {
 
 // Keep the canonical request when the display is grouped with its service.
 // The original object is the write guard for the current decision snapshot.
-type DisplayDecision = TimelineDecision & { readonly request?: TimelineDecision }
+type DisplayDecision = TimelineDecision & {
+  readonly request?: TimelineDecision
+  readonly operationKey?: string
+  readonly toolName?: string
+}
 export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | DisplayDecision
 export type TimelineOutcome = TimelineRow['outcome']
 
@@ -112,7 +116,7 @@ export function rowKeeper(row: TimelineRow): string | null {
 
 function operationKey(row: TimelineRow) {
   switch (row.flow) {
-    case 'decision': return row.request ? row.operation : null
+    case 'decision': return row.request ? row.operationKey ?? row.operation : null
     case 'tool': return row.operationKey ?? row.entry.tool
     case 'in':
     case 'out': return 'receipt:' + row.receipt.kind
@@ -178,10 +182,32 @@ export function matchedService(source: TimelineSource, tool: string) {
       && (!best || current.providerId.length > best.providerId.length) ? current : best, undefined)
 }
 
+// Pending prompts and recorded calls must use the same operation and
+// argument projection. Do not parse preview strings into project selectors.
+function toolProjection(provider: string, name: string, remote: string, input: unknown) {
+  const selected = connectorOperation(name, typeof input === 'object' ? input : undefined)
+  const known = selected?.template.service === provider ? selected : undefined
+  const unregistered = !connectorTemplate(name)
+  const args = known ? known.input : unregistered ? input : null
+  return { known, unregistered, args, operation: known?.template.operation ?? remote }
+}
+
 export function groupDecisions(rows: readonly TimelineDecision[], sources: readonly TimelineSource[]): DisplayDecision[] {
   const byKeeper = new Map(sources.map(source => [source.name, source]))
   return rows.map(row => {
     if (row.decision.kind === 'ask') return row
+    if (row.decision.kind === 'input') {
+      // A live prompt has an explicit owner and provider even for a member
+      // who cannot read the admin tool catalog. Never infer it by prefix.
+      const { provider, label, tool, arguments: args } = row.decision.item
+      const name = provider + '_' + tool
+      const projected = toolProjection(provider, name, tool, args)
+      const scopes = argumentScopes(provider, projected.args)
+      return { ...row, request: row, connection: { providerId: provider, providerLabel: label },
+        operation: projected.operation, operationKey: projected.known?.key ?? name, toolName: name, scopes,
+        search: row.search + normalizeActivity([name, projected.operation, projected.known?.method,
+          ...scopes.map(scope => scope.label)].join(' ')) }
+    }
     const source = byKeeper.get(row.keeper)
     if (!source) return row
     // Gate operations are opaque. Only an explicit, server-projected
@@ -211,20 +237,16 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     if (!connection) return
     const remote = entry.tool.slice(connection.providerId.length + 1).trim()
     if (!remote) return
-    // Do not parse arbitrary strings from a timeline preview into search terms.
-    const selected = connectorOperation(entry.tool, typeof entry.input === 'object' ? entry.input : undefined)
-    const known = selected?.template.service === connection.providerId ? selected : undefined
-    const operation = known?.template.operation ?? remote
+    const { known, args, operation, unregistered } = toolProjection(connection.providerId, entry.tool, remote, entry.input)
     const time = new Date(entry.ts * 1000)
     const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
     const outcome = recordedToolOutcome(entry.disposition === undefined
       ? { wire_outcome: entry.wire_outcome } : { disposition: entry.disposition })
-    const args = known ? known.input : connectorTemplate(entry.tool) ? null : entry.input
     const scopes = callScopes(connection.providerId, entry, args)
     rows.push({
       flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
-      entry, source, connection, operation, operationKey: known?.key ?? (entry.hasMcpView && entry.execution_id && !connectorTemplate(entry.tool)
+      entry, source, connection, operation, operationKey: known?.key ?? (entry.hasMcpView && entry.execution_id && unregistered
         ? entry.tool : undefined), outcome, instant,
       day: instant ? calendarDay(instant) : '',
       scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation, known?.key, known?.method,
@@ -290,6 +312,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const hour = row.instant?.getHours()
     const matchesTool = !filters.tool || filters.tool === operationId
       || (row.flow === 'tool' && row.entry.tool === filters.tool)
+      || (row.flow === 'decision' && row.toolName === filters.tool)
     const matchesHour = filters.hour === undefined || hour === filters.hour
     if (excludedByKeeper) {
       // A Keeper at a cable endpoint does not own the patch. Offer to clear

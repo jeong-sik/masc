@@ -114,6 +114,7 @@ function network(options: {
     if (pathname === '/api/v1/external-activity/decisions' || pathname === '/api/v1/external-activity/mine/decisions') {
       return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
     }
+    if (pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (pathname === '/api/v1/keepers/asks') return Response.json({ asks: [] })
     if (pathname === '/api/v1/external-activity/mine') return activityPage([])
     if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {

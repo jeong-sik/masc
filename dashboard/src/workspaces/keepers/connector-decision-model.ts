@@ -2,13 +2,15 @@ import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import type { DashboardGateResponse, KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isRecord } from '../../lib/type-guards'
+import type { InputRequest } from './connector-input'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
 import { workScopes, type ActivityScope } from './connector-timeline-scope'
 
-export type DecisionSource = 'asks' | 'approvals' | 'gate'
+export type DecisionSource = 'asks' | 'approvals' | 'gate' | 'inputs'
 interface IdentityOperation { readonly provider: string; readonly name: string }
 export type Decision =
+  | { readonly kind: 'input'; readonly item: InputRequest }
   | { readonly kind: 'ask'; readonly item: TimelineAsk }
   | { readonly kind: 'approval'; readonly item: KeeperToolApprovalRow }
   | { readonly kind: 'settled'; readonly askedAt: number; readonly result: Settlement }
@@ -40,6 +42,7 @@ export interface TimelineDecision {
 }
 
 const connections = {
+  inputs: { providerId: 'masc-input', providerLabel: 'MCP 입력' },
   asks: { providerId: 'masc-ask', providerLabel: 'AskUser' },
   approvals: { providerId: 'masc-approval', providerLabel: '도구 승인' },
   gate: { providerId: 'masc-gate', providerLabel: 'Gate' },
@@ -67,6 +70,12 @@ function named(s: unknown): s is string {
 
 function unique(ids: readonly string[]) {
   return ids.every(named) && new Set(ids).size === ids.length
+}
+
+export function inputRow(item: InputRequest): TimelineDecision {
+  const keywords = [item.account, item.server, item.provider, item.label]
+  if (item.prompt.kind === 'forms') keywords.push(...item.prompt.forms.map(form => form.message))
+  return row('inputs', { kind: 'input', item }, item.keeper, item.id, item.ts, item.tool, 'waiting', null, keywords)
 }
 
 export function askRow(ask: TimelineAsk): TimelineDecision | null {

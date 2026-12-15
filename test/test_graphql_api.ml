@@ -8494,7 +8494,32 @@ let test_patchbay_save_keeper_group_checks () =
     (stored ());
   Alcotest.(check string)
     "an empty list is accepted" "SaveKeeperGroupSuccess" (typename (save (Some [])));
-  Alcotest.check definitions "an empty list clears them" [] (stored ())
+  Alcotest.check definitions "an empty list clears them" [] (stored ());
+  (* The two saves edit different lists. In either order both edits hold. *)
+  let ask_for_identity () =
+    exec_ok ~config ~caller:admin
+      {|mutation {
+          saveKeeperGroup(id: "page-desk", name: "Page desk", description: "",
+                          instructions: "", goals: [], requiredIdentities: ["github"]) {
+            __typename
+          }
+        }|}
+    |> gql_member "data" |> gql_member "saveKeeperGroup" |> typename
+  in
+  let set_check () = typename (save (Some [ check () ])) in
+  let asked, checked = Eio.Fiber.pair ask_for_identity set_check in
+  Alcotest.(check string) "identities saved" "SaveKeeperGroupSuccess" asked;
+  Alcotest.(check string) "checks saved" "SaveKeeperGroupSuccess" checked;
+  Alcotest.check definitions "the edit of identities kept the checks" [ page ] (stored ());
+  let identities =
+    exec_ok ~config ~caller:admin "{ patchbay { groups { id requiredIdentities } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups"
+    |> gql_list
+    |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
+    |> gql_member "requiredIdentities" |> gql_list |> List.map gql_string
+  in
+  Alcotest.(check (list string))
+    "the edit of checks kept the identities" [ "github" ] identities
 
 (* 17. Patchbay field_permissions, RBAC narrowing, and GET mutation rejection. *)
 let test_patchbay_rbac_and_get_mutation_rejection () =

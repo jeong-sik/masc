@@ -3025,6 +3025,29 @@ let checks_to_store ~kept checks =
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
       | Error _ as err -> err)
 
+(* Hold the same lock as a config patch of a group from the read of
+   omitted lists through replacement. Otherwise two saves that set different
+   lists can each write back the other's old list. *)
+let with_group_save_lock ~base_path store =
+  let dir = Config_dir_resolver.locks_dir ~base_path in
+  match ensure_dir dir with
+  | Error reason -> Error (Save_group_validation_failure reason)
+  | Ok () -> (
+      let lock_path = Filename.concat dir "config-patch.lock" in
+      match File_lock_eio.with_durable_lock_observed ~lock_path store with
+      | File_lock_eio.Lock_not_acquired err ->
+          Error
+            (Save_group_validation_failure
+               (File_lock_eio.durable_lock_error_to_string err))
+      | File_lock_eio.Body_completed { value; release_error } ->
+          Option.iter
+            (fun err ->
+              Log.Keeper.warn
+                "graphql_patchbay: group lock release warning lock=%s: %s"
+                lock_path (File_lock_eio.durable_lock_error_to_string err))
+            release_error;
+          value)
+
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals ~required_identities ~checks : save_group_outcome =
   let base_path = config.base_path in
@@ -3041,13 +3064,14 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
           Save_group_validation_failure
             (Printf.sprintf "[group].goals names goal ids that do not exist: %s"
                (String.concat ", " missing))
-      | Group_goals_exist -> (
+      | Group_goals_exist ->
+        let store () =
           let kept = group_to_keep ~config_root ~create_only ~id:valid_id in
           match required_identities_to_store ~kept required_identities with
-          | Error reason -> Save_group_validation_failure reason
+          | Error reason -> Error (Save_group_validation_failure reason)
           | Ok required_identities -> (
               match checks_to_store ~kept checks with
-              | Error reason -> Save_group_validation_failure reason
+              | Error reason -> Error (Save_group_validation_failure reason)
               | Ok checks ->
               let group =
                 {
@@ -3070,25 +3094,29 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
               in
               match saved with
               | Error (Keeper_group_config.Write_refused reason) ->
-                  Save_group_validation_failure reason
+                  Error (Save_group_validation_failure reason)
               | Error (Keeper_group_config.Created_sync_failed reason) ->
-                  Save_group_created_sync_failed reason
-              | Ok () ->
-                  let normalized =
-                    {
-                      group with
-                      Keeper_group_config.name = String.trim name;
-                      goals = List.map String.trim goals;
-                      required_identities =
-                        List.map String.trim required_identities;
-                    }
-                  in
-                  let member_names, _ =
-                    keeper_references_for_group ~exact_slug:true ~base_path
-                      valid_id
-                  in
-                  Save_group_ok
-                    (project_group ~base_path ~member_names normalized))))
+                  Error (Save_group_created_sync_failed reason)
+              | Ok () -> Ok group)
+        in
+        (match with_group_save_lock ~base_path store with
+         | Error outcome -> outcome
+         | Ok group ->
+              let normalized =
+                {
+                  group with
+                  Keeper_group_config.name = String.trim name;
+                  goals = List.map String.trim goals;
+                  required_identities =
+                    List.map String.trim group.required_identities;
+                }
+              in
+              let member_names, _ =
+                keeper_references_for_group ~exact_slug:true ~base_path
+                  valid_id
+              in
+              Save_group_ok
+                (project_group ~base_path ~member_names normalized)))
 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =

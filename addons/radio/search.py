@@ -912,13 +912,15 @@ class TrackSearcher:
         mixed = source == "all"
         if mixed:
             matches = self.store.matching_tracks(q)
-            if check_files and (missing := await check_files(matches, [])):
-                matches = [row for row in matches if row["id"] not in missing]
+            # Only the first sort excludes these rows. A pinned file can
+            # become available before the recording grants are checked again.
+            first_missing = await check_files(matches, []) if check_files else set()
+            available = [row for row in matches if row["id"] not in first_missing]
             # A playable recording can already be below the catalog cutoff.
             # Resolve grants here, before the sort moves to a different thread.
             preferred = prefer_auto(matches) if prefer_auto else None
             catalog = await self._mixed_catalog(
-                matches.copy(), norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
+                available, norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
             )
         elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
@@ -1021,9 +1023,9 @@ class TrackSearcher:
         missing = set()
         if mixed and check_files:
             missing = await check_files(matches, [*catalog, *discovered.values()])
-        if mixed and (fetch_plan or check_files) and prefer_auto:
-            current = prefer_auto(matches)
-            if current != preferred:
+        if mixed and (fetch_plan or check_files):
+            current = prefer_auto(matches) if prefer_auto else None
+            if current != preferred or first_missing - missing:
                 preferred = current
                 used = rotation(previews) if rotation else None
                 excluded = recently if preferred is not None and used is None else used

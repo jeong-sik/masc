@@ -2299,6 +2299,16 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
         self.assertEqual([(t["id"], t["auto_sources"]) for t in page["tracks"]], [("apple:123456", ["local"])])
 
+        # Restoring a direct match also matters when ranking by source is off.
+        linked = self.cfg.read_text()
+        for mode in ("true", "false"):
+            with self.subTest(prefer_auto_sources=mode):
+                self.cfg.write_text(linked.replace("prefer_auto_sources = true", f"prefer_auto_sources = {mode}"))
+                path.unlink()
+                with patch.object(search, "_mixed_catalog", side_effect=restore):
+                    page = await self.call("host-a", "radio_search", channel="main", query="하늘 - 원본", limit=1)
+                self.assertEqual([(t["id"], t["auto_sources"]) for t in page["tracks"]], [(tid, ["local"])])
+
     async def test_disabling_auto_preference_releases_the_prior_tie_breaker(self):
         self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
         ids = ["spotify:track:" + str(i) * 22 for i in range(2)]

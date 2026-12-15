@@ -3291,10 +3291,14 @@
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      const keepStation = (seg?.station_music_pending || seg?.station_fallback_pending)
+      const relayFallback = onAir.continuity === true && announced?.once
+        && !Object.hasOwn(seg, "station_fallback") && announced.withinSlot();
+      const keepStation = (seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
         && (signalTones.length || continuing);
       const route = listening?.choose(seg, {
         channel: activeChannelId,
+        continuity: onAir.continuity === true,
+        relayFallback,
         drift: lastSyncExtraDrift,
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,

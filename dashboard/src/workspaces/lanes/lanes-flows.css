@@ -289,3 +289,19 @@ button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline;
 }
 
 .ln-flows-off[open] > summary { margin-bottom: var(--sp-1); }
+
+/* A row's flowchart fold sits over the row's pane, as a Keeper's station does, so it opens, pans and zooms
+   instead of opening the patch. */
+.ln-flow-diagram {
+  position: relative;
+  z-index: 2;
+}
+
+.ln-flow-diagram > summary {
+  inline-size: fit-content;
+  color: var(--fg-2);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.ln-flow-diagram[open] > summary { margin-block-end: var(--sp-1); }

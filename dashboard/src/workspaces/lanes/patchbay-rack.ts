@@ -55,6 +55,7 @@ import {
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
 import { PresetRoles, presetRoster } from './patchbay-preset-roles'
+import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
 import { CablePassageLog, PASSAGE_RECORD_FAILED } from './patchbay-cable-passages'
 import {
   AI_COVER_EXHAUSTED_NOTE,
@@ -835,8 +836,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const renameDescription = renaming?.description ?? renameBase?.description ?? ''
   const [showToml, setShowToml] = useState(false)
   // 'shelf' is the editing surface. 'stage' draws the same patch on the
-  // stages the server laid out.
-  const [rackView, setRackView] = useState<'shelf' | 'stage'>('shelf')
+  // stages the server laid out, and 'diagram' as a flowchart of those stages.
+  const [rackView, setRackView] = useState<'shelf' | 'stage' | 'diagram'>('shelf')
   // The draft the server sent after a drop on the stages. It carries the
   // layout of that very document, so the stages draw it without asking again.
   const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
@@ -3426,14 +3427,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // category or the view drops the chip, the key is cleared here, so the card does not come back unseen and Esc
   // has no unseen state. The stages read their own layout, so on the stages every group's members and every
   // Keeper a cable names count as drawn (a member's own card there is its member's).
+  // The flowchart draws no Keeper card.
   const memberNames = new Set(groups.flatMap((g) => g.members.map((m) => m.name)))
-  const groupsDrawn = rackView === 'stage' ? groups : showGroups ? shelfGroups : []
+  const cardsDrawn = (() => {
+    switch (rackView) {
+      case 'stage':
+        return { groups, keepers: keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name)) }
+      case 'shelf':
+        return {
+          groups: showGroups ? shelfGroups : [],
+          keepers: renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : [],
+        }
+      case 'diagram':
+        return { groups: [], keepers: [] }
+    }
+  })()
   const drawnKeeperCardKeys = new Set([
-    ...groupsDrawn.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
-    ...(rackView === 'stage'
-      ? keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name))
-      : renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : []
-    ).map(directCardKey),
+    ...cardsDrawn.groups.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
+    ...cardsDrawn.keepers.map(directCardKey),
   ])
   if (openKeeperKey !== null && !drawnKeeperCardKeys.has(openKeeperKey)) setOpenKeeperKey(null)
 
@@ -5896,6 +5907,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 >
                   신호 단
                 </button>
+                <button
+                  type="button"
+                  className="pb-seg-item"
+                  data-testid="pb-view-diagram"
+                  aria-pressed=${rackView === 'diagram'}
+                  title="같은 단을 상자와 화살표로 그린 흐름도로 봐요"
+                  onClick=${() => {
+                    setArmedOutJack(null)
+                    setHoveredInJack(null)
+                    setPointer(null)
+                    setRackView('diagram')
+                  }}
+                >
+                  그림
+                </button>
               </div>
             `}
             ${canMutateWebhooks && html`
@@ -6076,6 +6102,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onClick=${closePresetSheet}
               >×</button>
             </header>
+
+            <${FoldedDiagram}
+              patch=${activePreset.patch}
+              groupNameById=${new Map([
+                ...activePreset.groups.map((g): [string, string] => [g.id, g.name]),
+                ...groupNameById,
+              ])}
+              className="pb-sheet-diagram"
+              testId="pb-preset-diagram"
+            />
 
             ${protectsDraftId && html`
               <p className="pb-sheet-conflict">
@@ -6346,6 +6382,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
             setPinnedFlowId(null)
             setSelectedCableId((prev) => (prev === id ? null : id))
           }}
+        />
+      `}
+      ${rackView === 'diagram' && html`
+        <${RackDiagram}
+          patch=${draft}
+          edited=${dirty && draft !== laidOutDraftRef.current}
+          viewDraft=${transport.viewDraft}
+          groupNameById=${groupNameById}
         />
       `}
       ${rackView === 'shelf' && html`

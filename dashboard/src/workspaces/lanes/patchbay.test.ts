@@ -2621,6 +2621,91 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-stage')).toBeNull()
   })
 
+  it('draws the patch as a flowchart in the 그림 view, and leaves the shelf for it', async () => {
+    const base = blankRackSnapshot()
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
+            { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [{ cableId: 'c1', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      }],
+    }
+    await mountRack(snapshot)
+    await startEditing(container)
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-diagram')!)
+    })
+    expect(onRack('pb-view-diagram')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack('patchbay-chassis')).toBeNull()
+    expect(onRack('pb-stage')).toBeNull()
+    await waitFor(() => expect(container.querySelector('[data-testid="pb-diagram"] [data-testid="pele-canvas"] img')).not.toBeNull(), { timeout: 20_000 })
+    const source = container.querySelector('[data-testid="pb-diagram"] .pc-src')?.textContent ?? ''
+    expect(source.split('\n').filter((line) => line.includes('@--'))).toHaveLength(1)
+
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-shelf')!)
+    })
+    expect(onRack('patchbay-chassis')).not.toBeNull()
+    expect(onRack('pb-diagram')).toBeNull()
+  })
+
+  it('folds the template picture in the preset sheet and draws it from the server layout only when opened', async () => {
+    const starter = shippedPresetTemplates.find((t) => t.templateId === 'preset-starter-handoff')!
+    expect(starter.patch.cables.map((c) => c.id)).toEqual(['submit-to-review', 'reject-to-builder'])
+    const laidOut: PatchbayTemplate = {
+      ...starter,
+      patch: {
+        ...starter.patch,
+        layout: {
+          bays: [
+            { index: 0, bayId: 'auto-0', title: '1단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP', slotIndex: 0 }] },
+            { index: 1, bayId: 'auto-1', title: '2단', pinned: false, modules: [{ address: 'group:reviewers', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [
+            { cableId: 'submit-to-review', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
+            { cableId: 'reject-to-builder', geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0 },
+          ],
+        },
+      },
+    }
+    // A workspace without the template's groups: applying the preset would make them.
+    await mountRack({
+      ...blankRackSnapshot(),
+      groups: [],
+      templates: shippedPresetTemplates.map((t) => (t.templateId === starter.templateId ? laidOut : t)),
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-starter-handoff"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    const fold = container.querySelector<HTMLDetailsElement>('[data-testid="pb-preset-sheet"] [data-testid="pb-preset-diagram"]')!
+    expect(fold).not.toBeNull()
+    expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    await waitFor(() => expect(fold.querySelector('[data-testid="pele-canvas"] img')).not.toBeNull(), { timeout: 20_000 })
+    // The groups are not in the workspace yet, so their names come from the template.
+    const source = fold.querySelector('.pc-src')?.textContent ?? ''
+    for (const group of starter.groups) expect(source).toContain(group.name)
+    expect(starter.groups.map((g) => g.name)).toEqual(['구현 그룹', '리뷰 그룹'])
+  })
+
   it('takes the patch after a cable drawn on the stages as the edited patch, without laying it out twice', async () => {
     const base = blankRackSnapshot()
     const stages = (cabled: boolean) => ({

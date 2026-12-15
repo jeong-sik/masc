@@ -13,7 +13,8 @@ import type { FlowArrival, FlowCableGroup, FlowSideKind } from './lanes-flow-hop
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
-import type { PatchbaySnapshot } from './patchbay-model'
+import { FoldedDiagram } from './patchbay-diagram-view'
+import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import './lanes-flows.css'
@@ -169,6 +170,9 @@ const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
  */
 function FlowRowView(props: {
   readonly row: FlowRow
+  /** The patch the row reads, drawn as a flowchart when its fold opens. */
+  readonly patch: PatchbayPatch | undefined
+  readonly groupNameById: ReadonlyMap<string, string>
   readonly onOpen: (patchId: string) => void
   readonly onOpenKeeper: (name: string) => void
 }) {
@@ -275,6 +279,14 @@ function FlowRowView(props: {
             data-testid=${`lanes-flow-queued-elsewhere-${row.id}`}
           >${queuedElsewhereText(row.queuedElsewhere.word)}</span>
         `}
+        ${props.patch !== undefined && html`
+          <${FoldedDiagram}
+            patch=${props.patch}
+            groupNameById=${props.groupNameById}
+            className="ln-flow-diagram"
+            testId=${`lanes-flow-diagram-${row.id}`}
+          />
+        `}
       </div>
     </li>
   `
@@ -284,6 +296,8 @@ export function FlowSection(props: FlowSectionProps) {
   useNowSecondsTicker()
   const { read } = props
   const nowSec = Math.max(nowSecondsSignal.value, Date.now() / 1000)
+  const patchById = new Map(read.kind === 'value' ? read.snapshot.patches.map((p) => [p.id, p]) : [])
+  const groupNameById = new Map(read.kind === 'value' ? read.snapshot.groups.map((g) => [g.id, g.name]) : [])
   const list = read.kind === 'value'
     ? buildFlowList({
         snapshot: read.snapshot,
@@ -332,7 +346,14 @@ export function FlowSection(props: FlowSectionProps) {
 
       ${list !== null && (list.on.length > 0 || list.refused.length > 0) && html`
         <ul className="ln-flow-list">
-          ${list.on.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} onOpenKeeper=${props.onOpenKeeper} />`)}
+          ${list.on.map((row) => html`<${FlowRowView}
+            key=${row.id}
+            row=${row}
+            patch=${patchById.get(row.id)}
+            groupNameById=${groupNameById}
+            onOpen=${props.onOpenPatch}
+            onOpenKeeper=${props.onOpenKeeper}
+          />`)}
           ${list.refused.map((file) => html`
             <li key=${`refused:${file.idOrFile}`} className="ln-flow" data-refused="true" data-testid=${`lanes-flow-refused-${file.idOrFile}`}>
               <div className="ln-flow-main">
@@ -356,7 +377,14 @@ export function FlowSection(props: FlowSectionProps) {
         >
           <summary>꺼진 패치 ${list.off.length}</summary>
           <ul className="ln-flow-list">
-            ${list.off.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} onOpenKeeper=${props.onOpenKeeper} />`)}
+            ${list.off.map((row) => html`<${FlowRowView}
+            key=${row.id}
+            row=${row}
+            patch=${patchById.get(row.id)}
+            groupNameById=${groupNameById}
+            onOpen=${props.onOpenPatch}
+            onOpenKeeper=${props.onOpenKeeper}
+          />`)}
           </ul>
         </details>
       `}

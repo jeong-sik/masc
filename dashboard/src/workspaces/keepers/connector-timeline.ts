@@ -15,7 +15,7 @@ import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
-import { providers, type WebhookVisibility } from './external-activity'
+import { isChannel, isTenantChannel, providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { onEventClock, receiptRow, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
@@ -55,7 +55,7 @@ interface TimelineProps {
   readonly onResetTarget?: () => void
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
-  readonly onSelection?: (filters: TimelineFilters) => void
+  readonly onSelection?: (filters: TimelineFilters, messagesOnly: boolean) => void
   readonly onFilter?: (rows: readonly TimelineCall[]) => void
 }
 
@@ -298,11 +298,6 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       if (!target) preferences?.update({ filters: updated })
     }
   }, [sourcesReady, sources, services, keeperNames, filters, target, preferences])
-  // Give the next history slot to the committed picker choice, even if the
-  // list is still rendering. Only retire result reads once their rows leave.
-  useLayoutEffect(() => {
-    onSelection?.({ keepers: filters.keepers, services: filters.services })
-  }, [filters.keepers, filters.services, onSelection])
   const later = useDeferredValue(filters)
   const visibility = preferences?.view.webhooks
   const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
@@ -407,7 +402,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const { group, service, account } = scope ?? rememberedScope(key) ?? {}
     // A saved filter identifies an alias. It does not authorize an account.
     const choice = account && changes?.choices.get(serviceKey(account))
-    const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
+    const channel = group === 'tenant' && isTenantChannel(service)
     const label = scope ? scopeName(scope, services) : choice && account
       ? scopeName(connectionAccountScope(account.keeper, account.provider, account.account), services)
       : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
@@ -417,14 +412,22 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || receiptOutcomes.has(filters.outcome))
-  const canPageReceipts = moreReceipts && canMatchReceipts
-    && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
-    && (!pickedScopes.length || pickedScopes.some(s => s.channel || s.webhook))
-  const onlyWebhooks = canMatchReceipts && !directWebhook
-    && (!filters.tool || filters.tool.startsWith('receipt:webhook_'))
+  const webhookOperation = filters.tool?.startsWith('receipt:webhook_')
+  const canMatchChannels = canMatchReceipts && !webhookOperation
+    && (!filters.services?.length || filters.services.some(isChannel))
+    && (!pickedScopes.length || pickedScopes.some(s => s.channel))
+  const canMatchWebhooks = canMatchReceipts && (!filters.tool || webhookOperation)
     && (!filters.services?.length || filters.services.includes('webhook'))
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
+  const canPageReceipts = moreReceipts && (canMatchChannels || canMatchWebhooks)
+  const onlyWebhooks = !directWebhook && canMatchWebhooks
     && (filters.services?.length === 1 || (pickedScopes.length > 0 && pickedScopes.every(s => s.webhook)))
+  // The next tool and receipt reads follow the committed selection, even
+  // when the deferred list still shows the preceding filter.
+  const messagesOnly = canMatchChannels && !canMatchWebhooks
+  useLayoutEffect(() => {
+    onSelection?.({ keepers: filters.keepers, services: filters.services }, messagesOnly)
+  }, [filters.keepers, filters.services, messagesOnly, onSelection])
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'

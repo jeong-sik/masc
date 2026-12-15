@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch } from '../../core/auth'
 import { apiGet } from '../../core/transport'
@@ -30,6 +30,11 @@ export const channels = (Object.keys(providers) as (keyof typeof providers)[])
 
 export function isChannel(id: string): id is Channel {
   return channels.some(channel => channel === id)
+}
+
+// Only these receipt sources record a workspace or server at delivery.
+export function isTenantChannel(service: unknown) {
+  return service === 'slack' || service === 'discord'
 }
 
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
@@ -173,7 +178,7 @@ function decodeReceipt(value: unknown): Receipt {
   if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
-  if (value.tenant_id != null && service !== 'slack' && service !== 'discord') return invalid()
+  if (value.tenant_id != null && !isTenantChannel(service)) return invalid()
   // Do not merge a malformed identifier into another workspace by stripping
   // characters from it. A missing displayable id still leaves a valid receipt.
   const observed = value.tenant_id == null ? null : label(value.tenant_id)
@@ -327,26 +332,29 @@ function restart(source: string): History {
   return { ...firstPage(source), pending: null, failed: { before: null } }
 }
 
-// The URL of the first page identifies the entire cursor chain. Direct
-// links and normal Webhook visibility are mutually exclusive on the wire.
-export function useExternalActivity(view: ReceiptSource = 'all', personal = false) {
-  const base = activityPath(personal)
-  const fromId = typeof view === 'string' ? null : view.fromId
+function withCursor(path: string, before?: string | null) {
+  return before ? path + (path.includes('?') ? '&' : '?') + new URLSearchParams({ before }) : path
+}
+
+// The first request identifies the cursor chain. A null view retires the
+// additional channel read as soon as the filter or main page changes.
+export function useExternalActivity(view: ReceiptSource | null = 'all', personal = false, start?: Receipt) {
+  const fromId = typeof view === 'string' ? null : view?.fromId ?? null
+  const channelsOnly = view === 'hidden'
   const query = new URLSearchParams()
-  if (typeof view !== 'string') query.set('from_id', view.fromId)
-  else if (view !== 'all') query.set('webhooks', view)
-  const source = base + (query.size ? '?' + query.toString() : '')
+  if (fromId !== null) query.set('from_id', fromId)
+  else if (typeof view === 'string' && view !== 'all') query.set('webhooks', view)
+  const base = activityPath(personal) + (query.size ? '?' + query.toString() : '')
+  const source = view === null ? '' : withCursor(base, start?.id)
   const [history, setHistory] = useState<History>(() => firstPage(source))
   if (history.source !== source) setHistory(firstPage(source))
-  const pending = history.pending
+  const pending = source ? history.pending : null
   useEffect(() => {
     if (!pending) return
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
-    const path = pending.before
-      ? source + (source.includes('?') ? '&' : '?') + new URLSearchParams({ before: pending.before })
-      : source
+    const path = withCursor(base, pending.before ?? start?.id)
     const failed = (discard = false) => {
       if (!current()) return
       setHistory(old => {
@@ -355,9 +363,12 @@ export function useExternalActivity(view: ReceiptSource = 'all', personal = fals
           : { ...old, pending: null, failed: pending }
       })
     }
-    const decode = (raw: unknown) => fromId === null
-      ? { ...decodeActivity(raw), wireSource: null }
-      : decodeLinkedPage(raw)
+    const decode = (raw: unknown) => {
+      if (fromId !== null) return decodeLinkedPage(raw)
+      const page = decodeActivity(raw)
+      if (channelsOnly && page.entries.some(row => row.service === 'webhook')) return invalid()
+      return { ...page, wireSource: null }
+    }
     void apiGet(path, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode })
       .then(result => {
         if (!current()) return
@@ -370,14 +381,16 @@ export function useExternalActivity(view: ReceiptSource = 'all', personal = fals
           if (old.pending !== pending) return old
           const page = result.value
           if (pending.before === null) {
-            if (fromId !== null && page.entries[0]?.id !== fromId) return restart(source)
+            const first = page.entries[0]
+            if (fromId !== null && first?.id !== fromId) return restart(source)
+            if (start && first && (start.id === first.id || !precedes(start, first))) return restart(source)
             return { source, ...page, pending: null, failed: null }
           }
           if (fromId !== null && page.entries.length && page.wireSource !== old.wireSource) return restart(source)
           const seen = new Set(old.entries.map(e => e.id))
           const last = old.entries.at(-1)
           const first = page.entries[0]
-          if (fromId !== null && first && (!last || !precedes(last, first))) return restart(source)
+          if ((fromId !== null || channelsOnly) && first && (!last || !precedes(last, first))) return restart(source)
           if (!last || page.entries.some(entry => entry.ts > last.ts || seen.has(entry.id))) {
             return { ...old, pending: null, failed: pending }
           }
@@ -385,7 +398,7 @@ export function useExternalActivity(view: ReceiptSource = 'all', personal = fals
         })
       }, () => failed())
     return () => controller.abort()
-  }, [pending, source, fromId])
+  }, [pending, source, base, start, fromId, channelsOnly])
 
   const refresh = useCallback(() => setHistory(firstPage(source)), [source])
   const requestMore = useCallback(() => setHistory(old => {
@@ -394,4 +407,19 @@ export function useExternalActivity(view: ReceiptSource = 'all', personal = fals
   }), [])
   const { entries, next, failed } = history
   return { entries, next, pending, failed, requestMore, refresh }
+}
+
+// Webhooks can fill an entire page. Once the reader
+// selects a messenger, continue from the last loaded chat (or the newest
+// chat if none was visible). Keep the mixed page and its cursor for reset.
+export function useTimelineActivity(visibility: WebhookVisibility, personal: boolean, messagesOnly: boolean) {
+  const mixed = useExternalActivity(visibility, personal)
+  const extend = messagesOnly && visibility !== 'hidden' && !!mixed.next && !mixed.failed && !mixed.pending
+    && mixed.entries.some(row => row.service === 'webhook')
+  const lastChat = useMemo(() => extend ? mixed.entries.filter(row => isChannel(row.service)).at(-1) : undefined,
+    [extend, mixed.entries])
+  const older = useExternalActivity(extend ? 'hidden' : null, personal, lastChat)
+  const entries = useMemo(() => extend ? [...mixed.entries, ...older.entries] : mixed.entries,
+    [extend, mixed.entries, older.entries])
+  return extend ? { ...older, entries, refresh: mixed.refresh } : mixed
 }

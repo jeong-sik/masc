@@ -336,6 +336,11 @@ For CloudEvents this view uses receipt time even when the timeline shows
 the event's occurrence time. **내 타임라인으로** restores your saved filters
 and Webhook visibility.
 
+When you follow a messenger's **타임라인** link or filter for a messenger,
+MASC reads past a page of Webhooks to find earlier chat activity. This also
+works for a saved Slack workspace or Discord server. Clear the filter to
+resume the original list.
+
 | Question | Where to look |
 |---|---|
 | Can the bot authenticate? | An administrator with write access can choose **봇 계정 점검** in Discord, Slack or Telegram. In Slack select the shared app or a dedicated bot first. Check the actual delivery history separately for a specific channel. |

@@ -44,7 +44,7 @@ export function radioVoiceCandidate(instance: LaneAddonInstanceRow) {
 export function radioStudioCandidate(instance: LaneAddonInstanceRow) {
   const tools = instance.package?.exported_tools
   return radioVoiceCandidate(instance) && isStringArray(tools)
-    && tools.includes('radio_studio_cue') && tools.includes('radio_studio_turn')
+    && tools.includes('radio_studio_cue') && tools.includes('radio_studio_turn') && tools.includes('radio_studio_review')
 }
 
 function sameOrigin() {

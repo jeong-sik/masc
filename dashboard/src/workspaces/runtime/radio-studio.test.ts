@@ -12,8 +12,9 @@ const second: StudioTurn = {
   backchannel: { text: '와.', at_ms: 1 },
 }
 const active: StudioState = {
+  review: { mode: 'direct' }, reviews: [], before_review: null,
   revision: 'd'.repeat(64), studio_id: 'e'.repeat(64), topic: '공연장', handoff: true,
-  pending: { role: 'field', delivery_id: 'f'.repeat(64), state: 'pending' },
+  pending: { role: 'field', task: 'contribute', delivery_id: 'f'.repeat(64), state: 'pending' },
   ports: [port], next_after_role: 'field', turns: [second], before: 2,
 }
 
@@ -150,4 +151,22 @@ it('mixes at the requested offset, supports local cue removal and never sends an
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('loads earlier editorial decisions separately from approved audio and rejects stale pages', () => {
+  const feedback = { ...first, previous_id: null, redirect_role: null, redirect_turn_id: null, reviewer: 'copy', verdict: 'revise', feedback: '다시', turn_id: null } as const
+  const accepted = { ...feedback, id: 2, previous_id: 1, verdict: 'approve', feedback: '답이 나왔어요.', turn_id: 1 } as const
+  const current: StudioState = { ...active, review: { mode: 'independent', role: 'editor' },
+    reviews: [accepted], before_review: 2 }
+  const page = { ...current, reviews: [feedback], before_review: null }
+  const query = { action: 'status', before_review: 2 } as const
+  const appended = updateStudio(current, query, page)
+  expect(appended.reviews).toEqual([accepted, feedback])
+  expect(appended.turns).toEqual(current.turns)
+  expect(() => updateStudio(current, query, { ...page, revision: '6'.repeat(64) })).toThrow()
+  expect(() => updateStudio(appended, query, page)).toThrow()
+  expect(() => parseStudio({ ...current, reviews: [{ ...accepted, reviewer: first.actor }] })).toThrow()
+  expect(() => parseStudio({ ...current, reviews: [{ ...accepted, redirect_turn_id: 1 }] })).toThrow()
+  const redirect = { ...feedback, verdict: 'redirect', redirect_role: 'host', redirect_turn_id: 1 }
+  expect(parseStudio({ ...page, reviews: [redirect] }).reviews[0]).toEqual(redirect)
 })

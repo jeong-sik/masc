@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowRight, Cable, RotateCw, Square } from 'lucide-react'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
-import { updateStudio, type StudioCommand, type StudioState } from './radio-studio'
+import { updateStudio, type StudioCommand, type StudioPlan, type StudioState } from './radio-studio'
 import { StudioPlayer } from './radio-studio-player'
 import type { RadioVoices, RadioVoiceSession } from './radio-voices'
 import './addon-radio-studio.css'
@@ -39,13 +39,47 @@ function Ports({ ports }: Pick<StudioState, 'ports'>) {
   `
 }
 
+const assignment = { contribute: '참여 요청', review: '검수 요청', revise: '수정 요청', redirect: '검수자 초대' }
+const verdict = { approve: '승인', revise: '수정 요청', redirect: '다른 역할에 요청', hold: '보류', withdrawn: '중단' }
+const direct = ':direct' // outside the role slug grammar
+
+function ReviewLog({ state }: { state: StudioState }) {
+  const plan = state.review
+  if (plan?.mode === 'direct') return html`<p className="rv-hint">검수 없이 청음하는 기획입니다.</p>`
+  const label = (role: string) => state.ports.find(port => port.role === role)?.label ?? role
+  return html`
+    ${!plan && html`<p role="status">검수 방식을 확인할 수 없어 합성과 재초대를 중지했습니다. 기록을 확인한 뒤 기획을 지우고 새로 시작하세요.</p>`}
+    <details className="rs-reviews">
+      <summary>검수 기록${plan && ' · ' + label(plan.role)}</summary>
+      <p className="rv-hint">승인된 응답만 참여 기록에 남습니다. 다른 역할에 답을 요청하면 기획이나 채택된 발언을 지정해 보냅니다. 검수 의견은 읽어 주지 않습니다.</p>
+      <ol className="rs-turns" aria-label="검수 기록">
+        ${state.reviews.map(row => html`
+          <li key=${row.id}>
+            <div>
+              <strong>#${row.id} ${row.actor}</strong>
+              ${choice[row.decision]} · ${row.next_role ? '초대 제안 → ' + label(row.next_role) : '마무리 제안'}
+              ${row.previous_id && html`<small>#${row.previous_id} 후속</small>`}
+              <span>${row.reviewer} ${row.verdict ? verdict[row.verdict] : '검수 대기'}
+                ${row.redirect_role && ' → ' + label(row.redirect_role)}</span>
+              ${row.redirect_role && html`<small>${row.redirect_turn_id ? '참여 기록 #' + row.redirect_turn_id : '기획 원문'}에 대한 답 요청</small>`}
+            </div>
+            ${row.text && html`<p>${row.text}</p>`}
+            ${row.backchannel && html`<small>맞장구 · ${row.backchannel.text}</small>`}
+            ${row.reviewer && html`<p className="rv-hint">검수 의견 · ${row.feedback ?? '기록 없음'}</p>`}
+          </li>
+        `)}
+      </ol>
+    </details>
+  `
+}
+
 function Transcript({ state }: { state: StudioState }) {
   const names = new Map(state.ports.map(row => [row.role, row.label]))
   return html`
     <ol className="rs-turns" aria-label="참여 기록">
       ${state.turns.map(turn => html`
         <li key=${turn.id} data-decision=${turn.decision}>
-          <div><strong>${turn.actor}</strong> ${names.get(turn.role) ?? turn.role} · ${choice[turn.decision]}
+          <div><strong>#${turn.id} ${turn.actor}</strong> ${names.get(turn.role) ?? turn.role} · ${choice[turn.decision]}
             ${turn.next_role && html`<span><${ArrowRight} size=${12} /> ${names.get(turn.next_role) ?? turn.next_role}</span>`}
           </div>
           ${turn.backchannel && html`<small>앞 발언 ${turn.backchannel.at_ms} ms 지점 · ${turn.backchannel.text}</small>`}
@@ -60,6 +94,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
   const [state, setState] = useState<StudioState | null>(null)
   const [topic, setTopic] = useState('')
   const [role, setRole] = useState('')
+  const [reviewChoice, setReviewChoice] = useState('')
   const [handoff, setHandoff] = useState(false)
   const [busy, setBusy] = useState(false)
   const [mixing, setMixing] = useState(false)
@@ -69,7 +104,12 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
   const [stopping, setStopping] = useState(false)
   const pending = state?.pending
   const installed = state?.ports.filter(row => row.installed) ?? []
-  const selected = installed.find(port => port.role === role)
+  const reviewer = installed.find(port => port.role === reviewChoice)
+  const review: StudioPlan | null = state?.studio_id ? state.review
+    : reviewer ? { mode: 'independent', role: reviewer.role }
+      : reviewChoice === direct ? { mode: 'direct' } : null
+  const contributors = installed.filter(port => review?.mode !== 'independent' || port.role !== review.role)
+  const selected = contributors.find(port => port.role === role)
   const hasLines = state?.turns.some(t => t.decision === 'speak')
 
   async function send(command: StudioCommand) {
@@ -90,6 +130,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
       if (command.action !== 'status' || (state && state.studio_id !== next.studio_id)) {
         if (command.action !== 'status') setTopic('')
         setRole('')
+        setReviewChoice('')
         setHandoff(false)
       }
     } catch (error) {
@@ -113,9 +154,9 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
   }, [busy, suspended, issue, pending])
 
   function invite() {
-    if (!state || !selected || pending || issue) return
+    if (!state || !selected || !review || pending || issue) return
     const target = { revision: state.revision, role: selected.role, handoff }
-    void send(state.studio_id ? { action: 'invite', ...target } : { action: 'start', topic: topic.trim(), ...target })
+    void send(state.studio_id ? { action: 'invite', ...target } : { action: 'start', topic: topic.trim(), review, ...target })
   }
 
   return html`
@@ -139,9 +180,14 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
             onClick=${() => void send({ action: 'status', after_role: state.next_after_role! })}>다음 역할 불러오기</button>
         `}
         ${state.topic && html`<div className="rs-topic"><small>이번 기획</small><p>${state.topic}</p></div>`}
+        ${state.studio_id && html`<${ReviewLog} state=${state} />`}
+        ${state.before_review !== null && html`
+          <button type="button" disabled=${busy || mixing || !!issue}
+            onClick=${() => void send({ action: 'status', before_review: state.before_review! })}>이전 검수 불러오기</button>
+        `}
         ${pending && state.studio_id && html`
           <div className="rs-waiting">
-            <div role="status"><strong>${state.ports.find(row => row.role === pending.role)?.label ?? pending.role}</strong>
+            <div role="status"><strong>${assignment[pending.task]} · ${state.ports.find(row => row.role === pending.role)?.label ?? pending.role}</strong>
               <p>${invitation[pending.state]}</p>
             </div>
             <button type="button" disabled=${stopping} onClick=${() => void send({ action: 'stop', studio_id: state.studio_id! })}>
@@ -155,21 +201,38 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
             onClick=${() => void send({ action: 'status', before: state.before! })}>이전 기록 불러오기</button>
         `}
         ${state.turns.length > 0 && html`<${Transcript} state=${state} />`}
-        ${!pending && hasLines && (state.before !== null ? html`<p className="rv-hint">이전 기록을 모두 불러오면 대화를 합성할 수 있습니다.</p>`
+        ${state.review && !pending && hasLines && (state.before !== null ? html`<p className="rv-hint">이전 기록을 모두 불러오면 대화를 합성할 수 있습니다.</p>`
           : !catalog || voiceBlocked ? html`<p className="rv-hint">목소리 설정에서 저장과 미리듣기를 마친 후 청음할 수 있습니다.</p>`
           : html`<${StudioPlayer} key=${state.revision + catalog.revision} catalog=${catalog} session=${session}
               revision=${state.revision} turns=${state.turns} suspended=${suspended} disabled=${busy || !!issue || erase} onBusy=${setMixing} />`)}
-        ${!pending && installed.length > 0 && html`
+        ${!pending && (!state.studio_id || state.review) && installed.length > 0 && html`
           <fieldset className="rv-form rs-direct" disabled=${busy || mixing || !!issue || erase}>
             ${!state.studio_id && html`<label>기획과 주제
               <textarea rows=${3} maxLength=${600} value=${topic} placeholder="무엇이 궁금한가요? 누구의 관점을 듣고 무엇을 알게 되면 마칠지 적어 주세요."
                 onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => setTopic(e.currentTarget.value)} />
             </label>`}
+            ${!state.studio_id && html`
+              <label>검수 방식
+                <select aria-label="검수 방식" value=${review ? reviewChoice : ''}
+                  onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                    const value = e.currentTarget.value
+                    setReviewChoice(value)
+                    if (value === role) setRole('')
+                  }}>
+                  <option value="">독립 검수 역할을 선택하세요</option>
+                  ${installed.map(row => html`<option key=${row.role} value=${row.role}>${row.label} · ${row.role}</option>`)}
+                  <option value=${direct}>검수 없이 바로 청음</option>
+                </select>
+              </label>
+              <p className="rv-hint">${review?.mode === 'direct'
+                ? '반복이나 빠진 답을 검토하지 않고 바로 기록합니다.'
+                : '검수 역할을 별도 Keeper에게 연결하세요. 검수자가 승인하거나 수정 요청, 다른 역할에 질문 전달, 보류를 선택합니다. 검수와 재작성에도 모델 비용이 들 수 있습니다.'}</p>
+            `}
             <label>초대할 역할
               <select aria-label="초대할 역할" value=${selected?.role ?? ''}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => setRole(e.currentTarget.value)}>
                 <option value="">역할 선택</option>
-                ${installed.map(row => html`<option key=${row.role} value=${row.role}>${row.label} · ${row.role}</option>`)}
+                ${contributors.map(row => html`<option key=${row.role} value=${row.role}>${row.label} · ${row.role}</option>`)}
               </select>
             </label>
             ${selected && html`<code>${selected.output}</code>`}
@@ -180,7 +243,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
             <div className="rv-actions">
               <p className="rv-hint">${handoff ? '배선하지 않은 역할도 초대할 수 있습니다. 모든 역할의 연결을 확인하세요. 중단하거나 대화가 끝날 때까지 호출 비용이 누적될 수 있습니다.'
                 : '초대받은 Keeper의 모델 호출 비용이 발생할 수 있습니다.'}</p>
-              <button type="button" className="rv-save" onClick=${invite} disabled=${!selected || (!state.studio_id && !topic.trim())}>
+              <button type="button" className="rv-save" onClick=${invite} disabled=${!selected || !review || (!state.studio_id && !topic.trim())}>
                 ${state.studio_id ? '다음 역할 초대' : '기획 시작'}
               </button>
             </div>

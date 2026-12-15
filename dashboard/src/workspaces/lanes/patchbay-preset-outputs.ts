@@ -167,6 +167,7 @@ export function usePresetOutputs(
         <p>필요한 역할을 추가하고 방송국을 다시 설치하세요. 직접 만든 역할도 연결할 수 있습니다.</p>
         <pre>${stationExample(binding.slots)}</pre>
         <p>패치를 켜고 <a href=${'#' + ROUTE.lanesAddons}>Add-ons</a> → 방송국 → 비공개 청음실에서 기획을 시작하세요.
+          검수할 역할은 출연자와 다른 Keeper에 연결하고 청음실의 검수 방식에서 해당 역할을 고르세요.
           응답이 끝나면 동의한 발언을 대화 합성으로 청음 믹서에서 들을 수 있습니다.</p>
       </details>
     </section>

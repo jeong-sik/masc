@@ -1289,16 +1289,22 @@ writes to the programme queue.
    ```
 
 4. In the brief, describe what you want to find out, whose perspective would help and
-   what would resolve the question. Each Keeper interprets that brief. A model may repeat
-   itself or keep inviting others. Choose a starting role and press **기획 시작**. The operator tool
+   what would resolve the question. Each Keeper interprets that brief. The Keeper's own
+   instructions can describe the tastes, evidence and experiences that shape their views.
+   Keep the group's instructions about the work. Choose a separate editor role under
+   **검수 방식**, then the starting role, and press **기획 시작**. The operator tool
    `radio_studio` supports `status`, `start`, `invite`, `stop` and `clear`. Use the current
    `revision` for edits and `studio_id` for stop. Each manual invitation has a fresh stop
    handle. To change an outstanding invitation, stop it and invite again after rewiring.
    The operator chooses the next role by default. Enabling `handoff` lets recipients
    keep inviting roles until they finish or the operator selects **초대 중단**.
-   Every installed role can be offered. Check that each output has a cable and a recipient
+   All installed roles except the editor can be invited. Check that each output has a cable and a recipient
    before enabling handoff. Closing the page leaves invitations active and further Keeper
    calls can incur charges.
+   Start requires an explicit `review` object, either `{"mode":"independent","role":"check"}`
+   (replace `check` with any installed reviewer role) or `{"mode":"direct"}` for unreviewed
+   audition. Keep reviewers and contributors on separate Keepers. The choice lasts until clear.
+   A model can repeat itself or misjudge when to stop. Review and revision also incur calls.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
    The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
@@ -1315,6 +1321,23 @@ writes to the programme queue.
    when handoff is disabled, send `finish` and omit `next_role`. A missing or inconsistent choice
    leaves the invitation open without recording anything. Neither the wording nor the number of
    turns determines who is invited.
+   With independent review, `awaiting_review` is a proposal ID. The review recipient reads
+   `task=review`, the proposal, earlier accepted turns, the brief and previous feedback, then
+   calls `radio_studio_review` with that event ID, the proposal ID, a verdict and `feedback`.
+   `listening_order` pairs the last accepted speech and the proposed speech with each speaker.
+   Explain what the listener gains when approving. Only `approve` commits the contribution
+   and its proposed next invitation together. `revise` wakes the original role again.
+   A group may select a different Keeper.
+   The new recipient reads `task=revise`, submits their own choice and consents again for speech.
+   A pass cannot be sent back for revision. When handoff is enabled, `redirect` lets the
+   editor ask a different contributor via `redirect_role`. Specify `redirect_turn_id` for an
+   accepted spoken turn or omit it for the brief. The recipient reads `editor_request.text`
+   from that shared source. The rejected proposal and `feedback` stay private to the review.
+   The new answer returns to review. To stop without
+   accepting the proposal, use `hold` and explain the decision in `feedback`. The operator
+   can later invite a role manually. A reviewer cannot edit or self-approve. Rejected material stays out of
+   playback. **검수 기록** shows drafts and feedback, paged with `before_review`.
+   Stop withdraws a pending submission. Clear removes the take and review history together.
 6. After invitations settle, load earlier entries and assign any missing voice profiles for
    this audition. **대화 합성** renders the consented lines. It uses the first available route
    in each saved plan, asks before using potentially paid routes and stops on failure.

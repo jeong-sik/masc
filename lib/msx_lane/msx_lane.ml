@@ -1433,8 +1433,8 @@ let pinned_core_source_digest = "8e860f777bd8b574bda51610dd24f7b3"
    This is the build-time identity of the core a pinned build links, recorded
    so a vendor/pin build — which has no [.git] for [Msx_core_identity] to ask —
    still names the exact commit. Bump together with the script and with
-   [pinned_core_source_digest]; a SHA bumped alone turns the provenance test
-   red naming the new digest. *)
+   [pinned_core_source_digest]; nothing checks that this constant matches the
+   script. *)
 let pinned_core_commit = "024fa834cfc454f7e79b0baa0c72dab08e8f03dc"
 
 (* The exact commit of the linked core, when this build can establish it:

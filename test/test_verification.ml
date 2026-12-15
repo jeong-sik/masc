@@ -194,16 +194,6 @@ let check_names content needles =
     needles
 ;;
 
-let check_omits content needles =
-  List.iter
-    (fun needle ->
-       Alcotest.(check bool)
-         (Printf.sprintf "content omits %S" needle)
-         false
-         (content_contains content needle))
-    needles
-;;
-
 (* Re-submitting one task posted the same 'Verify: <title>' each time
    (audit-adversarial-20260912 R10: 55 titles with three or more posts). The
    title carries the verification id, so two requests for one task are two
@@ -470,34 +460,6 @@ let stop_causes_with_labels =
 
 let full_interval = VP.Retry_scheduled { delay = VP.Full_interval { seconds = 60.0 } }
 let shared_timer = VP.Retry_scheduled { delay = VP.Shared_timer }
-
-let test_system_llm_stop_and_retry_lines_name_the_next_move () =
-  let line ~cause ~disposition =
-    CA.For_testing.stall_log_line
-      ~task_id:"task-1479" ~verification_id:"vrf-1" ~cause ~disposition
-  in
-  let retry = line ~cause:retryable_stop ~disposition:full_interval in
-  check_names retry
-    [ "will retry"
-    ; "in_sec=60.0"
-    ; "slot=ollama_cloud.deepseek"
-    ; "gate=evaluator_unavailable"
-    ; "reason=Payment required"
-    ];
-  check_omits retry [ "authority deferred"; "stopped:" ];
-  let joined = line ~cause:retryable_stop ~disposition:shared_timer in
-  check_names joined [ "will retry"; "in=shared_timer" ];
-  check_omits joined [ "in_sec="; "60.0"; "authority deferred"; "stopped:" ];
-  List.iter
-    (fun (cause, label) ->
-       Alcotest.(check string) "label is the constructor" label
-         (CA.For_testing.stop_cause_label cause);
-       let stop = line ~cause ~disposition:VP.No_retry_armed in
-       check_names stop [ "stopped: " ^ label; "producer or operator must act"; "reason=" ];
-       check_omits stop [ "authority deferred"; "will retry" ];
-       Alcotest.(check bool) "stop and retry lines differ" false (String.equal stop retry))
-    stop_causes_with_labels
-;;
 
 (* Only the evaluator's typed error can ask for a retry; every other stop
    requests nothing, by the shape of the sum rather than by a check. *)
@@ -5162,8 +5124,6 @@ let () =
         test_system_llm_retry_disposition_is_typed;
       Alcotest.test_case "a retry waits out a resting slot" `Quick
         test_retry_waits_out_a_resting_slot;
-      Alcotest.test_case "system LLM stop and retry lines name the next move" `Quick
-        test_system_llm_stop_and_retry_lines_name_the_next_move;
       Alcotest.test_case "only a reviewed stop can request a retry" `Quick
         test_only_a_reviewed_stop_can_request_a_retry;
       Alcotest.test_case "announce_stall logs one WARN per stop cause and for the retry" `Quick

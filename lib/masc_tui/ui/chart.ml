@@ -56,8 +56,6 @@ module Gradient = struct
     | Ai_flow
     | Semantic_fixed of Theme.status_token
 
-  let violet = Ai_flow
-
   let sample_rgb theme grad ratio =
     match grad with
     | Thermal -> Theme.gradient_sample theme Theme.Thermal ratio

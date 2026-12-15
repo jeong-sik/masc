@@ -24,8 +24,7 @@ let check = Alcotest.check
 let str = Alcotest.string
 
 (* The Keeper name here is deliberately not a word: an ordinary one
-   eventually picks a live Keeper's, which is what
-   test/fixtures/concrete-keeper-identities.txt exists to stop. *)
+   eventually picks a live Keeper's. *)
 let keeper_name = "identity-gate-fixture"
 
 let declaration =

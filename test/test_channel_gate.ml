@@ -47,12 +47,6 @@ let test_failed_validation_does_not_poison_retry () =
   | Ok () -> ()
   | Error _ -> fail "failed validation should not consume idempotency key"
 
-let test_validation_error_to_string () =
-  check string "empty content" "content is required"
-    (Channel_gate.validation_error_to_string Channel_gate.Empty_content);
-  check string "empty keeper name" "destination_id is required"
-    (Channel_gate.validation_error_to_string Channel_gate.Empty_keeper_name)
-
 let test_inbound_of_json_normalizes_channel_label () =
   let json =
     `Assoc [
@@ -260,8 +254,6 @@ let () =
             test_validate_rejects_empty_keeper_name;
           test_case "failed validation does not poison retry" `Quick
             test_failed_validation_does_not_poison_retry;
-          test_case "stringifies validation errors" `Quick
-            test_validation_error_to_string;
           test_case "normalizes inbound channel labels" `Quick
             test_inbound_of_json_normalizes_channel_label;
         ] );

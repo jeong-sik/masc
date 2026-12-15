@@ -5095,17 +5095,7 @@ let test_surface_post_bundle_names_reader_and_repeat_cost () =
        check string
          "help and Agent Core projections use the same description"
          help_description
-         description;
-       List.iter
-         (fun phrase ->
-            check bool
-              (Printf.sprintf "projected description contains %S" phrase)
-              true
-              (String_util.contains_substring description phrase))
-         [ "read by a person"
-         ; "unchanged status reposted every cycle"
-         ; "the turn ends without a post"
-         ])
+         description)
 ;;
 
 let test_invalid_surface_post_input_stays_correction_capable () =

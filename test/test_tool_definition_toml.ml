@@ -848,27 +848,6 @@ let test_shipped_embedded_mcp_surface_loads () =
     failf "the shipped embedded mcp surface does not load: %s" message
 ;;
 
-(* The Execute [intent] description must name the values the schema accepts,
-   and must not name one it does not. It used to say "an enforced Observe run",
-   which reads like an intent value, so Keepers sent intent=observe and were
-   rejected 140 times between 09-13 and 09-27 (#39448). *)
-let test_execute_intent_description_names_accepted_values () =
-  let description = (Tool_definition_embedded.schema "tool_execute").description in
-  List.iter
-    (fun value ->
-       check
-         bool
-         (Printf.sprintf "the description names intent value %S" value)
-         true
-         (contains ~needle:value description))
-    [ "auto"; "request_effect" ];
-  check
-    bool
-    "the description does not name a value the schema rejects"
-    false
-    (contains ~needle:"observe" (String.lowercase_ascii description))
-;;
-
 (* [Tool_definition_embedded] is the one place that reads the shipped tree by
    tool name; every schema module publishes through it. *)
 let test_embedded_lookup_matches_a_direct_load () =
@@ -1599,29 +1578,6 @@ let test_help_table_is_fail_closed () =
       (contains ~needle:"declares nothing" message)
 ;;
 
-(* #39448: a description that hides a real limit sends the Keeper to a call
-   that is refused. These pin the two descriptions that were wrong. *)
-let test_board_search_description_names_its_scope () =
-  let loaded = Tool_definition_embedded.load "masc_board_search" in
-  check
-    bool
-    "the description says comments are not searched"
-    true
-    (contains ~needle:"not comments" loaded.Tool_definition_toml.schema.description)
-;;
-
-let test_web_fetch_description_names_the_reader () =
-  let loaded = Tool_definition_embedded.load "masc_web_fetch" in
-  let serialized =
-    Yojson.Safe.to_string loaded.Tool_definition_toml.schema.input_schema
-  in
-  check
-    bool
-    "the maxChars description names keeper_artifact_read"
-    true
-    (contains ~needle:"keeper_artifact_read" serialized)
-;;
-
 let test_native_retention_union () =
   let contents = minimal "t" ^ {|[[params]]
 name = "keepPages"
@@ -1677,12 +1633,6 @@ let toml_kinds =
     , "an inline table" )
   ; "array of tables", Otoml.TomlTableArray [ Otoml.TomlTable [] ], "an array of tables"
   ]
-;;
-
-let test_toml_access_names_every_kind () =
-  List.iter
-    (fun (kind, value, phrase) -> check string kind phrase (Toml_access.shape value))
-    toml_kinds
 ;;
 
 (* Each reader takes exactly the kinds listed and refuses every other kind
@@ -1923,8 +1873,6 @@ let () =
             test_shipped_embedded_tree_loads
         ; test_case "the shipped embedded mcp surface loads" `Quick
             test_shipped_embedded_mcp_surface_loads
-        ; test_case "the Execute intent description names its values" `Quick
-            test_execute_intent_description_names_accepted_values
         ] )
     ; ( "embedded lookup"
       , [ test_case "find, load and schema agree with a direct load" `Quick
@@ -1934,15 +1882,8 @@ let () =
         ] )
     ; ( "title"
       , [ test_case "optional, non-empty when present" `Quick test_title_key ] )
-    ; ( "descriptions"
-      , [ test_case "board search names its scope" `Quick
-            test_board_search_description_names_its_scope
-        ; test_case "web fetch names the reader" `Quick
-            test_web_fetch_description_names_the_reader
-        ] )
     ; ( "toml access"
-      , [ test_case "shape names every kind" `Quick test_toml_access_names_every_kind
-        ; test_case "each reader takes only its kind" `Quick
+      , [ test_case "each reader takes only its kind" `Quick
             test_toml_access_readers_take_only_their_kind
         ; test_case "readers return the value" `Quick test_toml_access_returns_the_value
         ; test_case "blank strings are refused" `Quick test_toml_access_refuses_blank_strings

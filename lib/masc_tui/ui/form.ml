@@ -137,18 +137,6 @@ let equal_field_value a b =
     _ ->
       false
 
-let strip_key_prefix ~prefix key =
-  let plen = String.length prefix in
-  if plen = 0 then key
-  else
-    let with_dot =
-      if Char.equal prefix.[plen - 1] '.' then prefix else prefix ^ "."
-    in
-    let dlen = String.length with_dot in
-    if String.starts_with ~prefix:with_dot key && String.length key > dlen then
-      String.sub key dlen (String.length key - dlen)
-    else key
-
 let make_field ~key ~label ?help ?(provenance = Prov_default)
     ?(reload_scope = Hot_reload) ?(validators = []) ?(read_only = false) value =
   {

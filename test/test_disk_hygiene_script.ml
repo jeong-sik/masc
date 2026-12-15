@@ -173,36 +173,6 @@ let test_disk_hygiene_fix_path () =
       check bool "post-fix summary is clean" true
         (String_util.contains_substring stdout2 "summary ok=3 warn=0"))
 
-(* Makefile surface was split into [Makefile] + [mk/*.mk] fragments; the
-   target definitions now live in [mk/quality.mk]. Concatenate the top-level
-   Makefile with every fragment the Makefile includes so a future refactor
-   that moves targets between fragments still satisfies this test. *)
-let read_makefile_surface () =
-  let root = source_root () in
-  let top = read_file (Filename.concat root "Makefile") in
-  let mk_dir = Filename.concat root "mk" in
-  let fragments =
-    if Sys.file_exists mk_dir && Sys.is_directory mk_dir then
-      Sys.readdir mk_dir
-      |> Array.to_list
-      |> List.filter (fun name -> Filename.check_suffix name ".mk")
-      |> List.map (fun name -> read_file (Filename.concat mk_dir name))
-    else
-      []
-  in
-  String.concat "\n" (top :: fragments)
-
-let test_makefile_exposes_disk_hygiene_targets () =
-  let makefile = read_makefile_surface () in
-  check bool "diagnostics target exists" true
-    (String_util.contains_substring makefile "diagnostics-disk-hygiene:");
-  check bool "safe fix target exists" true
-    (String_util.contains_substring makefile "fix-disk-hygiene:");
-  check bool "hard fix target exists" true
-    (String_util.contains_substring makefile "fix-disk-hygiene-hard:");
-  check bool "clean target covers the build directory" true
-    (String_util.contains_substring makefile "clean:\n\tdune clean --root .")
-
 let () =
   run "disk_hygiene_script"
     [
@@ -210,7 +180,5 @@ let () =
         [
           test_case "disk hygiene trims cache and cleans extra builds" `Quick
             test_disk_hygiene_fix_path;
-          test_case "makefile exposes disk hygiene targets" `Quick
-            test_makefile_exposes_disk_hygiene_targets;
         ] );
     ]

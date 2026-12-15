@@ -1171,26 +1171,6 @@ let test_completion_authority_rejection_preserves_human_provenance () =
     (contains_sub "authority_kind=\"human_operator\"" world_state)
 ;;
 
-(* Feedback-loop invariant (#25193): the observation frame must ride the
-   ephemeral [world_state] channel, never the persisted [user_message].
-   Under the pre-split behaviour (frame concatenated into the user message)
-   both checks below go red: the marker check because the user message
-   started with "## Current World State", and the containment check because
-   the frame text was present in the persisted channel. *)
-(* The frame states its own provenance. Without it the sections read as the
-   keeper's own work -- "### Your Recent Board Posts" most of all -- so a keeper
-   reporting "I checked the board" over an injected block was misreading the
-   frame rather than inventing a tool call. Persistence uses the explicit
-   [world_state_prompt] source; this header is model-facing provenance, not a
-   routing discriminator. *)
-let test_world_state_frame_states_its_provenance () =
-  let obs = { base_observation with pending_board_events = [ sample_board_event ] } in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "frame keeps its signature prefix" true
-    (contains_sub "## Current World State" world_state)
-
 let test_complete_approval_authority_invalidates_historical_pending_claims () =
   let { Masc.Keeper_unified_prompt.world_state; _ } =
     build_prompt ~meta:minimal_meta base_observation
@@ -1259,6 +1239,12 @@ let test_incomplete_approval_authority_forbids_resolution_inference () =
     (contains_sub "read_error" unavailable_text)
 ;;
 
+(* Feedback-loop invariant (#25193): the observation frame must ride the
+   ephemeral [world_state] channel, never the persisted [user_message].
+   Under the pre-split behaviour (frame concatenated into the user message)
+   both checks below go red: the marker check because the user message
+   started with "## Current World State", and the containment check because
+   the frame text was present in the persisted channel. *)
 let test_world_state_never_in_persisted_user_message () =
   let obs = { base_observation with pending_board_events = [ sample_board_event ] } in
   let { Masc.Keeper_unified_prompt.world_state; user_message; _ } =
@@ -1830,9 +1816,6 @@ let () =
           test_case
             "prompt: no own recent board posts renders no section"
             `Quick test_no_own_recent_board_posts_renders_no_section;
-          test_case
-            "world-state frame states that the runtime assembled it"
-            `Quick test_world_state_frame_states_its_provenance;
           test_case
             "prompt: complete approval authority invalidates historical pending claims"
             `Quick

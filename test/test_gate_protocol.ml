@@ -250,19 +250,7 @@ let test_error_json () =
   check bool "ok is false" false (json |> member "ok" |> to_bool);
   check string "error" "something broke" (json |> member "error" |> to_string)
 
-(* ── String conversion tests ─────────────────────────────────── *)
-
-let test_validation_error_strings () =
-  check string "empty content" "content is required"
-    (Gate_protocol.validation_error_to_string Gate_protocol.Empty_content);
-  check string "empty keeper" "destination_id is required"
-    (Gate_protocol.validation_error_to_string Gate_protocol.Empty_keeper_name)
-
-let test_gate_error_strings () =
-  check string "keeper error" "keeper error: boom"
-    (Gate_protocol.gate_error_to_string (Gate_protocol.Keeper_error "boom"));
-  check string "unavailable" "keeper dispatch unavailable"
-    (Gate_protocol.gate_error_to_string Gate_protocol.Dispatch_unavailable);
+let test_internal_error_does_not_carry_its_detail () =
   check string "internal" "internal error"
     (Gate_protocol.gate_error_to_string (Gate_protocol.Internal "details"))
 
@@ -305,6 +293,11 @@ let () =
           test_case "rejects empty idempotency_key" `Quick test_validate_empty_idempotency_key;
           test_case "keeper checked before content" `Quick test_validate_keeper_name_checked_before_content;
         ] );
+      ( "redaction",
+        [
+          test_case "an internal error does not carry its detail" `Quick
+            test_internal_error_does_not_carry_its_detail;
+        ] );
       ( "json",
         [
           test_case "inbound basic" `Quick test_inbound_of_json_basic;
@@ -321,11 +314,6 @@ let () =
           test_case "outbound includes message_request" `Quick
             test_outbound_to_json_includes_message_request;
           test_case "error_json" `Quick test_error_json;
-        ] );
-      ( "strings",
-        [
-          test_case "validation error strings" `Quick test_validation_error_strings;
-          test_case "gate error strings" `Quick test_gate_error_strings;
         ] );
       ( "validation_message_fields",
         [

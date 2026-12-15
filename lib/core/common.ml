@@ -101,8 +101,7 @@ let seeds_into_fresh_config_root rel =
    team imported into this workspace.
 
    Naming a directory instead of a Keeper is deliberate: adding, renaming or
-   removing what ships never edits OCaml source, which
-   [test_ocaml_sources_exclude_declared_concrete_keeper_identities] requires. *)
+   removing what ships never edits OCaml source. *)
 let fresh_config_root_keeper_seed_target rel =
   if String.equal (first_path_segment rel) default_keepers_dirname
      && Filename.check_suffix rel ".toml"

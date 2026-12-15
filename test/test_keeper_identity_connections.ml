@@ -12,8 +12,7 @@
 module Connections = Masc.Graphql_keeper_identity_connections
 module Switch = Masc.Keeper_identity_switch
 
-(* Not a word, so it cannot be a live Keeper's name
-   (test/fixtures/concrete-keeper-identities.txt). *)
+(* Not a word, so it cannot be a live Keeper's name. *)
 let attached_keeper = "acme-daycare"
 let bare_keeper = "acme-nursery"
 let provider_id = "atlassian"

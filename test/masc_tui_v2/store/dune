@@ -157,7 +157,6 @@
   masc_tui_store
   masc_tui_term
   masc_tui_ui
-  masc_tui_screens_core
   yojson
   alcotest))
 

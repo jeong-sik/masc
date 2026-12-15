@@ -100,8 +100,8 @@ let searxng_settings_path config_dir = Filename.concat config_dir searxng_settin
    the image), and those two settings only apply to a direct
    [python searx/webapp.py] run (docs.searxng.org settings/server). Measured
    2026-10-17: the pinned image booted and answered /search on 8080 with
-   neither line present. [scripts/searxng-local.sh] writes the same text; a
-   test pins the two spellings equal. *)
+   neither line present. [scripts/searxng-local.sh] writes the same text:
+   change both together. *)
 let searxng_settings ~secret_key =
   String.concat "\n"
     [ "use_default_settings: true"

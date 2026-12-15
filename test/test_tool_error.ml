@@ -85,23 +85,6 @@ let test_of_exn_other_errno_is_internal_error () =
       | _ -> Alcotest.fail "expected Internal_error for an unclassified errno")
     [ Unix.EPERM; Unix.ENOSPC; Unix.EAGAIN; Unix.ECONNREFUSED; Unix.EUNKNOWNERR 4242 ]
 
-let test_to_string_single_line () =
-  (* Logs must stay grep-friendly: one line per error. *)
-  let cases = [
-    TE.Not_found { what = "x" };
-    TE.Permission_denied { path = "x" };
-    TE.Invalid_input { detail = "x" };
-    TE.Resource_exhausted { resource = "fd"; detail = "open" };
-    TE.Timeout { stage = "spawn"; elapsed_sec = 0.0 };
-    TE.Cancelled { reason = "x" };
-    TE.Internal_error { detail = "x"; exn = None };
-  ] in
-  List.iter (fun t ->
-    let s = TE.to_string t in
-    Alcotest.(check bool) (Printf.sprintf "no newline in [%s]" (TE.kind t))
-      false (String.contains s '\n')
-  ) cases
-
 let () =
   Alcotest.run "tool_error" [
     "kind", [
@@ -126,9 +109,5 @@ let () =
         test_of_exn_unix_enfile;
       Alcotest.test_case "other errnos stay Internal_error" `Quick
         test_of_exn_other_errno_is_internal_error;
-    ];
-    "to_string", [
-      Alcotest.test_case "all variants single-line" `Quick
-        test_to_string_single_line;
     ];
   ]

@@ -394,15 +394,16 @@ dashboard_install_replace() {
                     self.assertEqual(local_build.helper_calls(build), [])
                     self.assertEqual(local_build.addon_calls(prefix), [])
 
-    def test_help_prints_the_usage_block_and_nothing_else(self):
-        result = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stderr, "")
-        lines = result.stdout.splitlines()
-        self.assertTrue(lines[0].startswith("# Usage: scripts/install-local-build.sh"), lines[0])
-        for option in ("--prefix", "--skip-build", "--build-dir",
-                       "--base-path", "--no-browser-addon", "--print-build-targets"):
-            self.assertEqual(sum(line.startswith(f"#   {option} ") for line in lines), 1, option)
+    def test_help_exits_without_installing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = root / "prefix"
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--prefix", str(prefix), "--skip-build", "--help"],
+                env={**os.environ, "HOME": temporary}, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(prefix.exists())
 
     # The architecture is the old shim's, read from its ELF header, and the
     # old shim stays beside the new one as the one previous copy.

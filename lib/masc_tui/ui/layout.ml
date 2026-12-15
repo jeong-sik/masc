@@ -17,12 +17,6 @@ type constraint_ =
   | Min_max of { min : int; max : int; weight : int }
   | Flex of int
 
-type 'a card_slot = {
-  id : 'a;
-  is_empty : bool;
-  constraint_ : constraint_;
-}
-
 let breakpoint_rank = function
   | Wide -> 0
   | Standard -> 1
@@ -323,16 +317,3 @@ let adaptive_split_2 ?(stack_on_compact = true) ?(left_ratio = 0.48)
   match pair with
   | [ a; b ] -> (a, b)
   | _ -> (rect, Rect.empty)
-
-let collapse_empty_cards ?(gap = 0) rect slots =
-  let active, empty =
-    List.partition (fun s -> not s.is_empty) slots
-  in
-  let rects =
-    split_v ~gap rect (List.map (fun s -> s.constraint_) active)
-  in
-  let assigned =
-    List.map2 (fun s r -> (s.id, r)) active rects
-  in
-  let collapsed_ids = List.map (fun s -> s.id) empty in
-  (assigned, collapsed_ids)

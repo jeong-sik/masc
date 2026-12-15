@@ -209,8 +209,6 @@ val collisions : unit -> collision list
 val footer_hints :
   scope_chain:scope list -> max_width:int -> lang:Say.lang -> footer_hint list
 
-val format_footer_line : footer_hint list -> string
-
 val help_entries : scope_chain:scope list -> lang:Say.lang -> help_group list
 val compact_help_entries : scope_chain:scope list -> lang:Say.lang -> help_group list
 val palette_commands : lang:Say.lang -> palette_command list

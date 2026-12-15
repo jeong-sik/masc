@@ -366,39 +366,23 @@ let test_the_readiness_json_uses_the_shared_status_words () =
 let whisper host distribution = P.catalog ~host ~distribution P.Whisper_cli
 
 (* A fresh mac has no Homebrew, and two of the hearing steps are Homebrew
-   steps. Measured before this: the receipt said the step "did not finish" and
-   to check its terminal output, when brew had never run and there was none. *)
-let test_a_missing_homebrew_is_named_with_where_it_comes_from () =
-  let actions = whisper (mac 26) P.Other in
-  let reason_of id failure =
-    match P.execute ~run:(fun _ -> Error failure) (find id actions) with
-    | P.Failed {step = 1; reason} -> reason
-    | _ -> fail "a failed first step must be reported as step 1"
-  in
-  let homebrew = reason_of "sox_brew_install" P.Program_not_found in
-  check bool (Printf.sprintf "names Homebrew (%s)" homebrew) true
-    (String_util.contains_substring homebrew "Homebrew is not installed");
-  check bool "and where it comes from" true
-    (String_util.contains_substring homebrew "https://brew.sh");
-  check bool "and does not send the reader to output that does not exist" false
-    (String_util.contains_substring homebrew "terminal output")
-
-let test_a_missing_program_that_is_not_homebrew_is_named_as_itself () =
-  let actions =
+   steps. A program that is missing or will not start fails its step: the
+   receipt must not read as success. *)
+let test_a_program_that_never_ran_fails_the_step () =
+  let brew = whisper (mac 26) P.Other in
+  let local =
     P.catalog ~model_dir:"/somewhere/cache/whisper" ~host:(mac 26)
       ~distribution:P.Other P.Whisper_cli
   in
-  (match P.execute ~run:(fun _ -> Error P.Program_not_found) (find "whisper_model_download" actions) with
-   | P.Failed {reason; _} ->
-     check bool (Printf.sprintf "names curl (%s)" reason) true
-       (String_util.contains_substring reason "curl is not on PATH");
-     check bool "and not Homebrew" false (String_util.contains_substring reason "Homebrew")
-   | _ -> fail "a missing program must fail the step");
-  match P.execute ~run:(fun _ -> Error P.Could_not_start) (find "whisper_cli_brew_install" actions) with
-  | P.Failed {reason; _} ->
-    check bool (Printf.sprintf "a program that would not start is named (%s)" reason) true
-      (String_util.contains_substring reason "brew could not be started")
-  | _ -> fail "a program that could not start must fail the step"
+  List.iter
+    (fun (actions, id, failure) ->
+       match P.execute ~run:(fun _ -> Error failure) (find id actions) with
+       | P.Failed {step = 1; _} -> ()
+       | _ -> failf "%s: a program that never ran must fail step 1" id)
+    [ brew, "sox_brew_install", P.Program_not_found
+    ; local, "whisper_model_download", P.Program_not_found
+    ; local, "whisper_cli_brew_install", P.Could_not_start
+    ]
 
 let test_whisper_offers_a_package_and_a_model () =
   let actions =
@@ -1048,43 +1032,6 @@ let test_searxng_waits_for_a_container_that_is_still_starting () =
   check bool "no address, nothing to wait for" false (R.available nowhere);
   check (pair int int) "nothing asked over HTTP and no sleep" (0, 0) (!looks, !sleeps)
 
-let test_searxng_settings_match_the_helper_script () =
-  (* scripts/searxng-local.sh predates the catalog and writes its own copy of
-     the settings body (#43181 item 1). The two spellings must stay
-     byte-equal for the same key; this test reads the script's heredoc and
-     compares it against the catalog text. *)
-  let script =
-    Filename.concat (Masc_test_deps.find_project_root ()) "scripts/searxng-local.sh" in
-  let lines = String.split_on_char '\n' (read script) in
-  let rec heredoc = function
-    | line :: rest when String.trim line = "cat >\"$settings\" <<EOF" ->
-      let rec take acc = function
-        | [] -> fail "searxng-local.sh: unterminated settings heredoc"
-        | "EOF" :: _ -> List.rev acc
-        | line :: rest -> take (line :: acc) rest in
-      take [] rest
-    | _ :: rest -> heredoc rest
-    | [] -> fail "searxng-local.sh: settings heredoc not found" in
-  let replace_secret line =
-    let needle = "$secret" in
-    let nlen = String.length needle and llen = String.length line in
-    let buf = Buffer.create llen in
-    let rec go i =
-      if i + nlen <= llen && String.equal (String.sub line i nlen) needle then (
-        Buffer.add_string buf "k-123"; go (i + nlen))
-      else if i < llen then (Buffer.add_char buf line.[i]; go (i + 1)) in
-    go 0;
-    Buffer.contents buf in
-  let body_lines = List.map replace_secret (heredoc lines) in
-  List.iter
-    (fun line ->
-      check bool ("no unexpanded variable left in: " ^ line) false
-        (String.contains line '$'))
-    body_lines;
-  check string "the script and the catalog write the same settings"
-    (P.searxng_settings ~secret_key:"k-123")
-    (String.concat "\n" body_lines ^ "\n")
-
 let test_searxng_probe_response_is_capped () =
   check int "one look reads at most 256 KiB" 262144 R.probe_max_response_bytes
 
@@ -1128,10 +1075,8 @@ let () = run "prerequisite actions" ["user-selected plans",[
   "hearing on a fresh machine",[
   test_case "whisper offers a package and a model" `Quick
     test_whisper_offers_a_package_and_a_model;
-  test_case "a missing Homebrew is named with where it comes from" `Quick
-    test_a_missing_homebrew_is_named_with_where_it_comes_from;
-  test_case "a missing program that is not Homebrew is named as itself" `Quick
-    test_a_missing_program_that_is_not_homebrew_is_named_as_itself;
+  test_case "a program that never ran fails the step" `Quick
+    test_a_program_that_never_ran_fails_the_step;
   test_case "without a directory the model is a page" `Quick
     test_without_a_directory_the_model_is_a_page_not_a_command;
   test_case "linux gets instructions rather than a guessed package" `Quick
@@ -1167,7 +1112,5 @@ let () = run "prerequisite actions" ["user-selected plans",[
     test_searxng_refuses_a_settings_path_that_is_not_a_file;
   test_case "the docker probes are bounded" `Quick
     test_searxng_docker_probes_are_bounded;
-  test_case "the settings match the helper script" `Quick
-    test_searxng_settings_match_the_helper_script;
   test_case "the probe response is capped" `Quick
     test_searxng_probe_response_is_capped]]

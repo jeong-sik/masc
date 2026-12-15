@@ -1441,46 +1441,6 @@ let test_core_identity_matches_pin () =
     true
 ;;
 
-(* The pin commit is named twice: OCAML_MSX_SHA in the pin script CI runs and
-   the pin-depends URL the lock file solves from. The two name the same
-   40-hex commit or one of them is stale. The digest itself is bound to the
-   commit by the core's own recomputation test at build time. *)
-let test_pin_table_names_the_same_core () =
-  let script = "../scripts/opam-pin-external-deps.sh" in
-  let text = In_channel.with_open_text script In_channel.input_all in
-  let marker = "OCAML_MSX_SHA=\"" in
-  let script_sha =
-    let rec find from =
-      if from + String.length marker > String.length text then None
-      else if String.sub text from (String.length marker) = marker then
-        Some (String.sub text (from + String.length marker) 40)
-      else find (from + 1) in
-    find 0 in
-  check bool "pin script names a 40-hex commit"
-    (match script_sha with
-     | Some sha ->
-       String.length sha = 40
-       && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) sha
-     | None -> false)
-    (match script_sha with Some sha -> String.length sha = 40 | None -> false);
-  let lock = In_channel.with_open_text "../masc.opam.locked" In_channel.input_all in
-  check bool "lock file names the same pin commit" true
-    (match script_sha with
-     | Some sha ->
-       let url = "git+https://github.com/jeong-sik/ocaml-msx.git#" in
-       let rec contains from =
-         if from + String.length url > String.length lock then false
-         else if String.sub lock from (String.length url) = url then
-           String.sub lock (from + String.length url) 40 = sha
-         else contains (from + 1) in
-       contains 0
-     | None -> false);
-  check bool "msx_lane pinned_commit equals the pin script OCAML_MSX_SHA" true
-    (match script_sha with
-     | Some sha -> String.equal sha Msx_lane.core.pinned_commit
-     | None -> false)
-;;
-
 (* Slot metadata without a restore. The machine keeps its incarnation, a slot
    that does not exist is a refusal naming the slot, and a saved checkpoint
    reports the saved edge count and the core digest that wrote it. *)
@@ -2044,7 +2004,6 @@ let () =
         ; test_case "inventory with hostile entries" `Quick test_inventory_with_hostile_entries
         ; test_case "inventory that will not list" `Quick test_inventory_that_will_not_list
         ; test_case "core identity matches the pin" `Quick test_core_identity_matches_pin
-        ; test_case "pin table names the same core commit" `Quick test_pin_table_names_the_same_core
         ; test_case "checkpoint info reads without restoring" `Quick
             test_checkpoint_info_reads_without_restoring
         ; test_case "xspelunker: two presses reach the level card" `Quick

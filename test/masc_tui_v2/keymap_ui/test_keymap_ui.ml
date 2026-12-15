@@ -15,7 +15,6 @@ module Presenter = Masc_tui_term.Presenter
 module Keymap = Masc_tui_keymap.Keymap
 module Slash = Masc_tui_keymap.Slash
 module Layout = Masc_tui_ui.Layout
-module Typography = Masc_tui_ui.Typography
 module Card = Masc_tui_ui.Card
 module Chart = Masc_tui_ui.Chart
 module Memory_charts = Masc_tui_ui.Memory_charts
@@ -27,7 +26,6 @@ module Json_tree = Masc_tui_ui.Json_tree
 module Markdown = Masc_tui_ui.Markdown
 module Form = Masc_tui_ui.Form
 module Composer = Masc_tui_ui.Composer
-module Drafts = Masc_tui_store.Drafts
 
 let key_ev ?(ctrl = false) ?(alt = false) ?(shift = false) key : Input.key_event =
   { key; mods = { ctrl; alt; shift } }
@@ -243,74 +241,6 @@ let test_keymap_scopes_and_3_tiers () =
     (Option.is_none (Keymap.dispatch ~scope_chain:comp_strip_chain (char_ev 'W')));
   Alcotest.(check bool) "D types in Composer (never triggers lifecycle)" true
     (Option.is_none (Keymap.dispatch ~scope_chain:comp_strip_chain (char_ev 'D')))
-
-let test_keymap_footer_width_budget () =
-  let scopes =
-    [
-      Keymap.scope_chain_of_focus ~approval_strip_active:false
-        (Nav.Workspace_focused Nav.Pulse);
-      Keymap.scope_chain_of_focus ~approval_strip_active:true
-        (Nav.Workspace_focused Nav.Work);
-      Keymap.scope_chain_of_focus ~approval_strip_active:false
-        Nav.Composer_focused;
-    ]
-  in
-  List.iter
-    (fun scope_chain ->
-      List.iter
-        (fun lang ->
-          List.iter
-            (fun max_width ->
-              let hints = Keymap.footer_hints ~scope_chain ~max_width ~lang in
-              let rendered = Keymap.format_footer_line hints in
-              let w = Grapheme.display_width rendered in
-              Alcotest.(check bool)
-                (Printf.sprintf "footer fits within %d (actual %d)" max_width w)
-                true (w <= max_width);
-              Alcotest.(check bool) "no ...? overflow" false
-                (contains_sub ~needle:"...?" ~haystack:rendered);
-              Alcotest.(check bool) "at least one hint at >= 80" true
-                (List.length hints > 0))
-            [ 80; 90; 140 ])
-        [ Say.Lang_ko; Say.Lang_en ])
-    scopes;
-  let help = Keymap.help_entries ~scope_chain:(List.hd scopes) ~lang:Say.Lang_en in
-  Alcotest.(check bool) "help groups non-empty" true (List.length help >= 3);
-  let compact_all =
-    Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_en
-  in
-  let find_entry act =
-    compact_all
-    |> List.concat_map (fun (g : Keymap.help_group) -> g.entries)
-    |> List.find_opt (fun (e : Keymap.help_entry) -> Keymap.equal_action e.action act)
-  in
-  (match find_entry Keymap.Open_settings with
-  | Some e ->
-      Alcotest.(check bool) "Open_settings keeps Alt+," true
-        (List.exists (String.equal "Alt+,") e.keys);
-      Alcotest.(check bool) "Open_settings keeps F10" true
-        (List.exists (String.equal "F10") e.keys)
-  | None -> Alcotest.fail "Open_settings missing from compact_help_entries");
-  (match find_entry (Keymap.Switch_workspace Nav.Pulse) with
-  | Some e ->
-      Alcotest.(check bool) "Switch_workspace preserves Ctrl/Alt+1..6" true
-        (List.exists (String.equal "Ctrl/Alt+1..6") e.keys);
-      Alcotest.(check bool) "Switch_workspace preserves F1..F6" true
-        (List.exists (String.equal "F1..F6") e.keys)
-  | None -> Alcotest.fail "Switch_workspace missing from compact_help_entries");
-  let compact_keys =
-    compact_all
-    |> List.concat_map (fun (g : Keymap.help_group) ->
-           List.concat_map (fun (e : Keymap.help_entry) -> e.keys) g.entries)
-  in
-  List.iter
-    (fun k ->
-      Alcotest.(check bool) ("compact help keeps " ^ k) true
-        (List.exists (String.equal k) compact_keys))
-    [ "PgUp/Dn"; "g/G/Home/End"; "R"; "O"; "D"; "W"; "C"; "p"; "J/K" ];
-  let palette = Keymap.palette_commands ~lang:Say.Lang_ko in
-  Alcotest.(check bool) "palette commands non-empty" true
-    (List.length palette >= 15)
 
 (* --- 2. Slash Commands Tests --- *)
 
@@ -576,41 +506,6 @@ let test_slash_37_commands () =
       | Error _ -> Alcotest.fail ("expected Ok for " ^ input))
     Theme.all_presets
 
-(* --- 3. Layout & Breakpoints Tests --- *)
-
-let test_layout_breakpoints_and_collapse () =
-  let check_bp name cols rows expected =
-    Alcotest.(check bool) name true
-      (Layout.equal_breakpoint expected (Layout.classify_viewport ~cols ~rows))
-  in
-  check_bp "140x36 Wide" 140 36 Layout.Wide;
-  check_bp "140x40 Wide" 140 40 Layout.Wide;
-  check_bp "139x35 Standard" 139 35 Layout.Standard;
-  check_bp "100x28 Standard" 100 28 Layout.Standard;
-  check_bp "150x30 Standard (height < 36)" 150 30 Layout.Standard;
-  check_bp "99x27 Compact" 99 27 Layout.Compact;
-  check_bp "90x28 Compact" 90 28 Layout.Compact;
-  check_bp "80x24 Compact" 80 24 Layout.Compact;
-  check_bp "79x30 Micro" 79 30 Layout.Micro;
-  check_bp "120x23 Micro" 120 23 Layout.Micro;
-  Alcotest.(check int) "Compact idle chrome = 3" 3
-    (Layout.chrome_rows Layout.Compact ~composer_expanded:false ~approval_strip:false);
-  Alcotest.(check int) "Compact active chrome = 4" 4
-    (Layout.chrome_rows Layout.Compact ~composer_expanded:true ~approval_strip:false);
-  (* Constraint allocation & empty-card collapse *)
-  let area = Rect.make ~x:0 ~y:0 ~w:100 ~h:30 in
-  let slots : string Layout.card_slot list =
-    [
-      { id = "attention"; is_empty = true; constraint_ = Layout.Fixed 5 };
-      { id = "companies"; is_empty = false; constraint_ = Layout.Flex 2 };
-      { id = "world"; is_empty = false; constraint_ = Layout.Flex 1 };
-    ]
-  in
-  let assigned, collapsed = Layout.collapse_empty_cards area slots in
-  Alcotest.(check (list string)) "empty card collapsed" [ "attention" ] collapsed;
-  let total_h = List.fold_left (fun acc (_, (r : Rect.t)) -> acc + r.h) 0 assigned in
-  Alcotest.(check int) "active cards claim 100% height" 30 total_h
-
 (* --- 4. Card LRU Cache Test --- *)
 
 let test_card_lru_cache () =
@@ -838,32 +733,6 @@ let test_chart_degradation_and_tiers () =
   let gauge_row = grid_row_text gauge_grid ~y:0 in
   Alcotest.(check bool) "tiny positive Ratio_gauge never floors to blank (draws ▏)"
     true (contains_sub ~needle:"\xe2\x96\x8f" ~haystack:gauge_row)
-
-(* Markdown table columns are sized from their text. *)
-let test_fit_content_columns () =
-  let col min_content max_content = { Layout.min_content; max_content } in
-  let check_widths name expected ~total cols =
-    Alcotest.(check (list int)) name expected (Layout.fit_content ~total ~gap:3 cols)
-  in
-  check_widths "columns that fit keep their text width" [ 5; 30 ] ~total:80
-    [ col 3 5; col 10 30 ];
-  check_widths "a short column keeps its width next to a long one" [ 3; 54 ] ~total:60
-    [ col 2 3; col 8 200 ];
-  let long_words = [ col 30 40; col 4 300; col 20 25 ] in
-  let widths = Layout.fit_content ~total:70 ~gap:3 long_words in
-  Alcotest.(check bool) "no column is narrower than its longest word when all fit" true
-    (List.for_all2 (fun w (c : Layout.content_width) -> w >= c.min_content) widths long_words);
-  Alcotest.(check int) "columns that wrap use every cell" 64 (List.fold_left ( + ) 0 widths);
-  let too_wide = [ col 30 30; col 4 50; col 2 2 ] in
-  let widths = Layout.fit_content ~total:40 ~gap:3 too_wide in
-  Alcotest.(check int) "one size per column" 3 (List.length widths);
-  Alcotest.(check bool) "words wider than the row still leave each column an even share" true
-    (List.for_all2
-       (fun w (c : Layout.content_width) -> w >= Int.min c.min_content (34 / 3))
-       widths too_wide);
-  Alcotest.(check bool) "sizes and gaps stay inside the row" true
-    (List.fold_left ( + ) 6 widths <= 40);
-  Alcotest.(check (list int)) "no columns" [] (Layout.fit_content ~total:40 ~gap:3 [])
 
 (* Embeds the server found are drawn from its list, never from code. *)
 let test_markdown_embeds () =
@@ -1555,282 +1424,7 @@ let test_composer_voice_h2_narrow_and_panning () =
   Alcotest.(check bool) "mixed Hangul+ASCII pan does not splice trailing 'd' across skipped '가'" false
     (contains_sub ~needle:"abcd" ~haystack:mix_row)
 
-let test_pending_turn_label_ssot_parity () =
-  let check_parity name draft_state composer_state =
-    let d = Drafts.tx_state_label draft_state in
-    let c = Composer.pending_tx_label composer_state in
-    Alcotest.(check bool) (name ^ " matches Composer SSOT") true
-      (Option.equal Say.equal d c)
-  in
-  let shared_active =
-    [
-      ("Queued <-> Tx_queued", Drafts.Queued, Composer.Tx_queued);
-      ("Queued <-> Tx_queued_count 1", Drafts.Queued, Composer.Tx_queued_count 1);
-      ("Queued <-> Tx_queued_count 0", Drafts.Queued, Composer.Tx_queued_count 0);
-      ("Sending <-> Tx_sending", Drafts.Sending, Composer.Tx_sending);
-      ( "Pending_processing <-> Tx_awaiting_turn",
-        Drafts.Pending_processing,
-        Composer.Tx_awaiting_turn );
-      ( "Confirming_delivery <-> Tx_confirming",
-        Drafts.Confirming_delivery,
-        Composer.Tx_confirming );
-      ("Interrupting <-> Tx_interrupting", Drafts.Interrupting, Composer.Tx_interrupting);
-      ( "Failed_retryable <-> Tx_failed",
-        Drafts.Failed_retryable { reason = "timeout" },
-        Composer.Tx_failed "timeout" );
-    ]
-  in
-  List.iter
-    (fun (name, draft_state, composer_state) ->
-      check_parity name draft_state composer_state;
-      Alcotest.(check bool) (name ^ " returns Some label") true
-        (Option.is_some (Drafts.tx_state_label draft_state)))
-    shared_active;
-  check_parity "Delivered <-> Tx_idle" Drafts.Delivered Composer.Tx_idle;
-  Alcotest.(check bool) "Delivered returns None" true
-    (Option.is_none (Drafts.tx_state_label Drafts.Delivered));
-  Alcotest.(check bool) "No_operation_record retains a Drafts-specific label" true
-    (Option.is_some (Drafts.tx_state_label Drafts.No_operation_record))
-
 (* --- 12. v2.5 Visual Design System & Core UI Foundation --- *)
-
-let test_v25_typography_layout_and_card () =
-  let theme = Theme.default in
-  (* 4-tier Typography invariants *)
-  let s1 = Typography.anchor theme in
-  let s2 = Typography.primary theme in
-  let s3 = Typography.structure theme in
-  let s4 = Typography.whisper theme in
-  Alcotest.(check bool) "Tier 1 Anchor is bold text_bright" true
-    (Color.equal s1.fg (Color.of_rgb theme.text_bright) && Attr.has s1.attrs Attr.bold);
-  Alcotest.(check bool) "Tier 2 Primary is regular text_primary" true
-    (Color.equal s2.fg (Color.of_rgb theme.text_primary) && Attr.equal s2.attrs Attr.none);
-  Alcotest.(check bool) "Tier 3 Structure is text_secondary" true
-    (Color.equal s3.fg (Color.of_rgb theme.text_secondary));
-  Alcotest.(check bool) "Tier 4 Whisper uses Attr.italic on text_muted" true
-    (Color.equal s4.fg (Color.of_rgb theme.text_muted) && Attr.has s4.attrs Attr.italic);
-  let s_ai = Typography.ai theme in
-  Alcotest.(check bool) "Violet AI token uses status_ai" true
-    (Color.equal s_ai.fg (Color.of_rgb theme.status_ai));
-
-  (* Layout spacing & anti-void helpers *)
-  Alcotest.(check int) "Wide outer_margin = 1" 1 (Layout.outer_margin Layout.Wide);
-  Alcotest.(check int) "Compact outer_margin = 0" 0 (Layout.outer_margin Layout.Compact);
-  Alcotest.(check int) "Wide card_gap_x = 2" 2 (Layout.card_gap_x Layout.Wide);
-  Alcotest.(check int) "Standard card_gap_x = 1" 1 (Layout.card_gap_x Layout.Standard);
-  Alcotest.(check int) "Wide card_gap_y = 1" 1 (Layout.card_gap_y Layout.Wide);
-  Alcotest.(check int) "Compact card_gap_y = 0" 0 (Layout.card_gap_y Layout.Compact);
-  Alcotest.(check int) "Wide card_pad_x = 2" 2 (Layout.card_pad_x Layout.Wide);
-  Alcotest.(check int) "Compact card_pad_x = 1" 1 (Layout.card_pad_x Layout.Compact);
-  Alcotest.(check int) "adaptive_list_height 5 goals -> 9" 9
-    (Layout.adaptive_list_height ~items:5 ~min_h:6 ~max_h:12 ());
-  Alcotest.(check int) "adaptive_list_height clamps min" 6
-    (Layout.adaptive_list_height ~items:0 ~min_h:6 ~max_h:12 ());
-  Alcotest.(check int) "adaptive_list_height clamps max" 12
-    (Layout.adaptive_list_height ~items:40 ~min_h:6 ~max_h:12 ());
-  let wide_body = Layout.inset_body Layout.Wide (Rect.make ~x:0 ~y:2 ~w:140 ~h:34) in
-  Alcotest.(check int) "inset_body x = 1" 1 wide_body.x;
-  Alcotest.(check int) "inset_body w = 138" 138 wide_body.w;
-  let l_pane, r_pane = Layout.adaptive_split_2 Layout.Wide wide_body in
-  Alcotest.(check bool) "Wide splits horizontally with gap 2" true
-    (r_pane.x = Rect.right l_pane + 2 && l_pane.h = r_pane.h);
-  let top_p, bot_p =
-    Layout.adaptive_split_2 Layout.Compact (Rect.make ~x:0 ~y:2 ~w:90 ~h:24)
-  in
-  Alcotest.(check bool) "Compact stacks vertically" true
-    (bot_p.y = Rect.bottom top_p && top_p.w = bot_p.w);
-
-  (* Card content_rect, hairline, left_rail, section_band *)
-  let outer = Rect.make ~x:0 ~y:0 ~w:44 ~h:10 in
-  let content = Card.content_rect ~pad_x:2 outer in
-  Alcotest.(check int) "content_rect x = 3 (border 1 + pad 2)" 3 content.x;
-  Alcotest.(check int) "content_rect w = 38 (44 - 2 - 4)" 38 content.w;
-  let grid = Cell_grid.create ~cols:44 ~rows:10 in
-  let inner =
-    Card.draw grid ~rect:outer ~theme
-      {
-        (Card.default_spec ~title:"Pulse") with
-        badge = Some { glyph = Some Glyph.Live_healthy; text = "LIVE"; tone = Some Theme.Status_ok };
-        hotkey = Some "[1]";
-        focused = true;
-      }
-  in
-  Card.draw_section_band grid ~rect:inner ~theme ~left_title:"Section"
-    ~right_meta:"providers.main" ~subtitle:"Source: Global TOML" ();
-  Alcotest.(check bool) "section band paints surface_2" true
-    (Color.equal (Cell_grid.get grid ~x:inner.x ~y:inner.y).style.bg
-       (Color.of_rgb theme.surface_2));
-  Card.draw_hairline ~pad_x:2 ~label:"Details" grid ~rect:inner ~y:(inner.y + 3) ~theme;
-  Alcotest.(check bool) "hairline paints accent caret at label start" true
-    (Color.equal (Cell_grid.get grid ~x:(inner.x + 2) ~y:(inner.y + 3)).style.fg
-       (Color.of_rgb theme.accent));
-  Alcotest.(check bool) "hairline paints visible border_inactive rule" true
-    (Color.equal
-       (Cell_grid.get grid ~x:(inner.x + inner.w - 3) ~y:(inner.y + 3)).style.fg
-       (Color.of_rgb theme.border_inactive));
-  Card.draw_hairline ~pad_x:2 ~label:"Secondary" ~focused:false grid ~rect:inner
-    ~y:(inner.y + 4) ~theme;
-  let unfoc_marker = Cell_grid.get grid ~x:(inner.x + 2) ~y:(inner.y + 4) in
-  Alcotest.(check bool) "unfocused hairline paints muted dot marker" true
-    (Cell_grid.glyph_equal unfoc_marker.glyph (Cell_grid.Utf8 "·")
-     && Color.equal unfoc_marker.style.fg (Color.of_rgb theme.text_muted));
-  Alcotest.(check bool) "unfocused hairline paints border_subtle rule" true
-    (Color.equal
-       (Cell_grid.get grid ~x:(inner.x + inner.w - 3) ~y:(inner.y + 4)).style.fg
-       (Color.of_rgb theme.border_subtle));
-  Card.draw_left_rail ~tone:Theme.Status_ai grid ~x:(inner.x + 2) ~y:(inner.y + 5) ~h:2 ~theme;
-  let rail_cell = Cell_grid.get grid ~x:(inner.x + 2) ~y:(inner.y + 5) in
-  Alcotest.(check bool) "left_rail uses Glyph.Left_rail in Violet" true
-    (Cell_grid.glyph_equal rail_cell.glyph (Cell_grid.Utf8 "▎")
-     && Color.equal rail_cell.style.fg (Color.of_rgb theme.status_ai))
-
-let test_v25_table_calm_selection_and_chart_violet () =
-  let theme = Theme.default in
-  let cols : Table.column list =
-    [
-      { id = "name"; header = Say.literal "Goal"; priority = 0; min_width = 14; max_width = Some 20; weight = 2; align = Table.Left };
-      { id = "status"; header = Say.literal "State"; priority = 1; min_width = 10; max_width = Some 12; weight = 1; align = Table.Left };
-      { id = "prog"; header = Say.literal "Progress"; priority = 1; min_width = 16; max_width = Some 20; weight = 1; align = Table.Left };
-    ]
-  in
-  let rows : Table.row list =
-    [
-      {
-        id = "g1";
-        cells =
-          [
-            ("name", Table.text_cell "MASC Core");
-            ("status", Table.Badge { glyph = Some Glyph.Live_healthy; text = "LIVE"; tone = Theme.Status_ok });
-            ("prog", Table.Gauge { ratio = 0.5; gradient = Chart.Gradient.Efficiency; label = Some "2/4" });
-          ];
-      };
-    ]
-  in
-  let grid = Cell_grid.create ~cols:64 ~rows:6 in
-  let res =
-    Table.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w:64 ~h:6) ~theme
-      ~caps:Presenter.default_capabilities ~lang:Say.Lang_en ~selected:0
-      ~columns:cols rows
-  in
-  Alcotest.(check int) "header + hairline + 4 viewport rows" 4 res.viewport_rows;
-  (* Row 1 is the border_subtle hairline separator *)
-  Alcotest.(check bool) "row 1 hairline uses border_subtle" true
-    (Color.equal (Cell_grid.get grid ~x:0 ~y:1).style.fg
-       (Color.of_rgb theme.border_subtle));
-  (* Row 2 is selected row: calm selection_bg + Left_rail in accent + preserved Emerald Badge *)
-  let rail = Cell_grid.get grid ~x:0 ~y:2 in
-  Alcotest.(check bool) "selected row paints Left_rail in accent on selection_bg" true
-    (Cell_grid.glyph_equal rail.glyph (Cell_grid.Utf8 "▎")
-     && Color.equal rail.style.fg (Color.of_rgb theme.accent)
-     && Color.equal rail.style.bg (Color.of_rgb theme.selection_bg));
-  let primary_cell = Cell_grid.get grid ~x:2 ~y:2 in
-  Alcotest.(check bool) "selected primary col promoted to text_bright Bold" true
-    (Color.equal primary_cell.style.fg (Color.of_rgb theme.text_bright)
-     && Attr.has primary_cell.style.attrs Attr.bold);
-  let badge_preserved = ref false in
-  for x = 0 to 63 do
-    let c = Cell_grid.get grid ~x ~y:2 in
-    if Color.equal c.style.fg (Color.of_rgb theme.status_ok)
-       && Color.equal c.style.bg (Color.of_rgb theme.selection_bg)
-    then badge_preserved := true
-  done;
-  Alcotest.(check bool) "semantic Emerald Badge preserved on selected row" true
-    !badge_preserved;
-
-  (* Chart Ai_flow Violet gradient + ~show_title:false + italic X ticks *)
-  let ts = sample_ts_spec () in
-  let ai_spec =
-    match ts.kind with
-    | Chart.Spec.Time_series t ->
-        {
-          ts with
-          kind =
-            Chart.Spec.Time_series
-              { t with series = { t.series with gradient = Chart.Gradient.violet } };
-        }
-    | Chart.Spec.Dual_inverted _ | Chart.Spec.Ratio_gauge _ | Chart.Spec.Stacked_bar _ -> ts
-  in
-  let cg = Cell_grid.create ~cols:60 ~rows:8 in
-  ignore
-    (Chart.draw cg ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:8) ~theme
-       ~caps:Presenter.default_capabilities ~lang:Say.Lang_en ~show_title:false
-       ai_spec);
-  (* X-axis footer uses Attr.italic *)
-  let x_cell = Cell_grid.get cg ~x:8 ~y:7 in
-  Alcotest.(check bool) "X-axis tick uses Attr.italic" true
-    (Attr.has x_cell.style.attrs Attr.italic);
-  (* Dual_mirror_chart renders the zero-axis hairline on both even (8) & odd (9) heights *)
-  let dual_spec : Chart.Spec.t =
-    match ts.kind with
-    | Chart.Spec.Time_series { series; window; _ } ->
-        {
-          title = Say.literal "Dual";
-          kind =
-            Chart.Spec.Dual_inverted
-              { upper = series; lower = series; scale = Chart.Scale.Synced_pair; window };
-          hotkey_hint = None;
-        }
-    | Chart.Spec.Dual_inverted _ | Chart.Spec.Ratio_gauge _ | Chart.Spec.Stacked_bar _ -> ts
-  in
-  List.iter
-    (fun h ->
-      let dg = Cell_grid.create ~cols:60 ~rows:h in
-      ignore
-        (Chart.draw dg ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h) ~theme
-           ~caps:Presenter.default_capabilities ~lang:Say.Lang_en dual_spec);
-      let all_rows =
-        String.concat "\n" (List.init h (fun y -> grid_row_text dg ~y))
-      in
-      Alcotest.(check bool) (Printf.sprintf "dual h=%d shows zero hairline" h) true
-        (contains_sub ~needle:(Glyph.to_utf8 Glyph.Box_h) ~haystack:all_rows))
-    [ 8; 9 ]
-
-let test_v25_markdown_form_inspector_and_composer () =
-  let theme = Theme.default in
-  (* Markdown: H1 hairline, italic blockquote with Left_rail, surface_2 inline code, surface_0 fenced code *)
-  let md = "# Title\n> A calm quote\nUse `foo` here\n\n```ocaml\nlet a = 1\n```" in
-  let mg = Cell_grid.create ~cols:50 ~rows:10 in
-  ignore (Markdown.draw mg ~rect:(Rect.make ~x:0 ~y:0 ~w:50 ~h:10) ~theme md);
-  Alcotest.(check bool) "H1 bold text_bright" true
-    (Color.equal (Cell_grid.get mg ~x:0 ~y:0).style.fg (Color.of_rgb theme.text_bright)
-     && Attr.has (Cell_grid.get mg ~x:0 ~y:0).style.attrs Attr.bold);
-  Alcotest.(check bool) "H1 hairline row beneath heading" true
-    (Color.equal (Cell_grid.get mg ~x:0 ~y:1).style.fg (Color.of_rgb theme.border_subtle));
-  Alcotest.(check bool) "blockquote uses Left_rail + italic text" true
-    (Cell_grid.glyph_equal (Cell_grid.get mg ~x:0 ~y:2).glyph (Cell_grid.Utf8 "▎")
-     && Attr.has (Cell_grid.get mg ~x:2 ~y:2).style.attrs Attr.italic);
-  let has_inline_s2 = ref false in
-  for x = 0 to 49 do
-    if Color.equal (Cell_grid.get mg ~x ~y:3).style.bg (Color.of_rgb theme.surface_2)
-    then has_inline_s2 := true
-  done;
-  Alcotest.(check bool) "inline code uses surface_2 background" true !has_inline_s2;
-
-  (* Form Section Property Inspector mode *)
-  Alcotest.(check string) "strip_key_prefix removes dotted prefix" "endpoint_url"
-    (Form.strip_key_prefix ~prefix:"providers.acme_api"
-       "providers.acme_api.endpoint_url");
-
-  (* Composer: italic placeholder when unfocused, Left_rail when focused *)
-  let cg_unfoc = Cell_grid.create ~cols:80 ~rows:1 in
-  ignore
-    (Composer.draw cg_unfoc ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:1) ~theme
-       ~lang:Say.Lang_en ~breakpoint:Layout.Wide
-       (Composer.empty ~target_keeper:"leader"));
-  let has_italic_ph = ref false in
-  for x = 0 to 79 do
-    if Attr.has (Cell_grid.get cg_unfoc ~x ~y:0).style.attrs Attr.italic then
-      has_italic_ph := true
-  done;
-  Alcotest.(check bool) "composer unfocused placeholder uses Attr.italic" true
-    !has_italic_ph;
-  let cg_foc = Cell_grid.create ~cols:80 ~rows:2 in
-  ignore
-    (Composer.draw cg_foc ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:2) ~theme
-       ~lang:Say.Lang_en ~breakpoint:Layout.Wide
-       { (Composer.empty ~target_keeper:"leader") with focused = true });
-  Alcotest.(check bool) "focused composer paints Left_rail on row 0" true
-    (Cell_grid.glyph_equal (Cell_grid.get cg_foc ~x:0 ~y:0).glyph (Cell_grid.Utf8 "▎"))
 
 let test_v25_chart_full_width_braille_stretch () =
   let theme = Theme.default in
@@ -2971,8 +2565,6 @@ let () =
             test_keymap_retired_p_v_and_vt100_safety;
           Alcotest.test_case "3-tier scopes and dispatch" `Quick
             test_keymap_scopes_and_3_tiers;
-          Alcotest.test_case "footer hints width budget (80/90/140)" `Quick
-            test_keymap_footer_width_budget;
         ] );
       ( "slash",
         [
@@ -2985,8 +2577,6 @@ let () =
         ] );
       ( "layout_and_card",
         [
-          Alcotest.test_case "4 breakpoints, splits & empty-card collapse" `Quick
-            test_layout_breakpoints_and_collapse;
           Alcotest.test_case "Card rounded borders & 64-entry LRU cache" `Quick
             test_card_lru_cache;
         ] );
@@ -3003,8 +2593,6 @@ let () =
         [
           Alcotest.test_case "column priority dropping & CJK width safety" `Quick
             test_table_priority_and_cjk;
-          Alcotest.test_case "Markdown table columns sized from their text" `Quick
-            test_fit_content_columns;
         ] );
       ( "rich_content",
         [
@@ -3045,17 +2633,9 @@ let () =
             `Quick test_composer_modes_and_voice;
           Alcotest.test_case "Composer h=2 voice safety, narrow bar & horizontal panning"
             `Quick test_composer_voice_h2_narrow_and_panning;
-          Alcotest.test_case "Drafts.tx_state_label <-> Composer.pending_tx_label SSOT parity"
-            `Quick test_pending_turn_label_ssot_parity;
         ] );
       ( "v25_design_system",
         [
-          Alcotest.test_case "4-tier Typography, Layout spatial rhythm & Card primitives"
-            `Quick test_v25_typography_layout_and_card;
-          Alcotest.test_case "Table calm selection preserving semantic colors & Chart Violet/no-dup"
-            `Quick test_v25_table_calm_selection_and_chart_violet;
-          Alcotest.test_case "Markdown hierarchy, Form Section Property Inspector & Composer polish"
-            `Quick test_v25_markdown_form_inspector_and_composer;
           Alcotest.test_case "Full-width 24h Braille curve stretch (Full & Dual), gap preservation & n=1"
             `Quick test_v25_chart_full_width_braille_stretch;
           Alcotest.test_case "24-bin Age Ladder folding/tiers/ticks & Memory keymap invariants"

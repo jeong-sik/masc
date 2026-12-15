@@ -1,6 +1,5 @@
 (** Responsive 4-breakpoint classification, deterministic constraint layout
-    splits, v2.5 spatial rhythm spacing helpers, chrome row budgets, and
-    empty-card non-eviction collapsing.
+    splits, v2.5 spatial rhythm spacing helpers, and chrome row budgets.
 
     Pure geometry only — zero global state, zero terminal I/O. *)
 
@@ -23,12 +22,6 @@ type constraint_ =
   | Ratio of float
   | Min_max of { min : int; max : int; weight : int }
   | Flex of int
-
-type 'a card_slot = {
-  id : 'a;
-  is_empty : bool;
-  constraint_ : constraint_;
-}
 
 val equal_breakpoint : breakpoint -> breakpoint -> bool
 
@@ -147,9 +140,3 @@ val adaptive_split_2 :
     {!Wide}/{!Standard} (and {!Compact} when [stack_on_compact = false]), or
     stacks vertically with {!card_gap_y} on narrow viewports. Defaults:
     [stack_on_compact = true], [left_ratio = 0.48], [top_ratio = 0.46]. *)
-
-val collapse_empty_cards :
-  ?gap:int -> Rect.t -> 'a card_slot list -> ('a * Rect.t) list * 'a list
-(** Empty-state non-eviction helper: removes slots with [is_empty = true],
-    returns their IDs in the second list so callers can surface them as compact
-    top-rail badges, and redistributes 100% of [rect] across active cards. *)

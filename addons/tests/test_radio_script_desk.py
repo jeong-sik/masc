@@ -1391,14 +1391,48 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s["track_id"] for s in self.store.queued_segments()], [second])
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
 
-    async def test_one_song_ahead_ignores_retired_reservations_before_the_next_tick(self):
+    async def test_one_song_ahead_releases_on_actual_withdrawal_at_handover(self):
         second = self.next_song_policy()
         await self.call("host-a", "radio_speak", delivery="ad_lib", consent=True, text="Welcome")
         ref = await self.draft()
         await self.review(EDITOR, **ref, decision="approve")
         self.cfg.write_text(self.cfg.read_text().replace("All-Day Main", "Late edition"))
         self.cfg_live.reload_strict()
+        await self.call("host-a", "radio_play", channel="main", track_id=second, rejected=True)
+        await self.air.tick()
         await self.draft(track_id=second)
+
+    async def test_one_song_ahead_keeps_an_approval_while_language_changes_and_returns(self):
+        second = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=second)
+        ref = await self.draft()
+        item = await self.review(EDITOR, **ref, decision="approve")
+        original = self.cfg.read_text()
+        language = self.cfg_live.station.language
+        self.cfg.write_text(original.replace('language = "ko"', 'language = "en"', 1))
+        self.cfg_live.reload_strict()
+        self.assertNotEqual(language, self.cfg_live.station.language)
+        await self.call("host-a", "radio_play", channel="main", track_id=second, rejected=True)
+        self.cfg.write_text(original)
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+        self.assertEqual([s["id"] for s in self.store.queued_segments()],
+                         [item["voice_segment_id"], item["track_segment_id"]])
+
+    async def test_one_song_ahead_waits_for_withdrawal_during_a_temporary_catalog_change(self):
+        second = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=second)
+        ref = await self.draft()
+        for title in ("먼 바다 (Live)", "먼 바다"):
+            self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                    artist="하늘", title=title, seconds=181)
+            result = await self.call("host-a", "radio_speak", **{**self.speech, "track_id": second},
+                                     rejected=True)
+            self.assertEqual(result["code"], "next_song_reserved")
+        await self.air.tick()
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual([s["id"] for s in self.store.queued_segments()],
+                         [item["voice_segment_id"], item["track_segment_id"]])
 
     async def test_one_song_ahead_rejects_non_boolean_and_does_not_suppress_rehearsal(self):
         second = self.next_song_policy()

@@ -416,7 +416,8 @@ request, guest question or change of programme can change this snapshot.
 For a live request show, set `one_song_ahead = true` in `[station]` after
 upgrading the worker and receiver. The default is false. When enabled,
 `radio_status.channel.next_break.song_reserved` covers the next song in
-review, revision, or the playable queue on this channel. An approval
+review, revision, or the queue on this channel. A transient catalog or
+programme change holds the spot until the clock retires it. An approval
 receipt confirms the booking. It does not ask for another pick.
 When the song starts or the booking is withdrawn, check requests and the
 latest conversation before choosing again. A refusal with

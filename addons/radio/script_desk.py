@@ -561,21 +561,21 @@ class ScriptDesk:
                 self._withdraw(row, "channel_stopped")
             return self.store.cancel_queued(channel)
 
-    def next_song_reserved(self, channel: str, now: float) -> bool:
-        """Count a live draft or a playable song, never the current song or past plays."""
+    def next_song_reserved(self, channel: str) -> bool:
+        """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot."""
         if self.store.mode() != PlaybackMode.LIVE:
             return False
-        for row in self._host_copies(channel):
-            copy = json.loads(row["copy_json"])
-            if copy.get("track_id") and not self._stale_reason(row, copy, now):
-                return True
-        ch = self.air.config.station.channel(channel)
-        programme = self.air._programme_key(ch, now)
-        return any(s["kind"] == SegmentKind.TRACK and self.air._matches_programme(s, ch, programme, now)
-                   for s in self.store.queued_ownership(channel))
+        return self.db.execute(
+            """SELECT 1 FROM segments WHERE channel=? AND status=? AND kind=?
+               UNION ALL
+               SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.channel=? AND s.state IN (?,?) AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
+               LIMIT 1""",
+            (channel, SegmentStatus.QUEUED, SegmentKind.TRACK, channel, State.REVIEW, State.CHANGES),
+        ).fetchone() is not None
 
     def check_unreserved(self, channel: str, track_id: str, now: float):
-        if self.air.config.station.one_song_ahead and self.next_song_reserved(channel, now):
+        if self.air.config.station.one_song_ahead and self.next_song_reserved(channel):
             raise Refusal("next_song_reserved",
                           "The next song is already in review or queued. Check radio_scripts and radio_status. "
                           "Leave listener requests pending until that song starts or is withdrawn.")

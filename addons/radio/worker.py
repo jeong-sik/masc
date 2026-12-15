@@ -720,7 +720,7 @@ class RadioWorker:
         def next_break(channel):
             snapshot = self.air.next_break(channel, now)
             if st.one_song_ahead:
-                snapshot["song_reserved"] = self.air.scripts.next_song_reserved(channel.id, now)
+                snapshot["song_reserved"] = self.air.scripts.next_song_reserved(channel.id)
             return snapshot
 
         channel_break = next_break(ch)

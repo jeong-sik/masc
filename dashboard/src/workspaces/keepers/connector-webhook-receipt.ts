@@ -48,6 +48,8 @@ export function WebhookReceiptRow({ receipt, surface, expanded, byOccurrence, re
   `
 }
 
+const HISTORY_UNAVAILABLE = '최신 수신 이력을 확인할 수 없습니다. 다시 열어 주세요.'
+
 function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'receipt' | 'surface'> & {
   readonly onDelivery: (value: WebhookDelivery) => void
   readonly minimum?: number
@@ -78,10 +80,13 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
   if (result === null) return html`<div className=${box} role="status">Webhook 수신 원문을 불러오는 중…</div>`
   if (typeof result === 'string' || (result.delivery && result.delivery.count < (minimum ?? 1))) {
     return html`<div className=${logs ? 'ap-error' : 'ct-receipt-body ct-receipt-error'} role="alert">
-      ${typeof result === 'string' ? result : '최신 수신 이력을 확인할 수 없습니다. 다시 열어 주세요.'}
+      ${typeof result === 'string' ? result : HISTORY_UNAVAILABLE}
     </div>`
   }
   return html`<div className=${box} data-testid=${logs ? 'pb-log-receipt-body-' + receipt.id : undefined}>
+    ${!result.delivery && (minimum ?? 1) > 1 && html`<div role="alert">
+      ${HISTORY_UNAVAILABLE}
+    </div>`}
     <${WebhookOutput} evidence=${result} className=${logs ? 'pb-receipt-pre' : 'ct-receipt-json'} />
   </div>`
 }

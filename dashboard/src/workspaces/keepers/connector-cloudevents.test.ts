@@ -129,6 +129,21 @@ describe('scoped delivery summaries and details', () => {
     expect(JSON.stringify(rendered)).not.toContain('private')
   })
 
+  it.each(['timeline', 'logs'])('keeps %s payload visible when a known retry history is unavailable', async surface => {
+    const body = JSON.stringify({ ...raw, delivery: undefined, attempts: undefined })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'application/json' } })))
+    const listed = rows(receipt)[0]!.receipt
+    const remember = vi.fn()
+    const show = (known: boolean) => html`<${WebhookReceiptRow} remember=${remember}
+      receipt=${known ? listed : { ...listed, delivery: undefined }} surface=${surface} expanded=${true} />`
+    const view = render(show(true))
+    await waitFor(() => expect(view.container.querySelector('.wh-receipt-head')).not.toBeNull())
+    expect(view.container.textContent).toContain('총 3회 수신')
+    expect(view.getByRole('alert').textContent).toContain('수신 이력')
+    view.rerender(show(false))
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
   it.each(['timeline', 'logs'])('updates one %s receipt and retains only the refreshed summary after close', async surface => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

@@ -1943,9 +1943,12 @@ class RadioStore:
         return expired
 
     def thread_meta(self, thread_id: str) -> dict | None:
+        # Keep the latest turn visible even if it lost its question. Falling
+        # back to an earlier turn would authorize a different conversation.
         row = self.db.execute(
-            "SELECT channel, host, guest, ask_segment_id, reply_segment_id, state "
-            "FROM panel_asks WHERE thread_id = ? ORDER BY turn_index DESC LIMIT 1",
+            f"""SELECT a.channel, a.host, a.guest, q.id AS ask_segment_id, a.reply_segment_id, a.state
+                FROM panel_asks a LEFT {self._PANEL_QUESTION_JOIN}
+                WHERE a.thread_id = ? ORDER BY a.turn_index DESC LIMIT 1""",
             (thread_id,),
         ).fetchone()
         return dict(row) if row else None

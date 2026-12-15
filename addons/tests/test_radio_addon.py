@@ -5524,6 +5524,38 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.answer_panel(turn)
         self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.ANSWERED)
 
+    async def test_pause_during_render_after_the_question_ends_leaves_the_invitation_open(self):
+        turn = await self.ask_before_music()
+        await self.finish_current()
+        aid = turn["panel_ask"]["ask_id"]
+        self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], SegmentStatus.FINISHED)
+        before = set(self.store.audio_dir.iterdir())
+        self.air.dialogue_voice = FakeVoice(
+            self.store.audio_dir, on_before_finish=lambda: self.store.set_mode(PlaybackMode.OFF, now=self.now))
+        with self.assertRaises(ValueError):
+            await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                       consent=True, text="멈추기 전 답변.")
+        self.assertEqual(self.store.mode(), PlaybackMode.OFF)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+        self.assertEqual(set(self.store.audio_dir.iterdir()), before)
+        self.air.dialogue_voice.on_before_finish = None
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_REPLY for s in self.store.due_signals(self.now)))
+        answer = await self.answer_panel(turn)
+        self.assertEqual(self.store.get_panel_ask(aid)["reply_segment_id"], answer["id"])
+
+    async def test_missing_latest_question_does_not_reopen_an_earlier_turn(self):
+        first = await self.ask_before_music()
+        thread = first["panel_ask"]["thread_id"]
+        latest = await self.ask_before_music(thread_id=thread)
+        self.store.db.execute("UPDATE panel_asks SET ask_segment_id=NULL WHERE id=?",
+                              (latest["panel_ask"]["ask_id"],))
+        calls = len(self.voice.calls)
+        followup = await self._call_keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "거기서부터 이어볼까요?", "consent": True, "thread_id": thread})
+        self.assertTrue(followup["isError"])
+        self.assertEqual(len(self.voice.calls), calls)
+
     async def test_rehearsal_preserves_open_ask_before_and_during_synthesis(self):
         turn = await self.ask_before_music()
         aid = turn["panel_ask"]["ask_id"]

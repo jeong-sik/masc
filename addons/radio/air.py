@@ -1384,7 +1384,8 @@ class AirEngine:
 
     def thread_current(self, thread: str, ch: ChannelConfig, now: float) -> bool:
         meta = self.store.thread_meta(thread)
-        if not meta or meta["channel"] != ch.id or meta["state"] == AskState.WITHDRAWN:
+        if (not meta or not meta["ask_segment_id"] or meta["channel"] != ch.id
+                or meta["state"] == AskState.WITHDRAWN):
             return False
         key = self._programme_key(ch, now)
         for ref in ("ask_segment_id", "reply_segment_id"):
@@ -2971,11 +2972,9 @@ class AirEngine:
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
             check_callout(st_post, post_ts)
-            if self.store.mode() == PlaybackMode.REHEARSAL:
-                raise ValueError("Rehearsal started while rendering the panel reply")
-            if not audio_file:
-                raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
+                if self.store.mode() != PlaybackMode.LIVE:
+                    raise ValueError("The station left live mode while rendering the panel reply")
                 self.store.check_prepared_sources(sources, post_ts)
                 if not self.store.panel_reply_allowed(aid, question["id"], post_ts - st_post.panel_ask_timeout_seconds):
                     raise ValueError("Panel ask changed, expired or closed while synthesizing")

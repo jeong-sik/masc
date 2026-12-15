@@ -60,9 +60,9 @@ val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) resul
     write paths check it, so a stored file still reads when a later release
     stops shipping a service.
 
-    Optional [[check.<name>]] tables each hold [image] (string), [argv]
-    (string array), [steps] (string array) and an optional [harness_sha256]
-    (string), and nothing else; {!Keeper_group_check.make} decides what the
+    Optional [[check.<name>]] tables each hold [argv] (string array),
+    [steps] (string array), an optional [runner] (string) and an optional
+    [harness_sha256] (string), and nothing else; {!Keeper_group_check.make} decides what the
     values may be. Any other top-level key is refused. *)
 
 val to_toml_string : t -> string
@@ -117,7 +117,9 @@ val scan_dir : config_root:string -> directory_scan
 
 val save_atomic : config_root:string -> t -> (unit, string) result
 (** Validate non-blank [name], unique non-blank [goals] and
-    [required_identities], and check names given once, ensure
+    [required_identities], and check names given once. Then read the text
+    about to be written with {!parse_toml}, and refuse it when it does not
+    read, such as a value holding bytes that are not UTF-8. Only then ensure
     [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)
 
 type create_error =

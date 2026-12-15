@@ -2,7 +2,7 @@ module FC = Patchbay_first_class
 
 type t = {
   name : FC.slug;
-  image : string;
+  runner : string option;
   harness_sha256 : string option;
   argv : string list;
   steps : string list;
@@ -10,14 +10,13 @@ type t = {
 
 let ( let* ) = Result.bind
 
-let validate_image ~table image =
-  if Keeper_sandbox_image_version.valid_name image then Ok image
-  else
-    Error
-      (Printf.sprintf
-         "%s.image %S is not an image catalog name (lowercase letters and digits, \
-          words joined by single '-', such as base or ocaml)"
-         table image)
+(* The name is kept exactly: runtime.toml is the one that says which names
+   exist, and it is read when the check runs. *)
+let validate_runner ~table = function
+  | None -> Ok None
+  | Some runner when String.equal (String.trim runner) "" ->
+      Error (Printf.sprintf "%s.runner must name an SSH endpoint, not a blank string" table)
+  | Some _ as runner -> Ok runner
 
 let validate_harness ~table = function
   | None -> Ok None
@@ -53,17 +52,17 @@ let validate_steps ~table raw_steps =
   in
   loop [] raw_steps
 
-let make ~name ~image ~harness_sha256 ~argv ~steps =
+let make ~name ~runner ~harness_sha256 ~argv ~steps =
   let table = Printf.sprintf "[check.%s]" name in
   let* name =
     FC.validate_slug name
     |> Result.map_error (fun reason -> Printf.sprintf "%s: %s" table reason)
   in
-  let* image = validate_image ~table image in
+  let* runner = validate_runner ~table runner in
   let* harness_sha256 = validate_harness ~table harness_sha256 in
   let* argv = validate_argv ~table argv in
   let* steps = validate_steps ~table steps in
-  Ok { name; image; harness_sha256; argv; steps }
+  Ok { name; runner; harness_sha256; argv; steps }
 
 let validate_list checks =
   let rec loop seen = function

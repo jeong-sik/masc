@@ -158,12 +158,12 @@ let test_group_toml_check_tables () =
   let harness = String.make 64 'a' in
   let toml =
     Printf.sprintf
-      "[group]\nname = \"Page desk\"\n\n[check.page]\nimage = \"web\"\nharness_sha256 = \"%s\"\nargv = [\"sh\", \"-c\", \"\", \"tar -xf harness.tar\"]\nsteps = [\"schema\", \" render \"]\n\n[check.links]\nimage = \"base\"\nargv = [\"sh\", \"harness/links.sh\"]\nsteps = [\"links\"]\n"
+      "[group]\nname = \"Page desk\"\n\n[check.page]\nrunner = \"web-checker\"\nharness_sha256 = \"%s\"\nargv = [\"sh\", \"-c\", \"\", \"tar -xf harness.tar\"]\nsteps = [\"schema\", \" render \"]\n\n[check.links]\nargv = [\"sh\", \"harness/links.sh\"]\nsteps = [\"links\"]\n"
       harness
   in
   let view (c : Keeper_group_check.t) =
     ( Patchbay_first_class.slug_to_string c.name,
-      (c.image, c.harness_sha256, c.argv, c.steps) )
+      (c.runner, c.harness_sha256, c.argv, c.steps) )
   in
   let checks_of toml =
     match Keeper_group_config.parse_toml ~id toml with
@@ -176,24 +176,24 @@ let test_group_toml_check_tables () =
     Alcotest.(
       list
         (pair string
-           (pair string
+           (pair (option string)
               (pair (option string) (pair (list string) (list string))))))
   in
-  let unpair (name, (image, harness, argv, steps)) =
-    (name, (image, (harness, (argv, steps))))
+  let unpair (name, (runner, harness, argv, steps)) =
+    (name, (runner, (harness, (argv, steps))))
   in
   let expected =
     [
       ( "page",
-        ( "web",
+        ( Some "web-checker",
           Some harness,
           [ "sh"; "-c"; ""; "tar -xf harness.tar" ],
           [ "schema"; "render" ] ) );
-      ("links", ("base", None, [ "sh"; "harness/links.sh" ], [ "links" ]));
+      ("links", (None, None, [ "sh"; "harness/links.sh" ], [ "links" ]));
     ]
   in
   Alcotest.check definition
-    "two definitions read in file order, steps trimmed and argv kept as written"
+    "two definitions read in file order, steps trimmed, argv kept as written and a missing runner as none"
     (List.map unpair expected)
     (List.map unpair (checks_of toml));
   (match Keeper_group_config.parse_toml ~id toml with
@@ -224,7 +224,7 @@ let test_group_toml_check_tables () =
          bare key for one, so the name has to be written quoted. *)
       let dated =
         match
-          Keeper_group_check.make ~name:"2024-12-15" ~image:"base"
+          Keeper_group_check.make ~name:"2024-12-15" ~runner:None
             ~harness_sha256:None ~argv:[ "sh" ] ~steps:[ "render" ]
         with
         | Ok check -> check
@@ -248,7 +248,37 @@ let test_group_toml_check_tables () =
           | Ok None -> Alcotest.fail "saved group is missing"
           | Error err ->
               Alcotest.failf "a date-shaped check name breaks the file: %s"
-                (Keeper_group_config.read_error_to_string err)));
+                (Keeper_group_config.read_error_to_string err));
+      (* A check accepts any word in argv, and TOML carries only UTF-8, so
+         the write has to refuse what the file could not hold. The group's
+         own name goes through the same write. *)
+      let not_utf8 = "\xff" in
+      let raw_word =
+        match
+          Keeper_group_check.make ~name:"page" ~runner:None ~harness_sha256:None
+            ~argv:[ "sh"; not_utf8 ] ~steps:[ "render" ]
+        with
+        | Ok check -> check
+        | Error reason -> Alcotest.failf "a word that is not UTF-8 is still a word: %s" reason
+      in
+      List.iter
+        (fun (label, unwritable) ->
+          with_temp_dir (fun config_root ->
+              match Keeper_group_config.save_atomic ~config_root unwritable with
+              | Ok () -> Alcotest.failf "%s must be refused before it is written" label
+              | Error reason ->
+                  Alcotest.(check bool)
+                    (label ^ " is refused as a file that would not read back")
+                    true
+                    (String.starts_with ~prefix:"the group file would not read back" reason);
+                  Alcotest.(check bool)
+                    (label ^ " is told in a reason that is UTF-8 text") true
+                    (String.is_valid_utf_8 reason);
+                  Alcotest.(check bool)
+                    (label ^ " leaves nothing on disk") false
+                    (Sys.file_exists (Keeper_group_config.groups_dir ~config_root))))
+        [ ("an argv word that is not UTF-8", { group with checks = [ raw_word ] });
+          ("a group name that is not UTF-8", { group with name = "Page " ^ not_utf8 }) ]);
   let expect_schema_toml label toml =
     match Keeper_group_config.parse_toml ~id toml with
     | Error (Keeper_group_config.Invalid_schema _) -> ()
@@ -261,31 +291,32 @@ let test_group_toml_check_tables () =
     expect_schema_toml label ("[group]\nname = \"A\"\n" ^ check_toml)
   in
   let table body = "[check.page]\n" ^ body in
-  let image = "image = \"web\"\n" and argv = "argv = [\"sh\"]\n"
+  let runner = "runner = \"web-checker\"\n" and argv = "argv = [\"sh\"]\n"
   and steps = "steps = [\"render\"]\n" in
-  expect_schema "empty steps" (table (image ^ argv ^ "steps = []\n"));
+  expect_schema "empty steps" (table (runner ^ argv ^ "steps = []\n"));
   expect_schema "a step named twice"
-    (table (image ^ argv ^ "steps = [\"render\", \" render\"]\n"));
-  expect_schema "a blank step" (table (image ^ argv ^ "steps = [\" \"]\n"));
-  expect_schema "no image" (table (argv ^ steps));
-  expect_schema "no argv" (table (image ^ steps));
-  expect_schema "no steps" (table (image ^ argv));
-  expect_schema "empty argv" (table (image ^ "argv = []\n" ^ steps));
-  expect_schema "a blank program" (table (image ^ "argv = [\" \", \"x\"]\n" ^ steps));
-  expect_schema "an unknown key" (table (image ^ argv ^ steps ^ "timeout = 30\n"));
+    (table (runner ^ argv ^ "steps = [\"render\", \" render\"]\n"));
+  expect_schema "a blank step" (table (runner ^ argv ^ "steps = [\" \"]\n"));
+  expect_schema "no argv" (table (runner ^ steps));
+  expect_schema "no steps" (table (runner ^ argv));
+  expect_schema "empty argv" (table (runner ^ "argv = []\n" ^ steps));
+  expect_schema "a blank program" (table (runner ^ "argv = [\" \", \"x\"]\n" ^ steps));
+  expect_schema "an unknown key" (table (runner ^ argv ^ steps ^ "timeout = 30\n"));
+  expect_schema "the image key the first draft had"
+    (table ("image = \"web\"\n" ^ argv ^ steps));
   expect_schema "a name that is not a group id"
-    ("[check.Page]\n" ^ image ^ argv ^ steps);
-  expect_schema "an image tag in place of a catalog name"
-    (table ("image = \"web:latest\"\n" ^ argv ^ steps));
+    ("[check.Page]\n" ^ runner ^ argv ^ steps);
+  expect_schema "a blank runner" (table ("runner = \" \"\n" ^ argv ^ steps));
+  expect_schema "a runner that is not a string" (table ("runner = 1\n" ^ argv ^ steps));
   expect_schema "a short harness digest"
-    (table (image ^ "harness_sha256 = \"abc\"\n" ^ argv ^ steps));
+    (table (runner ^ "harness_sha256 = \"abc\"\n" ^ argv ^ steps));
   expect_schema "an uppercase harness digest"
     (table
-       (image
+       (runner
        ^ Printf.sprintf "harness_sha256 = \"%s\"\n" (String.make 64 'A')
        ^ argv ^ steps));
   expect_schema "a harness that is not a string"
-    (table (image ^ "harness_sha256 = 1\n" ^ argv ^ steps));
+    (table (runner ^ "harness_sha256 = 1\n" ^ argv ^ steps));
   expect_schema "a definition that is not a table" "[check]\npage = 1\n";
   expect_schema_toml "[check] that is not a table"
     "check = 1\n[group]\nname = \"A\"\n"

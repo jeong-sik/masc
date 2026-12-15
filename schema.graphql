@@ -5158,7 +5158,7 @@ type PatchbayGroup {
 
 type PatchbayGroupCheck {
   name: String!
-  image: String!
+  runner: String
   harnessSha256: String
   argv: [String!]!
   steps: [String!]!
@@ -5166,7 +5166,7 @@ type PatchbayGroupCheck {
 
 input PatchbayGroupCheckInput {
   name: String!
-  image: String!
+  runner: String
   harnessSha256: String
   argv: [String!]!
   steps: [String!]!

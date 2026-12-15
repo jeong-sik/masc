@@ -2974,7 +2974,7 @@ let group_to_keep ~config_root ~create_only ~id =
    {!Keeper_group_check.make} reads it. *)
 type check_input = {
   check_name : string;
-  check_image : string;
+  check_runner : string option;
   check_harness_sha256 : string option;
   check_argv : string list;
   check_steps : string list;
@@ -2987,8 +2987,9 @@ let check_input_arg =
       Arg.
         [ arg "name" ~doc:"The check's name, with the group id's grammar."
             ~typ:(non_null string)
-        ; arg "image" ~doc:"A name from the sandbox image catalog, such as base."
-            ~typ:(non_null string)
+        ; arg "runner"
+            ~doc:"The checker box: an SSH endpoint name from runtime.toml. Omit it while no box is chosen; the check cannot run until one is."
+            ~typ:string
         ; arg "harnessSha256"
             ~doc:"The harness bundle's SHA-256 in the blob store. Omit it while there is none; the check cannot run until there is."
             ~typ:string
@@ -2997,8 +2998,8 @@ let check_input_arg =
         ; arg "steps" ~doc:"The failure steps the check may report, each named once."
             ~typ:(non_null (list (non_null string)))
         ]
-    ~coerce:(fun check_name check_image check_harness_sha256 check_argv check_steps ->
-      { check_name; check_image; check_harness_sha256; check_argv; check_steps })
+    ~coerce:(fun check_name check_runner check_harness_sha256 check_argv check_steps ->
+      { check_name; check_runner; check_harness_sha256; check_argv; check_steps })
 
 (* What a save stores as [[check.<name>]] tables, kept or passed the way
    {!required_identities_to_store} keeps [[requires]]: a client that edits a
@@ -3011,7 +3012,7 @@ let checks_to_store ~kept checks =
         | [] -> Keeper_group_check.validate_list (List.rev acc)
         | input :: rest -> (
             match
-              Keeper_group_check.make ~name:input.check_name ~image:input.check_image
+              Keeper_group_check.make ~name:input.check_name ~runner:input.check_runner
                 ~harness_sha256:input.check_harness_sha256 ~argv:input.check_argv
                 ~steps:input.check_steps
             with
@@ -3384,10 +3385,11 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (c : Keeper_group_check.t) ->
                 Patchbay_first_class.slug_to_string c.name)
-          ; Schema.field "image" ~doc:"A name from the sandbox image catalog."
-              ~typ:(Schema.non_null Schema.string)
+          ; Schema.field "runner"
+              ~doc:"The checker box: an SSH endpoint name from runtime.toml. Null when the file names none, and then the check cannot run."
+              ~typ:Schema.string
               ~args:Arg.[]
-              ~resolve:(fun _ (c : Keeper_group_check.t) -> c.image)
+              ~resolve:(fun _ (c : Keeper_group_check.t) -> c.runner)
           ; Schema.field "harnessSha256"
               ~doc:"The harness bundle's SHA-256 in the blob store. Null when the file names none, and then the check cannot run."
               ~typ:Schema.string

@@ -11,6 +11,19 @@ open Slack_guest_runner_rig
 (* One message                                                      *)
 (* ---------------------------------------------------------------- *)
 
+let test_a_threaded_dm_answers_in_the_original_thread () =
+  with_base_path (fun env base_path ->
+    let key = Lazy.force dm_key in
+    let root = get "root" (Line.Ts.of_string (message_ts 1)) in
+    receive base_path (message ~dm_thread:(Line.Direct_reply root) key 2);
+    let rig = rig () in
+    answer_all env base_path (deps rig);
+    let text = answer_of "guest 2" in
+    check_posted "answer the original DM thread" rig
+      [ Reply { app = Slack_app.Shared; channel = dm_channel; thread = message_ts 1; text } ];
+    check (list (pair string string)) "one DM history" [ "guest 2", text ] (exchanges base_path key))
+;;
+
 let test_an_answer_is_sent_and_kept () =
   with_base_path (fun env base_path ->
     let key = thread_key (message_ts 1) in
@@ -379,6 +392,7 @@ let test_an_exception_while_cancelled_puts_the_message_back () =
 
 let one_message =
   [ test_case "an answer is sent and kept" `Quick test_an_answer_is_sent_and_kept
+  ; test_case "a threaded DM answers in its original thread" `Quick test_a_threaded_dm_answers_in_the_original_thread
   ; test_case
       "a refusal on claim is told only to the guest"
       `Quick

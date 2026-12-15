@@ -58,7 +58,7 @@ let own_app = Slack_app.Keeper_app { keeper_name = engine_name }
 (* Message [n] in [conversation], with text ["guest <n>"] and ts
    [message_ts n], received through [app], the shared one unless it
    says. *)
-let message ?(app = Slack_app.Shared) conversation n : Line.received =
+let message ?dm_thread ?(app = Slack_app.Shared) conversation n : Line.received =
   { event_id = event n
   ; app
   ; conversation
@@ -69,6 +69,7 @@ let message ?(app = Slack_app.Shared) conversation n : Line.received =
   ; grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-1"
   ; text = Printf.sprintf "guest %d" n
   ; ts = get "ts" (Line.Ts.of_string (message_ts n))
+  ; dm_thread
   }
 ;;
 

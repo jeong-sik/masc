@@ -57,13 +57,15 @@ type deps =
 (* What goes to Slack                                               *)
 (* ---------------------------------------------------------------- *)
 
-(* Where the answer goes: the thread its conversation names, or, in a direct
-   message, the thread of the message itself, as the gateway answers a
-   Keeper turn there. *)
+(* A DM keeps one conversation across threads. Use the original thread
+   for replies, and the message itself for a new top-level question. *)
 let reply_thread (received : Line.received) =
   match received.conversation.thread with
   | Conversation.Thread root_ts -> root_ts
-  | Conversation.Direct_message -> Line.Ts.to_string received.ts
+  | Conversation.Direct_message ->
+    (match received.dm_thread with
+     | Some (Line.Direct_reply root | Line.Messages_tab root) -> Line.Ts.to_string root
+     | None -> Line.Ts.to_string received.ts)
 ;;
 
 let deliver_notice deps (received : Line.received) notice =

@@ -132,6 +132,9 @@
   let scApiPromise = null;
   let scWidget = null;
   let scPlaying = false;
+  // Only a controller that actually played this selection can hold it.
+  // Neither a cold widget nor a pending desktop sync owns a pause.
+  let heldWidget = null;
 
   let meterRaf = null;
   let lastMeterFrame = -Infinity;
@@ -840,6 +843,7 @@
 
   function clearSpotifyFrame() {
     const request = spotifyRequest;
+    if (heldWidget === request) heldWidget = null;
     spotifyRequest = null;
     spPlaying = false;
     request?.cancel?.();
@@ -874,6 +878,7 @@
     scPlaying = false;
     if (scWidget) {
       const widget = scWidget;
+      if (heldWidget === widget) heldWidget = null;
       scWidget = null;
       try { widget.pause(); } catch (_) {}
       const events = window.SC.Widget.Events;
@@ -1533,7 +1538,12 @@
               return;
             }
             if (data?.playingURI !== uri) return;
-            spPlaying = started || (data.isPaused === false && !data.isBuffering);
+            const finished = Number.isFinite(data.duration) && data.duration > 0
+              && Number.isFinite(data.position) && data.position >= data.duration;
+            const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
+            if (playing || finished) heldWidget = null;
+            else if (spPlaying && !awaitingFirstSnapshot && (data.isPaused || data.isBuffering)) heldWidget = request;
+            spPlaying = playing;
           };
           ctrl.addListener("playback_started", ev => observe(ev, true));
           ctrl.addListener("playback_update", ev => observe(ev, false));
@@ -1912,10 +1922,16 @@
           stopEmbed();
           return;
         }
+        heldWidget = null;
         scPlaying = true;
       });
       for (const event of [PAUSE, FINISH, ERROR]) {
-        widget.bind(event, () => { if (widget === scWidget) scPlaying = false; });
+        widget.bind(event, () => {
+          if (widget !== scWidget) return;
+          if (event !== PAUSE) heldWidget = null;
+          else if (scPlaying && !awaitingFirstSnapshot && owns()) heldWidget = widget;
+          scPlaying = false;
+        });
       }
       widget.bind(READY, () => {
         if (started || !owns()) return;
@@ -1998,6 +2014,7 @@
   }
 
   function providerStalled() {
+    if (heldWidget) return false;
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
     if (activeSource === "spotify") {
@@ -3715,7 +3732,7 @@
       const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
       if (!listening && !sameSong) standaloneFailures.clear();
-      const paused = sameSong && ytBufferPause?.seq === seq;
+      const paused = sameSong && (ytBufferPause?.seq === seq || Boolean(heldWidget));
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
       const relay = onAir.continuity === true && seg && !Object.hasOwn(seg, "station_fallback");

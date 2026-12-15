@@ -404,11 +404,12 @@
       const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
         .filter(item => !unavailable.has(item.key));
       // A speech offer can appear mid-song and disappear on the relay.
-      // Preserve only the exact original the player is already hearing.
+      // Preserve the same confirmed widget, including a listener pause.
       const speechOnly = seg.station_fallback === null && Array.isArray(seg.station_promos);
-      if (preferred === "auto" && !pendingSelection && ready.playingRoute && (speechOnly || ready.continuity)) {
-        const playing = originals.find(item => !item.connected && item.key === ready.playingRoute);
-        if (playing && !unavailable.has(playing.key)) available.unshift(playing);
+      const current = ready.pausedRoute || ready.playingRoute;
+      if (preferred === "auto" && !pendingSelection && current && (speechOnly || ready.continuity)) {
+        const widget = originals.find(item => !item.connected && item.key === current);
+        if (widget && !unavailable.has(widget.key)) available.unshift(widget);
       }
       const permitted = fallback.filter(item => !unavailable.has(item.key));
       const features = listenerPromos(seg, ready, slot, left).filter(item => !unavailable.has(item.key));

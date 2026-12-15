@@ -615,6 +615,35 @@ type DashboardCacheStats {
   entriesConnection(after: String, before: String, first: Int, last: Int): DashboardCacheEntryConnection!
 }
 
+union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable | DashboardEffectiveKeeperSurfaceUnavailable
+
+type DashboardEffectiveKeeperSurfaceAvailable {
+  keeperName: String!
+  runtimeId: String!
+  officialClientKind: String!
+  toolDelivery: DashboardToolDelivery!
+  mascEnabled: Boolean!
+  toolSurfaceBytes: Int!
+  skillToolSurfaceBytes: Int!
+  skillDiscoveryBytes: Int!
+  skillBodyBytes: Int!
+  toolSurfaceSha256: String
+  tools: [DashboardEffectiveKeeperTool!]!
+  skillsLeftOut: [String!]!
+  laneAddonConflicts: [String!]!
+}
+
+type DashboardEffectiveKeeperSurfaceUnavailable {
+  keeperName: String!
+  reason: String!
+  detail: String!
+}
+
+type DashboardEffectiveKeeperTool {
+  name: String!
+  origin: DashboardToolOrigin!
+}
+
 type DashboardGate {
   generatedAt: String!
   note: String!
@@ -1125,6 +1154,88 @@ type DashboardShellStatus {
   project: String!
   tempoIntervalS: Float
   version: String
+}
+
+type DashboardToolCatalogUsage {
+  visibleTotal: Int!
+  visibleCalled: Int!
+  visibleWithoutObservedCall: Int!
+  hiddenCalled: Int!
+  outsideCatalogCalled: Int!
+}
+
+enum DashboardToolDelivery {
+  DELIVERED
+  SUPPRESSED_RUNTIME_UNSUPPORTED
+}
+
+type DashboardToolDistribution {
+  total: Int!
+  publicCount: Int!
+  visible: Int!
+  hidden: Int!
+}
+
+type DashboardToolInventoryEntry {
+  name: String!
+  description: String!
+  registeredSchema: Boolean!
+  dispatchRegistered: Boolean!
+  directCallAllowed: Boolean
+  visibility: String
+  requiredPermission: String
+  domain: String
+  family: String
+  surfaces: [String!]!
+  docRefs: [String!]!
+  promptHints: [String!]!
+}
+
+type DashboardToolNamedEntry {
+  name: String!
+  publicNames: [String!]!
+}
+
+enum DashboardToolOrigin {
+  DESCRIPTOR
+  INSTRUCTION_SKILL
+}
+
+type DashboardToolUsageRow {
+  name: String!
+  publicNames: [String!]!
+  callCount: Int!
+  successCount: Int!
+  deferredCount: Int!
+  failureCount: Int!
+  p50Ms: Float!
+  p95Ms: Float!
+  p99Ms: Float!
+  meanMs: Float!
+}
+
+type DashboardToolsReady {
+  generatedAt: String!
+  totalCalls: Int!
+  distinctToolsCalled: Int!
+  registeredCount: Int!
+  neverCalledCount: Int!
+  toolDistribution: DashboardToolDistribution!
+  catalogUsage: DashboardToolCatalogUsage!
+  tools: [DashboardToolInventoryEntry!]!
+  usageByTool: [DashboardToolUsageRow!]!
+  neverCalled: [DashboardToolNamedEntry!]!
+  effectiveKeeperSurface: DashboardEffectiveKeeperSurface
+  volumeGcSummary: String
+  keeperCleanupSummary: String
+}
+
+union DashboardToolsResult = DashboardToolsReady | DashboardToolsWarming
+
+type DashboardToolsWarming {
+  generatedAt: String!
+  staleReason: String!
+  effectiveKeeperSurface: DashboardEffectiveKeeperSurface
 }
 
 union DeleteKeeperGroupResult = DeleteKeeperGroupSuccess | GroupHasMembers | KeeperGroupNotFound | KeeperGroupValidationFailure
@@ -4216,6 +4327,51 @@ enum ProviderRuntimeUnread {
   KEY_UNREADABLE
 }
 
+type ProviderUsageHistoryPoint {
+  scopeId: String!
+  source: String!
+  kind: String!
+  limitId: String
+  observedAt: Float!
+  resetsAt: Float
+  unit: ProviderUsageUtilizationUnit!
+  value: Float
+  limit: Float
+  currency: String
+  total: Float
+  remaining: Float
+  inUse: Boolean
+}
+
+type ProviderUsageHistoryReady {
+  days: Int!
+  generatedAt: Float!
+  sampling: String!
+  unreadableReports: Int!
+  reportedNoWindows: [ProviderUsageReportedNoWindows!]!
+  points: [ProviderUsageHistoryPoint!]!
+}
+
+union ProviderUsageHistoryResult = ProviderUsageHistoryReady | ProviderUsageHistoryUnavailable
+
+type ProviderUsageHistoryUnavailable {
+  reason: String!
+}
+
+type ProviderUsageReportedNoWindows {
+  scopeId: String!
+  observedAt: Float!
+}
+
+enum ProviderUsageUtilizationUnit {
+  FRACTION
+  PERCENT
+  USD
+  CREDIT_BALANCE
+  CREDIT_UNLIMITED
+  CREDIT_OVERAGE
+}
+
 type PublishedArtifactBlob {
   sha256: String!
   bytes: Int!
@@ -4530,6 +4686,8 @@ type Query {
   keeperTurns(preparationDetailsFor: String): KeeperTurnsSnapshot!
   candleLedger(keeper: String, limit: Int): CandleLedgerResult!
   goalCandle(expectedBasePath: String!, expectedMascRoot: String!, goalId: String!): GoalCandleResult!
+  dashboardTools(keeper: String): DashboardToolsResult!
+  providerUsageHistory(days: Int): ProviderUsageHistoryResult!
 }
 
 type Repository {

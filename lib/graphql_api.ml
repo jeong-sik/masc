@@ -182,6 +182,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
   ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
+  ; ("Query", "dashboardTools", Holds Masc_domain.CanReadState)
+  ; ("Query", "providerUsageHistory", Holds Masc_domain.CanAdmin)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
   ; ("Node", "Task", Holds Masc_domain.CanReadState)
@@ -15177,6 +15179,17 @@ let candle_query_fields =
     | Error msg -> Error msg
     | Ok live -> Ok live.candle_request)
 
+let runtime_tools_usage_query_fields =
+  Graphql_runtime_tools_usage.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_runtime_tools_usage.config = live.workspace_config
+          ; caller = live.caller
+          ; authz_state = live.authz_state
+          })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -18708,7 +18721,8 @@ let schema : ctx Schema.schema =
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
     @ keepers_query_fields
-    @ candle_query_fields)
+    @ candle_query_fields
+    @ runtime_tools_usage_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

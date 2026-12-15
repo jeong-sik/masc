@@ -2932,6 +2932,64 @@ let test_growth_expires_before_delivery () =
      | _ -> false)
 ;;
 
+let test_commit_through_mailbox_handover () =
+  let module Batch = Masc.Pending_molt_lattice in
+  let module Box = Batch.Mailbox in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "200" ] @@ fun () ->
+  let held, _ =
+    write place (booted place ~at:100.) ~at:201. (remember (String.make 240 'w')) in
+  let growth = match Batch.triggers held.pending_molt with
+    | [Memory_growth_molt_requested _ as request] -> request
+    | _ -> fail "the committed growth must be pending" in
+  let prior, initial = Box.create Batch.bottom in
+  check bool "an empty writer needs no wake" false initial;
+  let epoch = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 7 } in
+  check (option bool) "the first epoch wakes the writer" (Some true) (Box.send prior epoch);
+  check (option bool) "the same epoch shares the wake" (Some false) (Box.send prior epoch);
+  Box.seal prior ~pending:held.pending_molt;
+  check (option bool) "the retired mailbox cannot accept work" None (Box.send prior growth);
+  let successor, wake = Box.create (Box.carry prior) in
+  check bool "the successor receives a wake" true wake;
+  let taken = Box.take successor in
+  check bool "one wake drains the mailbox" true (Batch.is_bottom (Box.take successor));
+  let both = Batch.latch held.pending_molt epoch in
+  check bool "growth from the writer and epoch from the mailbox" true (Batch.equal both taken);
+  let boot = booted place ~at:202. in
+  let newer = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 3 } in
+  check (option bool) "a later offer owns a separate wake" (Some true)
+    (Box.send successor newer);
+  let before = Machine.decide place boot ~at:203. (Molts_requested taken) in
+  check bool "no request starts on an undeclared lane" true
+    (match before.state with Idle _ -> true | _ -> false);
+  check bool "the initial wake has no lane yet" true (Batch.equal both before.pending_molt);
+  let declare = Machine.Declaration_changed (Some (declared [fast])) in
+  let published = Machine.decide place before ~at:204. declare in
+  (match published.state with
+   | Asking { asking = { asked = Room { molt_trigger = Some actual; _ }; _ }; _ } ->
+     check bool "the epoch names the consolidation" true (actual = epoch)
+   | _ -> fail "the successor must start a room request");
+  let interrupted phase =
+    (Machine.interrupted phase ~before ~taken:Batch.bottom ~published Store.Store_unwritable).pending_molt
+  in
+  let restored = interrupted Before_follow in
+  check bool "a pre-dispatch failure recovers both growth and epoch" true
+    (Batch.equal both restored);
+  let followed = interrupted Followed in
+  check bool "a post-dispatch failure cannot replay the batch" true (Batch.is_bottom followed);
+  Box.seal successor ~pending:followed;
+  check bool "only the later offer survives dispatch and another seal" true
+    (Batch.equal (Batch.latch Batch.bottom newer) (Box.carry successor));
+  let recovered = Machine.decide place boot ~at:205. (Molts_requested restored) in
+  let retried = Machine.decide place recovered ~at:206. declare in
+  check bool "the recovered batch can launch" true
+    (match Machine.fiber_change ~before:recovered ~after:retried with Start _ -> true | _ -> false)
+;;
+
 let test_dispatch_after_read_growth () =
   let module Lattice = Masc.Pending_molt_lattice in
   let place, reading = asking_place () in
@@ -3258,6 +3316,7 @@ let () =
     ; ( "chunked molt"
       , [ test_case "aggregate growth on direct and read commits" `Quick test_combined_growth
         ; test_case "growth expires before delivery" `Quick test_growth_expires_before_delivery
+        ; test_case "commit through mailbox handover" `Quick test_commit_through_mailbox_handover
         ; test_case "dispatch after a growing read" `Quick test_dispatch_after_read_growth
         ; test_case "compaction after a cut" `Quick test_compaction_when_an_alone_read_loses_its_head
         ; test_case "compaction during a parked read" `Quick test_compaction_during_a_parked_read

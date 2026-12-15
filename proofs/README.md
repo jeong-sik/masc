@@ -740,8 +740,8 @@ change of roster.
 
 ### Named walks in a delivery loop
 
-The loop reader groups cables by module kind and slug. Two patches
-can both declare the same walk name. The reader uses the extracted
+The loop reader groups cables by module kind and slug. Its graph input
+can name the same walk in two patches. The reader uses the extracted
 `Patch_walk_laws.Fanout.on_patch` to keep only the owner's part of
 that group. Add-ons and Fusions can still connect patches. The current
 grammar requires a record reference to enter a walk. A turn ending
@@ -755,6 +755,8 @@ declaration when the whole wiring has passed the walk checker.
 `withheld_through_walk` follows a turn through an add-on and a walk back
 to the Keeper. It assumes the graph contains the action-to-walk edge
 and the selected return edges, and that the node set is closed.
+The adapter matches the first edge by patch, cable and receiver. A
+different first edge does not justify withholding this delivery.
 `slug_only_mutant` shows how dropping the patch ID invents a return.
 
 The graph tests supply parsed jacks to the reader directly. This

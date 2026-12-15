@@ -134,18 +134,19 @@ Qed.
 (** Certify the actual call to [hold]. The add-on action is admitted
     from the originating turn. A direct wire or a relay takes its
     result into the walk. Its indexed return then closes the cycle. *)
-Theorem withheld_through_walk equal_node succ nodes origin action walk owner bucket w :
+Theorem withheld_through_walk edge equal_node succ nodes origin action walk owner bucket w :
   (forall a b : Node, equal_node a b = true <-> a = b) ->
   In action nodes ->
   (forall a b, In a nodes -> In b (succ a) -> In b nodes) ->
   In walk (succ action) ->
   (forall v, In v (following owner bucket) -> In v (succ walk)) ->
   In w bucket -> patch w = owner -> accepts w origin ->
-  L.hold Node equal_node true origin
-    (fun _ => L.reached_from Node equal_node succ nodes action) = true.
+  L.hold Node equal_node edge origin
+    (fun _ => L.reached_from Node equal_node succ nodes action) = true <-> edge = true.
 Proof.
   intros Eq Start Closed Enter Project Member Same Accept.
-  apply (L.hold_iff _ _ Eq _ _ _ _ _ Start Closed). split; [reflexivity|].
+  rewrite (L.hold_iff _ _ Eq _ _ _ _ _ Start Closed).
+  split; [tauto|]. intro Match. split; [assumption|].
   apply (L.reach_step _ _ _ walk); [|apply Project, following_iff; eauto].
   apply (L.reach_step _ _ _ action); [constructor|exact Enter].
 Qed.

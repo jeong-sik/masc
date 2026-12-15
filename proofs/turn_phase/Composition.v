@@ -107,8 +107,8 @@ Theorem dispatch_iff {E : Type} stopped phase (lookup : unit -> option E) interv
   G.follows F.init_composite (audit p intervals r) (outcome r) <->
     exists e, lookup tt = Some e /\ stopped e = false /\ phase e = K.Running.
 Proof.
-  intro p. pose proof (G.observed_route stopped phase lookup) as [_ Admitted].
-  fold p in Admitted. rewrite <- Admitted.
+  intro p. pose proof (G.observed_route stopped phase lookup) as [_ CanRoute].
+  fold p in CanRoute. rewrite <- CanRoute.
   destruct p; simpl; try (split; [intuition discriminate|discriminate]).
   destruct (rounds intervals r) as [Tail _]. intuition congruence.
 Qed.

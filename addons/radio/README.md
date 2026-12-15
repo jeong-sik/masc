@@ -386,8 +386,10 @@ was added. Use the same key on the short station edit.
 The station’s emergency reserve counts as ordinary music. For a presenter
 selection, set `allow_station_music=true` on a scripted `radio_speak` or
 `radio_play` introduction only if the exact recording is optional.
-The editor sees that choice with the copy. A revision keeps the old choice
-unless the author changes it. A change alone needs fresh consent and review.
+The editor sees that choice with the copy. Edits to the same recording's
+introduction keep the choice unless the author changes it. Changing the
+choice alone needs fresh consent and review. After `reselect`, opt in again
+if a fallback is appropriate for the replacement recording.
 Omitted permission, a listener request, a comparison, an ad lib and a
 standalone stage cue should all keep their original recording. Never opt
 in for a comparison. The worker rejects opt-in on a linked request.

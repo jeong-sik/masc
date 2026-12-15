@@ -132,6 +132,31 @@ it('keeps the take and selection across a status refresh, includes only speech a
   expect(audio).toHaveLength(1)
 })
 
+it('keeps a draft on the same take but never carries a handoff choice to a replacement take', async () => {
+  const first = { ...active, pending: null, handoff: false }
+  let take = first
+  const { desk } = stub(() => take)
+  const view = await mount()
+  const role = () => view.getByLabelText('초대할 역할') as HTMLSelectElement
+  const handoff = () => view.getByRole('checkbox', { name: /Keeper가 다음 역할/ }) as HTMLInputElement
+  const invite = () => view.getByRole('button', { name: '다음 역할 초대' }) as HTMLButtonElement
+  fireEvent.change(role(), { target: { value: 'field' } })
+  fireEvent.click(handoff())
+  async function refresh() {
+    const reload = view.getByRole('button', { name: '새로고침' }) as HTMLButtonElement
+    fireEvent.click(reload)
+    await waitFor(() => expect(reload.disabled).toBe(false))
+  }
+  await refresh()
+  expect([role().value, handoff().checked, invite().disabled]).toEqual(['field', true, false])
+  take = { ...first, studio_id: 'a'.repeat(64), revision: 'b'.repeat(64), topic: '새 기획' }
+  await refresh()
+  await view.findByText('새 기획')
+  fireEvent.click(invite())
+  expect(desk.filter(c => c.action !== 'status')).toEqual([])
+  expect([role().value, handoff().checked, invite().disabled]).toEqual(['', false, true])
+})
+
 it('keeps approved audio through a transient rack failure and retries only the missing result by ID', async () => {
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recording')
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)

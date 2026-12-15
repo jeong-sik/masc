@@ -84,9 +84,11 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
     try {
       const result = await session.studio(command)
       if (!current()) return
-      setState(updateStudio(state, command, result))
-      if (command.action !== 'status') {
-        setTopic('')
+      const next = updateStudio(state, command, result)
+      setState(next)
+      // Another operator can replace the take while this invitation is being drafted.
+      if (command.action !== 'status' || (state && state.studio_id !== next.studio_id)) {
+        if (command.action !== 'status') setTopic('')
         setRole('')
         setHandoff(false)
       }

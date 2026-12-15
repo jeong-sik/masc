@@ -4377,6 +4377,9 @@ class AirEngine:
                 _safe_unlink(self.store.audio_dir / audio_file)
             raise
 
+        # The committed reply now holds its place in the queue. Clear the
+        # synthesis marker before any observer reads the next microphone cue.
+        turn.preparing_request = None
         if mark_effect is not None:
             mark_effect()
         self.record_host_response(ch_post.id, speaker, post_ts, slot_start=ch_post.current_show(post_ts, st_post.tz())[1])

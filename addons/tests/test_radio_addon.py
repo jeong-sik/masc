@@ -5625,10 +5625,11 @@ models = ["runtime", "eleven_flash_v2_5"]
                                                   query_text="Earlier", now=self.now - 91)
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
-        await self.air.speak(actor="host-a", consent=True, text="Checking that version.",
-                             request_id=request["id"])
+        reply = await self.air.speak(actor="host-a", consent=True, text="Checking that version.",
+                                     request_id=request["id"])
         self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
         snapshot = self.air.next_break(ch, self.now)
+        self.assertEqual(reply["next_break"], snapshot)
         self.assertTrue(snapshot["request_holds_fill"])
         self.assertEqual(snapshot["state"], "ready")
         self.assertEqual(self.store.get_listener_request(stale["id"]), stale)

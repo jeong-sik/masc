@@ -422,7 +422,9 @@ let quote_toml_string s =
 let render_id_list ids = ids |> List.map quote_toml_string |> String.concat ", "
 
 (* A definition with no harness has no [harness_sha256] line, so it reads
-   back as one with no harness. *)
+   back as one with no harness. The name is quoted: a name may be shaped like
+   a date ([2024-12-15]), and the TOML reader takes a bare key of that shape
+   for a date and refuses the header. *)
 let render_check (check : Keeper_group_check.t) =
   let harness =
     match check.harness_sha256 with
@@ -430,7 +432,7 @@ let render_check (check : Keeper_group_check.t) =
     | Some digest -> Printf.sprintf "harness_sha256 = %s\n" (quote_toml_string digest)
   in
   Printf.sprintf "\n[check.%s]\nimage = %s\n%sargv = [%s]\nsteps = [%s]\n"
-    (FC.slug_to_string check.name)
+    (quote_toml_string (FC.slug_to_string check.name))
     (quote_toml_string check.image)
     harness
     (render_id_list check.argv)

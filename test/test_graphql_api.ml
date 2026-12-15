@@ -8418,11 +8418,11 @@ let test_patchbay_save_keeper_group_checks () =
       }|}
   in
   let harness = String.make 64 'b' in
-  let check ?(name = "page") ?(steps = [ "schema"; "render" ]) () =
+  let check ?(name = "page") ?(steps = [ "schema"; "render" ]) ?(harness = Some harness) () =
     `Assoc
       [ ("name", `String name)
       ; ("image", `String "base")
-      ; ("harnessSha256", `String harness)
+      ; ("harnessSha256", match harness with Some h -> `String h | None -> `Null)
       ; ("argv", `List [ `String "sh"; `String "harness/check.sh" ])
       ; ("steps", `List (List.map (fun s -> `String s) steps))
       ]
@@ -8451,21 +8451,29 @@ let test_patchbay_save_keeper_group_checks () =
     |> List.map (fun c ->
            ( gql_string (gql_member "name" c),
              ( gql_string (gql_member "image" c),
-               ( gql_string (gql_member "harnessSha256" c),
+               ( (match gql_member "harnessSha256" c with
+                  | `Null -> None
+                  | digest -> Some (gql_string digest)),
                  ( List.map gql_string (gql_list (gql_member "argv" c)),
                    List.map gql_string (gql_list (gql_member "steps" c)) ) ) ) ))
   in
   let definitions =
     Alcotest.(
-      list (pair string (pair string (pair string (pair (list string) (list string))))))
+      list
+        (pair string
+           (pair string (pair (option string) (pair (list string) (list string))))))
   in
-  let page = ("page", ("base", (harness, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ])))) in
-  let links = ("links", ("base", (harness, ([ "sh"; "harness/check.sh" ], [ "links" ])))) in
+  let page =
+    ("page", ("base", (Some harness, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ]))))
+  in
+  let links = ("links", ("base", (None, ([ "sh"; "harness/check.sh" ], [ "links" ])))) in
   let typename result = gql_string (gql_member "__typename" result) in
   Alcotest.(check string)
     "two definitions are accepted" "SaveKeeperGroupSuccess"
-    (typename (save (Some [ check (); check ~name:"links" ~steps:[ "links" ] () ])));
-  Alcotest.check definitions "the group reads back both, in order" [ page; links ]
+    (typename
+       (save (Some [ check (); check ~name:"links" ~steps:[ "links" ] ~harness:None () ])));
+  Alcotest.check definitions
+    "the group reads back both in order, the one with no harness as null" [ page; links ]
     (stored ());
   let refused = save (Some [ check ~steps:[] () ]) in
   Alcotest.(check string)
@@ -8475,8 +8483,8 @@ let test_patchbay_save_keeper_group_checks () =
     "the refusal names the table" "[check.page].steps must name at least one step"
     (gql_string (gql_member "reason" refused));
   Alcotest.(check string)
-    "a check named twice is refused" "KeeperGroupValidationFailure"
-    (typename (save (Some [ check (); check () ])));
+    "a check named twice is refused" "[check.page] is defined twice"
+    (gql_string (gql_member "reason" (save (Some [ check (); check () ]))));
   Alcotest.check definitions "the refused saves leave the stored checks" [ page; links ]
     (stored ());
   Alcotest.(check string)

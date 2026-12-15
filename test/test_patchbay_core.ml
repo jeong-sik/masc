@@ -215,8 +215,40 @@ let test_group_toml_check_tables () =
       let twice = { group with checks = group.checks @ group.checks } in
       with_temp_dir (fun config_root ->
           match Keeper_group_config.save_atomic ~config_root twice with
-          | Error _ -> ()
-          | Ok () -> Alcotest.fail "a write that names one check twice must be refused"));
+          | Error reason ->
+              Alcotest.(check string)
+                "a write that names one check twice is refused"
+                "[check.page] is defined twice" reason
+          | Ok () -> Alcotest.fail "a write that names one check twice must be refused");
+      (* A group id may be shaped like a date; the TOML reader takes such a
+         bare key for one, so the name has to be written quoted. *)
+      let dated =
+        match
+          Keeper_group_check.make ~name:"2024-12-15" ~image:"base"
+            ~harness_sha256:None ~argv:[ "sh" ] ~steps:[ "render" ]
+        with
+        | Ok check -> check
+        | Error reason -> Alcotest.failf "a date-shaped name is a group id: %s" reason
+      in
+      with_temp_dir (fun config_root ->
+          (match
+             Keeper_group_config.save_atomic ~config_root
+               { group with checks = [ dated ] }
+           with
+          | Ok () -> ()
+          | Error reason -> Alcotest.failf "save failed: %s" reason);
+          match Keeper_group_config.load_one ~config_root ~id with
+          | Ok (Some saved) ->
+              Alcotest.(check (list string))
+                "a date-shaped check name reads back" [ "2024-12-15" ]
+                (List.map
+                   (fun (c : Keeper_group_check.t) ->
+                     Patchbay_first_class.slug_to_string c.name)
+                   saved.checks)
+          | Ok None -> Alcotest.fail "saved group is missing"
+          | Error err ->
+              Alcotest.failf "a date-shaped check name breaks the file: %s"
+                (Keeper_group_config.read_error_to_string err)));
   let expect_schema_toml label toml =
     match Keeper_group_config.parse_toml ~id toml with
     | Error (Keeper_group_config.Invalid_schema _) -> ()

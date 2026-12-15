@@ -2941,24 +2941,34 @@ let unknown_group_identities_message unknown =
    passes is checked against the declared services: a kept one was checked
    when it was written, and a service a later release stops shipping must not
    block a rename. *)
-let required_identities_to_store ~config_root ~create_only ~id
-    required_identities =
+let required_identities_to_store ~kept required_identities =
   match required_identities with
   | Some required -> (
       match unknown_group_identities required with
       | [] -> Ok required
       | _ :: _ as unknown -> Error (unknown_group_identities_message unknown))
-  | None when create_only -> Ok []
   | None -> (
-      match Keeper_group_config.load_one ~config_root ~id with
+      match Lazy.force kept with
       | Ok None -> Ok []
       | Ok (Some (existing : Keeper_group_config.t)) ->
           Ok existing.required_identities
-      | Error err ->
-          Error
-            (Printf.sprintf
-               "the group file does not read, so its [requires] cannot be kept; pass requiredIdentities to replace it (%s)"
-               (Keeper_group_config.read_error_to_string err)))
+      | Error _ as err -> err)
+
+(* The group a save replaces, read once for everything the save keeps from
+   it, and only when the save leaves something out. [Ok None] when there is
+   nothing to keep: a create, or no file yet. A file that does not read
+   cannot be kept from, so the save has to pass every list it holds. *)
+let group_to_keep ~config_root ~create_only ~id =
+  lazy
+    (if create_only then Ok None
+     else
+       match Keeper_group_config.load_one ~config_root ~id with
+       | Ok existing -> Ok existing
+       | Error err ->
+           Error
+             (Printf.sprintf
+                "the group file does not read, so what it holds cannot be kept; pass requiredIdentities and checks to replace it (%s)"
+                (Keeper_group_config.read_error_to_string err)))
 
 (* One definition as saveKeeperGroup takes it, before
    {!Keeper_group_check.make} reads it. *)
@@ -2994,7 +3004,7 @@ let check_input_arg =
    {!required_identities_to_store} keeps [[requires]]: a client that edits a
    group without knowing the tables does not erase them, and [] clears them.
    A passed list is read by the rule a group file is read by. *)
-let checks_to_store ~config_root ~create_only ~id checks =
+let checks_to_store ~kept checks =
   match checks with
   | Some inputs ->
       let rec make acc = function
@@ -3009,16 +3019,11 @@ let checks_to_store ~config_root ~create_only ~id checks =
             | Error _ as err -> err)
       in
       make [] inputs
-  | None when create_only -> Ok []
   | None -> (
-      match Keeper_group_config.load_one ~config_root ~id with
+      match Lazy.force kept with
       | Ok None -> Ok []
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
-      | Error err ->
-          Error
-            (Printf.sprintf
-               "the group file does not read, so its [check] tables cannot be kept; pass checks to replace them (%s)"
-               (Keeper_group_config.read_error_to_string err)))
+      | Error _ as err -> err)
 
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals ~required_identities ~checks : save_group_outcome =
@@ -3037,13 +3042,11 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
             (Printf.sprintf "[group].goals names goal ids that do not exist: %s"
                (String.concat ", " missing))
       | Group_goals_exist -> (
-          match
-            required_identities_to_store ~config_root ~create_only ~id:valid_id
-              required_identities
-          with
+          let kept = group_to_keep ~config_root ~create_only ~id:valid_id in
+          match required_identities_to_store ~kept required_identities with
           | Error reason -> Save_group_validation_failure reason
           | Ok required_identities -> (
-              match checks_to_store ~config_root ~create_only ~id:valid_id checks with
+              match checks_to_store ~kept checks with
               | Error reason -> Save_group_validation_failure reason
               | Ok checks ->
               let group =
@@ -3847,6 +3850,7 @@ let make_fields (type ctx)
         ; texts "goals" (fun g -> g.goals)
         ; texts "requiredIdentities" (fun g -> g.required_identities)
         ; Schema.field "checks"
+            ~doc:"The checks this group file defines, in file order. A template ships them without harnessSha256."
             ~typ:group_check_list_typ
             ~args:Arg.[]
             ~resolve:(fun _ (g : Keeper_group_config.t) -> g.checks)

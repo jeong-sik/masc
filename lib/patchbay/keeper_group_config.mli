@@ -55,7 +55,7 @@ val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) resul
     string array). Rejects embedded [id] and any unknown key.
 
     An optional [[requires]] table may sit beside it, holding only [identity]
-    (unique non-blank string array). Any other top-level key is refused.
+    (unique non-blank string array).
     Whether each identity id is a declared service is not checked here: the
     write paths check it, so a stored file still reads when a later release
     stops shipping a service.
@@ -63,7 +63,7 @@ val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) resul
     Optional [[check.<name>]] tables each hold [image] (string), [argv]
     (string array), [steps] (string array) and an optional [harness_sha256]
     (string), and nothing else; {!Keeper_group_check.make} decides what the
-    values may be. *)
+    values may be. Any other top-level key is refused. *)
 
 val to_toml_string : t -> string
 (** Render a canonical TOML 1.0 document that round-trips through

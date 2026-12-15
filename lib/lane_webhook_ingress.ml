@@ -160,7 +160,10 @@ let poke ~config ~installation_id ~binding_id ~can_trigger_keeper ~payload =
           ~headers:["Content-Type","application/cloudevents+json"] ~body
         |> Result.map (fun (context,_) -> Lane_webhook_cloudevent.delivery_id context, Some context)
         |> Result.map_error (fun reason -> Invalid_payload reason)
-    | _ -> Ok (delivery_id,None) in
+    | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 ->
+        Ok (delivery_id, None)
+  in
   let now = Time_compat.now () in
   if not (String.is_valid_utf_8 body) then begin
     record_rejection ~base_path ~connection ~now ~http_status:400

@@ -42,8 +42,10 @@ let valid_context (origin:origin) delivery_id cloud_event =
   | (Cloudevents_v1 | Cloudevents_hmac_v1), Some event ->
       String.equal delivery_id (Cloud.delivery_id event)
       && (origin.protocol = Cloudevents_v1 || Cloud.mode event = Cloud.Structured)
-  | (Cloudevents_v1 | Cloudevents_hmac_v1), None | _, Some _ -> false
-  | _, None -> true
+  | (Cloudevents_v1 | Cloudevents_hmac_v1), None -> false
+  | (Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1), context ->
+      Option.is_none context
 
 let make_row origin ~delivery_id ~body_digest ~previous ~observed_at ~cloud_event =
   let event_id = "webhook:" ^ hash [string "lane-webhook-event-v1"; string origin.installation_id;

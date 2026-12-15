@@ -408,7 +408,7 @@ let test_personal_http_method_and_csrf () =
                   let body = Yojson.Safe.to_string (`Assoc ["installation_id",`String "installation";
                     "binding_id",`String "receive";"expected_source_revision",`String declaration.source_revision;
                     "key",`String key]) in
-                  let subject = Lane_webhook_grant.keeper_subject "maker" |> ok in
+                  let subject = Keeper_connection_subject.keeper_subject "maker" |> ok in
                   let read () = Lane_webhook_grant.read ~base_path ~subject ~declaration
                     ~connection:(List.hd declaration.webhooks) in
                   let request meth headers =

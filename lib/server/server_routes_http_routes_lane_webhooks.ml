@@ -99,7 +99,7 @@ let activity scope kind state _actor request reqd =
         let readers = names
           |> List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper)
           |> List.filter_map (fun name ->
-            Lane_webhook_grant.subject_in ~state:authz name
+            Keeper_connection_subject.subject_in ~state:authz name
             |> Option.map (fun principal -> A.Keeper { name; principal })) in
         let readers = match scope with Workspace -> A.Installation :: readers | Personal -> readers in
         let config = Mcp_server.workspace_config state in

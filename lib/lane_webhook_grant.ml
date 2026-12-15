@@ -16,47 +16,6 @@ type grant_status =
   | Grant_identity_unavailable
   | Grant_storage_unavailable
 let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
-let operator_json keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
-let person_json keeper owner keeper_id =
-  `Assoc ["kind",`String "person_keeper";"keeper",`String keeper;
-          "owner",`String (Authz_types.User_id.to_string owner);
-          "keeper_id",`String (Authz_types.Keeper_id.to_string keeper_id)]
-let principal_json keeper = match Runtime_account_access.engine_keeper_admission keeper with
-  | Registered_operator_keeper -> Ok (operator_json keeper)
-  | Active_person_keeper {owner;keeper_id;runtime_assigned=_} -> Ok (person_json keeper owner keeper_id)
-  | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Error "webhook Keeper principal unavailable"
-let keeper_subject keeper = Result.map digest (principal_json keeper)
-
-let subject_in ~state keeper =
-  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-  | None -> None
-  | Some Operator -> Some (digest (operator_json keeper))
-  | Some (Person (owner, id)) -> Some (digest (person_json keeper owner id))
-
-let keeper_recipient_at_selection keeper =
-  match Runtime_account_access.keeper_access_environment () with
-  | No_keeper_access -> `Uncertain
-  | Test_operator_access | Multi_account_zone _ ->
-      (match Runtime_account_access.engine_keeper_admission keeper with
-       | Registered_operator_keeper -> `Principal (digest (operator_json keeper))
-       | Active_person_keeper {owner; keeper_id; runtime_assigned=_}
-       | Owner_disabled {owner; keeper_id} -> `Principal (digest (person_json keeper owner keeper_id))
-       | Unregistered_keeper -> `Unregistered
-       | Authz_uncertain -> `Uncertain)
-let authorized_subject ~caller ~keeper =
-  match Runtime_account_access.keeper_access_environment () with
-  | No_keeper_access -> Error Permission_denied
-  | Test_operator_access ->
-      if Keeper_access.check_in_process ~caller ~scope:Private_mutate ~keeper
-      then Ok (digest (operator_json keeper)) else Error Permission_denied
-  | Multi_account_zone zone ->
-      (match Authz_zone.read zone with
-       | Error _ -> Error Permission_denied
-       | Ok trusted ->
-           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-           if not (Keeper_access.check ~state ~caller ~scope:Private_mutate ~keeper)
-           then Error Permission_denied else
-           subject_in ~state keeper |> Option.to_result ~none:Permission_denied)
 (* Standard Webhooks 1.0 symmetric keys: 192–512 bits. *)
 let decode_key protocol key = match protocol with
   | C.Masc_v1 -> if key="" then Error "empty webhook key" else Ok key
@@ -110,7 +69,7 @@ let inspect ~base_path ~declaration ~connection =
   match connection.C.identity with
   | Installation -> Grant_storage_unavailable
   | Keeper name ->
-      (match keeper_subject name with
+      (match Keeper_connection_subject.keeper_subject name with
        | Error _ -> Grant_identity_unavailable
        | Ok subject ->
            let file = path ~base_path ~subject declaration connection in
@@ -121,7 +80,7 @@ let inspect ~base_path ~declaration ~connection =
            | Ok (Some row) -> inspect_record ~subject ~declaration ~connection row.content)
 let read ~base_path ~subject ~declaration ~connection =
   let* keeper = match connection.C.identity with Keeper name -> Ok name | Installation -> Error "not a personal webhook" in
-  let* current = keeper_subject keeper in
+  let* current = Keeper_connection_subject.keeper_subject keeper in
   let* () = if String.equal subject current then Ok () else Error "webhook principal changed" in
   let file = path ~base_path ~subject declaration connection in
   let* observed = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
@@ -133,7 +92,7 @@ let read ~base_path ~subject ~declaration ~connection =
 let authorize_declaration ~base_path (d:Lane_addon_config.declaration) =
   List.fold_left (fun prior (connection:C.t) -> let* () = prior in match connection.identity with
     | Installation -> Ok () | Keeper name ->
-        let* subject = keeper_subject name in
+        let* subject = Keeper_connection_subject.keeper_subject name in
         Result.map (fun _ -> ()) (read ~base_path ~subject ~declaration:d ~connection)) (Ok ()) d.webhooks
 let ensure_directory_with ~strict_permissions ~create_mode path =
   Systhread_host.run ~label:"lane-webhook-ensure-directory" (fun () ->
@@ -157,7 +116,8 @@ let ensure_parent_directory path =
 let ensure_directory path =
   ensure_directory_with ~strict_permissions:true ~create_mode:0o700 path
 let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declaration) ~binding_id ~expected_source_revision ~key =
-  let* subject = authorized_subject ~caller ~keeper in
+  let* subject = Keeper_connection_subject.authorized_subject ~caller ~keeper
+    |> Option.to_result ~none:Permission_denied in
   let* () = if String.equal expected_source_revision d.source_revision then Ok () else Error Declaration_changed in
   let* () = match d.authority with Operator_marked when d.enabled -> Ok () | Operator_marked | Unmarked -> Error Connection_denied in
   let* connection = match List.find_opt (fun (c:C.t) -> String.equal c.id binding_id) d.webhooks with

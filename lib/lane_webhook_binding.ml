@@ -103,9 +103,9 @@ let make_outbound ~declaration ~owner ~principal ~read_key ~binding_id =
 let operator_principal keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
 let principal = function
   | Installation -> Ok (`Assoc ["kind",`String "installation"])
-  | Keeper keeper -> Lane_webhook_grant.principal_json keeper |> Result.map_error (fun _ -> Identity_unavailable)
-let keeper_recipient_at_selection = Lane_webhook_grant.keeper_recipient_at_selection
-let keeper_subject keeper = Lane_webhook_grant.keeper_subject keeper |> Result.map_error (fun _ -> Identity_unavailable)
+  | Keeper keeper -> Keeper_connection_subject.principal_json keeper |> Result.map_error (fun _ -> Identity_unavailable)
+let keeper_recipient_at_selection = Keeper_connection_subject.keeper_recipient_at_selection
+let keeper_subject keeper = Keeper_connection_subject.keeper_subject keeper |> Result.map_error (fun _ -> Identity_unavailable)
 let load ~config ~installation_id =
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in

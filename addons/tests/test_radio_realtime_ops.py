@@ -671,6 +671,41 @@ enabled = {str(lounge).lower()}''')
         self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 0)
         self.assertTrue(self.store.signal_pending(first["id"]))
 
+    async def test_paused_late_mismatch_follows_a_reinstated_successor_on_the_same_wire(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        self._handover_to()
+        await self.air.tick()
+        original, = self._preparations()
+        cover = None
+
+        async def delay(*_args, **_kwargs):
+            nonlocal cover
+            await self._operator("radio_control", {"channel": "main", "command": "pause"})
+            cover = await self._book_successor("relief-e")
+            raise patchbay_signal.ReceiptMismatch
+
+        def pending():
+            return self.store.receipt_mismatches_pending(self.air.receipt_current)
+
+        with patch("worker.deliver", delay), self.assertNoLogs("radio.store", level="WARNING"):
+            await deliver_signal(self.air, self.root, 8935, "radio", original)
+            self.assertEqual(pending(), 0)
+        await self._operator("radio_shifts", {"action": "release", "shift_id": cover})
+        with self.assertLogs("radio.store", level="INFO") as logs:
+            self.assertEqual(pending(), 1)
+            self.clock.advance(3)
+            self.assertEqual(await self._try_returns(), [])
+            await self._operator("radio_control", {"channel": "main", "command": "resume"})
+            self.assertEqual(pending(), 1)
+            self.assertIn(("return-host-b", SignalKind.SHIFT_PREPARE), await self._try_returns())
+            self.assertEqual(pending(), 0)
+        sent, = self._preparations()
+        self.assertEqual(sent["id"], original["id"])
+        self.assertIsNotNone(sent["delivered_at"])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "INFO"])
+
     async def test_incoming_shift_late_receipt_is_final_for_a_reinstated_successor(self):
         await self._incoming_superseded_receipt(accepted=True)
 

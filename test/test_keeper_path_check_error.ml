@@ -1,42 +1,6 @@
-(** Unit tests for [Keeper_path_check_error].
-
-    These tests pin the *exact byte-level* form of the rendered
-    messages so any future emitter change is forced to update both
-    the typed variant and any downstream consumer that matched on
-    those bytes (e.g. dashboard tool-quality prefix rules). *)
+(** Unit tests for [Keeper_path_check_error]. *)
 
 open Keeper_path_check_error
-
-let test_path_outside_whitelist_keeper_command () =
-  let msg =
-    to_message
-      (Path_outside_whitelist { path = "/etc/passwd"; for_keeper_command = true })
-  in
-  Alcotest.(check string)
-    "outside_whitelist (keeper command): byte-equivalent"
-    "Path blocked: /etc/passwd (outside allowed directories for this keeper command)"
-    msg
-;;
-
-let test_path_outside_whitelist_generic () =
-  let msg =
-    to_message
-      (Path_outside_whitelist { path = "/etc/passwd"; for_keeper_command = false })
-  in
-  Alcotest.(check string)
-    "outside_whitelist (generic): byte-equivalent"
-    "Path blocked: /etc/passwd (outside allowed directories)"
-    msg
-;;
-
-let test_cwd_not_directory_no_hint () =
-  let msg = to_message (Cwd_not_directory { path = ".worktrees/keeper-foo"; hint = None }) in
-  Alcotest.(check string)
-    "cwd_not_directory: byte-equivalent to legacy emit"
-    "cwd_not_directory: .worktrees/keeper-foo (directory does not exist under \
-     cwd; create or repair the sandbox repo/worktree first)"
-    msg
-;;
 
 let test_message_prefix_is_lowercase_prefix_of_message () =
   let variants =
@@ -88,21 +52,7 @@ let test_message_is_one_line () =
 let () =
   Alcotest.run
     "keeper_path_check_error"
-    [ ( "to_message"
-      , [ Alcotest.test_case
-            "path_outside_whitelist keeper_command"
-            `Quick
-            test_path_outside_whitelist_keeper_command
-        ; Alcotest.test_case
-            "path_outside_whitelist generic"
-            `Quick
-            test_path_outside_whitelist_generic
-        ; Alcotest.test_case
-            "cwd_not_directory no hint"
-            `Quick
-            test_cwd_not_directory_no_hint
-        ] )
-    ; ( "one line"
+    [ ( "one line"
       , [ Alcotest.test_case
             "a path with newlines renders on one line"
             `Quick

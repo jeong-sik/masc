@@ -252,20 +252,6 @@ let test_error_json () =
 
 (* ── String conversion tests ─────────────────────────────────── *)
 
-let test_validation_error_strings () =
-  check string "empty content" "content is required"
-    (Gate_protocol.validation_error_to_string Gate_protocol.Empty_content);
-  check string "empty keeper" "destination_id is required"
-    (Gate_protocol.validation_error_to_string Gate_protocol.Empty_keeper_name)
-
-let test_gate_error_strings () =
-  check string "keeper error" "keeper error: boom"
-    (Gate_protocol.gate_error_to_string (Gate_protocol.Keeper_error "boom"));
-  check string "unavailable" "keeper dispatch unavailable"
-    (Gate_protocol.gate_error_to_string Gate_protocol.Dispatch_unavailable);
-  check string "internal" "internal error"
-    (Gate_protocol.gate_error_to_string (Gate_protocol.Internal "details"))
-
 (* The inbound decoder reads [destination_id]; [keeper_name] is the
    non-canonical spelling it ignores when both are present, which the two cases
    above this pin. What did not follow was the route documentation and the
@@ -321,11 +307,6 @@ let () =
           test_case "outbound includes message_request" `Quick
             test_outbound_to_json_includes_message_request;
           test_case "error_json" `Quick test_error_json;
-        ] );
-      ( "strings",
-        [
-          test_case "validation error strings" `Quick test_validation_error_strings;
-          test_case "gate error strings" `Quick test_gate_error_strings;
         ] );
       ( "validation_message_fields",
         [

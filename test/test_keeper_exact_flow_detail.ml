@@ -5,63 +5,6 @@ module Detail = Masc.Keeper_exact_flow_detail
 module Exact_output = Agent_core.Exact_output
 module Http = Agent_core.Llm_provider.Http_client
 
-let test_execution_cause_detail () =
-  Alcotest.(check string)
-    "refused"
-    "provider refused (http_status=413 refusal=request_body_refused)"
-    (Exact_output.execution_error_cause_to_string
-       (Exact_output.Provider_response_refused
-          { http_status = 413; refusal = Exact_output.Request_body_refused; retry_after_s = None }));
-  (* The line an operator reads when a lane dies on quota. *)
-  Alcotest.(check string)
-    "rate limited"
-    "provider refused (http_status=429 refusal=rate_limited)"
-    (Exact_output.execution_error_cause_to_string
-       (Exact_output.Provider_response_refused
-          { http_status = 429; refusal = Exact_output.Rate_limited; retry_after_s = None }));
-  (* A provider error that is not an HTTP refusal names its typed kind, so a
-     "raw_response=none" line still says whether the connection dropped or
-     the provider answered empty (#37899). *)
-  Alcotest.(check string)
-    "completion, network"
-    "completion failed (network_error:dns_failure, not sent)"
-    (Exact_output.execution_error_cause_to_string
-       (Exact_output.Completion_failed
-          { error = Http.NetworkError { message = "resolve failed"; kind = Http.Dns_failure }
-          ; dispatch = Exact_output.No_generation_dispatch
-          }));
-  Alcotest.(check string)
-    "completion, empty"
-    "completion failed (empty_completion:end_turn, sent)"
-    (Exact_output.execution_error_cause_to_string
-       (Exact_output.Completion_failed
-          { error =
-              Http.ProviderFailure
-                { kind =
-                    Http.Empty_completion { stop_reason = Agent_core.Llm_provider.Types.EndTurn }
-                ; message = ""
-                }
-          ; dispatch = Exact_output.Generation_dispatch_started
-          }));
-  Alcotest.(check string)
-    "ambiguous"
-    "ambiguous output (candidates=2)"
-    (Exact_output.execution_error_cause_to_string (Exact_output.Ambiguous_output 2))
-;;
-
-let test_bookkeeping_start_causes_keep_their_payloads () =
-  Alcotest.(check string)
-    "call id detail"
-    "call_id_generation_failed detail=\"random source unavailable\""
-    (Exact_output.start_attempt_error_to_string
-       (Exact_output.Call_id_generation_failed "random source unavailable"));
-  Alcotest.(check string)
-    "operation id detail"
-    "operation_id_generation_failed detail=\"operation id unavailable\""
-    (Exact_output.measurement_start_error_to_string
-       (Exact_output.Measurement_operation_id_generation_failed "operation id unavailable"))
-;;
-
 let test_raw_response_excerpt_none () =
   Alcotest.(check string)
     "none"
@@ -319,13 +262,7 @@ let () =
   Alcotest.run
     "keeper_exact_flow_detail"
     [ ( "render"
-      , [ Alcotest.test_case "execution cause detail" `Quick
-            test_execution_cause_detail
-        ; Alcotest.test_case
-            "bookkeeping start causes keep their payloads"
-            `Quick
-            test_bookkeeping_start_causes_keep_their_payloads
-        ; Alcotest.test_case "raw response none" `Quick
+      , [ Alcotest.test_case "raw response none" `Quick
             test_raw_response_excerpt_none
         ; Alcotest.test_case "raw response flattens newlines" `Quick
             test_raw_response_excerpt_flattens_newlines

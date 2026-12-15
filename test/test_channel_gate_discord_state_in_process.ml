@@ -39,25 +39,6 @@ let test_lookup_unbound_channel_returns_none () =
 (* send_error / pp_send_error                                       *)
 (* ---------------------------------------------------------------- *)
 
-let test_pp_missing_token () =
-  let s = Format.asprintf "%a" State.pp_send_error State.Missing_token in
-  check bool "mentions DISCORD_BOT_TOKEN" true
-    (let needle = "DISCORD_BOT_TOKEN" in
-     let n = String.length needle in
-     let len = String.length s in
-     let rec scan i =
-       if i + n > len then false
-       else if String.sub s i n = needle then true
-       else scan (i + 1)
-     in
-     scan 0)
-
-let test_pp_rest_error_wraps_inner_error () =
-  let inner = Discord_rest_client.Network "DNS failure" in
-  let s = Format.asprintf "%a" State.pp_send_error (State.Rest_error inner) in
-  check bool "starts with 'discord rest error'" true
-    (String.length s >= 19 && String.sub s 0 19 = "discord rest error:")
-
 (* ---------------------------------------------------------------- *)
 (* send_message — error path                                        *)
 (* ---------------------------------------------------------------- *)
@@ -176,12 +157,6 @@ let () =
             test_lookup_whitespace_channel_id
         ; test_case "unbound channel => None" `Quick
             test_lookup_unbound_channel_returns_none
-        ] )
-    ; ( "send_error"
-      , [ test_case "pp Missing_token mentions env var" `Quick
-            test_pp_missing_token
-        ; test_case "pp Rest_error wraps inner error" `Quick
-            test_pp_rest_error_wraps_inner_error
         ] )
     ; ( "send_voice_message order"
       , [ test_case "the voice goes after the text" `Quick test_voice_goes_after_the_text

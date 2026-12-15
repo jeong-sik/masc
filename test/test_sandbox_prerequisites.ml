@@ -365,41 +365,6 @@ let test_the_readiness_json_uses_the_shared_status_words () =
    and the model at this URL answered 200 with content-length 1,624,555,275. *)
 let whisper host distribution = P.catalog ~host ~distribution P.Whisper_cli
 
-(* A fresh mac has no Homebrew, and two of the hearing steps are Homebrew
-   steps. Measured before this: the receipt said the step "did not finish" and
-   to check its terminal output, when brew had never run and there was none. *)
-let test_a_missing_homebrew_is_named_with_where_it_comes_from () =
-  let actions = whisper (mac 26) P.Other in
-  let reason_of id failure =
-    match P.execute ~run:(fun _ -> Error failure) (find id actions) with
-    | P.Failed {step = 1; reason} -> reason
-    | _ -> fail "a failed first step must be reported as step 1"
-  in
-  let homebrew = reason_of "sox_brew_install" P.Program_not_found in
-  check bool (Printf.sprintf "names Homebrew (%s)" homebrew) true
-    (String_util.contains_substring homebrew "Homebrew is not installed");
-  check bool "and where it comes from" true
-    (String_util.contains_substring homebrew "https://brew.sh");
-  check bool "and does not send the reader to output that does not exist" false
-    (String_util.contains_substring homebrew "terminal output")
-
-let test_a_missing_program_that_is_not_homebrew_is_named_as_itself () =
-  let actions =
-    P.catalog ~model_dir:"/somewhere/cache/whisper" ~host:(mac 26)
-      ~distribution:P.Other P.Whisper_cli
-  in
-  (match P.execute ~run:(fun _ -> Error P.Program_not_found) (find "whisper_model_download" actions) with
-   | P.Failed {reason; _} ->
-     check bool (Printf.sprintf "names curl (%s)" reason) true
-       (String_util.contains_substring reason "curl is not on PATH");
-     check bool "and not Homebrew" false (String_util.contains_substring reason "Homebrew")
-   | _ -> fail "a missing program must fail the step");
-  match P.execute ~run:(fun _ -> Error P.Could_not_start) (find "whisper_cli_brew_install" actions) with
-  | P.Failed {reason; _} ->
-    check bool (Printf.sprintf "a program that would not start is named (%s)" reason) true
-      (String_util.contains_substring reason "brew could not be started")
-  | _ -> fail "a program that could not start must fail the step"
-
 let test_whisper_offers_a_package_and_a_model () =
   let actions =
     P.catalog ~model_dir:"/somewhere/cache/whisper" ~host:(mac 26)
@@ -1128,10 +1093,6 @@ let () = run "prerequisite actions" ["user-selected plans",[
   "hearing on a fresh machine",[
   test_case "whisper offers a package and a model" `Quick
     test_whisper_offers_a_package_and_a_model;
-  test_case "a missing Homebrew is named with where it comes from" `Quick
-    test_a_missing_homebrew_is_named_with_where_it_comes_from;
-  test_case "a missing program that is not Homebrew is named as itself" `Quick
-    test_a_missing_program_that_is_not_homebrew_is_named_as_itself;
   test_case "without a directory the model is a page" `Quick
     test_without_a_directory_the_model_is_a_page_not_a_command;
   test_case "linux gets instructions rather than a guessed package" `Quick

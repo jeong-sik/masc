@@ -193,6 +193,61 @@ let check_slack ~config ~send ~url ~key ~now ~admin ~await ~queued =
   check bool "empty list is a deselection" true (selection 2 "selected_options" = Some (`List []));
   check bool "invalid list is not a deselection" true (selection 3 "selected_options" = None)
 
+let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~stranger =
+  let module Queue = Keeper_approval_queue in
+  let module Outcome = Keeper_approval_queue_result in
+  let personal = "/api/v1/external-activity/mine/gate" in
+  let operators = "/api/v1/external-activity/gate" in
+  let dashboard = "/api/v1/dashboard/gate" in
+  let worker = Masc_test_rbac_fixture.worker_headers fx in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let admin_keeper = "admin-private" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.admin_user_id
+    ~keeper_id:"private-gate-owner" ~engine_name:admin_keeper;
+  let get path headers = send ~meth:"GET" ~path ~headers ~body:"" in
+  let read path headers =
+    let status, body = get path headers in
+    check int ("read " ^ path) 200 status;
+    Yojson.Safe.from_string body
+  in
+  let check_rows ~inputs expected json =
+    let open Yojson.Safe.Util in
+    let rows = member "approval_queue" json |> to_list in
+    let names = List.map (fun row -> member "keeper_name" row |> to_string) rows in
+    check (list string) "only selected Gate rows"
+      (List.sort String.compare expected) (List.sort String.compare names);
+    List.iter (fun row ->
+      let fields = to_assoc row in
+      List.iter (fun key -> check bool key inputs (List.mem_assoc key fields))
+        ["input"; "input_preview"];
+      List.iter (fun key -> check bool key true (List.mem_assoc key fields))
+        ["input_hash"; "origin"; "continuation_channel"; "exact_attempt"; "summary_attempt_disposition"])
+      rows
+  in
+  let submit keeper_name =
+    Queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+      ~keeper_name ~tool_name:"publish" ~base_path ~call_summary:None
+      ~input:(`Assoc ["private", `String keeper_name]) ()
+    |> ok Outcome.storage_error_to_string |> ignore
+  in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state (fun () ->
+    Queue.install_persistence ~base_path |> ok Outcome.install_error_to_string |> ignore;
+    List.iter submit [target; stranger; admin_keeper];
+    check int "worker cannot request operator Gate" 403 (fst (get operators worker));
+    check int "a query cannot add another Keeper" 400 (fst (get (personal ^ "?keeper=" ^ stranger) worker));
+    check int "a PAT cannot impersonate a browser session" 403
+      (fst (get personal (Masc_test_rbac_fixture.pat_headers fx.worker_pat)));
+    let own = read (personal ^ "?force=1") worker in
+    check_rows ~inputs:false [target] own;
+    check bool "no workspace rules" true (Yojson.Safe.Util.member "approval_rules" own = `List []);
+    check string "no rule store read" "unavailable"
+      Yojson.Safe.Util.(member "approval_rules_state" own |> member "state" |> to_string);
+    check_rows ~inputs:true [admin_keeper] (read personal admin);
+    check_rows ~inputs:true [stranger; admin_keeper] (read (operators ^ "?force=1") admin);
+    (* A pre-warmed admin snapshot must never be reused by a member. *)
+    check_rows ~inputs:true [target; stranger; admin_keeper] (read dashboard admin);
+    check_rows ~inputs:false [target] (read dashboard worker))
+
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
@@ -270,7 +325,9 @@ sources=[]
     ignore (reconcile config directory);
     await clock (fun () -> Result.is_ok (Lane_webhook_binding.resolve_inbound ~config ~installation_id:installation ~binding_id:binding));
     ignore (one_live config);
-    let router = Server_routes_http_routes_lane_webhooks.add_routes (H.Router.create ()) in
+    let router = H.Router.create ()
+      |> Server_routes_http_routes_lane_webhooks.add_routes
+      |> Server_routes_http_routes_keeper_gate.add_routes in
     with_transport ~protocol ~clock ~router (fun send ->
     let url = "/api/v1/lane-webhooks/" ^ installation ^ "/" ^ binding in
     let payload = {|{ "actor":"spoofed-operator","target":"unrelated-reader","authority":"admin","value": 11 }|} in
@@ -444,6 +501,48 @@ sources=[]
          ["payload";"body";"signature";"principal";"headers";"url"]);
     let status,_ = activity (Masc_test_rbac_fixture.worker_headers fx) in
     check int "member cannot read operator traffic" 403 status;
+    (* A personal timeline cannot inherit installation or operator rows,
+       even through a cursor or the administrator's own personal view. *)
+    let mine path headers =
+      send ~meth:"GET" ~path:("/api/v1/external-activity/mine" ^ path) ~headers ~body:"" in
+    let worker = Masc_test_rbac_fixture.worker_headers fx in
+    let observe name =
+      let owner = match External_activity.keeper name with
+        | None -> fail "fixture Keeper has no activity owner"
+        | Some owner -> owner in
+      External_activity.observe ~base_path ~owner ~key:("chat-" ^ name) ~at:(float_of_int now)
+        (Chat { channel=Slack {team_id=None}; room=Some "design"; interaction=Message }) in
+    observe target;
+    observe stranger;
+    let mine_names headers =
+      let status, body = mine "" headers in
+      check int "a member session can open its own timeline" 200 status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list
+        |> List.map (fun row -> member "keeper" row |> to_string)) in
+    check (list string) "worker receives only its Keeper" [target] (mine_names worker);
+    check (list string) "admin personal view excludes worker, operator and installation" [] (mine_names admin);
+    check int "an installation cursor cannot enter a personal page" 400
+      (fst (mine ("?before=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string)) worker));
+    let calls keeper = "/calls?keeper=" ^ keeper ^ "&limit=50" in
+    check int "owner cannot read operator calls" 403 (fst (mine (calls stranger) worker));
+    check int "administrator does not own another person's Keeper" 403 (fst (mine (calls target) admin));
+    check int "repeated scope refused" 400 (fst (mine (calls target ^ "&keeper=" ^ stranger) worker));
+    Fun.protect ~finally:Keeper_tool_call_log.reset_for_testing (fun () ->
+      Keeper_tool_call_log.init ~base_path ();
+      Keeper_tool_call_log.log_call ~keeper_name:target ~tool_name:"github_get_pr_info"
+        ~input:(`Assoc ["title", `String "private input"]) ~output_text:"private output"
+        ~wire_outcome:Tool_result.Ok ~duration_ms:8. ();
+      Keeper_tool_call_log.flush_now ();
+      let status, body = mine (calls target) worker in
+      check int "owner reads call summaries" 200 status;
+      let rows = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list) in
+      match rows with
+      | [`Assoc fields] ->
+          check (list string) "only summary fields cross the account boundary"
+            ["duration_ms"; "outcome"; "tool"; "ts"] (List.sort String.compare (List.map fst fields));
+          check bool "outcome of the call" true (List.assoc "outcome" fields = `String "succeeded")
+      | _ -> fail "expected one personal tool summary");
+    if protocol = Config.Masc_v1 then check_gate_scope ~base_path ~fx ~send ~target ~stranger;
     check int "a different signed body with the same delivery ID conflicts" 409
       (fst (post ~key:rotated (body_for protocol id "{}")));
     (* Work signed after the registration reaches the Keeper the cable names.

@@ -154,6 +154,36 @@ let minutes n = float_of_int n *. 60.0
    than relative to whenever the suite happens to run. *)
 let now = 1785207600.0
 
+let test_scoped_history_precedes_pagination base_path =
+  let seed keeper age id =
+    seed_resolved ~base_path ~ts:(now -. minutes age) ~id ~keeper ()
+  in
+  seed "alice" 90 "outside";
+  seed "alice" 4 "oldest";
+  seed "bob" 2 "newest";
+  seed "alice" 3 "middle";
+  seed_noise ~base_path ~ts:(now -. minutes 1) ~count:2100;
+  seed "beta" 0 "other-account";
+  let page keepers =
+    match
+      Audit.list_recent_resolved_for_keepers
+        ~base_path ~now_ts:now ~keepers ~limit:2 ~window_minutes:60
+    with
+    | Ok history -> history
+    | Error error -> fail (Audit.read_error_to_string error)
+  in
+  let history = page [ "alice"; "bob"; "alice" ] in
+  check (list string) "merge scoped decisions before limit" [ "newest"; "middle" ] (ids history);
+  check int "count each authorized match once" 3 history.resolved_matched;
+  check bool "another account's traffic cannot exhaust this scan" false history.resolved_scan_exhausted;
+  let neighbor = page [ "beta" ] in
+  check (list string) "only the selected keeper" [ "other-account" ] (ids neighbor);
+  check bool "the selected keeper's own scan can exhaust" true neighbor.resolved_scan_exhausted;
+  let empty = page [] in
+  check int "no names never means the whole workspace" 0 empty.resolved_matched;
+  check (list string) "no decisions without ownership" [] (ids empty)
+;;
+
 (* The day key follows the audit file layout, which is UTC. 2026-07-27T23:30Z
    is already 2026-07-28 in KST; a local-time key would name the wrong file for
    every such hour. *)
@@ -518,7 +548,9 @@ let () =
             (with_store test_row_cap_reports_itself)
         ] )
     ; ( "bounds"
-      , [ test_case "limit caps rows and matched reports the rest" `Quick
+      , [ test_case "scope before pagination and counts" `Quick
+            (with_store test_scoped_history_precedes_pagination)
+        ; test_case "limit caps rows and matched reports the rest" `Quick
             (with_store test_limit_caps_rows_and_matched_reports_the_rest)
         ; test_case "limit zero yields an empty page" `Quick
             (with_store test_limit_zero_returns_empty_page)

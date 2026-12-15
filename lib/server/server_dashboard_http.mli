@@ -76,6 +76,15 @@ val dashboard_gate_http_payload :
 (** Pre-encoded cached Gate snapshot payload so HTTP
     reads reuse prepared zstd/gzip bytes and weak ETags. *)
 
+val scoped_gate_http_json :
+  Httpun.Request.t ->
+  base_path:string ->
+  keepers:string list ->
+  include_input:bool ->
+  Yojson.Safe.t
+(** A fresh Gate projection for one authorized reader. Never reuses or
+    populates the workspace snapshot cache. *)
+
 val invalidate_gate_snapshots : base_path:string -> unit
 (** Drop every cached Gate snapshot of [base_path], whatever its limit,
     window and queue revision. *)

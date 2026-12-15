@@ -16,3 +16,14 @@ val dashboard_json :
     rows alone cannot distinguish a complete history from the newest slice of a
     larger one. Both bounds are enforced by
     {!Keeper_approval.Audit.list_recent_resolved}. *)
+
+val scoped_json :
+  base_path:string ->
+  keepers:string list ->
+  include_input:bool ->
+  limit:int ->
+  window_minutes:int ->
+  Yojson.Safe.t
+(** Gate queue and history restricted to the already authorized Keepers.
+    Workspace rules, judge configuration and storage diagnostics are omitted.
+    Only callers authorized to resolve may request pending input and preview. *)

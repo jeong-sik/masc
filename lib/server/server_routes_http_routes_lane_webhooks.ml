@@ -64,22 +64,38 @@ let read state _caller request reqd =
   | [event_id] when event_id<>"" -> read_event event_id false
   | _ -> failure request reqd `Not_found "unknown receipt route"
 
-let activity state _actor request reqd =
+type activity_scope = Workspace | Personal
+
+let with_activity_scope scope request reqd use =
+  let module Access = Server_auth_context in
+  let denied () = failure request reqd `Forbidden "activity scope unavailable" in
+  match Access.current () with
+  | None -> denied ()
+  | Some { caller; state = authz } ->
+      match scope, caller.binding with
+      | Workspace, Auth_gate.Session _ when Access.is_admin_session caller ->
+          use authz caller (Access.visible_keeper_names ~state:authz caller)
+      | Personal, Session _ when Auth_gate.is_human_member caller ->
+          use authz caller (Access.owned_keeper_names ~state:authz caller)
+      | (Personal | Workspace), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
+          denied ()
+
+let activity scope state _actor request reqd =
   let module A = External_activity in
   let module Access = Server_auth_context in
   let bad_cursor () = failure request reqd `Bad_request "invalid activity cursor" in
-  match Access.current () with
-  | Some { caller; state = authz } when Access.is_admin_session caller ->
+  with_activity_scope scope request reqd (fun authz caller names ->
       let read webhooks before =
-        (* Match the timeline's roster: operator and owned personal Keepers.
-           A grant for someone else's shared Keeper does not expand this feed. *)
-        let readers = Access.visible_keeper_names ~state:authz caller
+        (* Establish the reader set before applying the cursor or page size.
+           A shared-pool read grant never adds someone else's Keeper. *)
+        let readers = names
           |> List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper)
           |> List.filter_map (fun name ->
             Lane_webhook_grant.subject_in ~state:authz name
             |> Option.map (fun principal -> A.Keeper { name; principal })) in
+        let readers = match scope with Workspace -> A.Installation :: readers | Personal -> readers in
         let base_path = (Mcp_server.workspace_config state).base_path in
-        match A.page_with_visibility ~webhooks ~base_path ~readers:(A.Installation :: readers) ~before with
+        match A.page_with_visibility ~webhooks ~base_path ~readers ~before with
         | Ok json -> reply request reqd `OK json
         | Error Invalid_cursor -> bad_cursor ()
         | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
@@ -94,8 +110,70 @@ let activity state _actor request reqd =
              | "hidden" -> parse before (Some A.Hidden) rest
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
-      parse None None (Uri.query (Uri.of_string request.Httpun.Request.target))
-  | Some _ | None -> failure request reqd `Forbidden "administrator session required"
+      parse None None (Uri.query (Uri.of_string request.Httpun.Request.target)))
+
+(* An explicit projection. No raw arguments, execution references, output,
+   file targets or diagnostic text, even if the tool log gains more fields. *)
+let personal_call_json (row : Keeper_tool_call_view.row) =
+  let outcome = match row.outcome with
+    | Succeeded -> "succeeded" | Deferred -> "deferred" | Failed -> "failed"
+    | Unsettled -> "unsettled" | Malformed -> "malformed" in
+  `Assoc [ "ts", `Float row.ts; "tool", `String row.tool; "outcome", `String outcome;
+           "duration_ms", (match row.duration_ms with None -> `Null | Some ms -> `Float ms) ]
+
+let personal_call_page ~config ~keeper_name ~limit =
+  let open Result.Syntax in
+  let store = Dated_jsonl.open_store
+      (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
+  let* rows = Keeper_tool_call_index.recent_rows ~store ~keeper_name ~n:limit () in
+  let rec project acc = function
+    | [] -> Ok (List.rev acc)
+    | row :: rest ->
+        let kind = Option.bind (Safe_ops.json_string_opt "record_kind" row)
+            Keeper_tool_call_log.record_kind_of_string in
+        match kind with
+        | Some Keeper_tool_call_log.Tool_call ->
+            let* call = Keeper_tool_call_view.row_of_json row in
+            project (personal_call_json call :: acc) rest
+        | Some (Composition_run | Lifecycle_event) -> project acc rest
+        | None -> Error "unrecognised tool activity"
+  in
+  let* entries = project [] rows in
+  let status = Keeper_tool_call_view.source_status ~masc_root:(Workspace.masc_dir config)
+      ~keeper_name ~now:(Time_compat.now ()) rows in
+  Ok (`Assoc [ "schema", `String "masc.personal_tool_activity.v1";
+               "keeper", `String keeper_name; "health", `String status.health;
+               "scanned", `Int (List.length rows); "entries", `List entries ])
+
+let personal_calls state _actor request reqd =
+  let module Calls = Keeper_tool_call_view in
+  with_activity_scope Personal request reqd (fun authz caller names ->
+    let bad () = failure request reqd `Bad_request "expected one keeper and a valid limit" in
+    let rec parse keeper limit = function
+      | ("keeper", [name]) :: rest when Option.is_none keeper && Keeper_config.validate_name name ->
+          parse (Some name) limit rest
+      | ("limit", [raw]) :: rest when Option.is_none limit ->
+          (match int_of_string_opt raw with
+           | Some n when n > 0 && n <= Calls.max_limit -> parse keeper (Some n) rest
+           | None | Some _ -> bad ())
+      | _ :: _ -> bad ()
+      | [] ->
+          match keeper with
+          | None -> bad ()
+          | Some keeper_name ->
+              if not (List.mem keeper_name names &&
+                      Server_auth_context.can_read_keeper_private ~state:authz caller ~keeper:keeper_name)
+              then failure request reqd `Forbidden "activity scope unavailable"
+              else
+                let config = Mcp_server.workspace_config state in
+                let limit = Option.value limit ~default:Calls.default_limit in
+                let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  personal_call_page ~config ~keeper_name ~limit) in
+                match result with
+                | Ok json -> reply request reqd `OK json
+                | Error _ -> failure request reqd `Service_unavailable "tool activity unavailable"
+    in
+    parse None None (Uri.query (Uri.of_string request.Httpun.Request.target)))
 
 let respond_no_store ?(status = `OK) request reqd json =
   Server_auth.respond_no_store_json_value
@@ -712,7 +790,11 @@ let register_remote_webhook state _actor request reqd =
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
-       "/api/v1/external-activity" activity
+       "/api/v1/external-activity" (activity Workspace)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine" (activity Personal)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine/calls" personal_calls
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/lane-addons/webhooks" list_webhooks
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)

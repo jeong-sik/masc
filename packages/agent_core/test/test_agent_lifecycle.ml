@@ -246,27 +246,34 @@ let test_is_terminal () =
   Alcotest.(check bool) "Running" false (Agent_lifecycle.is_terminal Running)
 ;;
 
+let all_states = Agent_lifecycle.[ Accepted; Ready; Running; Completed; Failed ]
+
 let test_valid_transitions_exhaustive () =
-  Alcotest.(check int)
-    "Accepted has 2"
-    2
-    (List.length (Agent_lifecycle.valid_transitions Accepted));
-  Alcotest.(check int)
-    "Ready has 2"
-    2
-    (List.length (Agent_lifecycle.valid_transitions Ready));
-  Alcotest.(check int)
-    "Running has 3"
-    3
-    (List.length (Agent_lifecycle.valid_transitions Running));
-  Alcotest.(check int)
-    "Completed has 0"
-    0
-    (List.length (Agent_lifecycle.valid_transitions Completed));
-  Alcotest.(check int)
-    "Failed has 0"
-    0
-    (List.length (Agent_lifecycle.valid_transitions Failed))
+  let open Agent_lifecycle in
+  let expected = function
+    | Accepted -> [ Ready; Failed ]
+    | Ready -> [ Running; Failed ]
+    | Running -> [ Ready; Completed; Failed ]
+    | Completed | Failed -> []
+  in
+  List.iter
+    (fun from ->
+       let next = expected from in
+       Alcotest.(check bool) (show_lifecycle_status from) true
+         (valid_transitions from = next);
+       List.iter
+         (fun to_ ->
+            let wanted =
+              match from with
+              | Completed | Failed -> Error (AlreadyTerminal { status = from })
+              | Accepted | Ready | Running ->
+                if from = to_ || List.mem to_ next then Ok to_
+                else Error (InvalidTransition { from_status = from; to_status = to_ })
+            in
+            let edge = show_lifecycle_status from ^ " -> " ^ show_lifecycle_status to_ in
+            Alcotest.(check bool) edge true (transition ~from ~to_ = wanted))
+         all_states)
+    all_states
 ;;
 
 let test_transition_error_to_string () =
@@ -281,21 +288,7 @@ let test_transition_error_to_string () =
   Alcotest.(check bool) "contains 'terminal'" true (String.length s2 > 0)
 ;;
 
-(* ── yojson round-trip tests (PR-A3 mirror) ───────────────── *)
-(* Mirrors AgentLifecycle.tla state set {Accepted, Ready, Running,
-   Completed, Failed} via ppx_deriving_yojson.  Round-trip ensures that
-   adding a constructor without updating wire encoders is caught at
-   test time rather than at deserialization. *)
-
 let test_yojson_round_trip () =
-  let all_states =
-    [ Agent_lifecycle.Accepted
-    ; Agent_lifecycle.Ready
-    ; Agent_lifecycle.Running
-    ; Agent_lifecycle.Completed
-    ; Agent_lifecycle.Failed
-    ]
-  in
   List.iter
     (fun status ->
        let json = Agent_lifecycle.lifecycle_status_to_yojson status in

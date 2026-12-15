@@ -499,6 +499,46 @@ let test_cancellation_publishes_cancelled () =
   | _ -> fail "expected AgentCancelled payload"
 ;;
 
+let test_nested_cancel_then_timeout () =
+  Eio_main.run @@ fun _env ->
+  let bus, sub = lifecycle_bus () in
+  let current = Agent_lifecycle_events.current_invocation_id in
+  let parent_id = ref None and child_id = ref None and resumed_id = ref None in
+  let child () =
+    child_id := current ();
+    raise (Eio.Cancel.Cancelled Exit)
+  in
+  let parent () =
+    parent_id := current ();
+    (match run_lifecycle ~bus child with
+     | Ok () | Error () -> fail "the cancelled child returned"
+     | exception Eio.Cancel.Cancelled Exit -> ());
+    resumed_id := current ();
+    raise (Eio.Cancel.Cancelled Eio.Time.Timeout)
+  in
+  (match run_lifecycle ~bus parent with
+   | Ok () | Error () -> fail "the parent returned"
+   | exception Eio.Cancel.Cancelled Eio.Time.Timeout -> ());
+  check (option string) "neither invocation remains active" None (current ());
+  match Event_bus.drain sub with
+  | [ { payload = AgentStarted { task_id = outer; _ }; meta = parent_start }
+    ; { payload = AgentStarted { task_id = inner; _ }; meta = child_start }
+    ; { payload = AgentCancelled { reason = Exit; task_id = cancelled; _ }; meta = child_end }
+    ; { payload = AgentFailed { error = Error.Api (Retry.Timeout _); task_id = failed; _ }
+      ; meta = parent_end } ] ->
+    check (option string) "parent owns its start" (Some parent_start.run_id) !parent_id;
+    check (option string) "child owns its start" (Some child_start.run_id) !child_id;
+    check (option string) "child cancellation restores the parent" !parent_id !resumed_id;
+    check string "parent task" parent_start.run_id outer;
+    check string "child task" child_start.run_id inner;
+    check bool "separate invocations" true (not (String.equal outer inner));
+    check string "child cancellation belongs to the child" inner cancelled;
+    check string "parent timeout belongs to the parent" outer failed;
+    check (option string) "child cause" (Some child_start.run_id) child_end.caused_by;
+    check (option string) "parent cause" (Some parent_start.run_id) parent_end.caused_by
+  | _ -> fail "each start must have its own terminal outcome"
+;;
+
 let test_timeout_stays_failed () =
   Eio_main.run
   @@ fun env ->
@@ -569,6 +609,8 @@ let () =
             "an Eio cancellation publishes AgentCancelled"
             `Quick
             test_cancellation_publishes_cancelled
+        ; test_case "cancelled child and timed out parent retain their own outcomes"
+            `Quick test_nested_cancel_then_timeout
         ; test_case "a timeout stays AgentFailed Api Timeout" `Quick test_timeout_stays_failed
         ; test_case
             "an unhandled exception stays AgentFailed Internal"

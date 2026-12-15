@@ -1527,10 +1527,19 @@ let with_locked_state ~base_path ~keeper_name ~what f =
             (Printexc.to_string exn)))
 ;;
 
-let schedule_checker owner state =
+let schedule_standing owner state =
   Keeper_schedule_generation.pending_checker ~state
     ~receipt:(Keeper_queue_receipt_store.schedule ~base_path:(Owner_lock.base_path owner)
                 ~keeper_name:(keeper_name_of_owner owner))
+;;
+
+let schedule_checker owner state =
+  let classify = schedule_standing owner state in
+  fun source revision ->
+    match classify source revision with
+    | Keeper_schedule_generation.Deliverable -> Ok ()
+    | Retired_duplicate -> Error "scheduled occurrence is already terminal"
+    | Uncertain detail -> Error detail
 ;;
 
 let standing check state (selection : State.pending_selection) =
@@ -1638,7 +1647,10 @@ let reprioritize_pending_result
       ~urgency
       ()
   =
-  commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner owner ~after_commit (fun state ->
+    let* () = schedule_checker owner state selection.State.source selection.admitted_revision in
     State.reprioritize_pending ~selection ~urgency state)
 ;;
 
@@ -2028,21 +2040,25 @@ let persist ~base_path ~keeper_name queue =
 ;;
 
 type delivery_view =
-  { deliverable : State.pending_selection list
+  { state : State.t
+  ; deliverable : State.pending_selection list
   ; held : (State.pending_selection * string) list
   }
 
+let outstanding view = view.deliverable @ List.map fst view.held
+
 let delivery_view_result ~base_path ~keeper_name ~order =
   with_locked_state ~base_path ~keeper_name ~what:"delivery history" (fun owner state ->
-    let check = schedule_checker owner state in
+    let classify = schedule_standing owner state in
     let selections = match order with
       | `Queue -> State.pending_selections state
       | `Intake -> State.intake_ordered_selections state in
-    let deliverable, held = List.partition_map (fun (s : State.pending_selection) ->
-      match check s.source s.admitted_revision with
-      | Ok () -> Either.Left s
-      | Error detail -> Either.Right (s, detail)) selections in
-    Ok { deliverable; held })
+    let ready, blocked = List.fold_left (fun (ready, blocked) (s : State.pending_selection) ->
+      match classify s.source s.admitted_revision with
+      | Keeper_schedule_generation.Deliverable -> s :: ready, blocked
+      | Retired_duplicate -> ready, blocked
+      | Uncertain detail -> ready, (s, detail) :: blocked) ([], []) selections in
+    Ok { state; deliverable = List.rev ready; held = List.rev blocked })
 ;;
 
 (* The supplied predicate can do its own reads. It runs after the lock

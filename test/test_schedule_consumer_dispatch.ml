@@ -3629,6 +3629,18 @@ let test_duplicate_pending_priority () =
     | Ok view -> view
     | Error message -> fail message in
   check int "both generations withheld" 2 (List.length view.held);
+  let module P = Keeper_event_queue_persistence in
+  let load () = match P.pending_selections_result ~base_path ~keeper_name with
+    | Ok rows -> rows | Error detail -> fail detail in
+  let before = load () and published = ref false in
+  let chosen = List.find (fun (s : Keeper_event_queue_state.pending_selection) ->
+    s.source = source) before in
+  check bool "changing the priority cannot erase a held neighbor" true
+    (Result.is_error (P.reprioritize_pending_result ~base_path ~keeper_name
+      ~after_commit:(fun _ -> published := true) ~selection:chosen ~urgency:other.urgency ()));
+  P.For_testing.reset_snapshot_cache_for_testing ();
+  check bool "no priority change was published" false !published;
+  check bool "both priorities and the sibling survive" true (before = load ());
   check bool "only the independent schedule remains actionable" true
     (List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source)
         view.deliverable = [sibling]);
@@ -4409,6 +4421,76 @@ let test_unstarted_owner_accepts_the_occurrence_once () =
        check int "the stimulus waits in the owner's durable queue" 1
          (Keeper_event_queue.length
             (Keeper_registry_event_queue.snapshot ~base_path keeper_name)))
+;;
+
+let test_retired_duplicate_at_the_schedule_boundary ~routed () =
+  with_workspace @@ fun config ->
+  let module Queue = Keeper_registry_event_queue in
+  let module P = Keeper_event_queue_persistence in
+  let keeper_name = "schedule-keeper" in
+  let base_path = config.Workspace_utils.base_path in
+  let require = function Ok x -> x | Error detail -> fail detail in
+  ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
+  let recurrence = Schedule_domain.Interval {interval_sec=60} in
+  let request =
+    if routed then
+      let channel = Keeper_continuation_channel.slack ~sender_team_id:None
+          ~team_id:(Some "team-1") ~channel_id:"channel-1" ~thread_ts:None
+          ~user_id:"user-1" |> require in
+      create_routed_keeper_wake_schedule ~recurrence config channel
+    else create_named_keeper_wake_schedule ~recurrence config
+        ~schedule_id:"self-clock-duplicate" ~keeper_name
+  in
+  let accepted result =
+    let id = single_occurrence_id result in
+    check bool "the firing was dispatched" true
+      ((List.hd result.dispatches).status = Schedule_runner.Dispatch_succeeded);
+    id
+  in
+  let first = tick_ok config ~now:201.0 |> accepted in
+  let original = pending_selection_exn ~base_path ~keeper_name in
+  check int "withdraw only the first firing" 1
+    (Queue.cancel_scheduled_wakes_result ~base_path keeper_name ~applied_at:202.
+       ~schedule_ids:[request.schedule_id] ~reason:"withdrawn" |> require);
+  P.For_testing.checkpoint_with_sync ~base_path ~keeper_name
+    ~sync:Fs_compat.sync_file_and_parent_strict (`Add original.source) |> require;
+  let receipt = Keeper_reaction_ledger.For_testing.schedule_occurrence_receipt_path
+      ~base_path ~keeper_name ~occurrence_id:first in
+  mkdir_p (Filename.dirname receipt);
+  write_file receipt "{";
+  let view () = P.delivery_view_result ~base_path ~keeper_name ~order:`Queue |> require in
+  check int "an unreadable archive keeps the duplicate in dispute"
+    1 (List.length (P.outstanding (view ())));
+  check bool "no withdrawal on incomplete evidence" true
+    (Result.is_error (Queue.cancel_scheduled_wakes_result ~base_path keeper_name
+      ~applied_at:203. ~schedule_ids:[request.schedule_id] ~reason:"withdrawn"));
+  if not routed then (
+    let held = tick_ok config ~now:261.0 in
+    check int "an uncertain wake still holds the next interval" 1 (List.length held.held);
+    check int "no dispatch on uncertain wake" 0 (List.length held.dispatches));
+  Sys.remove receipt;
+  check int "recorded retirement releases only that firing"
+    0 (List.length (P.outstanding (view ())));
+  let second = tick_ok config ~now:261.0 |> accepted in
+  let third = tick_ok config ~now:321.0 in
+  let active =
+    if routed then accepted third
+    else (
+      check int "the live second wake still holds the third" 1 (List.length third.held);
+      check int "no extra dispatch" 0 (List.length third.dispatches);
+      second)
+  in
+  let ids () =
+    P.pending_selections_result ~base_path ~keeper_name |> require
+    |> List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source.post_id)
+  in
+  check (list string) "retired evidence remains beside the live firing" [first;active] (ids ());
+  (match Server_schedule_consumers.cancel_keeper_schedules config ~keeper_name with
+   | Ok () -> ()
+   | Error error -> fail (Schedule_store.store_error_to_string error));
+  check (list string) "closing the schedule preserves the duplicate for repair" [first] (ids ());
+  let final_view = P.delivery_view_result ~base_path ~keeper_name ~order:`Intake |> require in
+  check bool "the closed schedule can no longer dispatch" true (final_view.deliverable = [])
 ;;
 
 (* An interval wake to an owner whose fiber is not running is accepted on its
@@ -6236,6 +6318,10 @@ let () =
             test_a_receipt_of_another_producer_under_the_schedule_id_does_not_stop_the_write
         ; test_case "routed schedule carries occurrence destination to Keeper" `Quick
             test_routed_schedule_carries_occurrence_destination_to_keeper
+        ; test_case "a retired duplicate does not hold the next interval" `Quick
+            (test_retired_duplicate_at_the_schedule_boundary ~routed:false)
+        ; test_case "a retired duplicate does not block supersession" `Quick
+            (test_retired_duplicate_at_the_schedule_boundary ~routed:true)
         ; test_case "a recurring wake supersedes the earlier pending occurrence" `Quick
             test_recurring_wake_supersedes_the_earlier_pending_occurrence
         ; test_case "supersede withdraws the wake a failed turn left pending" `Quick

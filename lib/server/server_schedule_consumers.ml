@@ -1062,11 +1062,13 @@ let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_r
         | None -> false
         | Some keeper_name ->
           let base_path = config.Workspace_utils.base_path in
-          (match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+          let module Queue = Keeper_event_queue_persistence in
+          (match Queue.delivery_view_result ~base_path ~keeper_name ~order:`Queue with
            | Error _ -> false
-           | Ok queue ->
+           | Ok view ->
              List.exists
-               (fun stimulus ->
+               (fun (selection : Keeper_event_queue_state.pending_selection) ->
+                  let stimulus = selection.source in
                   match Keeper_event_queue.scheduled_wake stimulus with
                   | Some wake ->
                     String.equal
@@ -1079,7 +1081,7 @@ let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_r
                     && not (String.equal stimulus.post_id
                               (Schedule_occurrence_id.to_string occurrence_id))
                   | None -> false)
-               (Keeper_event_queue.to_list queue)))
+               (Queue.outstanding view)))
      | Ok (Some _) | Error _ -> false)
   | Schedule_domain.One_shot | Schedule_domain.Daily _ | Schedule_domain.Cron _ -> false
 ;;

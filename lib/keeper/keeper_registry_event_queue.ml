@@ -934,13 +934,11 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false
   in
-  match
-    Keeper_event_queue_persistence.pending_selections_result
-      ~base_path
-      ~keeper_name:name
-  with
+  let module P = Keeper_event_queue_persistence in
+  match P.delivery_view_result ~base_path ~keeper_name:name ~order:`Queue with
   | Error _ as error -> error
-  | Ok selections ->
+  | Ok view ->
+    let selections = P.outstanding view in
     let cancelled =
       List.filter_map
         (fun (selection : Keeper_event_queue_state.pending_selection) ->

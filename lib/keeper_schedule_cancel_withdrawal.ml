@@ -25,8 +25,8 @@ let discover ~base_path ~check =
 ;;
 
 let inspect ~base_path ~schedule_id ~check keeper_name =
-  let* state =
-    Persistence.load_state_result ~base_path ~keeper_name
+  let* view =
+    Persistence.delivery_view_result ~base_path ~keeper_name ~order:`Queue
     |> Result.map_error (fun detail -> Store.Keeper_queue_unreadable { check; keeper_name; detail })
   in
   let transfer_pending =
@@ -35,11 +35,11 @@ let inspect ~base_path ~schedule_id ~check keeper_name =
          match entry.receipt.transition with
          | Transfer_accepted transfer -> matches schedule_id transfer.source
          | Cancel_accepted _ | Ack_source_terminal _ -> false)
-      (State.transition_outbox state)
+      (State.transition_outbox view.state)
   in
   if transfer_pending
   then Error (Store.Keeper_transfer_pending { check; keeper_name })
-  else Ok state
+  else Ok (Persistence.outstanding view)
 ;;
 
 let run config (request : Schedule_domain.schedule_request)
@@ -81,9 +81,9 @@ let run config (request : Schedule_domain.schedule_request)
   List.fold_left
     (fun result keeper_name ->
        let* () = result in
-       let* state = inspect ~base_path ~schedule_id ~check:Store.After_withdrawal keeper_name in
+       let* pending = inspect ~base_path ~schedule_id ~check:Store.After_withdrawal keeper_name in
        if List.exists (fun (selection : State.pending_selection) ->
-           matches schedule_id selection.source) (State.pending_selections state)
+           matches schedule_id selection.source) pending
        then Error (Store.Keeper_wake_still_pending { keeper_name })
        else Ok ())
     (Ok ()) owners

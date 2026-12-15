@@ -258,8 +258,7 @@
   overscroll-behavior: contain;
 }
 
-.mg-stage-wrap:focus-visible,
-.mg-mermaid-stage:focus-visible {
+.mg-stage-wrap:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -591,55 +590,6 @@
 .mg-link-btn:hover {
   border-color: var(--brass-1);
   color: var(--fg-1);
-}
-
-/* Pele / Mermaid panel */
-.mg-mermaid-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.mg-mermaid-stage {
-  border: 1px solid var(--line-1);
-  border-radius: var(--r-sm, 8px);
-  background: var(--bg-1);
-  padding: 0.85rem;
-  overflow: hidden;
-  min-height: 260px;
-  max-height: 460px;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-  overscroll-behavior: contain;
-}
-
-.mg-mermaid-stage.is-panning {
-  cursor: grabbing;
-}
-
-.mg-mermaid-transform {
-  transform-origin: 0 0;
-  will-change: transform;
-}
-
-.mg-mermaid-img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  margin: 0 auto;
-}
-
-.mg-mermaid-src {
-  margin: 0;
-  padding: 0.65rem;
-  border-radius: 6px;
-  background: var(--bg-0);
-  border: 1px solid var(--line-1);
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--fg-2);
-  overflow-x: auto;
 }
 
 /* Formation Tree panel with scroll-shadows */

@@ -14,8 +14,6 @@ import {
 } from './memory-graph-model'
 import {
   MemoryGraphView,
-  computeCursorCenteredTransform,
-  normalizeGraphWheelDelta,
 } from './memory-graph-view'
 
 vi.mock('pele/lazy', () => ({
@@ -467,8 +465,8 @@ describe('MemoryGraphView', () => {
 
     // Switch to Pele / Mermaid tab — verify merged single style attribute (valid XML SVG)
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-mermaid"]')!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-mermaid-pane"] img')).not.toBeNull())
-    const mermaidImg = container.querySelector<HTMLImageElement>('[data-testid="mg-mermaid-pane"] img')!
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="pele-canvas"] img')).not.toBeNull())
+    const mermaidImg = container.querySelector<HTMLImageElement>('[data-testid="pele-canvas"] img')!
     const decodedSvg = decodeURIComponent(mermaidImg.src.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''))
     const openTag = decodedSvg.match(/^<svg\b[^>]*>/)?.[0] ?? ''
     expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
@@ -479,7 +477,7 @@ describe('MemoryGraphView', () => {
     expect(root.getAttribute('style')).toContain('background:transparent')
 
     // The image is taller than its viewport even when zoomed out.
-    const mermaidStage = container.querySelector<HTMLDivElement>('.mg-mermaid-stage')!
+    const mermaidStage = container.querySelector<HTMLDivElement>('.pc-stage')!
     Object.defineProperties(mermaidStage, {
       clientWidth: { value: 320 },
       clientHeight: { value: 460 },
@@ -1009,34 +1007,6 @@ describe('MemoryGraphView', () => {
       { container },
     )
     expect(container.querySelector('[data-testid="mg-brush-banner"]')).toBeNull()
-  })
-
-  it('keeps the cursor world point pinned during continuous pinch-zoom and normalizes wheel delta modes', () => {
-    expect(normalizeGraphWheelDelta({ deltaX: 3, deltaY: -2, deltaMode: 1 })).toEqual({ dx: 48, dy: -32 })
-    expect(normalizeGraphWheelDelta({ deltaX: 1, deltaY: 0, deltaMode: 2 })).toEqual({ dx: 240, dy: 0 })
-    expect(normalizeGraphWheelDelta({ deltaX: 12.5, deltaY: -4, deltaMode: 0 })).toEqual({ dx: 12.5, dy: -4 })
-
-    const curPan = { x: 100, y: 50 }
-    const curZoom = 1.0
-    const anchorX = 320
-    const anchorY = 180
-    const worldBeforeX = (anchorX - curPan.x) / curZoom
-    const worldBeforeY = (anchorY - curPan.y) / curZoom
-
-    const next = computeCursorCenteredTransform({
-      curZoom,
-      curPan,
-      factor: 1.25,
-      anchorX,
-      anchorY,
-      minZoom: 0.45,
-      maxZoom: 2.0,
-    })
-    expect(next.zoom).toBe(1.25)
-    const worldAfterX = (anchorX - next.pan.x) / next.zoom
-    const worldAfterY = (anchorY - next.pan.y) / next.zoom
-    expect(worldAfterX).toBeCloseTo(worldBeforeX, 5)
-    expect(worldAfterY).toBeCloseTo(worldBeforeY, 5)
   })
 
   it('supports inline node search with match counting, first-Enter selection on match #1, and stepping across multiple matches', async () => {

@@ -710,18 +710,35 @@ class AirEngine:
             return not self.next_break(ch, now)["script_ready"]
         return True
 
-    def _continuous_presenter(self, ch: ChannelConfig, since: float, end: int, tz) -> str | None:
-        """Who is committed to this channel for the entire remaining break?"""
-        presenter = None
+    def _continuous_presenters(self, channel: str, since: float, boundary: float, end: int, tz) -> set[str]:
+        """Who is committed elsewhere at every handover from the original call to the end of this show?"""
+        others = [c for c in self.config.station.channels if c.enabled and c.id != channel]
+        continuous = None
         at = since
         while at < end:
-            host, row, _, until = self.effective_host(ch, at, tz)
-            if not host or until <= at or (presenter and host != presenter):
-                return None
-            if row and not self.store.held_shift_at(row, host, at):
-                return None
-            presenter, at = host, until
-        return presenter
+            occupied = set()
+            next_change = end
+            for other in others:
+                host, row, _, until = self.effective_host(other, at, tz)
+                if until <= at:
+                    return set()
+                next_change = min(next_change, until)
+                if row and row["status"] == ShiftStatus.COMPLETED and until <= boundary:
+                    host = row["host"]
+                if not host:
+                    continue
+                # The scheduled presenter retains future unaccepted slots.
+                # Do not project a new timetable back over an unobserved gap.
+                if row is None or row["status"] == ShiftStatus.INVITED:
+                    if at >= boundary:
+                        occupied.add(host)
+                elif self.store.held_shift_at(row, host, at):
+                    occupied.add(host)
+            continuous = occupied if continuous is None else continuous & occupied
+            if not continuous:
+                return set()
+            at = next_change
+        return continuous or set()
 
     def _standby_result_ready(self, channel: str, host: str, programme: str, reminder_id: str,
                               since: float, boundary: float) -> bool | None:
@@ -735,12 +752,7 @@ class AirEngine:
         tz = st.tz()
         show, _, end = st.channel(channel).current_show(boundary, tz)
         if show:
-            for other in st.channels:
-                if not other.enabled or other.id == channel:
-                    continue
-                presenter = self._continuous_presenter(other, since, end, tz)
-                if presenter:
-                    unavailable.add(presenter)
+            unavailable.update(self._continuous_presenters(channel, since, boundary, end, tz))
         roster = st.standby_candidates(channel, boundary, exclude=unavailable, busy=set())
         return self.store.standby_result_ready(
             channel, host, programme, reminder_id=reminder_id, since=since, boundary=boundary, roster=set(roster),

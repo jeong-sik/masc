@@ -29,6 +29,7 @@ import stat
 import time
 
 from models import (
+    AIR_TICK_SECONDS,
     APPLE_SONG_RE,
     KEY_RE,
     AskState,
@@ -2802,7 +2803,7 @@ class RadioStore:
         if row["host"] != host:
             return False
         if not row["programme_booking_id"]:
-            return True
+            return row["created_at"] <= at or (at == row["slot_start"] and row["created_at"] <= at + AIR_TICK_SECONDS)
         if row["created_at"] > at:
             return False
         # A recorded invitation is not a commitment until its acceptance.

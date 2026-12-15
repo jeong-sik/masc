@@ -1163,6 +1163,44 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                         title="주말 극장", body="새 영화가 개봉했습니다.", consent=True, air_now=True,
                         delivery="ad_lib")
 
+    def test_completed_cover_then_another_channel_still_counts_through_handover(self):
+        self.cfg.write_text(STATION.replace('  end_hour = 18', '  end_hour = 17')
+                            .replace('  host = "host-b"', '  host = "guest-c"') + """
+[[channels]]
+id = "evening"
+name = "After work"
+frequency = "FM 98.7"
+  [[channels.shows]]
+  start_hour = 17
+  end_hour = 18
+  title = "Evening"
+  host = "host-b"
+""")
+        self.cfg_live.reload_strict()
+        st = self.cfg_live.station
+        start, handoff, end = [int(_kst_ts(h, 0)) for h in (16, 17, 18)]
+        self.store.upsert_shift(channel="cinema", slot_start=start, slot_end=handoff, host="host-b",
+                                show_title="Afternoon Cinema", status=ShiftStatus.ON_AIR, now=start)
+        self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="guest-c",
+                                show_title="Evening", status=ShiftStatus.INVITED, now=start)
+        self.assertEqual(self.air._continuous_presenters("main", self.now, self.now, end, st.tz()), {"host-b"})
+        self.store.complete_expired_shifts("cinema", handoff)
+        self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="host-b",
+                                show_title="Evening", status=ShiftStatus.ON_AIR, roster_managed=True, now=handoff)
+        self.assertEqual(self.air._continuous_presenters("main", self.now, handoff + 60, end, st.tz()), {"host-b"})
+
+    async def test_enabling_a_channel_does_not_backdate_its_roster(self):
+        with patch(__name__ + ".STATION", STATION.replace('id = "cinema"', 'id = "cinema"\nenabled = false')):
+            since = self.now
+            await self.sent_fill_reminder()
+        self.cfg.write_text(self.cfg.read_text().replace("enabled = false", "enabled = true"))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+        self.assertTrue(self.store.get_shift("cinema", int(_kst_ts(16, 0)))["roster_managed"])
+        busy = self.air._continuous_presenters("main", since, self.now, int(_kst_ts(18, 0)),
+                                               self.cfg_live.station.tz())
+        self.assertEqual(busy, set())
+
     def test_accepted_invitation_is_counted_from_commitment(self):
         shift = self.store.upsert_shift(
             channel="cinema", slot_start=int(_kst_ts(16, 0)), slot_end=int(_kst_ts(18, 0)),

@@ -2119,3 +2119,71 @@ Theorem direct_notice_may_be_recovered_from_disk :
   after_crash (Notified Via_owner) = Notified Via_owner.
 Proof. repeat split; reflexivity. Qed.
 End MixedWait.
+
+(** The operation store has one tagged recovery origin. A gate with a
+    verdict cannot make a separate input wait or a cooling retry runnable.
+    The adapter projects absolute times to "strictly in the future". *)
+Module Admission.
+Inductive phase :=
+| Plain | Saved | Preparing | Binding | Await_input
+| Gate (resolved : bool)
+| Retry (early : bool)
+| Restart_input (early : bool).
+
+Definition verdict p :=
+  match p with
+  | Gate resolved => Some resolved
+  | Plain | Saved | Preparing | Binding | Await_input | Retry _ | Restart_input _ => None
+  end.
+
+Definition open_phase p :=
+  match p with
+  | Plain | Saved => true
+  | Preparing | Binding | Await_input => false
+  | Gate resolved => resolved
+  | Retry early | Restart_input early => negb early
+  end.
+
+Definition claimable aw p :=
+  match dispatch aw (verdict p) with
+  | Dispatch_block => false
+  | Dispatch_admit => true
+  | Dispatch_phase => open_phase p
+  end.
+
+Definition release_at_tail (before after : bool) := negb before && after.
+
+(** This path runs after the native-call and interrupted preparation
+    handlers in the store. Ordinary in-flight work fails closed. *)
+Definition retain p :=
+  match p with
+  | Preparing | Saved => requeue_on_restart true false false false
+  | Retry _ => requeue_on_restart false true false false
+  | Gate _ => requeue_on_restart false false true false
+  | Restart_input _ => requeue_on_restart false false false true
+  | Plain | Binding | Await_input => requeue_on_restart false false false false
+  end.
+
+Theorem claimable_iff obs p :
+  claimable (derive_awaiting obs) p = true <->
+  ~ In Obs_pending obs /\ open_phase p = true.
+Proof.
+  destruct derive_awaiting_characterization_iff as [_ [P _]]. rewrite <- P.
+  destruct (derive_awaiting obs); destruct p as [ | | | | |[]|[]|[]]; cbv; intuition congruence.
+Qed.
+
+Theorem retain_iff p :
+  retain p = true <->
+    p = Saved \/ p = Preparing \/
+    (exists b, p = Retry b) \/ (exists b, p = Gate b) \/ (exists b, p = Restart_input b).
+Proof.
+  destruct p; cbv; split; try discriminate;
+    try solve [intro; repeat first [left; reflexivity | left; eexists; reflexivity | right | eexists; reflexivity]].
+  all: intros [H|[H|[[? H]|[[? H]|[? H]]]]]; discriminate.
+Qed.
+
+Theorem release_once was now :
+  (release_at_tail was now = true <-> was = false /\ now = true) /\
+  release_at_tail now now = false.
+Proof. destruct was, now; cbv; intuition congruence. Qed.
+End Admission.

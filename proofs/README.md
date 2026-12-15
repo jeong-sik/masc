@@ -52,11 +52,11 @@ module paths are excluded from the run.
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 74 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 18 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
-| `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
+| `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 45 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 35 |
-| `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
+| `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 26 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
 | `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 23 |
@@ -1087,6 +1087,30 @@ batch size and OCaml's `max_int`. The natural-number extraction maps
 comparisons and bounded arithmetic to machine integers. The maximum over
 history, live and archived rows and receipts is computed by OCaml. The
 bound covers every offset in a batch, including the last representable ID.
+
+### Claiming a queued operation
+
+[Claim](chat_operation_reducer/Composition.v) checks the operation
+reducer against the receipt projection and the recovery phase. The SQL
+query supplies a sequence-ordered snapshot with one writer. With a
+running row there is no claim. Otherwise the first eligible row wins.
+A member cannot start separately. The optional batch freeze must leave
+the chosen head standalone or make it the leader. The proof assumes
+a valid start timestamp, validated rows and a committed conditional
+update. It does not verify SQLite or the batch picker.
+
+The store uses the extracted `Admission` functions for eligibility,
+the first move to the tail on release, and whether a running row still
+holds a continuation at restart. The adapter checks the single stored
+phase and projects deadlines using strict comparison with the current
+time. A task can project to `Ready` with all receipts present and
+still need a human reply. The negative example also excludes a resolved
+approval with an outstanding receipt. A retained checkpoint can be
+claimed and then requeued on a crash without losing receipt ownership.
+This is a separate recovery case from the basic owner's
+`koo_restart_no_requeue` invariant. It runs only after the native
+call and interrupted preparation handlers. Terminal effects scrub
+input and refuse future starts independently of receipt delivery.
 
 ### Keeper receipt waits
 

@@ -70,6 +70,8 @@ let test_a_stalled_turn_waits_then_runs_again_from_its_input () = with_path (fun
   with_open path (fun store ->
     check bool "the wait survives a restart of the process" false
       (Store.has_claimable_queued store ~now:99. |> ok);
+    check bool "eligible at the exact restart deadline" true
+      (Store.has_claimable_queued store ~now:100. |> ok);
     check bool "claimable once the wait has passed" true
       (Store.has_claimable_queued store ~now:101. |> ok);
     let claimed = claim store ~now:101. in

@@ -34,21 +34,44 @@ let awaiting_to_laws = function
   | Receipts_arrived -> Laws.Aw_receipts_arrived
 ;;
 
-type dispatch = Block | Admit | Check_phase
-
-let dispatch awaiting ~gate_resolved =
-  match Laws.dispatch (awaiting_to_laws awaiting) gate_resolved with
-  | Laws.Dispatch_block -> Block
-  | Laws.Dispatch_admit -> Admit
-  | Laws.Dispatch_phase -> Check_phase
-;;
-
-let requeue_on_restart ~checkpoint ~retry ~gate ~input_restart =
-  Laws.requeue_on_restart checkpoint retry gate input_restart
-;;
-
 let awaiting (obligations : Keeper_semantic_execution.receipt_obligation list) =
   List.map obligation_to_laws obligations |> Laws.derive_awaiting |> awaiting_of_laws
+;;
+
+module Admission = Laws.Admission
+module Semantic = Keeper_semantic_execution
+
+(* The recovery origin determines which evidence matters. Project times
+   here, so equality with the deadline is already eligible. *)
+let admission_phase ~now (phase : Semantic.phase) =
+  match phase with
+  | Preparation_wait _ -> Admission.Preparing
+  | Suspended _ -> Admission.Saved
+  | Recovering {origin; _} ->
+    (match origin with
+     | Checkpointed _ | Official_checkpointed _ -> Admission.Saved
+     | Gate_binding _ -> Admission.Binding
+     | Input_wait _ -> Admission.Await_input
+     | Gate_wait gate -> Admission.Gate (Option.is_some gate.resolution)
+     | Runtime_retry retry ->
+       Admission.Retry (Option.fold ~none:false ~some:(fun at -> at > now) retry.not_before)
+     | Input_restart restart -> Admission.Restart_input (restart.earliest_start > now)
+     | Unconfirmed_sources | Confirmed_undispatched | Interrupted_execution -> Admission.Plain)
+  | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _
+  | Resuming_gate _ | Settled _ -> Admission.Plain
+;;
+
+let claimable ~now (execution : Semantic.t) =
+  let receipts = List.map obligation_to_laws execution.receipt_obligations in
+  Admission.claimable (Laws.derive_awaiting receipts) (admission_phase ~now execution.phase)
+;;
+
+let release_at_tail ~before ~after = Admission.release_at_tail before after
+
+let requeue_on_restart ~now (execution : Semantic.t option) =
+  match execution with
+  | None -> false
+  | Some row -> Admission.retain (admission_phase ~now row.phase)
 ;;
 
 type task =

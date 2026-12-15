@@ -520,6 +520,27 @@ let test_last_receipt_releases_behind_waiting_input () = with_store (fun store -
   Store.succeed_running store ~now:16. ~operation_id:(operation_id "third") ~outcome_ref:"third result" |> store_ok |> ignore)
 ;;
 
+let test_claim_and_recovery_are_independent () =
+  let module L = Keeper_receipt_wait_state_laws in
+  let module A = L.Admission in
+  let cases =
+    [ A.Plain, true, false; A.Saved, true, true; A.Preparing, false, true
+    ; A.Binding, false, false; A.Await_input, false, false
+    ; A.Gate false, false, true; A.Gate true, true, true
+    ; A.Retry true, false, true; A.Retry false, true, true
+    ; A.Restart_input true, false, true; A.Restart_input false, true, true ]
+  in
+  List.iteri (fun index (phase, allowed, saved) ->
+    let label field = Printf.sprintf "phase %d %s" index field in
+    check bool (label "keeps a running continuation") saved (A.retain phase);
+    check bool (label "pending blocks") false (A.claimable L.Aw_receipt_pending phase);
+    check bool (label "after arrival") allowed (A.claimable L.Aw_receipts_arrived phase);
+    check bool (label "no receipt history") allowed (A.claimable L.Aw_no_receipts phase);
+    check bool (label "partial release") allowed (A.release_at_tail false allowed);
+    check bool (label "redelivery keeps position") false (A.release_at_tail allowed allowed))
+    cases
+;;
+
 let test_exhaustive_56_step_and_15_task_projection_oracle () =
   let expected_all_tasks =
     [ Wait.Queued
@@ -781,7 +802,9 @@ let () =
             test_restart_during_a_two_receipt_turn
         ] )
     ; ( "laws"
-      , [ test_case
+      , [ test_case "receipt and recovery phase product" `Quick
+            test_claim_and_recovery_are_independent
+        ; test_case
             "exhaustive 56-cell step and 15-cell task projection oracle"
             `Quick
             test_exhaustive_56_step_and_15_task_projection_oracle

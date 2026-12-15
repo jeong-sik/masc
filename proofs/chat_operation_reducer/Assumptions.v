@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascChatOperationReducer Require Import ChatOperationReducerLaws.
+From MascChatOperationReducer Require Composition.
 
 Print Assumptions all_enumerations_complete_and_nodup.
 Print Assumptions is_terminal_characterization_iff.
@@ -20,3 +21,12 @@ Print Assumptions bug_fifo_inversion_and_double_start_refuted.
 Print Assumptions koo_composite_reachability_guards.
 Print Assumptions koo_fleet_safety_invariants.
 Print Assumptions koo_fleet_cross_keeper_independence.
+Print Assumptions Composition.Claim.eligible_iff.
+Print Assumptions Composition.Claim.position.
+Print Assumptions Composition.Claim.starts.
+Print Assumptions Composition.Claim.admitted_freeze.
+Print Assumptions Composition.Claim.recover.
+Print Assumptions Composition.Claim.checkpoint_reclaim.
+Print Assumptions Composition.Claim.terminal.
+Print Assumptions Composition.Claim.last_release.
+Print Assumptions Composition.Claim.queue_only_control.

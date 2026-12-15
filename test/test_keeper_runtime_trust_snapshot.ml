@@ -81,17 +81,6 @@ let init_runtime_default_for_tests () =
   | Error e -> Alcotest.failf "Runtime.init_default failed: %s" e
 ;;
 
-let with_env name value f =
-  let old = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect
-    ~finally:(fun () ->
-      match old with
-      | Some v -> Unix.putenv name v
-      | None -> Unix.putenv name "")
-    f
-;;
-
 let make_meta name : Masc.Keeper_meta_contract.keeper_meta =
   match
     Masc_test_deps.meta_of_json_fixture
@@ -296,7 +285,7 @@ let test_historical_runtime_observation_projections () =
     ~finally:(fun () ->
       ignore (Masc.Keeper_registry.unregister_exact entry);
       remove_tree base_dir)
-    (fun () -> with_env "MASC_BASE_PATH" base_dir @@ fun () ->
+    (fun () -> Masc_test_deps.with_workspace base_dir @@ fun () ->
       Masc.Keeper_registry.set_failure_reason ~base_path:base_dir meta.name
         (Some (Masc.Keeper_registry.Exception "current failure"));
       let store = Masc.Keeper_types_support.keeper_execution_receipt_store config meta.name in
@@ -384,7 +373,7 @@ let test_snapshot_counts_malformed_decision_rows () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-decision-drop" in
@@ -442,7 +431,7 @@ let test_snapshot_counts_unterminated_tail_separately () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-decision-tail" in
@@ -492,7 +481,7 @@ let test_a_process_that_does_not_write_the_record_reads_it_every_time () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-decision-unkept" in
@@ -519,7 +508,7 @@ let test_snapshot_uses_receipt_runtime_model_when_decision_absent () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-receipt-model" in
@@ -561,7 +550,7 @@ let test_observation_not_dispatched_receipt_remains_non_blocking () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-observation-not-dispatched" in
@@ -613,7 +602,7 @@ let test_summary_and_snapshot_share_trust_projection () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-shared-projection" in
@@ -656,7 +645,7 @@ let test_unknown_completion_contract_result_stays_visible () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-unknown-contract" in
@@ -692,7 +681,7 @@ let test_completion_observation_rejects_drifted_label_before_parser () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-typed-contract-label" in
@@ -733,7 +722,7 @@ let test_unknown_completion_observation_label_is_explicit () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-legacy-satisfied-contract-label" in
@@ -769,7 +758,7 @@ let test_no_visible_output_no_work_receipt_does_not_mark_attention () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        init_runtime_default_for_tests ();
@@ -819,7 +808,7 @@ let test_no_visible_output_active_receipt_does_not_mark_attention () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        init_runtime_default_for_tests ();
@@ -869,7 +858,7 @@ let test_unknown_completion_observation_is_explicit () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-unknown-contract-label" in
@@ -913,7 +902,7 @@ let test_a_damaged_receipt_disposition_relays_nothing () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-damaged-receipt-disposition" in
@@ -994,7 +983,7 @@ let test_dashboard_trust_relays_the_snapshot_operator_disposition () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "dashboard-trust-operator-disposition" in
@@ -1493,7 +1482,7 @@ let test_trust_snapshot_overlays_toml_sandbox_and_network_without_receipt () =
   Fun.protect
     ~finally:(fun () -> remove_tree base_dir)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_dir
+       Masc_test_deps.with_workspace base_dir
        @@ fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-toml-overlay" in

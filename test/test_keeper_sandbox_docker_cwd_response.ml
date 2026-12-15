@@ -300,7 +300,7 @@ let test_prompt_keeps_caller_owned_workspace_generation () =
         remote_endpoint = Some "proof" } in
       let expected_root = "/srv/admitted/caller-config-pin" in
       let divergent_root = "/srv/divergent/caller-config-pin" in
-      with_env "MASC_BASE_PATH" (Some divergent_base) @@ fun () ->
+      Masc_test_deps.with_workspace divergent_base @@ fun () ->
       Workspace.reset_default_config_cache ();
       let prompt =
         match

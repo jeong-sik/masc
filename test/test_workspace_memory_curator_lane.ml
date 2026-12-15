@@ -104,7 +104,7 @@ let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations base_path ur
 let with_fixture f =
   let base_path = Filename.temp_dir "curator-standalone-owner-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path) (fun () ->
+    Masc_test_deps.with_workspace base_path (fun () ->
       Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
         (Some (Filename.concat base_path ".masc/config"))
         (fun () ->

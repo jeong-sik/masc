@@ -191,7 +191,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
     write (Filename.concat root ".masc/package.toml") manifest;
     write (Filename.concat root ".masc/schemas/author.json") author_schema;
     write (Filename.concat directory "quiz.toml") declaration;
-    with_env "MASC_BASE_PATH" root (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
     with_env "MASC_CONFIG_DIR" config_root (fun () ->
       with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
         Eio_main.run (fun env ->

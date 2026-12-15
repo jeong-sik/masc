@@ -204,7 +204,7 @@ let with_fixture allowance f =
   let key = match allowance with Declared -> "fixture-declared" | Undeclared -> "fixture-undeclared" in
   let prefix = match allowance with Declared -> "declared" | Undeclared -> "undeclared" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree work) (fun () ->
-    Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some work) (fun () ->
+    Masc_test_deps.with_workspace work (fun () ->
       Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some key) (fun () ->
         Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
           Eio_context.set_env env;

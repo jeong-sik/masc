@@ -179,6 +179,20 @@ let with_process_env key value f =
   Fun.protect ~finally:(fun () -> install inherited) f
 ;;
 
+(* Runs [f] with [root] as the workspace this process has chosen, then puts
+   the previous choice back. Tests name their workspace here instead of
+   writing MASC_BASE_PATH themselves: RFC
+   masc-finds-its-workspace-without-an-environment-variable takes the choice
+   out of the environment, and this is the one place in the tests that has to
+   follow it. The config resolver drops its cached answer on the way in and
+   on the way out, so [f] and the code after it each read their own
+   workspace. *)
+let with_workspace root f =
+  with_process_env Env_config_core.base_path_env_key (Some root) (fun () ->
+    Config_dir_resolver.reset ();
+    Fun.protect ~finally:Config_dir_resolver.reset f)
+;;
+
 (** A serving HTTP/Lane fixture enters the same Eio availability boundary
     as main_eio. Keep the flag scoped: another test may model pre-bootstrap. *)
 let with_server_eio_ready f =

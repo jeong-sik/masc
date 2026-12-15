@@ -68,7 +68,7 @@ let with_workspace f =
  Sys.remove work;
  Unix.mkdir work 0o700;
  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree work) (fun () ->
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some work) (fun () ->
+  Masc_test_deps.with_workspace work (fun () ->
    let cli = Filename.concat work "fixture-claude" in
    write_file ~perm:0o700 cli cli_source;
    write_file ~perm:0o600 (Filename.concat work "runtime.toml") (runtime_fixture cli);

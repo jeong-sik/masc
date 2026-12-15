@@ -93,7 +93,7 @@ let with_fixture use =
   Llm_provider.Catalog_snapshot.publish
     (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
   Masc_test_deps.with_process_env Runtime.agent_core_model_catalog_env_var_name None @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some base) @@ fun () ->
+  Masc_test_deps.with_workspace base @@ fun () ->
   let a, b = fixture_declarations base in
   use path a b
 

@@ -119,7 +119,7 @@ let with_invalid_default_store f =
       let oc = open_out base_file in
       close_out oc;
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-          with_env "MASC_BASE_PATH" base_file f))
+          Masc_test_deps.with_workspace base_file f))
 
 let read_jsonl path =
   let ic = open_in path in
@@ -177,7 +177,7 @@ let test_store_branch_filters_by_keeper () =
       (* No sink path: [recent_completed_turns_from_store] returns [] when one
          is configured, which would make this test vacuous. *)
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-        with_env "MASC_BASE_PATH" base_dir (fun () ->
+        Masc_test_deps.with_workspace base_dir (fun () ->
             Audit.For_testing.reset_state ();
             let record keeper_name turn_id =
               Audit.record_completed_turn
@@ -431,7 +431,7 @@ let test_async_queue_defers_store_write_until_flush () =
       cleanup_dir base_dir)
     (fun () ->
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-          with_env "MASC_BASE_PATH" base_dir (fun () ->
+          Masc_test_deps.with_workspace base_dir (fun () ->
                   Audit.For_testing.set_async_append_active true;
                   KTF.emit_transition
                     ~keeper_name:"async-queue-keeper"
@@ -460,7 +460,7 @@ let test_sync_fallback_appends_inline () =
       cleanup_dir base_dir)
     (fun () ->
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-          with_env "MASC_BASE_PATH" base_dir (fun () ->
+          Masc_test_deps.with_workspace base_dir (fun () ->
                   KTF.emit_transition
                     ~keeper_name:"sync-fallback-keeper"
                     ~turn_id:8
@@ -485,7 +485,7 @@ let with_async_default_store f =
       cleanup_dir base_dir)
     (fun () ->
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-        with_env "MASC_BASE_PATH" base_dir (fun () ->
+        Masc_test_deps.with_workspace base_dir (fun () ->
           Eio_main.run (fun env ->
             Fs_compat.set_fs (Eio.Stdenv.fs env);
             Dated_jsonl.set_append_guard (fun append -> append ());
@@ -658,7 +658,7 @@ let test_ring_returns_newest_first () =
       cleanup_dir base_dir)
     (fun () ->
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-          with_env "MASC_BASE_PATH" base_dir (fun () ->
+          Masc_test_deps.with_workspace base_dir (fun () ->
                   let keeper_name = "ordering-ring-keeper" in
                   List.iter
                     (fun ts -> Audit.record_transition ~keeper_name (stamped ts))
@@ -685,7 +685,7 @@ let test_store_fallback_returns_newest_first () =
       cleanup_dir base_dir)
     (fun () ->
       with_env "MASC_KEEPER_TRANSITION_LOG" "" (fun () ->
-          with_env "MASC_BASE_PATH" base_dir (fun () ->
+          Masc_test_deps.with_workspace base_dir (fun () ->
                   let keeper_name = "ordering-store-keeper" in
                   List.iter
                     (fun ts -> Audit.record_transition ~keeper_name (stamped ts))

@@ -1408,7 +1408,7 @@ let test_stored_web_page_is_read_only_through_its_own_fetch () =
     let http_calls = ref 0 in
     (* The offload writes under the base path the environment names, and a
        stored page is answered from the cache within its lifetime. *)
-    with_env "MASC_BASE_PATH" config.base_path (fun () ->
+    Masc_test_deps.with_workspace config.base_path (fun () ->
     with_env "MASC_WEB_SEARCH_CACHE_TTL_SEC" "600" (fun () ->
       Masc.Tool_misc_web_fetch.with_http_fetch_for_test
         (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ fetched ->

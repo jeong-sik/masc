@@ -55,7 +55,7 @@ let with_case f =
   Fun.protect
     ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
-       Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+       Masc_test_deps.with_workspace base_path
        @@ fun () ->
        Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path "config"))
        @@ fun () ->

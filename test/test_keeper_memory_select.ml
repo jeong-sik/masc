@@ -57,7 +57,7 @@ let with_fixture ?(writer=false) ?(enabled=true) ?(excluded=false) test =
   Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
   let base_path=Filename.temp_dir "memory-select-tool-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path) @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path "config")) @@ fun () ->
   Config_dir_resolver.reset ();
   Fun.protect ~finally:Config_dir_resolver.reset @@ fun () ->
@@ -529,7 +529,7 @@ let test_stalled_endpoint_ends_at_the_turn_clock () =
   Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
   let base_path=Filename.temp_dir "memory-select-stalled-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path) @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path "config")) @@ fun () ->
   Config_dir_resolver.reset ();
   Fun.protect ~finally:Config_dir_resolver.reset @@ fun () ->

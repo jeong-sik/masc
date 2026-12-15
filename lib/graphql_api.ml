@@ -200,6 +200,13 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardTools", Holds Masc_domain.CanReadState)
   ; ("Query", "providerUsageHistory", Holds Masc_domain.CanAdmin)
+  ; ("Query", "laneAddons", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneAddonAsks", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneAddonPackageCatalog", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneAddonPackagePreview", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneAddonDeclaration", Holds Masc_domain.CanAdmin)
+  ; ("Query", "laneAddonSlice", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
   ; ("Node", "Task", Holds Masc_domain.CanReadState)
@@ -901,6 +908,7 @@ type live_ctx = {
     (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result
     Lazy.t;
   runtime_tools_usage_request : Graphql_runtime_tools_usage.request Lazy.t;
+  lane_addons_request : Graphql_lane_addons.request;
   goal_links_lookup : (goal_links_table, string) result Lazy.t;
   goal_activity_lookup : (Goal_store.goal -> goal_activity_view, string) result Lazy.t;
   measurement_lookup : (Goal_measurement.t list, string) result Lazy.t;
@@ -1582,6 +1590,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       verification_lookup = lazy (project_verification config);
       pending_approvals_lookup;
       runtime_tools_usage_request = lazy (Graphql_runtime_tools_usage.create_request config);
+      lane_addons_request = Graphql_lane_addons.create_request config;
       goal_links_lookup;
       goal_activity_lookup;
       measurement_lookup =
@@ -15267,6 +15276,17 @@ let ops_core_query_fields =
             })
     ~goal_typ ~task_typ ~goal_store_unavailable_typ
 
+let lane_addons_query_fields =
+  Graphql_lane_addons.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_lane_addons.request = live.lane_addons_request
+          ; caller = live.caller
+          ; access = patchbay_read_access_of_live live
+          })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -18803,7 +18823,8 @@ let schema : ctx Schema.schema =
     @ runtime_tools_usage_query_fields
     @ fusion_runs_query_fields
     @ logs_and_keeper_memory_query_fields
-    @ ops_core_query_fields)
+    @ ops_core_query_fields
+    @ lane_addons_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

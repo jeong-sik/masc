@@ -4364,6 +4364,391 @@ type KeeperWaitingRow {
   nextAction: String!
 }
 
+type LaneAddonActionReceipt {
+  instanceId: String!
+  incarnation: String!
+  requestId: String!
+  requester: String!
+  inputSha256: String!
+  state: LaneAddonActionState!
+  actionJson: String!
+  resultJson: String
+  detail: String
+  executorJson: String
+}
+
+enum LaneAddonActionState {
+  QUEUED
+  RUNNING
+  CONFIRMED
+  FAILED_BEFORE_EFFECT
+  OUTCOME_UNKNOWN
+}
+
+union LaneAddonActionStatusResult = LaneAddonActionReceipt | LaneAddonActionStatusUnavailable
+
+type LaneAddonActionStatusUnavailable {
+  detail: String!
+}
+
+type LaneAddonApplication {
+  kind: LaneAddonApplicationKind!
+  instanceId: String
+  messages: [String!]!
+}
+
+enum LaneAddonApplicationKind {
+  STARTING
+  CLEANING
+  APPLIED
+  INACTIVE
+  FAILED
+  UNKNOWN
+}
+
+type LaneAddonAsk {
+  declarationId: String!
+  title: String!
+  askId: String!
+  askedAt: Float!
+  context: String
+  questions: [LaneAddonAskQuestion!]!
+  resolution: LaneAddonAskResolution!
+}
+
+type LaneAddonAskAnswered {
+  answeredAt: Float!
+  answersJson: String!
+  responderJson: String!
+}
+
+type LaneAddonAskChoice {
+  choiceId: String!
+  label: String!
+  description: String
+}
+
+type LaneAddonAskFreeText {
+  allowed: Boolean!
+  hint: String
+}
+
+enum LaneAddonAskMode {
+  SINGLE
+  MULTI
+}
+
+type LaneAddonAskOpen {
+  open: Boolean!
+}
+
+type LaneAddonAskQuestion {
+  questionId: String!
+  header: String!
+  prompt: String!
+  mode: LaneAddonAskMode!
+  freeText: LaneAddonAskFreeText!
+  choices: [LaneAddonAskChoice!]!
+}
+
+union LaneAddonAskResolution = LaneAddonAskAnswered | LaneAddonAskOpen | LaneAddonAskWithdrawn
+
+type LaneAddonAskWithdrawn {
+  withdrawnAt: Float!
+  reason: String!
+}
+
+type LaneAddonAsksInvalidWorkspace {
+  detail: String!
+}
+
+type LaneAddonAsksList {
+  asks: [LaneAddonAsk!]!
+}
+
+union LaneAddonAsksResult = LaneAddonAsksInvalidWorkspace | LaneAddonAsksList | LaneAddonAsksUnavailable | LaneAddonAsksWorkspaceMismatch
+
+type LaneAddonAsksUnavailable {
+  detail: String!
+}
+
+type LaneAddonAsksWorkspaceMismatch {
+  detail: String!
+}
+
+union LaneAddonCatalogEntry = LaneAddonCatalogIssue | LaneAddonCatalogPackage
+
+union LaneAddonCatalogImage = LaneAddonCatalogImageAvailable | LaneAddonCatalogImageUnverified
+
+type LaneAddonCatalogImageAvailable {
+  available: Boolean!
+}
+
+type LaneAddonCatalogImageUnverified {
+  detail: String!
+}
+
+type LaneAddonCatalogIssue {
+  path: String!
+  message: String!
+}
+
+type LaneAddonCatalogPackage {
+  manifestPath: String!
+  packageId: String!
+  title: String!
+  revision: String!
+  description: String
+  uiCategory: LaneAddonCategory
+  image: LaneAddonCatalogImage
+}
+
+enum LaneAddonCategory {
+  MEMORY_JUDGMENT
+  BROWSER
+  EXTERNAL_COMMUNICATIONS
+  VOICE_MEDIA
+  EXECUTION_ENVIRONMENT
+  ANALYSIS
+}
+
+type LaneAddonClock {
+  domain: String!
+  value: String!
+}
+
+type LaneAddonConfiguration {
+  directory: String!
+  complete: Boolean!
+  issues: [LaneAddonConfigurationIssue!]!
+  declarations: [LaneAddonDeclarationSummary!]!
+  superseded: LaneAddonSupersededCount
+}
+
+type LaneAddonConfigurationIssue {
+  sourcePath: String!
+  declarationId: String
+  message: String!
+}
+
+type LaneAddonCoverage {
+  sourceId: String!
+  incarnation: String!
+  cursor: String
+  complete: Boolean!
+  detail: String
+}
+
+type LaneAddonDeclarationDocument {
+  fileName: String!
+  sourcePath: String!
+  sourceText: String!
+  sourceRevision: String!
+  desiredRevision: String
+  installationId: String
+  enabled: Boolean
+  runId: String
+  bindingJson: String
+  webhookPorts: [LaneAddonDeclarationWebhookPort!]
+  valid: Boolean!
+  messages: [String!]!
+}
+
+type LaneAddonDeclarationError {
+  code: LaneAddonDeclarationErrorCode!
+  message: String!
+  current: LaneAddonDeclarationDocument
+}
+
+enum LaneAddonDeclarationErrorCode {
+  INVALID_REQUEST
+  NOT_FOUND
+  REVISION_CONFLICT
+  INVALID_DECLARATION
+  IO_ERROR
+}
+
+union LaneAddonDeclarationResult = LaneAddonDeclarationDocument | LaneAddonDeclarationError
+
+type LaneAddonDeclarationSummary {
+  declarationId: String!
+  sourcePath: String!
+  enabled: Boolean!
+  title: String
+  runId: String
+  sourceRevision: String
+  desiredRevision: String
+  appliedRevision: String
+  instanceId: String
+  uiCategory: LaneAddonCategory
+  application: LaneAddonApplication!
+  webhookOutputs: [String!]!
+  webhookActions: [String!]!
+  packageJson: String
+  visibilityJson: String
+  bindingJson: String
+}
+
+type LaneAddonDeclarationWebhookPort {
+  portId: String!
+  direction: LaneAddonWebhookDirection!
+  port: String!
+}
+
+type LaneAddonEvidence {
+  uri: String!
+  sha256: String
+}
+
+type LaneAddonExecutionContainer {
+  imageName: String!
+  image: LaneAddonPreviewImage!
+}
+
+type LaneAddonExecutionHostProcess {
+  maxReplyBytes: Int!
+}
+
+type LaneAddonInstance {
+  instanceId: String!
+  incarnation: String!
+  addonId: String!
+  title: String!
+  revision: String!
+  runId: String!
+  runtimePresence: LaneAddonRuntimePresence!
+  phase: LaneAddonPhase!
+  observationSeq: Int!
+  rowsCount: Int!
+  observationPending: Boolean
+  coalescedWakes: Int
+  unchangedSourceRefreshes: Int
+  actionSchemaJson: String
+  bindingJson: String
+  packageJson: String
+  visibilityJson: String
+  configurationJson: String
+  hostRequestsJson: String
+  lifecycleJson: String
+  rawJson: String!
+}
+
+type LaneAddonPackageCatalog {
+  root: String!
+  entries: [LaneAddonCatalogEntry!]!
+}
+
+union LaneAddonPackageCatalogResult = LaneAddonPackageCatalog | LaneAddonPackageCatalogUnavailable
+
+type LaneAddonPackageCatalogUnavailable {
+  detail: String!
+}
+
+union LaneAddonPackageExecution = LaneAddonExecutionContainer | LaneAddonExecutionHostProcess
+
+type LaneAddonPackagePreviewReady {
+  manifestPath: String!
+  packageId: String!
+  title: String!
+  revision: String!
+  description: String
+  uiCategory: LaneAddonCategory
+  bindingSchemaJson: String
+  packageJson: String!
+  execution: LaneAddonPackageExecution!
+}
+
+union LaneAddonPackagePreviewResult = LaneAddonPackagePreviewReady | LaneAddonPackagePreviewUnavailable
+
+type LaneAddonPackagePreviewUnavailable {
+  detail: String!
+}
+
+type LaneAddonPhase {
+  kind: LaneAddonPhaseKind!
+  message: String
+}
+
+enum LaneAddonPhaseKind {
+  ATTACHED
+  OBSERVING
+  FAILED
+  DETACHING
+  DETACHED
+}
+
+union LaneAddonPreviewImage = LaneAddonPreviewImageAvailable | LaneAddonPreviewImageUnverified
+
+type LaneAddonPreviewImageAvailable {
+  digest: String!
+}
+
+type LaneAddonPreviewImageUnverified {
+  detail: String!
+}
+
+type LaneAddonRow {
+  rowId: String!
+  laneId: String!
+  kind: LaneAddonRowKind!
+  title: String!
+  observedAt: Float!
+  subjectId: String!
+  clock: LaneAddonClock
+  actor: String
+  fieldsJson: String!
+  evidence: [LaneAddonEvidence!]!
+  relatedIds: [String!]!
+}
+
+enum LaneAddonRowKind {
+  EVENT
+  VALUE
+  RELATION
+}
+
+enum LaneAddonRuntimePresence {
+  LIVE
+  RETAINED
+}
+
+type LaneAddonSlice {
+  complete: Boolean!
+  rows: [LaneAddonRow!]!
+  coverage: [LaneAddonCoverage!]!
+}
+
+union LaneAddonSliceResult = LaneAddonSlice | LaneAddonSliceUnavailable
+
+type LaneAddonSliceUnavailable {
+  detail: String!
+}
+
+type LaneAddonSupersededCount {
+  eligible: Int!
+  protected: Int!
+  divergingBindings: Int!
+  divergingGroups: Int!
+}
+
+enum LaneAddonWebhookDirection {
+  INBOUND
+  OUTBOUND
+}
+
+union LaneAddonsResult = LaneAddonsSnapshot | LaneAddonsUnavailable
+
+type LaneAddonsSnapshot {
+  configuration: LaneAddonConfiguration
+  instances: [LaneAddonInstance!]!
+  rows: [LaneAddonRow!]!
+  coverage: [LaneAddonCoverage!]!
+}
+
+type LaneAddonsUnavailable {
+  detail: String!
+}
+
 type LaneCoverGeneratorUnavailable {
   reason: String!
 }
@@ -5977,6 +6362,13 @@ type Query {
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskHistoryPage(cursor: String, limit: Int!, taskId: String!): TaskHistoryPageResult!
   taskInspection(taskId: String!): TaskInspectionResult!
+  laneAddons(instanceId: String): LaneAddonsResult!
+  laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean): LaneAddonAsksResult!
+  laneAddonPackageCatalog(checkImages: Boolean): LaneAddonPackageCatalogResult!
+  laneAddonPackagePreview(manifestPath: String!): LaneAddonPackagePreviewResult!
+  laneAddonDeclaration(sourcePath: String!): LaneAddonDeclarationResult!
+  laneAddonSlice(laneId: String, runId: String, since: Float, until: Float): LaneAddonSliceResult!
+  laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
 }
 
 type Repository {

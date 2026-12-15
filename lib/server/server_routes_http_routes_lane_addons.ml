@@ -1051,8 +1051,43 @@ let register_delivery ~sw ~clock =
            | Tool_result.Completed _ | Tool_result.Deferred _ -> Ok (Tool_result.to_json result)
            | Tool_result.Failed failure -> Error failure.message))
 
+let register_graphql_image_inspector ~clock =
+  Graphql_lane_addons.install_image_inspector (fun package ->
+      match current_server_state () with
+      | None ->
+          Graphql_lane_addons.Image_unverified
+            { detail =
+                "Server process manager unavailable; image inspection was not performed"
+            ; timed_out = false
+            }
+      | Some state -> (
+          match state.Mcp_server.proc_mgr with
+          | None ->
+              Graphql_lane_addons.Image_unverified
+                { detail =
+                    "Server process manager unavailable; image inspection was not performed"
+                ; timed_out = false
+                }
+          | Some mgr -> (
+              let control_timeout_sec =
+                Env_config_runtime.Lane_addon_control.command_timeout_sec ()
+              in
+              match
+                Lane_addon_worker.inspect_image ~clock ~control_timeout_sec ~mgr
+                  ~package ()
+              with
+              | Ok image ->
+                  Graphql_lane_addons.Image_available
+                    { digest = Lane_addon_engine.image_digest image }
+              | Error error ->
+                  Graphql_lane_addons.Image_unverified
+                    { detail = Lane_addon_worker.error_to_string error
+                    ; timed_out = engine_silent error
+                    })))
+
 let add_routes ~sw ~clock router =
   register_delivery ~sw ~clock;
+  register_graphql_image_inspector ~clock;
   router
   |> Server_route.get (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/broadcast-principal"
        (fun state caller request reqd ->

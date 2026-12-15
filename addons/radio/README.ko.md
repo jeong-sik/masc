@@ -176,6 +176,13 @@ Patchbay가 알림을 받은 뒤에도 진행이 비어 있으면 `break_reminde
 녹음 중 철회로 작업이 중단되면 `radio_inbox`를 다시 읽고 열린 질문에 답하세요.
 철회된 답을 받기 전에 이미 준비한 독립적인 질문은 그대로 방송할 수 있습니다.
 
+`--prepare-panel`을 쓰고 진행자와 패널을 각각 연결하면, 곡이 나가는 동안 대담을 준비할 수 있을 때
+진행자의 `radio_break_due` 알림에 `prepare_panel=true`가 붙습니다. 제작 메모와 출연자 이름은 알림에 넣지 않습니다.
+이때 진행자는 `radio_status(channel="main", discussion=true)` 한 번으로 지금 기획과 문답, 원고와 예약을 확인합니다.
+채널 ID는 맡은 채널로 바꿉니다. `channel.preparing_panel_asks`에 질문이 있으면 추가로 초대하지 말고 답을 기다립니다.
+실제 방송에 앞서 준비 중인 질문은 진행자와 운영자만 이 목록에서 볼 수 있습니다. 패널은 자기 수신함에서 확인합니다.
+신청, 교대, 원고 검수와 패널 사정이 달라질 수 있으므로 알림만으로 출연을 확정하지 않습니다.
+
 진행자는 `radio_status`의 `channel.panel_opening`에서, 패널은 `radio_inbox(include_history=true)`로 받은 질문의
 `panel_opening`에서 첫 문답을 다시 볼 수 있습니다. 최근 발언 목록에서 밀려나도 처음 물어본 이유를 되짚을 수 있습니다.
 첫 질문과 답이 끝까지 나가기 전, 중간에 끊긴 경우, 답을 철회한 경우에는 이 값이 `null`입니다.

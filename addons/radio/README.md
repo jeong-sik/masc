@@ -118,6 +118,14 @@ participating Keepers through Patchbay cables.
   one conversation and switches when another conversation's answer airs.
   It is empty while the slot has no exchange, except that a continuous
   programme keeps the previous slot's conversation while it can be continued.
+  With `--prepare-panel` and separate presenter and guest outputs, a
+  `radio_break_due` during music can include `prepare_panel=true`. This
+  suggests an opportunity to prepare, without naming or inviting anyone.
+  Read `radio_status(channel=…, discussion=true)` for the current brief,
+  pending script, conversation and queue. The presenter and operator see
+  outstanding private invitations in `channel.preparing_panel_asks`.
+  Wait for a decision and check the same thread's actual queued answer
+  before preparing a follow-up. Guests use their own inbox.
   Both the channel and each inbox question with history requested carry
   `panel_opening` for that thread. The first question and answer remain
   available alongside recent turns, even after the opening scrolls out.

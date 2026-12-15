@@ -1140,6 +1140,20 @@ class AirEngine:
         # cue route can carry the notice once the question airs.
         return self.prepare_panel and binding_id("panel", guest) in self.wired_outputs
 
+    def _panel_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
+        """Suggest a private rehearsal during music. This never invites a guest."""
+        if not self.prepare_panel or binding_id("mic", host) not in self.wired_outputs:
+            return {}
+        st = self.config.station
+        show, _, end = ch.current_show(now, st.tz())
+        if not show or not show.panelists or end - cut <= HANDOVER_SECONDS:
+            return {}
+        if self.store.count_pending_requests(ch.id) or self.scripts.pending_host_script(ch.id, host, now):
+            return {}
+        busy = self.busy_hosts(st, now, ch.id, include_guests=True)
+        guests = st.active_panelists(ch.id, now, exclude=host, busy=busy)
+        return {"prepare_panel": True} if any(self._preparation_wired(g["handle"]) for g in guests) else {}
+
     def question_preparing(self, ask: dict, now: float) -> bool:
         if (not self._preparation_wired(ask["guest"]) or ask["state"] != AskState.OPEN
                 or self.store.mode() != PlaybackMode.LIVE):
@@ -2021,6 +2035,7 @@ class AirEngine:
                             "track_segment_id": cur["id"],
                             "remaining_seconds": int(remaining),
                             "adaptive_lead_seconds": int(round(lead)),
+                            **(self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}),
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=self.scripts.host_call_key(ch.id, active_host, bkey),

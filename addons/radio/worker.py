@@ -147,8 +147,9 @@ TOOL_SPECS = {
         "my_active_shift.pending_script, next_break audio readiness and next_cue_at, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
-        "reactions, and pending request counts.",
-        closed({"channel": STR, "queue_offset": {
+        "reactions, and pending request counts. Use discussion=true at a panel cue to see the show, "
+        "opening, latest replies, private preparations and queue together before asking a follow-up.",
+        closed({"channel": STR, "discussion": BOOL, "queue_offset": {
             "type": "integer", "minimum": 0,
             "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
         }}),
@@ -706,7 +707,8 @@ class RadioWorker:
             "coverage": [],
         }
 
-    def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int) -> dict:
+    def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
+                        *, discussion: bool = False) -> dict:
         now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
@@ -824,8 +826,8 @@ class RadioWorker:
         if active_host:
             extra_busy.add(active_host)
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
-        open_asks = [a for a in self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
-                     if self.air.question_live(a, now)]
+        asks = self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
+        open_asks = [a for a in asks if self.air.question_live(a, now)]
         controls_queue = actor is None or actor == active_host
         raw_callout = (
             self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
@@ -854,7 +856,7 @@ class RadioWorker:
         ch_rt = rt["channels"].get(ch.id, {})
         recap = self.store.panel_recap(ch.id, slot_start, slot_end)
         conversation = self._panel_thread(ch, now, recap, handover)
-        return {
+        status = {
             "queue_revision": revision,
             "station": {
                 "name": st.name,
@@ -956,6 +958,23 @@ class RadioWorker:
                 "suggested_tracks": fresh,
             },
         }
+        if not discussion:
+            return status
+        # Project the existing actor-filtered view. Never re-read unredacted
+        # queue entries just because the caller requested the shorter view.
+        focus = {k: status["channel"][k] for k in (
+            "id", "active_host", "show", "available_panelists", "panel_opening", "panel_recap",
+            "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
+            "script_delivery", "next_break", "pending_request_count", "now_playing",
+            "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
+        )}
+        focus["preparing_panel_asks"] = [
+            {"ask_id": a["id"], "thread_id": a["thread_id"], "guest": a["guest"]}
+            for a in asks if controls_queue and active_host and a["host"] == active_host
+            and self.air.question_preparing(a, now)
+        ]
+        return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
+                "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}
 
     def _panel_thread(self, ch: ChannelConfig, now: float, recap: dict | None,
                       handover: dict | None) -> list[dict]:
@@ -1809,7 +1828,8 @@ class RadioWorker:
             case "radio_status":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
                 offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)
-                return self._status_payload(actor, ch_id, st, offset)
+                discussion = require_bool(args.get("discussion", False), "discussion")
+                return self._status_payload(actor, ch_id, st, offset, discussion=discussion)
 
             case "radio_search":
                 q = plain(require_str(args["query"], "query", max_len=1024), 1024)

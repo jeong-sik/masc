@@ -328,6 +328,23 @@ sha256="{digest}"
         self.assertIsNone(self.store.next_queued("main"))
         self.assertEqual((await self.boundary())["title"], "bumper")
 
+    async def test_request_hold_allows_reserve_without_consuming_the_pending_request(self):
+        await self.history()
+        path = self.home / "station.toml"
+        path.write_text(path.read_text().replace("[station]", "[station]\nrequest_hold_seconds = 45"))
+        self.config.reload_strict()
+        request = self.store.add_listener_request(channel="main", listener_name="L", query_text="신청",
+                                                  now=self.now - 30)
+        await self.boundary()
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        await self.boundary()
+        await self.prepare()
+        self.assertIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+        self.assertEqual(self.store.get_listener_request(request["id"]), request)
+
     async def test_new_request_before_the_cut_defers_the_station(self):
         await self.history()
         await self.gap()

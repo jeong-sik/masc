@@ -1340,7 +1340,7 @@ class AirEngine:
                 busy.add(speaker)
         return busy
 
-    def listener_has_priority(self, ch: ChannelConfig, now: float) -> bool:
+    def listener_has_priority(self, ch: ChannelConfig, now: float, *, for_fill: bool = False) -> bool:
         """Keep the whole inbox visible. Only active work can hold this show's airtime."""
         pending = self.store.has_pending_listener_request(ch.id)
         if not pending or not ch.shows:
@@ -1350,6 +1350,11 @@ class AirEngine:
         # without holding the station's clips during the reading.
         if show is not None and show.format is SlotFormat.READING:
             return False
+        # A passive entry may yield the gap to station programmes. It
+        # still needs a presenter. Queued replies remain protected in the
+        # store, and an active script has its own reservation below.
+        if for_fill and (hold := self.config.station.request_hold_seconds):
+            start = max(start, now - hold)
         if not show or self.store.has_pending_listener_request(ch.id, since=start):
             return True
         # The host may take an earlier request into review before any
@@ -1505,8 +1510,10 @@ class AirEngine:
         cue = {}
         if self.store.count_pending_requests(ch.id):
             cue["check_requests"] = True
-            # Keep today's host aware of older requests without allowing one
-            # unresolved item to suppress every later show's preparation.
+            # The host should check old requests even when the panel can
+            # prepare again. Neither cue changes the request or takes airtime.
+            if st.request_hold_seconds:
+                start = max(start, now - st.request_hold_seconds)
             if self.store.count_pending_requests(ch.id, since=start):
                 return cue
         if not self.scripts.pending_host_script(ch.id, host, now) and self.preparable_panelists(ch, host, now):
@@ -3343,7 +3350,7 @@ class AirEngine:
         plan = reel.upcoming.get(ch.id)
         same_slot = bool(plan and plan.reading == reading
                          and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
-        pending = self.listener_has_priority(ch, now)
+        pending = self.listener_has_priority(ch, now, for_fill=True)
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
         # Recheck the chosen file without scanning the entire library per tick.
@@ -3424,7 +3431,7 @@ class AirEngine:
     def report_gap(self, ch: ChannelConfig, now: float) -> bool:
         """Recheck eligibility before fetching or voicing a requested traffic report."""
         key = self._programme_key(ch, now)
-        if (not key or self.listener_has_priority(ch, now)
+        if (not key or self.listener_has_priority(ch, now, for_fill=True)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             return False
         queued = self.store.next_queued(ch.id)
@@ -3558,7 +3565,8 @@ class AirEngine:
             # The remaining preparation time already excludes the reserved
             # exchange and handover. Never renew it to accommodate a report.
             clip = None
-            if (queued and not reading and not reel.suspended and not self.listener_has_priority(ch, now)
+            if (queued and not reading and not reel.suspended
+                    and not self.listener_has_priority(ch, now, for_fill=True)
                     and self._late_panel_report(ch, key, now, preparing=queued)):
                 clip = self._report(ch, now, panel_lead)
             if not clip:
@@ -3568,7 +3576,7 @@ class AirEngine:
                 clip = None
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
-                                              pending_request=self.listener_has_priority(ch, now),
+                                              pending_request=self.listener_has_priority(ch, now, for_fill=True),
                                               preferred=plan.clip if plan else None, reading=reading,
                                               missed_answer=missed_answer)
             if clip and clip.rotation.kind == "reserve":
@@ -3582,7 +3590,7 @@ class AirEngine:
                 if started:
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
-                                                  pending_request=self.listener_has_priority(ch, now))
+                                                  pending_request=self.listener_has_priority(ch, now, for_fill=True))
         if (not timed_only and not reading and self.music.library
                 and (clip is None or clip.rotation.kind in {"bumper", "promo"})):
             if signal := self._signal(ch, st, now, slot_end, key, panel_lead):
@@ -5152,7 +5160,7 @@ class AirEngine:
             if rotation.kind == "handover" and not self.breaks.available(plan.clip.filename):
                 return None
             if ((rotation.minute is not None or rotation.kind in {"weather", "traffic", "reserve"})
-                    and self.listener_has_priority(ch, now)):
+                    and self.listener_has_priority(ch, now, for_fill=True)):
                 return None
             if rotation.kind in {"weather", "traffic", "reserve"} and not self._report_current(ch.id, plan):
                 return None

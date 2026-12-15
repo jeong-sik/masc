@@ -172,7 +172,7 @@ class MusicReserve:
             return None
         turn = air._host_turns.get(ch.id)
         if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-                or air.store.next_queued(ch.id) or air.listener_has_priority(ch, now)
+                or air.store.next_queued(ch.id) or air.listener_has_priority(ch, now, for_fill=True)
                 or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
                 or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, key)):
             return None

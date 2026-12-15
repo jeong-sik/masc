@@ -5456,6 +5456,21 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.air.public_on_air("main")["playing"]["track"]["id"], other["id"])
 
+    async def test_request_hold_protects_late_review_and_revisions_until_cancelled(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nrequest_hold_seconds = 60"))
+        self.cfg_live.reload_strict()
+        ch = self.cfg_live.station.channel("main")
+        request = self.store.add_listener_request(channel="main", listener_name="L", query_text="Earlier",
+                                                  now=self.now - 90)
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        ref = await self.draft(request_id=request["id"])
+        self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+
     async def test_carryover_has_priority_again_during_review_and_revision(self):
         ch = self.cfg_live.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.cfg_live.station.tz())

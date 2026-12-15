@@ -918,8 +918,12 @@ in the station data directory to opt individual channels in.
 }
 ```
 
-After the configured number of seconds of consecutive bumpers and promos,
-the desk looks for one song at least `min_seconds` long. Both settings are
+After the configured number of seconds of consecutive station speech,
+the desk looks for one song at least `min_seconds` long. Bumpers, promos
+and traffic or weather reports count toward the run. A booked advert or
+campaign spot is passed over: it neither counts nor restarts the run.
+Any other line, such as a presenter, guest or newsroom line, or any music
+starts it again. Both settings are
 positive integers. The station keeps playing while the new introduction
 renders. Hosts, listener requests, conversations, readings, stage work,
 timed spots and ready reports keep priority. The introduction and song must

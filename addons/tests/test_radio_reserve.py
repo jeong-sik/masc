@@ -114,6 +114,43 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertEqual(len(self.voice.calls), spoken + 1)
 
+    async def test_a_traffic_report_between_notices_continues_the_wait(self):
+        await self.history()
+        name = "station-traffic.mp3"
+        (self.store.audio_dir / name).write_bytes(b"ID3" + bytes(512))
+        report = StationClip("traffic", "traffic", name, 10, None, Rotation("traffic"))
+
+        def ready_once(store, channel, *_, **__):
+            return None if store.traffic_since(channel, 0) else report
+
+        self.air.traffic.fill = ready_once
+        self.assertEqual((await self.boundary())["title"], "traffic")
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        spoken = len(self.voice.calls)
+        await self.prepare()
+        self.assertEqual(len(self.voice.calls), spoken + 1)
+        self.assertIn("하늘, 먼 바다", self.voice.calls[-1][1])
+
+    async def test_a_booked_advert_neither_starts_nor_restarts_the_wait(self):
+        from datetime import datetime
+        await self.history()
+        due = self.store.current_segment()["ends_at"]
+        minute = datetime.fromtimestamp(due, self.config.station.tz()).minute
+        ad = StationClip("Ad", "Ad", "station-ad.mp3", 20, None, Rotation("ad", minute=minute))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, ad])
+        spoken = len(self.voice.calls)
+        self.assertEqual((await self.boundary())["title"], "Ad")
+        self.now = self.store.current_segment()["ends_at"]
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        await self.prepare()
+        self.assertEqual(len(self.voice.calls), spoken + 1)
+
     async def test_unreviewed_history_is_not_eligible(self):
         await self.history(reviewed=False)
         await self.gap()

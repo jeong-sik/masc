@@ -183,10 +183,6 @@ is_truthy() {
     esac
 }
 
-default_base_path() {
-    printf ''
-}
-
 # Resolve a path to its git-root equivalent (worktree-aware). The server
 # receives the result as --base-path.
 resolve_base_path() {
@@ -539,8 +535,7 @@ PORT_EXPLICIT=0
 PRINT_PORT_ONLY=0
 WORKTREE_PORT_HINT=""
 HTTP_MODE="true"
-DEFAULT_BASE_PATH="$(default_base_path)"
-BASE_PATH="$DEFAULT_BASE_PATH"
+BASE_PATH=""
 HOST="${MASC_HOST:-127.0.0.1}"
 
 if [ -n "${MASC_PORT:-}" ]; then

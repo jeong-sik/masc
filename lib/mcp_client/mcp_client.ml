@@ -675,6 +675,15 @@ let tool_of_json ~era json =
   | (Error _ | Ok _), _ -> None
 
 let list_tools_with_deadline ~post ~deadline t =
+  (* tools/call carries only a name. Count names before filtering out app-only
+     and malformed entries, including earlier pages of this enumeration. *)
+  let names = Hashtbl.create 32 in
+  let observe = function
+    | `Assoc fields ->
+        List.iter (function
+          | "name", `String name -> Hashtbl.replace names name (not (Hashtbl.mem names name))
+          | _ -> ()) fields
+    | _ -> () in
   let rec pages cursor acc =
     let params =
       match cursor with
@@ -695,18 +704,22 @@ let list_tools_with_deadline ~post ~deadline t =
         Error (Malformed "tools/list did not return a complete result")
     in
     let* rows =
-      match member "tools" result with
+      let* tools = unique_member "tools" result in
+      match tools with
       | Some (`List rows) -> Ok rows
       | Some _ | None -> Error (Malformed "the answer carries no tools list")
     in
+    List.iter observe rows;
     let acc = List.rev_append (List.filter_map (tool_of_json ~era:t.era) rows) acc in
-    match member "nextCursor" result with
+    let* next = unique_member "nextCursor" result in
+    match next with
     | None | Some `Null -> Ok (List.rev acc)
     | Some (`String next) ->
       pages (Some next) acc
     | Some _ -> Error (Malformed "tools/list returned a non-string cursor")
   in
   let* tools = pages None [] in
+  let tools = List.filter (fun tool -> Hashtbl.find_opt names tool.name = Some true) tools in
   let* () = check_deadline deadline in
   Atomic.set t.tools (Some tools);
   Ok tools

@@ -479,6 +479,29 @@ let test_timed_out_call_id_is_not_reused () =
   | [ later; earlier ] -> check Alcotest.bool "request IDs differ" true (later <> earlier)
   | _ -> Alcotest.fail "expected two tool requests"
 
+let test_ambiguous_tool_names () =
+  let post, sent, answer = recording () in
+  let client = connect_or_fail post answer in
+  let visible = {|{"name":"x","outputSchema":{"type":"integer"}}|} in
+  let hidden = {|{"name":"x","_meta":{"ui":{"visibility":["app"]}}}|} in
+  let changed = {|{"name":"x","outputSchema":{"type":"string"}}|} in
+  List.iter (fun (a,b) ->
+    let first = ref true in
+    answer := (fun body ->
+        let row, more = if !first then a, {|,"nextCursor":"next"|} else b, "" in
+        first := false;
+        response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[%s]%s}}|}
+          (request_id body) row more));
+    (match Mcp_client.list_tools ~post client with
+     | Ok [] -> ()
+     | _ -> Alcotest.fail "conflicting catalog authority");
+    let count = List.length !sent in
+    (match Mcp_client.call_tool ~post client ~name:"x" ~arguments:(`Assoc []) with
+     | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
+     | _ -> Alcotest.fail "ambiguous tool was callable");
+    check Alcotest.int "ambiguous name never dispatched" count (List.length !sent))
+    [visible, hidden; hidden, visible; visible, changed]
+
 let test_remote_output_contract () =
   let post, sent, answer = recording () in
   answer := (fun body ->
@@ -1087,6 +1110,7 @@ let () =
             test_response_id_must_match_the_request;
           Alcotest.test_case "timed-out call id is not reused" `Quick
             test_timed_out_call_id_is_not_reused;
+          Alcotest.test_case "conflicting declarations across pages" `Quick test_ambiguous_tool_names;
           Alcotest.test_case "remote output schema and model-visible app reference" `Quick
             test_remote_output_contract;
           Alcotest.test_case "modern schema headers and invalid tools" `Quick

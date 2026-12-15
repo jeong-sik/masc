@@ -279,6 +279,20 @@ let test_output_schema () =
     (checked schema (`Assoc ["rows", `List [`Int 0]; "more", `Bool false]) = Validated);
   check bool "null can be explicitly present" true
     (checked (`Assoc ["type", `String "null"]) `Null = Validated);
+  let wide = `Intlit "9223372036854775807" in
+  let integer k v = `Assoc ["type", `String "integer"; k,v] in
+  check bool "large value cannot be compared exactly" true
+    (checked (integer "minimum" (`Int 0)) wide = Unchecked);
+  check bool "large declared bound cannot reject a valid small value" true
+    (checked (integer "maximum" wide) (`Int 1) = Unchecked);
+  check bool "integral floats canonicalize to a wide integer" true
+    (checked (integer "minimum" (`Int 0)) (`Float 1e20) = Unchecked);
+  check bool "unbounded large integers remain integers" true
+    (checked (`Assoc ["type", `String "integer"]) wide = Validated);
+  check bool "ordinary bound still enforced" true
+    (Result.is_error (project (declared (integer "minimum" (`Int 0)) (Some (`Int (-1))))));
+  check bool "extra fields do not bypass validation" true
+    (Result.is_error (project (declared schema (Some (`Assoc ["extra",wide;"rows",`Bool true])))));
   check bool "external reference remains unchecked" true
     (checked (`Assoc ["$ref", `String "https://example.invalid/schema"]) `Null = Unchecked);
   List.iter (fun value ->

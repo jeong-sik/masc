@@ -374,6 +374,14 @@ let test_a_real_sized_token_survives_the_projection () =
         (Some live_access_token_chars)
         (Option.map String.length found)
 
+let test_ambiguous_saved_catalog () =
+  let base_path = temp_base () in
+  write_catalog ~base_path ~keeper_name:"acme-daycare"
+    [tool ~read_only:true "same"; tool ~read_only:false "same"];
+  check Alcotest.bool "ambiguous account catalog rejected" true
+    (Result.is_error (Identity_tools.load ~account:Keeper_oauth_account.default
+       ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"))
+
 let test_a_written_catalog_comes_back () =
   let base_path = temp_base () in
   write_catalog ~base_path ~keeper_name:"acme-daycare"
@@ -2098,6 +2106,7 @@ let () =
             test_an_unreadable_catalog_is_not_no_tools;
           Alcotest.test_case "a written catalog comes back" `Quick
             test_a_written_catalog_comes_back;
+          Alcotest.test_case "ambiguous saved tool name" `Quick test_ambiguous_saved_catalog;
           Alcotest.test_case "a real-sized token is storable" `Quick
             test_a_real_sized_token_is_storable;
           Alcotest.test_case "a real-sized token survives the projection"

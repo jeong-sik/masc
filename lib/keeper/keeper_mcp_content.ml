@@ -287,7 +287,9 @@ let check_output (result : Mcp_client.tool_result) =
       (match Lane_addon_action.validate_value_schema schema with
        | Error _ -> Ok Unchecked
        | Ok () ->
-           match Lane_addon_action.validate_input ~schema ~name:"structuredContent" value with
+           let* value = Lane_addon_json.canonical value in
+           if not (Tool_input_contract.bounds_comparable ~schema value) then Ok Unchecked
+           else match Lane_addon_action.validate_input ~schema ~name:"structuredContent" value with
            | Ok _ -> Ok Validated
            | Error _ -> invalid)
 

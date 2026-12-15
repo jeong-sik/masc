@@ -766,6 +766,38 @@ let rec malformed_schema_bound_failures ~path schema =
   | _ -> []
 ;;
 
+let bounds_comparable ~schema value =
+  let rec supports schema value =
+    match schema with
+    | `Assoc fields ->
+      let allowed name check =
+        match List.assoc_opt name fields with
+        | None -> true
+        | Some declared -> check declared in
+      List.for_all (fun keyword ->
+        allowed (numeric_keyword_json_name keyword) (fun declared ->
+          Option.is_some (numeric_of_json declared)
+          && match value with
+             | `Intlit _ | `Float _ -> Option.is_some (numeric_of_json value)
+             | _ -> true)) numeric_keywords
+      && List.for_all (fun keyword ->
+           allowed (count_keyword_json_name keyword) (fun declared ->
+             Option.is_some (count_bound_of_json declared))) count_keywords
+      && allowed "oneOf" (function
+           | `List branches -> List.for_all (fun branch -> supports branch value) branches
+           | _ -> false)
+      && allowed "properties" (function
+           | `Assoc props -> List.for_all (fun (k,child) ->
+               supports child (Option.value (Json_util.assoc_member_opt k value) ~default:`Null)) props
+           | _ -> false)
+      && allowed "items" (fun items -> match value with
+           | `List (_ :: _ as values) -> List.for_all (supports items) values
+           | _ -> supports items `Null)
+    | _ -> true
+  in
+  supports schema value
+;;
+
 (** First declared-constraint failure for [args], or [None]. A malformed
     bound is reported ahead of an out-of-range argument: masc's own schema
     defect must not be blamed on the caller. *)

@@ -1,0 +1,288 @@
+
+val negb : bool -> bool
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
+val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val two_or_more : ('a1 -> bool) -> bool -> 'a1 list -> bool
+
+val repeated : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list
+
+type walk_tool =
+| Web_search
+
+val all_walk_tools : walk_tool list
+
+val walk_tool_eqb : walk_tool -> walk_tool -> bool
+
+val sends_outside : walk_tool -> bool
+
+val declares_tool : walk_tool list -> walk_tool -> bool
+
+val run_tools : walk_tool list -> walk_tool list
+
+type stage =
+| Stage_walk
+| Stage_review
+
+type offered_tool =
+| Offer_verdict
+| Offer_lookup of walk_tool
+
+type memory_mode =
+| Memory_none
+| Memory_digest
+
+type 'w walk_decl = { wd_id : 'w; wd_host_is_operator : bool;
+                      wd_tools : walk_tool list; wd_memory : memory_mode;
+                      wd_review : 'w option }
+
+type walk_out =
+| Walk_answered
+| Walk_blocked
+| Walk_failed
+
+type ('w, 'a) cable_source =
+| From_walk of 'w * walk_out
+| From_guest_message of 'a
+| From_other
+
+type ('w, 'a) cable_target =
+| To_walk_run of 'w
+| To_guest_reply of 'a
+| To_host_inbox
+| To_other
+
+type ('w, 'a) cable = { cable_from : ('w, 'a) cable_source;
+                        cable_to : ('w, 'a) cable_target }
+
+type ('w, 'a) refusal =
+| Duplicate_walk of 'w
+| Host_not_operator of 'w
+| Digest_sends_outside of 'w
+| Digest_answer_elsewhere of 'w
+| Review_missing of 'w
+| Reviewer_has_review of 'w
+| Reviewer_sends_outside of 'w
+| Reviewer_wired of 'w
+| Unknown_walk of 'w
+| Guest_message_not_to_walk of 'a
+| Guest_message_twice of 'a
+| Guest_walk_unreviewed of 'w
+| Guest_walk_other_input of 'w
+| Guest_answer_twice of 'w
+| Guest_answer_elsewhere of 'w
+| Reply_not_from_guest_walk of 'a
+
+type wiring_rule =
+| Rule_unique_walks
+| Rule_host
+| Rule_digest_tools
+| Rule_digest_answer
+| Rule_review_target
+| Rule_reviewer
+| Rule_guest_reviewed
+| Rule_guest_one_input
+| Rule_guest_one_answer
+| Rule_endpoint
+| Rule_guest_target
+| Rule_answer
+| Rule_reply
+| Rule_unique_guest_apps
+
+val all_rules : wiring_rule -> bool
+
+val declares : ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 -> bool
+
+val find_walk :
+  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 -> 'a1 walk_decl option
+
+val reviews : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 walk_decl -> bool
+
+val is_digest : 'a1 walk_decl -> bool
+
+val plugs_run : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cable -> bool
+
+val from_walk : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cable -> bool
+
+val answers_from : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cable -> bool
+
+val answer_stays : ('a1, 'a2) cable -> bool
+
+val guest_input :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 -> 'a1 -> ('a1, 'a2)
+  cable -> bool
+
+val is_guest_walk :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 -> bool
+
+val host_rule : 'a1 walk_decl -> ('a1, 'a2) refusal list
+
+val digest_tools_rule : 'a1 walk_decl -> ('a1, 'a2) refusal list
+
+val digest_answer_rule :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
+  'a2) refusal list
+
+val review_target_rule :
+  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 walk_decl -> ('a1, 'a2)
+  refusal list
+
+val reviewer_rule :
+  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> ('a1, 'a2) cable list -> 'a1
+  walk_decl -> ('a1, 'a2) refusal list
+
+val guest_reviewed_rule :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
+  'a2) refusal list
+
+val guest_one_input_rule :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
+  'a2) refusal list
+
+val guest_one_answer_rule :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
+  'a2) refusal list
+
+val endpoint_rule :
+  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> ('a1, 'a2) cable -> ('a1,
+  'a2) refusal list
+
+val guest_target_rule : ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+
+val answer_rule :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list ->
+  ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+
+val reply_rule :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list ->
+  ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+
+val guest_apps : ('a1, 'a2) cable list -> 'a2 list
+
+val gate :
+  (wiring_rule -> bool) -> wiring_rule -> ('a1, 'a2) refusal list -> ('a1,
+  'a2) refusal list
+
+val walk_refusals_with :
+  ('a1 -> 'a1 -> bool) -> (wiring_rule -> bool) -> 'a1 walk_decl list ->
+  ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1, 'a2) refusal list
+
+val cable_refusals_with :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> (wiring_rule -> bool) ->
+  'a1 walk_decl list -> ('a1, 'a2) cable list -> ('a1, 'a2) cable -> ('a1,
+  'a2) refusal list
+
+val check_with :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> (wiring_rule -> bool) ->
+  'a1 walk_decl list -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal list
+
+val check :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 walk_decl list -> ('a1,
+  'a2) cable list -> ('a1, 'a2) refusal list
+
+val stage_tools :
+  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 walk_decl -> stage ->
+  offered_tool list option
+
+type block_reason =
+| Private_record
+| Another_person
+| Secret
+| Internal_id
+| Off_instructions
+
+type verdict =
+| Pass
+| Block of block_reason
+
+type failure =
+| Runtime_refused
+| Walk_error
+| Review_runtime_refused
+| Review_error
+| Review_no_verdict
+| Review_many_verdicts
+
+type 'd walk_end =
+| Walk_answer of 'd
+| Walk_refused
+| Walk_crashed
+
+type review_end =
+| Review_verdicts of verdict list
+| Review_refused
+| Review_crashed
+
+type 'd outcome =
+| Answered of 'd
+| Answered_reviewed of 'd
+| Blocked of block_reason
+| Failed of failure
+
+type 'd walk_step =
+| Decided of 'd outcome
+| Needs_review of 'd
+
+val after_walk : 'a1 walk_decl -> 'a2 walk_end -> 'a2 walk_step
+
+val verdict_outcome : 'a1 -> verdict list -> 'a1 outcome
+
+val after_review : 'a1 -> review_end -> 'a1 outcome
+
+val outcome_port : 'a1 outcome -> walk_out
+
+val outcome_draft : 'a1 outcome -> 'a1 option
+
+val reply_accepts : 'a1 outcome -> bool
+
+type recipient_status =
+| Recipient_pending
+| Recipient_accepted
+| Recipient_undeliverable
+
+type send_result =
+| Send_accepted
+| Send_already_accepted
+| Send_retry_later
+| Send_refused
+
+type send_decision =
+| Send_now
+| No_send of recipient_status
+
+val decide_send : recipient_status -> bool -> send_decision
+
+val status_after_send : send_result -> recipient_status
+
+val all_settled : recipient_status list -> bool
+
+type receipt =
+| Receipt_absent
+| Receipt_claimed
+| Receipt_settled
+| Receipt_emitted
+
+type receipt_step =
+| Step_claim
+| Step_settle
+| Step_emit of recipient_status list
+
+val receipt_next : receipt -> receipt_step -> receipt option
+
+type restart_decision =
+| Restart_none
+| Restart_recover
+| Restart_rerun
+| Restart_resend
+
+val on_restart : receipt -> bool -> restart_decision

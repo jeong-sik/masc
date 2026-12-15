@@ -241,6 +241,10 @@ export function pokeReceiptLabel(receipt: PokeWebhookReceipt): string {
   }
 }
 
+/** A test signal is a real delivery an active patch can act on, so a poke
+ *  button's first press only arms it. This is what it says until the second. */
+export const POKE_ARMED_LABEL = '한 번 더 누르면 보냅니다 · 작업이 시작됩니다'
+
 export type WebhookTunnelProviderId = 'cloudflared' | 'tailscale_funnel'
 export type WebhookTunnelState = 'stopped' | 'starting' | 'running'
 export type WebhookTunnelEffectiveSource = 'tunnel' | 'configured' | 'none'

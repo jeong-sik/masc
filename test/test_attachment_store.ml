@@ -1487,6 +1487,42 @@ let test_eviction_sweep_unlink_error_is_reported_not_raised () =
         (String.sub third.sha256 0 2) shard)
 ;;
 
+(* Reproduction (task-5042): [store_mu] is a [Stdlib.Mutex] (owned by a thread)
+   yet its critical sections read files through [Fs_compat], which in an Eio
+   fiber hops to a systhread and SUSPENDS. Another fiber on the same domain
+   then calls [Stdlib.Mutex.lock] for a lock its own thread already holds, which
+   raises [Sys_error "Mutex.lock: Resource deadlock avoided"]. Two concurrent
+   [can_keeper_read] fibers with the Eio fs installed are enough. *)
+let test_concurrent_store_locks_under_eio_do_not_deadlock () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.clear_fs ())
+    (fun () ->
+       with_temp_base_path (fun base_path ->
+         let store = A.create ~base_path in
+         let meta =
+           match
+             A.put
+               ~origin:A.User_upload
+               ~created_by:"u"
+               ~retention:A.Durable
+               store
+               ~bytes:(make_png ~width:4 ~height:4 ~seed:11)
+           with
+           | Ok m -> m
+           | Error err -> Alcotest.fail (A.put_error_to_string err)
+         in
+         let read () =
+           match A.can_keeper_read store ~keeper:"u" ~id_or_sha256:meta.sha256 with
+           | Ok _ -> ()
+           | Error err -> Alcotest.fail (A.get_error_to_string err)
+         in
+         for _ = 1 to 20 do
+           Eio.Fiber.both read read
+         done))
+;;
+
 let () =
   Alcotest.run
     "attachment_store"
@@ -1506,6 +1542,7 @@ let () =
         ; Alcotest.test_case "eviction marker retention window and sweep" `Quick test_evicted_marker_retention
         ; Alcotest.test_case "a put's eviction sweeps aged markers" `Quick test_eviction_sweeps_stale_marker_on_put
         ; Alcotest.test_case "an unlink error is reported, not raised" `Quick test_eviction_sweep_unlink_error_is_reported_not_raised
+        ; Alcotest.test_case "concurrent store locks under Eio do not deadlock" `Quick test_concurrent_store_locks_under_eio_do_not_deadlock
         ] )
     ]
 ;;

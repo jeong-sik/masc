@@ -16,9 +16,15 @@ let transform_timeout_sec = 10.0
 
 (* Serialize metadata read-modify-write, durable promotions, ephemeral pin
    pruning, and unreferenced deletions across concurrent systhreads/domains.
-   Never held across Process_eio subprocess calls. *)
-let store_mu = Stdlib.Mutex.create ()
-let with_store_lock f = Stdlib.Mutex.protect store_mu f
+   Never held across Process_eio subprocess calls.
+
+   This must be a cooperative lock, not a [Stdlib.Mutex]: the critical
+   sections read files through [Fs_compat], which under Eio hops to a
+   systhread and suspends the fiber. A [Stdlib.Mutex] is owned by the OS
+   thread, so the next fiber on that domain calling [lock] raises
+   [Sys_error "Mutex.lock: Resource deadlock avoided"] (task-5042). *)
+let store_mu = Cross_context_mutex.create ()
+let with_store_lock f = Cross_context_mutex.with_lock store_mu f
 
 let quantize_thumb_px px =
   let rec find = function

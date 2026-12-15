@@ -1,7 +1,5 @@
 (** Non-hierarchical HITL queue types and JSON serialization. *)
 
-(* tla-lint: file-scope: approval queue types and conversions. *)
-
 type advisory_judgment =
   | Approve
   | Deny

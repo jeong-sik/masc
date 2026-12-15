@@ -16,15 +16,13 @@ type outcome_kind =
   | `Cancelled
   ]
 
-(** Stable serialisation: [`Ok -> "ok"], [`Skipped -> "skipped"],
-    [`Error -> "error"], [`Cancelled -> "cancelled"]. *)
+(** Short labels for logs and metrics. *)
 val outcome_kind_to_string : outcome_kind -> string
 
-(** Receipt symbol mapping: [`Ok] serializes as ["ok"] in JSON and maps to
-    ["receipt_done"] ([Ro_done] in [proofs/turn_fsm/TurnFsmLaws.v]);
-    [`Skipped] maps to ["receipt_skipped"] (OCaml refinement of [Ro_done]
-    for [Act_phase_gate_skip]); [`Error] maps to ["receipt_failed"]
-    ([Ro_failed]). *)
+(** The stored JSON [outcome] and operator broadcasts use these tags.
+    [`Ok] uses ["receipt_done"] and [`Skipped] uses ["receipt_skipped"].
+    Both correspond to [Ro_done], with a distinct tag for [Act_phase_gate_skip].
+    [`Error] uses ["receipt_failed"] and [`Cancelled] uses ["receipt_cancelled"]. *)
 val outcome_kind_to_receipt_tag : outcome_kind -> string
 
 type error_kind = private Error_kind of string

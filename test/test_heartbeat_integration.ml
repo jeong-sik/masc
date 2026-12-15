@@ -1201,10 +1201,8 @@ let test_direct_start_rolls_back_when_the_launch_owner_is_already_cancelled () =
          launch_outcome := Some (Masc.Keeper_keepalive.start_keepalive ctx meta)
        with
        | Cancel_direct_keepalive_parent -> ());
-      (* The launch transaction re-raises [Eio.Cancel.Cancelled] instead of
-         folding it into a launch outcome, so a caller can never keep working
-         inside a context its owner already tore down. KeeperOASAdvanced.tla
-         checks exactly that with [CancelledNeverAbsorbed]. *)
+      (* Cancellation must escape the launch transaction. A normal outcome
+         would let the caller continue after its owner had torn down the context. *)
       (match !launch_outcome with
        | None -> ()
        | Some outcome ->

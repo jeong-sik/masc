@@ -411,7 +411,6 @@ let wakeup_running_entry ~intent (entry : registry_entry) =
        failing phase refused them. *)
     (match entry.phase with
      | Keeper_state_machine.Running ->
-       (* tla-lint: allow-mutation: lifecycle-admitted fiber hint signal *)
        Atomic.set entry.fiber_wakeup true;
        Signaled
      | Keeper_state_machine.Offline
@@ -516,8 +515,7 @@ let wakeup_cadence_sleeper_exact (expected : registry_entry) =
                (match current.current_turn_observation with
                 | Some _ -> Cadence_sleeper_in_flight
                 | None ->
-                  (* tla-lint: allow-mutation: cadence sleep handshake — CAS
-                     consumes only an active inter-cycle sleeper. *)
+                  (* Consume only an active inter-cycle sleeper. *)
                   if Atomic.compare_and_set current.cadence_sleeping true false
                   then (
                     Dashboard_observation_commit.written ~base_path:current.base_path
@@ -1069,7 +1067,6 @@ let dispatch_event_exact_unit (entry : registry_entry) event =
 let prepare_fiber_launch ~base_path name =
   (match get ~base_path name with
    | Some entry ->
-     (* tla-lint: allow-mutation: fiber signal — initialise per-fiber Atomic flags before keeper launch *)
      Atomic.set entry.fiber_stop false;
      Atomic.set entry.fiber_wakeup false;
      if Atomic.exchange entry.cadence_sleeping false then

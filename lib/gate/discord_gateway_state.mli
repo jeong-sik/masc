@@ -1,19 +1,17 @@
 (** Discord_gateway_state — pure state machine for the Discord
     Gateway v10 lifecycle.
 
-    Zero I/O. All inputs are typed events (parsed frames + clock
-    ticks + supervision signals); all outputs are typed effects
-    ({!effect}) that the I/O layer (Discord_gateway_client) interprets.
+    The caller supplies a state, a monotonic timestamp and a typed
+    event (a parsed frame, clock tick or supervision signal).
+    Discord_gateway_client interprets the returned {!gateway_effect} list.
 
     Rationale:
 
-    - Phase 1.6 unit tests drive this module with recorded fixture
-      frames; no live WSS required.
-    - Reconnect / resume / heartbeat correctness is a pure
-      transition-function property — easier to TLA+-spec than the
-      Eio fiber that wraps it (CLAUDE.md §"TLA+ Bug Model patterns").
-    - I/O layer becomes thin: read a frame, call {!step}, execute the
-      returned {!effect} list, repeat.
+    - Unit tests feed recorded frames to the state machine.
+    - Reconnect, resume and heartbeat decisions depend only on the
+      state, [now_mono] and the event passed to {!step}.
+    - The I/O layer reads a frame, calls {!step} and executes each
+      returned {!gateway_effect} in order.
 
     Closed sums everywhere. New opcode / state / effect must be added
     explicitly; warning [-w +4] (fragile match) blocks catch-all
@@ -25,9 +23,8 @@
 (** {1 Opcodes — closed sum of the ones we handle} *)
 
 (** Discord Gateway opcodes. Closed sum: only the opcodes this client
-    speaks or interprets are listed. Frames carrying unknown opcodes
-    surface as {!Decode_error} in {!parse_frame}, not as a catch-all
-    arm. *)
+    speaks or interprets are listed. For an unknown opcode,
+    {!parse_frame} returns [Error] and the caller supplies [Frame_parse_error]. *)
 type opcode =
   | Op_dispatch          (** 0 — server → client event. *)
   | Op_heartbeat         (** 1 — bidirectional liveness ping. *)
@@ -389,7 +386,7 @@ val with_trigger_policy : t -> trigger_policy -> t
 (** {2 Transition function} *)
 
 val step : t -> now_mono:float -> input -> t * gateway_effect list
-(** Pure transition. Given current state and an input, returns the
+(** Pure transition. Given the state, timestamp and input, returns the
     new state and the effects the I/O layer must run, in order.
 
     - [now_mono] is the monotonic clock at input arrival, used to

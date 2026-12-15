@@ -105,7 +105,7 @@ Librarian 이 읽지 못해도 Keeper 는 계속 돈다(I7). Librarian 이 어�
        - 턴이 `Opened` 줄을 쓰는 것(`Keeper_turn_log_turn.around`)과 driver 가 그 줄을 읽는 것 사이의 연결. B1·B3 은 줄을 직접 써서 읽는 쪽만 본다. `run_turn` 이 `prompt_user_turn_record` 로 `this_turn_opening` 을 골라 driver 에 넘기는 것도 같다. B10 은 그 변환과 driver 쪽만 본다. `around` 가 쓴 줄에서 driver 가 경계를 읽는 쪽은 `test/test_keeper_turn_log_turn.ml` 의 `the next request starts after the failed turns` 가 본다(2026-11-28). 나머지 연결을 보려면 Agent Core 레인의 `Keeper_agent_run.run_turn` 을 가짜 공급자까지 돌려야 한다. 그 fixture 는 아직 없다. Agent Core 레인의 `run_turn` 시험은 prompt 를 만들기 전에 멈춘다(`test/test_keeper_checkpoint_stale_guard.ml`). `run_turn` 을 끝까지 도는 Codex app-server 시험은 공식 클라이언트 레인이라 7·8 을 쓰지 않는다.
        - 예측이 wake 줄을 붙인 이력에서 시작을 읽거나 시작 없음을 넘기는 것. 예측은 턴 기록의 시작점만 보고 8 의 앞머리는 보지 않으므로, 그 값은 지금 예측 결과를 바꾸지 않는다.
 
-       요청 사다리에는 TLA+ 모델이 없다. 만들면 생존 속성을 "이번 턴 입력과 매 턴 붙는 부분이 한도에 들면 언젠가 받아들여진다"로 둔다. `Next` 는 이를 지키고, 블록 결과 강등과 8 을 뺀 `NextBuggy` 는 msx 의 상태에서 어겨야 한다.
+       요청 사다리의 진행 조건은 이번 턴 입력과 매 턴 붙는 부분이 한도에 들면 언젠가 받아들여진다는 것이다. 블록 결과 강등과 8을 뺀 변이는 msx의 상태에서 이 조건을 어기는지 확인해야 한다.
   - Tick 으로 따라가면 이렇다. Librarian 이 P 에 선다. T1 은 P 부터 보내 거절되고, 경계 B1 부터 다시 보내 받아들여진다. T2 부터는 B1 부터 싣고 요청이 다시 자란다. Tk 에서 B1 부터 보낸 요청이 거절되면 1 에 따라 경계 Bk 부터 다시 보낸다. Librarian 이 P' < Bk 까지 오면 시작점은 Bk 그대로이고, P'' ≥ Bk 가 되면 P'' 부터 싣는다. 어느 회차에도 같은 거절이 되풀이되는 고리가 없다.
   - 이것은 마지막 방어선이다. Librarian 이 서는 원인은 따로 고친다.
   - Claude Code·Codex 레인은 typed 넘침이 턴을 줄인 크기로 시작 씨앗을 자른다. host 는 그 자리를 `own_first_atom` 으로 받는다(`Keeper_official_client_host`). 받아들여진 시작점이 그 컷보다 앞이면, 컷과 턴 경계 중 뒤의 것부터 싣는다(`Lane_cut`). 그 컷으로 받아들여진 요청도 받아들여진 시작점이 된다(2).

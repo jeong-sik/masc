@@ -95,10 +95,8 @@ let test_finalize_before_suspend_keeps_completed () =
      check (option bool) "finalize-before-raise -> failed completion" (Some false)
        (status_succeeded run.R.status)
    | None -> fail "run must remain visible");
-  (* buggy: mark_completed would follow the raising step -> it never runs and the
-     run leaks as Running forever (prune never evicts Running). This is the state
-     #21821 prevents; the contrast proves the ordering is load-bearing, not
-     incidental — mirrors the TLA+ clean/buggy bug-model at the unit level. *)
+  (* Raising before [mark_completed] leaves the run permanently Running.
+     The registry never prunes a running entry. *)
   let t = R.create () in
   simulate_failure_path ~finalize_first:false t ~run_id:"buggy";
   match R.get t ~run_id:"buggy" with

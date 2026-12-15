@@ -303,7 +303,7 @@ L1(구현):
 | Librarian: 모두 기다리면 설정 실패가 아니다. 줄이기·나누기·확정 없음 | `test_keeper_librarian_cli_lane.ml` | 부른다 |
 | vision tool: 모든 image runtime 이 기다리면 기다림 결과. `runtime_id` 로 고른 runtime 이 기다릴 때, 이번 turn 에 쓴 runtime 을 빼고 기다리는 runtime 만 남을 때도 같다. 부른 runtime 이 모두 실패하고 기다리는 runtime 이 남으면 기다림이 아니라 마지막으로 부른 runtime 의 실패로 끝난다 | `test_keeper_vision_tool.ml`. Retry-After 로 기다리는 runtime 을 id 로 부르던 기존 시험 둘은 기다림을 먼저 단언하게 바꾼다 | 부른다 |
 
-TLA+ 모델은 두지 않는다. 이 규칙은 한 시점의 표를 읽는 순수 함수다. 동시성 틈은 정렬과 호출 사이에 있고, 받아들였다(3.5). `specs/` 에 쉼이나 exact lane 을 다루는 모델도 없다.
+이 규칙은 한 시점의 표를 읽는 순수 함수다. 정렬과 호출 사이에 상태가 바뀔 수 있다는 점은 §3.5에서 받아들였다.
 
 배포 뒤에는 system log 에서 리셋 기록이 있는 계정으로 `Claude Code turn starting` 이 나가지 않는지 센다.
 

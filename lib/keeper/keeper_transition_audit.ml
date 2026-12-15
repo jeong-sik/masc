@@ -3,11 +3,6 @@
     Types and JSON serialization extracted to [Keeper_transition_audit_types].
     This module retains ring buffer, store, recording, and query operations. *)
 
-(* tla-lint: file-scope: structured audit trail for FSM transitions.
-   The ring buffer (pos/count) and result accumulators here record
-   what the FSM did; they do not influence what it does next.
-   Mutations are bookkeeping for the JSONL flush layer. *)
-
 include Keeper_transition_audit_types
 
 (* A deliberate stop is typed: shutdown fails a turn with [Stop_active_child]

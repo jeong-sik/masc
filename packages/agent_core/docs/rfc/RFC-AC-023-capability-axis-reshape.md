@@ -526,9 +526,7 @@ agent_core 외부 codebase 에서 vendor sweep 진행 후 발생한 사고 (`gh 
 - `bisect_ppx` coverage CI floor — rename PR 직후 coverage drift 가능, PR 시점 floor 유지 또는 임시 완화 결정.
 - **Runtime evidence reset**: §5.1 의 16:42 drift WARN 같은 logging 이 *0건* 되어야 Phase 5 완료 signal.
 
-**TLA+ spec**:
-
-- agent_core 에 capability TLA+ spec *없음* (현재 0). 새로 작성 *선택* — `thinking_wire_variant` closed-sum exhaustiveness 검증 case 로 적합 (masc-mcp `KeeperOASAdvanced.tla` 의 `BugAction` 패턴 적용 가능).
+`thinking_wire_variant`에 생성자를 추가할 때는 각 공급자의 요청 인코더에서 새 경우를 명시적으로 처리하는지 확인한다.
 
 ### 6.4 Phase 1 dry-run findings (2026-05-26)
 

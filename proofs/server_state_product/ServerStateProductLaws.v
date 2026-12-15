@@ -965,7 +965,7 @@ Proof.
     + exists 1; simpl; split; [left; reflexivity | tauto].
 Qed.
 
-(** * 8. Proof-only unbounded request identity model model *)
+(** * 8. Proof-only unbounded request identity model *)
 
 Definition auth_dashboard_agent : nat := 0.
 

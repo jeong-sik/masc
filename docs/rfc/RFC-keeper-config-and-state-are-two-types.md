@@ -401,7 +401,6 @@ L2 는 PR 하나에 20k token 을 넘지 않게 경계마다 셋으로 나눴다
 스위트는 L3 에서 지운다.
 
 상태 기계나 동시성 프로토콜은 바뀌지 않는다.
-그래서 TLA+ spec 은 더하지 않는다.
 
 ### 9.2 `test_keeper_meta_config_not_durable` 의 끝
 

@@ -417,7 +417,7 @@ hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거�
 
 **1. 이 문서 PR**
 
-- 이 RFC, bounded-restart RFC 고침, TLA+ 모델과 cfg 넷, `specs/INDEX.md`.
+- 이 RFC, bounded-restart RFC 고침, §10의 [운반 방식 전환과 축소 순서](../../proofs/keeper_scheduling/KeeperSchedulingLaws.v) 및 반례.
 
 **2. PR A — outbox 꼴과 hook** (`keeper_client_tool_outbox.ml/.mli`, 시험)
 

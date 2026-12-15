@@ -1,6 +1,5 @@
 (** Cross-suite composition, weak-fairness drain liveness, operator-act
-    ticket coupling, and negative/reachability controls closing all 31
-    configurations of the retired LibrarianWriter model. *)
+    ticket coupling, counterexamples, and reachable executions. *)
 From Coq Require Import List Bool Arith Lia.
 From MascWriterQuestion Require WriterQuestionLaws.
 From MascWriterRegistry Require WriterRegistryLaws.
@@ -1802,7 +1801,7 @@ Proof.
   - apply PF_good. exact St45.
 Qed.
 
-(** 4.10 Marking rows read during boot can consume rows without a writer. *)
+(** 4.10 Marking only Booting misses an offline writer with a lagging disk. *)
 Definition mark_booting_only {P_cur : Type} (l : @R.Ledger.state nat P_cur) : bool :=
   match R.Ledger.owner l with R.Ledger.Booting => true | _ => false end.
 

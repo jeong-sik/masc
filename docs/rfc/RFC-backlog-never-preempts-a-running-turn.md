@@ -51,7 +51,7 @@ related: ["0441", "0377", "event-queue-admit-all-ready", "keeper-recall-reaches-
    Keeper 에게 직접 온 입력이나 Keeper 가 요청한 결과가 intake 뒤에 도착했을 때만 멈춘다. 코드를 지우는 변경이다.
 2. **2단계.** Keeper 가 admit 하지 못한 행과 아직 시작하지 않은 채팅 작업의 요약(종류별 묶음, 개수, 가장 오래된 행의 경과 시간, 원본 참조)을 받는다. 지금은 이 둘의 내용이 프롬프트에 없다(1.7). 요약은 보여 주는 용도이고 아무것도 지우지 않는다.
 
-이 PR 에는 측정 도구, 증거, TLA+ 모델, 이 RFC 가 있다. 1단계 코드는 위에 쌓은 PR 에 있고, 2단계는 설계만 있다.
+이 PR은 측정 도구와 근거, 이 RFC를 담았다. 1단계 코드는 위에 쌓은 PR에 있고, 2단계는 설계만 있다. 대기열 행의 원인과 턴 수의 관계는 [KeeperSchedulingLaws.v](../../proofs/keeper_scheduling/KeeperSchedulingLaws.v)의 `kbp_rows_from_calls_and_turns_follow_outside_causes`에서 확인한다.
 
 ## 1. 지금 모양
 

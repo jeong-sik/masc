@@ -2344,7 +2344,7 @@ class AirEngine:
 
     # ---- Broadcast Mutations ----
 
-    def _check_music_turn(self, ch: ChannelConfig, programme: str, now: float) -> None:
+    def _guest_turn_pending(self, ch: ChannelConfig, programme: str, now: float) -> bool:
         cutoff = now - self.config.station.panel_ask_timeout_seconds
 
         def can_queue(line: dict) -> bool:
@@ -2352,12 +2352,23 @@ class AirEngine:
 
         # A reviewed question without a private preparation wire only creates
         # its invitation when the recorded voice actually starts.
-        if self.store.awaiting_panel_answer(ch.id, programme, cutoff, can_queue=can_queue) or any(
+        return self.store.awaiting_panel_answer(ch.id, programme, cutoff, can_queue=can_queue) or any(
             line["channel"] == ch.id and not self.store.question_for_segment(line["id"])
             and self.store.queued_song_after(ch.id, line["id"]) is None and can_queue(line)
             for _, line in self.scripts.queued_questions()
-        ):
+        )
+
+    def _check_music_turn(self, ch: ChannelConfig, programme: str, now: float) -> None:
+        if self._guest_turn_pending(ch, programme, now):
             raise ValueError("A guest has the next turn. Wait for their decision before introducing music.")
+
+    def standby_speech_only(self, ch: ChannelConfig, programme: str, now: float) -> bool:
+        # A substitute cannot close the presenter's conversation. An accepted
+        # answer reserves the mic before its first sample sets the pickup marker.
+        return (self._guest_turn_pending(ch, programme, now)
+                or self.store.panel_pickup_pending(ch.id, programme)
+                or any(line["is_panel"] and self._matches_programme(line, ch, programme, now)
+                       for line in self.store.queued_ownership(ch.id)))
 
     def _preceding_track(self, channel: str, now: float) -> dict:
         # Only a track already on air with nothing queued can immediately
@@ -3384,8 +3395,14 @@ class AirEngine:
         if not self.standby_current(offer, ts):
             raise ValueError("Standby offer is no longer valid for the current show slot or host")
 
-        if track_id is not None:
-            self.scripts.check_unreserved(ch_id, track_id, ts)
+        def check_music(current: ChannelConfig, at: float) -> None:
+            if track_id is None:
+                return
+            if self.standby_speech_only(current, offer["programme_key"], at):
+                raise ValueError("A panel discussion is in progress. Offer a spoken line without a song or decline.")
+            self.scripts.check_unreserved(ch_id, track_id, at)
+
+        check_music(ch, ts)
         words, track, clean_listen_for, previous_id = self._prepare_intro(
             ch_id, text, track_id, listen_for, now=ts,
         )
@@ -3400,8 +3417,7 @@ class AirEngine:
             if not (self.store.mode() == PlaybackMode.LIVE and latest and latest["relief_host"] == speaker
                     and self.standby_current(latest, at, handoff=track is not None)):
                 return False
-            if track_id:
-                self.scripts.check_unreserved(ch_id, track_id, at)
+            check_music(self.config.station.channel(ch_id), at)
             self._check_intro(ch_id, track, previous_id, now=at)
             return True
 
@@ -3425,8 +3441,7 @@ class AirEngine:
             with self.store.transaction():
                 if not audio_file:
                     raise ValueError("Standby speech synthesis failed. The offer remains open.")
-                if track_id:
-                    self.scripts.check_unreserved(ch_id, track_id, post_ts)
+                check_music(ch_post, post_ts)
                 self._check_intro(ch_id, track, previous_id, now=post_ts)
                 _, _, end = ch_post.current_show(post_ts, st_post.tz())
                 if not self._relief_fits(ch_post, self.current_air(ch_post, post_ts), post_ts, end,

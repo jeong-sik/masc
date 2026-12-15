@@ -253,7 +253,7 @@ TOOL_SPECS = {
     "radio_standby_reply": (
         "Standby relief tool: accept or decline a 1-break relief failover offer when the primary host is temporarily silent. "
         "For voice alone, accept with explicit consent=true and spoken text. No search is needed. "
-        "To include a verified song, add track_id. Use {song} "
+        "When the inbox says speech_only, omit track_id and listen_for. Otherwise you may add a verified track_id. Use {song} "
         "and {previous_song} as in radio_speak. Decline forbids consent=true and text.",
         closed({
             "offer_id": STR,
@@ -1118,6 +1118,7 @@ class RadioWorker:
             standby_list.append({
                 **offer,
                 "primary_host_name": st.participant_credit(offer["primary_host"]),
+                "speech_only": self.air.standby_speech_only(ch, offer["programme_key"], now),
                 "show_title": show.title if show else ch.name,
                 "topic": show.topic if show else "",
                 "remaining_seconds": int(offer["expires_at"] - now),

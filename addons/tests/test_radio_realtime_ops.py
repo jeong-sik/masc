@@ -1287,6 +1287,128 @@ id = "lounge"''',
         self.assertTrue(late["isError"])
         self.assertFalse(self.voice.calls)
 
+    def _cover_song(self):
+        ch = self.config.station.channel("main")
+        offer = self.store.create_standby_offer(
+            channel=ch.id, slot_start=ch.current_show(self.clock(), self.config.station.tz())[1],
+            primary_host="host-a", relief_host="relief-e", programme_key=self.air._programme_key(ch, self.clock()),
+            expires_at=self.clock() + 120, now=self.clock(),
+        )
+        return {"offer_id": offer["id"], "decision": "accept", "consent": True,
+                "text": "Next, {song}.", "track_id": self.track["id"]}
+
+    async def _panel_conversation(self, *, answer=True):
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "What changed?", "consent": True, "ask_guest": "guest-c",
+        })
+        invitation = asked["structuredContent"]["panel_ask"]
+        if answer:
+            reply = await self._keeper("guest-c", "radio_panel_reply", {
+                "ask_id": invitation["ask_id"], "decision": "accept", "text": "The tempo.", "consent": True,
+            })
+            self.assertFalse(reply.get("isError"), reply)
+        return invitation
+
+    async def _standby_speech_only(self):
+        inbox = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        offer, = inbox["structuredContent"]["standby_offers"]
+        return offer["speech_only"]
+
+    async def test_cover_song_waits_for_the_presenter_after_the_guest(self):
+        invitation = await self._panel_conversation()
+        for _ in range(2):
+            self.clock.advance(8)
+            await self.air.tick()
+        self.clock.advance(90)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main", active_at=self.clock())
+        args = {"offer_id": offer["id"], "decision": "accept", "consent": True,
+                "text": "Next, {song}.", "track_id": self.track["id"]}
+        calls = len(self.voice.calls)
+        denied = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertTrue(denied.get("isError"), denied)
+        self.assertEqual(len(self.voice.calls), calls)
+        self.assertTrue(await self._standby_speech_only())
+        del args["track_id"]
+        args["text"] = "Stay with us."
+        accepted = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertFalse(accepted.get("isError"), accepted)
+        self.assertIsNone(accepted["structuredContent"]["track_segment"])
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "thread_id": invitation["thread_id"], "text": "How much faster?",
+            "ask_guest": "guest-c", "consent": True,
+        })
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["text"], "How much faster?")
+
+    async def test_cover_song_cannot_pass_an_unanswered_question(self):
+        await self._panel_conversation(answer=False)
+        args = self._cover_song()
+        self.assertTrue(await self._standby_speech_only())
+        self.assertTrue((await self._keeper("relief-e", "radio_standby_reply", args))["isError"])
+        self.assertFalse(self.store.queued_segments("main"))
+
+    async def test_cover_song_waits_for_an_accepted_recording_in_the_queue(self):
+        await self._panel_conversation()
+        args = self._cover_song()
+        self.assertTrue(await self._standby_speech_only())
+        self.assertTrue((await self._keeper("relief-e", "radio_standby_reply", args))["isError"])
+        answer, = self.store.queued_segments("main")
+        self.assertTrue(answer["is_panel"])
+
+    async def test_cover_song_is_allowed_after_the_presenter_closes_the_conversation(self):
+        invitation = await self._panel_conversation()
+        for _ in range(2):
+            self.clock.advance(8)
+            await self.air.tick()
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "thread_id": invitation["thread_id"], "text": "Thanks.", "consent": True,
+        })
+        self.clock.advance(8)
+        await self.air.tick()
+        args = self._cover_song()
+        self.assertFalse(await self._standby_speech_only())
+        result = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertFalse(result.get("isError"), result)
+        self.assertEqual(result["structuredContent"]["track_segment"]["track"]["id"], self.track["id"])
+
+    async def test_cover_song_rechecks_the_guest_return_after_rendering(self):
+        await self.air.tick()
+        args = self._cover_song()
+        self.assertFalse(await self._standby_speech_only())
+        synthesize = self.voice.synthesize
+        ready = False
+
+        async def render(*args, **kwargs):
+            nonlocal ready
+            rendered = await synthesize(*args, **kwargs)
+            ready = True
+            return rendered
+
+        with (patch.object(self.voice, "synthesize", side_effect=render),
+              patch.object(self.store, "panel_pickup_pending", side_effect=lambda *_: ready)):
+            result = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertTrue(ready)
+        self.assertTrue(result.get("isError"), result)
+        self.assertEqual(self.store.get_standby_offer(args["offer_id"])["state"], StandbyState.OPEN)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertFalse(list(self.store.audio_dir.glob("voice_*.mp3")))
+
+    async def test_cover_song_is_allowed_after_the_guest_declines(self):
+        invitation = await self._panel_conversation(answer=False)
+        declined = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": invitation["ask_id"], "decision": "decline",
+        })
+        self.assertFalse(declined.get("isError"), declined)
+        self.clock.advance(8)
+        await self.air.tick()
+        args = self._cover_song()
+        self.assertFalse(await self._standby_speech_only())
+        result = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertFalse(result.get("isError"), result)
+
     async def test_relief_offer_survives_hourly_bookkeeping_on_a_continuous_channel(self):
         self._write_station(STATION_TOML.split("[[channels.shows]]", 1)[0])
         self.config.reload_strict()

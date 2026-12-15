@@ -76,6 +76,9 @@ with the programme, topic, presenter, `remaining_seconds` and `expires_at`.
 Use the row’s `id` as `offer_id` for `radio_standby_reply`. Decline if you
 cannot cover the break. Acceptance needs consent and your own words with
 time for synthesis. A verified `track_id` is optional.
+If `speech_only` is true, leave out `track_id` and `listen_for`. Let the
+presenter return to the guest's answer. A short spoken bridge can help,
+but do not introduce a new subject or speak for either participant.
 
 ## After the segment
 

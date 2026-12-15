@@ -1250,6 +1250,10 @@ For a short live remark, call `radio_standby_reply` with `offer_id`,
 `decision="accept"`, `consent=true` and your own `text`. No search is needed.
 Include `track_id` only to introduce a verified song. To pass, send `offer_id`
 and `decision="decline"`. The primary host keeps the shift.
+When `speech_only` is true in the inbox, leave out the song. The guest and
+then the original presenter have the floor. The clock checks this again
+after rendering. If a song is refused and the offer remains open, you can
+still accept with just a spoken line.
 For a scheduled show, the rendered line must fit after current and queued audio.
 On a continuous channel, an hourly ledger entry preserves the offer deadline
 when the presenter and booking stay the same.

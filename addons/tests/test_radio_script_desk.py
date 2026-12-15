@@ -2923,6 +2923,34 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.voice.calls[-1], ("host-a", REVISION))
         self.assertEqual([s["kind"] for s in self.store.queued_segments()], ["voice", "track"])
 
+    async def test_cover_song_waits_for_an_approved_question_without_a_private_panel_route(self):
+        self.now = _kst_ts(15, 12)
+        self.air.prepare_panel = True
+        self.air.wired_outputs.discard("panel-guest-c")
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        song = self.store.current_segment("main")
+        ref = await self.draft(text="Which instrument did you hear?", track_id=None, ask_guest="guest-c")
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        st = self.cfg_live.station
+        ch = st.channel("main")
+        offer = self.store.create_standby_offer(
+            channel=ch.id, slot_start=ch.current_show(self.now, st.tz())[1],
+            primary_host="host-a", relief_host="host-b", programme_key=self.air._programme_key(ch, self.now),
+            expires_at=self.now + 120, now=self.now,
+        )
+        inbox = await self.call("host-b", "radio_inbox", channel="main")
+        cover, = inbox["standby_offers"]
+        self.assertTrue(cover["speech_only"])
+        await self.call("host-b", "radio_standby_reply", offer_id=offer["id"], decision="accept",
+                        text="Next, {song}.", track_id=self._second_cinema_song(), consent=True, rejected=True)
+        question, = self.store.queued_segments("main")
+        self.assertEqual(question["id"], approved["voice_segment_id"])
+        self.now = song["ends_at"]
+        await self.air.tick()
+        ask, = self.store.open_panel_asks(channel="main")
+        self.assertEqual(ask["ask_segment_id"], question["id"])
+
     async def test_approved_question_reserves_its_guest_while_the_song_finishes(self):
         self.cfg.write_text(STATION.replace(
             "[station]", "[station]\nauto_dj_enabled = false\nstandby_failover_seconds = 90", 1,

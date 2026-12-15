@@ -304,6 +304,133 @@ let test_build_conversations_history_percent_encodes_cursor () =
      && String_util.contains_substring body "%2B"
      && String_util.contains_substring body "%3D%3D")
 
+let test_build_conversations_replies_request () =
+  let url, headers, body =
+    R.build_conversations_replies_request
+      ~token:"xoxb-secret"
+      ~channel_id:"C123"
+      ~thread_ts:"1700000000.000100"
+      ~limit:50
+      ~cursor:"dXNlcj0x+2/3=="
+      ()
+  in
+  check string "url" "https://slack.com/api/conversations.replies" url;
+  check string "bearer token" "Bearer xoxb-secret"
+    (header_value headers "Authorization");
+  check bool "carries channel" true
+    (String_util.contains_substring body "channel=C123");
+  check bool "carries thread ts" true
+    (String_util.contains_substring body "ts=1700000000.000100");
+  check bool "carries limit" true (String_util.contains_substring body "limit=50");
+  check bool "encodes + as %2B in form body" true
+    ((not (String.contains body '+'))
+     && String_util.contains_substring body "%2B")
+
+let test_build_conversations_replies_request_omits_unset_optionals () =
+  let _url, _headers, body =
+    R.build_conversations_replies_request
+      ~token:"xoxb-secret"
+      ~channel_id:"C1"
+      ~thread_ts:"1.2"
+      ()
+  in
+  check string "only channel and ts" "channel=C1&ts=1.2" body
+
+let replies_page_body =
+  {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"root","thread_ts":"1700000000.000100"},{"ts":"1700000001.000200","user":"U2","text":"reply","thread_ts":"1700000000.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
+
+let test_parse_conversations_replies_page () =
+  match R.parse_conversations_replies_response ~status:200 ~body:replies_page_body with
+  | Error e -> failf "expected Ok, got %a" R.pp_error e
+  | Ok page ->
+      check bool "has_more" true page.R.has_more;
+      check (option string) "next_cursor" (Some "abc=") page.R.next_cursor;
+      (match page.R.messages with
+       | [ root; reply ] ->
+           check string "root ts" "1700000000.000100" root.R.ts;
+           check (option string) "reply author" (Some "U2") reply.R.user_id;
+           check (option string) "reply thread_ts" (Some "1700000000.000100")
+             reply.R.thread_ts;
+           check string "reply text" "reply" reply.R.text
+       | messages -> failf "expected two messages, got %d" (List.length messages))
+
+let test_replies_page_continuation () =
+  let replies tail =
+    R.parse_conversations_replies_response ~status:200
+      ~body:({|{"ok":true,"messages":[],|} ^ tail ^ "}")
+  in
+  let cursor = {|"response_metadata":{"next_cursor":"ab+/="}|} in
+  let last = {|"response_metadata":{"next_cursor":""}|} in
+  let check_page tail expected =
+    match replies tail with
+    | Error e -> failf "unexpected error: %a" R.pp_error e
+    | Ok page ->
+        check (option string) "next cursor" expected page.R.next_cursor;
+        check bool "cursor continuation" (Option.is_some expected) page.R.has_more
+  in
+  check_page ({|"has_more":false,|} ^ cursor) (Some "ab+/=");
+  check_page cursor (Some "ab+/=");
+  check_page last None;
+  check_page {|"has_more":false,"response_metadata":{"next_cursor":null}|} None;
+  check_page ({|"has_more":false,|} ^ last) None;
+  List.iter (fun tail ->
+      match replies tail with
+      | Error (R.Other _) -> ()
+      | Ok _ | Error _ -> failf "unusable continuation: %s" tail)
+    [ {|"has_more":true|}; {|"has_more":true,|} ^ last;
+      {|"has_more":true,"response_metadata":{"next_cursor":" "}|};
+      {|"has_more":false,"response_metadata":{"next_cursor":27}|} ];
+  (* The history poller handles time and cursor markers independently. *)
+  List.iter (fun (body, more, next) ->
+      match R.parse_conversations_history_response ~status:200 ~body with
+      | Error e -> failf "history: %a" R.pp_error e
+      | Ok page ->
+          check bool "history time marker" more page.R.has_more;
+          check (option string) "history cursor" next page.R.next_cursor)
+    [ {|{"ok":true,"messages":[],"has_more":true}|}, true, None;
+      {|{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":"ab+/="}}|},
+      false, Some "ab+/=" ]
+
+let test_replies_require_status_and_message_ts () =
+  List.iter (fun body ->
+      match R.parse_conversations_replies_response ~status:200 ~body with
+      | Error (R.Other _) -> ()
+      | Ok _ | Error _ -> fail "malformed page must be Other, not a Slack refusal")
+    [ {|{"messages":[],"has_more":false}|};
+      {|{"ok":"false","messages":[],"has_more":false}|};
+      {|{"ok":true,"messages":[{"ts":""}],"has_more":false}|} ]
+
+let test_parse_conversations_replies_errors () =
+  (match
+     R.parse_conversations_replies_response ~status:200
+       ~body:{|{"ok":false,"error":"thread_not_found"}|}
+   with
+   | Error (R.Slack_api { error = "thread_not_found" }) -> ()
+   | Ok _ | Error _ -> fail "ok=false must be Slack_api thread_not_found");
+  (match
+     R.parse_conversations_replies_response ~status:200 ~body:{|{"ok":false}|}
+   with
+   | Error (R.Slack_api { error }) ->
+       check string "fallback error names the method" "conversations.replies failed"
+         error
+   | Ok _ | Error _ -> fail "ok=false without error must be Slack_api");
+  (match R.parse_conversations_replies_response ~status:429 ~body:"too many" with
+   | Error (R.Http_status { code; _ }) -> check int "status" 429 code
+   | Ok _ | Error _ -> fail "non-2xx must be Http_status");
+  (* A page with neither a cursor marker nor has_more gives no end signal. *)
+  (match
+     R.parse_conversations_replies_response ~status:200
+       ~body:{|{"ok":true,"messages":[{"ts":"1.2"}]}|}
+   with
+   | Error (R.Other _) -> ()
+   | Ok _ | Error _ -> fail "a page without has_more must be Other");
+  match
+    R.parse_conversations_replies_response ~status:200
+      ~body:{|{"ok":true,"messages":[{"text":"no ts"}],"has_more":false}|}
+  with
+  | Error (R.Other _) -> ()
+  | Ok _ | Error _ -> fail "a message without ts must be Other"
+
 let test_validate_slack_file_url_ssrf_guard () =
   let allowed =
     [ "https://files.slack.com/files-pri/T123-F456/download/shot.png"
@@ -550,6 +677,21 @@ let () =
         [
           test_case "percent-encodes base64 cursor" `Quick
             test_build_conversations_history_percent_encodes_cursor;
+        ] );
+      ( "conversations_replies",
+        [
+          test_case "request carries channel, ts, limit and encoded cursor" `Quick
+            test_build_conversations_replies_request;
+          test_case "request omits unset limit and cursor" `Quick
+            test_build_conversations_replies_request_omits_unset_optionals;
+          test_case "a page keeps thread_ts, author, text and cursor" `Quick
+            test_parse_conversations_replies_page;
+          test_case "replies follow a usable cursor and preserve history markers" `Quick
+            test_replies_page_continuation;
+          test_case "unreadable replies are not Slack refusals" `Quick
+            test_replies_require_status_and_message_ts;
+          test_case "errors keep Slack's code, status and missing ts" `Quick
+            test_parse_conversations_replies_errors;
         ] );
       ( "file_download_and_upload",
         [

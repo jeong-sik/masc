@@ -1,5 +1,6 @@
 (* Slack_rest_client — outbound Slack Web API (chat.postMessage, reactions.add,
-   auth.test, users.info, conversations.info and conversations.history).
+   auth.test, users.info, conversations.info, conversations.history and
+   conversations.replies).
 
    Thin wrapper over {!Masc_http_client.post_sync}, mirroring
    {!Discord_rest_client}. Slack uses a bot token ([xoxb-...]) for outbound
@@ -421,7 +422,10 @@ type history_message = {
 }
 
 type conversations_history_ok = {
-  messages : history_message list;  (* Slack order: newest first. *)
+  messages : history_message list;
+  (* The order Slack returns, which the type does not enforce.
+     conversations.history is newest first. Slack's conversations.replies
+     example shows the thread root first and the replies oldest first. *)
   has_more : bool;
   next_cursor : string option;      (* response_metadata.next_cursor. *)
 }
@@ -458,20 +462,51 @@ let yojson_string_field name = function
   | _ -> None
 ;;
 
-let parse_conversations_history_response ~status ~body =
+type messages_method = History | Replies
+
+(* The history poller uses time boundaries. A thread caller can only
+   continue by cursor, so do not discard a cursor based on a time flag. *)
+let messages_page method_ fields messages =
+  let more = List.assoc_opt "has_more" fields in
+  let cursor = match List.assoc_opt "response_metadata" fields with
+    | Some (`Assoc md) -> List.assoc_opt "next_cursor" md
+    | _ -> None
+  in
+  let page has_more next_cursor = Ok { messages; has_more; next_cursor } in
+  match method_ with
+  | History ->
+      let next_cursor = match cursor with
+        | Some (`String s) when s <> "" -> Some s
+        | _ -> None
+      in
+      (match more with
+       | Some (`Bool flag) -> page flag next_cursor
+       | _ -> Error (Other "has_more must be a boolean"))
+  | Replies ->
+      (match cursor, more with
+       | Some (`String s), _ when String.trim s <> "" -> page true (Some s)
+       | _, Some (`Bool true) -> Error (Other "thread has more messages but no usable next_cursor")
+       | Some (`String ""), (Some (`Bool false) | None)
+       | (None | Some `Null), Some (`Bool false) -> page false None
+       | _ -> Error (Other "invalid thread continuation"))
+
+let parse_messages_page method_ ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
     | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
     | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-      in
-      if not ok then
+      let ok = Gate_rest_json.bool_field "ok" json in
+      if method_ = Replies && Option.is_none ok then
+        Error (Other "ok must be a boolean")
+      else if ok <> Some true then
         let err =
           match Gate_rest_json.string_field "error" json with
           | Some e -> e
-          | None -> "conversations.history failed"
+          | None ->
+              (match method_ with
+               | History -> "conversations.history failed"
+               | Replies -> "conversations.replies failed")
         in
         Error (Slack_api { error = err })
       else
@@ -482,6 +517,8 @@ let parse_conversations_history_response ~status ~body =
               | [] -> Ok (List.rev acc)
               | item :: rest ->
                 (match yojson_string_field "ts" item with
+                 | Some ts when method_ = Replies && String.trim ts = "" ->
+                   Error (Other "message without ts")
                  | Some ts ->
                    let msg =
                      { ts
@@ -503,26 +540,11 @@ let parse_conversations_history_response ~status ~body =
             | Some (`List items) -> parse_messages items
             | _ -> Error (Other "messages must be an array")
           in
-          (match messages_res with
-           | Error _ as err -> err
-           | Ok messages ->
-             let has_more =
-               match List.assoc_opt "has_more" fields with
-               | Some (`Bool b) -> Ok b
-               | _ -> Error (Other "has_more must be a boolean")
-             in
-             let next_cursor =
-               match List.assoc_opt "response_metadata" fields with
-               | Some (`Assoc md) ->
-                 (match List.assoc_opt "next_cursor" md with
-                  | Some (`String cursor) when cursor <> "" -> Some cursor
-                  | _ -> None)
-               | _ -> None
-             in
-             Result.map
-               (fun has_more -> { messages; has_more; next_cursor })
-               has_more)
+          Result.bind messages_res (messages_page method_ fields)
         | _ -> Error (Other "ok=true but response is not an object")
+
+let parse_conversations_history_response ~status ~body =
+  parse_messages_page History ~status ~body
 
 let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?oldest ?latest ?limit ?cursor () =
@@ -532,6 +554,42 @@ let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_conversations_history_response ~status ~body
+
+(* ---- conversations.replies ----
+   https://docs.slack.dev/reference/methods/conversations.replies — one thread,
+   read when a Keeper asks for it. {!parse_messages_page} shares message
+   decoding with conversations.history. Each method has its own continuation
+   rules. The bot token needs the history scope of the conversation kind
+   ([channels:history], [groups:history], [im:history], [mpim:history]). *)
+
+type conversations_replies_ok = conversations_history_ok
+
+let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor () =
+  let url = "https://slack.com/api/conversations.replies" in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  let params = [ ("channel", channel_id); ("ts", thread_ts) ] in
+  let params =
+    match limit with Some limit -> params @ [ ("limit", string_of_int limit) ] | None -> params
+  in
+  let params =
+    match cursor with Some cursor -> params @ [ ("cursor", cursor) ] | None -> params
+  in
+  (url, headers, form_encode params)
+
+let parse_conversations_replies_response ~status ~body =
+  parse_messages_page Replies ~status ~body
+
+let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~thread_ts ?limit ?cursor () =
+  let (url, headers, body) =
+    build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_conversations_replies_response ~status ~body
 
 (* ---- reactions.add ----
    https://docs.slack.dev/reference/methods/reactions.add (JSON body accepted,

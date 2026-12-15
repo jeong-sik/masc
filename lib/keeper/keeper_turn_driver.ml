@@ -4452,17 +4452,10 @@ let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
   let module Walk = Keeper_isolated_walk in
   (* Fall through a model outage, never an authority change. No later
      candidate may resurrect a snapshot refused by an earlier check. *)
-  let refused = ref None in
-  let lock = Eio.Mutex.create () in
-  let on_checkpoint_prepared () =
-    Eio.Mutex.use_rw ~protect:false lock (fun () ->
-      let check () =
-        match recheck () with
-        | Ok () -> None
-        | Error detail ->
-          Some Agent_core.Error.(Config (InvalidConfig {field="fork.authority";detail})) in
-      refused := Keeper_fork.Laws.before_request !refused check;
-      match !refused with None -> Ok () | Some error -> Error error) in
+  let on_checkpoint_prepared =
+    Keeper_fork_runner.request_guard (fun () ->
+      recheck () |> Result.map_error (fun detail ->
+        Agent_core.Error.(Config (InvalidConfig {field="fork.authority";detail})))) in
   let base_path = Walk.canonical_walk_base workspace in
   let keeper_name = Walk.throwaway_keeper_name Fork (Walk.resolved_walk_base workspace) in
   Eio.Switch.run ~name:"keeper-fork" (fun sw ->

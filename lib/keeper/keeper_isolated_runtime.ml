@@ -19,7 +19,7 @@ let sessions_stay_in_server_home
 ;;
 
 let can_run_fork ~keeper_name ~runtime_id =
-  match Runtime.resolve_assignment runtime_id with
+  match Runtime.resolve_assignment_for_keeper ~keeper_name runtime_id with
   | `Missing | `Unavailable _ -> false
   | `Lane lane ->
     Runtime_lane.ordered_candidates_for ~keeper_name lane

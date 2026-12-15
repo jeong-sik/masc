@@ -23,6 +23,11 @@ type failure =
     reopen a ticket once between maintenance pulses. A model refusal,
     missing consent or cleanup failure stays final. *)
 
+val request_guard : (unit -> (unit, 'error) result) -> (unit -> (unit, 'error) result)
+(** Create one guard for all attempts of a single isolated walk. The first
+    refusal persists. An interrupted observation neither grants a send nor
+    prevents the next attempt from checking. *)
+
 type plan =
   | Proposal of Keeper_fork.draft
   | Authorized_effect of Keeper_fork.draft * (Store.row -> effect_result)

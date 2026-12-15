@@ -119,8 +119,11 @@ Code checks before spawn with its system guidance and again after encoding
 the user message. ACP checks at the writer lock for a new session and for
 the prompt. Agent Core checks at the HTTP POST boundary, including token
 count and cache creation. If the provider needs a shared account claim,
-the check precedes that claim. A successful claim commits the send.
-The first refusal closes this model walk, including retries on another
+the worker rechecks after recovering previous settlements and before
+starting the claim. The claim itself can take time. After that handoff,
+a successful grant commits the send. Each check compares the effective
+candidate bindings for the original Keeper. Changing a binding under the
+same lane name invalidates the walk. The first refusal closes this model walk, including retries on another
 candidate. A fresh reservation can start a new walk. None of these checks
 recall material already released to a client or provider.
 

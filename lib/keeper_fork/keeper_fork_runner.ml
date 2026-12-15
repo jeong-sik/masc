@@ -18,6 +18,20 @@ type failure =
   | Reservation_unavailable of string
   | Rejected of string
 
+let request_guard recheck =
+  let refused = ref None in
+  let lock = Eio.Mutex.create () in
+  let check () = match recheck () with Ok () -> None | Error why -> Some why in
+  fun () ->
+    (* A transport deadline can interrupt the read. The only mutation
+       happens after it returns and cannot yield. On exception the old
+       observation remains valid and the lock must remain usable. *)
+    Eio.Mutex.use_ro lock (fun () ->
+      match Laws.before_request !refused check with
+      | None -> Ok ()
+      | Some why as denial -> refused := denial; Error why)
+;;
+
 type plan =
   | Proposal of Keeper_fork.draft
   | Authorized_effect of Keeper_fork.draft * (Store.row -> effect_result)

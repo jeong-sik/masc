@@ -797,6 +797,26 @@ let publication () =
        check "the truncated file remains for diagnosis" ((Unix.stat path).st_size = 0))
 ;;
 
+let interrupted_observation () =
+  Eio_main.run (fun _ ->
+    let pending, reading = Eio.Promise.create () in
+    let attempts = ref 0 in
+    let check_request = Keeper_fork_runner.request_guard (fun () ->
+      incr attempts;
+      match !attempts with
+      | 1 -> Eio.Promise.resolve reading (); Eio.Fiber.await_cancel ()
+      | 2 -> Ok ()
+      | 3 -> Error "revoked"
+      | _ -> Alcotest.fail "rechecked a retired walk") in
+    Eio.Fiber.first
+      (fun () -> ignore (check_request ()); Alcotest.fail "interrupted attempt returned")
+      (fun () -> Eio.Promise.await pending);
+    check "a cancelled read grants nothing and leaves the next check usable" (check_request () = Ok ());
+    check "subsequent refusal" (check_request () = Error "revoked");
+    check "another provider sees the same refusal" (check_request () = Error "revoked");
+    check "no further admission" (!attempts = 3))
+;;
+
 let model_retry () =
   let permission = ref None and reads = ref 0 in
   let observe denial =
@@ -813,7 +833,8 @@ let model_retry () =
 let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
-    "admission", [Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry];
+    "admission", [Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
+                  Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];
     "isolation", [case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
                   case "priority survives a failed scan" (transient_partition ~defer:false);

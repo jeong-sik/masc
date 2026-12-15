@@ -371,6 +371,47 @@ let events marker =
   |> List.map (fun line -> Scanf.sscanf line "%s %f" (fun name at -> name, at))
 ;;
 
+let test_cancelled_admission () =
+  let module C = Runtime_acp_client in
+  let unwrap = function Ok v -> v | Error why -> fail (C.error_to_string why) in
+  with_keeper "cancelled-fork" (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let clock = env#clock in
+      let proc_mgr = C.foreground_process_mgr ~clock () in
+      let config =
+        { (C.default_config ~driver:Antigravity ~cwd:base_path) with cli_path="python3"
+        ; args=[script; cwd_marker; "keep"; "fork"] } in
+      let client = unwrap (C.start ~fs:env#fs ~sw ~clock ~proc_mgr ~config
+          ~native_posture:Runtime_native_tools.Native_none ()) in
+      let session = unwrap (C.new_session client ~cwd:base_path ()) in
+      let writes = ref 0 in
+      let prompt before_send =
+        C.prompt client ~session_id:session.session_id ~blocks:[Text_block "fixture"]
+          ~before_send ~on_prompt_sent:(fun () -> incr writes) () in
+      (* Even a non-cancellable observation may return after cancellation.
+         It cannot turn a cancelled wait into a write. *)
+      let waiting, entered = Eio.Promise.create () and finish, resume = Eio.Promise.create () in
+      let delayed () =
+        Eio.Cancel.protect (fun () ->
+          Eio.Promise.resolve entered ();
+          Eio.Promise.await finish);
+        Ok () in
+      Eio.Fiber.first
+        (fun () -> ignore (prompt delayed); fail "cancelled admission returned")
+        (fun () -> Eio.Promise.await waiting; Eio.Promise.resolve resume ());
+      check int "no prompt was sent" 0 !writes;
+      check (list string) "only session setup reached the client"
+        ["initialize"; "session/new"] (List.map fst (events cwd_marker));
+      (match prompt (fun () -> raise Exit) with
+       | exception Exit -> ()
+       | Ok _ | Error _ -> fail "observation failure lost");
+      ignore (unwrap (prompt (fun () -> Ok ())));
+      check int "lock can still admit a new prompt" 1 !writes;
+      check (list string) "only one prompt"
+        ["initialize"; "session/new"; "session/prompt"] (List.map fst (events cwd_marker));
+      C.close client)))
+;;
+
 let selected_time (outcome : Keeper_official_client_attempt.outcome) =
   match outcome.provider_returned_at with
   | Some at -> at
@@ -532,6 +573,7 @@ let () =
                 (test_recovered_session host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
-     @ [ "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
+     @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
+       ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
                      test_stop_precedes_cancelled_result ] ])
 ;;

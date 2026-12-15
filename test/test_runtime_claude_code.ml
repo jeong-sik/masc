@@ -583,6 +583,17 @@ let test_prompt_transmission_boundary () =
        check (list bool) "check at spawn and at the user line" [false; true] (List.rev !checks);
        check bool "prepared without a write" true (!writes = [Runtime_claude_input_attribution.Prepared]);
        check int "refusal emits no input" 0 !sent);
+  with_fixture [ Emit assistant; Emit result ] (fun path ->
+    let started = ref false and writes = ref [] in
+    let authorize_input () = if !started then raise Eio.Time.Timeout else Ok () in
+    let on_input_observation (o : Runtime_claude_input_attribution.observation) =
+      writes := o.phase :: !writes in
+    check_raises "interrupted authorization" Eio.Time.Timeout (fun () ->
+      ignore (run_fixture ~authorize_input ~on_prompt_sent:report
+        ~on_spawned:(fun () -> started := true) ~on_input_observation path));
+    check bool "interrupted authorization still predates the write" true
+      (!writes = [Runtime_claude_input_attribution.Prepared]);
+    check int "timeout emits no input" 0 !sent);
   let input_writes = ref [] in
   with_fixture ~close_before_user:true [] (fun path ->
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report

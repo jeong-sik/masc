@@ -1848,10 +1848,21 @@ let with_post_guard guard run =
   Eio.Fiber.with_binding post_guard check run
 ;;
 
+let check_post_guard () =
+  match Eio.Fiber.get post_guard with
+  | None -> Ok ()
+  | exception Effect.Unhandled _ ->
+    (* A stand-alone account journal can be used outside an Eio scope.
+       Only the lookup can lack a handler. Exceptions in a guard escape. *)
+    Ok ()
+  | Some guard ->
+    let* () = guard () in
+    Eio.Fiber.check ();
+    Ok ()
+;;
+
 let admit_post before_send =
-  let* () = match Eio.Fiber.get post_guard with
-    | None -> Ok ()
-    | Some guard -> guard () |> Result.map_error (fun reason -> AcceptRejected {reason}) in
+  let* () = check_post_guard () |> Result.map_error (fun reason -> AcceptRejected {reason}) in
   (* A successful shared claim cannot be returned without terminal
      evidence. Never make that claim for a locally refused request. *)
   match before_send with None -> Ok () | Some claim -> claim ()

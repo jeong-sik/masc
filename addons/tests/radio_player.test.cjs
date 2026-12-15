@@ -8634,6 +8634,72 @@ test("a late ordinary poll cannot replay a widget beyond the cut seen by the rel
   }
 });
 
+test("a second pause before the first return poll supersedes the suspended tab's pause", async t => {
+  for (const mode of ["spotify", "buffer", "soundcloud", "delayed", "second-return"]) {
+    const cloud = mode === "soundcloud";
+    const r = cloud ? soundCloudSetup() : deferredSpotify();
+    t.after(() => r.radio.stop());
+    const song = cloud ? soundCloud("first") : spotify("A");
+    r.radio.sync(song);
+    await flush();
+    if (!cloud) r.activate();
+    await flush();
+    const h = cloud ? r.instances[0].handlers : r.handlers;
+    const playingURI = "spotify:track:" + song.playing.track.spotify_id;
+    const pause = () => cloud ? h.pause() : h.playback_update({ data: { playingURI, isPaused: true } });
+    if (cloud) {
+      h.ready();
+      h.progress();
+    } else h.playback_started({ data: { playingURI } });
+    if (mode !== "delayed") pause();
+    r.radio.onVisible();
+    if (mode === "delayed") pause();
+    if (cloud) h.progress();
+    else h.playback_update({ data: { playingURI, isPaused: false, isBuffering: mode === "buffer" } });
+    pause();
+    // A second visit has its own return poll and its own interrupted pause.
+    if (mode === "second-return") r.radio.onVisible();
+    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: 8 } });
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 11 } });
+    await flush();
+    if (cloud) assert.equal(r.instances.length, 1);
+    else {
+      r.activate();
+      await flush();
+      const offsets = r.events.filter(([name]) => name === "seek").map(([, offset]) => offset);
+      assert.deepEqual(offsets, mode === "second-return" ? [2, 11] : [2], mode);
+    }
+  }
+});
+
+test("rotating an unused video cannot reopen the playing widget on a late tune gesture", async t => {
+  const r = deferredSpotify();
+  t.after(() => r.radio.stop());
+  r.listening.select("spotify");
+  const widget = { ...spotify("A").playing.track, source: "spotify" };
+  const card = (elapsed, video) => ({
+    state: "live", channel: { id: "main" }, now: 100 + elapsed,
+    playing: { id: "slot", kind: "track", elapsed, remaining: 30 - elapsed, started_at: 100, ends_at: 130,
+      track: { id: "apple:123", apple_song: "123", source: "apple_music",
+        alternatives: [widget, ...declaredVideo(video.repeat(11))] } },
+  });
+  r.radio.sync(card(20, "V"));
+  await flush();
+  r.activate();
+  await flush();
+  r.handlers.playback_started({ data: { playingURI: "spotify:track:" + widget.spotify_id } });
+  r.advance(10.25);
+  const late = card(29.5, "Y");
+  r.radio.sync(late);
+  r.radio.toggleTune();
+  r.radio.toggleTune();
+  r.radio.sync(late);
+  await flush();
+  r.activate();
+  await flush();
+  assert.deepEqual(r.events.filter(([name]) => name === "seek"), [["seek", 20]]);
+});
+
 test("a new pause during relay recovery cancels the pending Spotify buffer retry", async t => {
   for (const mode of ["new", "repeated-buffer", "resumed-buffer", "repeated-pause"]) {
     const r = deferredSpotify();

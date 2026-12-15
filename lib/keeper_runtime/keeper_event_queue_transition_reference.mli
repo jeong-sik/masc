@@ -1,6 +1,10 @@
 (** One encoding of the existing transition_ref.v1 digest shared by
     writers and replay checks. *)
-val digest : (string * Yojson.Safe.t) list -> string
+type terminal_kind = Fusion | Hitl | Turn
+
+val terminal :
+  source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->
+  terminal_kind -> string
 
 val cancellation :
   source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->

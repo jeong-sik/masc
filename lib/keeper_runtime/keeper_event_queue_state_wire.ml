@@ -422,6 +422,27 @@ let witness_to_yojson witness =
     ]
 ;;
 
+let check_transition_ref ~source_ref ~source_incarnation ~operator_operation_id
+      ~transition_ref kind =
+  let module Ref = Keeper_event_queue_transition_reference in
+  let check label expected =
+    if String.equal transition_ref expected then Ok ()
+    else Error ("projected " ^ label ^ " does not match its transition reference")
+  in
+  let terminal receipt =
+    check "terminal" (Ref.terminal ~source_ref ~source_incarnation ~operator_operation_id receipt)
+  in
+  match kind with
+  | Projected_transfer { from_keeper; to_keeper; target_trace_id } ->
+    check "transfer" (Ref.transfer ~source_ref ~source_incarnation ~operator_operation_id
+                        ~from_keeper ~to_keeper ~target_trace_id)
+  | Projected_fusion_terminal -> terminal Ref.Fusion
+  | Projected_hitl_terminal -> terminal Ref.Hitl
+  | Projected_turn_completed -> terminal Ref.Turn
+  (* The raw reason is unavailable until replay. *)
+  | Projected_cancel _ -> Ok ()
+;;
+
 let witness_of_yojson json =
   let context = "event queue projected disposition witness" in
   let* fields = assoc_fields ~context json in
@@ -482,16 +503,6 @@ let witness_of_yojson json =
   then Error "projected disposition post id must not be empty"
   else if not (is_sha256 transition_ref && is_sha256 source_ref)
   then Error "projected disposition references must be lowercase sha256"
-  else if
-    match kind with
-    | Projected_transfer { from_keeper; to_keeper; target_trace_id } ->
-      let expected = Keeper_event_queue_transition_reference.transfer
-        ~source_ref ~source_incarnation ~operator_operation_id ~from_keeper ~to_keeper
-        ~target_trace_id in
-      not (String.equal expected transition_ref)
-    | Projected_cancel _ | Projected_fusion_terminal
-    | Projected_hitl_terminal | Projected_turn_completed -> false
-  then Error "projected transfer does not match its transition reference"
   else if not (String.equal transition_id expected_transition_id)
   then Error "projected disposition transition id mismatch"
   else if not (String.equal event_id (event_id_of_transition transition_id))
@@ -521,6 +532,10 @@ let witness_of_yojson json =
     | Projected_turn_completed, _ -> false
   then Error "projected intrinsic terminal kind conflicts with source kind"
   else
+    let* () =
+      check_transition_ref ~source_ref ~source_incarnation ~operator_operation_id
+        ~transition_ref kind
+    in
     Ok
       { transition_id
       ; event_id

@@ -348,6 +348,68 @@ let test_changed_selected_snapshot_fails_closed () =
     (post_ids (State.pending changed))
 ;;
 
+let test_compact_terminal kind () =
+  let channel = Keeper_continuation_channel.unrouted "compact terminal" in
+  let source, receipt =
+    match kind with
+    | `Turn -> stimulus "completed" 1., State.Turn_completed
+    | `Fusion ->
+      let result : Queue.fusion_completion =
+        { run_id = "one"; terminal = Fusion_succeeded "done"; board_post_id = "post"; channel }
+      in
+      { (stimulus "fusion-run:one" 1.) with payload = Fusion_completed result },
+      State.Fusion_terminal result
+    | `Hitl ->
+      let result : Queue.hitl_resolution =
+        { approval_id = "one"; decision = Hitl_approved; channel }
+      in
+      { (stimulus "hitl-approval:one" 1.) with payload = Hitl_resolved result },
+      State.Hitl_terminal result
+  in
+  let finish state source source_receipt id =
+    let state = State.with_pending (queue [ source ]) state in
+    let source_terminal : State.accepted_source_terminal =
+      { source; source_incarnation = (select state).admitted_revision
+      ; operator_operation_id = id; source_receipt }
+    in
+    match State.ack_pending_source_terminal ~applied_at:(source.arrived_at +. 0.5)
+            ~source_terminal state |> require_ok "accept terminal" with
+    | _, State.Transition_already_applied _ -> Alcotest.fail "unexpected terminal replay"
+    | staged, State.Transition_applied row ->
+      State.mark_transition_projected ~retain_previous:(fun _ -> true)
+        ~transition_id:row.transition_id staged |> require_ok "project terminal"
+  in
+  let first = finish State.empty source receipt "original" in
+  let state = finish first (stimulus "next" 2.) State.Turn_completed "next" in
+  let json = State.to_yojson state |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
+  let restored = State.of_yojson json |> require_ok "valid compact terminal" in
+  Alcotest.(check bool) "terminal witnesses round trip" true
+    (State.projected_dispositions restored = State.projected_dispositions state);
+  let replace name update = function
+    | `Assoc fields ->
+      `Assoc ((name, update (List.assoc name fields)) :: List.remove_assoc name fields)
+    | _ -> Alcotest.fail "expected stored object"
+  in
+  let reject field value =
+    let changed =
+      replace "projected_dispositions" (function
+        | `List [ row ] ->
+          `List [ replace "witness" (replace field (fun _ -> value)) row ]
+        | _ -> Alcotest.fail "expected one compact terminal") json
+    in
+    match State.of_yojson changed with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.failf "compact terminal accepted changed %s" field
+  in
+  reject "source_ref" (`String (String.make 64 'b'));
+  reject "source_incarnation" (`Int 1);
+  reject "transition_ref" (`String (String.make 64 'a'));
+  match kind with
+  | `Turn -> ()
+  | `Hitl | `Fusion ->
+    reject "disposition" (`Assoc [ "kind", `String "turn_completed" ])
+;;
+
 let test_turn_completed_receipt_preserves_exact_source () =
   let source = stimulus "completed-turn-source-exact" 1.0 in
   let initial = State.with_pending (queue [ source ]) State.empty in
@@ -3192,6 +3254,9 @@ let () =
             "changed selected snapshot fails closed"
             `Quick
             test_changed_selected_snapshot_fails_closed
+        ; Alcotest.test_case "compact completed turn" `Quick (test_compact_terminal `Turn)
+        ; Alcotest.test_case "compact Fusion result" `Quick (test_compact_terminal `Fusion)
+        ; Alcotest.test_case "compact HITL resolution" `Quick (test_compact_terminal `Hitl)
         ; Alcotest.test_case
             "turn completed receipt preserves exact source"
             `Quick

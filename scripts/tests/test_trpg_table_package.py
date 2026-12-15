@@ -8,9 +8,9 @@ class Install(InstallCase):
     def test_the_package_is_its_tree_and_the_shared_modules_its_worker_imports(self):
         files = package_files(ADDONS)
         self.assertEqual(sorted(name for name in files if "/" not in name),
-                         ["action_input.py", "answers.py", "asks.py", "events.py", "flow.py", "lane.toml", "narrate.py",
-                          "projection.py", "protocol.py", "records.py", "rules.py", "schemas.py", "server.py",
-                          "strict.py", "table.py"])
+                         ["action_input.py", "answers.py", "asks.py", "events.py", "exports.py", "flow.py",
+                          "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rules.py",
+                          "schemas.py", "server.py", "strict.py", "table.py"])
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
         self.assertIn("prompts/narrate.md", files)
         self.assertIn("schemas/narrate.json", files)

@@ -168,12 +168,12 @@ class MusicReserve:
     def _opening(self, air, ch, now, *, booking=False) -> Window | None:
         plan = self.plan
         st = air.config.station
-        music = plan is not None and ch.id in plan.channels
+        # Timed spots fit a return even when the station does not select songs.
+        music = st.auto_dj_enabled and plan is not None and ch.id in plan.channels
         if not music and not (booking and st.buffer_panel_after_song):
             return None
         if (not ch.enabled or air.config.last_error
-                or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE
-                or not st.auto_dj_enabled):
+                or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE):
             return None
         tz = st.tz()
         show, _, end = ch.current_show(now, tz)

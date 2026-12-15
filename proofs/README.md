@@ -71,7 +71,7 @@ module paths are excluded from the run.
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 12 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
-| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 139 |
+| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 153 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
@@ -689,6 +689,28 @@ unrelated audit fields, such as a post id, from a source digest.
 
 See the [recovery guide](../docs/guides/KEEPER-VERDICT-RECOVERY.md) for
 legacy names, conflicting evidence, interrupted transfers and rollback.
+
+[Approval handoff](event_queue_transition/Composition.v) connects the
+Workspace reads in `Workspace_task_approval_outbox` with the decision
+from `Keeper_verdict_receipt.classify` and the return to
+`Completion_authority_wakeup.reconcile_approvals`. The first read and
+the read under the acknowledgement lock can observe different backlogs.
+Both must select the same obligation and a matching Done owner and time.
+After consumption either the matching terminal row or its independently
+synced digest permits a retry without reinsertion. Queue confirmation
+alone cannot replace a missing digest sync. A rejection also checks the
+InProgress owner and the absence of deletion and approval at both reads.
+A committed handoff moves the exact source into the delivered list.
+The two reads are serialized individually. If two publishers both pass
+their first check, a subsequent acknowledgement that sees the first
+removal cannot retire the row again. A proposal takes effect at primary
+commit. An unknown write result requires a fresh authoritative read.
+
+The proof takes queue success from the strict transaction, including
+the retained-history lookup on insertion. It assumes observations for
+the addressed producer and post, correct equality tests and truthful
+storage results. Routing to no Keeper uses its own recheck. A successful
+queue handoff does not imply a running recipient.
 
 `VerdictProducer` separates a verified destination, confirmed absence
 and an ambiguous legacy name. Only an exact, nonblank producer can use

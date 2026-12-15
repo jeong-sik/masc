@@ -35,11 +35,10 @@ type mutation_route =
   ; mutation : mutation
   }
 
-val get_permission : get_route -> Masc_domain.permission
-(** The capability a read needs where the router has no Keeper to judge; a
-    path that names a Keeper is judged by [Private_read] in the router
-    instead. Operation reads are [CanReadState]. [Chat_events] and
-    [Turn_events] are [CanAdmin]: the journal carries reasoning in full. *)
+val keeper_of_get_route : get_route -> string
+(** The Keeper the route reads. The router judges this name with
+    [Private_read], and {!handle_get} serves the same one, so no path shape
+    names one Keeper to the judge and another to the handler. *)
 
 (** What a missing journal means for an operation the store may hold. *)
 type missing_journal =

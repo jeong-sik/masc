@@ -136,12 +136,25 @@ let strip_single_user_auth_headers (request : Httpun.Request.t) =
     |> List.filter (fun (name, (_ : string)) -> not (should_strip_header name))
     |> Httpun.Headers.of_list
   in
-  let uri = Uri.of_string request.Httpun.Request.target in
+  let request_target = request.Httpun.Request.target in
+  let uri = Uri.of_string request_target in
   let query =
     Uri.query uri
     |> List.filter (fun (key, (_ : string list)) -> not (should_strip_query key))
   in
-  let target = Uri.to_string (Uri.with_query uri query) in
+  (* The path is carried over as received. Rebuilding it through [Uri] decodes
+     the percent-escapes of unreserved characters, so a handler would read a
+     different route than the one the router matched and judged. *)
+  let path =
+    match String.index_opt request_target '?' with
+    | Some idx -> String.sub request_target 0 idx
+    | None -> request_target
+  in
+  let target =
+    match query with
+    | [] -> path
+    | _ :: _ -> path ^ "?" ^ Uri.encoded_of_query ?scheme:(Uri.scheme uri) query
+  in
   Httpun.Request.create
     ~version:request.Httpun.Request.version
     ~headers

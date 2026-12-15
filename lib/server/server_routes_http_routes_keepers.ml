@@ -245,22 +245,14 @@ let add_routes ~sw ~clock router =
        | None ->
        match Keeper_chat_operations.get_route path with
        | Some route ->
-         let handle state _agent_name req reqd =
-           Keeper_chat_operations.handle_get ~direct_request_index ~credential_request:request
-             state req reqd route
-         in
-         (match keeper_name_of_subpath path with
-          | Some keeper ->
-            Server_auth_gate_wrappers.with_keeper_subpath_auth
-              ~scope:Server_auth_context.Private_read
-              ~keeper
-              handle
-              request reqd
-          | None ->
-            Server_auth_gate_wrappers.with_token_permission_auth
-              ~permission:(Keeper_chat_operations.get_permission route)
-              handle
-              request reqd)
+         (* The Keeper judged is the route's own, the one the handler serves. *)
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_read
+           ~keeper:(Keeper_chat_operations.keeper_of_get_route route)
+           (fun state _agent_name req reqd ->
+             Keeper_chat_operations.handle_get ~direct_request_index ~credential_request:request
+               state req reqd route)
+           request reqd
        | None ->
          (match Server_dashboard_http_keeper_get_route.of_path path with
           | Some (Server_dashboard_http_keeper_get_route.Keeper (_keeper_route, keeper)) ->
@@ -395,27 +387,14 @@ let add_routes ~sw ~clock router =
        | None ->
        match Keeper_chat_operations.mutation_route path with
        | Some route ->
-         let handle state _actor req reqd =
-           Http.Request.read_body_async reqd (fun body_str ->
-             Keeper_chat_operations.handle_mutation
-               state
-               req
-               reqd
-               route
-               body_str)
-         in
-         (match keeper_name_of_subpath path with
-          | Some keeper ->
-            Server_auth_gate_wrappers.with_keeper_subpath_auth
-              ~scope:Server_auth_context.Private_mutate
-              ~keeper
-              handle
-              request reqd
-          | None ->
-            Server_auth_gate_wrappers.with_tool_auth
-              ~tool_name:Keeper_tool_name.(to_string Keeper_delegate)
-              (fun state req reqd -> handle state "" req reqd)
-              request reqd)
+         (* The Keeper judged is the route's own, the one the handler mutates. *)
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_mutate
+           ~keeper:route.Keeper_chat_operations.keeper_name
+           (fun state _actor req reqd ->
+             Http.Request.read_body_async reqd (fun body_str ->
+               Keeper_chat_operations.handle_mutation state req reqd route body_str))
+           request reqd
        | None ->
        match
          Server_dashboard_http_keeper_memory_cleanup.route path

@@ -118,7 +118,8 @@ val current_private_reader : unit -> string -> bool
 
 (** Strips single-user auth headers and spoofable actor/token query parameters
     before passing an already {!Auth_gate}-authorized request to shared
-    projections. *)
+    projections. The path is not rewritten: a handler reads the same path
+    bytes the router matched and judged. *)
 val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
 
 (** Whether the request carries [token] or [access_token] in its query string. *)

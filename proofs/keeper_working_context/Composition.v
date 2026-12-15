@@ -206,6 +206,7 @@ Definition need check (groups : list (list bool)) :=
       (W.shown (fun _ => true) (fun p => p) check groups)) [false].
 
 Theorem queued_to_repair :
+  replaced = T.AwaitingVerification true tt tt false /\
   moved = Some ([], [true]) /\
   W.visible true (from_receipt (T.InProgress true tt)) [true;false] = true /\
   W.visible true (from_receipt replaced) [true;false] = false /\

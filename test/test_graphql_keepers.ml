@@ -701,6 +701,161 @@ let test_keeper_turns_filtering_and_owner_states () =
         (r |> member "waiting" = `Null))
     (degraded |> member "keepers" |> to_list)
 
+let test_keeper_context_observation_measured_estimated_and_missing () =
+  with_workspace @@ fun ~base_path ~config ->
+  let seed_with_trace name =
+    seed_declaration ~base_path name;
+    let meta =
+      ok_or_fail ("meta fixture " ^ name)
+        (Masc_test_deps.meta_of_json_fixture (`Assoc [ ("name", `String name) ]))
+    in
+    ok_or_fail ("replace_snapshot " ^ name)
+      (Keeper_meta_store.replace_snapshot config meta);
+    Keeper_id.Trace_id.to_string meta.runtime.trace_id
+  in
+  let alpha_trace = seed_with_trace "alpha" in
+  let beta_trace = seed_with_trace "beta" in
+  let _gamma_trace = seed_with_trace "gamma" in
+  let record_ts = 1_781_200_000.0 in
+  let append_turn ~keeper ~trace_id ~absolute_turn ~input_provenance =
+    let record : Turn_record.t =
+      { request_observations = []
+      ; execution_ids = []
+      ; keeper
+      ; agent_name = keeper ^ "-agent"
+      ; turn_kind = Turn_record.Direct
+      ; trace_id
+      ; absolute_turn
+      ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn
+      ; blocks =
+          [ { Turn_record.block = Prompt_block_id.Keeper_instructions
+            ; bytes = 4
+            ; digest = String.make 64 'a'
+            }
+          ]
+      ; input_components =
+          Some [ { component = Turn_record.Tool_schemas; bytes = 8192 } ]
+      ; tool_surface_ref = None
+      ; runtime_profile = "test_provider.test_model"
+      ; selected_model = Some "test-model"
+      ; finish_reason = Some "completed"
+      ; context_window = Some 200_000
+      ; provider_context_window = None
+      ; price_input_per_million = None
+      ; price_output_per_million = None
+      ; request_latency_ms = Some 500
+      ; ttfrc_ms = None
+      ; request_wire_observation =
+          Some { runtime_profile = "test_provider.test_model"; body_bytes = 4096 }
+      ; model_input_window = None
+      ; response_observed_model_input = None
+      ; refused_model_input = None
+      ; raw_trace_run_ref = None
+      ; sampling =
+          { temperature = None
+          ; top_p = None
+          ; max_tokens = None
+          ; enable_thinking = Some true
+          }
+      ; usage =
+          { input_tokens = Some 40_000
+          ; output_tokens = Some 412
+          ; cache_creation_input_tokens = None
+          ; cache_read_input_tokens = Some 15_000
+          ; scope = Runtime_usage_scope.Per_request
+          ; input_provenance
+          }
+      ; turn_output_tokens = None
+      ; ts = record_ts
+      }
+    in
+    Dated_jsonl.append
+      (Keeper_types_support.keeper_turn_record_store config keeper)
+      (Turn_record.to_json record)
+  in
+  append_turn ~keeper:"alpha" ~trace_id:alpha_trace ~absolute_turn:7
+    ~input_provenance:(Some Turn_input_provenance.Measured_request);
+  append_turn ~keeper:"beta" ~trace_id:beta_trace ~absolute_turn:3
+    ~input_provenance:(Some Turn_input_provenance.Context_estimate);
+  let open Yojson.Safe.Util in
+  let query =
+    {|{
+        keepers(fresh: true) {
+          keepers {
+            __typename
+            ... on KeeperRosterReady {
+              name
+              context {
+                contextRatio
+                contextTokens
+                contextMax
+                contextSource
+                provenance
+                estimatedContextRatio
+                metricsUnavailableReason
+                observedAt
+                absoluteTurn
+              }
+            }
+          }
+        }
+      }|}
+  in
+  let resp = exec_ok ~config query in
+  Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages resp);
+  let rows = resp |> member "data" |> member "keepers" |> member "keepers" |> to_list in
+  let context_of name =
+    match
+      List.find_opt
+        (fun r ->
+          String.equal (r |> member "__typename" |> to_string) "KeeperRosterReady"
+          && String.equal (r |> member "name" |> to_string) name)
+        rows
+    with
+    | Some r -> r |> member "context"
+    | None -> Alcotest.failf "missing KeeperRosterReady row for %s" name
+  in
+  let alpha = context_of "alpha" in
+  Alcotest.(check string) "alpha provenance MEASURED" "MEASURED"
+    (alpha |> member "provenance" |> to_string);
+  Alcotest.(check (option (float 1e-9))) "alpha contextRatio" (Some 0.2)
+    (alpha |> member "contextRatio" |> to_float_option);
+  Alcotest.(check (option int)) "alpha contextTokens" (Some 40_000)
+    (alpha |> member "contextTokens" |> to_int_option);
+  Alcotest.(check (option int)) "alpha contextMax" (Some 200_000)
+    (alpha |> member "contextMax" |> to_int_option);
+  Alcotest.(check (option string)) "alpha contextSource" (Some "turn_record")
+    (alpha |> member "contextSource" |> to_string_option);
+  Alcotest.(check (option string)) "alpha metricsUnavailableReason null" None
+    (alpha |> member "metricsUnavailableReason" |> to_string_option);
+  Alcotest.(check (option string)) "alpha observedAt matches RFC3339 record_ts"
+    (Some (Masc_domain.iso8601_of_unix_seconds record_ts))
+    (alpha |> member "observedAt" |> to_string_option);
+  Alcotest.(check (option int)) "alpha absoluteTurn = 7" (Some 7)
+    (alpha |> member "absoluteTurn" |> to_int_option);
+  let beta = context_of "beta" in
+  Alcotest.(check string) "beta provenance ESTIMATED" "ESTIMATED"
+    (beta |> member "provenance" |> to_string);
+  Alcotest.(check (option (float 1e-9))) "beta estimatedContextRatio" (Some 0.2)
+    (beta |> member "estimatedContextRatio" |> to_float_option);
+  Alcotest.(check (option string)) "beta metricsUnavailableReason"
+    (Some "context_input_estimate")
+    (beta |> member "metricsUnavailableReason" |> to_string_option);
+  Alcotest.(check (option string)) "beta observedAt null" None
+    (beta |> member "observedAt" |> to_string_option);
+  Alcotest.(check (option int)) "beta absoluteTurn null" None
+    (beta |> member "absoluteTurn" |> to_int_option);
+  let gamma = context_of "gamma" in
+  Alcotest.(check string) "gamma provenance UNAVAILABLE" "UNAVAILABLE"
+    (gamma |> member "provenance" |> to_string);
+  Alcotest.(check (option string)) "gamma metricsUnavailableReason"
+    (Some "context_measurement_missing")
+    (gamma |> member "metricsUnavailableReason" |> to_string_option);
+  Alcotest.(check (option string)) "gamma observedAt null" None
+    (gamma |> member "observedAt" |> to_string_option);
+  Alcotest.(check (option int)) "gamma absoluteTurn null" None
+    (gamma |> member "absoluteTurn" |> to_int_option)
+
 let () =
   Alcotest.run "GraphQL keepers (B2d)"
     [ ( "keepers"
@@ -709,6 +864,9 @@ let () =
         ; Alcotest.test_case
             "Query.keepers roster rows, ownership, pagination, and admin Candle gate"
             `Quick test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate
+        ; Alcotest.test_case
+            "Query.keepers context observation (observedAt, absoluteTurn, provenance)"
+            `Quick test_keeper_context_observation_measured_estimated_and_missing
         ; Alcotest.test_case "Query.keeperTurns reads_keeper filter and owner states"
             `Quick test_keeper_turns_filtering_and_owner_states
         ] )

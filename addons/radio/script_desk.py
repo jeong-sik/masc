@@ -71,6 +71,15 @@ def _submitted_copy(version: dict) -> dict:
     return submitted
 
 
+def _without_track(copy: dict) -> dict:
+    # Recording rights, screen cues and music-break reasoning stay on the
+    # previous version. The thread and any invitation still belong to the host.
+    story = {**copy, "track_id": None, "recording": None, "listen_for": None}
+    story.pop("break_note", None)
+    story.pop("allow_station_music", None)
+    return story
+
+
 class ScriptDesk:
     """Use the air store for drafts, decisions, segment references and Patchbay outbox."""
 
@@ -796,6 +805,20 @@ class ScriptDesk:
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
+            # A second, identical story behind the song rewrite can never
+            # reach its reviewer while the author waits for that story.
+            if not track and not copy.get("request_id") and "newsroom" not in copy and "panel_reply" not in copy:
+                first = self._first(programme)
+                if first:
+                    pending = self._get(first)
+                    if (pending["author"] == author and pending["state"] == State.CHANGES
+                            and pending["decision"] == Verdict.REVISE):
+                        old = json.loads(pending["copy_json"])
+                        if (old.get("track_id") and not old.get("request_id")
+                                and _submitted_copy(_without_track(old)) == _submitted_copy(version)
+                                and not self._stale_reason(pending, old, now)):
+                            raise ValueError("This story already awaits revision with a song. Read radio_scripts "
+                                             "and send radio_script_revise with drop_track=true and fresh consent.")
             if "repeat_of_ask_id" in copy:
                 submission = _submitted_copy(version)
                 for pending in self._host_copies(channel, programme=programme, host=author):
@@ -872,7 +895,7 @@ class ScriptDesk:
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
-               drop_listen_for: bool = False, replacement_track_id: str | None = None,
+               drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
                allow_station_music: bool | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
@@ -902,7 +925,14 @@ class ScriptDesk:
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             replacing = Verdict(row["decision"]) == Verdict.RESELECT
-            if replacing:
+            if drop_track:
+                if replacing or not copy["track_id"] or copy["request_id"]:
+                    raise ValueError("Only a regular rewrite of a presenter pick may drop its song")
+                if replacement_track_id is not None or listen_for is not None or break_note is not None or allow_station_music:
+                    raise ValueError("Omit song options when setting drop_track=true")
+                copy = _without_track(copy)
+                cue = None
+            elif replacing:
                 if words == copy["text"]:
                     raise ValueError("Write a new spoken introduction for the replacement song")
                 if not replacement_track_id or not break_note:
@@ -940,7 +970,9 @@ class ScriptDesk:
                 # The previous revision keeps its full proposal. A new review
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
-            elif (words, cue, note, fallback) == (copy["text"], copy["listen_for"], copy.get("break_note"), prior):
+            elif not drop_track and (words, cue, note, fallback) == (
+                copy["text"], copy["listen_for"], copy.get("break_note"), prior,
+            ):
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note

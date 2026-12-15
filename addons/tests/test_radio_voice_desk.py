@@ -212,6 +212,7 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         await self.invoke("preview_result", preview_id=pending["preview_id"], expected="failed_before_effect")
 
     async def test_paid_or_runtime_preview_needs_explicit_approval_and_does_not_fall_through(self):
+        self.config.voices_path.write_text('{"collector":"voiceAliasId1"}')
         args = {"speaker": "collector", "revision": (await self.invoke("status"))["revision"], "text": "한 마디"}
         with patch.object(VoiceSynthesizer, "_synthesize_sync", return_value=(None, 0)) as synth:
             for model in ("runtime", "eleven_flash_v2_5", "eleven_v4_turbo"):

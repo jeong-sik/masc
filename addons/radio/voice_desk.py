@@ -111,8 +111,8 @@ class VoiceDesk:
         revision = _revision(raw, aliases)
         return station, raw, client, aliases, revision
 
-    def _status(self, edit=None):
-        station, _, client, aliases, revision = self._read()
+    def _status(self, snapshot, edit=None):
+        station, _, client, aliases, revision = snapshot
         speakers = _speakers(station)
         if edit:
             name, profile = edit
@@ -166,7 +166,7 @@ class VoiceDesk:
         action = require_enum(args["action"], "action", {"status", "save", "preview", "preview_result"})
         if action == "status":
             fields(args, ("action",))
-            return self._status()
+            return self._status(self._read())
         if action == "preview_result":
             return self._poll(args)
 
@@ -175,7 +175,8 @@ class VoiceDesk:
             fields(args, (*required, "profile"))
         else:
             fields(args, (*required, "route", "text"), ("allow_paid", "backchannel"))
-        station, raw, client, aliases, revision = self._read()
+        snapshot = self._read()
+        station, raw, client, aliases, revision = snapshot
         if token(args["revision"]) != revision:
             raise ValueError(STALE)
         speaker = handle(args["speaker"])
@@ -185,7 +186,7 @@ class VoiceDesk:
             profile = SpeechProfile.parse(args["profile"], station.local_voices)
             for route in profile.models + profile.backchannel_models:
                 _check_mapping(route, speaker, aliases)
-            self._status((speaker, profile))  # Ensure the resulting catalog fits before any write.
+            self._status(snapshot, (speaker, profile))  # Ensure the resulting catalog fits before any write.
             updated = edit_profile(raw, speaker, profile)
 
             def commit():
@@ -194,7 +195,7 @@ class VoiceDesk:
                 mark_effect()
 
             await asyncio.to_thread(replace_station, self.config.station_path, raw, updated, commit)
-            result = self._status()
+            result = self._status(self._read())
             if result["revision"] != _revision(updated, aliases):
                 raise ValueError(STALE)
             return result

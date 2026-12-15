@@ -3779,12 +3779,36 @@ class RadioStore:
             (signal_id,),
         ).fetchone() is not None
 
+    def current_fill_call(self, channel: str, programme: str, binding: str,
+                          call_key: Callable[[str], str]) -> tuple[str, str, float] | None:
+        """Recover the original call even when several clips passed before a restart."""
+        # Walk actual starts backwards only through this break. Scheduled
+        # notices and standby music can intervene without a presenter return.
+        rows = self.db.execute(
+            """SELECT s.id, s.programme_key, s.status, s.station_fill, s.standby_fill, p.category
+               FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.started_at IS NOT NULL ORDER BY s.started_at DESC, s.rowid DESC""",
+            (channel,),
+        )
+        for row in rows:
+            if row["programme_key"] != programme or row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED):
+                break
+            if not (row["station_fill"] or row["standby_fill"]):
+                if row["category"] is not None:
+                    continue
+                break
+            signal_id = self._signal_id(binding, SignalKind.BREAK_DUE, call_key(row["id"]))
+            call = self.db.execute("SELECT created_at FROM signals WHERE id=?", (signal_id,)).fetchone()
+            if call:
+                return row["id"], signal_id, call["created_at"]
+        return None
+
     def next_fill_call(self, signal_id: str, channel: str, host: str, programme: str,
                        *, now: float, reminder_seconds: int) -> SignalKind | None:
         """Replace a missed clip cue or remind the presenter once after actual delivery."""
         notice = self.db.execute(
-            """SELECT notice.kind, notice.delivered_at FROM signals AS notice
-               WHERE notice.id=? AND notice.kind IN (?, ?)
+            """SELECT notice.delivered_at, notice.terminal_error FROM signals AS notice
+               WHERE notice.id=? AND notice.kind=?
                  AND json_extract(notice.payload_json, '$.reason')='station_fill'
                  AND NOT EXISTS (
                      SELECT 1 FROM signals AS cue
@@ -3793,18 +3817,18 @@ class RadioStore:
                        AND json_extract(cue.payload_json, '$.programme_key')=?
                        AND json_extract(cue.payload_json, '$.track_segment_id') IS NOT NULL
                  )""",
-            (signal_id, SignalKind.BREAK_DUE.value, SignalKind.BREAK_REMINDER.value,
-             f"break:{channel}:{host}", programme),
+            (signal_id, SignalKind.BREAK_DUE.value, f"break:{channel}:{host}", programme),
         ).fetchone()
         if notice is None:
             return None
-        kind = SignalKind(notice["kind"])
-        if kind == SignalKind.BREAK_REMINDER and not reminder_seconds:
-            return None
         received = notice["delivered_at"]
         if received is None:
-            return kind
-        if kind == SignalKind.BREAK_DUE and reminder_seconds > 0 and now >= received + reminder_seconds:
+            # A pending receipt can still arrive. Only replace a cue known
+            # to have expired or withdrawn by a failed review dispatch.
+            if notice["terminal_error"] in ("superseded", "primary_returned"):
+                return SignalKind.BREAK_DUE
+            return None
+        if reminder_seconds > 0 and now >= received + reminder_seconds:
             return SignalKind.BREAK_REMINDER
         return None
 

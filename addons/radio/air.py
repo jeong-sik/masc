@@ -496,6 +496,14 @@ class AirEngine:
             return specific
         return "cue"
 
+    def _current_fill_call(self, channel: str, host: str, programme: str) -> tuple[str, str, float] | None:
+        # Resolve the current revision once for all the clips in a long break.
+        revision = self.scripts.host_call_key(channel, host, "")
+        return self.store.current_fill_call(
+            channel, programme, self._host_binding(host),
+            lambda clip: f"station_fill:{channel}:{host}:{programme}:{clip}{revision}",
+        )
+
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
         if self.store.mode() != PlaybackMode.LIVE:
@@ -686,14 +694,18 @@ class AirEngine:
                 return False
             if self._covered_handover(ch, row, cur, now):
                 return False
-            if payload.get("reason") == "station_fill" and (
-                    not cur or not cur["is_fill"] or payload.get("segment_id") != cur["id"]):
-                return False
-            if kind == SignalKind.BREAK_REMINDER and payload.get("reason") == "station_fill":
-                if (not st.break_reminder_seconds or self.store.next_queued(ch.id)
+            if payload.get("reason") == "station_fill":
+                if (not cur or not cur["is_fill"] or (row and cur["kind"] == SegmentKind.TRACK)
+                        or self.store.next_queued(ch.id)
                         or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                         or (self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id))):
                     return False
+                if kind == SignalKind.BREAK_REMINDER or payload.get("segment_id") != cur["id"]:
+                    call = self._current_fill_call(ch.id, host, payload.get("programme_key", ""))
+                    if not call or call[1] != payload.get("fill_call_id", sig["id"]):
+                        return False
+                    if kind == SignalKind.BREAK_REMINDER and not st.break_reminder_seconds:
+                        return False
             if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
                 return False
             return not self.next_break(ch, now)["script_ready"]
@@ -2027,14 +2039,26 @@ class AirEngine:
         in_fill = (cur is not None and cur["is_fill"]
                    and (cur["kind"] == SegmentKind.SPOT or not shift_row))
         previous_call = self._last_idle_call.get(ch.id)
+        restored = False
+        if (in_fill and active_host and not previous_call and ch.id not in self._host_silent_since
+                and not has_queued and not has_open_panel and not panel_just_closed):
+            saved = self._current_fill_call(ch.id, active_host, key)
+            if saved:
+                clip, original, sent = saved
+                previous_call = (f"station_fill:{ch.id}:{active_host}:{key}:{clip}", original)
+                self._last_idle_call[ch.id] = previous_call
+                self._host_silent_since[ch.id] = (active_host, key, sent)
+                self._pending_wake_at[(ch.id, active_host)] = (slot_start, sent)
+                restored = True
         # Revisit delivery on a clip boundary, without resetting standby or
         # treating a Patchbay receipt as the presenter's return to the mic.
         call_kind = None
         if cur is None or (in_fill and ch.id not in self._host_silent_since):
             call_kind = SignalKind.BREAK_DUE
-        elif in_fill and started_fill and previous_call and active_host:
+        elif in_fill and (started_fill or restored) and previous_call and active_host:
             call_kind = self.store.next_fill_call(
-                previous_call[1], ch.id, active_host, key, now=now, reminder_seconds=st.break_reminder_seconds,
+                previous_call[1], ch.id, active_host, key, now=cur["started_at"],
+                reminder_seconds=st.break_reminder_seconds,
             )
         if call_kind is not None and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
@@ -2042,7 +2066,8 @@ class AirEngine:
                 reason = "station_fill" if in_fill else "idle"
                 episode = cur["id"] if in_fill else int(now // 60)
                 ikey = f"{reason}:{ch.id}:{active_host}:{key}:{episode}"
-                if not previous_call or previous_call[0] != ikey:
+                reminder = call_kind == SignalKind.BREAK_REMINDER
+                if reminder or restored or not previous_call or previous_call[0] != ikey:
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     if not in_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
@@ -2054,13 +2079,16 @@ class AirEngine:
                             **break_context,
                             "reason": reason,
                             **({"segment_id": cur["id"]} if in_fill else {}),
+                            **({"fill_call_id": previous_call[1]} if reminder else {}),
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
-                        dedup_key=self.scripts.host_call_key(ch.id, active_host, ikey),
+                        dedup_key=(f"fill-reminder:{previous_call[1]}" if reminder
+                                   else self.scripts.host_call_key(ch.id, active_host, ikey)),
                         coalesce_key=None if in_fill else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
-                    self._last_idle_call[ch.id] = (ikey, signal_id)
+                    if not reminder:
+                        self._last_idle_call[ch.id] = (ikey, signal_id)
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         silent_info = self._host_silent_since.get(ch.id)

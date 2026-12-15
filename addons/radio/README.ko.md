@@ -209,6 +209,17 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 진행자 음성이 준비됐는지 알려 줍니다. 음악 중 다음 멘트가 준비되면 `next_cue_at`에서
 곡 종료와 교대 예고 중 먼저 오는 시각을 확인할 수 있습니다.
 
+`channel.pending_request_count`에는 지난 회차의 미처리 사연도 포함됩니다.
+`next_break.request_holds_fill`이 참이면 신청을 기다리거나 답변을 준비하고 있어 방송국의
+예비 편성보다 우선합니다. `listener_request`는 그중 진행자가 확인할 신청이 있을 때 뜹니다.
+대기열에 답변까지 올라갔다면 진행자에게는 다음 멘트 준비 상태가 보일 수 있습니다.
+이 수치와 표시만으로 다음 곡이 신청곡인지 판단할 수는 없습니다.
+
+한 곡씩 예약하는 생방송에서 검수나 수정 중인 곡은 그 원고 자체로 자리를 차지합니다.
+현재 원고의 `radio_scripts.song_reservation`이 `presenter_pick`이면 진행자 선곡,
+`listener_request`이면 신청에 연결한 선곡입니다. 검수할 순서라면 다른 사연을 보존한 채
+이 원고를 검토하세요.
+
 ### 지난번에 고친 말을 다음 원고에 살리기
 
 진행자는 `radio_status`의 `my_active_shift.last_script_edit`를, 패널은

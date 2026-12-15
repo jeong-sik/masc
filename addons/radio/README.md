@@ -721,12 +721,21 @@ During music with a ready line, `next_cue_at` is the earlier of track end
 and the handover cue, in Unix seconds. Otherwise it is null. A listener
 request, guest question or change of programme can change this snapshot.
 
+`channel.pending_request_count` includes older requests that still need attention.
+`next_break.request_holds_fill` follows the station's actual wait window, including
+replies in progress or queued. The `listener_request` cue is for an outstanding
+request with priority. A queued answer can leave the microphone ready.
+Neither the count nor the cue identifies which song is booked.
+
 For a live request show, set `one_song_ahead = true` in `[station]` after
 upgrading the worker and receiver. The default is false. When enabled,
 `radio_status.channel.next_break.song_reserved` covers the next song in
 review, revision, or the queue on this channel. A transient catalog or
 programme change holds the spot until the clock retires it. An approval
 receipt confirms the booking. It does not ask for another pick.
+In live mode the current song draft in review or revision identifies its
+own reservation in `radio_scripts.song_reservation` as `presenter_pick` or
+`listener_request`. An editor can review that song while older mail waits.
 When the song starts or the booking is withdrawn, check requests and the
 latest conversation before choosing again. A refusal with
 `next_song_reserved` leaves the listener request pending. Live speech,

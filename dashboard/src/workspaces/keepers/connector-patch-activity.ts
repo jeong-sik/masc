@@ -115,9 +115,10 @@ function patchActivity(data: Snapshot): Observation {
 
 // Mounted only in the authorized timeline, keyed by observer and session.
 // Paged channel and tool reads never trigger another snapshot.
-export function useConnectorPatchActivity() {
-  const [read, setRead] = useState<PatchRead>({ kind: 'loading' })
-  const refresh = useCallback(() => setRead({ kind: 'loading' }), [])
+export function useConnectorPatchActivity(enabled = true) {
+  const initial: PatchRead = enabled ? { kind: 'loading' } : { kind: 'ready', value: { rows: [], issue: null } }
+  const [read, setRead] = useState<PatchRead>(initial)
+  const refresh = useCallback(() => { if (enabled) setRead({ kind: 'loading' }) }, [enabled])
   useEffect(() => {
     if (read.kind !== 'loading') return
     const epoch = currentSessionEpoch()

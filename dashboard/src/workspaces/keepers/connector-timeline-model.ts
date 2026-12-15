@@ -1,3 +1,4 @@
+import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
 import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { canAccessKeeperPrivateContent } from './keeper-access'
@@ -27,7 +28,14 @@ export function timelineSources(
   return result
 }
 
+// The personal summary cannot be passed to the raw result inspector.
+export interface TimelineCallSummary extends Omit<TimelineCall, 'entry' | 'summary'> {
+  readonly summary: true
+  readonly entry: Pick<KeeperToolCallEntry, 'ts' | 'tool' | 'keeper'> & { readonly duration_ms: number | null }
+}
+
 export interface TimelineCall {
+  readonly summary?: false
   readonly flow: 'tool'
   readonly id: string
   readonly entry: KeeperToolCallEntry
@@ -85,11 +93,12 @@ export interface TimelinePatch {
   readonly search: string
 }
 
-export type TimelineRow = TimelineReceipt | TimelineCall | TimelinePatch
+export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | TimelineDecision
 export type TimelineOutcome = TimelineRow['outcome']
 
 export function rowKeeper(row: TimelineRow): string | null {
   switch (row.flow) {
+    case 'decision': return row.keeper
     case 'tool': return row.entry.keeper
     case 'in':
     case 'out': return row.receipt.keeper
@@ -99,6 +108,7 @@ export function rowKeeper(row: TimelineRow): string | null {
 
 function operationKey(row: TimelineRow) {
   switch (row.flow) {
+    case 'decision': return null
     case 'tool': return row.operationKey ?? row.entry.tool
     case 'in':
     case 'out': return 'receipt:' + row.receipt.kind
@@ -110,6 +120,7 @@ function operationKey(row: TimelineRow) {
 
 function timestamp(row: TimelineRow) {
   switch (row.flow) {
+    case 'decision': return row.ts ?? Number.NaN
     case 'tool': return row.entry.ts
     case 'in':
     case 'out': return row.receipt.ts
@@ -145,14 +156,20 @@ export function normalizeActivity(text: string) {
   return text.normalize('NFC').toLowerCase().replaceAll(/[\s._-]/g, '')
 }
 
+export function matchedService(source: TimelineSource, tool: string) {
+  // A longer provider id wins when names share an underscore boundary.
+  return source.connections.reduce<IdentityConnection | undefined>((best, current) =>
+    current.providerId && tool.startsWith(current.providerId + '_')
+      && (!best || current.providerId.length > best.providerId.length) ? current : best, undefined)
+}
+
 export function connectorCalls(source: TimelineSource, entries: readonly KeeperToolCallEntry[]): TimelineCall[] {
   const rows: TimelineCall[] = []
   // Keeper_identity_tools.model_tool_name is provider_id + '_' + remote_name.
   // A connection without a template still gets its recorded output, never a guessed renderer.
-  const providers = [...source.connections].sort((a, b) => b.providerId.length - a.providerId.length)
   entries.forEach((entry, index) => {
     if (entry.keeper !== source.name || entry.record_kind !== 'tool_call') return
-    const connection = providers.find(c => c.providerId && entry.tool.startsWith(c.providerId + '_'))
+    const connection = matchedService(source, entry.tool)
     if (!connection) return
     const remote = entry.tool.slice(connection.providerId.length + 1).trim()
     if (!remote) return
@@ -214,7 +231,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   // The clock is a facet of the current selection. Keep its other hours
   // visible while narrowing the list, including midnight (0).
   const hours = Array<number>(24).fill(0)
-  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0 }
+  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0, decision: 0 }
   let total = 0
   let hiddenPatches = 0
   for (const row of rows) {

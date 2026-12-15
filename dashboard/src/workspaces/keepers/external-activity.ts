@@ -199,7 +199,7 @@ function firstPage(webhooks: WebhookVisibility): History {
 
 // Mounted under the account, observer and roster ownership key. The external
 // reader is independent of all per-Keeper tool queues and result pages.
-export function useExternalActivity(webhooks: WebhookVisibility = 'all') {
+export function useExternalActivity(webhooks: WebhookVisibility = 'all', personal = false) {
   const [history, setHistory] = useState<History>(() => firstPage(webhooks))
   // A cursor belongs to the view that produced it. Reset only receipt pages,
   // without restarting any of the tool and patch reads.
@@ -213,7 +213,7 @@ export function useExternalActivity(webhooks: WebhookVisibility = 'all') {
     const params = new URLSearchParams()
     if (webhooks !== 'all') params.set('webhooks', webhooks)
     if (pending.before) params.set('before', pending.before)
-    const path = '/api/v1/external-activity' + (params.size ? '?' + params.toString() : '')
+    const path = (personal ? '/api/v1/external-activity/mine' : '/api/v1/external-activity') + (params.size ? '?' + params.toString() : '')
     const failed = () => {
       if (current()) setHistory(old => old.pending !== pending ? old : { ...old, pending: null, failed: pending })
     }
@@ -234,7 +234,7 @@ export function useExternalActivity(webhooks: WebhookVisibility = 'all') {
         })
       }, failed)
     return () => controller.abort()
-  }, [pending, webhooks])
+  }, [pending, webhooks, personal])
 
   const refresh = useCallback(() => setHistory(firstPage(webhooks)), [webhooks])
   const requestMore = useCallback(() => setHistory(old => {

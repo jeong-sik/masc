@@ -349,108 +349,113 @@ export function fetchDashboardGate(
     const raw = await get<Record<string, unknown>>(`/api/v1/dashboard/gate${query}`, {
       signal: opts?.signal,
     })
-    const approvalQueueState = normalizeApprovalQueueState(raw.approval_queue_state)
-    let approvalQueue: KeeperApprovalQueueItem[] | null
-    const approvalQueueViolations: KeeperApprovalQueueRowViolation[] = []
-    const recentResolvedViolations: KeeperResolvedApprovalRowViolation[] = []
-    if (approvalQueueState.state === 'unavailable') {
-      if (raw.approval_queue !== null) {
-        return gateSnapshotProtocolDrift('unavailable approval_queue must be null')
-      }
-      approvalQueue = null
-    } else {
-      if (!Array.isArray(raw.approval_queue)) {
-        return gateSnapshotProtocolDrift('ready approval_queue must be an array')
-      }
-      // Preserve the exact valid rows and expose every invalid row as a typed
-      // violation with the identity fields that can be decoded safely.
-      const accepted: KeeperApprovalQueueItem[] = []
-      raw.approval_queue.forEach((item, index) => {
-        const normalized = normalizeKeeperApprovalQueueItem(item)
-        if (normalized !== null) {
-          accepted.push(normalized)
-          return
-        }
-        const record = isRecord(item) ? item : undefined
-        approvalQueueViolations.push({
-          index,
-          id: record ? asNullableString(record.id) : null,
-          keeper_name: record ? asNullableString(record.keeper_name) : null,
-          tool_name: record ? asNullableString(record.tool_name) : null,
-        })
-      })
-      approvalQueue = accepted
-    }
-    const recentResolvedState = normalizeKeeperResolvedApprovalState(raw.recent_resolved_state)
-    let recentResolved: KeeperResolvedApprovalItem[] | null
-    let recentResolvedPage: KeeperResolvedApprovalPage | null
-    if (recentResolvedState.state === 'unavailable') {
-      if (raw.recent_resolved !== null || raw.recent_resolved_page !== null) {
-        return gateSnapshotProtocolDrift('unavailable resolved history must use null rows and page')
-      }
-      recentResolved = null
-      recentResolvedPage = null
-    } else {
-      if (!Array.isArray(raw.recent_resolved)) {
-        return gateSnapshotProtocolDrift('ready recent_resolved must be an array')
-      }
-      // Preserve the exact valid rows and expose every invalid row as a typed
-      // violation, the way approval_queue already does (#26094).  One
-      // undecodable history row must not blind the operator to the open-Gate
-      // count (#31695).
-      const accepted: KeeperResolvedApprovalItem[] = []
-      const sentRowCount = raw.recent_resolved.length
-      raw.recent_resolved.forEach((item, index) => {
-        const normalized = normalizeKeeperResolvedApprovalItem(item)
-        if (normalized !== null) {
-          accepted.push(normalized)
-          return
-        }
-        const record = isRecord(item) ? item : undefined
-        recentResolvedViolations.push({
-          index,
-          id: record ? asNullableString(record.id) : null,
-          keeper_name: record ? asNullableString(record.keeper_name) : null,
-          tool_name: record ? asNullableString(record.tool_name) : null,
-        })
-      })
-      recentResolved = accepted
-      recentResolvedPage = normalizeKeeperResolvedApprovalPage(raw.recent_resolved_page)
-      if (recentResolvedPage === null) {
-        return gateSnapshotProtocolDrift('ready recent_resolved_page is invalid')
-      }
-      // [returned] is the server's count of rows it emitted, so it is compared
-      // against what arrived — not against what this client could decode.
-      if (recentResolvedPage.returned !== sentRowCount) {
-        return gateSnapshotProtocolDrift('recent_resolved_page.returned does not match row count')
-      }
-    }
-    const approvalRulesState = normalizeApprovalRulesState(raw.approval_rules_state)
-    if (!Array.isArray(raw.approval_rules)) {
-      return gateSnapshotProtocolDrift('approval_rules must be an array')
-    }
-    const approvalRules = raw.approval_rules.map(item => normalizeKeeperApprovalRule(item))
-    if (approvalRules.some(rule => rule === null)) {
-      return gateSnapshotProtocolDrift('approval_rules contains an invalid rule')
-    }
-    if (approvalRulesState.state === 'unavailable' && approvalRules.length !== 0) {
-      return gateSnapshotProtocolDrift('unavailable approval_rules must be empty')
-    }
-    return {
-      generated_at: asNullableIsoTimestamp(raw.generated_at) ?? undefined,
-      note: typeof raw.note === 'string' && raw.note.trim() !== '' ? raw.note.trim() : undefined,
-      approval_queue: approvalQueue,
-      approval_queue_state: approvalQueueState,
-      approval_queue_violations: approvalQueueViolations,
-      recent_resolved_violations: recentResolvedViolations,
-      recent_resolved: recentResolved,
-      recent_resolved_page: recentResolvedPage,
-      recent_resolved_state: recentResolvedState,
-      approval_rules: approvalRules as KeeperApprovalRule[],
-      approval_rules_state: approvalRulesState,
-      hitl: normalizeHitlStatus(raw.hitl),
-    }
+    return normalizeDashboardGate(raw)
   })
+}
+
+export function normalizeDashboardGate(raw: unknown): DashboardGateResponse {
+  if (!isRecord(raw)) return gateSnapshotProtocolDrift('snapshot is not an object')
+  const approvalQueueState = normalizeApprovalQueueState(raw.approval_queue_state)
+  let approvalQueue: KeeperApprovalQueueItem[] | null
+  const approvalQueueViolations: KeeperApprovalQueueRowViolation[] = []
+  const recentResolvedViolations: KeeperResolvedApprovalRowViolation[] = []
+  if (approvalQueueState.state === 'unavailable') {
+    if (raw.approval_queue !== null) {
+      return gateSnapshotProtocolDrift('unavailable approval_queue must be null')
+    }
+    approvalQueue = null
+  } else {
+    if (!Array.isArray(raw.approval_queue)) {
+      return gateSnapshotProtocolDrift('ready approval_queue must be an array')
+    }
+    // Preserve the exact valid rows and expose every invalid row as a typed
+    // violation with the identity fields that can be decoded safely.
+    const accepted: KeeperApprovalQueueItem[] = []
+    raw.approval_queue.forEach((item, index) => {
+      const normalized = normalizeKeeperApprovalQueueItem(item)
+      if (normalized !== null) {
+        accepted.push(normalized)
+        return
+      }
+      const record = isRecord(item) ? item : undefined
+      approvalQueueViolations.push({
+        index,
+        id: record ? asNullableString(record.id) : null,
+        keeper_name: record ? asNullableString(record.keeper_name) : null,
+        tool_name: record ? asNullableString(record.tool_name) : null,
+      })
+    })
+    approvalQueue = accepted
+  }
+  const recentResolvedState = normalizeKeeperResolvedApprovalState(raw.recent_resolved_state)
+  let recentResolved: KeeperResolvedApprovalItem[] | null
+  let recentResolvedPage: KeeperResolvedApprovalPage | null
+  if (recentResolvedState.state === 'unavailable') {
+    if (raw.recent_resolved !== null || raw.recent_resolved_page !== null) {
+      return gateSnapshotProtocolDrift('unavailable resolved history must use null rows and page')
+    }
+    recentResolved = null
+    recentResolvedPage = null
+  } else {
+    if (!Array.isArray(raw.recent_resolved)) {
+      return gateSnapshotProtocolDrift('ready recent_resolved must be an array')
+    }
+    // Preserve the exact valid rows and expose every invalid row as a typed
+    // violation, the way approval_queue already does (#26094).  One
+    // undecodable history row must not blind the operator to the open-Gate
+    // count (#31695).
+    const accepted: KeeperResolvedApprovalItem[] = []
+    const sentRowCount = raw.recent_resolved.length
+    raw.recent_resolved.forEach((item, index) => {
+      const normalized = normalizeKeeperResolvedApprovalItem(item)
+      if (normalized !== null) {
+        accepted.push(normalized)
+        return
+      }
+      const record = isRecord(item) ? item : undefined
+      recentResolvedViolations.push({
+        index,
+        id: record ? asNullableString(record.id) : null,
+        keeper_name: record ? asNullableString(record.keeper_name) : null,
+        tool_name: record ? asNullableString(record.tool_name) : null,
+      })
+    })
+    recentResolved = accepted
+    recentResolvedPage = normalizeKeeperResolvedApprovalPage(raw.recent_resolved_page)
+    if (recentResolvedPage === null) {
+      return gateSnapshotProtocolDrift('ready recent_resolved_page is invalid')
+    }
+    // [returned] is the server's count of rows it emitted, so it is compared
+    // against what arrived — not against what this client could decode.
+    if (recentResolvedPage.returned !== sentRowCount) {
+      return gateSnapshotProtocolDrift('recent_resolved_page.returned does not match row count')
+    }
+  }
+  const approvalRulesState = normalizeApprovalRulesState(raw.approval_rules_state)
+  if (!Array.isArray(raw.approval_rules)) {
+    return gateSnapshotProtocolDrift('approval_rules must be an array')
+  }
+  const approvalRules = raw.approval_rules.map(item => normalizeKeeperApprovalRule(item))
+  if (approvalRules.some(rule => rule === null)) {
+    return gateSnapshotProtocolDrift('approval_rules contains an invalid rule')
+  }
+  if (approvalRulesState.state === 'unavailable' && approvalRules.length !== 0) {
+    return gateSnapshotProtocolDrift('unavailable approval_rules must be empty')
+  }
+  return {
+    generated_at: asNullableIsoTimestamp(raw.generated_at) ?? undefined,
+    note: typeof raw.note === 'string' && raw.note.trim() !== '' ? raw.note.trim() : undefined,
+    approval_queue: approvalQueue,
+    approval_queue_state: approvalQueueState,
+    approval_queue_violations: approvalQueueViolations,
+    recent_resolved_violations: recentResolvedViolations,
+    recent_resolved: recentResolved,
+    recent_resolved_page: recentResolvedPage,
+    recent_resolved_state: recentResolvedState,
+    approval_rules: approvalRules as KeeperApprovalRule[],
+    approval_rules_state: approvalRulesState,
+    hitl: normalizeHitlStatus(raw.hitl),
+  }
 }
 
 export type GateApprovalResolution =

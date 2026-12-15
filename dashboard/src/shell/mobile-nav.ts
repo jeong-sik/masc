@@ -14,7 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
-import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../core/auth'
+import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
@@ -76,7 +76,7 @@ export function MobileNav(): ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [moreOpen])
 
-  const timelineActive = canAccessAdmin(session) && isKeeperTimeline(route)
+  const timelineActive = canAccessMemberWorkspace(session) && isKeeperTimeline(route)
   const inMore = timelineActive || MOBILE_MORE_WORKSPACES.includes(route.workspace)
 
   return html`
@@ -128,7 +128,7 @@ export function MobileNav(): ReactElement {
               </button>
             `
           })}
-          ${canAccessAdmin(session) && html`<${ConnectorTimelineLink} placement="more" active=${timelineActive} />`}
+          ${canAccessMemberWorkspace(session) && html`<${ConnectorTimelineLink} placement="more" active=${timelineActive} />`}
         </div>
 
         <div className="ap-more-tools">

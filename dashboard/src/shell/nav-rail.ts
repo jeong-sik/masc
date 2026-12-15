@@ -15,7 +15,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../core/auth'
+import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   FOOTER_NAV,
@@ -113,7 +113,7 @@ export function NavRail(): ReactElement {
   const expanded = railExpanded.value
   const route = currentRoute.value
   const session = authSession.value
-  const timelineActive = canAccessAdmin(session) && isKeeperTimeline(route)
+  const timelineActive = canAccessMemberWorkspace(session) && isKeeperTimeline(route)
   const pending = inboxPendingCount.value
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
   const workBadge = formatInboxBadge(pending, pendingUnchecked)
@@ -169,7 +169,7 @@ export function NavRail(): ReactElement {
             workBadgeLabel,
             isRouteLockedForSession(item.access, session),
           )
-          if (item.id !== 'keepers' || !canAccessAdmin(session)) return [link]
+          if (item.id !== 'keepers' || !canAccessMemberWorkspace(session)) return [link]
           return [link, html`
             <${ConnectorTimelineLink} key="keeper-connectors" placement=${expanded ? 'rail' : 'compact'} active=${timelineActive} />
           `]

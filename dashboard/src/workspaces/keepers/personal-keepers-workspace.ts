@@ -45,7 +45,7 @@ import {
 } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import {
-  KEEPER_ENTITY_TAB_LABELS,
+  KEEPER_ENTITY_TAB_LABELS, KEEPER_TIMELINE,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
@@ -567,6 +567,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             </button>
           </div>
 
+          <button type="button" className="btn-ghost btn-compact"
+            onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}>${KEEPER_TIMELINE.label}</button>
           <div className="kp-roster-note" data-testid="ma-roster-role">
             <span className="kp-pill" data-tone="info">${session.role}</span>
           </div>

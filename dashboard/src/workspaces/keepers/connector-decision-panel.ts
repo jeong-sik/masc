@@ -1,0 +1,160 @@
+import { useId, useState, type ChangeEvent } from 'react'
+import { Check, CheckCircle2, ChevronRight, Send, X } from 'lucide-react'
+import { html } from '../../lib/html'
+import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
+import { entityPath, ROUTE } from '../../routes/paths'
+import { ApprovalInputPreview } from '../work/approval-input-preview'
+import type { TimelineAsk } from './connector-questions'
+import type { TimelineDecision } from './connector-decision-model'
+import type { Answer, DecisionControls } from './connector-decision-read'
+import './connector-decision-panel.css'
+
+type Props = { row: TimelineDecision; controls: DecisionControls }
+const format = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' })
+function when(seconds: number) {
+  const time = new Date(seconds * 1000)
+  return Number.isFinite(time.getTime()) ? format.format(time) : '시각 미기록'
+}
+
+function Question({ question: q, response, update, readonly }: {
+  question: TimelineAsk['questions'][number]
+  response?: Answer
+  update: (next?: Answer) => void
+  readonly: boolean
+}) {
+  const inputId = useId()
+  const chosen = response?.kind === 'chose' ? response.choice_ids : []
+  const multiple = q.mode === 'MULTI'
+  return html`<fieldset className="ct-question">
+    <legend>${q.header} <small>${multiple ? '복수 선택' : '단일 선택'}</small></legend>
+    <${MarkdownContent} text=${q.prompt} class="ct-prose" />
+    <div className="ct-answers">
+      ${q.choices.map(c => {
+        const active = chosen.includes(c.choiceId)
+        const choose = () => {
+          const next = active ? chosen.filter(id => id !== c.choiceId)
+            : multiple ? [...chosen, c.choiceId] : [c.choiceId]
+          update(next.length ? { kind: 'chose', choice_ids: next } : undefined)
+        }
+        return html`<div className="ct-answer" key=${c.choiceId} data-active=${active}>
+          <button type="button" disabled=${readonly} aria-pressed=${active} onClick=${choose}>
+            <span className="ct-check" data-multiple=${multiple}>${active && html`<${Check} size=${13} aria-hidden="true" />`}</span>
+            <bdi>${c.label}</bdi>
+          </button>
+          ${c.description && html`<${MarkdownContent} text=${c.description} class="ct-choice-description" />`}
+        </div>`
+      })}
+    </div>
+    ${!readonly && html`<div className="ct-write">
+      ${q.freeText.allowed && html`<label htmlFor=${inputId}>직접 입력
+        <textarea id=${inputId} rows=${2} placeholder=${q.freeText.hint ?? '선택지 대신 보낼 답변'}
+          value=${response?.kind === 'wrote' ? response.text : ''}
+          onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => update(e.currentTarget.value
+            ? { kind: 'wrote', text: e.currentTarget.value } : undefined)} />
+      </label>`}
+      <button className="ct-skip" type="button" aria-pressed=${response?.kind === 'skipped'}
+        onClick=${() => update(response?.kind === 'skipped' ? undefined : { kind: 'skipped' })}>건너뛰기</button>
+    </div>`}
+  </fieldset>`
+}
+
+function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
+  const draft = controls.drafts.get(row.id)
+  const replies = draft?.at === ask.askedAt ? draft.replies : new Map<string, Answer>()
+  const res = ask.resolution
+  const writable = controls.canWrite(row)
+  const answers = ask.questions.flatMap<{ question_id: string; response: Answer }>(q => {
+    const response = replies.get(q.questionId)
+    if (!response) return []
+    if (response.kind === 'wrote') {
+      if (!q.freeText.allowed || !response.text.trim()) return []
+      return [{ question_id: q.questionId, response: { kind: 'wrote' as const, text: response.text.trim() } }]
+    }
+    if (response.kind === 'chose' && (!response.choice_ids.length || (!response.choice_ids.every(id =>
+      q.choices.some(choice => choice.choiceId === id))) || (q.mode === 'SINGLE' && response.choice_ids.length !== 1))) return []
+    return [{ question_id: q.questionId, response }]
+  })
+  const body = html`<div className="ct-questions">
+    ${ask.context && html`<${MarkdownContent} class="ct-context" text=${ask.context} />`}
+    ${ask.questions.map(q => html`<${Question} key=${q.questionId} question=${q} readonly=${!writable}
+      response=${res.__typename === 'KeeperAskOpen' ? replies.get(q.questionId) : undefined}
+      update=${(next?: Answer) => controls.answer(row.id, ask.askedAt, q.questionId, next)} />`)}
+  </div>`
+  if (res.__typename !== 'KeeperAskOpen') {
+    return html`<details>
+      <summary>${when(ask.askedAt)} 요청 · ${res.__typename === 'KeeperAskAnswered'
+        ? `${res.answeredQuestionIds.length}개 답변 기록` : '질문 철회'} · 질문 보기</summary>
+      ${res.__typename === 'KeeperAskWithdrawn' && html`<p>철회 사유 · ${res.reason}</p>`}
+      ${body}
+    </details>`
+  }
+  return html`<fieldset disabled=${!controls.fresh(row) || controls.sending !== null}>
+    ${body}
+    ${writable && html`<div className="ct-submit">
+      <span>${answers.length} / ${ask.questions.length} 응답</span>
+      <button type="button" data-action="send" disabled=${answers.length !== ask.questions.length}
+        onClick=${() => void controls.submit(row, { kind: 'ask', answers })}>
+        <${Send} size=${14} aria-hidden="true" />${controls.sending === row.id ? '기록 중…' : '답변 보내기'}
+      </button>
+    </div>`}
+  </fieldset>`
+}
+
+function Approval({ row, controls }: Props) {
+  const { decision } = row
+  const [reason, setReason] = useState('')
+  if (decision.kind === 'ask') return null
+  if (decision.kind === 'resolved') {
+    const { decision_source, actor, decision_reason, summary_status } = decision.item
+    return html`<div>
+      <strong>${decisionSourceBadge(decision_source)?.label}</strong> ${actor && html`<bdi>${actor}</bdi>`}
+      ${decision_reason && html`<${MarkdownContent} text=${decision_reason} class="ct-prose" />`}
+      ${summary_status.status === 'available' && html`<details><summary>판정 근거</summary>
+        <${MarkdownContent} text=${summary_status.summary.rationale} class="ct-prose" />
+      </details>`}
+    </div>`
+  }
+  const gate = decision.kind === 'gate' ? decision.item : null
+  const tool = decision.kind === 'approval' ? decision.item : null
+  const brief = gate?.summary_status.status === 'available' ? gate.summary_status.summary : null
+  const input = decision.kind === 'gate' ? decision.inputSource : decision.item.args
+  return html`<div>
+    ${gate && html`<strong>${approvalPhaseView(gate.phase).detail}</strong>`}
+    ${tool && html`<small>응답 기한 · ${when(tool.askedAt + tool.timeoutSec)}</small>`}
+    ${[tool?.question, tool?.because, brief?.context_summary, ...brief?.key_questions ?? [], brief?.rationale]
+      .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}
+    ${input && html`<${ApprovalInputPreview} key=${row.id} source=${input} label="요청 인자" testId="ct-tool-args" />`}
+    ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
+    ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>
+      ${gate && html`<label>거절 사유
+        <input type="text" placeholder="거절 시 필수" value=${reason}
+          onChange=${(e: ChangeEvent<HTMLInputElement>) => setReason(e.currentTarget.value)} /></label>`}
+      <button type="button" data-action="deny" disabled=${!!gate && !reason.trim()}
+        onClick=${() => void controls.submit(row, gate ? { kind: 'gate', decision: 'reject', reason: reason.trim() }
+          : { kind: 'approval', decision: 'deny' })}><${X} size=${15} aria-hidden="true" />거절</button>
+      <button type="button" data-action="allow"
+        onClick=${() => void controls.submit(row, { kind: decision.kind, decision: 'approve' })}>
+        <${CheckCircle2} size=${15} aria-hidden="true" />이번만 승인</button>
+    </fieldset>`}
+  </div>`
+}
+
+export function DecisionPanel({ row, controls }: Props) {
+  const { decision } = row
+  const taskId = row.scopes.find(scope => scope.group === 'task')?.label
+  const goalId = decision.kind === 'ask' ? decision.item.goalId : decision.kind !== 'approval' ? decision.item.goal_id : null
+  const inbox = decision.kind === 'ask' ? entityPath(ROUTE.workInbox, row.requestId) : ROUTE.workInbox
+  return html`<div className="ct-content ct-decision" data-state=${row.outcome}>
+    ${decision.kind === 'ask'
+      ? html`<${Ask} row=${row} ask=${decision.item} controls=${controls} />`
+      : html`<${Approval} row=${row} controls=${controls} />`}
+    <div className="ct-decision-meta">
+      ${row.outcome === 'waiting' && !controls.canWrite(row) && html`<span>읽기 전용</span>`}
+      ${taskId && html`<a href=${'#' + entityPath(ROUTE.workTasks, taskId)}>Task 열기</a>`}
+      ${goalId && html`<a href=${'#' + entityPath(ROUTE.workGoals, goalId)}>Goal 열기</a>`}
+      <code>${row.requestId}</code>
+      ${row.outcome === 'waiting' && html`<a href=${'#' + inbox}>Inbox <${ChevronRight} size=${13} aria-hidden="true" /></a>`}
+    </div>
+  </div>`
+}

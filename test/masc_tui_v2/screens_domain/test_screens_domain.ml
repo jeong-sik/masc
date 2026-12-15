@@ -3380,33 +3380,57 @@ let test_wave2_tools_artifacts_board_renders () =
     match
       Wire_runtime.decode_tools_dashboard ~observed_at:now_mono
         (Yojson.Safe.from_string
-           {|{
-             "tool_inventory": {
-               "count": 2,
+           {|{"data":{"dashboardTools":{
+               "__typename": "DashboardToolsReady",
+               "totalCalls": 99,
+               "distinctToolsCalled": 1,
+               "registeredCount": 2,
                "tools": [
-                 { "name": "masc_board_post", "public_names": ["board_post"],
-                   "description": "Post to board", "surfaces": ["keeper", "mcp"],
-                   "direct_call_allowed": true, "visibility": "default" },
-                 { "name": "keeper_memory_search", "public_names": [],
-                   "description": "Search memory", "surfaces": ["keeper"],
-                   "direct_call_allowed": true, "visibility": "default" }
-               ]
-             },
-             "tool_usage": {
-               "registered_count": 2, "distinct_tools_called": 1, "total_calls": 99,
-               "by_tool": [
-                 { "name": "masc_board_post", "public_names": ["board_post"],
-                   "call_count": 99, "success_count": 98, "failure_count": 1, "p95_ms": 45.0 }
-               ]
-             },
-             "effective_keeper_surface": {
-               "status": "available", "keeper_name": "e-masc-the-leader",
-               "runtime_id": "claude-sonnet-4", "tool_delivery": "direct",
-               "tool_surface_bytes": 6400, "skill_tool_surface_bytes": 800,
-               "skill_discovery_bytes": 200, "skill_body_bytes": 400,
-               "tools": [{ "name": "masc_board_post", "origin": "builtin" }]
-             }
-           }|})
+                 { "name": "masc_board_post",
+                   "description": "Post to board",
+                   "directCallAllowed": true,
+                   "visibility": "default",
+                   "requiredPermission": null,
+                   "domain": null,
+                   "family": null,
+                   "surfaces": ["keeper", "mcp"],
+                   "docRefs": [] },
+                 { "name": "keeper_memory_search",
+                   "description": "Search memory",
+                   "directCallAllowed": true,
+                   "visibility": "default",
+                   "requiredPermission": null,
+                   "domain": null,
+                   "family": null,
+                   "surfaces": ["keeper"],
+                   "docRefs": [] }
+               ],
+               "usageByTool": [
+                 { "name": "masc_board_post",
+                   "publicNames": ["board_post"],
+                   "callCount": 99,
+                   "deferredCount": 0,
+                   "failureCount": 1,
+                   "p95Ms": 45.0 }
+               ],
+               "neverCalled": [],
+               "effectiveKeeperSurface": {
+                 "__typename": "DashboardEffectiveKeeperSurfaceAvailable",
+                 "keeperName": "e-masc-the-leader",
+                 "runtimeId": "claude-sonnet-4",
+                 "toolDelivery": "DELIVERED",
+                 "toolSurfaceBytes": 6400,
+                 "skillToolSurfaceBytes": 800,
+                 "skillDiscoveryBytes": 200,
+                 "skillBodyBytes": 400,
+                 "toolSurfaceSha256": null,
+                 "tools": [{ "name": "masc_board_post", "origin": "DESCRIPTOR" }],
+                 "skillsLeftOut": [],
+                 "laneAddonConflicts": []
+               },
+               "volumeGcSummary": null,
+               "keeperCleanupSummary": null
+             }}}|})
     with
     | Ok d -> d
     | Error e -> Alcotest.fail e

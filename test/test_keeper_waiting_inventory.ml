@@ -1087,10 +1087,11 @@ let save_text path text =
    window. The two providers carry no credential, so each has its own quota
    scope ([Runtime_quota_window.scope_of_credential] falls back to the
    provider id) and one can be spent without the other. *)
-let quota_runtime_toml =
+let quota_runtime_toml_with ~spare =
   {|
 [runtime]
 default = "primary.test_model"
+|} ^ spare ^ {|
 
 [runtime.lanes.quota-lane]
 candidates = [ "primary.test_model", "fallback.test_model" ]
@@ -1123,7 +1124,27 @@ max-concurrent = 1
 |}
 ;;
 
-let with_quota_runtime f =
+let quota_runtime_toml = quota_runtime_toml_with ~spare:""
+
+(* The same Keeper with [runtime].spare naming a lane of a third provider,
+   whose quota scope is its own. *)
+let quota_runtime_toml_with_spare =
+  quota_runtime_toml_with ~spare:{|spare = "reserve"|}
+  ^ {|
+[runtime.lanes.reserve]
+candidates = [ "reserve.test_model" ]
+
+[providers.reserve]
+display-name = "Reserve Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:3"
+
+[reserve.test_model]
+max-concurrent = 1
+|}
+;;
+
+let with_quota_runtime ?(toml = quota_runtime_toml) f =
   let snapshot = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "keeper_waiting_inventory_runtime_" ".toml" in
   Runtime_quota_window.reset_for_testing ();
@@ -1133,7 +1154,7 @@ let with_quota_runtime f =
       Runtime.For_testing.restore snapshot;
       try Sys.remove path with Sys_error _ -> ())
     (fun () ->
-       save_text path quota_runtime_toml;
+       save_text path toml;
        match Runtime.init_default ~config_path:path with
        | Ok () -> f ()
        | Error e -> fail ("Runtime.init_default failed: " ^ e))
@@ -1232,6 +1253,30 @@ let test_quota_spent_needs_every_candidate_and_a_running_keeper () =
   let json = Server_keeper_waiting_inventory.dashboard_json config in
   check int "a Keeper the server does not run does not dispatch" 0
     (List.length (quota_spent_rows json keeper_name))
+;;
+
+(* An operator Keeper's walk goes on into [runtime].spare, so spent own
+   candidates leave a route it still uses; the row comes once the spare
+   candidates are spent too, and lists them with the own ones. *)
+let test_quota_spent_waits_for_the_spare_candidates () =
+  with_workspace
+  @@ fun config ->
+  with_quota_runtime ~toml:quota_runtime_toml_with_spare
+  @@ fun () ->
+  let keeper_name = "quota-keeper" in
+  with_running_keeper config keeper_name
+  @@ fun () ->
+  let now = Unix.gettimeofday () in
+  spend_quota "primary.test_model" ~resets_at:(now +. 3600.);
+  spend_quota "fallback.test_model" ~resets_at:(now +. 3600.);
+  check int "an open spare candidate is a route the Keeper still uses" 0
+    (List.length (quota_spent_rows (Server_keeper_waiting_inventory.dashboard_json config) keeper_name));
+  spend_quota "reserve.test_model" ~resets_at:(now +. 3600.);
+  match quota_spent_rows (Server_keeper_waiting_inventory.dashboard_json config) keeper_name with
+  | [ row ] ->
+    check int "the spare candidate is listed with the own ones" 3
+      (List.length U.(row |> member "detail" |> member "candidates" |> to_list))
+  | rows -> failf "expected one quota spent row, got %d" (List.length rows)
 ;;
 
 let pending_confirm_fixture ()
@@ -1978,6 +2023,8 @@ let () =
             test_every_candidate_spent_waits_for_the_earliest_reset
         ; test_case "quota spent needs every candidate and a running keeper" `Quick
             test_quota_spent_needs_every_candidate_and_a_running_keeper
+        ; test_case "quota spent waits for the spare candidates" `Quick
+            test_quota_spent_waits_for_the_spare_candidates
         ; test_case "corrupt schedule ledger is read_error" `Quick
             test_corrupt_schedule_ledger_is_read_error
         ; test_case "keeper name discovery failure is read_error" `Quick

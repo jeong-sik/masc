@@ -1989,7 +1989,7 @@ let person_runtime_test () =
    so a spare candidate never receives a prompt larger than its window. The
    raw window is compared, so Keepers with different context overrides get the
    same spare candidates. *)
-let lane_walk_in (state : loaded_state) ?keeper_name ~spill lane =
+let lane_walk_in (state : loaded_state) ~person_runtime ?keeper_name ~spill lane =
   match spill, Option.bind state.spare_lane_id (find_declared_lane state.lanes) with
   | Own_assignment_only, (Some _ | None) | Operator_keeper_spill, None ->
     Runtime_lane.own_walk ?keeper_name lane
@@ -2009,7 +2009,7 @@ let lane_walk_in (state : loaded_state) ?keeper_name ~spill lane =
         None
         (Runtime_lane.ordered_candidates lane)
     in
-    (match own_floor, person_runtime_test () with
+    (match own_floor, person_runtime () with
      | None, (Some _ | None) | Some _, None -> Runtime_lane.own_walk ?keeper_name lane
      | Some floor, Some is_person_runtime ->
        Runtime_lane.with_spare ?keeper_name lane ~spare ~admit:(fun runtime_id ->
@@ -2019,7 +2019,9 @@ let lane_walk_in (state : loaded_state) ?keeper_name ~spill lane =
          && not (is_person_runtime runtime_id)))
 ;;
 
-let lane_walk ?keeper_name ~spill lane = lane_walk_in (runtime_state ()) ?keeper_name ~spill lane
+let lane_walk ?keeper_name ~spill lane =
+  lane_walk_in (runtime_state ()) ~person_runtime:person_runtime_test ?keeper_name ~spill lane
+;;
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
@@ -2053,7 +2055,10 @@ type keeper_dispatch_snapshot =
   ; candidates : (string * Runtime_candidate_backpressure.candidate option) list
   }
 
-let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name =
+(* The candidates are those the Keeper's walk calls, spare ones included for
+   an operator Keeper, so an edit of the spare lane or of [\[runtime\].spare]
+   changes the snapshot and wakes a Keeper waiting on it. *)
+let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name ~spill ~person_runtime =
   let route =
     match List.assoc_opt keeper_name state.keeper_assignments with
     | Some route -> Some route
@@ -2062,7 +2067,7 @@ let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name =
   let candidates =
     match Option.map (resolve_host_assignment state) route with
     | Some (`Lane lane) ->
-      Runtime_lane.ordered_candidates_for ~keeper_name lane
+      Runtime_lane.walk_ids (lane_walk_in state ~person_runtime ~keeper_name ~spill lane)
       |> List.map (fun id ->
         ( id
         , Option.map
@@ -2095,10 +2100,13 @@ let keeper_dispatch_snapshot ~keeper_name =
             | None -> []
           in
           { route; candidates }
-        | Some Authz_keeper_state.Operator -> host_keeper_dispatch_snapshot state ~keeper_name
+        | Some Authz_keeper_state.Operator ->
+          host_keeper_dispatch_snapshot state ~keeper_name ~spill:Operator_keeper_spill
+            ~person_runtime:(fun () -> Some (is_registered_person_runtime authz))
         | None -> { route = None; candidates = [] }))
   | Some (Runtime_account_access.Host_tool _) | None ->
-    host_keeper_dispatch_snapshot state ~keeper_name
+    host_keeper_dispatch_snapshot state ~keeper_name ~spill:(spill_of_keeper ~keeper_name)
+      ~person_runtime:person_runtime_test
 ;;
 
 let same_keeper_dispatch left right =

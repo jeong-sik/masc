@@ -26,9 +26,14 @@ let receipt_route (meta : Keeper_meta_contract.keeper_meta) =
     | `Missing -> Route_cannot_consume
     | `Unavailable missing -> Route_catalog_unavailable missing
     | `Lane lane ->
-      (* Dispatch may reorder candidates after quota/auth failure. Every
+      (* Dispatch may reorder candidates after quota/auth failure, and an
+         operator Keeper's walk goes on into its spare candidates. Every
          reachable owner must be able to consume the receipt. *)
-      match Runtime_lane.ordered_candidates lane with
+      match
+        Runtime_lane.walk_ids
+          (Runtime.lane_walk ~keeper_name:meta.name
+             ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name) lane)
+      with
       | _ :: _ as candidates when List.for_all candidate_can_consume candidates -> Route_ready
       | [] | _ :: _ -> Route_cannot_consume
 

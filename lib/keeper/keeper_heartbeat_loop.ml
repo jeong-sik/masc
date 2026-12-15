@@ -315,17 +315,21 @@ module Deferred_lane_slot = struct
     | Error error -> log_store_error slot ~action:"clear" error
   ;;
 
-  (* What the assignment walks now. A restart is also how an operator applies
-     an edited [runtime.toml], so a suffix frozen before the restart may name
-     candidates the lane no longer has. *)
+  (* What the assignment walks now, spare candidates included for an operator
+     Keeper, whose recorded suffix may name them. A restart is also how an
+     operator applies an edited [runtime.toml], so a suffix frozen before the
+     restart may name candidates the walk no longer has. *)
   type lane_now =
     | Lane_candidates of string list
     | Lane_missing
     | Lane_unavailable
 
-  let current_lane assignment_id =
+  let current_lane ~keeper_name assignment_id =
     match Runtime.resolve_assignment assignment_id with
-    | `Lane lane -> Lane_candidates (Runtime_lane.ordered_candidates lane)
+    | `Lane lane ->
+      Lane_candidates
+        (Runtime_lane.walk_ids
+           (Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane))
     | `Missing -> Lane_missing
     | `Unavailable _ -> Lane_unavailable
   ;;
@@ -1957,7 +1961,7 @@ let run_heartbeat_loop
   let shared_context = Agent_core.Context.create () in
   let deferred_runtime_lane_slot =
     Deferred_lane_slot.restore
-      ~lane_now:Deferred_lane_slot.current_lane
+      ~lane_now:(Deferred_lane_slot.current_lane ~keeper_name:m.name)
       ~base_path:ctx.config.base_path
       ~keepers_dir:(Workspace.keepers_runtime_dir ctx.config)
       ~keeper_name:m.name
@@ -2467,6 +2471,7 @@ module For_testing = struct
     | Lane_unavailable
 
   let restore_deferred_lane_slot = Deferred_lane_slot.restore
+  let current_deferred_lane = Deferred_lane_slot.current_lane
   let record_deferred_lane = Deferred_lane_slot.record
   let consume_deferred_lane = Deferred_lane_slot.consume
   let settle_deferred_lane = Deferred_lane_slot.settle

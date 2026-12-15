@@ -45,7 +45,10 @@ let rebase_retry ~keeper_name (retry : Semantic.runtime_retry) =
   | `Missing -> Error "current direct retry assignment is unavailable"
   | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
   | `Lane lane ->
-    (match Runtime_lane.ordered_candidates_for ~keeper_name lane with
+    (match
+       Runtime_lane.walk_ids
+         (Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane)
+     with
      | [] -> Error "current direct retry assignment has no candidates"
      | next_runtime_id :: later_runtime_ids ->
        Semantic.runtime_retry ~not_before:None ~checkpoint:retry.checkpoint
@@ -60,11 +63,15 @@ let restore_retry ~keeper_name (retry : Semantic.runtime_retry) =
     | `Missing -> Error "saved direct retry assignment is unavailable"
     | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
     | `Lane lane ->
-      let declared = Runtime_lane.ordered_candidates lane in
+      let walked =
+        Runtime_lane.walk_ids
+          (Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane)
+      in
       (* The saved suffix names where the resumed walk starts; a candidate the
-         lane no longer declares drops out of it. Keep the surviving suffix's
-         order and deadline; restart cannot reconstruct its live witness. *)
-      match List.filter (fun id -> List.exists (String.equal id) declared)
+         walk no longer calls (spare ones included) drops out of it. Keep the
+         surviving suffix's order and deadline; restart cannot reconstruct its
+         live witness. *)
+      match List.filter (fun id -> List.exists (String.equal id) walked)
           (retry.next_runtime_id :: retry.later_runtime_ids) with
       | [] -> Error "saved direct retry has no remaining candidate in its assignment"
       | next_runtime_id :: later_runtime_ids ->

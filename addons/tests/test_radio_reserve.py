@@ -371,6 +371,60 @@ sha256="{digest}"
         self.assertIsNotNone(self.air.reserve.hint(self.air, "main", self.now))
         return question, signal
 
+    def add_brief_campaign(self, *, expires=30):
+        from datetime import datetime
+        at = int(self.now // 60) * 60
+        minute = datetime.fromtimestamp(at, self.config.station.tz()).minute
+        rule = Rotation("campaign", channels=("main",), minute=minute, start=at - 5, end=at + expires)
+        spot = StationClip("Brief campaign", "C", "campaign.mp3", 12, None, rule)
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3" + bytes(512))
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, spot])
+        self.air.breaks.recent = reel.recent
+
+    async def test_signal_yields_to_new_campaign_when_the_song_would_miss_it(self):
+        await self.history()
+        signal = await self.instrumental_wait()
+        self.assertIn("main", self.air.reserve.prepared)
+        self.add_brief_campaign()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["started_at"] + 13)
+        self.assertEqual((await self.boundary())["title"], "Brief campaign")
+
+    async def test_signal_yields_to_new_campaign_before_panel_even_without_a_song(self):
+        question, signal = await self.panel_instrumental()
+        self.air.reserve.prepared.clear()
+        self.add_brief_campaign()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["started_at"] + 13)
+        self.assertEqual((await self.boundary())["title"], "Brief campaign")
+        self.assertEqual(self.store.next_queued()["id"], question["voice_segment"]["id"])
+
+    async def test_signal_hands_the_beat_to_a_campaign_ahead_of_a_panel_reserve(self):
+        question, signal = await self.panel_instrumental()
+        self.add_brief_campaign()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["started_at"] + 13)
+        self.assertEqual((await self.boundary())["title"], "Brief campaign")
+        self.assertEqual(self.store.next_queued()["id"], question["voice_segment"]["id"])
+
+    async def test_signal_keeps_playing_if_a_campaign_would_expire_at_the_next_beat(self):
+        _, signal = await self.panel_instrumental()
+        self.air.reserve.prepared.clear()
+        # Fits at +9.25, but airing the full clip at +10 would exceed +21.5.
+        self.add_brief_campaign(expires=21.5)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["ends_at"])
+
+    async def test_signal_does_not_cut_for_a_campaign_during_a_listener_hold(self):
+        await self.history()
+        signal = await self.instrumental_wait()
+        self.add_brief_campaign()
+        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["ends_at"])
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+
     async def test_signal_yields_before_the_only_preparation_window_closes(self):
         question, signal = await self.panel_instrumental()
         await self.air.tick()

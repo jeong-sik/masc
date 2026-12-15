@@ -2437,6 +2437,20 @@ class AirEngine:
         return self.music.start(cue, now=now, until=limit, programme=key,
                                 station=st.name, opening_at=start)
 
+    def _booked_music_exit(self, ch, st, key, cut, end, panel_lead):
+        # A reel can change while a signal is playing. A booked spot can
+        # claim the beat even when the song would overrun that same spot.
+        reel = self.breaks
+        if not reel or reel.suspended:
+            return False
+        tz = st.tz()
+        if not any(c.rotation.due_at(cut, tz) is not None for c in reel.short):
+            return False
+        if panel_lead is not None:
+            return panel_lead > 0 and self.reserve.panel_booking(self, ch, cut, panel_lead) is not None
+        return (not self.listener_has_priority(ch, cut, for_fill=True)
+                and self._timed_spot_due(ch, st, cut, end, key))
+
     def _music_exit(self, cur, ch, st, key, now, end, host):
         cue = self.music.library.get(cur["audio_file"])
         if not cue or not playing_at(cur, now) or cur["programme_key"] != key:
@@ -2444,13 +2458,18 @@ class AirEngine:
         head = self.store.next_queued(ch.id)
         if head and not self._matches_programme(head, ch, key, now):
             return
-        waiting = not head or (host is not None and self._panel_lead(ch, st, head, host, key, now, end) > 0)
-        if waiting and (cue.kind is MusicKind.OPENING or ch.id not in self.reserve.prepared):
-            return
+        lead = self._panel_lead(ch, st, head, host, key, now, end) if head and host else 0
         cut = self.music.next_handoff(cur, now)
-        if waiting and not self.reserve.ready_at_cut(self, ch, key, now, cut):
+        if cut >= cur["ends_at"]:
             return
-        if cut < cur["ends_at"] and self.store.end_music_at(cur["id"], cut):
+        if not head or lead > 0:
+            if cue.kind is MusicKind.OPENING:
+                return
+            remaining = lead - (cut - now) if head else None
+            if (not self._booked_music_exit(ch, st, key, cut, end, remaining)
+                    and (ch.id not in self.reserve.prepared or not self.reserve.ready_at_cut(self, ch, key, now, cut))):
+                return
+        if self.store.end_music_at(cur["id"], cut):
             cur["ends_at"] = cut
             if self._next_boundary is None or cut < self._next_boundary:
                 self._next_boundary = cut

@@ -2452,6 +2452,11 @@ let webhook_exports ~config ~access ~reserved ~route =
   Eio_context.run_on_owner_domain (fun () ->
     directed_exports (current_reading ~config ~access) ~reserved ~route)
 
+let webhook_availability ~config ~access ~reserved ~route =
+  Eio_context.run_on_owner_domain (fun () ->
+    Lane_addon_tool_export.webhook_availability route ~reserved
+      (reading_exports (current_reading ~config ~access)))
+
 type tool_execution = {
   export : tool_export;
   installation_id : string option;

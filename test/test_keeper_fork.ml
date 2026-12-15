@@ -638,6 +638,51 @@ let restart_readiness db reopen _ =
   check "dispatch exactly once" (!sends = 1 && ok (S.pending db) = [])
 ;;
 
+let capture_after_station_return ~replacement db _ _ =
+  let old_input, old_question = envelope "old-run" in
+  let old = create db old_input in
+  let next_input, next_question = envelope "new-run" in
+  let unavailable, observed = Promise.create () in
+  let delivered, finish = Promise.create () in
+  let station_ready = ref false in
+  let expected = ref old.id in
+  let prepared = ref [] in
+  let capture (row : S.row) =
+    if not !station_ready then (
+      ignore (Promise.try_resolve observed () : bool);
+      Runner.Not_available)
+    else if row.id = old.id then
+      if replacement then Runner.Refusal "the original radio run ended"
+      else Runner.Question (old_question, "original snapshot")
+    else Runner.Question (next_question, "replacement snapshot")
+  in
+  let prepare (row : S.row) =
+    prepared := row.id :: !prepared;
+    Runner.Proposal (draft row.input.context)
+  in
+  let deliver (row : S.row) ~receipt =
+    if row.id = !expected then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture} in
+      Promise.await unavailable;
+      check "absent station retains the original invitation"
+        ((find db old.id).phase = Awaiting_snapshot);
+      station_ready := true;
+      if replacement then (
+        match ok (Runner.submit runner next_input) with
+        | Created row -> expected := row.id
+        | Existing _ -> Alcotest.fail "duplicate replacement invitation");
+      Runner.pulse runner;
+      Promise.await delivered)));
+  check "only the serving run's invitation was prepared" (!prepared = [!expected]);
+  if replacement then
+    check "old invitation released the station without sealing a question"
+      ((find db old.id).input = old_input && (find db old.id).phase <> Awaiting_snapshot)
+;;
+
 let publication () =
   let directory = Filename.temp_dir "fork-publication-" "" in
   let path = Filename.concat directory "keeper-forks.sqlite3" in
@@ -680,7 +725,11 @@ let () =
                 case "independent work during a slow station read" slow_capture;
                 case "separate stations, one conversation per station" station_fairness;
                 case "owner changed during snapshot" revoked_capture;
-                case "startup order and transient station loss" restart_readiness];
+                case "startup order and transient station loss" restart_readiness;
+                case "replacement run releases the old invitation"
+                  (capture_after_station_return ~replacement:true);
+                case "original run resumes its invitation"
+                  (capture_after_station_return ~replacement:false)];
     "journal", [Alcotest.test_case "atomic initialization and recovery" `Quick publication;
                 case "panel source across lifetimes" panel_replay;
                 case "racing claims and origin ownership" concurrent;

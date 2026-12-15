@@ -75,10 +75,22 @@ let exports ~config ~keeper d =
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~route:(route d)
 ;;
 
-let panel_tools ~config (host : Access.t) d =
-  let inventory = exports ~config ~keeper:host.meta.name d in
-  if inventory.exports = [] && inventory.conflicts = [] then Ok None
-  else
+let panel_tools ?(reject_replaced = false) ~config (host : Access.t) d =
+  let keeper = host.meta.name in
+  let availability =
+    if reject_replaced then
+      Lane_addon_runtime.webhook_availability ~config
+        ~access:(Lane_addon_sources.Keeper keeper)
+        ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~route:(route d)
+    else
+      match exports ~config ~keeper d with
+      | { exports = []; conflicts = [] } -> Export.Unavailable
+      | inventory -> Export.Serving inventory
+  in
+  match availability with
+  | Export.Unavailable -> Ok None
+  | Export.Replaced -> Error "the original radio run ended"
+  | Export.Serving inventory ->
     let tools = surface ~config ~exports:inventory.exports host.meta host.profile in
     let* reader = admitted tools d "radio_inbox" in
     let* writer = admitted tools d "radio_panel_reply" in
@@ -192,15 +204,15 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
     | None | Some _ -> Ok None
 ;;
 
-let live ~(config : Workspace.config) (row : Store.row) =
+let live ?reject_replaced ~(config : Workspace.config) (row : Store.row) =
   let* d = restore ~config row in
   let* host = Access.recheck ~base_path:config.base_path row.input in
-  let+ current = panel_tools ~config host d in
+  let+ current = panel_tools ?reject_replaced ~config host d in
   Option.map (fun (tools,reader,writer) -> d,host,tools,reader,writer) current
 ;;
 
 let capture ~config (row : Store.row) =
-  match live ~config row with
+  match live ~reject_replaced:true ~config row with
   | Error why -> Runner.Refusal why
   | Ok None -> Runner.Not_available
   | Ok (Some (d,host,tools,reader,_)) ->

@@ -42,4 +42,8 @@ type webhook_route =
 val for_webhook : webhook_route -> reserved:string list -> t list -> snapshot
 (** Host-only lookup for a retained, installation-addressed delivery.
     Keep reserved names and ambiguous names within its origin quarantined. *)
+type webhook_availability = Serving of snapshot | Unavailable | Replaced
+val webhook_availability : webhook_route -> reserved:string list -> t list -> webhook_availability
+(** Classify one ready inventory. The original run takes precedence even when
+    its exports are quarantined. A replacement matches installation and package. *)
 val conflict_to_string : conflict -> string

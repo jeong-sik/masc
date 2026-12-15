@@ -397,10 +397,10 @@ let overlapping_webhooks () =
         ; binding_schema=None;presentation=Lane_addon_presentation.empty
         ; execution=T.Container {runtime=T.Docker;image="unused";image_label=None;
             resources={cpus=0.5;memory_bytes=134217728L;pids=Some 16;max_reply_bytes=65536}} } in
-      let station installation_id =
+      let station ?(run_id = "current") installation_id =
         let owner = Export.configured_owner ~owner:(Export.create_owner ~instance_id:installation_id)
             ~observation_effect:(fun _ -> Lane_addon_call_context.Reads_only)
-            ~installation_id ~run_id:"current" ~source_path:"local" ~package ~binding:(`Assoc []) in
+            ~installation_id ~run_id ~source_path:"local" ~package ~binding:(`Assoc []) in
         Export.create ~owner ~tool in
       let one = station "one" and two = station "two" in
       let route : Export.webhook_route =
@@ -413,7 +413,22 @@ let overlapping_webhooks () =
       check bool "reserved name still refused" true (visible ~reserved:[tool.name] route [two] = []);
       check bool "duplicate within origin still refused" true (visible route [two;station "two"] = []);
       check bool "different run" true (visible {route with webhook_run="old"} [two] = []);
-      check bool "different package" true (visible {route with webhook_package="other"} [two] = []))
+      check bool "different package" true (visible {route with webhook_package="other"} [two] = []);
+      let availability route entries = Export.webhook_availability route ~reserved:[] entries in
+      let old = {route with webhook_run="old"} in
+      check bool "same installation and package can replace an absent run" true
+        (availability old [two] = Export.Replaced);
+      check bool "another installation leaves the original run pending" true
+        (availability old [one] = Export.Unavailable);
+      check bool "an empty inventory leaves the original run pending" true
+        (availability old [] = Export.Unavailable);
+      check bool "another package leaves the original run pending" true
+        (availability {old with webhook_package="other"} [two] = Export.Unavailable);
+      let returned = station ~run_id:"old" "two" in
+      check bool "a returning original run takes precedence" true
+        (match availability old [two;returned] with
+         | Export.Serving {exports=[selected];conflicts=[]} -> selected == returned
+         | Export.Serving _ | Export.Unavailable | Export.Replaced -> false))
 
 let queued_webhook_revocation () =
   with_finalizer_fixture ~mode:"recipient" ~hooks:[Lane_addon_types.Validate_input]

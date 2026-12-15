@@ -230,6 +230,11 @@ val webhook_exports : config:Workspace.config -> access:Lane_addon_sources.acces
 (** Host-directed delivery only. Restrict the visible public exports to
     the original installation before checking for name collisions. *)
 
+val webhook_availability : config:Workspace.config -> access:Lane_addon_sources.access ->
+  reserved:string list -> route:Lane_addon_tool_export.webhook_route ->
+  Lane_addon_tool_export.webhook_availability
+(** Classify a directed route and any replacement using one live inventory. *)
+
 val retain_tool_request_owner : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export:tool_export -> scope:string -> request_id:string -> summary:Yojson.Safe.t ->
   request:Yojson.Safe.t -> (unit, tool_call_error) result

@@ -119,7 +119,7 @@ import {
   type AttachmentRef,
 } from '../../api/attachments'
 import { isWorkspaceMediaPath, isWorkspaceRasterMime } from '../../lib/keeper-media'
-import { decodeToolImagePage } from './tool-result-images'
+import { decodeToolPresentation } from './tool-result-presentation'
 import { decodeKeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import {
   dedupeHistoryToolRows,
@@ -1674,7 +1674,7 @@ export function fetchKeeperToolResultApi(
             executionId,
             sourceId,
             bodySha256,
-            imagePage: decodeToolImagePage(body, keeper, executionId, epoch, opts?.offset ?? 0),
+            presentationPage: decodeToolPresentation(body, keeper, executionId, epoch, opts?.offset ?? 0),
             offset,
             nextOffset,
             encoding,
@@ -2974,6 +2974,7 @@ export function fetchKeeperToolCallsApi(
             }),
             failure_class: asStr(item.failure_class) ?? undefined,
             execution_id: asStr(item.execution_id) ?? undefined,
+            ...(item.has_mcp_view === true && { hasMcpView: true }),
             trace_id: asStr(item.trace_id) ?? undefined,
             turn: asNum(item.turn) ?? undefined,
             task_id: asStr(item.task_id) ?? undefined,

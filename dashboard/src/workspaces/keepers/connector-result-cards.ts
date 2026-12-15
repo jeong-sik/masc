@@ -12,7 +12,7 @@ import { bylines, ConnectorFiles, itemPortrait } from './connector-people'
 import { AtlassianCard } from './connector-atlassian-card'
 import { ConnectorGallery } from './connector-gallery'
 import { ToolResultGallery } from './tool-result-gallery'
-import type { ToolImagePage } from './tool-result-images'
+import type { ConnectorPresentation } from './connector-recorded'
 import { YoutubeEmbedCard } from '../../components/attachments/attachment-cards'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
@@ -384,9 +384,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
   return html`<${ConnectorWideView} title=${label}>${view}<//>`
 }
 
-export function ConnectorOutput({ result, inChat = false, inTimeline = false, attachments, gallery, template, originalLabel, children }: {
-  readonly result: ConnectorResult | null
-  readonly gallery?: ToolImagePage
+export function ConnectorOutput({ result, inChat = false, inTimeline = false, attachments, gallery, view, template, originalLabel, children }: ConnectorPresentation & {
   readonly template?: Pick<ConnectorResult, 'service' | 'operation'>
   readonly inChat?: boolean
   readonly inTimeline?: boolean
@@ -396,6 +394,13 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
 }) {
   const [readOriginal, setReadOriginal] = useState(false)
   return html`
+    ${view && (view.schemaCheck !== 'undeclared' || view.appResource) && html`
+      <div className="cr-output-contract">
+        ${view.schemaCheck === 'validated' && html`<span>출력 스키마 일치</span>`}
+        ${view.schemaCheck === 'unchecked' && html`<span>출력 스키마 검증 보류</span>`}
+        ${view.appResource && html`<span>앱 참조 <code dir="ltr">${view.appResource}</code></span>`}
+      </div>
+    `}
     ${result && !(gallery && result.kind === 'images') && html`
       <${ConnectorResultCards} key=${result.service + ':' + result.operation} result=${result} showLabel=${!inChat && !inTimeline}
         attachments=${attachments} hasGallery=${!!gallery} />

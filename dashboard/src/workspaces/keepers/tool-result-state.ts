@@ -21,7 +21,7 @@ import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { prettyFormatPayload } from './chat-blocks'
 import { fetchKeeperToolResultApi } from './keepers-api'
 import type { KeeperToolResultResponse } from './types'
-import { continuedGallery, type ToolImagePage } from './tool-result-images'
+import { continuedPresentation, type ToolPresentationPage } from './tool-result-presentation'
 
 export const TOOL_RESULT_PAGE_BYTES = 16_384
 export const TOOL_RESULT_MAX_PAGES_PER_BURST = 16
@@ -36,7 +36,7 @@ export interface ToolResultState {
   readonly detail?: string
   readonly sourceChanged?: boolean
   readonly sourceId?: string
-  readonly gallery?: ToolImagePage
+  readonly presentation?: ToolPresentationPage | null
   readonly offset?: number
   readonly nextOffset?: number
   readonly recordedBytes?: number
@@ -192,9 +192,9 @@ export function applyToolResultPage(
       displayContent,
       isError: response.isError,
       sourceId: response.sourceId ?? prev.sourceId,
-      gallery: response.totalBytes === prev.totalBytes && response.recordedBytes === prev.recordedBytes
-        ? continuedGallery(prev.gallery, response.imagePage)
-        : undefined,
+      presentation: response.totalBytes === prev.totalBytes && response.recordedBytes === prev.recordedBytes
+        ? continuedPresentation(prev.presentation, response.presentationPage)
+        : prev.presentation?.view || prev.presentation === null ? null : undefined,
       offset: response.offset,
       nextOffset: response.nextOffset,
       recordedBytes: response.recordedBytes,
@@ -221,7 +221,7 @@ export function applyToolResultPage(
     displayContent,
     isError: response.isError,
     sourceId: response.sourceId,
-    gallery: !isBinary && !response.isError && response.offset === 0 ? response.imagePage : undefined,
+    presentation: !isBinary && !response.isError && response.offset === 0 ? response.presentationPage : undefined,
     offset: response.offset,
     nextOffset: response.nextOffset,
     recordedBytes: response.recordedBytes,

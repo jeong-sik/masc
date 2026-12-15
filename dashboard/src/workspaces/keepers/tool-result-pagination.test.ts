@@ -512,6 +512,28 @@ describe('Private native images in the original tool result', () => {
     expect(calls).toEqual(['original', 'original'])
   })
 
+  it.each(['inspector', 'chat'])('renders a schema-bound table without opening its MCP app in %s', async surface => {
+    const body = JSON.stringify({ items: [{ project: '여름', items: 3 }] })
+    const total = new TextEncoder().encode(body).length
+    const calls = server({ ...page, mcp_images: undefined, recorded_bytes: total,
+      mcp_view: { version: 1, schema_check: 'validated', app_resource: 'ui://team/season',
+        content_digest: page.body_sha256, parts: [['structured', 0, total]] },
+      page: { ...page.page, total_bytes: total, next_offset: total, content: body } })
+    const view = surface === 'inspector' ? inspector()
+      : render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    if (surface === 'chat') {
+      const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+      card.open = true
+      fireEvent(card, new Event('toggle'))
+    }
+    expect(await view.findByText('여름')).toBeTruthy()
+    expect(view.getByText('출력 스키마 일치')).toBeTruthy()
+    expect(view.getByText('ui://team/season').closest('a, button, iframe')).toBeNull()
+    expect(view.container.querySelector('iframe')).toBeNull()
+    expect(view.container.querySelector('.connector-original')).toBeTruthy()
+    expect(calls).toEqual(['original'])
+  })
+
   it.each(['admin', 'worker'] as const)('opens a recorded screenshot for an unregistered tool on demand (%s)', async role => {
     authSession.value = makeSignedInSession({ role })
     const calls = server(page)

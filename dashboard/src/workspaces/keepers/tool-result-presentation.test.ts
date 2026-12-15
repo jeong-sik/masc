@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_MAX_ATTACHMENT_BYTES } from '../../components/attachments/validation'
-import { decodeToolImagePage, imagesForExecution, mayHaveToolImages } from './tool-result-images'
+import { decodeToolPresentation, presentationForExecution, mayHaveToolImages } from './tool-result-presentation'
 import { applyToolResultPage } from './tool-result-state'
 import type { KeeperToolResultResponse } from './types'
 
@@ -12,7 +12,7 @@ const page = { ok: true, sha256: bodySha256, offset: 0, next_offset: 3,
 const body = { keeper: 'studio', execution_id: 'capture', state: 'page', page,
   source_id: sourceId, body_sha256: bodySha256, is_error: false, recorded_bytes: 6, mcp_images: [image] }
 const decode = (overrides: Record<string, unknown> = {}) =>
-  decodeToolImagePage({ ...body, ...overrides }, 'studio', 'capture', 2, 0)
+  decodeToolPresentation({ ...body, ...overrides }, 'studio', 'capture', 2, 0)
 
 describe('original result gallery', () => {
   it('uses only an exact first page and canonical, bounded raster references', () => {
@@ -36,24 +36,24 @@ describe('original result gallery', () => {
   it('retains the initial gallery only for the same source, execution, body, user and Keeper', () => {
     const initial: KeeperToolResultResponse = {
       state: 'page', executionId: 'capture', offset: 0, nextOffset: 3, totalBytes: 6, eof: false, content: '첫',
-      encoding: 'utf-8', isError: false, recordedBytes: 6, sourceId, bodySha256, imagePage: decode(),
+      encoding: 'utf-8', isError: false, recordedBytes: 6, sourceId, bodySha256, presentationPage: decode(),
     }
     const state = applyToolResultPage(undefined, initial)
     const nextPage = { ...page, offset: 3, next_offset: 6, content: '장', eof: true }
-    const continuation = decodeToolImagePage({ ...body, mcp_images: undefined, page: nextPage }, 'studio', 'capture', 2, 3)!
-    const next = { ...initial, content: '장', offset: 3, nextOffset: 6, eof: true, imagePage: continuation }
-    const append = (imagePage = continuation) => applyToolResultPage(state, { ...next, imagePage }, { append: true })
+    const continuation = decodeToolPresentation({ ...body, mcp_images: undefined, page: nextPage }, 'studio', 'capture', 2, 3)!
+    const next = { ...initial, content: '장', offset: 3, nextOffset: 6, eof: true, presentationPage: continuation }
+    const append = (presentationPage: typeof continuation = continuation) => applyToolResultPage(state, { ...next, presentationPage }, { append: true })
     expect(append().rawContent).toBe('첫장')
-    expect(append().gallery).toBe(state.gallery)
+    expect(append().presentation).toBe(state.presentation)
     for (const update of [
       { keeper: 'other' }, { executionId: 'new' }, { sourceId: image.sha256 }, { bodySha256: image.sha256 },
-      { epoch: 3 }, { images: state.gallery!.images },
-    ]) expect(append({ ...continuation, ...update }).gallery).toBeUndefined()
-    expect(imagesForExecution(state.gallery, 'studio', 'capture', 2)).toBe(state.gallery)
-    expect(imagesForExecution(state.gallery, 'other', 'capture', 2)).toBeUndefined()
-    expect(imagesForExecution(state.gallery, 'studio', 'capture', 3)).toBeUndefined()
-    expect(imagesForExecution(state.gallery, 'studio', 'later', 2)).toBeUndefined()
-    expect(decodeToolImagePage({ ...body, page: nextPage }, 'studio', 'capture', 2, 3)).toBeUndefined()
+      { epoch: 3 }, { images: state.presentation!.images },
+    ]) expect(append({ ...continuation, ...update }).presentation).toBeUndefined()
+    expect(presentationForExecution(state.presentation, 'studio', 'capture', 2)).toBe(state.presentation)
+    expect(presentationForExecution(state.presentation, 'other', 'capture', 2)).toBeUndefined()
+    expect(presentationForExecution(state.presentation, 'studio', 'capture', 3)).toBeUndefined()
+    expect(presentationForExecution(state.presentation, 'studio', 'later', 2)).toBeUndefined()
+    expect(decodeToolPresentation({ ...body, page: nextPage }, 'studio', 'capture', 2, 3)).toBeUndefined()
   })
 
   it('recognizes the projection of either model capability without extracting a digest', () => {

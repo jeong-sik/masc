@@ -169,7 +169,8 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     rows.push({
       flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
-      entry, source, connection, operation, operationKey: known?.key, outcome, instant,
+      entry, source, connection, operation, operationKey: known?.key ?? (entry.hasMcpView && entry.execution_id && !connectorTemplate(entry.tool)
+        ? entry.tool : undefined), outcome, instant,
       day: instant ? calendarDay(instant) : '',
       scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation, known?.key, known?.method,
         ...scopes.map(s => s.label)].join(' ')),

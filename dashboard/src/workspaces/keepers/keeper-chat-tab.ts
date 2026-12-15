@@ -165,8 +165,9 @@ import {
   compareChatFramePosition,
 } from '../../lib/keeper-chat-frame-position'
 import { turnDoing, turnDoingBesideRows } from './turn-doing'
-import { connectorResult, connectorTemplate, type ConnectorResult } from './connector-results'
-import { imagesForExecution, mayHaveToolImages, type ToolImagePage } from './tool-result-images'
+import { connectorTemplate } from './connector-results'
+import { connectorPresentation, type ConnectorPresentation } from './connector-recorded'
+import { mayHaveToolImages } from './tool-result-presentation'
 import { ConnectorLabel, ConnectorOutput } from './connector-result-cards'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -3096,7 +3097,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   // The group, card and result pane share this decision. Never auto-expand
   // raw arguments, errors, partial results or unrecognised documents.
   const connectorCards = useMemo(() => {
-    const cards = new Map<ChatToolBlock, { result: ConnectorResult | null; gallery?: ToolImagePage }>()
+    const cards = new Map<ChatToolBlock, ConnectorPresentation>()
     if (!canReadPrivateContent || blockPrefs.tools === 'hidden') return cards
     for (const { blocks } of visibleEntries) {
       for (const tb of blocks.toolBlocks) {
@@ -3104,15 +3105,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
         const cached = tb.executionId ? toolResultCache[tb.executionId] : undefined
         const tone = toolStatusMeta(tb.status).tone
         if (tone === 'bad') continue
-        if (cached) {
-          if (cached.status !== 'loaded' || !cached.eof || cached.isBinary || cached.isError) continue
-        } else if (tb.tracePreview || tone !== 'ok') continue
-        const text = cached ? cached.displayContent : tb.result
-        const result = text ? connectorResult(tb.name, text, tb.args) : null
-        const gallery = canAccessAdmin(discordSession)
-          ? imagesForExecution(cached?.gallery, keeper.name, tb.executionId, discordEpoch)
-          : undefined
-        if (result || gallery) cards.set(tb, { result, gallery })
+        if (!cached && (tb.tracePreview || tone !== 'ok')) continue
+        const presentation = connectorPresentation(tb.name, tb.args, cached?.displayContent ?? tb.result ?? '', cached,
+          keeper.name, tb.executionId, discordEpoch, canAccessAdmin(discordSession))
+        if (presentation) cards.set(tb, presentation)
       }
     }
     return cards
@@ -3744,7 +3740,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </summary>
         <div className="kp-block-content">
           ${parentOpen && cards && isExpanded
-            ? html`<${ConnectorOutput} result=${cards.result} gallery=${cards.gallery} inChat=${true} originalLabel=${reference} attachments=${tb.attachments}>${original}<//>`
+            ? html`<${ConnectorOutput} ...${cards} inChat=${true} originalLabel=${reference} attachments=${tb.attachments}>${original}<//>`
             : original}
           ${parentOpen && !(cards?.result?.kind === 'attachments' && isExpanded) && tb.attachments && tb.attachments.length > 0 && html`
             <${AttachmentGallery}

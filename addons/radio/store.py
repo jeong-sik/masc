@@ -4522,18 +4522,20 @@ class RadioStore:
         # A panel withdrawal takes effect even while the HTTP reply is in flight.
         rows = self.db.execute(
             """SELECT id, terminal_error IS NULL AS pending FROM signals
-               WHERE id IN (SELECT value FROM json_each(?)) AND delivered_at IS NULL
-                 AND (kind!=? OR EXISTS (
+               WHERE id IN (SELECT value FROM json_each(:ids)) AND delivered_at IS NULL
+                 AND (kind NOT IN (:ask,:reply) OR EXISTS (
                      SELECT 1 FROM panel_asks a
-                     WHERE a.id=json_extract(signals.payload_json,'$.ask_id') AND a.state='open'))
-                 AND (terminal_error IS NULL OR (kind IN (?,?) AND terminal_error='primary_returned')
-                      OR (kind IN (?,?) AND terminal_error='superseded')
-                      OR (kind=? AND live_retry_base IS NULL
+                     WHERE a.id=json_extract(signals.payload_json,'$.ask_id')
+                       AND ((signals.kind=:ask AND a.state='open')
+                         OR (signals.kind=:reply AND a.state IN ('answered','declined')))))
+                 AND (terminal_error IS NULL OR (kind IN (:due,:reminder) AND terminal_error='primary_returned')
+                      OR (kind IN (:news,:incoming) AND terminal_error='superseded')
+                      OR (kind=:ask AND live_retry_base IS NULL
                           AND terminal_error IN ('superseded','max_attempts')
                           AND json_type(payload_json,'$.prepare')='true'))""",
-            (json.dumps(list(ids)), SignalKind.PANEL_ASK, SignalKind.BREAK_DUE,
-             SignalKind.BREAK_REMINDER, SignalKind.NEWSROOM_BRIEF, SignalKind.SHIFT_PREPARE,
-             SignalKind.PANEL_ASK),
+            {"ids": json.dumps(list(ids)), "ask": SignalKind.PANEL_ASK, "reply": SignalKind.PANEL_REPLY,
+             "due": SignalKind.BREAK_DUE, "reminder": SignalKind.BREAK_REMINDER,
+             "news": SignalKind.NEWSROOM_BRIEF, "incoming": SignalKind.SHIFT_PREPARE},
         )
         return {row["id"]: bool(row["pending"]) for row in rows}
 

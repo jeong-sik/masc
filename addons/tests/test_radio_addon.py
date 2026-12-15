@@ -3528,15 +3528,21 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual(self.store.receipt_mismatches_pending(), 0)
         self.assertEqual([r.levelname for r in logs.records], ["WARNING", "WARNING", "INFO"])
 
-    async def _withdraw_while_waiting_for_receipt(self, *, matches):
+    async def _withdraw_while_waiting_for_receipt(self, *, matches, reply=False):
         import patchbay_signal
         from worker import deliver_signal
 
+        if reply:
+            self.air.wired_outputs.add("return-host-a")
+            self.store.configure_returns(self.config.station, self.air.wired_outputs)
         turn = await self._question_during_music()
+        if reply:
+            await self.answer_panel(turn)
+        kind = SignalKind.PANEL_REPLY if reply else SignalKind.PANEL_ASK
 
         def invitation():
             wake, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
-                     if s["kind"] == SignalKind.PANEL_ASK]
+                     if s["kind"] == kind]
             return wake
 
         async def delayed(_base, _port, station, wire, delivery, *_args, **_options):
@@ -3560,6 +3566,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_late_receipt_mismatch_after_withdrawal_is_not_pending(self):
         await self._withdraw_while_waiting_for_receipt(matches=False)
+
+    async def test_late_correct_receipt_for_a_retracted_reply_does_not_announce_recovery(self):
+        await self._withdraw_while_waiting_for_receipt(matches=True, reply=True)
+
+    async def test_late_receipt_mismatch_for_a_retracted_reply_is_not_pending(self):
+        await self._withdraw_while_waiting_for_receipt(matches=False, reply=True)
 
     async def test_only_a_retained_foreign_id_is_a_receipt_mismatch(self):
         import patchbay_signal

@@ -1,0 +1,107 @@
+(* TUI read model for GraphQL [Query.dashboardTools].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [dashboard_tools_graphql_query.ml] and
+   [dashboard_tools_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type dashboard_tool_delivery = [
+  | Td_delivered <json name="DELIVERED">
+  | Td_suppressed_runtime_unsupported <json name="SUPPRESSED_RUNTIME_UNSUPPORTED">
+] <ocaml repr="classic">
+
+type dashboard_tool_origin = [
+  | To_descriptor <json name="DESCRIPTOR">
+  | To_instruction_skill <json name="INSTRUCTION_SKILL">
+] <ocaml repr="classic">
+
+type dashboard_effective_keeper_tool = {
+  ekt_name <json name="name"> : string;
+  ekt_origin <json name="origin"> : dashboard_tool_origin;
+}
+
+type dashboard_effective_keeper_surface_available = {
+  av_keeper_name <json name="keeperName"> : string;
+  runtime_id <json name="runtimeId"> : string;
+  tool_delivery <json name="toolDelivery"> : dashboard_tool_delivery;
+  tool_surface_bytes <json name="toolSurfaceBytes"> : int;
+  skill_tool_surface_bytes <json name="skillToolSurfaceBytes"> : int;
+  skill_discovery_bytes <json name="skillDiscoveryBytes"> : int;
+  skill_body_bytes <json name="skillBodyBytes"> : int;
+  tool_surface_sha256 <json name="toolSurfaceSha256"> : string nullable;
+  av_tools <json name="tools"> : dashboard_effective_keeper_tool list;
+  skills_left_out <json name="skillsLeftOut"> : string list;
+  lane_addon_conflicts <json name="laneAddonConflicts"> : string list;
+}
+
+type dashboard_effective_keeper_surface_unavailable = {
+  unav_keeper_name <json name="keeperName"> : string;
+  unav_reason <json name="reason"> : string;
+  unav_detail <json name="detail"> : string;
+}
+
+type dashboard_effective_keeper_surface = [
+  | DashboardEffectiveKeeperSurfaceAvailable <json name="DashboardEffectiveKeeperSurfaceAvailable"> of dashboard_effective_keeper_surface_available
+  | DashboardEffectiveKeeperSurfaceUnavailable <json name="DashboardEffectiveKeeperSurfaceUnavailable"> of dashboard_effective_keeper_surface_unavailable
+] <ocaml repr="classic">
+
+type dashboard_tool_inventory_entry = {
+  ti_name <json name="name"> : string;
+  ti_description <json name="description"> : string;
+  direct_call_allowed <json name="directCallAllowed"> : bool nullable;
+  ti_visibility <json name="visibility"> : string nullable;
+  required_permission <json name="requiredPermission"> : string nullable;
+  ti_domain <json name="domain"> : string nullable;
+  ti_family <json name="family"> : string nullable;
+  ti_surfaces <json name="surfaces"> : string list;
+  doc_refs <json name="docRefs"> : string list;
+}
+
+type dashboard_tool_usage_row = {
+  tu_name <json name="name"> : string;
+  tu_public_names <json name="publicNames"> : string list;
+  call_count <json name="callCount"> : int;
+  deferred_count <json name="deferredCount"> : int;
+  failure_count <json name="failureCount"> : int;
+  p95_ms <json name="p95Ms"> : float;
+}
+
+type dashboard_tool_named_entry = {
+  tn_name <json name="name"> : string;
+  tn_public_names <json name="publicNames"> : string list;
+}
+
+type dashboard_tools_ready = {
+  total_calls <json name="totalCalls"> : int;
+  distinct_tools_called <json name="distinctToolsCalled"> : int;
+  registered_count <json name="registeredCount"> : int;
+  tools : dashboard_tool_inventory_entry list;
+  usage_by_tool <json name="usageByTool"> : dashboard_tool_usage_row list;
+  never_called <json name="neverCalled"> : dashboard_tool_named_entry list;
+  ready_surface <json name="effectiveKeeperSurface"> : dashboard_effective_keeper_surface nullable;
+  volume_gc_summary <json name="volumeGcSummary"> : string nullable;
+  keeper_cleanup_summary <json name="keeperCleanupSummary"> : string nullable;
+}
+
+type dashboard_tools_warming = {
+  stale_reason <json name="staleReason"> : string;
+  warming_surface <json name="effectiveKeeperSurface"> : dashboard_effective_keeper_surface nullable;
+}
+
+type dashboard_tools_result = [
+  | DashboardToolsReady <json name="DashboardToolsReady"> of dashboard_tools_ready
+  | DashboardToolsWarming <json name="DashboardToolsWarming"> of dashboard_tools_warming
+] <ocaml repr="classic">
+
+type query_variables = {
+  keeper : string nullable;
+}
+
+type query_root = {
+  dashboard_tools <json name="dashboardTools"> : dashboard_tools_result;
+}

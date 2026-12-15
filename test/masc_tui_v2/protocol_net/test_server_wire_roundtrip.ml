@@ -699,10 +699,46 @@ let test_schedule_queue_value_labels_the_run () =
   Alcotest.(check string) "no evidence at all" dispatch_accepted_label
     (label_en row)
 
-(* GET /api/v1/dashboard/tools: usage comes from the server's own summary
-   report. [by_tool] covers every called tool, past the top 20; a tool the
-   report lists as never called counts 0; a name the report never mentions
-   stays Unreported. *)
+let decode_published_tools_via_graphql published_json =
+  let id_ok label = function
+    | Ok v -> v
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  let caller : Masc.Auth_gate.authenticated =
+    {
+      Masc.Auth_gate.principal =
+        Authz_types.Principal.Human
+          (id_ok "user id" (Authz_types.User_id.of_string "test-operator"));
+      binding =
+        Masc.Auth_gate.Session
+          (id_ok "session id"
+             (Authz_types.Session_id.of_string "test-operator-session"));
+      pat_binding = Authz_types.Pat_binding.Not_pat;
+      role = Masc_domain.Admin;
+      narrowing = Auth.Unnarrowed;
+    }
+  in
+  let config = Masc.Workspace.default_config (Filename.get_temp_dir_name ()) in
+  Masc.Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
+    (Some (fun _ -> Some published_json))
+    (fun () ->
+      let response =
+        Masc.Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+          ~variables_json:(`Assoc [])
+          ~query:Masc_tui_protocol.Dashboard_tools_graphql_query.compact_query
+          ()
+      in
+      (match response.status with
+      | `OK -> ()
+      | `Bad_request ->
+          Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
+      Wire_runtime.decode_tools_dashboard ~observed_at
+        (Yojson.Safe.from_string response.body))
+
+(* Query.dashboardTools: usage comes from the server's own summary report.
+   [usageByTool] covers every called tool, past the top 20; a tool the report
+   lists as never called counts 0; a name the report never mentions stays
+   Unreported. *)
 let test_tools_catalog_roundtrip () =
   let busy = List.init 20 (fun i -> Printf.sprintf "busy_tool_%02d" i) in
   let seeded =
@@ -775,7 +811,7 @@ let test_tools_catalog_roundtrip () =
             ("tool_usage", usage);
           ]
       in
-      match Wire_runtime.decode_tools_dashboard ~observed_at body with
+      match decode_published_tools_via_graphql body with
       | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
       | Ok (snap : Wire_runtime.tools_dashboard_snapshot) when snap.is_warming ->
           Alcotest.fail "a ready body decodes as ready"
@@ -817,7 +853,7 @@ let test_tools_access_fields_roundtrip () =
   in
   let decode rows =
     match
-      Wire_runtime.decode_tools_dashboard ~observed_at
+      decode_published_tools_via_graphql
         (`Assoc [ ("tool_inventory", `Assoc [ ("tools", `List rows) ]) ])
     with
     | Ok (snap : Wire_runtime.tools_dashboard_snapshot) -> snap.entries
@@ -913,7 +949,7 @@ let test_tools_declared_groups_roundtrip () =
   let rows = inventory |> member "tools" |> to_list in
   let entries =
     match
-      Wire_runtime.decode_tools_dashboard ~observed_at
+      decode_published_tools_via_graphql
         (`Assoc [ "tool_inventory", inventory ])
     with
     | Ok (snapshot : Wire_runtime.tools_dashboard_snapshot) -> snapshot.entries
@@ -950,7 +986,7 @@ let test_tools_declared_groups_roundtrip () =
 
 let test_tools_warming_roundtrip () =
   match
-    Wire_runtime.decode_tools_dashboard ~observed_at
+    decode_published_tools_via_graphql
       (Server_dashboard_http_runtime_info.dashboard_tools_warming_json ())
   with
   | Ok (snap : Wire_runtime.tools_dashboard_snapshot) ->

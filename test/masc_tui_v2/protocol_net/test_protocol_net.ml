@@ -2069,77 +2069,96 @@ let test_wire_runtime () =
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "expected malformed lastSeen timestamp to fail closed")
 
-(* 6. Wire_infra: real /api/v1/infra/sandboxes & /api/v1/infra/sandboxes/:keeper *)
+(* 6. Wire_infra: GraphQL Query.sandboxes & Query.keeperSandbox *)
 let test_wire_infra () =
+  Alcotest.(check bool) "infra_sandboxes_path uses GraphQL GET" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_infra.infra_sandboxes_path
+    && String.length Wire_infra.infra_sandboxes_path <= 7500);
+  let keeper_path = Wire_infra.infra_sandbox_keeper_path ~keeper:"dock-1" in
+  Alcotest.(check bool) "infra_sandbox_keeper_path uses GraphQL GET" true
+    (String.starts_with ~prefix:"/graphql?query=" keeper_path
+    && String.length keeper_path <= 7500);
   let sandboxes_json =
     parse_json
       {|{
-        "schema_version": 1,
-        "instance_id": "srv-84bc6b04",
-        "generated_at_unix": 1795252092.42,
         "data": {
-          "probe_state": { "kind": "warming", "measured_at_unix": 1795252085.10 },
-          "summary": {
-            "microvm_declared": 1, "microvm_running": 1, "microvm_sockets_present": 1,
-            "microvm_shim_mismatch": 0, "ssh_pools": 1, "ssh_keepers": 1,
-            "ssh_unbound_keepers": 1, "ssh_active_sessions": null, "ssh_max_sessions": 8,
-            "docker_keepers": 1
-          },
-          "microvm_guests": [
-            {
-              "keeper": "music-sensei",
-              "backend": "apple_container",
-              "guest_name": "masc-music-sensei",
-              "presence": "present",
-              "agent_socket": { "status": "socket_present", "exists": true, "path_basename": "agent.sock" },
-              "shim_parity": { "status": "matched", "build_identity": "84bc6b04" },
-              "network_mode": "policy",
-              "guest_size": { "cpus": null, "memory_mib": 2048 },
-              "volume": { "name": "masc-vol-music-sensei", "status": "declared" },
-              "tool_metrics_24h": {
-                "calls": 1842, "failures": 27, "failure_unclassified": 0, "p50_ms": 120.0, "p95_ms": 4120.0, "max_ms": 9000.0,
-                "failure_classes": { "dependency_unavailable": 19, "runtime_failure": 3, "policy_rejection": 4, "workflow_rejection": 1, "operator_cancelled": 0 }
-              }
-            }
-          ],
-          "ssh_pools": [
-            {
-              "pool_name": "masc-ssh-review-team",
-              "host": "127.0.0.1", "port": 22268,
-              "unix_user": "ops-user", "remote_root": "/srv", "private_home": true,
-              "max_sessions": 8, "active_sessions": null,
-              "reachability": { "status": "probe_pending" },
-              "accounts": [
-                { "unix_user": "ops-user", "active_sessions": null, "max_sessions": 8, "keepers": ["code-reviewer"] }
-              ],
-              "keeper_sessions": [
-                {
-                  "keeper": "code-reviewer", "last_dispatch": null,
-                  "tool_metrics_24h": {
-                    "calls": 100, "failures": 1, "failure_unclassified": 0, "p95_ms": 500.0,
-                    "failure_classes": { "dependency_unavailable": 0, "runtime_failure": 1, "policy_rejection": 0, "workflow_rejection": 0, "operator_cancelled": 0 }
-                  }
+          "sandboxes": {
+            "__typename": "SandboxFleetSnapshot",
+            "probeState": { "kind": "WARMING", "measuredAtUnix": 1795252085.10, "error": null },
+            "summary": {
+              "microvmDeclared": 1, "microvmRunning": 1, "microvmSocketsPresent": 1,
+              "microvmShimMismatch": 0, "sshPools": 1, "sshKeepers": 1,
+              "sshUnboundKeepers": 1, "sshActiveSessions": null, "sshMaxSessions": 8,
+              "dockerKeepers": 1
+            },
+            "microvmGuests": [
+              {
+                "keeper": "music-sensei",
+                "backend": "apple_container",
+                "guestName": "masc-music-sensei",
+                "presence": "PRESENT",
+                "agentSocket": { "__typename": "SandboxSocketPresent", "pathBasename": "agent.sock" },
+                "shimParity": { "__typename": "SandboxShimMatched", "buildIdentity": "84bc6b04" },
+                "networkMode": "POLICY",
+                "guestSize": { "cpus": null, "memoryMib": 2048 },
+                "volume": { "__typename": "SandboxWorkVolumeDeclared", "name": "masc-vol-music-sensei" },
+                "toolMetrics24h": {
+                  "calls": 1842, "failures": 27, "failureUnclassified": 0, "p50Ms": 120.0, "p95Ms": 4120.0, "maxMs": 9000.0,
+                  "failureClasses": { "dependencyUnavailable": 19, "runtimeFailure": 3, "policyRejection": 4, "workflowRejection": 1, "operatorCancelled": 0 }
                 }
-              ],
-              "tool_metrics_24h": {
-                "calls": 100, "failures": 1, "failure_unclassified": 0, "p95_ms": 500.0,
-                "failure_classes": { "dependency_unavailable": 0, "runtime_failure": 1, "policy_rejection": 0, "workflow_rejection": 0, "operator_cancelled": 0 }
               }
-            }
-          ],
-          "ssh_unbound_keepers": [
-            { "keeper": "drifter", "backend": "remote_ssh", "binding_state": "unbound", "remote_endpoint": null }
-          ],
-          "docker_keepers": [
-            { "keeper": "dock-1", "backend": "docker", "network_mode": "none" }
-          ],
-          "volume_gc_report": null,
-          "host_storage": { "free_mib": 50000 },
-          "tool_metrics_24h": {
-            "calls": 1942, "failures": 28, "failure_unclassified": 0, "p95_ms": 4120.0,
-            "failure_classes": { "dependency_unavailable": 19, "runtime_failure": 4, "policy_rejection": 4, "workflow_rejection": 1, "operator_cancelled": 0 }
-          },
-          "unobserved_reasons": [{ "scope": "remote_ssh_sessions", "reason": "ssh_active_sessions_unreported" }]
+            ],
+            "sshPools": [
+              {
+                "poolName": "masc-ssh-review-team",
+                "host": "127.0.0.1", "port": 22268,
+                "unixUser": "ops-user", "remoteRoot": "/srv", "privateHome": true,
+                "maxSessions": 8, "activeSessions": null,
+                "reachability": { "__typename": "SandboxSshProbePending", "pending": true },
+                "accounts": [
+                  { "unixUser": "ops-user", "activeSessions": null, "maxSessions": 8, "keepers": ["code-reviewer"] }
+                ],
+                "keeperSessions": [
+                  {
+                    "keeper": "code-reviewer", "lastDispatch": null,
+                    "toolMetrics24h": {
+                      "calls": 100, "failures": 1, "failureUnclassified": 0, "p50Ms": null, "p95Ms": 500.0, "maxMs": null,
+                      "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 1, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                    }
+                  }
+                ],
+                "toolMetrics24h": {
+                  "calls": 100, "failures": 1, "failureUnclassified": 0, "p50Ms": null, "p95Ms": 500.0, "maxMs": null,
+                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 1, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                }
+              }
+            ],
+            "sshUnboundKeepers": [
+              {
+                "keeper": "drifter", "backend": "remote_ssh", "bindingState": "UNBOUND", "remoteEndpoint": null,
+                "toolMetrics24h": {
+                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
+                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                }
+              }
+            ],
+            "dockerKeepers": [
+              {
+                "keeper": "dock-1", "backend": "docker", "networkMode": "NONE",
+                "toolMetrics24h": {
+                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
+                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                }
+              }
+            ],
+            "volumeGcReportJson": null,
+            "hostStorageJson": "{\"free_mib\":50000}",
+            "toolMetrics24h": {
+              "calls": 1942, "failures": 28, "failureUnclassified": 0, "p50Ms": null, "p95Ms": 4120.0, "maxMs": null,
+              "failureClasses": { "dependencyUnavailable": 19, "runtimeFailure": 4, "policyRejection": 4, "workflowRejection": 1, "operatorCancelled": 0 }
+            },
+            "unobservedReasons": [{ "scope": "remote_ssh_sessions", "reason": "ssh_active_sessions_unreported" }]
+          }
         }
       }|}
   in
@@ -2159,17 +2178,47 @@ let test_wire_infra () =
     (Observed.equal Int.equal guest.cpus Observed.absent);
   Alcotest.(check int) "failure_classes dependency_unavailable" 19
     guest.metrics_24h.failure_classes.dependency_unavailable;
-  (* GET /api/v1/infra/sandboxes/:keeper *)
+  (match
+     expect_ok "sandboxes pending"
+       (Wire_infra.decode_sandboxes_fleet_read ~observed_at:t0
+          (parse_json
+             {|{"data":{"sandboxes":{"__typename":"SandboxFleetPending","pending":true}}}|}))
+   with
+  | Wire_infra.Sandboxes_fleet_pending -> ()
+  | Wire_infra.Sandboxes_fleet_ready _ | Wire_infra.Sandboxes_fleet_unavailable _ ->
+      Alcotest.fail "expected Sandboxes_fleet_pending");
+  (match
+     expect_ok "sandboxes unavailable"
+       (Wire_infra.decode_sandboxes_fleet_read ~observed_at:t0
+          (parse_json
+             {|{"data":{"sandboxes":{"__typename":"SandboxFleetUnavailable","message":"probe failed"}}}|}))
+   with
+  | Wire_infra.Sandboxes_fleet_unavailable { message = "probe failed" } -> ()
+  | Wire_infra.Sandboxes_fleet_pending | Wire_infra.Sandboxes_fleet_ready _
+  | Wire_infra.Sandboxes_fleet_unavailable _ ->
+      Alcotest.fail "expected Sandboxes_fleet_unavailable");
+  (* Query.keeperSandbox *)
   let per_keeper =
     expect_ok "keeper sandbox detail"
       (Wire_infra.decode_keeper_sandbox ~observed_at:t0
          (parse_json
             {|{
-              "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.42,
               "data": {
-                "keeper": "dock-1",
-                "probe_state": { "kind": "fresh", "measured_at_unix": 1795252090.0 },
-                "sandbox": { "keeper": "dock-1", "backend": "docker", "network_mode": "none" }
+                "keeperSandbox": {
+                  "__typename": "KeeperSandboxFound",
+                  "keeper": "dock-1",
+                  "probeState": { "kind": "FRESH", "measuredAtUnix": 1795252090.0, "error": null },
+                  "sandbox": {
+                    "__typename": "SandboxDockerKeeper",
+                    "keeper": "dock-1",
+                    "backend": "docker",
+                    "networkMode": "NONE",
+                    "toolMetrics24h": {
+                      "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
+                      "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                    }
+                  }
+                }
               }
             }|}))
   in
@@ -2177,7 +2226,18 @@ let test_wire_infra () =
   | Wire_infra.Sandbox_docker { keeper = "dock-1"; network_mode = Wire_infra.Net_none; _ } -> ()
   | Wire_infra.Sandbox_microvm _ | Wire_infra.Sandbox_ssh_keeper _
   | Wire_infra.Sandbox_ssh_unbound _ | Wire_infra.Sandbox_docker _ ->
-      Alcotest.fail "expected Sandbox_docker")
+      Alcotest.fail "expected Sandbox_docker");
+  (match
+     expect_ok "keeper sandbox not found"
+       (Wire_infra.decode_keeper_sandbox_read ~observed_at:t0
+          (parse_json
+             {|{"data":{"keeperSandbox":{"__typename":"KeeperSandboxNotFound","keeper":"ghost","message":"not found"}}}|}))
+   with
+  | Wire_infra.Keeper_sandbox_not_found { keeper = "ghost"; _ } -> ()
+  | Wire_infra.Keeper_sandbox_found _ | Wire_infra.Keeper_sandbox_pending _
+  | Wire_infra.Keeper_sandbox_not_found _ | Wire_infra.Keeper_sandbox_invalid_name _
+  | Wire_infra.Keeper_sandbox_unavailable _ ->
+      Alcotest.fail "expected Keeper_sandbox_not_found")
 
 (* 7. Wire_config: Pref_board_sort "sort", real /config/schema categories, Set_string_array "value", diff_hunks *)
 let test_wire_config () =
@@ -3254,34 +3314,45 @@ let test_round2_wire_regressions () =
   Alcotest.(check (option string)) "unavailable queue is a partial snapshot failure"
     (Some "Approval queue unavailable: queue file corrupt") unreadable_gate.pending_error;
 
-  (* R2-P1-4: /api/v1/infra/sandboxes/:keeper live remote_ssh {keeper, backend, pool, session}
-     and unbound SSH keeper (binding_state). *)
+  (* R2-P1-4: Query.keeperSandbox live remote_ssh {keeper, backend, pool, session}
+     and unbound SSH keeper (bindingState). *)
   let live_ssh_keeper_json =
     parse_json
       {|{
-        "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.42,
         "data": {
-          "keeper": "ssh-coder",
-          "probe_state": { "kind": "fresh", "measured_at_unix": 1795252090.0 },
-          "sandbox": {
+          "keeperSandbox": {
+            "__typename": "KeeperSandboxFound",
             "keeper": "ssh-coder",
-            "backend": "remote_ssh",
-            "pool": {
-              "pool_name": "gpu-box-1",
-              "host": "10.0.0.8",
-              "port": 22,
-              "unix_user": "masc",
-              "remote_root": "/srv/masc",
-              "private_home": true,
-              "max_sessions": 4,
-              "active_sessions": 1,
-              "reachability": { "status": "reachable", "rtt_ms": 11.4, "measured_at_unix": 1795252090.0 },
-              "accounts": [{ "unix_user": "masc", "active_sessions": 1, "max_sessions": 4, "keepers": ["ssh-coder"] }],
-              "keeper_sessions": []
-            },
-            "session": {
+            "probeState": { "kind": "FRESH", "measuredAtUnix": 1795252090.0, "error": null },
+            "sandbox": {
+              "__typename": "SandboxSshBoundKeeper",
               "keeper": "ssh-coder",
-              "last_dispatch": "2026-11-22T05:59:00Z"
+              "backend": "remote_ssh",
+              "pool": {
+                "poolName": "gpu-box-1",
+                "host": "10.0.0.8",
+                "port": 22,
+                "unixUser": "masc",
+                "remoteRoot": "/srv/masc",
+                "privateHome": true,
+                "maxSessions": 4,
+                "activeSessions": 1,
+                "reachability": { "__typename": "SandboxSshReachable", "rttMs": 11.4, "measuredAtUnix": 1795252090.0 },
+                "accounts": [{ "unixUser": "masc", "activeSessions": 1, "maxSessions": 4, "keepers": ["ssh-coder"] }],
+                "keeperSessions": [],
+                "toolMetrics24h": {
+                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
+                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                }
+              },
+              "session": {
+                "keeper": "ssh-coder",
+                "lastDispatch": { "__typename": "SandboxPayloadFinished", "atUnix": 1795252000.0, "processStatus": "EXITED", "code": 0 },
+                "toolMetrics24h": {
+                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
+                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                }
+              }
             }
           }
         }
@@ -3304,14 +3375,22 @@ let test_round2_wire_regressions () =
   let unbound_ssh_json =
     parse_json
       {|{
-        "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.42,
         "data": {
-          "keeper": "ssh-unbound-1",
-          "sandbox": {
+          "keeperSandbox": {
+            "__typename": "KeeperSandboxFound",
             "keeper": "ssh-unbound-1",
-            "backend": "remote_ssh",
-            "binding_state": "unbound",
-            "remote_endpoint": "ssh://10.0.0.9"
+            "probeState": null,
+            "sandbox": {
+              "__typename": "SandboxSshUnboundKeeper",
+              "keeper": "ssh-unbound-1",
+              "backend": "remote_ssh",
+              "bindingState": "UNBOUND",
+              "remoteEndpoint": "ssh://10.0.0.9",
+              "toolMetrics24h": {
+                "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
+                "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+              }
+            }
           }
         }
       }|}
@@ -11361,37 +11440,65 @@ let test_r2_pr7_closed_sum_decoders () =
   | Wire_infra.Reader_ready -> ()
   | Wire_infra.Reader_other _ -> Alcotest.fail "expected Reader_ready"
 
-(* GET /api/v1/dashboard/tools reads [visibility] and [requiredPermission] on
-   each inventory row. A missing or null field is not reported. A string the
-   TUI does not know, or another JSON kind, is unreadable on that row only:
-   the catalog still decodes every row. The exact permission each server
-   string reads as is checked against the server in
+(* Query.dashboardTools reads [visibility] and [requiredPermission] on
+   each inventory row. A null field is not reported; a string the TUI does not
+   know is unreadable on that row only so the catalog still decodes every row;
+   a non-string JSON kind fails ATD decode cleanly. The exact permission each
+   server string reads as is checked against the server in
    test_server_wire_roundtrip. *)
 let test_tools_dashboard_access_fields () =
+  let tools_path = Wire_runtime.dashboard_tools_path () in
+  Alcotest.(check bool) "dashboard_tools_path uses GraphQL GET" true
+    (String.starts_with ~prefix:"/graphql?query=" tools_path
+    && String.length tools_path <= 7500);
+  let mk_tool ~name ~visibility ~permission =
+    `Assoc
+      [ "name", `String name
+      ; "description", `String ""
+      ; "directCallAllowed", `Null
+      ; "visibility", visibility
+      ; "requiredPermission", permission
+      ; "domain", `Null
+      ; "family", `Null
+      ; "surfaces", `List []
+      ; "docRefs", `List []
+      ]
+  in
+  let wrap_ready tools =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "dashboardTools"
+              , `Assoc
+                  [ "__typename", `String "DashboardToolsReady"
+                  ; "totalCalls", `Int 0
+                  ; "distinctToolsCalled", `Int 0
+                  ; "registeredCount", `Int (List.length tools)
+                  ; "tools", `List tools
+                  ; "usageByTool", `List []
+                  ; "neverCalled", `List []
+                  ; "effectiveKeeperSurface", `Null
+                  ; "volumeGcSummary", `Null
+                  ; "keeperCleanupSummary", `Null
+                  ] )
+            ] )
+      ]
+  in
   let dash =
     expect_ok "decode_tools_dashboard with per-tool access fields"
       (Wire_runtime.decode_tools_dashboard
          ~observed_at:(Clock.Mono.of_ns 10_000_000_000L)
-         (parse_json
-            {|{
-              "tool_inventory": {
-                "tools": [
-                  { "name": "listed", "visibility": "default",
-                    "requiredPermission": "CanReadState" },
-                  { "name": "hidden", "visibility": "hidden",
-                    "requiredPermission": "CanAdmin" },
-                  { "name": "silent" },
-                  { "name": "nulls", "visibility": null,
-                    "requiredPermission": null },
-                  { "name": "unknown", "visibility": "public",
-                    "requiredPermission": "canreadstate" },
-                  { "name": "wrong_kind", "visibility": true,
-                    "requiredPermission": 3 }
-                ]
-              }
-            }|}))
+         (wrap_ready
+            [ mk_tool ~name:"listed" ~visibility:(`String "default")
+                ~permission:(`String "CanReadState")
+            ; mk_tool ~name:"hidden" ~visibility:(`String "hidden")
+                ~permission:(`String "CanAdmin")
+            ; mk_tool ~name:"nulls" ~visibility:`Null ~permission:`Null
+            ; mk_tool ~name:"unknown" ~visibility:(`String "public")
+                ~permission:(`String "canreadstate")
+            ]))
   in
-  Alcotest.(check int) "an unreadable field keeps its row" 6
+  Alcotest.(check int) "an unreadable field keeps its row" 4
     (List.length dash.entries);
   let row name =
     match
@@ -11416,16 +11523,24 @@ let test_tools_dashboard_access_fields () =
   in
   check_states "listed" ~visibility:"reported" ~permission:"reported";
   check_states "hidden" ~visibility:"reported" ~permission:"reported";
-  check_states "silent" ~visibility:"not reported" ~permission:"not reported";
   check_states "nulls" ~visibility:"not reported" ~permission:"not reported";
   check_states "unknown" ~visibility:"unreadable" ~permission:"unreadable";
-  check_states "wrong_kind" ~visibility:"unreadable" ~permission:"unreadable";
   Alcotest.(check bool) "default reads as Visibility_default" true
     ((row "listed").visibility
     = Wire_runtime.Field_reported Wire_runtime.Visibility_default);
   Alcotest.(check bool) "hidden reads as Visibility_hidden" true
     ((row "hidden").visibility
-    = Wire_runtime.Field_reported Wire_runtime.Visibility_hidden)
+    = Wire_runtime.Field_reported Wire_runtime.Visibility_hidden);
+  (match
+     Wire_runtime.decode_tools_dashboard
+       ~observed_at:(Clock.Mono.of_ns 10_000_000_000L)
+       (wrap_ready
+          [ mk_tool ~name:"wrong_kind" ~visibility:(`Bool true)
+              ~permission:(`Int 3)
+          ])
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "non-string visibility/permission must fail ATD decode")
 
 (* The disk's level is the server's judgement. A used share the server calls
    fine is fine, and a judgement this build does not know, or none, is

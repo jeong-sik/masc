@@ -1,0 +1,11 @@
+(rule
+ (targets sandboxes_graphql_t.ml sandboxes_graphql_t.mli)
+ (deps sandboxes_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets sandboxes_graphql_j.ml sandboxes_graphql_j.mli)
+ (deps sandboxes_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

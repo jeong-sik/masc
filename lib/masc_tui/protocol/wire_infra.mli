@@ -1,5 +1,5 @@
-(** Infrastructure wire codecs: Unified Sandboxes ([/api/v1/infra/sandboxes] and
-    [/api/v1/infra/sandboxes/:keeper] — [apple_container] microVMs +
+(** Infrastructure wire codecs: Unified Sandboxes (GraphQL [Query.sandboxes] and
+    [Query.keeperSandbox] — [apple_container] microVMs +
     [remote_ssh] pools + Docker/host volume GC + tool failure breakdown),
     Repositories & Read-Only Git/Keeper Diffs, and Unified Activity & System
     Logs. *)
@@ -284,17 +284,39 @@ type keeper_sandbox_response = {
   sandbox : keeper_sandbox_detail;
 }
 
+type sandboxes_fleet_read =
+  | Sandboxes_fleet_pending
+  | Sandboxes_fleet_ready of sandboxes_snapshot
+  | Sandboxes_fleet_unavailable of { message : string }
+
+type keeper_sandbox_read =
+  | Keeper_sandbox_found of keeper_sandbox_response
+  | Keeper_sandbox_pending of { keeper : string; message : string }
+  | Keeper_sandbox_not_found of { keeper : string; message : string }
+  | Keeper_sandbox_invalid_name of { keeper : string; message : string }
+  | Keeper_sandbox_unavailable of { message : string }
+
+val decode_sandboxes_fleet_read :
+  observed_at:Clock.Mono.t ->
+  Yojson.Safe.t ->
+  (sandboxes_fleet_read, string) result
+
 val decode_sandboxes_read :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (sandboxes_snapshot option, string) result
 
 val decode_sandboxes_snapshot :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (sandboxes_snapshot, string) result
 
+val decode_keeper_sandbox_read :
+  observed_at:Clock.Mono.t ->
+  Yojson.Safe.t ->
+  (keeper_sandbox_read, string) result
+
 val decode_keeper_sandbox :
   observed_at:Clock.Mono.t ->
   Yojson.Safe.t ->
   (keeper_sandbox_response, string) result
-(** Decode [GET /api/v1/infra/sandboxes/:keeper]. *)
+(** Decode GraphQL [Query.keeperSandbox] ([KeeperSandboxFound] or fail closed). *)
 
 val encode_sandbox_probe_request :
   [ `All | `Keeper of string | `Ssh_pool of string ] -> Yojson.Safe.t

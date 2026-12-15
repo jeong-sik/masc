@@ -1004,6 +1004,27 @@ let artifact_read_result = function
   | Ok (Wire_knowledge.Artifact_store_unavailable body) ->
       Error (Msg.Http_error { status = 503; body; api_error = None })
 
+let sandboxes_fleet_read_result = function
+  | Error err -> Error err
+  | Ok Wire_infra.Sandboxes_fleet_pending -> Ok None
+  | Ok (Wire_infra.Sandboxes_fleet_ready snapshot) -> Ok (Some snapshot)
+  | Ok (Wire_infra.Sandboxes_fleet_unavailable { message }) ->
+      Error (Msg.Http_error { status = 503; body = message; api_error = None })
+
+let keeper_sandbox_read_result ~keeper = function
+  | Error err -> Error err
+  | Ok (Wire_infra.Keeper_sandbox_found detail) ->
+      if String.equal detail.keeper keeper then Ok detail
+      else Error (Msg.Decode_error "sandbox telemetry belongs to another Keeper")
+  | Ok (Wire_infra.Keeper_sandbox_pending { message; _ }) ->
+      Error (Msg.Http_error { status = 503; body = message; api_error = None })
+  | Ok (Wire_infra.Keeper_sandbox_not_found { message; _ }) ->
+      Error (Msg.Http_error { status = 404; body = message; api_error = None })
+  | Ok (Wire_infra.Keeper_sandbox_invalid_name { message; _ }) ->
+      Error (Msg.Http_error { status = 400; body = message; api_error = None })
+  | Ok (Wire_infra.Keeper_sandbox_unavailable { message }) ->
+      Error (Msg.Http_error { status = 503; body = message; api_error = None })
+
 let preset_detail_read_result = function
   | Error err -> Error err
   | Ok (Wire_runtime.Preset_detail_found detail) -> Ok detail
@@ -2364,17 +2385,15 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_sandboxes
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_infra.decode_sandboxes_read ~observed_at))
+                   ~decode:(Wire_infra.decode_sandboxes_fleet_read ~observed_at)
+                |> sandboxes_fleet_read_result)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_sandbox { keeper } ->
             let result =
               fetch_and_decode_get t ~path
-                ~decode:(fun json ->
-                  Result.bind (Wire_infra.decode_keeper_sandbox ~observed_at json)
-                    (fun (detail : Wire_infra.keeper_sandbox_response) ->
-                      if String.equal detail.keeper keeper then Ok detail
-                      else Error "sandbox telemetry belongs to another Keeper"))
+                ~decode:(Wire_infra.decode_keeper_sandbox_read ~observed_at)
+              |> keeper_sandbox_read_result ~keeper
             in
             Msg.Http_reply
               { epoch; reply = Msg.Reply_keeper_sandbox { keeper; result } }

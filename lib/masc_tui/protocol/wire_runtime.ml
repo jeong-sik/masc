@@ -84,9 +84,12 @@ let tool_series_filtered_path ~bucket ~since_hours ?tool () =
     ~since_hours:(max 1 since_hours) ~tool_name:(normalized_tool_filter tool)
 
 let dashboard_tools_path ?keeper () =
-  match keeper with
-  | None -> "/api/v1/dashboard/tools"
-  | Some k -> "/api/v1/dashboard/tools?keeper=" ^ percent_encode k
+  let keeper =
+    Option.bind keeper (fun k ->
+      let trimmed = String.trim k in
+      if String.equal trimmed "" then None else Some trimmed)
+  in
+  Dashboard_tools_graphql_query.get_path ~keeper
 
 let tool_quality_path ~window_hours =
   Tool_quality_graphql_query.get_path
@@ -2712,19 +2715,13 @@ type tool_summary = {
   failure_rate_pct : float Observed.t;
 }
 
-(* /api/v1/dashboard/tools. Until its first compute finishes the server
-   answers a warming payload ([is_warming: true], empty lists). A ready
-   payload carries [tool_inventory.tools] (every tool, hidden ones too) and
-   Tool_unified.summary_report as [tool_usage]: [by_tool] holds one row per
-   called tool over the retained metrics window, and [never_called] the
-   visible tools with no call. Both key a tool by its internal name and list
-   the [public_names] a Keeper sees, which the inventory also uses. *)
+(* GraphQL [Query.dashboardTools]. Until its first compute finishes the server
+   answers [DashboardToolsWarming]. A [DashboardToolsReady] payload carries
+   [tools] (every tool, hidden ones too), [usageByTool] (one row per called
+   tool over the retained metrics window), and [neverCalled] (the visible
+   tools with no call). Both key a tool by its internal name and list the
+   [publicNames] a Keeper sees, which the inventory also uses. *)
 type tool_names = { internal_name : string; public_names : string list }
-
-let decode_tool_names json =
-  let* internal_name = required_nonblank_string json "name" in
-  let* public_names = required_string_list json "public_names" in
-  Ok { internal_name; public_names }
 
 (* The rows for one inventory name: the row with that internal name, or else
    the rows that publish the tool under that name. *)
@@ -2967,26 +2964,25 @@ let tool_visibility_of_wire raw =
     (fun visibility -> String.equal (tool_visibility_to_wire visibility) raw)
     tool_visibilities
 
-(* A missing or null field is [Field_not_reported]; a string [of_wire] does
-   not know, or a value of another JSON kind, is [Field_unreadable] on this
-   row alone, so one odd row does not hide the rest of the catalog. *)
-let decode_tool_field ~key ~of_wire item =
-  match optional_string_field item key with
-  | Ok None -> Field_not_reported
-  | Ok (Some raw) -> (
+(* A null field is [Field_not_reported]; a string [of_wire] does not know is
+   [Field_unreadable] on this row alone, so one odd row does not hide the rest
+   of the catalog. *)
+let decode_tool_opt_field ~key ~of_wire = function
+  | None -> Field_not_reported
+  | Some raw -> (
       match of_wire raw with
       | Some value -> Field_reported value
       | None ->
           Field_unreadable
             (Printf.sprintf "field '%s' has an unknown value %S" key raw))
-  | Error message -> Field_unreadable message
 
-let decode_tool_visibility item =
-  decode_tool_field ~key:"visibility" ~of_wire:tool_visibility_of_wire item
+let decode_tool_visibility raw_opt =
+  decode_tool_opt_field ~key:"visibility" ~of_wire:tool_visibility_of_wire
+    raw_opt
 
-let decode_tool_required_permission item =
-  decode_tool_field ~key:"requiredPermission"
-    ~of_wire:Masc_domain.permission_of_string item
+let decode_tool_required_permission raw_opt =
+  decode_tool_opt_field ~key:"requiredPermission"
+    ~of_wire:Masc_domain.permission_of_string raw_opt
 
 type tool_catalog_entry = {
   name : string;
@@ -3134,201 +3130,149 @@ let classify_tool_domain_family name =
     (Domain_system, fam)
   else (Domain_unsorted, "general")
 
-type usage_row = {
-  u_name : string;
-  u_public_names : string list;
-  u_calls : int;
-  u_failures : int;
-  u_deferred : int;
-  u_p95_ms : float option;
-}
+module Tools_gql = Dashboard_tools_graphql_t
 
-let decode_usage_row json =
-  let* u_name = required_nonblank_string json "name" in
-  let* u_public_names = optional_string_list json "public_names" in
-  let* u_calls = required_nonnegative_int_field json "call_count" in
-  let* fail_opt = optional_int_field json "failure_count" in
-  let u_failures = max 0 (Option.value ~default:0 fail_opt) in
-  let* deferred_opt = optional_int_field json "deferred_count" in
-  let u_deferred = max 0 (Option.value ~default:0 deferred_opt) in
-  let* u_p95_ms = optional_finite_float json "p95_ms" in
-  Ok { u_name; u_public_names; u_calls; u_failures; u_deferred; u_p95_ms }
+let dt_nonblank ~field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "dashboardTools.%s must not be blank" field)
+  else Ok trimmed
 
-let decode_effective_keeper_surface json =
-  match json with
-  | `Null -> Ok None
-  | `Assoc _ -> (
-      let* status = required_nonblank_string json "status" in
-      match status with
-      | "unavailable" ->
-          let* keeper_name = required_nonblank_string json "keeper_name" in
-          let* reason = optional_nonblank_string json "reason" in
-          let* detail = optional_nonblank_string json "detail" in
-          Ok
-            (Some
-               (Keeper_surface_unavailable
-                  {
-                    keeper_name;
-                    reason = Option.value ~default:"unavailable" reason;
-                    detail = Option.value ~default:"" detail;
-                  }))
-      | "available" ->
-          let* keeper_name = required_nonblank_string json "keeper_name" in
-          let* runtime_id_opt = optional_nonblank_string json "runtime_id" in
-          let runtime_id = Option.value ~default:"" runtime_id_opt in
-          let tool_delivery =
-            match member "tool_delivery" json with
-            | `String s -> s
-            | `Assoc _ as obj -> (
-                match optional_nonblank_string obj "status" with
-                | Ok (Some st) -> (
-                    match optional_nonblank_string obj "reason" with
-                    | Ok (Some r) -> Printf.sprintf "%s (%s)" st r
-                    | Ok None | Error _ -> st)
-                | Ok None | Error _ -> (
-                    match optional_nonblank_string obj "mode" with
-                    | Ok (Some m) -> m
-                    | Ok None | Error _ -> (
-                        match optional_nonblank_string obj "kind" with
-                        | Ok (Some k) -> k
-                        | Ok None | Error _ -> "configured")))
-            | _ -> "unknown"
-          in
-          let int_or k =
-            match optional_int_field json k with
-            | Ok (Some n) -> max 0 n
-            | Ok None | Error _ -> 0
-          in
-          let* tool_surface_sha256 =
-            optional_nonblank_string json "tool_surface_sha256"
-          in
-          let* raw_tools = optional_list_field json "tools" in
-          let tools =
-            List.filter_map
-              (fun item ->
-                match optional_nonblank_string item "name" with
-                | Ok (Some name) ->
-                    let origin =
-                      match member "origin" item with
-                      | `String s -> s
-                      | `Assoc _ as obj -> (
-                          match optional_nonblank_string obj "kind" with
-                          | Ok (Some k) -> k
-                          | Ok None | Error _ -> Yojson.Safe.to_string obj)
-                      | _ -> "descriptor"
-                    in
-                    Some { name; origin }
-                | Ok None | Error _ -> None)
-              raw_tools
-          in
-          let* skills_left_out = optional_string_list json "skills_left_out" in
-          let* raw_conflicts = optional_list_field json "lane_addon_conflicts" in
-          let lane_addon_conflicts =
-            List.filter_map
-              (fun c ->
-                match optional_nonblank_string c "name" with
-                | Ok (Some n) -> Some n
-                | Ok None | Error _ -> None)
-              raw_conflicts
-          in
-          Ok
-            (Some
-               (Keeper_surface_available
-                  {
-                    keeper_name;
-                    runtime_id;
-                    tool_delivery;
-                    tool_surface_bytes = int_or "tool_surface_bytes";
-                    skill_tool_surface_bytes = int_or "skill_tool_surface_bytes";
-                    skill_discovery_bytes = int_or "skill_discovery_bytes";
-                    skill_body_bytes = int_or "skill_body_bytes";
-                    tool_surface_sha256;
-                    tools;
-                    skills_left_out;
-                    lane_addon_conflicts;
-                  }))
-      | other -> Error ("unknown effective_keeper_surface status: " ^ other))
-  | bad -> field_type_error "effective_keeper_surface" "object or null" bad
+let dt_nonblank_opt = function
+  | None -> None
+  | Some s ->
+      let trimmed = String.trim s in
+      if String.equal trimmed "" then None else Some trimmed
+
+let dt_nonneg_int ~field n =
+  if n >= 0 then Ok n
+  else Error (Printf.sprintf "dashboardTools.%s must be non-negative: %d" field n)
+
+let dt_tool_delivery_to_string = function
+  | Tools_gql.Td_delivered -> "delivered"
+  | Tools_gql.Td_suppressed_runtime_unsupported ->
+      "suppressed_runtime_unsupported"
+
+let dt_tool_origin_to_string = function
+  | Tools_gql.To_descriptor -> "descriptor"
+  | Tools_gql.To_instruction_skill -> "instruction_skill"
+
+let decode_effective_keeper_surface_graphql = function
+  | None -> Ok None
+  | Some (Tools_gql.DashboardEffectiveKeeperSurfaceUnavailable u) ->
+      let* keeper_name =
+        dt_nonblank ~field:"effectiveKeeperSurface.keeperName" u.unav_keeper_name
+      in
+      let reason =
+        match dt_nonblank_opt (Some u.unav_reason) with
+        | Some r -> r
+        | None -> "unavailable"
+      in
+      Ok
+        (Some
+           (Keeper_surface_unavailable
+              { keeper_name; reason; detail = u.unav_detail }))
+  | Some (Tools_gql.DashboardEffectiveKeeperSurfaceAvailable a) ->
+      let* keeper_name =
+        dt_nonblank ~field:"effectiveKeeperSurface.keeperName" a.av_keeper_name
+      in
+      let tools =
+        List.map
+          (fun (t : Tools_gql.dashboard_effective_keeper_tool) ->
+            {
+              name = t.ekt_name;
+              origin = dt_tool_origin_to_string t.ekt_origin;
+            })
+          a.av_tools
+      in
+      Ok
+        (Some
+           (Keeper_surface_available
+              {
+                keeper_name;
+                runtime_id = a.runtime_id;
+                tool_delivery = dt_tool_delivery_to_string a.tool_delivery;
+                tool_surface_bytes = max 0 a.tool_surface_bytes;
+                skill_tool_surface_bytes = max 0 a.skill_tool_surface_bytes;
+                skill_discovery_bytes = max 0 a.skill_discovery_bytes;
+                skill_body_bytes = max 0 a.skill_body_bytes;
+                tool_surface_sha256 = dt_nonblank_opt a.tool_surface_sha256;
+                tools;
+                skills_left_out = a.skills_left_out;
+                lane_addon_conflicts = a.lane_addon_conflicts;
+              }))
 
 let decode_tools_dashboard ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* inv_opt = optional_object_field body "tool_inventory" in
-  let* usage_opt = optional_object_field body "tool_usage" in
-  let* eff_surface =
-    if has_field body "effective_keeper_surface" then
-      decode_effective_keeper_surface (member "effective_keeper_surface" body)
-    else Ok None
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Tools_gql.query_root) =
+    try
+      Ok
+        (Dashboard_tools_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("dashboardTools GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("dashboardTools GraphQL JSON error: " ^ msg)
   in
-  let summary_of_obj keys =
-    let rec find = function
-      | [] -> None
-      | key :: rest -> (
-          match optional_object_field body key with
-          | Ok (Some obj) -> (
-              match optional_nonblank_string obj "outcome" with
-              | Ok (Some s) -> Some s
-              | Ok None | Error _ -> (
-                  match optional_nonblank_string obj "status" with
-                  | Ok (Some s) -> Some s
-                  | Ok None | Error _ -> (
-                      match optional_nonblank_string obj "state" with
-                      | Ok (Some s) -> Some s
-                      | Ok None | Error _ -> (
-                          match optional_nonblank_string obj "kind" with
-                          | Ok (Some s) -> Some s
-                          | Ok None | Error _ -> Some "reported"))))
-          | Ok None | Error _ -> find rest)
-    in
-    find keys
-  in
-  let volume_gc_summary =
-    summary_of_obj [ "sandbox_volume_gc_report"; "volume_gc_periodic" ]
-  in
-  let keeper_cleanup_summary =
-    summary_of_obj [ "keeper_cleanup"; "keeper_cleanup_status" ]
-  in
-  let* is_warming =
-    if has_field body "is_warming" then required_bool_field body "is_warming"
-    else Ok false
-  in
-  if is_warming then
-    Ok
-      {
-        is_warming = true;
-        entries = [];
-        total_calls = 0;
-        distinct_tools_called = 0;
-        registered_count = 0;
-        effective_keeper_surface = eff_surface;
-        volume_gc_summary;
-        keeper_cleanup_summary;
-      }
-  else
-  match inv_opt with
-  | Some inv ->
-      let* raw_tools = required_list_field inv "tools" in
-      let* usage_rows, never_called, total_calls, distinct_tools_called, registered_count =
-        match usage_opt with
-        | None -> Ok ([], [], 0, 0, List.length raw_tools)
-        | Some u ->
-            let* by_tool_raw = optional_list_field u "by_tool" in
-            let* by_tool = decode_list "by_tool" decode_usage_row by_tool_raw in
-            let* never_raw = optional_list_field u "never_called" in
-            let* never_called =
-              decode_list "never_called" decode_tool_names never_raw
-            in
-            let* tc = optional_int_field u "total_calls" in
-            let* dc = optional_int_field u "distinct_tools_called" in
-            let* rc = optional_int_field u "registered_count" in
-            Ok
-              ( by_tool,
-                never_called,
-                Option.value ~default:0 tc,
-                Option.value ~default:(List.length by_tool) dc,
-                Option.value ~default:(List.length raw_tools) rc )
+  match root.Tools_gql.dashboard_tools with
+  | Tools_gql.DashboardToolsWarming w ->
+      let _ : string = w.stale_reason in
+      let* effective_keeper_surface =
+        decode_effective_keeper_surface_graphql w.warming_surface
       in
-      let usage_names (u : usage_row) : tool_names =
-        { internal_name = u.u_name; public_names = u.u_public_names }
+      Ok
+        {
+          is_warming = true;
+          entries = [];
+          total_calls = 0;
+          distinct_tools_called = 0;
+          registered_count = 0;
+          effective_keeper_surface;
+          volume_gc_summary = None;
+          keeper_cleanup_summary = None;
+        }
+  | Tools_gql.DashboardToolsReady ready ->
+      let* total_calls = dt_nonneg_int ~field:"totalCalls" ready.total_calls in
+      let* distinct_tools_called =
+        dt_nonneg_int ~field:"distinctToolsCalled" ready.distinct_tools_called
+      in
+      let* registered_count =
+        dt_nonneg_int ~field:"registeredCount" ready.registered_count
+      in
+      let* effective_keeper_surface =
+        decode_effective_keeper_surface_graphql ready.ready_surface
+      in
+      let decode_usage_row_gql (u : Tools_gql.dashboard_tool_usage_row) =
+        let* name = dt_nonblank ~field:"usageByTool[].name" u.tu_name in
+        let* calls = dt_nonneg_int ~field:"usageByTool[].callCount" u.call_count in
+        let* failures =
+          dt_nonneg_int ~field:"usageByTool[].failureCount" u.failure_count
+        in
+        let* deferred =
+          dt_nonneg_int ~field:"usageByTool[].deferredCount" u.deferred_count
+        in
+        let* p95_ms =
+          if Float.is_finite u.p95_ms then Ok (Some u.p95_ms)
+          else Error "dashboardTools.usageByTool[].p95Ms must be finite"
+        in
+        Ok (name, u.tu_public_names, calls, failures, deferred, p95_ms)
+      in
+      let* usage_rows =
+        decode_list "usageByTool" decode_usage_row_gql ready.usage_by_tool
+      in
+      let* never_called =
+        decode_list "neverCalled"
+          (fun (n : Tools_gql.dashboard_tool_named_entry) ->
+            let* internal_name =
+              dt_nonblank ~field:"neverCalled[].name" n.tn_name
+            in
+            Ok { internal_name; public_names = n.tn_public_names })
+          ready.never_called
+      in
+      let usage_names (internal_name, public_names, _, _, _, _) : tool_names =
+        { internal_name; public_names }
       in
       let merge_p95 a b =
         match a, b with
@@ -3336,38 +3280,39 @@ let decode_tools_dashboard ~observed_at json =
         | Some x, None | None, Some x -> Some x
         | None, None -> None
       in
-      let decode_inv_item item =
-        let* name = required_nonblank_string item "name" in
-        let* description = optional_nonblank_string item "description" in
-        let* direct_call_allowed = optional_bool_field item "direct_call_allowed" in
-        let* surfaces = optional_string_list item "surfaces" in
-        let* doc_refs = optional_string_list item "doc_refs" in
-        let* domain_opt = optional_nonblank_string item "domain" in
-        let* family_opt = optional_nonblank_string item "family" in
+      let decode_inv_item (item : Tools_gql.dashboard_tool_inventory_entry) =
+        let* name = dt_nonblank ~field:"tools[].name" item.ti_name in
+        let description = dt_nonblank_opt (Some item.ti_description) in
         let def_dom, def_fam = classify_tool_domain_family name in
         let domain =
-          Option.value ~default:(tool_domain_to_string def_dom) domain_opt
+          match dt_nonblank_opt item.ti_domain with
+          | Some d -> d
+          | None -> tool_domain_to_string def_dom
         in
-        let family = Option.value ~default:def_fam family_opt in
+        let family =
+          match dt_nonblank_opt item.ti_family with
+          | Some f -> f
+          | None -> def_fam
+        in
         let calls_count, failure_count, failure_rate_pct, p95_ms, public_names =
           match rows_named name ~names_of:usage_names usage_rows with
           | _ :: _ as rows ->
               let calls =
-                List.fold_left (fun acc (u : usage_row) -> acc + u.u_calls) 0 rows
+                List.fold_left (fun acc (_, _, c, _, _, _) -> acc + c) 0 rows
               in
               let failures =
-                List.fold_left (fun acc (u : usage_row) -> acc + u.u_failures) 0 rows
+                List.fold_left (fun acc (_, _, _, f, _, _) -> acc + f) 0 rows
               in
               let deferred =
-                List.fold_left (fun acc (u : usage_row) -> acc + u.u_deferred) 0 rows
+                List.fold_left (fun acc (_, _, _, _, d, _) -> acc + d) 0 rows
               in
               let p95 =
                 List.fold_left
-                  (fun acc (u : usage_row) -> merge_p95 acc u.u_p95_ms)
+                  (fun acc (_, _, _, _, _, p) -> merge_p95 acc p)
                   None rows
               in
               let pnames =
-                List.concat_map (fun (u : usage_row) -> u.u_public_names) rows
+                List.concat_map (fun (_, ps, _, _, _, _) -> ps) rows
                 |> List.sort_uniq String.compare
               in
               let completed = max 0 (calls - deferred) in
@@ -3410,16 +3355,17 @@ let decode_tools_dashboard ~observed_at json =
             failure_count;
             failure_rate_pct;
             p95_ms;
-            direct_call_allowed;
-            surfaces;
+            direct_call_allowed = item.direct_call_allowed;
+            surfaces = item.ti_surfaces;
             domain;
             family;
-            doc_refs;
-            visibility = decode_tool_visibility item;
-            required_permission = decode_tool_required_permission item;
+            doc_refs = item.doc_refs;
+            visibility = decode_tool_visibility item.ti_visibility;
+            required_permission =
+              decode_tool_required_permission item.required_permission;
           }
       in
-      let* entries = decode_list "tool_inventory.tools" decode_inv_item raw_tools in
+      let* entries = decode_list "tools" decode_inv_item ready.tools in
       Ok
         {
           is_warming = false;
@@ -3427,63 +3373,9 @@ let decode_tools_dashboard ~observed_at json =
           total_calls;
           distinct_tools_called;
           registered_count;
-          effective_keeper_surface = eff_surface;
-          volume_gc_summary;
-          keeper_cleanup_summary;
-        }
-  | None ->
-      (* Graceful fallback for legacy flat "tools" fixture *)
-      let* items = required_list_field body "tools" in
-      let decode_flat item =
-        let* name = required_nonblank_string item "name" in
-        let* description = optional_nonblank_string item "description" in
-        let* calls_count = observed_int ~observed_at item "calls_24h" in
-        let* failure_rate_pct = observed_float ~observed_at item "failure_rate_pct" in
-        let* p95_ms = optional_finite_float item "p95_ms" in
-        let* direct_call_allowed = optional_bool_field item "direct_call_allowed" in
-        let* surfaces = optional_string_list item "surfaces" in
-        let domain_kind, family = classify_tool_domain_family name in
-        let domain = tool_domain_to_string domain_kind in
-        let failure_count =
-          match Observed.to_option calls_count, Observed.to_option failure_rate_pct with
-          | Some c, Some pct -> int_of_float (Float.round (float_of_int c *. pct /. 100.0))
-          | _ -> 0
-        in
-        Ok
-          {
-            name;
-            description;
-            public_names = [];
-            calls_count;
-            failure_count;
-            failure_rate_pct;
-            p95_ms;
-            direct_call_allowed;
-            surfaces;
-            domain;
-            family;
-            doc_refs = [];
-            visibility = decode_tool_visibility item;
-            required_permission = decode_tool_required_permission item;
-          }
-      in
-      let* entries = decode_list "tools" decode_flat items in
-      let total_calls =
-        List.fold_left
-          (fun acc (e : tool_catalog_entry) ->
-            acc + Option.value ~default:0 (Observed.to_option e.calls_count))
-          0 entries
-      in
-      Ok
-        {
-          is_warming = false;
-          entries;
-          total_calls;
-          distinct_tools_called = List.length entries;
-          registered_count = List.length entries;
-          effective_keeper_surface = eff_surface;
-          volume_gc_summary;
-          keeper_cleanup_summary;
+          effective_keeper_surface;
+          volume_gc_summary = dt_nonblank_opt ready.volume_gc_summary;
+          keeper_cleanup_summary = dt_nonblank_opt ready.keeper_cleanup_summary;
         }
 
 type skill_surface_kind =

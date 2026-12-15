@@ -3005,9 +3005,39 @@ let settle_sandbox_after_late_reply ~req ~current_response (model : Model.t) =
 let test_keeper_sandbox_current_epoch_survives_late_reply () =
   let keeper = "alpha" and model = Model.initial ~auth_session:Rbac.admin_session () in
   let pending = { model with infra = Infra_store.request_keeper_sandbox ~now:Clock.Mono.zero ~keeper model.infra } in
-  let body = `Assoc ["keeper", `String keeper;
-                     "sandbox", `Assoc ["keeper", `String keeper; "backend", `String "ssh";
-                                        "binding_state", `String "unbound"]] in
+  let zero_metrics =
+    `Assoc
+      [ "calls", `Int 0; "failures", `Int 0; "failureUnclassified", `Int 0
+      ; "p50Ms", `Null; "p95Ms", `Null; "maxMs", `Null
+      ; ( "failureClasses"
+        , `Assoc
+            [ "dependencyUnavailable", `Int 0; "runtimeFailure", `Int 0
+            ; "policyRejection", `Int 0; "workflowRejection", `Int 0
+            ; "operatorCancelled", `Int 0 ] )
+      ]
+  in
+  let body =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keeperSandbox"
+              , `Assoc
+                  [ "__typename", `String "KeeperSandboxFound"
+                  ; "keeper", `String keeper
+                  ; "probeState", `Null
+                  ; ( "sandbox"
+                    , `Assoc
+                        [ "__typename", `String "SandboxSshUnboundKeeper"
+                        ; "keeper", `String keeper
+                        ; "backend", `String "remote_ssh"
+                        ; "bindingState", `String "UNBOUND"
+                        ; "remoteEndpoint", `Null
+                        ; "toolMetrics24h", zero_metrics
+                        ] )
+                  ] )
+            ] )
+      ]
+  in
   let settled = settle_sandbox_after_late_reply ~req:(Cmd.Get_keeper_sandbox { keeper }) ~current_response:(200, body) pending in
   let read = Infra_store.keeper_sandbox_read_for ~keeper settled.infra in
   Alcotest.(check bool) "the late old failure cannot strand the new read" true

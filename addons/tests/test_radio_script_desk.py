@@ -800,6 +800,31 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment("main")["id"], clip)
         self.assertEqual(self.main_wakes(), [])
 
+    async def test_restarting_after_a_replacement_fill_call_keeps_the_relief_deadline(self):
+        self.now = _kst_ts(14, 12)  # No competing standby offer on the cinema channel.
+        call = await self.start_unanswered_fill(reminder=20)
+        deadline = self.now + self.cfg_live.station.standby_failover_seconds
+        self.now = self.store.current_segment("main")["ends_at"]
+        # The clock advances once before the outbox observes the next boundary.
+        await self.air.tick()
+        self.assertEqual(self.host_call()["id"], call["id"])
+        self.now = self.store.current_segment("main")["ends_at"]
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", call)
+        send.assert_not_called()
+        await self.air.tick()
+        replacement = self.host_call()
+        self.assertNotEqual(replacement["id"], call["id"])
+        self.store.mark_signal_delivered(replacement["id"], "received", self.now)
+        self.now += 1
+        await self.restart_filling({"mic-host-a", "return-host-a"})
+        self.now = deadline - 0.01
+        await self.air.tick()
+        self.assertEqual(self.store.open_standby_offers(channel="main", active_at=self.now), [])
+        self.now = deadline
+        await self.air.tick()
+        self.assertEqual(len(self.store.open_standby_offers(channel="main", active_at=self.now)), 1)
+
     async def test_expired_fill_call_is_replaced_until_the_host_receives_it(self):
         ref, first = await self.pending_during_station_music()
         self.retain_review(ref)

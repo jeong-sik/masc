@@ -3794,6 +3794,7 @@ class RadioStore:
             (channel,),
         )
         mic = binding_id("mic", host)
+        current = None
         for row in rows:
             if row["programme_key"] != programme or row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED):
                 break
@@ -3805,13 +3806,22 @@ class RadioStore:
             # of the shared cue. The original wire still owns its receipts.
             key = call_key(row["id"])
             call = self.db.execute(
-                "SELECT id, created_at FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1",
+                "SELECT id, created_at, terminal_error FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1",
                 (self._signal_id(mic, SignalKind.BREAK_DUE, key),
                  self._signal_id("cue", SignalKind.BREAK_DUE, key)),
             ).fetchone()
-            if call:
-                return row["id"], call["id"], call["created_at"]
-        return None
+            if not call:
+                # The clock can run through a clip before the outbox catches up.
+                continue
+            if current is None:
+                current = row["id"], call["id"], call["created_at"]
+            elif call["terminal_error"] == "superseded":
+                # A clip ended before dispatch. Keep the replacement's
+                # delivery ID but count silence from the first unanswered call.
+                current = current[0], current[1], call["created_at"]
+            else:
+                break
+        return current
 
     def uncovered_fill_call(self, signal_id: str, channel: str, host: str, programme: str) -> sqlite3.Row | None:
         """A later song cue that reached this presenter covers the break."""

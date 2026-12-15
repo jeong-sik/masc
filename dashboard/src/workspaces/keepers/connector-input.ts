@@ -142,6 +142,7 @@ export async function loadInputRequests(signal: AbortSignal) {
   if (response.ok) return response.value
   // Older hosts have no interactive client. They cannot be holding a form.
   if (response.error.status === 404) return []
+  if (response.error.retryable) return null
   throw new Error('연결 입력을 불러오지 못했습니다.')
 }
 
@@ -154,8 +155,8 @@ export async function answerInput(item: InputRequest, response: InputResponse) {
   }
   if (!result.ok) {
     if (result.error.status === 400) return { ok: false, message: '입력값과 형식을 확인해 주세요.' }
-    if (result.error.status === 403) return { ok: false, message: '이 요청에 답할 권한이 없습니다.' }
-    if (result.error.status === 409) return { ok: false, message: '이미 처리됐거나 더 이상 유효하지 않은 요청입니다.' }
+    if (result.error.status === 401 || result.error.status === 403) return { ok: false, discardDraft: true, message: '이 요청에 답할 권한이 없습니다.' }
+    if (result.error.status === 409) return { ok: false, discardDraft: true, message: '이미 처리됐거나 더 이상 유효하지 않은 요청입니다.' }
   }
   return { ok: false, message: '응답 접수를 확인할 수 없습니다. 최신 상태를 확인해 주세요.' }
 }

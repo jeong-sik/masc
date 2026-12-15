@@ -47,7 +47,8 @@
 .ct-input [aria-invalid="true"] { border-color: var(--err-fg); }
 .ct-input .ci-options { margin-top: 5px; }
 .ct-input .ci-options button { min-height: 36px; font-size: var(--fs-13); text-align: start; }
-.ct-input .ci-options code { font-size: var(--fs-12); color: var(--ct-muted); white-space: pre-wrap; }
+.ct-input .ci-options :is(bdi, code) { white-space: break-spaces; }
+.ct-input .ci-options code { font-size: var(--fs-12); color: var(--ct-muted); }
 .ct-input .ci-options button[aria-pressed="true"] {
   border-color: var(--info-fg);
   background: var(--ct-active);

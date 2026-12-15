@@ -27,6 +27,14 @@ function fieldNote(field: InputField) {
   return [field.type === 'integer' ? '정수' : '숫자', range(field.minimum, field.maximum, '')].filter(Boolean).join(' · ')
 }
 
+// Quoted escapes keep wire values distinguishable in both visual and
+// accessible labels, even for empty, whitespace-only or bidi choices.
+function choiceText(value: string) {
+  if (value && !/^\s|\s$|\s\s|["\\]|[^\S ]|[\p{Cc}\p{Cf}]/u.test(value)) return value
+  return formatDisplayJson(value).replace(/[ \p{Z}\p{Cf}]/gu, ch =>
+    '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))
+}
+
 function Field({ field, value, edit, update }: {
   field: InputField
   value: FieldEdit
@@ -37,7 +45,7 @@ function Field({ field, value, edit, update }: {
   const label = field.title?.trim() ? field.title : field.name
   const note = fieldNote(field)
   const validation = validateField(field, value)
-  const error = edit && 'error' in validation ? validation.error : null
+  const error = (edit || value !== undefined) && 'error' in validation ? validation.error : null
   const choices = field.type === 'boolean'
     ? [{ title: '예', value: true }, { title: '아니요', value: false }] : field.options
   const number = field.type === 'number' || field.type === 'integer'
@@ -80,8 +88,8 @@ function Field({ field, value, edit, update }: {
           }
           return html`<button type="button" key=${index} aria-pressed=${picked} onClick=${toggle}>
             <span className="ct-check" data-multiple=${many}>${picked && html`<${Check} size=${12} aria-hidden="true" />`}</span>
-            <bdi>${option.title || (choice === '' ? '빈 문자열' : String(choice))}</bdi>
-            ${typeof choice === 'string' && option.title && choice !== option.title && html`<code>${choice === '' ? '""' : choice}</code>`}
+            <bdi>${choiceText(option.title || String(choice))}</bdi>
+            ${typeof choice === 'string' && option.title && choice !== option.title && html`<code dir="auto">${choiceText(choice)}</code>`}
           </button>`
         })}
         ${field.type === 'array' && (field.minItems ?? 0) === 0 && html`

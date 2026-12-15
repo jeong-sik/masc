@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
+import { formatProblem } from './connector-input-format'
 import type { DecisionPage } from './connector-decision-model'
 import { inputRevision, type InputAnswer, type InputField, type InputForm, type InputValue } from './connector-input'
 
@@ -10,6 +11,7 @@ export interface FormDraft {
 }
 interface Draft {
   readonly revision: string
+  readonly expires: number
   readonly forms: ReadonlyMap<number, FormDraft>
 }
 export const emptyForm: FormDraft = { declined: false, edits: new Map() }
@@ -20,27 +22,57 @@ export function useInputDrafts(page: DecisionPage | null, readers: ReadonlySet<s
   const scope = useMemo(() => ({ readers, epoch }), [readers, epoch])
   const [state, set] = useState(() => ({ scope, drafts: new Map<string, Draft>() }))
   const live = useMemo(() => new Map(page?.rows.flatMap(row =>
-    row.decision.kind === 'input' ? [[row.id, inputRevision(row.decision.item)] as const] : []) ?? []), [page])
+    row.decision.kind === 'input' ? [[row.id, {
+      revision: inputRevision(row.decision.item), expires: row.decision.item.expires,
+    }] as const] : []) ?? []), [page])
+  const temporary = !!page?.temporaryFailure
   useEffect(() => {
     set(previous => {
       if (previous.scope !== scope) return { scope, drafts: new Map() }
-      const drafts = new Map([...previous.drafts].filter(([id, entry]) => live.get(id) === entry.revision))
-      return drafts.size === previous.drafts.size ? previous : { scope, drafts }
+      const now = performance.now()
+      const drafts = new Map<string, Draft>()
+      let changed = false
+      for (const [id, entry] of previous.drafts) {
+        const item = live.get(id)
+        if (now >= entry.expires || (!temporary && item?.revision !== entry.revision)) continue
+        if (item && item.expires < entry.expires) {
+          drafts.set(id, { ...entry, expires: item.expires })
+          changed = true
+        } else drafts.set(id, entry)
+      }
+      return !changed && drafts.size === previous.drafts.size ? previous : { scope, drafts }
     })
-  }, [live, scope])
+  }, [live, scope, temporary])
+  // A failed read carries no rows or countdown. Keep the draft inaccessible
+  // until a new snapshot confirms its revision, at most until the old expiry.
+  useEffect(() => {
+    if (!temporary || state.scope !== scope || !state.drafts.size) return
+    let deadline = Infinity
+    for (const draft of state.drafts.values()) deadline = Math.min(deadline, draft.expires)
+    const timeout = setTimeout(() => set(previous => {
+      if (previous !== state) return previous
+      const now = performance.now()
+      return { scope, drafts: new Map([...previous.drafts].filter(([, entry]) => entry.expires > now)) }
+    }), Math.min(2_147_483_647, Math.max(1, Math.ceil(deadline - performance.now()))))
+    return () => clearTimeout(timeout)
+  }, [temporary, state, scope])
   const get = (id: string) => {
     const entry = state.scope === scope ? state.drafts.get(id) : undefined
-    return entry?.revision === live.get(id) ? entry?.forms : undefined
+    const item = live.get(id)
+    return entry && item && entry.revision === item.revision && performance.now() < Math.min(entry.expires, item.expires)
+      ? entry.forms : undefined
   }
   const update = (id: string, index: number, action: (prior: FormDraft) => FormDraft) => {
-    const revision = live.get(id)
-    if (!revision) return
+    const item = live.get(id)
+    if (!item || item.expires <= performance.now()) return
     set(previous => {
       if (previous.scope !== scope) return previous
       const prior = previous.drafts.get(id)
-      const forms = new Map(prior?.revision === revision ? prior.forms : undefined)
+      const same = prior?.revision === item.revision && prior.expires > performance.now()
+      const forms = new Map(same ? prior.forms : undefined)
       forms.set(index, action(forms.get(index) ?? emptyForm))
-      return { scope, drafts: new Map(previous.drafts).set(id, { revision, forms }) }
+      const expires = same ? Math.min(item.expires, prior.expires) : item.expires
+      return { scope, drafts: new Map(previous.drafts).set(id, { revision: item.revision, expires, forms }) }
     })
   }
   const clear = (id: string) => set(previous => {
@@ -99,17 +131,8 @@ export function validateField(field: InputField, raw: FieldEdit): Validation {
   const length = Array.from(raw).length
   if (field.minLength !== undefined && length < field.minLength) return { error: `${field.minLength}자 이상 입력하세요.` }
   if (field.maxLength !== undefined && length > field.maxLength) return { error: `${field.maxLength}자까지 입력할 수 있습니다.` }
-  if (field.format === 'date' || field.format === 'date-time') {
-    const day = raw.slice(0, 10)
-    const date = new Date(day + 'T00:00:00Z')
-    if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(date.getTime()) || !date.toISOString().startsWith(day)
-      || (field.format === 'date' && day !== raw)) return { error: '유효한 날짜를 입력하세요.' }
-    if (field.format === 'date-time' && !/^[Tt ](?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|60)(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(raw.slice(10))) {
-      return { error: '시간대를 포함한 날짜와 시간을 입력하세요.' }
-    }
-  }
-  if (field.format === 'email' && !/^[^\s@]+@[^\s@]+$/.test(raw)) return { error: '이메일 주소를 입력하세요.' }
-  if (field.format === 'uri' && !/^[a-z][a-z0-9+.-]*:\S+$/i.test(raw)) return { error: '전체 URI를 입력하세요.' }
+  const error = formatProblem(field.format, raw)
+  if (error) return { error }
   return { value: raw }
 }
 

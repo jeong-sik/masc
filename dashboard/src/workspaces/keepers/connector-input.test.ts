@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -9,6 +11,7 @@ import { decisionPage, inputRow } from './connector-decision-model'
 import { DecisionPanel } from './connector-decision-panel'
 import { useTimelineDecisions, type DecisionControls } from './connector-decision-read'
 import { answerInput, parseInputRequests, type InputField } from './connector-input'
+import { formatProblem } from './connector-input-format'
 import { emptyForm, formAnswer, validateField } from './connector-input-draft'
 import { groupDecisions, timelineOptions } from './connector-timeline-model'
 
@@ -62,6 +65,15 @@ describe('connector prompt contract', () => {
     expect(page.rows.map(row => row.requestId)).toEqual(['8'])
   })
 
+  it('applies the same format examples as Keeper_mcp_form to field feedback', () => {
+    const file = readFileSync(resolve(__dirname, '../../../../test/fixtures/connector-input-formats.json'), 'utf8')
+    const cases: Record<NonNullable<InputField['format']>, { yes: string[]; no: string[] }> = JSON.parse(file)
+    for (const format of ['email', 'uri', 'date', 'date-time'] as const) {
+      for (const value of cases[format].yes) expect(formatProblem(format, value), value).toBeNull()
+      for (const value of cases[format].no) expect(formatProblem(format, value), value).toBeTruthy()
+    }
+  })
+
   it('distinguishes empty, absent and false values and rejects changed numbers or invalid dates', () => {
     expect(formAnswer(form, emptyForm)).toBeNull()
     const optional = { ...form, fields: fields.filter(item => item.name !== 'region' && item.name !== 'name') }
@@ -100,7 +112,7 @@ async function changed(keeper: string) {
 }
 
 function dashboard(initial: unknown[] = [request]) {
-  const data = { pending: initial, posts: [] as unknown[], gets: 0, response: () => Response.json({ id: request.id, state: 'recorded' }) }
+  const data = { pending: initial, status: 200, posts: [] as unknown[], gets: 0, response: () => Response.json({ id: request.id, state: 'recorded' }) }
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') {
@@ -109,7 +121,7 @@ function dashboard(initial: unknown[] = [request]) {
         return data.response()
       }
       data.gets++
-      return Response.json({ pending: data.pending })
+      return Response.json({ pending: data.pending }, { status: data.status })
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
       return Response.json({ data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, asks: [] } } })
@@ -136,6 +148,7 @@ describe('live MCP answers', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     resetObserverStateForTests()
     resetAuthStateForTests()
   })
@@ -173,6 +186,67 @@ describe('live MCP answers', () => {
     } }] }])
     expect(view.queryByText(form.message)).toBeNull()
     expect(localStorage.length).toBe(0)
+  })
+
+  it('never submits during a temporary failure, restores the same question and drops edits on lost access', async () => {
+    const { view, data, controls, type, refresh } = dashboard()
+    await refresh()
+    type('private draft')
+    const original = controls()
+    data.status = 503
+    await changed('studio')
+    await refresh()
+    expect(view.queryAllByRole('textbox')).toHaveLength(0)
+    await original.submit(original.rows[0]!, { kind: 'input', response: 'stop' })
+    expect(data.posts).toHaveLength(0)
+    data.status = 200
+    await changed('studio')
+    await refresh()
+    expect(view.getByDisplayValue('private draft')).toBeTruthy()
+    data.status = 403
+    await changed('studio')
+    await refresh()
+    data.status = 200
+    await changed('studio')
+    await refresh()
+    expect(view.queryByDisplayValue('private draft')).toBeNull()
+  })
+
+  it('does not reattach a draft that expired while the service was unreachable', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(500)
+    const { view, data, type, refresh } = dashboard()
+    await refresh()
+    type('temporary note')
+    data.status = 503
+    await changed('studio')
+    await refresh()
+    now.mockReturnValue(60501)
+    data.status = 200
+    await changed('studio')
+    await refresh()
+    expect(view.getByRole('textbox', { name: /요청자/ })).toBeTruthy()
+    expect(view.queryByDisplayValue('temporary note')).toBeNull()
+  })
+
+  it('shows field errors and preserves different choice wire values through submission', async () => {
+    const names = ['A B', 'A  B', ' ', '']
+    const prompt = { kind: 'forms', forms: [{ message: 'Address', fields: [
+      { name: 'site', required: true, type: 'string', format: 'uri', default: 'https:///path' },
+      { name: 'choice', required: true, type: 'string', options: names.map(value => ({ value, title: value })) },
+    ] }] }
+    const { view, data, button, refresh } = dashboard([{ ...request, prompt }])
+    await refresh()
+    const uri = view.getByRole('textbox')
+    expect(uri.getAttribute('aria-invalid')).toBe('true')
+    expect(button('A B')).toBeTruthy()
+    expect(button('"\\u0020"')).toBeTruthy()
+    expect(button('""')).toBeTruthy()
+    fireEvent.click(button('"A\\u0020\\u0020B"'))
+    expect(button('응답 보내기').disabled).toBe(true)
+    fireEvent.change(uri, { target: { value: 'https://site.example' } })
+    fireEvent.click(button('응답 보내기'))
+    await view.findByRole('status')
+    expect(data.posts).toEqual([{ id: request.id, response: [{ action: 'accept', content: { choice: 'A  B', site: 'https://site.example' } }] }])
   })
 
   it('invalidates the stale submit handler and drops the draft after a binding change', async () => {

@@ -148,6 +148,7 @@ export function settlementPage(raw: unknown, readers: ReadonlySet<string>, befor
 export interface DecisionPage {
   readonly rows: readonly TimelineDecision[]
   readonly issue?: string
+  readonly temporaryFailure?: boolean
   readonly next?: string
   readonly coverage?: string
 }

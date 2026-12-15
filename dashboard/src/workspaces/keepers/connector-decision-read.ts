@@ -31,6 +31,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
     case 'inputs': {
       if (!canWriteWorkspaceContent(authSession.peek())) return { rows: [] }
       const items = await loadInputRequests(signal)
+      if (!items) return { rows: [], temporaryFailure: true, issue: '입력 요청을 확인할 수 없습니다.' }
       return decisionPage(items.filter(item => !item || (readers.has(item.keeper) && item.expires > performance.now()))
         .map(item => item ? inputRow(item) : null))
     }
@@ -181,7 +182,7 @@ export type Submission =
   | { readonly kind: 'gate'; readonly decision: 'approve' }
   | { readonly kind: 'gate'; readonly decision: 'reject'; readonly reason: string }
 
-type Receipt = { readonly ok: boolean; readonly message: string; readonly gateResolved?: true }
+type Receipt = { readonly ok: boolean; readonly message: string; readonly gateResolved?: true; readonly discardDraft?: boolean }
 const unconfirmed: Receipt = { ok: false, message: '접수 여부를 확인할 수 없습니다. 최신 상태를 다시 확인해 주세요.' }
 
 async function send({ decision, keeper, requestId }: TimelineDecision, submission: Submission): Promise<Receipt> {
@@ -282,7 +283,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     locked.current = false
     if (!isEpochCurrent(epoch)) return
     if (result.gateResolved) setGateReason(row, '')
-    if (result.ok && submission.kind === 'input') inputDrafts.clear(row.id)
+    if ((result.ok || result.discardDraft) && submission.kind === 'input') inputDrafts.clear(row.id)
     if (result.ok && submission.kind === 'ask') setDrafts(previous => {
       const next = new Map(previous)
       next.delete(row.id)

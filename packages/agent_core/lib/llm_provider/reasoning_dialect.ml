@@ -21,6 +21,7 @@ type toggle_wire =
 type effort_alias_policy =
   | Preserve_effort
   | Deepseek_high_or_max
+  | Deepseek_low_high_or_max
 
 type sampling_policy =
   { ignored_always : Capabilities.sampling_parameter list
@@ -145,7 +146,10 @@ let base_of_capabilities (caps : Capabilities.capabilities) =
     { toggle_default = Enabled
     ; toggle_wire = Thinking_object { includes_reasoning_effort = true }
     ; preserve_wire
-    ; effort_alias_policy = Deepseek_high_or_max
+    ; effort_alias_policy =
+        (if Option.exists (List.mem Reasoning_effort.Low) caps.accepted_reasoning_efforts
+         then Deepseek_low_high_or_max
+         else Deepseek_high_or_max)
     ; sampling_policy =
         { ignored_always = caps.ignored_sampling_parameters
         ; ignored_when_thinking = deepseek_ignored_sampling_params
@@ -309,12 +313,13 @@ let reasoning_output_fields dialect ~enable_thinking =
 
 let normalize_effort_value dialect effort =
   match dialect.effort_alias_policy, (effort : Reasoning_effort.t) with
-  | Deepseek_high_or_max, Reasoning_effort.High -> Some "high"
-  | Deepseek_high_or_max, Reasoning_effort.Max -> Some "max"
-  | ( Deepseek_high_or_max
+  | Deepseek_low_high_or_max, Reasoning_effort.Low -> Some "low"
+  | Deepseek_high_or_max, Reasoning_effort.Low -> None
+  | (Deepseek_high_or_max | Deepseek_low_high_or_max), Reasoning_effort.High -> Some "high"
+  | (Deepseek_high_or_max | Deepseek_low_high_or_max), Reasoning_effort.Max -> Some "max"
+  | ( (Deepseek_high_or_max | Deepseek_low_high_or_max)
     , ( Reasoning_effort.None_
       | Reasoning_effort.Minimal
-      | Reasoning_effort.Low
       | Reasoning_effort.Medium
       | Reasoning_effort.XHigh
       | Reasoning_effort.Ultra ) ) -> None
@@ -476,7 +481,7 @@ let request_control_fields
                ("thinking", `Assoc [ "type", `String "enabled" ])
                :: normalized_effort_field ()
              | Some false -> [ "thinking", `Assoc [ "type", `String "disabled" ] ]
-             | None -> []
+             | None -> normalized_effort_field ()
            in
            fields, explicit_field_encoding
          | Chat_completions, Thinking_object_adaptive ->

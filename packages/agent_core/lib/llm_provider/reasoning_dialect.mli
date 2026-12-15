@@ -31,6 +31,7 @@ type toggle_wire =
 type effort_alias_policy =
   | Preserve_effort
   | Deepseek_high_or_max
+  | Deepseek_low_high_or_max
 
 type sampling_policy =
   { ignored_always : Capabilities.sampling_parameter list

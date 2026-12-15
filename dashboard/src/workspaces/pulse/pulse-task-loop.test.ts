@@ -86,6 +86,9 @@ describe('pulse/pulse-task-loop', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    // A test can leave a read that never answers; the next test's read of the
+    // same window would wait behind it.
+    resourceCache.clearAll()
     resetAuthStateForTests()
     resetRelayEnvironmentForTest()
   })
@@ -356,35 +359,40 @@ describe('pulse/pulse-task-loop', () => {
     })
   })
 
-  it('replaces a request that is out when a task change arrives, and the replaced request never draws', async () => {
+  it('keeps a request that is out when a task change arrives, draws its answer, and reads once more after it', async () => {
     let calls = 0
     let resolveInitial!: (res: Response) => void
+    let resolveAfterChange!: (res: Response) => void
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls += 1
-      if (calls === 1) {
-        return new Promise<Response>((resolve) => { resolveInitial = resolve })
-      }
-      return jsonResponse({ data: { taskLoop: { ...snapshot, approved: 19, rejected: 1 } } })
+      return new Promise<Response>((resolve) => {
+        if (calls === 1) resolveInitial = resolve
+        else resolveAfterChange = resolve
+      })
     }))
 
     const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => expect(calls).toBe(1))
 
     // A task change arrives while the first read is still out. It is not
-    // dropped: the read that started before it cannot hold the change, so it
-    // is replaced by one that starts after it.
+    // dropped, and it does not cancel that read: the read that started before
+    // it cannot hold the change, so one more read starts when it answers.
     act(() => {
       void readTaskLoopAfterChange('7d')
     })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(calls).toBe(1)
+
+    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
     await waitFor(() => {
       expect(calls).toBe(2)
-      expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+      expect(verdictsText(view.container)).toBe('승인 3 · 반려 2 (반려 40%)')
     })
 
-    // The replaced read answers late; what it carries is not drawn.
-    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-    expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+    resolveAfterChange(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 19, rejected: 1 } } }))
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+    })
     expect(calls).toBe(2)
   })
 

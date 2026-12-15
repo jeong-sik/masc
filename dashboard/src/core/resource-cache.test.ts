@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals-react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { err, ok, type Result } from '../lib/result'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import type { ApiError } from './transport'
@@ -246,6 +247,232 @@ describe('core/resource-cache & Observed<T>', () => {
     const second = await joinedAgain
     expect(second.kind === 'value' && !second.stale && second.data.total).toBe(4)
     expect(await currentAgain).toEqual(second)
+  })
+
+  describe('a read asked for after its entry changed while an older read is out', () => {
+    const ABORTED: ApiError = { kind: 'aborted', status: null, code: null, message: 'aborted', retryable: false }
+    let signals: AbortSignal[]
+    let answers: Array<(total: number) => void>
+    const readKeepers = () => vi.fn((signal: AbortSignal) => {
+      signals.push(signal)
+      return new Promise<Result<{ total: number } | null, ApiError>>((resolve) => {
+        answers.push((total) => resolve(ok({ total })))
+        signal.addEventListener('abort', () => resolve(err(ABORTED)), { once: true })
+      })
+    })
+
+    beforeEach(() => {
+      signals = []
+      answers = []
+    })
+
+    it('lets the older read answer and reads once more after it, for everyone who asked', async () => {
+      const loader = readKeepers()
+      const lastLoader = readKeepers()
+      const first = cache.fetch('keepers', loader, { topics: ['keeper'] })
+      cache.invalidateTopic('keeper')
+      const second = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      cache.invalidateTopic('keeper')
+      const third = cache.fetch('keepers', lastLoader, { topics: ['keeper'], reason: 'sse' })
+      // Nothing was cancelled and nothing more was sent while the first read is out.
+      expect(loader).toHaveBeenCalledTimes(1)
+      expect(signals[0]?.aborted).toBe(false)
+
+      answers[0]?.(1)
+      const older = await first
+      expect(older.kind === 'value' && older.stale && older.data.total).toBe(1)
+      // One read follows, with the last caller's loader.
+      expect(loader).toHaveBeenCalledTimes(1)
+      expect(lastLoader).toHaveBeenCalledTimes(1)
+      answers[1]?.(2)
+      const fresh = await second
+      expect(fresh.kind === 'value' && !fresh.stale && fresh.data.total).toBe(2)
+      expect(await third).toEqual(fresh)
+    })
+
+    it('drops the waiting read when the session changes', async () => {
+      const loader = readKeepers()
+      void cache.fetch('keepers', loader, { topics: ['keeper'] })
+      cache.invalidateTopic('keeper')
+      const waiting = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      bumpSessionEpoch()
+      expect(signals[0]?.aborted).toBe(true)
+      expect((await waiting).kind).toBe('loading')
+      expect(loader).toHaveBeenCalledTimes(1)
+    })
+
+    it('still lets a manual read cancel the older read, and the waiting read joins the manual one', async () => {
+      const loader = readKeepers()
+      void cache.fetch('keepers', loader, { topics: ['keeper'] })
+      cache.invalidateTopic('keeper')
+      const waiting = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      const manual = cache.fetch('keepers', loader, { reason: 'manual' })
+      expect(signals[0]?.aborted).toBe(true)
+      expect(loader).toHaveBeenCalledTimes(2)
+      answers[1]?.(5)
+      const read = await manual
+      expect(read.kind === 'value' && read.data.total).toBe(5)
+      expect(await waiting).toEqual(read)
+      expect(loader).toHaveBeenCalledTimes(2)
+    })
+
+    it('leaves the failure, the absence or the throw the older read ends with to the read that follows it', async () => {
+      type Outcome = Result<{ total: number } | null, ApiError> | Error
+      const settles: Array<(outcome: Outcome) => void> = []
+      const loader = vi.fn(() => new Promise<Result<{ total: number } | null, ApiError>>((resolve, reject) => {
+        settles.push((outcome) => (outcome instanceof Error ? reject(outcome) : resolve(outcome)))
+      }))
+      const seed = cache.fetch('keepers', loader, { topics: ['keeper'] })
+      settles[0]?.(ok({ total: 1 }))
+      await seed
+
+      const serverError: ApiError = { kind: 'server', status: 500, code: null, message: 'boom', retryable: false }
+      const endings: readonly Outcome[] = [err(serverError), ok(null), new Error('the loader threw')]
+      for (const [i, ending] of endings.entries()) {
+        cache.invalidateTopic('keeper')
+        const older = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+        cache.invalidateTopic('keeper')
+        const following = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+        settles[1 + 2 * i]?.(ending)
+        const shown = await older
+        expect(shown.kind === 'value' && shown.stale && shown.data.total).toBe(1)
+        await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(3 + 2 * i))
+        settles[2 + 2 * i]?.(ok({ total: 1 }))
+        await following
+      }
+
+      // A read nothing follows reports its failure.
+      cache.invalidateTopic('keeper')
+      const alone = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      settles[1 + 2 * endings.length]?.(err(serverError))
+      expect((await alone).kind).toBe('failed')
+    })
+
+    it('answers the waiting read with the manual read even when the read it replaced never ends', async () => {
+      // A loader that does not stop when it is cancelled.
+      const neverEnds = vi.fn(() => new Promise<Result<{ total: number } | null, ApiError>>(() => {}))
+      const loader = readKeepers()
+      void cache.fetch('keepers', neverEnds, { topics: ['keeper'] })
+      cache.invalidateTopic('keeper')
+      const waiting = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      const manual = cache.fetch('keepers', loader, { reason: 'manual' })
+      answers[0]?.(5)
+      const read = await manual
+      expect(read.kind === 'value' && read.data.total).toBe(5)
+      expect(await waiting).toEqual(read)
+      expect(loader).toHaveBeenCalledTimes(1)
+    })
+
+    it('starts the waiting read before anyone who awaited the older read hears that it ended', async () => {
+      const loader = readKeepers()
+      const first = cache.fetch('keepers', loader, { topics: ['keeper'] })
+      // Someone awaits the read before a change queues one behind it.
+      const heard = first.then(() => cache.isFetching('keepers'))
+      cache.invalidateTopic('keeper')
+      void cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      answers[0]?.(1)
+      expect(await heard).toBe(true)
+      expect(loader).toHaveBeenCalledTimes(2)
+    })
+
+    it('starts the waiting read even when the older read ends in an error', async () => {
+      const loader = readKeepers()
+      const first = cache.fetch('keepers', loader, { topics: ['keeper'] })
+      cache.invalidateTopic('keeper')
+      const waiting = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      const observed = cache.observe<{ total: number }>('keepers')
+      const dispose = effect(() => {
+        const cur = observed.value
+        if (cur.kind === 'value' && cur.data.total === 1) throw new Error('a view failed while drawing')
+      })
+      try {
+        answers[0]?.(1)
+        await expect(first).rejects.toThrow('a view failed while drawing')
+      } finally {
+        dispose()
+      }
+      await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(2))
+      answers[1]?.(2)
+      const fresh = await waiting
+      expect(fresh.kind === 'value' && fresh.data.total).toBe(2)
+    })
+
+    it('replaces the read it waits for once that read has been out for the dashboard GET timeout', async () => {
+      vi.useFakeTimers()
+      try {
+        // A request the server never answers, from a loader that does not stop when it is cancelled.
+        const neverEnds = vi.fn((signal: AbortSignal) => {
+          signals.push(signal)
+          return new Promise<Result<{ total: number } | null, ApiError>>(() => {})
+        })
+        const loader = readKeepers()
+        void cache.fetch('keepers', neverEnds, { topics: ['keeper'] })
+        nowMs += 30_000
+        cache.invalidateTopic('keeper')
+        const waiting = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+        // The limit counts from the start of the read out, not from the wait.
+        vi.advanceTimersByTime(DEFAULT_GET_TIMEOUT_MS - 30_000 - 1)
+        expect(loader).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1)
+        expect(signals[0]?.aborted).toBe(true)
+        expect(loader).toHaveBeenCalledTimes(1)
+        answers[0]?.(2)
+        const read = await waiting
+        expect(read.kind === 'value' && !read.stale && read.data.total).toBe(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('answers the waiting read with the read that replaces the read out after invalidateAll', async () => {
+      const loader = readKeepers()
+      const queuedLoader = readKeepers()
+      void cache.fetch('keepers', loader, { topics: ['keeper'] })
+      cache.invalidateTopic('keeper')
+      const waiting = cache.fetch('keepers', queuedLoader, { topics: ['keeper'], reason: 'sse' })
+      cache.invalidateAll()
+      const replacing = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      expect(signals[0]?.aborted).toBe(true)
+      answers[1]?.(4)
+      const read = await replacing
+      expect(read.kind === 'value' && read.data.total).toBe(4)
+      expect(await waiting).toEqual(read)
+      expect(queuedLoader).not.toHaveBeenCalled()
+    })
+
+    it('lets the first read after invalidateAll replace the read out instead of waiting for it', async () => {
+      const loader = readKeepers()
+      const lost = cache.fetch('keepers', loader, { topics: ['keeper'] })
+      cache.invalidateAll()
+      const after = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      expect(signals[0]?.aborted).toBe(true)
+      expect(loader).toHaveBeenCalledTimes(2)
+      // The replaced read answers with what it left behind.
+      expect((await lost).kind).toBe('loading')
+
+      // Only that first read replaces: a change after it waits as before.
+      cache.invalidateTopic('keeper')
+      const queued = cache.fetch('keepers', loader, { topics: ['keeper'], reason: 'sse' })
+      expect(signals[1]?.aborted).toBe(false)
+      expect(loader).toHaveBeenCalledTimes(2)
+      answers[1]?.(2)
+      const read = await after
+      expect(read.kind === 'value' && read.stale && read.data.total).toBe(2)
+      await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(3))
+      answers[2]?.(3)
+      const fresh = await queued
+      expect(fresh.kind === 'value' && !fresh.stale && fresh.data.total).toBe(3)
+    })
+  })
+
+  it('reads again after a loader that throws before it awaits', async () => {
+    const loader = vi.fn((): Promise<Result<{ total: number } | null, ApiError>> => {
+      throw new Error('thrown before the read started')
+    })
+    expect((await cache.fetch('keepers', loader)).kind).toBe('failed')
+    expect(cache.isFetching('keepers')).toBe(false)
+    expect((await cache.fetch('keepers', loader)).kind).toBe('failed')
+    expect(loader).toHaveBeenCalledTimes(2)
   })
 
   it('marks topic subscribers stale lazily on invalidateTopic and clears all entries on sessionEpoch bump', async () => {

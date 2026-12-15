@@ -5,12 +5,24 @@
  * - Forbids `{ force: true }` refetch storms on route navigation or SSE push:
  *   only `reason: 'manual'` bypasses a fresh TTL entry; `mount` / `route` / `sse`
  *   coalesce into in-flight requests and respect TTL unless invalidated by topic.
+ * - A key has at most one read in flight and one read waiting. A `mount` /
+ *   `route` / `sse` read asked for after the entry was invalidated, while an
+ *   older read is still out, waits for that read and starts when it ends: a
+ *   link slower than the change notices still answers. The older read draws a
+ *   value, marked stale, and leaves a failure or an absence to the read that
+ *   follows it. The waiting read replaces the older read once that read has
+ *   been out for `DEFAULT_GET_TIMEOUT_MS`: the server gives up on a dashboard
+ *   request before then, so a read still out will not answer. `reason:
+ *   'manual'`, and the first read after `invalidateAll` (the change stream
+ *   says a view may have missed a change: a reconnect, a stream that started
+ *   over, a resync), cancel the read in flight and start over.
  * - `Observed<T>` strictly separates `loading | value{data,stale,updatedAt} | absent | unreported | failed{error,retryable}`
  *   so missing data (`"없음"`) and unreported telemetry (`"미보고"`) are never confused with zero (`"0"`).
  * - Automatically clears cached entries & aborts in-flight loaders on `sessionEpoch` advance.
  */
 
 import { batch, computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from './auth'
 import type { ApiError } from './transport'
@@ -87,6 +99,73 @@ interface KeptValue<T> {
   readonly failure: ApiError | null
 }
 
+type ReadLoader<T> = (signal: AbortSignal) => Promise<Result<T | null, ApiError>>
+
+/** The read that waits for the read in flight and starts when it ends. Every
+ *  caller who asks while it waits gets its answer, and the last caller's
+ *  loader reads. */
+class QueuedRead<T> {
+  loader: ReadLoader<T>
+  opts: CacheFetchOptions
+  readonly done: Promise<Observed<T>>
+  private settle: (read: Promise<Observed<T>>) => void = () => {}
+  private limit: ReturnType<typeof setTimeout> | null = null
+
+  constructor(
+    loader: ReadLoader<T>,
+    opts: CacheFetchOptions,
+    /** The controller of the read it waits for. */
+    readonly waitsFor: AbortController,
+  ) {
+    this.loader = loader
+    this.opts = opts
+    this.done = new Promise((resolve) => {
+      this.settle = resolve
+    })
+  }
+
+  /** Calls `stopWaiting` when this read still waits after `ms`. */
+  waitAtMost(ms: number, stopWaiting: () => void): void {
+    this.limit = setTimeout(() => {
+      this.limit = null
+      stopWaiting()
+    }, ms)
+  }
+
+  /** Answers every caller who asked with what `read` answers. */
+  answerWith(read: Promise<Observed<T>>): void {
+    if (this.limit !== null) {
+      clearTimeout(this.limit)
+      this.limit = null
+    }
+    this.settle(read)
+  }
+}
+
+/** Why the next read replaces the read in flight instead of waiting for it. */
+type Replacement =
+  /** `invalidateAll`: the change stream says a view may have missed a change
+   *  (a reconnect, a stream that started over, a resync). The read out may
+   *  have gone with the old connection. */
+  | 'views_may_be_behind'
+  /** A read waited for it until it had been out for `DEFAULT_GET_TIMEOUT_MS`. */
+  | 'wait_limit'
+
+/** The reason a replaced read is aborted with. Nothing reads it but a person
+ *  looking at a cancelled request. */
+function supersededReason(reason: FetchReason, sessionChanged: boolean, replacement: Replacement | null): string {
+  if (reason === 'manual') return 'superseded_by_manual_read'
+  if (sessionChanged) return 'superseded_by_session_change'
+  switch (replacement) {
+    case 'views_may_be_behind':
+      return 'superseded_after_invalidate_all'
+    case 'wait_limit':
+      return 'superseded_after_wait_limit'
+    case null:
+      return 'superseded_by_invalidation'
+  }
+}
+
 interface CacheEntry<T> {
   readonly state: Signal<Observed<T>>
   readonly kept: Signal<KeptValue<T> | null>
@@ -100,6 +179,12 @@ interface CacheEntry<T> {
   epoch: number
   inFlight: Promise<Observed<T>> | null
   abortController: AbortController | null
+  /** When the read in flight started, by `now()`. */
+  readStartedAt: number
+  queued: QueuedRead<T> | null
+  /** Set by `invalidateAll` and by the wait limit of a waiting read: the next
+   *  read replaces the read in flight instead of waiting for it. */
+  replaceReadOut: Replacement | null
 }
 
 const DEFAULT_TTL_MS = 15_000
@@ -152,6 +237,9 @@ export class ResourceCache {
         epoch: currentSessionEpoch(),
         inFlight: null,
         abortController: null,
+        readStartedAt: 0,
+        queued: null,
+        replaceReadOut: null,
       }
       this.entries.set(key, entry as CacheEntry<unknown>)
       for (const topic of topicSet) {
@@ -224,7 +312,7 @@ export class ResourceCache {
    */
   fetch<T>(
     key: string,
-    loader: (signal: AbortSignal) => Promise<Result<T | null, ApiError>>,
+    loader: ReadLoader<T>,
     opts: CacheFetchOptions = {},
   ): Promise<Observed<T>> {
     const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS
@@ -233,17 +321,25 @@ export class ResourceCache {
     const entry = this.getOrCreate<T>(key, ttlMs, topics)
     const startEpoch = currentSessionEpoch()
 
-    // Coalesce concurrent callers into the single in-flight request ONLY when
-    // no invalidation occurred after that in-flight request started. A manual
-    // read never joins it: the operator asked to read now, and a request that
-    // does not answer would otherwise hold every later press with it.
+    // A manual read never joins or waits for the read in flight: the operator
+    // asked to read now, and a request that does not answer would otherwise
+    // hold every later press with it.
+    const out = entry.abortController
     if (
       reason !== 'manual'
       && entry.inFlight !== null
+      && out !== null
       && entry.epoch === startEpoch
-      && entry.inFlightGen === entry.invalidationGen
+      && entry.replaceReadOut === null
     ) {
-      return entry.inFlight
+      // Coalesce concurrent callers into the read in flight when no
+      // invalidation occurred after it started.
+      if (entry.inFlightGen === entry.invalidationGen) return entry.inFlight
+      // The entry changed after that read started. It still answers, and one
+      // more read follows it. Cancelling it instead would cancel every read on
+      // a link slower than the change notices: nothing would answer until the
+      // notices stopped.
+      return this.readAfter(key, entry, out, loader, opts)
     }
 
     const cur = entry.state.peek()
@@ -258,14 +354,20 @@ export class ResourceCache {
       return Promise.resolve(cur)
     }
 
-    // Supersede the in-flight request: it started under an older invalidation
-    // generation, or a manual read replaces it.
+    // A manual read, the first read after `invalidateAll`, a read that waited
+    // past the wait limit, or a read of a new session replaces the read in
+    // flight.
     if (entry.abortController !== null) {
-      entry.abortController.abort(reason === 'manual' ? 'superseded_by_manual_read' : 'superseded_by_invalidation')
+      entry.abortController.abort(supersededReason(reason, entry.epoch !== startEpoch, entry.replaceReadOut))
     }
+    entry.replaceReadOut = null
     const controller = new AbortController()
     const fetchGen = entry.invalidationGen
     entry.abortController = controller
+    // The replaced read no longer answers for the entry. A state write below
+    // that throws then leaves no finished read for later reads to join.
+    entry.inFlight = null
+    entry.readStartedAt = this.now()
     entry.inFlightGen = fetchGen
     entry.epoch = startEpoch
 
@@ -300,6 +402,10 @@ export class ResourceCache {
       return next
     }
 
+    // A read waits for this one: it reports a failure or an absence, and this
+    // answer draws only a value.
+    const followed = () => entry.queued !== null && entry.queued.waitsFor === controller
+
     const run = (async (): Promise<Observed<T>> => {
       try {
         let result: Result<T | null, ApiError>
@@ -310,6 +416,7 @@ export class ResourceCache {
             !isEpochCurrent(startEpoch)
             || controller.signal.aborted
             || entry.abortController !== controller
+            || followed()
           ) {
             return entry.state.peek()
           }
@@ -330,6 +437,9 @@ export class ResourceCache {
           return entry.state.peek()
         }
         const stillCurrentGen = fetchGen === entry.invalidationGen
+        if ((result.ok ? result.value === null : result.error.kind !== 'aborted') && followed()) {
+          return entry.state.peek()
+        }
         if (result.ok) {
           const ts = this.now()
           const prev = entry.state.peek()
@@ -382,11 +492,68 @@ export class ResourceCache {
           entry.abortController = null
           entry.inFlight = null
         }
+        // The read waiting for this one starts now, before anyone who awaits
+        // this read hears that it ended.
+        const waiting = entry.queued
+        if (waiting !== null && waiting.waitsFor === controller) this.startQueued(key, entry, waiting)
       }
     })()
 
-    entry.inFlight = run
+    // A loader that throws before it awaits has ended the read by now: a read
+    // kept in flight would answer every later caller with that failure.
+    if (entry.abortController === controller) entry.inFlight = run
+    // A read that waited for the read this one replaced is answered by this
+    // one, which started after the change it waited for.
+    const waiting = entry.queued
+    if (waiting !== null && waiting.waitsFor !== controller) {
+      entry.queued = null
+      waiting.answerWith(run)
+    }
     return run
+  }
+
+  /** The read asked for while the read `out` is still in flight and older than
+   *  the entry's last change. One waits per entry; it starts when `out` ends
+   *  and answers every caller who asked meanwhile. A cleared entry answers it
+   *  with what it left behind. */
+  private readAfter<T>(
+    key: string,
+    entry: CacheEntry<T>,
+    out: AbortController,
+    loader: ReadLoader<T>,
+    opts: CacheFetchOptions,
+  ): Promise<Observed<T>> {
+    const waiting = entry.queued
+    if (waiting !== null) {
+      waiting.loader = loader
+      waiting.opts = opts
+      return waiting.done
+    }
+    const queued = new QueuedRead<T>(loader, opts, out)
+    entry.queued = queued
+    // The server gives up on a dashboard request before
+    // `DEFAULT_GET_TIMEOUT_MS`: a read out that long will not answer, and the
+    // read waiting for it replaces it.
+    const left = Math.max(0, entry.readStartedAt + DEFAULT_GET_TIMEOUT_MS - this.now())
+    queued.waitAtMost(left, () => {
+      if (entry.queued !== queued) return
+      entry.replaceReadOut = 'wait_limit'
+      this.startQueued(key, entry, queued)
+    })
+    return queued.done
+  }
+
+  /** Starts the read `waiting` stands for and answers its callers with it. A
+   *  start that throws (a signal effect that throws on the state it draws)
+   *  still answers them, with what is drawn, and the error goes on. */
+  private startQueued<T>(key: string, entry: CacheEntry<T>, waiting: QueuedRead<T>): void {
+    entry.queued = null
+    let read: Promise<Observed<T>> | null = null
+    try {
+      read = this.fetch(key, waiting.loader, waiting.opts)
+    } finally {
+      waiting.answerWith(read ?? Promise.resolve(entry.state.peek()))
+    }
   }
 
   /**
@@ -450,6 +617,11 @@ export class ResourceCache {
     batch(() => {
       for (const entry of this.entries.values()) {
         this.markEntryInvalidated(entry)
+        // The change stream calls this when a view may have missed a change
+        // (a reconnect, a stream that started over, a resync): a read out may
+        // have gone with the old connection, so the next read does not wait
+        // for it.
+        entry.replaceReadOut = 'views_may_be_behind'
         count += 1
       }
     })
@@ -457,16 +629,25 @@ export class ResourceCache {
   }
 
   private clearEntry(entry: CacheEntry<unknown>): void {
+    const dropped = entry.queued
     entry.abortController?.abort('cache_cleared')
     entry.abortController = null
     entry.inFlight = null
+    entry.queued = null
+    entry.replaceReadOut = null
     entry.updatedAt = 0
     entry.invalidated = true
     entry.invalidationGen += 1
-    batch(() => {
-      entry.kept.value = null
-      if (entry.state.peek().kind !== 'loading') entry.state.value = observedLoading()
-    })
+    try {
+      batch(() => {
+        entry.kept.value = null
+        if (entry.state.peek().kind !== 'loading') entry.state.value = observedLoading()
+      })
+    } finally {
+      // The callers of the dropped read are answered even when drawing the
+      // cleared state throws.
+      dropped?.answerWith(Promise.resolve(entry.state.peek()))
+    }
   }
 
   clearKey(key: string): void {

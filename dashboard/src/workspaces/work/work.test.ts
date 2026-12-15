@@ -933,20 +933,27 @@ describe('workspaces/work', () => {
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
-    it('waits for the read a change started in place of the reread, and says nothing meanwhile', async () => {
+    it('waits for the read a change queued behind the reread, and says nothing meanwhile', async () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
 
-      // The reread the incomplete store causes stays out.
-      goalsReply = () => new Promise<Response>(() => {})
+      // The reread the incomplete store causes is out.
+      let answerReread!: (response: Response) => void
+      goalsReply = () => new Promise<Response>((resolve) => { answerReread = resolve })
       addGoalWithFewerFields('late', 'Came later')
       await vi.waitFor(() => expect(reads.goals).toBe(2))
 
-      // A change arrives: its read replaces the one that is out.
+      // A change arrives: its read waits for the reread.
       let answer!: (response: Response) => void
       goalsReply = () => new Promise<Response>((resolve) => { answer = resolve })
       resourceCache.invalidateTopics(['goal'])
       void refreshGoalList('sse')
+      await flushUi()
+      expect(reads.goals).toBe(2)
+
+      // The reread answers and the change's read starts. The reread has not
+      // ended while a read is out, so nothing is said meanwhile.
+      answerReread(gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })]))
       await vi.waitFor(() => expect(reads.goals).toBe(3))
       await flushUi()
       expect(container.querySelector('[role="alert"]')).toBeNull()
@@ -3655,9 +3662,15 @@ describe('workspaces/work', () => {
           await openWorkTab('schedules')
         }
         await flushUi()
+        if (phase === 'initial read') {
+          // The event's read waits for the first read, which is still out, and
+          // starts when it answers.
+          expect(pageReads).toBe(1)
+          finishFirstRead?.()
+          await flushUi()
+        }
         expect(pageReads).toBe(2)
         expect(historyReads).toBe(phase === 'initial read' ? 1 : 2)
-        finishFirstRead?.()
         await flushUi()
         expect(container.textContent).toContain('턴 완료')
         expect(container.textContent).not.toContain('Keeper 큐 대기')

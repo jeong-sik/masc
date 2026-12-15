@@ -6341,7 +6341,7 @@ describe('workspaces/runtime', () => {
     }
   })
 
-  it('ToolsTab MCP clients replaces a read that is out when a clients change arrives, and the replaced read never draws', async () => {
+  it('ToolsTab MCP clients keeps a read that is out when a clients change arrives, and reads once more after it', async () => {
     const observerListeners = new Set<(frame: observer.ObserverFrame) => void>()
     const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       observerListeners.add(listener)
@@ -6393,21 +6393,20 @@ describe('workspaces/runtime', () => {
       fireEvent.click(refreshBtn)
       await waitFor(() => expect(gqlCallCount).toBe(2))
 
-      // A clients change arrives while that read is out: it is not dropped.
-      // The read that started before it cannot hold the change, so it is
-      // replaced by one that starts after it.
+      // A clients change arrives while that read is out: it is not dropped,
+      // and it does not cancel that read. The read that started before it
+      // cannot hold the change, so one more read starts when it answers.
       emitObserverFrame({ id: 'c1', event: 'clients', data: { topic: 'clients' }, raw: '{}' })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(gqlCallCount).toBe(2)
+
+      resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'during-signal', status: 'BUSY' })))
       await waitFor(() => {
         expect(gqlCallCount).toBe(3)
         expect(container.textContent).toContain('post-signal-client')
         expect(container.textContent).toContain('active')
       })
-
-      // The replaced read answers late; what it carries is not drawn.
-      resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'stale-during-signal', status: 'BUSY' })))
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-      expect(container.textContent).toContain('post-signal-client')
-      expect(container.textContent).not.toContain('stale-during-signal')
+      expect(container.textContent).not.toContain('during-signal')
       expect(gqlCallCount).toBe(3)
     } finally {
       spy.mockRestore()
@@ -7071,7 +7070,7 @@ describe('workspaces/runtime', () => {
     await readsAgain()
   })
 
-  it('EfficiencyTab cacheStats replaces a read that is out when a change arrives, and the replaced read never draws', async () => {
+  it('EfficiencyTab cacheStats keeps a read that is out when a change arrives, and reads once more after it', async () => {
     const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       frameListeners.add(listener)
@@ -7106,18 +7105,19 @@ describe('workspaces/runtime', () => {
     fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
     await waitFor(() => expect(gqlCallCount).toBe(2))
 
+    // A change arrives while the refresh is out: one more read starts when it answers.
     for (const listener of frameListeners) {
       listener({ id: 'c1', event: 'cache_stats', data: { topic: 'cache_stats' }, raw: '{}' })
     }
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(gqlCallCount).toBe(2)
+
+    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'during-signal:cache:key' })))
     await waitFor(() => {
       expect(gqlCallCount).toBe(3)
       expect(container.textContent).toContain('post-signal:cache:key')
     })
-
-    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'stale-during-signal:cache:key' })))
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-    expect(container.textContent).toContain('post-signal:cache:key')
-    expect(container.textContent).not.toContain('stale-during-signal:cache:key')
+    expect(container.textContent).not.toContain('during-signal:cache:key')
     expect(gqlCallCount).toBe(3)
   })
 

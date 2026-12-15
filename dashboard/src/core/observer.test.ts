@@ -108,7 +108,7 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
         return Promise.resolve(ok('snap-1'))
       }
       // Keep the SSE-triggered refresh genuinely in-flight across all 5 chunks and
-      // listeners so any redundant invalidation would abort it with superseded_by_invalidation.
+      // listeners so any redundant invalidation would queue one more read behind it.
       return new Promise<ReturnType<typeof ok<string>>>((resolve) => {
         resolveSseRefresh = resolve
       })
@@ -181,6 +181,8 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
       resolveSseRefresh!(ok('snap-2'))
       await flushMicrotasks()
       expect(cacheSig.value.kind === 'value' && cacheSig.value.data).toBe('snap-2')
+      // No read was queued behind the refresh.
+      expect(fetchCount).toBe(2)
       // 1 batched flush + at most 1 async loader settlement (not 5+ separate renders).
       expect(effectRuns - initialEffectRuns).toBeLessThanOrEqual(2)
     } finally {

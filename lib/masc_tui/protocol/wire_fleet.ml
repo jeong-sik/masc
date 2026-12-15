@@ -1769,11 +1769,9 @@ let decode_keepers_roster_root json =
   | Yojson.Json_error msg ->
       Error ("keepers GraphQL JSON error: " ^ msg)
 
-let decode_keepers_roster ~observed_at json =
-  let* root = decode_keepers_roster_root json in
+let roster_of_page ~observed_at (page : Keepers_roster_graphql_t.keeper_roster_page) =
   let* rows =
-    decode_list "keepers" (decode_gql_roster_row ~observed_at)
-      root.Keepers_roster_graphql_t.keepers.keepers
+    decode_list "keepers" (decode_gql_roster_row ~observed_at) page.keepers
   in
   let keepers =
     List.filter_map
@@ -1797,6 +1795,10 @@ let decode_keepers_roster ~observed_at json =
       rows
   in
   Ok ({ keepers; unreadable; declared } : keepers_roster)
+
+let decode_keepers_roster ~observed_at json =
+  let* root = decode_keepers_roster_root json in
+  roster_of_page ~observed_at root.keepers
 
 let sandbox_profile_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
@@ -1978,9 +1980,7 @@ let extract_gql_keeper_diagnostics
   then Some d
   else None
 
-let decode_keepers_roster_extras json =
-  let* root = decode_keepers_roster_root json in
-  let page = root.Keepers_roster_graphql_t.keepers in
+let roster_extras_of_page (page : Keepers_roster_graphql_t.keeper_roster_page) =
   let* candle_summary = decode_gql_candle_observation_opt page.candle in
   let profiles = ref [] in
   let balances = ref [] in
@@ -2014,12 +2014,19 @@ let decode_keepers_roster_extras json =
           | Some name, Some b -> balances := (name, b) :: !balances
           | Some _, None | None, (Some _ | None) -> ())
       | Keepers_roster_graphql_t.KeeperRosterUnreadable u -> (
-          match
-            ( gql_nonblank_opt u.unreadable_name,
-              parse_candle_balance_milli_opt u.unreadable_candle_balance_milli )
-          with
-          | Some name, Some b -> balances := (name, b) :: !balances
-          | Some _, None | None, (Some _ | None) -> ()))
+          match gql_nonblank_opt u.unreadable_name with
+          | None -> ()
+          | Some name ->
+              (* An invalid current declaration can still have stored metadata. *)
+              (match u.persisted_meta with
+              | Some meta ->
+                  Option.iter
+                    (fun p -> profiles := (name, sandbox_profile_of_string p) :: !profiles)
+                    (gql_nonblank_opt meta.sandbox_profile)
+              | None -> ());
+              Option.iter
+                (fun b -> balances := (name, b) :: !balances)
+                (parse_candle_balance_milli_opt u.unreadable_candle_balance_milli)))
     page.keepers;
   Ok
     {
@@ -2031,6 +2038,19 @@ let decode_keepers_roster_extras json =
       roster_total = Some page.total;
       roster_truncated = page.truncated;
     }
+
+let decode_keepers_roster_extras json =
+  let* root = decode_keepers_roster_root json in
+  roster_extras_of_page root.keepers
+
+let decode_keepers_roster_snapshot ~observed_at json =
+  let* root = decode_keepers_roster_root json in
+  let page = root.keepers in
+  let* roster = roster_of_page ~observed_at page in
+  Ok
+    ( roster,
+      Result.to_option (roster_extras_of_page page),
+      gql_nonblank_opt page.observer_instance_id )
 
 let roster_observer_instance_id json =
   match decode_keepers_roster_root json with

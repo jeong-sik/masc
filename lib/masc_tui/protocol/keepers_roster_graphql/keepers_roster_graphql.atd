@@ -102,6 +102,7 @@ type keeper_roster_declared = {
 type keeper_roster_unreadable = {
   unreadable_name <json name="name"> : string;
   effective_meta_error <json name="effectiveMetaError"> : keeper_effective_meta_error;
+  persisted_meta <json name="persistedMeta"> : keeper_brief_meta nullable;
   unreadable_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
 }
 

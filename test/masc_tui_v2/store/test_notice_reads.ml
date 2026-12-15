@@ -407,6 +407,7 @@ let unreadable_record name message =
     [ "__typename", `String "KeeperRosterUnreadable"
     ; "name", `String name
     ; "effectiveMetaError", `Assoc [ "message", `String message ]
+    ; "persistedMeta", `Null
     ; "candleBalanceMilli", `Null
     ]
 

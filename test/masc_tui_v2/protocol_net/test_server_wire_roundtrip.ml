@@ -2772,6 +2772,7 @@ let test_keepers_roster_roundtrip () =
           [ "__typename", `String "KeeperRosterUnreadable"
           ; "name", `String "broken"
           ; "effectiveMetaError", `Assoc [ "message", `String error_message ]
+          ; "persistedMeta", `Null
           ; "candleBalanceMilli", `Null
           ]
       in

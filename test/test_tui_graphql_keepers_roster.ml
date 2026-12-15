@@ -4,9 +4,7 @@
     [Wire_fleet.dashboard_keepers_path] and
     [Wire_fleet.dashboard_keeper_row_path] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
-    through the TUI ATD decoders ([Wire_fleet.decode_keepers_roster],
-    [Wire_fleet.decode_keepers_roster_extras],
-    [Wire_fleet.roster_observer_instance_id], and
+    through the TUI ATD decoders ([Wire_fleet.decode_keepers_roster_snapshot] and
     [Wire_fleet.decode_named_roster_row]). *)
 
 open Masc
@@ -232,13 +230,11 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
     exec_get_path ~config ~observer_instance_id:owner
       Wire_fleet.dashboard_keepers_path
   in
-  Alcotest.(check (option string))
-    "observerInstanceId matches" (Some owner)
-    (Wire_fleet.roster_observer_instance_id roster_json);
-  let roster =
-    ok_or_fail "decode_keepers_roster"
-      (Wire_fleet.decode_keepers_roster ~observed_at roster_json)
+  let roster, extras, observer =
+    ok_or_fail "decode_keepers_roster_snapshot"
+      (Wire_fleet.decode_keepers_roster_snapshot ~observed_at roster_json)
   in
+  Alcotest.(check (option string)) "observerInstanceId matches" (Some owner) observer;
   Alcotest.(check (list string)) "ready keeper names" [ "alpha" ]
     (List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) roster.keepers);
   Alcotest.(check (list string)) "declared keeper names" [ "gamma" ]
@@ -261,14 +257,17 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
    | Some (Wire_fleet.Context_not_measured _) | None ->
        Alcotest.fail "expected alpha context to decode as Context_measured");
   let extras =
-    ok_or_fail "decode_keepers_roster_extras"
-      (Wire_fleet.decode_keepers_roster_extras roster_json)
+    match extras with
+    | None -> Alcotest.fail "missing roster extras"
+    | Some extras -> extras
   in
   Alcotest.(check (option int)) "roster_total = 3" (Some 3) extras.roster_total;
   Alcotest.(check bool) "roster_truncated = false" false extras.roster_truncated;
   Alcotest.(check bool) "alpha sandbox_profile = docker" true
     (List.assoc_opt "alpha" extras.sandbox_profiles
      = Some Wire_fleet.Profile_docker);
+  Alcotest.(check bool) "unreadable delta retains its persisted sandbox profile"
+    true (List.mem_assoc "delta" extras.sandbox_profiles);
   (* Named single-row reads via Wire_fleet.dashboard_keeper_row_path *)
   let decode_named keeper =
     let json =

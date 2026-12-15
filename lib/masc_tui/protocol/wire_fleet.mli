@@ -556,6 +556,12 @@ val decode_turn_preview_update :
 val preview_update_belongs_to_turn : turn_preview_update -> active_turn -> bool
 val equal_active_turn : active_turn -> active_turn -> bool
 
+val decode_keepers_roster_snapshot :
+  observed_at:Clock.Mono.t -> Yojson.Safe.t ->
+  (keepers_roster * keeper_roster_extras option * string option, string) result
+(** Parse the full response once for the roster, optional extras and observer
+    identity. A failure in the companion metadata leaves the roster usable. *)
+
 val decode_keepers_roster :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (keepers_roster, string) result
 (** Decode [Query.keepers] GraphQL response: [KeeperRosterDeclared] decodes
@@ -564,7 +570,8 @@ val decode_keepers_roster :
 
 val decode_keepers_roster_extras :
   Yojson.Safe.t -> (keeper_roster_extras, string) result
-(** Decode companion metadata ([meta.sandboxProfile], [candleBalanceMilli],
+(** Decode companion metadata ([meta.sandboxProfile] or an unreadable
+    row's stored [persistedMeta.sandboxProfile], [candleBalanceMilli],
     diagnostics, [recentTurns] pulses, and top-level [candle] summary) from
     [Query.keepers]. *)
 

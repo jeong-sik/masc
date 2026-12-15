@@ -1,0 +1,166 @@
+/**
+ * A patch as Mermaid flowchart text (RFC a-patch-draws-itself-as-a-flowchart D1).
+ *
+ * The server's rack layout gives the boxes and the cards in them: one `subgraph` per bay, in bay order, holding
+ * that bay's modules in slot order. Each cable of the layout is one edge, in the layout's cable order, which is
+ * the document's: the k-th edge is `c<k>` and stands for the k-th cable. A cable with a gate is dotted, a cable
+ * that runs back to an earlier bay is thick, and every other one is solid.
+ *
+ * Names come from the rack's own rules (`stageCardName`, `shortPortLabel`, `humanFilterLabel`,
+ * `humanGateLabel`), and every piece of text passes `mermaidLabel`, so no name can change the text's grammar.
+ * The text has no state: the same patch and layout give the same text.
+ */
+
+import {
+  humanFilterLabel,
+  humanGateLabel,
+  shortPortLabel,
+  type PatchbayCable,
+  type PatchbayModuleKind,
+  type PatchbayPatch,
+  type PatchbayPlacedModule,
+  type PatchbayRackLayout,
+  type PatchbayRoutedCable,
+  type PatchbayUtility,
+} from './patchbay-model'
+import { stageCardName } from './patchbay-stage-model'
+
+/** The ASCII characters a quoted Mermaid label keeps as they are. Every other ASCII character is written as a
+ *  `#<code>;` reference, which Pele reads back as that character. Characters past ASCII stay as they are. */
+const KEPT_ASCII = /^[A-Za-z0-9 _.:/-]$/u
+const ASCII_END = 0x80
+
+export function mermaidLabel(text: string): string {
+  let out = ''
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!
+    out += code < ASCII_END && !KEPT_ASCII.test(ch) ? `#${code};` : ch
+  }
+  return out
+}
+
+function nodeShape(kind: PatchbayModuleKind, utility: PatchbayUtility | undefined, label: string): string {
+  const text = `"${mermaidLabel(label)}"`
+  switch (kind) {
+    case 'KEEPER':
+      return `([${text}])`
+    case 'GROUP':
+      return `[[${text}]]`
+    case 'TASKS':
+    case 'VERIFIER':
+    case 'BOARD':
+    case 'GOAL':
+    case 'SCHEDULE':
+      return `[(${text})]`
+    case 'TOOL':
+    case 'ADDON':
+      return `[${text}]`
+    case 'FUSION':
+      return `{{${text}}}`
+    case 'UTILITY':
+      if (utility === undefined) return `[${text}]`
+      switch (utility.kind) {
+        case 'GATE':
+        case 'SWITCH':
+          return `{${text}}`
+        case 'FUSION_INPUT':
+        case 'FUSION_PANEL':
+        case 'FUSION_JUDGE':
+        case 'FUSION_FINAL':
+        case 'FUSION_OUTPUT':
+          return `{{${text}}}`
+      }
+  }
+}
+
+function utilityOf(module: PatchbayPlacedModule, utilities: readonly PatchbayUtility[]): PatchbayUtility | undefined {
+  if (module.kind !== 'UTILITY') return undefined
+  const id = module.address.slice(module.address.indexOf(':') + 1)
+  return utilities.find((u) => u.id === id)
+}
+
+const OUT_MARK = '.out.'
+const IN_MARK = '.in.'
+
+/** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
+function edgeLabel(cable: PatchbayCable, groupNameById: ReadonlyMap<string, string>): string {
+  const from = shortPortLabel(cable.fromJack.slice(cable.fromJack.lastIndexOf(OUT_MARK) + OUT_MARK.length))
+  const to = shortPortLabel(cable.toJack.slice(cable.toJack.lastIndexOf(IN_MARK) + IN_MARK.length))
+  const filter = cable.whenFilter.trim()
+  const parts = [`${from} → ${to}`]
+  if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))
+  if (hasGate(cable)) parts.push(humanGateLabel(cable.gate, groupNameById))
+  return parts.join(' · ')
+}
+
+function hasGate(cable: PatchbayCable): boolean {
+  const gate = cable.gate?.trim() ?? ''
+  return gate !== '' && gate !== 'true'
+}
+
+type EdgeLine = 'solid' | 'dotted' | 'thick'
+
+function edgeLine(cable: PatchbayCable, routed: PatchbayRoutedCable): EdgeLine {
+  if (hasGate(cable)) return 'dotted'
+  switch (routed.geometry) {
+    case 'FEEDBACK':
+      return 'thick'
+    case 'FORWARD':
+    case 'INTRA_BAY':
+      return 'solid'
+  }
+}
+
+function edgeText(id: string, from: string, to: string, line: EdgeLine, label: string): string {
+  const text = `"${mermaidLabel(label)}"`
+  switch (line) {
+    case 'solid':
+      return `${from} ${id}@-- ${text} --> ${to}`
+    case 'dotted':
+      return `${from} ${id}@-. ${text} .-> ${to}`
+    case 'thick':
+      return `${from} ${id}@== ${text} ==> ${to}`
+  }
+}
+
+const slotKey = (bay: number, slot: number) => `${bay}:${slot}`
+
+/** The k-th edge id, which names the k-th cable of the layout. */
+export const diagramEdgeId = (index: number) => `c${index}`
+
+/** The text, or the routed cable the patch does not explain: a layout from another document than the cables. */
+export type PatchDiagram =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'layout_mismatch'; readonly cableId: string }
+
+export function patchDiagram(
+  patch: Pick<PatchbayPatch, 'cables' | 'utilities'>,
+  layout: PatchbayRackLayout,
+  groupNameById: ReadonlyMap<string, string>,
+): PatchDiagram {
+  const lines = ['flowchart LR']
+  const nodeAt = new Map<string, string>()
+  layout.bays.forEach((bay, bayOrder) => {
+    const title = bay.title.trim() === '' ? `${bay.index + 1}` : bay.title
+    lines.push(`  subgraph b${bayOrder}["${mermaidLabel(title)}"]`)
+    for (const module of [...bay.modules].sort((a, b) => a.slotIndex - b.slotIndex)) {
+      const id = `n${nodeAt.size}`
+      nodeAt.set(slotKey(bay.index, module.slotIndex), id)
+      const name = stageCardName(module, groupNameById, patch.utilities)
+      const label = name.sub === null ? name.title : `${name.title} · ${name.sub}`
+      lines.push(`    ${id}${nodeShape(module.kind, utilityOf(module, patch.utilities), label)}`)
+    }
+    lines.push('  end')
+  })
+  const cableById = new Map(patch.cables.map((cable) => [cable.id, cable]))
+  for (const [index, routed] of layout.cables.entries()) {
+    const cable = cableById.get(routed.cableId)
+    const from = nodeAt.get(slotKey(routed.fromBay, routed.fromSlot))
+    const to = nodeAt.get(slotKey(routed.toBay, routed.toSlot))
+    if (cable === undefined || from === undefined || to === undefined) {
+      return { kind: 'layout_mismatch', cableId: routed.cableId }
+    }
+    lines.push(`  ${edgeText(diagramEdgeId(index), from, to, edgeLine(cable, routed), edgeLabel(cable, groupNameById))}`)
+  }
+  return { kind: 'text', text: lines.join('\n') }
+}

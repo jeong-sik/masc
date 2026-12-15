@@ -66,6 +66,7 @@ type projected_source_kind =
   | Source_workspace_message
   | Source_delegate_completed
   | Source_composition_completed
+  | Source_fork_completed
   | Source_owned_job_completed
   | Source_tool_result_ready
   | Source_patchbay_event
@@ -348,6 +349,7 @@ let projected_source_kind = function
   | Keeper_event_queue.Delegate_completed _ -> Source_delegate_completed
   | Keeper_event_queue.Composition_completed _ -> Source_composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Source_tool_result_ready
+  | Keeper_event_queue.Fork_completed _ -> Source_fork_completed
   | Keeper_event_queue.Owned_job_completed _ -> Source_owned_job_completed
   | Keeper_event_queue.Patchbay_event _ -> Source_patchbay_event
 ;;
@@ -515,6 +517,8 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
                ~first_admitted_at:(Some admitted_at) source state
         else Error "event queue admission time must be finite"))
   in
+  let open Result.Syntax in
+  let* () = Keeper_event_queue.validate_fork_completion source in
   match identity with
   | By_event ->
     present_or_admit
@@ -533,7 +537,9 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
 ;;
 
 let validate_accepted_transfer (transfer : accepted_transfer) =
-  if String.equal (String.trim transfer.source.post_id) ""
+  if Option.is_some (Keeper_event_queue.fork_completion transfer.source)
+  then Error "a private fork cannot be transferred"
+  else if String.equal (String.trim transfer.source.post_id) ""
   then Error "accepted transfer source post id must not be empty"
   else if Int64.compare transfer.source_incarnation 0L < 0
   then Error "accepted transfer source incarnation must not be negative"
@@ -574,7 +580,7 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-    | Composition_completed _ | Owned_job_completed _ -> false
+    | Composition_completed _ | Owned_job_completed _ | Fork_completed _ -> false
   in
   let matches (entry : pending_selection) =
     String.equal entry.source.post_id transfer.source.post_id
@@ -998,6 +1004,7 @@ let source_terminal_receipt_of_stimulus source =
      submitted it. *)
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Fork_completed _
   (* A patchbay event carries a sentence and, for a deliberation's end, its
      outcome, and no terminal payload an operator could acknowledge in the
      Keeper's place. *)

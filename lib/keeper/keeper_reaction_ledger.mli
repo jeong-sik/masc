@@ -27,6 +27,7 @@ type stimulus_kind =
       (** A committed workspace message named this Keeper. *)
   | Delegate_completed
   | Composition_completed
+  | Fork_completed
   | Owned_job_completed
   | Tool_result_ready
   | Patchbay_event

@@ -206,6 +206,7 @@ let schedule_queue_match
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false)
 ;;
 
@@ -220,6 +221,7 @@ let schedule_queue_match_fields ~now bucket (stimulus : Keeper_event_queue.stimu
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
   in
   [ "matched_bucket", `String bucket

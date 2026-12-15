@@ -30,6 +30,7 @@ type stimulus_intake_result =
   | Stimulus_ask_retry_later of Keeper_ask_store.read_error
   | Stimulus_ask_missing of string
   | Stimulus_ask_not_answered of string
+  | Stimulus_fork_unavailable of string * string
   | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
@@ -41,6 +42,7 @@ type event_queue_intake_error =
   | Connector_read_failed of Keeper_external_attention.read_error
   | Connector_item_missing of string
   | Ask_read_failed of Keeper_ask_store.read_error
+  | Fork_result_unavailable of string * string
   | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
   | Invalid_verdict of string
@@ -59,6 +61,7 @@ let event_queue_intake_error_to_string = function
   | Invalid_verdict detail -> "invalid Task verdict for intake: " ^ detail
   | Completion_rejection_read_failed detail ->
     "completion rejection authority intake retry: " ^ detail
+  | Fork_result_unavailable (id,detail) -> "fork result unavailable " ^ id ^ ": " ^ detail
   | Job_result_unavailable (job_id,error) ->
     "job result unavailable " ^ Keeper_owned_job_identity.Job_id.to_string job_id ^ ": "
     ^ Keeper_owned_job_store.error_to_string error
@@ -76,6 +79,7 @@ let event_queue_intake_error_reason_label = function
   | Ask_read_failed _ -> "event_queue_ask_read_failed"
   | Invalid_verdict _ -> "event_queue_invalid_verdict"
   | Completion_rejection_read_failed _ -> "event_queue_completion_rejection_read_failed"
+  | Fork_result_unavailable _ -> "event_queue_fork_result_unavailable"
   | Job_result_unavailable _ -> "event_queue_job_result_unavailable"
 ;;
 
@@ -84,7 +88,7 @@ let event_queue_intake_error_counts_as_cycle_failure = function
   | Connector_read_failed _ | Connector_item_missing _
   | Board_unavailable _ | Ask_read_failed _
   | Completion_rejection_read_failed _ | Invalid_verdict _
-  | Job_result_unavailable _ -> false
+  | Job_result_unavailable _ | Fork_result_unavailable _ -> false
 ;;
 
 let classify_pending_board_event_result = function
@@ -120,6 +124,15 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
   match stim.Keeper_event_queue.payload with
   | Keeper_event_queue.Completion_authority_rejected rejection ->
     completion_rejection_intake ~config ~meta_after_triage stim rejection
+  | Keeper_event_queue.Fork_completed completion ->
+    (match Keeper_fork_join.read ~base_path ~keeper:meta_after_triage.name
+       ~trace:(Keeper_id.Trace_id.to_string meta_after_triage.runtime.trace_id)
+       ~post_id:stim.post_id completion with
+     | Ok pocket ->
+       Stimulus_observed
+         [ Keeper_world_observation.pending_board_event_of_fork
+             ~keeper_name:meta_after_triage.name ~arrived_at:stim.arrived_at completion ~pocket ]
+     | Error detail -> Stimulus_fork_unavailable (completion.fk_id, detail))
   | Keeper_event_queue.Owned_job_completed completion ->
     (match Keeper_world_observation.pending_board_event_of_owned_job_completion
        ~base_path ~keeper_name:meta_after_triage.name ~arrived_at:stim.arrived_at completion with
@@ -250,7 +263,7 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ ->
+  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Fork_completed _ ->
     (* No dedicated turn_reason: like the other async-completion wakes, the
        stimulus itself forces the keeper to re-run its cycle and proceed on its
        own state. The answer travels in the Board Activity row, so the turn
@@ -409,7 +422,8 @@ let observe_single_heartbeat_stimulus
          | Keeper_event_queue.Delegate_failed _ -> "failed")
         meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ ->
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _ ->
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Composition_completed cc ->
       (* Same shape as [Delegate_completed]: work this Keeper started and did
@@ -455,7 +469,7 @@ let observe_single_heartbeat_stimulus
   | Stimulus_ask_retry_later _ | Stimulus_ask_missing _
   | Stimulus_completion_rejection_obsolete | Stimulus_completion_rejection_retry_later _
   | Stimulus_invalid_verdict _
-  | Stimulus_ask_not_answered _ | Stimulus_job_unavailable _ -> intake_result
+  | Stimulus_ask_not_answered _ | Stimulus_job_unavailable _ | Stimulus_fork_unavailable _ -> intake_result
   | Stimulus_observed _ ->
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string StimulusObserved)
@@ -509,6 +523,7 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ ->
     true
@@ -591,6 +606,7 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Delegate_completed _
          | Keeper_event_queue.Composition_completed _
          | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+         | Keeper_event_queue.Fork_completed _
          | Keeper_event_queue.Task_outcome _
          | Keeper_event_queue.Patchbay_event _ -> None)
       (Keeper_event_queue.to_list pending)
@@ -877,7 +893,7 @@ let reconcile_spent_selection_with
   | Delegate_completed _
   (* A settled composition cannot un-settle, so the selection stays worth a
      turn. *)
-  | Composition_completed _ | Owned_job_completed _
+  | Composition_completed _ | Owned_job_completed _ | Fork_completed _
   (* The event happened; nothing settles the row elsewhere. *)
   | Patchbay_event _ ->
     Ok Selection_actionable
@@ -915,7 +931,7 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ ->
+  | Tool_result_ready _ | Owned_job_completed _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ ->
     match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
     | None -> General_sources
     | Some _ -> Routed_attention
@@ -990,6 +1006,7 @@ let intake
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
     | Keeper_event_queue.Patchbay_event _ ->
       None
@@ -1031,6 +1048,7 @@ let intake
            | Keeper_event_queue.Delegate_completed _
            | Keeper_event_queue.Composition_completed _
            | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+           | Keeper_event_queue.Fork_completed _
            | Keeper_event_queue.Task_outcome _
            | Keeper_event_queue.Patchbay_event _ ->
              true)
@@ -1054,6 +1072,7 @@ let intake
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
     | Keeper_event_queue.Patchbay_event _ -> false
   in
@@ -1244,6 +1263,7 @@ let intake
              | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Completion_authority_rejected _
              | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
              | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+             | Keeper_event_queue.Fork_completed _
              | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
            in
            (match
@@ -1296,6 +1316,13 @@ let intake
                  , first_withdrawn
                  , Some (selection, Pending_selection_failed
                      ("failed to acknowledge obsolete completion rejection: " ^ message)) ))
+            | Stimulus_fork_unavailable (id,detail) ->
+              let error = Fork_result_unavailable (id,detail) in
+              Log.Keeper.warn "turn entry: retaining unavailable fork result keeper=%s: %s"
+                keeper_name (event_queue_intake_error_to_string error);
+              let first_withdrawn = match first_withdrawn with
+                | None -> Some (selection,error) | Some _ as kept -> kept in
+              loop remaining observations_rev selections_rev first_withdrawn rest
             | Stimulus_job_unavailable (job_id,error) ->
               let error = Job_result_unavailable (job_id,error) in
               Log.Keeper.warn "turn entry: retaining unavailable job result keeper=%s: %s"
@@ -1456,7 +1483,7 @@ let intake
             | Keeper_world_observation.Delegate_completed _
             | Keeper_world_observation.Ask_answered_row _
             | Keeper_world_observation.Composition_completed
-            | Keeper_world_observation.Owned_job_completed _ ->
+            | Keeper_world_observation.Owned_job_completed _ | Keeper_world_observation.Fork_completed _ ->
               Log.Keeper.info
                 "turn entry: promoted queued observation post_id=%s keeper=%s"
                 event.Keeper_world_observation.post_id

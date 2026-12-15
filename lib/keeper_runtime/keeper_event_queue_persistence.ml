@@ -1628,17 +1628,36 @@ let enqueue_stimulus_if_absent_result
       next, Enqueued)
 ;;
 
-let enqueue_once_transform ~already_delivered stimulus state =
+let unique_transform ~already_delivered ~queued ~absent stimulus state =
   let open Result.Syntax in
   let* plan = State.plan_admission Unique_post_id stimulus state in
+  let present = state, queued Already_present in
   match plan with
-  | Accounted_for -> Ok (state, Already_present)
+  | Accounted_for -> Ok present
   | Admit insert ->
     let* delivered = already_delivered () in
-    if delivered then Ok (state, Already_present)
+    if delivered then Ok present
     else
-      let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-      next, Enqueued
+      absent state (fun () ->
+        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        next, queued Enqueued)
+;;
+
+let enqueue_once_transform ~already_delivered stimulus =
+  unique_transform ~already_delivered ~queued:Fun.id
+    ~absent:(fun _state enqueue -> enqueue ()) stimulus
+;;
+
+let enqueue_or_claim_once_result ~already_delivered ~claim ~after_commit
+    ~base_path ~keeper_name stimulus =
+  let absent state enqueue =
+    match claim () with
+    | Error _ as failed -> failed
+    | Ok None -> enqueue ()
+    | Ok (Some receipt) -> Ok (state, Either.Right receipt)
+  in
+  commit_transform ~strict_snapshot_durability:true ~base_path ~keeper_name ~after_commit
+    (unique_transform ~already_delivered ~queued:Either.left ~absent stimulus)
 ;;
 
 let enqueue_stimulus_once_with
@@ -1851,7 +1870,7 @@ let plan_first_projection ~owner ~history ~current ~next ~result (transfer : acc
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-    | Composition_completed _ | Owned_job_completed _ -> Ok ()
+    | Composition_completed _ | Owned_job_completed _ | Fork_completed _ -> Ok ()
   in
   Keeper_verdict_receipt.plan_incoming ~owner ~directory:(keeper_runtime_dir_of_owner owner)
     ~retained_verdict:history.retained_verdict

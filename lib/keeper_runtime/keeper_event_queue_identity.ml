@@ -17,7 +17,8 @@ let identity_payload = function
     | Schedule_due _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _
     | Completion_authority_rejected _ | Workspace_message _
-    | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _
+    | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _
+    | Fork_completed _ | Task_outcome _
     | Patchbay_event _ ) as payload ->
     payload
 
@@ -101,7 +102,7 @@ let payload_identity_of_payload = function
     | Delegate_completed _
     | Composition_completed _
     | Tool_result_ready _
-    | Owned_job_completed _
+    | Owned_job_completed _ | Fork_completed _
     | Task_outcome _ ) as payload ->
     Identity_canonical_payload (identity_payload payload)
 
@@ -466,6 +467,7 @@ let stimulus_payload_rank = function
   | Workspace_message _ -> 11
   | Delegate_completed _ -> 12
   | Composition_completed _ -> 13
+  | Fork_completed _ -> 18
   | Owned_job_completed _ -> 14
   | Task_outcome _ -> 15
   | Patchbay_event _ -> 17
@@ -573,6 +575,10 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
          compare_chain
            (String.compare l.cc_tool r.cc_tool)
            (fun () -> compare_composition_terminal l.cc_terminal r.cc_terminal))
+  | Fork_completed l, Fork_completed r ->
+    compare_chain (String.compare l.fk_id r.fk_id) (fun () ->
+      compare_chain (String.compare l.fk_receipt r.fk_receipt) (fun () ->
+        compare_continuation_channel l.fk_channel r.fk_channel))
   | Owned_job_completed l, Owned_job_completed r ->
     compare_chain
       (String.compare
@@ -628,7 +634,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Workspace_message _
       | Delegate_completed _
       | Composition_completed _
-      | Owned_job_completed _
+      | Owned_job_completed _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ )
     , ( Board_signal _
@@ -646,7 +652,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Workspace_message _
       | Delegate_completed _
       | Composition_completed _
-      | Owned_job_completed _
+      | Owned_job_completed _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ ) ) ->
     Int.compare (stimulus_payload_rank left) (stimulus_payload_rank right)
@@ -745,7 +751,7 @@ let admission_identity (stimulus : stimulus) =
   | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _
+  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Fork_completed _
   | Task_outcome _ -> identity
 ;;
 

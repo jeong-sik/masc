@@ -504,8 +504,9 @@ let with_stimulus_admission ~base_path name f =
     Admission_storage_error (durable_intake_error_to_string error)
 ;;
 
-let enqueue_stimulus_once_durable_result ?not_before ~base_path name stimulus =
-  let not_before = Option.value not_before ~default:0. in
+type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a
+
+let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stimulus =
   let already_delivered () =
     Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result
       ~not_before
@@ -515,14 +516,21 @@ let enqueue_stimulus_once_durable_result ?not_before ~base_path name stimulus =
   in
   match with_durable_intake ~base_path ~keeper_name:name
       (fun () ->
-        match Keeper_event_queue_persistence.enqueue_stimulus_once_result
-            ~already_delivered ~base_path ~keeper_name:name
+        match Keeper_event_queue_persistence.enqueue_or_claim_once_result
+            ~already_delivered ~claim ~base_path ~keeper_name:name
             ~after_commit:(publish_pending ~base_path name) stimulus with
-        | Ok Keeper_event_queue_persistence.Enqueued -> Stimulus_enqueued
-        | Ok Keeper_event_queue_persistence.Already_present -> Stimulus_already_present
-        | Error detail -> Stimulus_storage_error detail) with
+        | Ok (Either.Left Keeper_event_queue_persistence.Enqueued) -> Ordinary Stimulus_enqueued
+        | Ok (Either.Left Already_present) -> Ordinary Stimulus_already_present
+        | Ok (Either.Right receipt) -> Claimed receipt
+        | Error detail -> Ordinary (Stimulus_storage_error detail)) with
   | Ok result -> result
-  | Error error -> stimulus_intake_refused error
+  | Error error -> Ordinary (stimulus_intake_refused error)
+;;
+
+let enqueue_stimulus_once_durable_result ?(not_before = 0.) ~base_path name stimulus =
+  match enqueue_or_claim_once_durable_result ~not_before ~base_path name
+          ~claim:(fun () -> Ok None) stimulus with
+  | Ordinary result | Claimed result -> result
 ;;
 
 let validate_transfer_target ~base_path name ~(transfer : accepted_transfer) () =
@@ -906,6 +914,7 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
     | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false
   in
   match

@@ -171,6 +171,7 @@ let stimulus (queued : Keeper_event_queue.stimulus) : Turn_log.stimulus =
     Delegate { operation = dc_operation_id; keeper = dc_keeper }
   | Composition_completed { cc_request_id; cc_tool; _ } ->
     Composition { request = cc_request_id; tool = cc_tool }
+  | Fork_completed { fk_id = fork; fk_receipt = receipt; _ } -> Fork { fork; receipt }
   | Owned_job_completed { oj_job_id; _ } ->
     Owned_job { job = Keeper_owned_job_identity.Job_id.to_string oj_job_id }
   | Patchbay_event

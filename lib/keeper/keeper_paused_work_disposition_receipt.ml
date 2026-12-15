@@ -79,6 +79,7 @@ let continuation_binding_of_source source =
   (* The conversation the question was asked in, so a paused keeper's answer
      goes back where the human is waiting. *)
   | Keeper_event_queue.Ask_answered answered -> Routed answered.channel
+  | Keeper_event_queue.Fork_completed c -> Routed c.fk_channel
   | Keeper_event_queue.Owned_job_completed completion -> Routed completion.oj_channel
   (* The conversation that asked for the run whose result this is. *)
   | Keeper_event_queue.Tool_result_ready ready -> Routed ready.tr_channel
@@ -113,7 +114,9 @@ let validate receipt =
     match receipt.operation with
     | Resume_owner -> Ok ()
     | Transfer_owner transfer ->
-      if not (String.equal transfer.from_keeper receipt.keeper_name)
+      if Option.is_some (Keeper_event_queue.fork_completion transfer.source)
+      then Error "a private fork cannot be transferred"
+      else if not (String.equal transfer.from_keeper receipt.keeper_name)
       then Error "paused-work transfer source Keeper does not match receipt owner"
       else if String.equal (String.trim transfer.to_keeper) ""
       then Error "paused-work transfer target Keeper must not be empty"

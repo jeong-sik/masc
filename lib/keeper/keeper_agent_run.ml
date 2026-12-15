@@ -463,7 +463,7 @@ let is_allowed_person_autonomous_stimulus = function
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _ -> false
   (* A patch that declares operator authority is one only an operator can
      save. A row any other patch delivered opens no turn on a person's
@@ -1105,7 +1105,7 @@ let run_turn
             | Keeper_world_observation.Ask_answered_row { answer_source_id; _ } -> answer_source_id
             | Board_post_created _ | Board_post_updated _ | Board_comment_added _
             | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
-            | Delegate_completed _ | Composition_completed | Owned_job_completed _
+            | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
             | Task_outcome _ | Task_cancelled _ | Work_event _ -> None)
             observation.Keeper_world_observation.pending_board_events)

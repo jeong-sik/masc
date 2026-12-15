@@ -1,0 +1,41 @@
+module Paths = Set_util.StringMap
+module Path = Keeper_registry_types.Registry_base_path
+
+type cell = Keeper_fork_runner.t option Atomic.t
+
+let cells : cell Paths.t Atomic.t = Atomic.make Paths.empty
+let key path = Path.to_string (Path.of_input_exn path)
+
+let find ~base_path =
+  Option.bind (Paths.find_opt (key base_path) (Atomic.get cells)) Atomic.get
+;;
+
+let start ~sw ~base_path store hooks =
+  Eio.Switch.check sw;
+  let path = key base_path in
+  let cell = Atomic.make None in
+  let rec reserve () =
+    let map = Atomic.get cells in
+    if Paths.mem path map then Error "a fork supervisor already owns the workspace"
+    else if Atomic.compare_and_set cells map (Paths.add path cell map) then Ok ()
+    else reserve ()
+  in
+  let rec remove () =
+    let map = Atomic.get cells in
+    match Paths.find_opt path map with
+    | Some current when current == cell ->
+      Atomic.set cell None;
+      if not (Atomic.compare_and_set cells map (Paths.remove path map)) then remove ()
+    | Some _ | None -> ()
+  in
+  Result.bind (reserve ()) (fun () ->
+    try
+      Eio.Switch.on_release sw remove;
+      let runner = Keeper_fork_runner.start ~sw store hooks in
+      Atomic.set cell (Some runner);
+      Ok runner
+    with exn ->
+      let bt = Printexc.get_raw_backtrace () in
+      remove ();
+      Printexc.raise_with_backtrace exn bt)
+;;

@@ -125,7 +125,7 @@ let logged_schedule : Keeper_turn_log.stimulus -> bool = function
   | Schedule _ -> true
   | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
   | Fusion _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _ | Completion_approved _
-  | Task_cancelled _ | Workspace_message _ | Delegate _ | Composition _ | Owned_job _
+  | Task_cancelled _ | Workspace_message _ | Delegate _ | Composition _ | Fork _ | Owned_job _
   | Patchbay_event _ -> false
 ;;
 

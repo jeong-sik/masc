@@ -282,6 +282,7 @@ let connector_event_ids_of_queue queue =
        | Q.Task_outcome _
        | Q.Task_cancelled _ | Q.Workspace_message _
        | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _
+       | Q.Fork_completed _
        | Q.Patchbay_event _ -> None)
   |> List.sort String.compare
 ;;

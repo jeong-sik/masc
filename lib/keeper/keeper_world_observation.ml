@@ -47,6 +47,7 @@ type pending_board_event_kind =
           asker has nowhere else to read it mid-cycle, and a wake with no
           content is a wake it cannot act on. *)
   | Composition_completed
+  | Fork_completed of Keeper_event_queue.fork_completion
   | Owned_job_completed of Keeper_event_queue.owned_job_completion
   | Schedule_due of Keeper_event_queue.scheduled_wake
   | External_attention of Keeper_counterpart_observation.t
@@ -104,13 +105,13 @@ let same_board_event_identity (left : pending_board_event) (right : pending_boar
      | ( ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-         | Owned_job_completed _
+         | Owned_job_completed _ | Fork_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ | Work_event _ )
        , ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-         | Owned_job_completed _
+         | Owned_job_completed _ | Fork_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ | Work_event _ ) ) -> left.event_kind = right.event_kind
 ;;
@@ -133,7 +134,7 @@ let is_board_activity_event (event : pending_board_event) =
      that renders the row, so leaving it out would wake the Keeper with an
      empty pending-events list. *)
   | Composition_completed
-  | Owned_job_completed _
+  | Owned_job_completed _ | Fork_completed _
   (* Ask stays reactive activity for intake/decision classification. Its typed
      payload is rendered once as ordinary user input rather than Board context. *)
   | Ask_answered_row _
@@ -152,7 +153,7 @@ let is_answered_ask_event (event : pending_board_event) =
   | Ask_answered_row _ -> true
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
   | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
-  | Delegate_completed _ | Composition_completed | Owned_job_completed _
+  | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
   | Schedule_due _ | External_attention _ | Completion_authority_rejected _
   | Task_outcome _ | Task_cancelled _ | Work_event _ -> false
 ;;
@@ -172,7 +173,7 @@ let is_scheduled_automation_event (event : pending_board_event) =
   | Fusion_completed
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _
+  | Owned_job_completed _ | Fork_completed _
   | Ask_answered_row _
   | External_attention _
   | Completion_authority_rejected _
@@ -192,7 +193,7 @@ let is_completion_authority_rejection_event (event : pending_board_event) =
   | Fusion_completed
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _
+  | Owned_job_completed _ | Fork_completed _
   | Ask_answered_row _
   | Schedule_due _
   | External_attention _
@@ -214,7 +215,7 @@ let is_task_outcome_event (event : pending_board_event) =
   | Fusion_completed
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _
+  | Owned_job_completed _ | Fork_completed _
   | Ask_answered_row _
   | Schedule_due _
   | External_attention _
@@ -231,7 +232,7 @@ let is_task_cancellation_event (event : pending_board_event) =
   | Task_cancelled _ -> true
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _
+  | Owned_job_completed _ | Fork_completed _
   | Ask_answered_row _
   | Board_post_created _
   | Board_post_updated _
@@ -855,6 +856,21 @@ let pending_board_event_of_composition_completion
   }
 ;;
 
+let pending_board_event_of_fork ~keeper_name ~arrived_at completion ~pocket =
+  { event_kind = Fork_completed completion
+  ; post_id = Keeper_event_queue.fork_completion_post_id completion
+  ; author = keeper_name
+  ; title = Some "Result of my earlier fork"
+  ; preview = Some (Yojson.Safe.to_string pocket)
+  ; hearth = None
+  ; post_kind = Board.System_post
+  ; updated_at = arrived_at
+  ; explicit_mention = false
+  ; matched_targets = []
+  ; latest_external_author = None
+  ; latest_external_preview = None }
+;;
+
 let pending_board_event_of_owned_job_completion ~base_path ~keeper_name ~arrived_at completion =
   let result = Keeper_owned_job_completion_result.read ~base_path ~keeper_name completion in
   Result.map (fun () ->
@@ -1383,6 +1399,7 @@ let pending_board_event_of_stimulus
   | Keeper_event_queue.Ask_answered _
   (* Job authority has its own typed retry contract in stimulus intake. *)
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Workspace_message _ ->
     (* Not a board event. The wake
        fires via the trigger itself; [Hitl_resolved] carries no observation to
@@ -1980,7 +1997,7 @@ let keeper_cycle_decision
       | Board_post_created _ | Board_post_updated _ | Board_comment_added _
       | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
       | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-      | Owned_job_completed _ | Schedule_due _ | External_attention _
+      | Owned_job_completed _ | Fork_completed _ | Schedule_due _ | External_attention _
       | Completion_authority_rejected _ | Task_cancelled _ | Work_event _ -> wakes, carried)
       (false, false) observation.pending_board_events
   in
@@ -1998,7 +2015,7 @@ let keeper_cycle_decision
       | Board_post_created _ | Board_post_updated _ | Board_comment_added _
       | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
       | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-      | Owned_job_completed _ | Schedule_due _ | External_attention _
+      | Owned_job_completed _ | Fork_completed _ | Schedule_due _ | External_attention _
       | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> wakes, carried)
       (false, false) observation.pending_board_events
   in

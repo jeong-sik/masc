@@ -33,11 +33,14 @@ type hooks =
   }
 
 
+module Stations = Map.Make (String)
+
 type t =
   { store : Store.t
   ; hooks : hooks
   ; requested : bool Atomic.t
-  ; generation : int Atomic.t
+  ; maintenance : int Atomic.t
+  ; stations : int Stations.t Atomic.t
   ; work : Eio.Semaphore.t
   }
 
@@ -49,7 +52,24 @@ let signal t =
 
 (* Only an external readiness hint starts a new attempt for an unavailable
    station. Completing a sibling must never make a tight retry loop. *)
-let pulse t = Atomic.incr t.generation; signal t
+let pulse t = Atomic.incr t.maintenance; signal t
+
+let version changes installation =
+  Option.value ~default:0 (Stations.find_opt installation changes)
+;;
+
+let station_changed t ~installation =
+  let rec update () =
+    let before = Atomic.get t.stations in
+    let after = Stations.add installation (1 + version before installation) before in
+    if not (Atomic.compare_and_set t.stations before after) then update ()
+  in
+  update ();
+  signal t
+;;
+
+let inventory t installation = version (Atomic.get t.stations) installation
+let generation t installation = Atomic.get t.maintenance,inventory t installation
 
 let submit t input =
   let now = t.hooks.now () in
@@ -74,6 +94,11 @@ let cancel t row =
    fiber is an ancestor of an execution, including its ambient bindings. *)
 type station = string * string * string
 
+type window =
+  { mutable batch : int
+  ; mutable rechecking : (string * unit ref) option
+  }
+
 type live =
   { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
   ; delivering : (string * string, unit) Hashtbl.t
@@ -81,11 +106,13 @@ type live =
   ; capturing : (station, unit) Hashtbl.t
   ; querying : (station, unit) Hashtbl.t
   ; prepared : (string, int * Store.row * (Store.row -> plan)) Hashtbl.t
-  ; deferred : (string, int) Hashtbl.t
+  ; deferred : (string, int * int) Hashtbl.t
+  ; windows : (string * string, window) Hashtbl.t
+  ; displaced : (string, int64) Hashtbl.t
   }
 
-let deferred t live (r : Store.row) =
-  Hashtbl.find_opt live.deferred r.id = Some (Atomic.get t.generation)
+let deferred t live installation (r : Store.row) =
+  Hashtbl.find_opt live.deferred r.id = Some (generation t installation)
 ;;
 
 let defer live generation (r : Store.row) =
@@ -159,8 +186,13 @@ let compute t run (r : Store.row) stopped =
     | exception exn -> Some (Failed (Printexc.to_string exn))
   in
   let interrupted () = Eio.Promise.await stopped; None in
-  if not (current t r) then finish t r (Writer_exited "owner paused or changed before model dispatch")
-  else match Eio.Fiber.first prepare interrupted with
+  match t.hooks.io.run (fun () -> Store.can_compute t.store r) with
+  | Error error -> write_error t r error
+  | Ok false -> true
+  | Ok true when not (current t r) ->
+    finish t r (Writer_exited "owner paused or changed before model dispatch")
+  | Ok true ->
+  match Eio.Fiber.first prepare interrupted with
   | None -> true
   | Some (Failed reason) -> finish t r (Refused reason)
   | Some (Proposal draft) -> finish t r (Propose draft)
@@ -214,7 +246,11 @@ let observe t (r : Store.row) =
   if Option.is_none (t.hooks.active_trace ~keeper:r.input.keeper) then false
   else match t.hooks.observe r with
   | None -> false
-  | Some evidence -> finish t r (Destination_closed evidence)
+  | Some evidence ->
+    let now = t.hooks.now () in
+    match t.hooks.io.run (fun () -> Store.confirm_closed t.store ~now r evidence) with
+    | Ok _ -> true
+    | Error error -> write_error t r error
 ;;
 
 let launch t ~sw ~keeper table key value f =
@@ -228,7 +264,15 @@ let launch t ~sw ~keeper table key value f =
       if again then signal t))
 ;;
 
-let fill t ~sw live ~keeper ~trace ~slots ~blocked candidates =
+let lose_capacity live window (rows : Store.row list) =
+  window.batch <- window.batch + 1;
+  List.iter (fun (r:Store.row) ->
+    if Hashtbl.mem live.prepared r.id then (
+      Hashtbl.replace live.displaced r.id r.revision;
+      Hashtbl.remove live.prepared r.id)) rows
+;;
+
+let fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots ~blocked candidates =
   let prepared = List.map fst candidates in
   let jobs = Hashtbl.create (List.length candidates) in
   List.iter (fun ((r : Store.row),run) -> Hashtbl.add jobs r.id run) candidates;
@@ -239,8 +283,10 @@ let fill t ~sw live ~keeper ~trace ~slots ~blocked candidates =
   | Ok claimed ->
     (* A preflight is single use. A ready question displaced by an
        earlier ticket must be re-read when there is room. *)
+    if List.length claimed >= room then lose_capacity live window mine;
     List.iter (fun (r : Store.row) -> Hashtbl.remove live.prepared r.id) prepared;
     List.iter (fun (r : Store.row) ->
+      Hashtbl.remove live.displaced r.id;
       let run = Hashtbl.find jobs r.id in
       let stopped, stop = Eio.Promise.create () in
       launch t ~sw ~keeper live.writers r.id (r,stop) (fun () -> compute t run r stopped))
@@ -250,9 +296,9 @@ let fill t ~sw live ~keeper ~trace ~slots ~blocked candidates =
 let read_question t ~sw live ~reserve ~installation (r : Store.row) =
   let keeper = r.input.keeper in
   let station = keeper,r.input.trace,installation in
-  if not (deferred t live r) && reserve station then
+  if not (deferred t live installation r) && reserve station then
     launch t ~sw ~keeper live.capturing station () (fun () ->
-      let generation = Atomic.get t.generation in
+      let generation = generation t installation in
       if not (current t r) then false
       else match t.hooks.capture r with
         | Not_available -> defer live generation r; true
@@ -265,31 +311,46 @@ let read_question t ~sw live ~reserve ~installation (r : Store.row) =
 (* Validate the question outside every slot. No read is launched for a
    second ticket in the same conversation. A slot grant includes the
    validated row revision in the transaction which makes it Running. *)
-let preflight t ~sw live ~reserve ~installation (r : Store.row) =
+let preflight t ~sw live ~window ~reserve ~installation (r : Store.row) =
   let keeper = r.input.keeper in
   let station = keeper,r.input.trace,installation in
-  if not (deferred t live r) && reserve station then
+  if not (deferred t live installation r) && reserve station then (
+    (* Take both versions before yielding. Another admission can take
+       the last slot before this child even begins its read. *)
+    let batch = window.batch and generation = generation t installation in
+    let token = ref () in
+    let release () =
+      match window.rechecking with
+      | Some (_,current) when current == token -> window.rechecking <- None; signal t
+      | None | Some _ -> () in
+    if Option.is_none window.rechecking && Hashtbl.find_opt live.displaced r.id = Some r.revision
+    then (
+      (* A question which already yielded to another job gets one short
+         revalidation opportunity ahead of later tickets. No DB slot is
+         occupied, and the timer never cancels a worker RPC. *)
+      Hashtbl.remove live.displaced r.id;
+      window.rechecking <- Some (r.id,token);
+      Eio.Fiber.fork ~sw (fun () -> Eio_unix.sleep 0.1; release ()));
     launch t ~sw ~keeper live.querying station () (fun () ->
-      let generation = Atomic.get t.generation in
-      if not (current t r) then false
-      else match t.hooks.panel r with
-        | Wait_for_station ->
-          (* This conversation is known. Revisit the installation for
-             another conversation while the deferred one stays asleep. *)
-          defer live generation r;
-          true
-        | Prepared run ->
-          if generation = Atomic.get t.generation then
-            Hashtbl.replace live.prepared r.id (generation,r,run);
-          true)
+      Fun.protect ~finally:release (fun () ->
+        if not (current t r) then false
+        else match t.hooks.panel r with
+          | Wait_for_station ->
+            defer live generation r;
+            true
+          | Prepared run ->
+            if snd generation = inventory t installation then (
+              if batch <> window.batch then Hashtbl.replace live.displaced r.id r.revision
+              else Hashtbl.replace live.prepared r.id (snd generation,r,run));
+            true)))
 ;;
 
 let inspect_hold t ~sw live ~reserve ~installation (r : Store.row) =
   let keeper = r.input.keeper in
   let key = keeper,installation in
-  if not (deferred t live r) && reserve key then
+  if not (deferred t live installation r) && reserve key then
     launch t ~sw ~keeper live.observing key () (fun () ->
-      let generation = Atomic.get t.generation in
+      let generation = generation t installation in
       if observe t r then true
       else (
         (* Check each old destination once per readiness generation. The
@@ -311,7 +372,7 @@ let reconcile t live ~absent (r : Store.row) =
   | Ready _ | Joined _ | Awaiting_snapshot | Waiting -> ()
 ;;
 
-let discover_keeper t ~sw live ~present keeper =
+let discover_keeper t ~sw live ~present ~traces keeper =
   let station (k,_,_) = k in
   let can_deliver = reservation live.delivering in
   let capture = read_reservation ~keeper ~owner:station live.capturing in
@@ -344,7 +405,13 @@ let discover_keeper t ~sw live ~present keeper =
     match current with
     | None -> ()
     | Some trace ->
+      Hashtbl.replace traces (keeper,trace) ();
       let slots = t.hooks.slots ~keeper in
+      let window = match Hashtbl.find_opt live.windows (keeper,trace) with
+        | Some w -> w
+        | None ->
+          let w = {batch=0;rechecking=None} in
+          Hashtbl.replace live.windows (keeper,trace) w; w in
       let seen = Hashtbl.create 16 and stations = Hashtbl.create 4 in
       let busy = ref 0 and blocked = ref [] in
       List.iter (fun (r : Store.row) ->
@@ -355,28 +422,28 @@ let discover_keeper t ~sw live ~present keeper =
         | Panel p when Store.held r ->
           inspect_hold t ~sw live ~reserve:(observe ~slots) ~installation:p.installation r
         | Panel _ | Panel_delivery _ | Thought _ -> ()) rows;
-      let candidates = ref [] and prepared = ref 0 in
+      let room = slots - !busy in
+      let candidates = ref [] and offered = ref 0 in
+      let offer job = incr offered; candidates := job :: !candidates in
       let consider (r : Store.row) =
         let key = Keeper_fork.resource r.input in
-        if !busy < slots && not (Hashtbl.mem seen key)
+        if !offered < room && not (Hashtbl.mem seen key)
            && not (List.exists (Keeper_fork.same_resource key) !blocked) then (
           Hashtbl.add seen key ();
           match r.input.source with
-          | Thought _ -> candidates := (r,t.hooks.prepare) :: !candidates
+          | Thought _ -> offer (r,t.hooks.prepare)
           | Panel p ->
             (match Hashtbl.find_opt live.prepared r.id with
              | Some (generation,prior,run)
-               when generation = Atomic.get t.generation && Int64.equal prior.revision r.revision ->
-               incr prepared;
-               candidates := (prior,run) :: !candidates
+               when generation = inventory t p.installation && Int64.equal prior.revision r.revision ->
+               offer (prior,run)
              | None | Some _ ->
                Hashtbl.remove live.prepared r.id;
-               if !prepared < slots then preflight t ~sw live ~reserve:(query ~slots)
+               preflight t ~sw live ~window ~reserve:(query ~slots)
                    ~installation:p.installation r)
           | Panel_delivery _ -> ())
       in
-      if slots <= 0 then
-        List.iter (fun (r : Store.row) -> Hashtbl.remove live.prepared r.id) mine;
+      if room <= 0 then lose_capacity live window mine;
       if slots > 0 then List.iter (fun (r : Store.row) ->
         match r.input.source,r.phase with
         | Panel_delivery p, Awaiting_snapshot when not (Hashtbl.mem stations p.installation) ->
@@ -385,26 +452,34 @@ let discover_keeper t ~sw live ~present keeper =
         | (Thought _ | Panel _ | Panel_delivery _), Waiting -> consider r
         | (Thought _ | Panel _ | Panel_delivery _),
           (Awaiting_snapshot | Running | Stopping | Dispatching _ | Ready _ | Joined _) -> ()) mine;
-      if !candidates <> [] then
-        fill t ~sw live ~keeper ~trace ~slots ~blocked:!blocked (List.rev !candidates)
+      let limit = match window.rechecking with
+        | Some (id,_) when List.exists (fun (r:Store.row) -> r.id = id && r.phase = Waiting) mine ->
+          slots - 1
+        | Some _ | None -> slots in
+      if !candidates <> [] && limit > !busy then
+        fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots:limit ~blocked:!blocked
+          (List.rev !candidates)
 ;;
 
 let discover t ~sw live =
   match t.hooks.io.run (fun () -> Store.owners t.store) with
   | Error error -> report t (Store.describe error)
   | Ok owners ->
-    let present = Hashtbl.create 32 in
+    let present = Hashtbl.create 32 and traces = Hashtbl.create 16 in
     List.iter (fun keeper ->
-      protect t ~keeper (fun () -> discover_keeper t ~sw live ~present keeper)) owners;
-    let prune table =
+      protect t ~keeper (fun () -> discover_keeper t ~sw live ~present ~traces keeper)) owners;
+    let prune keys table =
       Hashtbl.filter_map_inplace (fun id value ->
-        if Hashtbl.mem present id then Some value else None) table in
-    prune live.prepared;
-    prune live.deferred
+        if Hashtbl.mem keys id then Some value else None) table in
+    prune present live.prepared;
+    prune present live.deferred;
+    prune present live.displaced;
+    prune traces live.windows
 ;;
 
 let start ~sw store hooks =
-  let t = { store; hooks; requested = Atomic.make false; generation = Atomic.make 0;
+  let t = { store; hooks; requested = Atomic.make false; maintenance = Atomic.make 0;
+            stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in
   Eio.Switch.check sw;
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -412,7 +487,8 @@ let start ~sw store hooks =
       let live = { writers = Hashtbl.create 16; delivering = Hashtbl.create 16;
                    observing = Hashtbl.create 16; capturing = Hashtbl.create 16;
                    querying = Hashtbl.create 16; prepared = Hashtbl.create 16;
-                   deferred = Hashtbl.create 16 } in
+                   deferred = Hashtbl.create 16; windows = Hashtbl.create 16;
+                   displaced = Hashtbl.create 16 } in
       let rec loop () =
         Eio.Semaphore.acquire t.work;
         Atomic.set t.requested false;

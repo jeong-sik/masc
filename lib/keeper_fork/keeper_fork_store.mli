@@ -99,6 +99,13 @@ val request_cancel : t -> now:float -> row -> (row, error) result
     lock so a concurrent start can be stopped and a lost stop receipt is
     replayed without appending another transition. *)
 
+val confirm_closed : t -> now:float -> row -> string -> (row, error) result
+(** Apply exact closure evidence even when a concurrent parent acceptance
+    advanced the revision. The result itself remains uncertain. *)
+
+val can_compute : t -> row -> (bool, error) result
+(** Require this exact running reservation before a model attempt. *)
+
 val can_issue : t -> row -> Laws.clearance -> (bool, error) result
 (** Re-read and match the exact dispatch intent after the worker mutex. *)
 

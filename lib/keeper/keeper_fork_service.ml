@@ -7,7 +7,7 @@ module Policy = Keeper_fork_policy
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
   ; capture : Store.row -> Runner.capture
-  ; prepare : Store.row -> compute:(authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, string) result) -> Runner.preflight
+  ; prepare : Store.row -> compute:(running:Store.row -> authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, string) result) -> Runner.preflight
   ; observe : Store.row -> string option
   }
 
@@ -54,8 +54,14 @@ let deliver ~base_path (row : Store.row) ~receipt =
 
 let compute ~base_path (row : Store.row) ~authorize =
   let recheck () =
-    let* _ = Access.recheck ~base_path row.input in
-    authorize () in
+    let* runner = Keeper_fork_workspace.find ~base_path
+        |> Option.to_result ~none:"fork supervisor unavailable" in
+    let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-model-reservation" (fun () ->
+        Store.can_compute (Runner.store runner) row) |> Result.map_error Store.describe in
+    if not allowed then Error "model reservation no longer current"
+    else
+      let* _ = Access.recheck ~base_path row.input in
+      authorize () in
   Keeper_fork_walk.run ~base_path ~recheck row.input
 ;;
 
@@ -108,7 +114,8 @@ let start ~sw ~base_path ~(panel : panel) =
     Access.current_trace ~base_path ~keeper |> Result.to_option in
   let hooks : Runner.hooks =
     { now=Time_compat.now; io; slots; active_trace; capture=panel.capture
-    ; panel=(fun row -> panel.prepare row ~compute:(compute ~base_path row))
+    ; panel=(fun row -> panel.prepare row
+          ~compute:(fun ~running ~authorize -> compute ~base_path running ~authorize))
     ; prepare=prepare ~base_path
     ; deliver=deliver ~base_path; observe=panel.observe; error } in
   let prepare () =

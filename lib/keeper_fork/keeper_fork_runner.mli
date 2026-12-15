@@ -57,8 +57,10 @@ val start : sw:Eio.Switch.t -> Store.t -> hooks -> t
 val signal : t -> unit
 (** Request discovery after ordinary intake, cancellation or owner changes.
     These hints coalesce and do not retry a deferred station. *)
+val station_changed : t -> installation:string -> unit
+(** Invalidate only reads bound to this installation's previous inventory. *)
 val pulse : t -> unit
-(** Release deferred station reads on export readiness or maintenance. *)
+(** Retry deferred reads on maintenance without invalidating other reads. *)
 val submit : t -> Keeper_fork.input -> (Store.admission, Store.error) result
 val cancel : t -> Store.row -> (Store.row, Store.error) result
 (** A committed request can be [Stopping] until its exact child exits. *)

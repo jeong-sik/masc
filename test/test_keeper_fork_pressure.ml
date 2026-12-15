@@ -160,7 +160,7 @@ let suspended_conversation db =
   require "second still waits" ((Option.get (ok (S.get db ~keeper ~id:second.id))).phase = Waiting)
 ;;
 
-let superseded_read db =
+let superseded_read ~changed db =
   let waiting = add db (question "authority") in
   let reading,begun = P.create () and released,allow = P.create () in
   let done_,finish = P.create () in
@@ -175,11 +175,91 @@ let superseded_read db =
   serve db {(hooks ~slots:1 ~deliver) with panel} (fun runner ->
     P.await reading;
     R.pulse runner;
+    R.station_changed runner ~installation:(if changed then "studio" else "elsewhere");
     P.resolve allow ();
     P.await done_);
-  require "superseded answer never reaches the model" (!ran = [2]);
+  require "only original station changes invalidate a read" (!ran = [if changed then 2 else 1]);
   require "original ticket still settles"
     (Option.is_some (Option.get (ok (S.get db ~keeper ~id:waiting.id))).joined)
+;;
+
+let interrupted_grant db =
+  let r = add db (thought "stop") in
+  let done_,finish = P.create () and calls = ref 0 and stopped = ref false in
+  let run f =
+    let value = f () in
+    if not !stopped then (
+      let current = Option.get (ok (S.get db ~keeper ~id:r.id)) in
+      if current.phase = Running then (
+        stopped := true;
+        ignore (ok (S.request_cancel db ~now:2. current))));
+    value in
+  let deliver (row:S.row) ~receipt =
+    require "cancellation survives racing claim" (row.phase = Ready Cancelled);
+    P.resolve finish ();Ok receipt in
+  let prepare (row:S.row) = incr calls;proposal row.id in
+  serve db {(hooks ~slots:1 ~deliver) with prepare;io={run}} (fun _ -> P.await done_);
+  require "no model on a cancelled reservation" (!stopped && !calls = 0)
+;;
+
+let displaced ~slow db =
+  let question = add db (question "expires") in
+  let first = add db (thought "first") in
+  let other = add db (thought "other") in
+  let started,enter = P.create () and answered,ready = P.create () in
+  let later,second = P.create () and done_,finish = P.create () in
+  let checked = ref 0 and runs = ref [] and delivered = ref 0 and outdated = ref false in
+  let panel _ =
+    incr checked;
+    match !checked with
+    | 1 ->
+      P.await started;
+      P.resolve ready ();
+      R.Prepared (fun row -> outdated := true;proposal row.id)
+    | n ->
+      if n = 2 && slow then P.await later;
+      R.Prepared (fun r ->
+        runs := r.id :: !runs;
+        R.Failed "invitation withdrawn") in
+  let prepare (row:S.row) =
+    runs := row.id :: !runs;
+    if row.id = first.id then (P.resolve enter (); P.await answered)
+    else P.resolve second ();
+    proposal row.id in
+  let deliver _ ~receipt =
+    incr delivered;
+    if !delivered = 3 then P.resolve finish ();
+    Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel;prepare} (fun _ -> P.await done_);
+  require "first payload discarded before model" (not !outdated && !checked > 1);
+  let expected = if slow then [first.id;other.id;question.id] else [first.id;question.id;other.id] in
+  require "fast rechecks get one turn and slow ones cannot occupy it" (List.rev !runs = expected)
+;;
+
+let observation_after_ack db =
+  let q = add db (question "unconfirmed") in
+  let r = Option.get (ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
+  let step r c = ok (S.change db ~now:3. r c) in
+  let draft : F.draft = {text="line";runtime="model";input_tokens=None;output_tokens=None} in
+  let uncertain = step (step r (Begin_effect (draft, Authorized))) (Outcome_unknown "lost") in
+  let next = add db (question "later") in
+  let reading,begin_read = P.create () and done_,finish = P.create () and calls = ref 0 in
+  let deliver (row:S.row) ~receipt =
+    if row.id = q.id then P.await reading else if row.id = next.id then P.resolve finish ();
+    Ok receipt in
+  let observe _ =
+    incr calls;
+    if !calls > 1 then None
+    else (
+      P.resolve begin_read ();
+      while Option.is_none (Option.get (ok (S.get db ~keeper ~id:q.id))).joined do
+        Eio.Fiber.yield ()
+      done;
+      Some "original destination closed") in
+  serve db {(hooks ~slots:1 ~deliver) with observe} (fun _ -> P.await done_);
+  let released = Option.get (ok (S.get db ~keeper ~id:q.id)) in
+  require "no second read needed" (!calls = 1 && not (S.held released));
+  require "original uncertainty unchanged" (S.receipt uncertain = S.receipt released)
 ;;
 
 let concurrent_observation db =
@@ -275,7 +355,12 @@ let () =
     ; "supervision", [case "second read takes no slot" slow_preflight;
                       case "old reads cannot re-deliver" interleaving;
                       case "other sealed conversation at the same station" suspended_conversation;
-                      case "owner changes while reading" superseded_read;
+                      case "owner changes while reading" (superseded_read ~changed:true);
+                      case "other installations retain their read" (superseded_read ~changed:false);
+                      case "fresh check when a slot opens" (displaced ~slow:false);
+                      case "unresponsive recheck releases capacity" (displaced ~slow:true);
+                      case "cancel before model dispatch" interrupted_grant;
+                      case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
                       case "distinct installations have a read budget" read_limit;
                       case "check each destination once per pulse" observation_budget] ]

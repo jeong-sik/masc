@@ -1380,7 +1380,11 @@ let test_ready_confirmations_identify_distinct_process_boots () =
         Unix.stdout
         Unix.stderr
     in
-    match Unix.waitpid [] pid with
+    let rec wait () =
+      match Unix.waitpid [] pid with
+      | status -> status
+      | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
+    match wait () with
     | _, Unix.WEXITED 0 -> ()
     | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
       Alcotest.failf "Ready confirmation child process failed: %s" mode

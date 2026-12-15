@@ -6535,11 +6535,15 @@ let check_disposition label (expected : Keeper_provider_attempt_effect.t)
    is on its way, so a partial user-message write that times out keeps the
    turn fenced. Under [none] the only effects are MASC handlers, none of which
    ran, so the same timeout leaves the attempt free to rotate. *)
+(* Process_eio requests a 1 MiB send buffer, which Linux can double.
+   The fixture reads one byte before stalling, so exceed that buffer. *)
+let blocked_user_write_goal = String.make (4 * 1024 * 1024) 'x'
+
 let test_incomplete_user_write_timeout_is_fenced_only_when_built_ins_can_act () =
   let run ?required_native_posture base_path =
     with_fixture ~block_user_write:true [] (fun cli_path ->
       let attempt = run_direct_attempt ~admission_timeout_s:2.0 ?required_native_posture
-          ~base_path ~cli_path ~goal:(String.make (512 * 1024) 'x') ~tools:[] () in
+          ~base_path ~cli_path ~goal:blocked_user_write_goal ~tools:[] () in
       (match attempt.result with
        | Error (Agent_core.Error.Api (Llm_provider.Retry.Timeout _)) -> ()
        | Error error -> fail (Agent_core.Error.to_string error)
@@ -6587,7 +6591,7 @@ let test_admission_timeout_before_the_user_write_is_pre_dispatch () =
       (run ~before_initialize_response:[ Pause 30. ] ~goal:"never sent" base_path));
   in_workspace (fun base_path ->
     check string "user write cut part way" "dispatched"
-      (run ~block_user_write:true ~goal:(String.make (512 * 1024) 'x') base_path))
+      (run ~block_user_write:true ~goal:blocked_user_write_goal base_path))
 ;;
 
 (* A start-up refusal arrives before the turn is written, so it is pre-dispatch

@@ -113,7 +113,7 @@ async function changed(keeper: string) {
 }
 
 function dashboard(initial: unknown[] = [request]) {
-  const data = { pending: initial, status: 200, posts: [] as unknown[], gets: 0, response: () => Response.json({ id: request.id, state: 'recorded' }) }
+  const data = { pending: initial, status: 200, posts: [] as unknown[], gets: 0, response: (): Response | Promise<Response> => Response.json({ id: request.id, state: 'recorded' }) }
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') {
@@ -319,5 +319,49 @@ describe('live MCP answers', () => {
     fireEvent.click(button(action))
     await view.findByRole('status')
     expect(data.posts).toEqual([{ id: request.id, response }])
+  })
+
+  it('can stop the next step when its event arrives before the first receipt', async () => {
+    const { data, view, button, refresh, controls } = dashboard()
+    await refresh()
+    let complete!: (response: Response) => void
+    const first = new Promise<Response>(resolve => { complete = resolve })
+    data.response = () => first
+    fireEvent.click(button('거절 전달'))
+    await waitFor(() => expect(data.posts).toHaveLength(1))
+    await changed('studio')
+    await refresh()
+    expect(button('거절 전달').matches(':disabled')).toBe(true)
+    data.pending = [{ ...request, id: 'step-2', prompt: { kind: 'state' }, remaining_seconds: 30 }]
+    await changed('studio')
+    await refresh()
+    const stop = button('여기서 중단')
+    expect(stop.matches(':disabled')).toBe(false)
+    data.response = () => Response.json({ id: 'step-2', state: 'recorded' })
+    data.pending = []
+    fireEvent.click(stop)
+    await view.findByRole('status')
+    await refresh()
+    expect(controls().feedback?.message).toContain('요청을 중단했습니다.')
+    await act(async () => { complete(Response.json({ id: request.id, state: 'recorded' })) })
+    expect(controls().feedback?.message).toContain('요청을 중단했습니다.')
+    expect(data.posts).toEqual([
+      { id: request.id, response: [{ action: 'decline' }] },
+      { id: 'step-2', response: 'stop' },
+    ])
+  })
+
+  it('keeps prior input separate when a different unanswered form follows a stop', async () => {
+    const { data, view, button, type, refresh } = dashboard()
+    await refresh()
+    type('첫 질문')
+    fireEvent.click(button(/서울/))
+    data.pending = [{ ...request, id: 'another' }]
+    fireEvent.click(button('여기서 중단'))
+    await view.findByRole('status')
+    await refresh()
+    expect(data.posts).toEqual([{ id: request.id, response: 'stop' }])
+    expect(view.queryByDisplayValue('첫 질문')).toBeNull()
+    expect(button('응답 보내기').disabled).toBe(true)
   })
 })

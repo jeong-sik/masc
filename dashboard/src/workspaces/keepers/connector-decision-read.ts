@@ -266,7 +266,16 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
       return next
     })
   }
-  const locked = useRef(false)
+  // The host removes a single-use input before its HTTP receipt arrives.
+  // A complete refresh can already contain the next round on the same deadline.
+  const active = useRef<{ id: string; source: DecisionSource; blocking: boolean } | null>(null)
+  useEffect(() => {
+    const current = active.current
+    if (current?.source !== 'inputs' || !current.blocking || inputs.pending || !inputs.page
+      || inputs.page.issue || inputs.page.rows.some(row => row.id === current.id)) return
+    current.blocking = false
+    setSending(null)
+  }, [inputs.page, inputs.pending])
   const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper) && !settled.has(row.id)
     && (row.decision.kind !== 'input' || row.decision.item.expires > performance.now())
     && (row.decision.kind === 'gate'
@@ -274,13 +283,16 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
       : canWriteWorkspaceContent(authSession.peek()))
   const submit = async (row: TimelineDecision, submission: Submission) => {
     const read = sources[row.source]
-    if (locked.current || !isEpochCurrent(epoch) || !canWrite(row) || !read.current(row)
+    if (active.current?.blocking || !isEpochCurrent(epoch) || !canWrite(row) || !read.current(row)
       || row.decision.kind !== submission.kind) return
-    locked.current = true
+    const attempt = { id: row.id, source: row.source, blocking: true }
+    active.current = attempt
     setSending(row.id)
     setFeedback(null)
     const result = await send(row, submission).catch(() => unconfirmed)
-    locked.current = false
+    // An older receipt must not unlock a newer send or replace its feedback.
+    if (active.current !== attempt) return
+    active.current = null
     if (!isEpochCurrent(epoch)) return
     if (result.gateResolved) setGateReason(row, '')
     if ((result.ok || result.discardDraft) && submission.kind === 'input') inputDrafts.clear(row.id)

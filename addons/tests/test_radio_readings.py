@@ -505,6 +505,72 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertEqual(self.local.call_count, 3)
         self.assertFalse((self.root / "readings.next.json").exists())
 
+    def test_reverting_a_model_after_a_failed_run_does_not_publish_mixed_voices(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+        row = self.row()
+        model = self.root / "model" / "onnx" / "tts.json"
+        model.parent.mkdir()
+        model.write_text("original")
+
+        def switched(synth, speaker, words, dest, language, **_options):
+            if words == row["resume"]:
+                model.write_text("changed")
+            return _fake_take(synth, speaker, model.read_text() + words, dest, language)
+
+        output, _ = self.run_plan(row, *args, local_take=switched)
+        self.assertIn("changed during this run", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+        model.write_text("original")
+        output, _ = self.run_plan(row, *args)
+        self.assertNotIn("exit:", output)
+        resumed = self.staged()["books"][0]["resume"]
+        self.assertEqual(resumed["sha256"], hashlib.sha256(b"ID3" + row["resume"].encode()).hexdigest())
+
+    def test_a_preset_replaced_then_restored_during_recording_stops_publication(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+        preset = self.root / "model" / "voice_styles" / "M1.json"
+        row = self.row()
+
+        def switched(synth, speaker, words, dest, language, **_options):
+            if words == row["resume"]:
+                backup = preset.with_suffix(".old")
+                preset.rename(backup)
+                preset.write_text('{"version": 2}')
+                result = _fake_take(synth, speaker, "replacement " + words, dest, language)
+                preset.write_bytes(backup.read_bytes())
+                return result
+            return _fake_take(synth, speaker, words, dest, language)
+
+        output, _ = self.run_plan(row, *args, local_take=switched)
+        self.assertIn("changed during this run", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_model_change_during_candidate_validation_stops_publication(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+
+        def changing(*a, **k):
+            (self.root / "model" / "voice_styles" / "M1.json").write_text('{"version": 2}')
+            return _fake_length(*a, **k)
+
+        output, _ = self.run_plan(self.row(), *args, loader_length=changing)
+        self.assertIn("changed during this run", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_local_failure_keeps_completed_takes_when_the_engine_stays_the_same(self):
+        args = ("--max-characters", "100000", *self.local_voice())
+        row = self.row()
+
+        def interrupted(synth, speaker, words, dest, language, **_options):
+            return words != row["resume"] and _fake_take(synth, speaker, words, dest, language)
+
+        output, _ = self.run_plan(row, *args, local_take=interrupted)
+        self.assertIn("exit:", output)
+        output, _ = self.run_plan(row, *args)
+        self.assertNotIn("exit:", output)
+        self.assertEqual(self.local.call_count, 2)
+        self.assertEqual(self.run_plan(row, "--max-characters", "0", *args[2:])[1], 0)
+        self.assertEqual(self.local.call_count, 0)
+
     def fake_check(self, body: str):
         say_live = self.root / "say_live.py"
         say_live.write_text(textwrap.dedent(body))

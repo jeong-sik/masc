@@ -17,8 +17,9 @@ readings.json to approve it. A book is removed by editing readings.json.
 """
 
 import argparse
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime
 import fcntl
 import hashlib
@@ -125,9 +126,29 @@ class Takes:
     voice_id: str
     model: str
     language: str
+    pending: Path | None = None
 
     def path(self, text: str) -> Path:
-        return self.folder / f"{identity('radio-reading-take-v1', self.voice_id, self.model, self.language, text)}.mp3"
+        cached = self.folder / f"{identity('radio-reading-take-v1', self.voice_id, self.model, self.language, text)}.mp3"
+        return cached if self.pending is None or cached.is_file() else self.pending / cached.name
+
+
+@contextmanager
+def recording_takes(takes: Takes, reader: Reader, verify: Callable[[], None]) -> Iterator[Takes]:
+    """A failed local run can resume only from takes made by the same engine."""
+    if isinstance(reader, StationVoice):
+        yield takes
+        return
+    with tempfile.TemporaryDirectory(dir=takes.folder, prefix=".recording-") as folder:
+        pending = Path(folder)
+        try:
+            yield replace(takes, pending=pending)
+        finally:
+            # Keep finished pieces even after an ordinary recording failure.
+            # A failed engine check leaves the existing shared cache untouched.
+            verify()
+            for take in pending.glob("*.mp3"):
+                take.replace(takes.folder / take.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +186,13 @@ class EngineCheck:
     engine: str
 
 
-def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path, engine: str) -> str:
+@dataclass(frozen=True, slots=True)
+class VoiceSnapshot:
+    cache_key: str
+    files: tuple[tuple[int, int, int], ...]
+
+
+def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path, engine: str) -> VoiceSnapshot:
     """What decides how a preset sounds: the model files, the preset, say_live.py and the installed Supertonic.
 
     A take is reused only while all four are unchanged, so an upgrade never leaves a
@@ -177,10 +204,15 @@ def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path, engine:
              if f.is_file() and not any(part.startswith(".") for part in f.relative_to(onnx).parts)]
     files += [(f"preset/{preset}", model_dir / "voice_styles" / f"{preset}.json"), ("say_live", say_live)]
     digest = hashlib.sha256(b"engine\0" + engine.encode())
+    generations = []
     for name, path in files:
         with path.open("rb") as stream:
+            # A replacement restored before the last take can have identical
+            # bytes. Compare file generations within a run, not across reruns.
+            info = os.fstat(stream.fileno())
+            generations.append((info.st_dev, info.st_ino, info.st_ctime_ns))
             digest.update(name.encode() + b"\0" + hashlib.file_digest(stream, "sha256").digest())
-    return digest.hexdigest()
+    return VoiceSnapshot(digest.hexdigest(), tuple(generations))
 
 
 def check_texts(voice: VoiceSynthesizer, texts: list[str]) -> EngineCheck:
@@ -388,7 +420,7 @@ def main():
                 raise SystemExit(f"Supertonic cannot read {' '.join(check.refused)} in "
                                  f"{', '.join(where_refused(books, check.refused))}. Edit the texts first.")
             fingerprint = supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script, check.engine)
-            takes = Takes(takes_dir, preset, f"{DialogueModel.SUPERTONIC.value}-{fingerprint}", station.language)
+            takes = Takes(takes_dir, preset, f"{DialogueModel.SUPERTONIC.value}-{fingerprint.cache_key}", station.language)
 
             def same_voice() -> None:
                 # Each take starts say_live.py afresh, so a change during a long
@@ -397,8 +429,7 @@ def main():
                 if supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script, now) != fingerprint:
                     raise SystemExit(
                         f"The Supertonic model, preset {preset}, say_live.py or the installed Supertonic changed "
-                        f"during this run. Nothing was published. Takes written to {takes_dir} since "
-                        f"{started:%Y-%m-%d %H:%M} may be in either voice; remove them and run again.")
+                        "during this run. Nothing was published. New takes were discarded. Run again.")
         case _:
             assert_never(reader)
     counted: set[Path] = set()
@@ -427,25 +458,25 @@ def main():
     if isinstance(reader, StationVoice) and not voice._elevenlabs_key():
         raise SystemExit("No ElevenLabs key; readings use no other voice")
     budget = Budget(args.max_characters)
-    entries: dict[str, dict] = {}
-    for book in books:
-        def one(text):
-            return record(voice, reader, text, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)
-        intro, resume = one(book.intro), one(book.resume)
-        if len(intro) != 1 or len(resume) != 1:
-            raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
-        entry = {k: book.row[k] for k in BOOK_FIELDS}
-        entry.update(intro=intro[0], resume=resume[0], pieces=[p for t in book.pieces for p in one(t)])
-        entries[entry["id"]] = entry
-        print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
+    with recording_takes(takes, reader, same_voice) as recording:
+        entries: dict[str, dict] = {}
+        for book in books:
+            def one(text):
+                return record(voice, reader, text, takes=recording, masters=masters, ffmpeg=ffmpeg, budget=budget)
+            intro, resume = one(book.intro), one(book.resume)
+            if len(intro) != 1 or len(resume) != 1:
+                raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
+            entry = {k: book.row[k] for k in BOOK_FIELDS}
+            entry.update(intro=intro[0], resume=resume[0], pieces=[p for t in book.pieces for p in one(t)])
+            entries[entry["id"]] = entry
+            print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
 
-    same_voice()
-    merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
-    candidate = {"version": READINGS_VERSION, "books": merged}
-    with tempfile.TemporaryDirectory() as scratch:
-        result = load_readings_document(candidate, root, Path(scratch), year=year, ffmpeg=ffmpeg)
-    if result.refused:
-        raise SystemExit("Refused after recording: " + "; ".join(r.detail for r in result.refused))
+        merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
+        candidate = {"version": READINGS_VERSION, "books": merged}
+        with tempfile.TemporaryDirectory() as scratch:
+            result = load_readings_document(candidate, root, Path(scratch), year=year, ffmpeg=ffmpeg)
+        if result.refused:
+            raise SystemExit("Refused after recording: " + "; ".join(r.detail for r in result.refused))
 
     def recheck():
         # A recording run is long. Neither the approved library nor a candidate

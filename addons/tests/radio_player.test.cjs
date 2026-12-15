@@ -4925,6 +4925,281 @@ function announcedSong(remaining, extra = {}) {
     announced_interval: { ...original, manual_only: false, music_after: 6 }, ...extra } };
 }
 
+async function offlineApple(t, { choice = "apple_music", retry, grant, seek } = {}) {
+  const plays = [];
+  let song;
+  const r = timedReceiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, stop() {}, seekToTime: seek ?? (() => {}),
+      authorize() { if (plays.length) return grant?.(); },
+      setQueue(item) { song = item.song; },
+      async play() {
+        plays.push(song);
+        if (plays.length === 1) throw Error("unavailable");
+        return retry?.();
+      },
+    }) },
+  });
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.setCapabilities({ apple_music: true });
+  await r.radio.connectAppleMusic();
+  r.listening.select(choice);
+  r.radio.sync(announcedSong(118));
+  await flush();
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.advance(9);
+  r.audio.currentTime = 9;
+  assert.ok(r.radio.keepStationAudio());
+  assert.ok(r.radio.keepStationAudio());
+  return { ...r, plays };
+}
+
+test("an offline Apple reconnect waits for the selected song on the fresh station poll", async t => {
+  for (const choice of ["apple_music", "auto", "station", "different song"]) {
+    const { radio, audio, listening, plays } = await offlineApple(t,
+      { choice: choice === "auto" ? "auto" : "apple_music" });
+    assert.equal(await radio.connectAppleMusic(), true);
+    assert.deepEqual(plays, ["111"]);
+    if (choice === "station") listening.select("station");
+    const fresh = choice === "different song" ? apple("222") : announcedSong(109);
+    radio.sync(fresh, 0, { force: true });
+    await flush();
+    await flush();
+    assert.deepEqual(plays, choice === "apple_music" ? ["111", "111"]
+      : choice === "different song" ? ["111", "222"] : ["111"], choice);
+    assert.deepEqual(audio.plays, [0]);
+  }
+});
+
+test("an offline Apple grant survives a stalled tab return only for the same listening session", async t => {
+  for (const when of ["before", "during", "after", "stop"]) {
+    let finish;
+    const r = await offlineApple(t, { grant: () => new Promise(resolve => { finish = resolve; }) });
+    const pending = r.radio.connectAppleMusic();
+    await flush();
+    if (when === "before") { finish(); await pending; }
+    r.audio.readyState = 1;
+    r.radio.onVisible();
+    r.audio.readyState = 4;
+    if (when === "stop") r.radio.toggleTune();
+    if (when === "after") {
+      r.radio.sync(announcedSong(109));
+      await flush();
+    }
+    if (when !== "before") { finish(); await pending; }
+    assert.deepEqual(r.plays, ["111"]);
+    if (when !== "after") r.radio.sync(announcedSong(109), 0, { force: true });
+    await flush();
+    assert.deepEqual(r.plays, when === "stop" ? ["111"] : ["111", "111"], when);
+    assert.deepEqual(r.audio.plays, when === "after" ? [0, 9] : [0], when);
+  }
+});
+
+test("a muted Apple retry keeps the explicit choice until sound returns or the listener switches", async t => {
+  for (const change of ["mute", "volume", "station"]) {
+    const r = await offlineApple(t);
+    await r.radio.connectAppleMusic();
+    if (change === "volume") r.radio.setVolume(0);
+    else r.radio.toggleMute();
+    r.radio.sync(announcedSong(109), 0, { force: true });
+    r.radio.sync(announcedSong(108));
+    await flush();
+    assert.deepEqual(r.plays, ["111"]);
+    if (change === "station") r.listening.select("station");
+    if (change === "volume") r.radio.setVolume(55);
+    else r.radio.toggleMute();
+    await flush();
+    assert.deepEqual(r.plays, change === "station" ? ["111"] : ["111", "111"], change);
+  }
+});
+
+test("refocusing during an Apple attempt starts the current song and ignores the retired play", async t => {
+  let finish;
+  const r = await offlineApple(t, {
+    retry() { if (!finish) return new Promise(resolve => { finish = resolve; }); },
+  });
+  await r.radio.connectAppleMusic();
+  r.radio.sync(announcedSong(109));
+  await flush();
+  r.radio.onVisible();
+  r.radio.sync(announcedSong(108));
+  await flush();
+  finish();
+  await flush();
+  r.radio.sync(announcedSong(107));
+  assert.deepEqual(r.plays, ["111", "111", "111"]);
+  assert.deepEqual(r.audio.plays, [0]);
+});
+
+test("a fresh clock controls a late Apple failure even if the recording did not change", async t => {
+  for (const extend of [false, true]) {
+    let fail;
+    const r = await offlineApple(t, { retry: () => new Promise((_, reject) => { fail = reject; }) });
+    await r.radio.connectAppleMusic();
+    r.radio.sync(announcedSong(extend ? 4 : 109));
+    await flush();
+    r.radio.sync(announcedSong(extend ? 100 : 2));
+    r.advance(5);
+    fail(Error("unavailable"));
+    await flush();
+    assert.equal(r.embed.children.length, 0);
+    assert.deepEqual(r.audio.plays, extend ? [0, 9] : [0]);
+  }
+});
+
+test("a failed Apple retry can use a confirmed local master during an interval check", async t => {
+  const r = await offlineApple(t, { retry: async () => { throw Error("unavailable"); } });
+  await r.radio.connectAppleMusic();
+  const song = checkingSong(109);
+  const local = "/track/local:" + "c".repeat(64);
+  song.playing.track.alternatives = [{ source: "local", audio_url: local }];
+  r.radio.sync(song, 0, { force: true });
+  await flush();
+  await flush();
+  assert.deepEqual(r.plays, ["111", "111"]);
+  assert.deepEqual(r.audio.plays, [0, 11]);
+  assert.equal(r.audio.src, local);
+});
+
+test("a failed Apple retry returns to the confirmed interval without repeating its notice", async t => {
+  for (const stage of ["confirmed", "checking", "short", "seek", "replaced", "withdrawn"]) {
+    await t.test(stage, async t => {
+      let fail;
+      const blocked = () => new Promise((_, reject) => { fail = reject; });
+      const r = await offlineApple(t, stage === "seek" ? { seek: blocked } : { retry: blocked });
+      await r.radio.connectAppleMusic();
+      const left = stage === "short" || stage === "seek" ? 4 : 109;
+      const snapshot = () => stage === "checking" ? checkingSong(left) : announcedSong(left);
+      r.radio.sync(snapshot(), 0, { force: true });
+      await flush();
+      assert.deepEqual(r.plays, ["111", "111"]);
+      const next = snapshot();
+      if (stage === "replaced") next.playing.announced_interval.audio_url = "/interval/" + "f".repeat(64) + ".mp3";
+      if (stage === "withdrawn") delete next.playing.announced_interval;
+      r.radio.sync(next);
+      await flush();
+      assert.deepEqual(r.audio.plays, [0]);
+      fail(Error("unavailable"));
+      await flush();
+      if (stage === "withdrawn") {
+        assert.deepEqual(r.audio.plays, [0]);
+        return;
+      }
+      if (stage === "checking") {
+        assert.deepEqual(r.audio.plays, [0]);
+        r.radio.sync(announcedSong(left));
+        await flush();
+      }
+      assert.deepEqual(r.audio.plays, [0, stage === "replaced" ? 0 : 9]);
+      assert.equal(r.embed.children.length, 0);
+      r.advance(left);
+      r.fire(left * 1000);
+      assert.equal(r.audio.onended, null);
+    });
+  }
+});
+
+test("a disconnected receiver can finish only the announced interval already playing", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  let ends = 0;
+  r.radio.setOnTrackEnded(() => { ends++; });
+  const first = announcedSong(58);
+  r.radio.sync(first);
+  await flush();
+  r.audio.currentTime = 15;
+  r.advance(15);
+  assert.equal(r.radio.keepStationAudio(), true);
+  assert.equal(r.radio.keepStationAudio(), true);
+  assert.deepEqual(r.audio.plays, [0]);
+  r.listening.select("apple_music");
+  assert.equal(r.embed.children.length, 0);
+  r.advance(43);
+  r.fire(58000);
+  assert.equal(ends, 1);
+  assert.equal(r.audio.onended, null);
+  assert.equal(r.radio.keepStationAudio(), false);
+  r.radio.sync(apple("222"));
+  await flush();
+  assert.match(r.embed.children[0].src, /song\/222/);
+});
+
+test("recovery refreshes the cut without replaying the station announcement", async t => {
+  const r = timedReceiver();
+  r.audio.readyState = 4;
+  t.after(() => r.radio.stop());
+  r.radio.sync(announcedSong(90));
+  await flush();
+  r.advance(20);
+  r.audio.currentTime = 20;
+  assert.ok(r.radio.keepStationAudio());
+  r.radio.sync(announcedSong(70), 0, { force: true });
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.radio.sync({ state: "off_air" });
+  assert.equal(r.audio.onended, null);
+  assert.equal(r.radio.keepStationAudio(), false);
+});
+
+test("a delayed offline cut runs before returning to the tab or raising the volume", async t => {
+  for (const resume of [r => r.unmuteNow(), r => r.onVisible(), r => r.setVolume(70), r => r.toggleMute()]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    let ends = 0;
+    r.radio.setOnTrackEnded(() => { ends++; });
+    r.radio.sync(announcedSong(20));
+    await flush();
+    r.advance(2);
+    r.radio.toggleMute();
+    assert.ok(r.radio.keepStationAudio());
+    r.advance(19);
+    resume(r.radio);
+    assert.equal(ends, 1);
+    assert.equal(r.audio.onended, null);
+    assert.equal(r.radio.keepStationAudio(), false);
+  }
+});
+
+test("a stalled station file rejoins at its own position after an outage", async t => {
+  for (const checking of [false, true]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.audio.readyState = 4;
+    r.radio.sync(announcedSong(90));
+    await flush();
+    r.advance(15);
+    r.audio.currentTime = 15;
+    assert.ok(r.radio.keepStationAudio());
+    r.audio.readyState = 1;
+    r.advance(5);
+    r.radio.sync(checking ? checkingSong(70) : announcedSong(70), 0, { force: true });
+    if (checking) {
+      await flush();
+      assert.deepEqual(r.audio.plays, [0]);
+      r.advance(3);
+      r.radio.sync(announcedSong(67));
+    }
+    await flush();
+    assert.deepEqual(r.audio.plays, [0, 15]);
+  }
+});
+
+test("a missing station snapshot never grants a new start or preserves other decks", async t => {
+  for (const item of [announcedSong(68), withOriginal(apple("111")),
+    track("local", { audio_url: "/track/local:" + "e".repeat(64) }), apple("111")]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(item);
+    assert.equal(r.radio.keepStationAudio(), false);
+    await flush();
+    if (item.playing.announced_interval) r.audio.paused = true;
+    assert.equal(r.radio.keepStationAudio(), false);
+  }
+});
+
 test("a revised cut controls the pending disclosure and retires the previous timer", async () => {
   for (const pending of ["metadata", "play", "none"]) {
     const timers = new Map();

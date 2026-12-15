@@ -1376,8 +1376,16 @@
     stopSpotify();
     stopEmbed();
 
-    const current = () => mySeq === seq && tuned && activeSource === "apple_music"
-      && !outputSilent() && clock.position() < clock.end;
+    // The station can move the cut without changing the selected song.
+    const latestClock = () => {
+      const live = lastSyncOnAir?.playing;
+      return live && live.id === activeSegId ? playbackClock(live) : clock;
+    };
+    const current = () => {
+      if (mySeq !== seq || !tuned || activeSource !== "apple_music" || outputSilent()) return false;
+      const latest = latestClock();
+      return latest.position() < latest.end;
+    };
     if (!current()) {
       stopAppleMusic();
       return;
@@ -1440,11 +1448,12 @@
           throw err;
         }
         if (superseded()) return;
-        const offsetSec = clock.position();
+        const offsetSec = latestClock().position();
         if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
           await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
           if (superseded()) return;
         }
+        pausedInterval = null;
         mkPlaying = true;
         return;
       } catch (_) {
@@ -1544,6 +1553,7 @@
   }
 
   function applyVolume() {
+    expireOfflineInterval();
     const eff = muted ? 0 : volume;
     const music = muted ? 0 : musicLevel();
     if (gainNode && audioCtx) {
@@ -1963,6 +1973,12 @@
     refreshInterval(clock);
   }
 
+  function expireOfflineInterval() {
+    if (directAnnounced && !lastSyncOnAir && !directAnnounced.withinSlot()) {
+      retireExpiredTrack(null);
+    }
+  }
+
   function playStationSignal(clock, mySeq) {
     stopVoice();
     stopTrackDecks();
@@ -2042,7 +2058,8 @@
     applyVolume();
     directAudioActive = true;
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
-      directAnnounced = { id: activeSegId, channel: activeChannelId, key: activeRoute, at: route.resume || 0 };
+      directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
+      directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
     function clearStartup() {
       if (directStartup) window.clearTimeout(directStartup);
@@ -2050,6 +2067,7 @@
     }
     function finishInterval() {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      if (!lastSyncOnAir) return retireExpiredTrack(null);
       stopDirectAudio();
       activeDeckKey = null;
       if (gestureSeq === mySeq) {
@@ -2067,6 +2085,7 @@
     }
     function failed(error) {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();
       directAudioPlaying = false;
@@ -2137,6 +2156,7 @@
       }
       // Catalog duration is rounded to whole seconds. Ordinary EOF refreshes
       // the live timeline, a short or truncated rendition tries another route.
+      if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (remaining > 1 && retryPlayer(mySeq)) return;
       // An early EOF does not move the scheduled cut or notify it twice.
       if (repeat && Number.isFinite(clock.end)) return;
@@ -2336,7 +2356,10 @@
     if (document.visibilityState === "visible") drawMeter();
   }
 
-  directAudio?.addEventListener?.("timeupdate", refreshVisibleMeter);
+  directAudio?.addEventListener?.("timeupdate", () => {
+    expireOfflineInterval();
+    refreshVisibleMeter();
+  });
 
   function renderMeterFrame() {
     mixer?.showCue();
@@ -2500,12 +2523,18 @@
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;
-      const request = listening?.appleRetryTarget(lastSyncOnAir);
+      const interval = directAnnounced ?? pausedInterval;
+      const request = lastSyncOnAir ? listening?.appleRetryTarget(lastSyncOnAir) : interval?.appleTarget;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      const target = fallback?.appleSeq ?? mySeq;
+      const sameInterval = interval && (interval === directAnnounced || interval === pausedInterval);
+      const target = fallback?.appleSeq ?? (sameInterval ? seq : mySeq);
       let retry = false;
-      if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
+      // A stalled deck may have been retired on tab return. Only its own
+      // surviving interval can take the grant across that sequence change.
+      if (inst.isAuthorized && !lastSyncOnAir && sameInterval && request && request === interval.appleTarget) {
+        interval.retryOnReturn = request;
+      } else if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
         retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
         if (fallback?.appleSong || retry) ytBufferPause = null;
         if (!listening && fallback?.appleSong) standaloneFailures.delete("apple:" + fallback.appleSong);
@@ -2516,6 +2545,7 @@
     rememberListening,
     onVisible() {
       if (!tuned) return;
+      expireOfflineInterval();
       mixer?.stopCue();
       if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir ?? observation?.idle ?? null;
       awaitingFirstSnapshot = true;
@@ -2569,6 +2599,20 @@
     stop() {
       stopAll();
     },
+    keepStationAudio() {
+      // Only the already-started, credited file has its own broadcast cut.
+      // Forget the poll so a gesture cannot launch another source from it.
+      if (!tuned || !directAnnounced?.withinSlot() || intervalTimer === null ||
+          !directAudioPlaying || directAudio.paused || directAudio.ended || directAudio.error) return false;
+      // Keep only the song key for an explicit Connect, never the stale poll.
+      if (lastSyncOnAir) directAnnounced.appleTarget = listening?.appleRetryTarget(lastSyncOnAir);
+      lastSyncOnAir = null;
+      observation = null;
+      discardNextVoice();
+      stopVoice();
+      stopVaultVideo();
+      return true;
+    },
     setVolume(pct) {
       const wasSilent = outputSilent();
       const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
@@ -2585,6 +2629,7 @@
       return muted;
     },
     unmuteNow() {
+      expireOfflineInterval();
       muted = false;
       rememberListening();
       const ctx = ensureAudioContext();
@@ -2676,6 +2721,7 @@
       clearPendingAfterVoice();
       // A poll received while stopped is cached below. Tune In can use
       // that same object once the pre-return snapshot has been excluded.
+      const offlineInterval = directAnnounced && !lastSyncOnAir;
       const fresh = awaitingFirstSnapshot || onAir !== lastSyncOnAir;
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
@@ -2715,7 +2761,7 @@
       const restoring = fresh && awaitingFirstSnapshot;
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
-      const restartDirect = restoring && directStalled();
+      const restartDirect = (restoring || offlineInterval) && (directStalled() || Boolean(directAudio?.error));
       const restartProvider = restoring && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
@@ -2757,8 +2803,8 @@
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
-      const keepStation = seg?.station_music_pending && (signalTones.length ||
-        (directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended));
+      const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
+      const keepStation = seg?.station_music_pending && (signalTones.length || continuing);
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced,
@@ -2767,8 +2813,13 @@
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
-      // Only an approved matching URL and notice can consume a resume point.
-      pausedInterval = route?.checking ? announced : null;
+      // Keep the cursor until the provider reaches the live position. Only
+      // the same approved file and notice can consume it after a failed start.
+      if (announced) {
+        announced.retryOnReturn = null;
+        announced.startingApple = route?.provider === "apple_music" && route.connected && !mkPlaying ? route.key : null;
+      }
+      pausedInterval = route?.checking || announced?.startingApple ? announced : null;
       // Keep legacy tracks without a selector match, but never revive an
       // already failed original just because its substitute no longer fits.
       const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;
@@ -2926,7 +2977,6 @@
       // MusicKit authorization can finish inside the first play request.
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
-      const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
       const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
       if (!retryDirect && (!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId

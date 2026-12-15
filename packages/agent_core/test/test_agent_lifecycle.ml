@@ -66,6 +66,30 @@ let test_owner_observation () =
     (snapshot Accepted)
 ;;
 
+let test_owner_after_refusal () =
+  Eio_main.run @@ fun env ->
+  let agent = Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~config:(Types.default_config ~model:"test") () in
+  let snapshot () =
+    match Agent.lifecycle_snapshot agent with
+    | Some current -> current
+    | None -> Alcotest.fail "expected lifecycle" in
+  Agent.set_lifecycle agent ~worker_id:"worker" ~runtime_actor:"operator" Accepted;
+  let accepted = snapshot () in
+  Agent.set_lifecycle agent ~worker_id:"other" ~first_progress_at:1. Completed;
+  Alcotest.(check bool) "invalid completion changes no fields" true (accepted = snapshot ());
+  Agent.set_lifecycle agent Ready;
+  Agent.set_lifecycle agent ~first_progress_at:2. Running;
+  Agent.set_lifecycle agent ~first_progress_at:3. Running;
+  Agent.set_lifecycle agent ~finished_at:4. Completed;
+  let completed = snapshot () in
+  Alcotest.(check (option string)) "owner retained" (Some "worker") completed.worker_id;
+  Alcotest.(check (option string)) "actor retained" (Some "operator") completed.runtime_actor;
+  Alcotest.(check bool) "first progress retained" true (completed.first_progress_at = Some 2.);
+  Agent.set_lifecycle agent ~runtime_actor:"other" ~last_error:"late" Failed;
+  Alcotest.(check bool) "terminal refusal changes no fields" true (completed = snapshot ())
+;;
+
 let test_build_snapshot_preserves_first_progress_at () =
   let first =
     Agent_lifecycle.build_snapshot
@@ -369,6 +393,7 @@ let () =
       , [ Alcotest.test_case "fresh snapshot" `Quick test_build_snapshot_fresh
         ; Alcotest.test_case "merge previous" `Quick test_build_snapshot_merge_previous
         ; Alcotest.test_case "owner observation" `Quick test_owner_observation
+        ; Alcotest.test_case "owner on a rejected status" `Quick test_owner_after_refusal
         ; Alcotest.test_case
             "preserves first_progress_at"
             `Quick

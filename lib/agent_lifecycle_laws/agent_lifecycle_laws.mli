@@ -26,3 +26,10 @@ module Snapshot :
 
   val owner : 'a1 -> 'a1 option -> 'a1 option -> 'a1 option
  end
+
+module Recovery :
+ sig
+  val route :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option -> 'a1
+    list option
+ end

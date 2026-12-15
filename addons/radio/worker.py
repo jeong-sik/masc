@@ -499,6 +499,7 @@ TOOL_SPECS = {
                     "topic": {**STR, "maxLength": 240},
                     "sound": {**STR, "maxLength": 120},
                     "panelists": {"type": "array", "items": STR, "maxItems": 16},
+                    "review_music_breaks": BOOL,
                 }, ("start_hour", "end_hour", "title")),
             },
         }, ("action",)),

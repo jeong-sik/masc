@@ -45,7 +45,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     def open_worker(self):
         self.store = RadioStore(self.root / "state")
         self.addCleanup(self.store.close)
-        self.cfg_live = LiveConfig(self.root)
+        self.cfg_live = LiveConfig(self.root, schedule_provider=self.store.list_channel_slots)
         self.voice = FakeVoice(self.store.audio_dir)
         self.air = AirEngine(self.store, self.cfg_live, self.voice, clock=lambda: self.now,
                              wired_outputs={"script_review", "script-host-a", "script-host-b", "panel-guest-c"})
@@ -1045,6 +1045,29 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                             'title = "All-Day Main"\n  review_music_breaks = true'))
         self.cfg_live.reload_strict()
 
+    async def test_panel_break_survives_an_operator_schedule_edit_and_restart(self):
+        slot = {"start_hour": 0, "end_hour": 24, "title": "저녁 대담", "panelists": ["guest-c"], "host": "host-a"}
+        self.store.replace_channel_slots("main", [slot])
+        self.store.db.execute("ALTER TABLE channel_slots DROP COLUMN review_music_breaks")
+        self.store.db.commit()
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.assertFalse(self.cfg_live.station.channel("main").shows[0].review_music_breaks)
+        config = {"action": "set_schedule", "channel_id": "main"}
+        await self.call(None, "radio_configure", **config, slots=[dict(slot, review_music_breaks="false")], rejected=True)
+        result = await self.call(None, "radio_configure", **config, slots=[dict(slot, review_music_breaks=True)])
+        self.assertTrue(result["slots"][0]["review_music_breaks"])
+        await self.call(None, "radio_configure", action="reload")
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        current = await self.call("host-a", "radio_status", channel="main")
+        self.assertTrue(current["channel"]["show"]["review_music_breaks"])
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        await self.call(None, "radio_configure", action="clear_schedule", channel_id="main")
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+
     async def test_panel_break_requires_review_of_a_separate_introduction_in_this_show_only(self):
         self.music_review_show()
         current = await self.call("host-a", "radio_status", channel="main")
@@ -1062,6 +1085,24 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                delivery="ad_lib", ask_guest="guest-c")
         self.assertTrue(live["panel_ask"]["ask_id"])
         await self.call("host-b", "radio_play", track_id=self.track["id"], channel="cinema")
+
+    async def test_panel_break_retraction_releases_an_unapprovable_music_break(self):
+        self.music_review_show()
+        self.air.prepare_panel = True
+        await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
+        invitation = (await self.call("host-a", "radio_speak", text="혼자 오면요?", consent=True,
+                                      delivery="ad_lib", ask_guest="guest-c"))["panel_ask"]
+        await self.call("guest-c", "radio_panel_reply", ask_id=invitation["ask_id"], decision="accept",
+                        text="창가부터 봅니다.", consent=True)
+        ref = await self.draft(text=REVISION, thread_id=invitation["thread_id"], break_note="자리를 골랐습니다.")
+        await self.review(EDITOR, **ref, decision="revise", feedback="손님이 왜 창가를 고른 건가요?")
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=invitation["ask_id"])
+        await self.air.tick()
+        script = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(script["state"], "cancelled")
+        self.assertFalse(self.store.queued_segments())
+        replacement = await self.draft(text=REVISION, break_note="대담이 취소되어 독립된 사연으로 잇습니다.")
+        self.assertTrue(self.event(replacement))
 
     async def test_panel_break_note_can_be_revised_without_broadcasting_it(self):
         self.music_review_show()

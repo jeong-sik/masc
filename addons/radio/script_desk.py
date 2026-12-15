@@ -445,12 +445,6 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
-            if track:
-                st = self.air.config.station
-                ch = st.channel(channel)
-                show = ch.current_show(now, st.tz())[0]
-                if show and show.review_music_breaks:
-                    self._check_planned_music(channel, programme, author, now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")
@@ -458,6 +452,11 @@ class ScriptDesk:
             if copy["request_id"]:
                 self._check_request(copy["request_id"])
                 self.check_request_available(channel, copy["request_id"], now)
+            if track:
+                st = self.air.config.station
+                show = st.channel(channel).current_show(now, st.tz())[0]
+                if show and show.review_music_breaks:
+                    self._check_planned_music(channel, programme, author, now)
             self.db.execute(
                 """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
                    revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
@@ -635,6 +634,10 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
+        if copy.get("thread_id") and row["state"] in (State.REVIEW, State.CHANGES):
+            ch = self.air.config.station.channel(row["channel"])
+            if not self.air.thread_current(copy["thread_id"], ch, now):
+                return "panel_context_changed"
         if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
             # Commit runs after inserting this voice inside the same transaction.
             current = self.store.current_segment(row["channel"])

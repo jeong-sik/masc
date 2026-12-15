@@ -1321,7 +1321,8 @@ authorize a review. No editor name or group membership belongs in station data.
    in another show.
 
 For a conversation-led show, wire the reviewer and presenter returns first,
-then set `review_music_breaks = true` on that `[[channels.shows]]` entry.
+then set `review_music_breaks = true` on that `[[channels.shows]]` entry
+or the corresponding slot in `radio_configure` with `set_schedule`.
 Presenters ask questions without a song. Submit a separate scripted introduction
 with a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.

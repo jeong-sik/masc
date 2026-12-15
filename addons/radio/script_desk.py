@@ -268,9 +268,9 @@ class ScriptDesk:
             return False
         return current == row["programme"]
 
-    def _delivery(self, row: dict) -> dict | None:
+    def _delivery(self, row: dict, *, until: float | None = None) -> dict | None:
         sig = self.db.execute(
-            """SELECT id, kind, attempts, receipt_id, terminal_error, delivered_at FROM signals
+            """SELECT id, kind, attempts, receipt_id, terminal_error, delivered_at, next_attempt_at FROM signals
                WHERE coalesce_key=? ORDER BY rowid DESC LIMIT 1""",
             (f"script:{row['script_id']}",),
         ).fetchone()
@@ -284,6 +284,8 @@ class ScriptDesk:
             result["reason"] = sig["terminal_error"]
         else:
             status = DeliveryState.RETAINED if sig["delivered_at"] is not None else DeliveryState.PENDING
+            if status == DeliveryState.PENDING and until is not None and sig["next_attempt_at"] >= until:
+                return None
         return {**result, "status": status}
 
     def _prior_review_event(self, delivery: str) -> str:
@@ -358,12 +360,12 @@ class ScriptDesk:
         ).fetchone()
         return dict(row) if row else None
 
-    def awaiting_reply_review(self, ask: dict, now: float) -> bool:
+    def awaiting_reply_review(self, ask: dict, now: float, *, until: float) -> bool:
         """A review slot alone is not a submission. A failed delivery cannot hold the programme."""
         draft = self._reply_draft(ask)
         if not draft:
             return False
-        delivery = self._delivery(draft)
+        delivery = self._delivery(draft, until=until)
         return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
                     and self._current(self._get(draft["script_id"]), now))
 

@@ -1991,12 +1991,12 @@ class AirEngine:
         if followup and (opening["state"] != AskState.OPEN or len(queue) != 1
                          or not self.store.follows_aired_reply(opening, key, first["created_at"])):
             return 0
-        # Only the single question at the cut can use the review ceiling.
-        # Once the guest's reply is ready, the ordinary playout window applies.
-        if (st.panel_review_seconds > budget and len(queue) == 1 and opening["state"] == AskState.OPEN
-                and self.scripts.awaiting_reply_review(opening, now)):
-            budget = st.panel_review_seconds
-        left = budget - elapsed
+        # Only a single pending reply at the cut can use the review ceiling.
+        # Keep the normal deadline in case the extension would conflict with a shift.
+        ordinary = budget - elapsed
+        left = ordinary
+        if len(queue) == 1 and opening["state"] == AskState.OPEN and opening["reply_review_id"]:
+            left = max(left, st.panel_review_seconds - elapsed)
         if left <= 0:
             return 0
         reserved = self.store.reserved_seconds(ch.id) + (len(queue) + 1) * AIR_TICK_SECONDS
@@ -2042,13 +2042,22 @@ class AirEngine:
                 return 0
         if latest["state"] == AskState.ANSWERED:
             pending.append(latest)
-        if any(not self.store.preparation_cued(ask, self.wired_outputs, now + left) for ask in pending):
+        if replies != {s["id"] for s in queue if s["is_panel"]}:
             return 0
-        for guest in guests:
-            until = now + left + reserved + (HANDOVER_SECONDS if guest in unanswered else 0)
-            if self._scheduled_conflict(guest, ch.id, int(now), math.ceil(until)):
-                return 0
-        return left if replies == {s["id"] for s in queue if s["is_panel"]} else 0
+
+        def fits(wait: float) -> bool:
+            if any(not self.store.preparation_cued(ask, self.wired_outputs, now + wait) for ask in pending):
+                return False
+            for guest in guests:
+                until = now + wait + reserved + (HANDOVER_SECONDS if guest in unanswered else 0)
+                if self._scheduled_conflict(guest, ch.id, int(now), math.ceil(until)):
+                    return False
+            return True
+
+        if left > ordinary and self.scripts.awaiting_reply_review(opening, now, until=now + left) and fits(left):
+            return left
+        normal_wait = min(left, ordinary)
+        return normal_wait if normal_wait > 0 and fits(normal_wait) else 0
 
     def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
                       at: float, end: int) -> bool:

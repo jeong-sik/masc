@@ -1703,6 +1703,9 @@ is approved and recorded, normal timing resumes. If the usual wait has
 already elapsed, the pair can air at the next cut. A shorter review limit
 never reduces the usual wait. A disabled buffer stays disabled. The same
 notice, routing, schedule and handover checks apply.
+If only the extension would conflict with a guest's next show, or a pending
+review or revision request cannot be delivered before the cut, the original
+window still applies.
 
 When `radio_inbox` shows `reply_review_required`, accept with `consent=true`
 and `submit_for_review=true` on `radio_panel_reply` to submit a draft, or

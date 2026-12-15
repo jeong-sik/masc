@@ -5390,6 +5390,53 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
         self.assertFalse(self.store.queued_segments("main"))
 
+    async def test_review_window_keeps_the_normal_wait_if_only_the_extension_conflicts(self):
+        # Guest is on Cinema in seven minutes. Only the longer wait would
+        # consume the guest's handover margin.
+        self.now = _kst_ts(16, 0) - 420
+        self.review_window()
+        self.air.wired_outputs.add("panel-host-b")
+        ref = await self.draft(track_id=None, text="어떤 소리가 먼저 들렸어요?", ask_guest="host-b")
+        await self.review(EDITOR, **ref, decision="approve", feedback="들린 소리부터 묻습니다.")
+        ask, = (await self.call("host-b", "radio_inbox"))["questions"]
+        await self.call("host-b", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                        consent=True, submit_for_review=True, text="기타 소리요.")
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+
+    async def test_review_window_cannot_wait_for_a_retry_after_the_handover_cut(self):
+        self.now = _kst_ts(23, 52)
+        ask = await self.review_invitation()
+        self.review_window(review=300)
+        answer = await self.answer_draft(ask)
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        # Before 300 seconds, but after the time left for the answer and handover.
+        self.store.defer_signal(draft["delivery"]["delivery_id"], self.now + 250)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_for_revision_ends_at_the_original_deadline(self):
+        ask = await self.review_invitation()
+        self.review_window(review=240)
+        answer = await self.answer_draft(ask)
+        decision = await self.review(EDITOR, **answer, decision="revise", feedback="그날의 일을 알려 주세요.")
+        self.store.defer_signal(decision["delivery"]["delivery_id"], self.now + 240)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_honours_a_receipt_even_after_a_late_retry_was_scheduled(self):
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        delivery = draft["delivery"]["delivery_id"]
+        receipt = self.event(answer)
+        self.assertIsNotNone(receipt)
+        self.store.defer_signal(delivery, self.now + 300)
+        self.store.mark_signal_delivered(delivery, receipt, self.now)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+
     async def test_review_window_is_opt_in_and_cannot_shorten_the_opening(self):
         self.assertEqual(self.cfg_live.station.panel_review_seconds, 0)
         for invalid in ("true", "-1", "901", "60.5"):

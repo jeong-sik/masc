@@ -2,14 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import {
-  parseGateConnectorNamesResponse,
-  type GateConnectorNameMapping,
-} from '../../api/schemas/gate-connector-names'
-import {
-  parseGateConnectorsResponse,
-  type GateConnectorRow,
-  type GateConnectorsResponse,
-} from '../../api/schemas/gate-connectors'
+  fetchGateConnectorNamesPageGql,
+  fetchGateConnectorsGql,
+} from '../../api/gate-connectors-read'
+import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -18,7 +15,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
-import { ok, type Result } from '../../lib/result'
+import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 
 export type TriggerPolicyMode = 'mention_or_thread' | 'mention_only' | 'all' | 'user_only'
@@ -122,12 +119,7 @@ export interface ConnectorSectionProps {
 export async function fetchGateConnectorsApi(
   signal: AbortSignal,
 ): Promise<Result<readonly GateConnectorRow[], ApiError>> {
-  const res = await apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', {
-    signal,
-    cache: 'no-store',
-    decode: parseGateConnectorsResponse,
-  })
-  return res.ok ? ok(res.value.connectors) : res
+  return fetchGateConnectorsGql({ signal })
 }
 
 function firstNonEmptyString(...values: readonly unknown[]): string {
@@ -334,34 +326,15 @@ export function useConnectorNameDirectory(
       setState({ key: scopeKey, status: 'loading', page: retainedPage, error: null })
 
       const after = previous?.next ?? null
-      const query = new URLSearchParams({ name: connectorId, scope })
-      if (after !== null) query.set('after_id', after)
-
-      const result = await apiGet<DirectoryPage>(`/api/v1/gate/connector/names?${query}`, {
-        signal: controller.signal,
-        cache: 'no-store',
-        decode: (raw): DirectoryPage => {
-          const page = parseGateConnectorNamesResponse(raw)
-          if (page.connector_id !== connectorId || page.kind !== scope || page.after_id !== after) {
-            throw new Error('서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.')
-          }
-          let lastId = after
-          for (const { id } of page.mappings) {
-            if (lastId !== null && id <= lastId) {
-              throw new Error('대상 목록의 ID 순서가 올바르지 않습니다.')
-            }
-            lastId = id
-          }
-          const next = page.has_more ? page.next_after_id : null
-          if (page.has_more && (next === null || next !== page.mappings.at(-1)?.id)) {
-            throw new Error('대상 목록의 다음 페이지를 확인할 수 없습니다.')
-          }
-          return {
-            mappings: [...(previous?.mappings ?? []), ...page.mappings],
-            next,
-          }
+      const result = await fetchGateConnectorNamesPageGql(
+        {
+          connectorId,
+          scope,
+          afterId: after,
+          previousMappings: previous?.mappings,
         },
-      })
+        { signal: controller.signal },
+      )
 
       if (requestRef.current !== controller || controller.signal.aborted) return
       requestRef.current = null

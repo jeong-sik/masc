@@ -86,10 +86,8 @@ import {
 } from '../../core'
 import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import {
-  parseGateConnectorsResponse,
-  type GateConnectorsResponse,
-} from '../../api/schemas/gate-connectors'
+import { fetchGateConnectorsResponseGql } from '../../api/gate-connectors-read'
+import type { GateConnectorsResponse } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
 import {
   BIND_BUTTON_LABEL,
@@ -375,7 +373,7 @@ function ToolsMcpClientsSection() {
 }
 
 const fetchGateConnectors = (signal: AbortSignal) =>
-  apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
+  fetchGateConnectorsResponseGql({ signal })
 
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
 type KeeperRoster = { readonly epoch: number; readonly names: readonly string[] }

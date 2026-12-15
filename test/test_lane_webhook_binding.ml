@@ -263,7 +263,7 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
   Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun accounts ->
     Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
       ~keeper_id:"original-webhook-owner" ~engine_name:"maker";
-    let subject = G.keeper_subject "maker" |> ok in previous_subject:=Some subject;
+    let subject = Keeper_connection_subject.keeper_subject "maker" |> ok in previous_subject:=Some subject;
     check bool "empty source personal declaration has no implicit key grant" true
       (Result.is_error (G.read ~base_path ~subject ~declaration:d ~connection));
     check string "inspect reports missing before provisioning" "missing"
@@ -297,7 +297,7 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
     Masc_test_rbac_fixture.with_fixture_eio ~base_path:replacement_base (fun accounts ->
       Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
         ~keeper_id:"replacement-webhook-owner" ~engine_name:"maker";
-      let subject = G.keeper_subject "maker" |> ok in
+      let subject = Keeper_connection_subject.keeper_subject "maker" |> ok in
       check bool "same name has another canonical principal" true (Some subject <> !previous_subject);
       check bool "replacement cannot inherit the restored previous key" true
         (Result.is_error (G.read ~base_path:replacement_base ~subject

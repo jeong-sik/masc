@@ -33,7 +33,8 @@ import urllib.error
 import urllib.request
 
 from audio_files import AudioStamp, stat_voice_safe
-from models import DialogueModel, LiveConfig, SpeechProfile, identity, read_private_file
+from local_voice import synthesize_local
+from models import DialogueModel, LiveConfig, SpeechProfile, VoiceRoute, identity, read_private_file
 from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
 
 LOG = logging.getLogger("radio.voice")
@@ -305,7 +306,8 @@ class VoiceSynthesizer:
         voices_path: Path | None = None,
         elevenlabs_key_file: Path | None = None,
         elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
-        dialogue_model: DialogueModel | str | None = None,
+        dialogue_model: DialogueModel | str | VoiceRoute | None = None,
+        local_data_dir: Path | None = None,
         exclusive: bool = False,
         supertonic_voice: str | None = None,
         voice_python: str | None = None,
@@ -321,7 +323,15 @@ class VoiceSynthesizer:
         self.voices_path = Path(voices_path) if voices_path else None
         self.elevenlabs_key_file = Path(elevenlabs_key_file) if elevenlabs_key_file else None
         self.elevenlabs_model = elevenlabs_model
-        self.dialogue_model = DialogueModel(dialogue_model) if dialogue_model is not None else None
+        self.route = dialogue_model if isinstance(dialogue_model, VoiceRoute) else None
+        self.local_data_dir = local_data_dir
+        if self.route:
+            self.dialogue_model = self.route.model
+            if self.dialogue_model == DialogueModel.SUPERTONIC:
+                supertonic_voice = self.route.voice
+            exclusive = True
+        else:
+            self.dialogue_model = DialogueModel(dialogue_model) if dialogue_model is not None else None
         if exclusive and self.dialogue_model is None:
             raise ValueError("An exclusive renderer requires a dialogue model")
         self.exclusive = exclusive or self.dialogue_model == DialogueModel.SUPERTONIC
@@ -492,6 +502,8 @@ class VoiceSynthesizer:
 
     def _voice_id_for(self, speaker: str, *, spot_kind: str | None = None) -> str | None:
         voices = self._load_voices()
+        if self.route and self.route.voice and not spot_kind:
+            return voices.get(self.route.voice)
         if speaker and speaker in voices:
             return voices[speaker]
         if self.exclusive and not spot_kind:
@@ -499,6 +511,19 @@ class VoiceSynthesizer:
         if spot_kind == "ad" and "cm" in voices:
             return voices["cm"]
         return voices.get("default") or voices.get("station")
+
+    def _synth_local_sync(self, words: str, dest: Path, language: str, timing: SpeechTiming) -> bool:
+        if not (self.ffmpeg and self.local_data_dir and self.route):
+            return False
+        try:
+            wav = synthesize_local(self.local_data_dir, self.route, words, language)
+            mp3 = self._master_audio_bytes(wav, ".wav", timing=timing)
+            _mp3_frame_duration(mp3)
+            _atomic_write_mp3(dest, mp3)
+            return True
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            LOG.warning("Local speech model %s unavailable (%s)", self.route.model, type(exc).__name__)
+            return False
 
     def _synth_elevenlabs_sync(
         self,
@@ -510,15 +535,16 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        selected_id: str | None = None,
     ) -> bool:
         dialogue = None if spot_kind else self.dialogue_model
-        if dialogue in (DialogueModel.RUNTIME, DialogueModel.SUPERTONIC):
+        if dialogue is not None and dialogue not in (DialogueModel.FLASH, DialogueModel.TURBO):
             return False
         now = time.time()
         if now < self._cooldown_until:
             return False
         api_key = self._elevenlabs_key()
-        vid = self._voice_id_for(speaker, spot_kind=spot_kind)
+        vid = selected_id if self.exclusive and not spot_kind else self._voice_id_for(speaker, spot_kind=spot_kind)
         if not api_key or not vid:
             return False
         if dialogue == DialogueModel.TURBO:
@@ -806,6 +832,7 @@ class VoiceSynthesizer:
         spot_mood: str | None = None,
     ) -> Iterator[tuple[str | None, float] | None]:
         """Yield control between providers so the owner can revalidate a spoken turn."""
+        selected_id = None
         if spot_kind:
             resolved_kind = infer_spot_kind(None, spot_kind)
             resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
@@ -814,7 +841,16 @@ class VoiceSynthesizer:
             resolved_kind = None
             resolved_mood = None
             if self.exclusive:
-                key = identity("radio-speaker-plan", self.supertonic_voice, key)
+                alias = self.route.voice if self.route else None
+                if self.dialogue_model in (DialogueModel.FLASH, DialogueModel.TURBO):
+                    # Pin both synthesis and the cache key to a single voices.json snapshot.
+                    selected_id = self._voice_id_for(speaker)
+                    # Recheck the turn after resolving the mapping on this worker.
+                    # An operator edit can land between admission and this lookup.
+                    yield None
+                    alias = (alias, selected_id)
+                key = identity("radio-speaker-plan", self.supertonic_voice, alias,
+                               self.route.version if self.route else None, key)
             filename = f"{identity('radio-dialogue-v1', self.dialogue_model, timing, speaker, key, words, language)}.mp3"
         else:
             timing = SpeechTiming.NORMAL
@@ -832,7 +868,7 @@ class VoiceSynthesizer:
         options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
 
         def elevenlabs():
-            return self._synth_elevenlabs_sync(speaker, words, dest, language, **options)
+            return self._synth_elevenlabs_sync(speaker, words, dest, language, selected_id=selected_id, **options)
 
         def runtime():
             return self._synth_runtime_tts_sync(speaker, words, dest, **options)
@@ -843,7 +879,9 @@ class VoiceSynthesizer:
         def system():
             return self._synth_macos_say_sync(words, dest, language=language, **options)
 
-        if self.exclusive and not spot_kind:
+        if self.route and self.route.version and not spot_kind:
+            backends = (lambda: self._synth_local_sync(words, dest, language, timing),)
+        elif self.exclusive and not spot_kind:
             backends = ({
                 DialogueModel.FLASH: elevenlabs,
                 DialogueModel.TURBO: elevenlabs,
@@ -932,21 +970,35 @@ class DialogueVoices:
         self.options = options
         self.default = DialogueModel(default) if default else None
         self.ffmpeg = options.get("ffmpeg") or shutil.which("ffmpeg")
-        self.clients: dict[tuple[str, DialogueModel, str | None, bool], VoiceSynthesizer] = {}
+        self.clients: dict[tuple[str, VoiceRoute, bool], VoiceSynthesizer] = {}
 
-    def _routes(self, speaker: str, profile: SpeechProfile | None) -> tuple[VoiceSynthesizer, ...]:
+    def _routes(self, speaker: str, profile: SpeechProfile | None,
+                timing: SpeechTiming) -> tuple[VoiceSynthesizer, ...]:
         explicit = bool(profile and profile.models)
-        models = profile.models if explicit else ((self.default,) if self.default else ())
+        if explicit:
+            models = profile.models
+            if timing == SpeechTiming.BACKCHANNEL and profile.backchannel_models:
+                models = profile.backchannel_models
+        else:
+            models = (VoiceRoute(self.default),) if self.default else ()
         routes = []
-        for model in models:
-            preset = profile.supertonic_voice if profile and model == DialogueModel.SUPERTONIC else None
-            key = speaker, model, preset, explicit
+        for route in models:
+            key = speaker, route, explicit
             if key not in self.clients:
                 self.clients[key] = VoiceSynthesizer(
-                    dialogue_model=model, exclusive=explicit, supertonic_voice=preset, **self.options,
+                    dialogue_model=route if explicit else route.model,
+                    local_data_dir=self.config.data_dir, **self.options,
                 )
             routes.append(self.clients[key])
         return tuple(routes)
+
+    def mapped_voices(self, speaker: str, profile: SpeechProfile | None,
+                      timing: SpeechTiming) -> tuple[str | None, ...]:
+        """Resolve only the mappings used by this turn's explicit provider chain."""
+        if not profile or not profile.models:
+            return ()
+        return tuple(client._voice_id_for(speaker) for client in self._routes(speaker, profile, timing)
+                     if client.dialogue_model in (DialogueModel.FLASH, DialogueModel.TURBO))
 
     async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
                          timing: SpeechTiming = SpeechTiming.NORMAL,
@@ -957,7 +1009,7 @@ class DialogueVoices:
             return (self.config.station.speech.get(speaker) == original and not self.config.last_error
                     and (eligible is None or eligible()))
 
-        for renderer in self._routes(speaker, original):
+        for renderer in self._routes(speaker, original, timing):
             # The preceding provider may have waited across the withdrawal,
             # expiry or close of this turn. Query SQLite on the event loop.
             if not current():

@@ -325,6 +325,24 @@ FFmpeg가 설치된 방송국에서 `--prepare-panel`을 켜고 기본 모델이
 로컬 모니터는 별도 음성으로 맞장구를 재생합니다. 재시작하면 임시 맞장구는 복구하지 않습니다.
 `radio_panel_withdraw`로 출연을 철회하면 아직 남은 맞장구와 답변이 함께 취소됩니다.
 
+### 로컬 목소리와 맞장구 고르기
+
+방송국의 `station.toml`에 로컬 모델과 목소리를 등록합니다. 아래 예시에서는 DJ가 소희 목소리로 진행하고, 짧게 끼어들 때는 Supertonic F2로 받아칩니다. `backchannel_models`를 생략하면 맞장구도 본 대사와 같은 순서로 합성합니다. 기존 DJ 표가 있다면 그 안에 설정을 합치세요.
+
+```toml
+[local_voices.qwen]
+label = "Qwen3 CustomVoice"
+voices = { sohee = "소희", ryan = "라이언" }
+version = "v1"
+timeout_seconds = 30
+
+[participants.speech.radio-dj]
+models = [{ model = "qwen", voice = "sohee" }, { model = "supertonic", voice = "F2" }]
+backchannel_models = [{ model = "supertonic", voice = "F2" }]
+```
+
+같은 컴퓨터에서 모델 전용 프로세스와 FFmpeg가 필요합니다. 애드온은 사용자 전용 유닉스 소켓으로 대사와 언어, 선택한 목소리를 전달합니다. 모델 가중치나 프리셋 음색을 바꾸면 `version`도 바꾸고 모델 프로세스를 다시 띄우세요. 버전이 다르거나 합성이 시간 안에 끝나지 않으면 목록에 지정한 다음 모델만 시도합니다. 대기 시간은 기본 30초이고 1초부터 900초까지 지정할 수 있습니다.
+
 ### 화자마다 말투와 음성 모델 고르기
 
 운영자는 `--dialogue-model`로 기본 음성 모델을 선택하고, 외부 `station.toml`에서 원하는 화자만 따로 설정할 수 있습니다.
@@ -346,7 +364,7 @@ supertonic_voice = "M2"
 - `radio_status.my_speech`와 본인의 `radio_inbox`에만 말투 지침이 보입니다. Keeper가 자기 말로 쓰고 동의한 대사만 합성합니다.
 - `models`에 적은 순서대로 시도하고 성공하면 멈춥니다. 목록 밖의 macOS 시스템 음성으로 바뀌지 않습니다. `runtime`의 실제 음성은 워크스페이스 설정을 따릅니다.
 - 다음 음성 모델을 부르기 전에 화자의 설정과 출연 자격, 해당 대본이나 뉴스의 유효성을 다시 확인합니다. 이미 보낸 요청은 취소해도 비용이 발생할 수 있습니다.
-- ElevenLabs를 쓸 때는 `voices.json`에 해당 화자의 음성 ID를 직접 등록하세요. 전용 음성이 없으면 다음 모델로 넘어갑니다. 화자별로 한국어 발음과 억양을 먼저 들어보세요.
+- ElevenLabs를 쓸 때는 `voices.json`에 화자의 음성 ID를 등록하거나 `{ model = "eleven_flash_v2_5", voice = "studio" }`처럼 그 파일의 별칭을 선택하세요. 전용 음성이 없으면 다음 모델로 넘어갑니다. 화자별로 한국어 발음과 억양을 먼저 들어보세요.
 - `supertonic`에는 `--voice-python`, `--voice-model-dir`, FFmpeg와 설치한 모델의 프리셋이 필요합니다.
 - `supertonic_voice`에는 `voice_styles/<이름>.json`에서 이름만 입력합니다. 영문자, 숫자, 밑줄, 하이픈을 250자까지 쓸 수 있고 첫 글자에 하이픈은 쓸 수 없습니다.
 - 화자별 모델 목록은 방송국 기본 모델을 지정하지 않아도 적용됩니다. 일반 진행 멘트, 대타 곡 소개와 본인 명의 뉴스도 같은 설정을 따릅니다. 광고와 방송국 공지는 기존 설정을 유지합니다.

@@ -38,6 +38,7 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+MAX_LOCAL_VOICE_TIMEOUT = 900
 # Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
 MAX_SUPERTONIC_PRESET = 255 - len(".json")
@@ -734,41 +735,124 @@ def _recordings(groups: list) -> tuple[Recording, ...]:
 
 
 @dataclass(frozen=True)
+class LocalVoiceEngine:
+    """A station's allowlist for one local model. No executable, URL or host path."""
+
+    label: str
+    voices: dict[str, str]
+    version: str
+    timeout_seconds: int
+
+    @classmethod
+    def parse(cls, name: str, item: dict) -> "LocalVoiceEngine":
+        slug(name, "local model name")
+        if name in set(DialogueModel) or not isinstance(item, dict):
+            raise ValueError("Provide a distinct local model table")
+        _strict_keys(item, {"label", "voices", "version", "timeout_seconds"}, "local_voices")
+        voices = item.get("voices")
+        if not isinstance(voices, dict) or not voices:
+            raise ValueError("Each local model requires named voices and their display labels")
+        return cls(
+            spoken(item.get("label", name), 80),
+            {handle(k): spoken(v, 80) for k, v in voices.items()},
+            handle(item.get("version", "v1")),
+            _strict_int(item.get("timeout_seconds", 30), "timeout_seconds", minimum=1, maximum=MAX_LOCAL_VOICE_TIMEOUT),
+        )
+
+
+@dataclass(frozen=True)
+class VoiceRoute:
+    model: str
+    voice: str | None = None
+    version: str | None = None
+    timeout_seconds: int | None = None
+
+    @classmethod
+    def parse(cls, choice, engines: dict[str, LocalVoiceEngine]) -> "VoiceRoute":
+        if isinstance(choice, str):
+            choice = {"model": choice}
+        if not isinstance(choice, dict) or not isinstance(choice.get("model"), str):
+            raise ValueError("Provide a model name or a model and voice table")
+        _strict_keys(choice, {"model", "voice"}, "speech model")
+        model, voice = choice["model"], choice.get("voice")
+        if "voice" in choice and not isinstance(voice, str):
+            raise ValueError("Provide a named voice")
+        if model in engines:
+            engine = engines[model]
+            if voice not in engine.voices:
+                raise ValueError("Select a registered voice for this local model")
+            return cls(model, voice, engine.version, engine.timeout_seconds)
+        provider = DialogueModel(model)
+        if voice is not None:
+            if provider == DialogueModel.SUPERTONIC:
+                if (len(voice) > MAX_SUPERTONIC_PRESET
+                        or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", voice)):
+                    raise ValueError("Supertonic requires a preset name without a leading dash")
+            elif provider == DialogueModel.RUNTIME:
+                raise ValueError("Runtime uses the speaker's own voice settings")
+            else:
+                handle(voice)  # voices.json alias, never an arbitrary endpoint
+        return cls(provider, voice)
+
+    def document(self) -> dict:
+        return {"model": self.model, **({"voice": self.voice} if self.voice else {})}
+
+
+@dataclass(frozen=True)
 class SpeechProfile:
-    """Private presenter direction and the operator's explicit order of voice providers."""
+    """Private presenter direction and explicit provider order for each kind of turn."""
 
     dialect: str | None = None
     direction: str | None = None
-    models: tuple[DialogueModel, ...] = ()
-    supertonic_voice: str | None = None
+    models: tuple[VoiceRoute, ...] = ()
+    backchannel_models: tuple[VoiceRoute, ...] = ()
 
     @classmethod
-    def parse(cls, item: dict) -> "SpeechProfile":
+    def parse(cls, item: dict, engines: dict[str, LocalVoiceEngine] | None = None) -> "SpeechProfile":
         if not isinstance(item, dict):
             raise ValueError("Each participants.speech entry must be a table")
-        _strict_keys(item, {"dialect", "direction", "models", "supertonic_voice"}, "participants.speech")
-        choices = item.get("models", [])
-        if not isinstance(choices, list) or ("models" in item and not choices):
-            raise ValueError("Provide a nonempty list of speech models in preferred order")
-        models = tuple(DialogueModel(name) for name in choices)
-        if len(set(models)) != len(models):
-            raise ValueError("A speech model can only be tried once per turn")
-        preset = item.get("supertonic_voice")
-        if preset is not None and (
-            not isinstance(preset, str) or len(preset) > MAX_SUPERTONIC_PRESET
-            or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", preset)
-            or DialogueModel.SUPERTONIC not in models
-        ):
-            raise ValueError("supertonic_voice requires a local preset name without a leading dash "
-                             f"(up to {MAX_SUPERTONIC_PRESET} characters) and supertonic in models")
+        _strict_keys(item, {"dialect", "direction", "models", "backchannel_models", "supertonic_voice"},
+                     "participants.speech")
+
+        def routes(key: str) -> tuple[VoiceRoute, ...]:
+            if key not in item:
+                return ()
+            choices = item[key]
+            if not isinstance(choices, list) or not choices:
+                raise ValueError("Provide a nonempty list of speech models in preferred order")
+            plan = tuple(VoiceRoute.parse(choice, engines or {}) for choice in choices)
+            if len({route.model for route in plan}) != len(plan):
+                raise ValueError("A speech model can only be tried once per turn")
+            return plan
+
+        models = routes("models")
+        if "supertonic_voice" in item:
+            if VoiceRoute(DialogueModel.SUPERTONIC) not in models:
+                raise ValueError("supertonic_voice requires supertonic without an inline voice in models")
+            preset = VoiceRoute.parse({"model": "supertonic", "voice": item["supertonic_voice"]}, {})
+            models = tuple(preset if r.model == DialogueModel.SUPERTONIC else r for r in models)
+        backchannels = routes("backchannel_models")
+        if backchannels and not models:
+            raise ValueError("Set a main speech plan before overriding backchannels")
         return cls(
             spoken(item["dialect"], 80) if "dialect" in item else None,
             spoken(item["direction"], 480) if "direction" in item else None,
-            models, preset,
+            models, backchannels,
         )
+
+    @property
+    def supertonic_voice(self) -> str | None:
+        return next((r.voice for r in self.models if r.model == DialogueModel.SUPERTONIC), None)
 
     def directions(self) -> dict:
         return {k: v for k, v in (("dialect", self.dialect), ("direction", self.direction)) if v}
+
+    def document(self) -> dict:
+        result = self.directions()
+        for key, routes in (("models", self.models), ("backchannel_models", self.backchannel_models)):
+            if routes:
+                result[key] = [r.document() for r in routes]
+        return result
 
 
 @dataclass(frozen=True)
@@ -803,6 +887,7 @@ class StationConfig:
     default_host: str | None = None
     credits: dict[str, str] = field(default_factory=dict)
     speech: dict[str, SpeechProfile] = field(default_factory=dict)
+    local_voices: dict[str, LocalVoiceEngine] = field(default_factory=dict)
     hosts: tuple[str, ...] = ()
     panelists: tuple[str, ...] = ()
     standby_hosts: tuple[str, ...] = ()
@@ -1155,7 +1240,7 @@ class StationConfig:
 
     @classmethod
     def _parse_station_doc(cls, raw: dict) -> "StationConfig":
-        _strict_keys(raw, {"station", "participants", "channels", "shows", "recordings"}, "station.toml")
+        _strict_keys(raw, {"station", "participants", "channels", "shows", "recordings", "local_voices"}, "station.toml")
 
         st = raw.get("station", {})
         if not isinstance(st, dict):
@@ -1277,7 +1362,11 @@ class StationConfig:
         speech_raw = part.get("speech", {})
         if not isinstance(speech_raw, dict):
             raise ValueError("[participants.speech] must be a table")
-        speech = {handle(k): SpeechProfile.parse(v) for k, v in speech_raw.items()}
+        engines = raw.get("local_voices", {})
+        if not isinstance(engines, dict):
+            raise ValueError("[local_voices] must contain local model tables")
+        local_voices = {k: LocalVoiceEngine.parse(k, v) for k, v in engines.items()}
+        speech = {handle(k): SpeechProfile.parse(v, local_voices) for k, v in speech_raw.items()}
 
         if "channels" in raw and "shows" in raw:
             raise ValueError("Use either [[channels]] or top-level [[shows]], not both")
@@ -1333,11 +1422,13 @@ class StationConfig:
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
-            credits=credits, speech=speech, hosts=hosts, panelists=panelists,
+            credits=credits, speech=speech, local_voices=local_voices, hosts=hosts, panelists=panelists,
             standby_hosts=standby_hosts, newsroom=newsroom, channels=ch_tuple,
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
         snapshot = asdict(cfg)
+        if not local_voices:
+            snapshot.pop("local_voices")
         if not speech:
             snapshot.pop("speech")
         return replace(cfg, revision=identity("station-config-v2", snapshot))

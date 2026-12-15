@@ -2697,19 +2697,43 @@ class AirEngine:
         """Check the speaker's plan even if it was absent when the default provider started."""
         original = station.speech.get(speaker)
 
+        def selected_voices():
+            if isinstance(renderer, DialogueVoices):
+                return renderer.mapped_voices(speaker, original, timing or SpeechTiming.NORMAL)
+            return ()
+
+        # A voice alias can be remapped without touching the speaker's TOML table.
+        selected = selected_voices()
+
+        def same_plan():
+            current = self.config.station
+            return (not self._shutting_down and not self.config.last_error
+                    and current.language == station.language and current.speech.get(speaker) == original
+                    and selected_voices() == selected)
+
         def current():
-            return (not self._shutting_down and self.config.station.speech.get(speaker) == original
-                    and not self.config.last_error and eligible())
+            return same_plan() and eligible()
 
         if (isinstance(renderer, DialogueVoices)
                 or getattr(type(renderer), "synthesize", None) is VoiceSynthesizer.synthesize):
-            return await renderer.synthesize(speaker, words, key=key, language=station.language,
-                                             timing=timing or SpeechTiming.NORMAL, eligible=current)
-        # Older single-renderer adapters only accept timing on the dialogue path.
-        if not current():
-            return None, 0.0
-        options = {} if timing is None else {"timing": timing}
-        return await renderer.synthesize(speaker, words, key=key, language=station.language, **options)
+            result = await renderer.synthesize(speaker, words, key=key, language=station.language,
+                                               timing=timing or SpeechTiming.NORMAL, eligible=current)
+        else:
+            # Older single-renderer adapters only accept timing on the dialogue path.
+            if not current():
+                return None, 0.0
+            options = {} if timing is None else {"timing": timing}
+            result = await renderer.synthesize(speaker, words, key=key, language=station.language, **options)
+        # A successful (possibly slow) render can span an operator edit. Caller-specific
+        # consent, rehearsal and schedule checks still run at the queue transaction.
+        if result[0]:
+            try:
+                if not same_plan():
+                    raise ValueError("Speaker configuration changed during speech synthesis")
+            except Exception:
+                _safe_unlink(self.store.audio_dir / result[0])
+                raise
+        return result
 
     def _host_timing(self, ch: ChannelConfig, thread_id: str, guest: str | None, now: float) -> SpeechTiming:
         if self.prepare_panel:

@@ -1,0 +1,189 @@
+"""Real private transport and speaker plan boundaries, without any model or network."""
+
+import asyncio
+import json
+from pathlib import Path
+import shutil
+import socket
+import struct
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+import local_voice
+from models import LiveConfig, SpeechProfile, StationConfig, canonical
+from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer, _mp3_frame_duration
+
+CONFIG = """
+[participants]
+hosts = ["dj"]
+panelists = ["guest"]
+[local_voices.qwen]
+label = "Qwen"
+voices = { sohee = "소희", ryan = "라이언" }
+version = "v2"
+[participants.speech.dj]
+models = [{model = "qwen", voice = "sohee"}]
+backchannel_models = [{model = "qwen", voice = "ryan"}]
+direction = "말끝을 부드럽게"
+dialect = "충청"
+[participants.speech.guest]
+models = [{model = "qwen", voice = "ryan"}, {model = "eleven_flash_v2_5", voice = "studio"}]
+"""
+
+
+class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / "station.toml"
+        self.path.write_text(CONFIG, encoding="utf-8")
+        self.config = LiveConfig(self.root)
+        self.voices = DialogueVoices(self.config, "runtime", audio_dir=self.root)
+        self.engine = self.config.station.local_voices["qwen"]
+
+    def test_routes_require_distinct_registered_models_and_permitted_voices(self):
+        for before, after in (
+            ("local_voices.qwen", "local_voices.runtime"),
+            ('voice = "sohee"', 'voice = "file.wav"'),
+            ('voice = "sohee"', 'voice = "ryan", command = "echo"'),
+            ('model = "qwen", voice = "sohee"', 'model = "runtime", voice = "dj"'),
+            ('{model = "qwen", voice = "sohee"}', '"qwen"'),
+            ('{model = "qwen", voice = "sohee"}', '"runtime", "runtime"'),
+            ('voice = "studio"', 'voice = "../guest"'),
+            ('version = "v2"', 'url = "https://invalid.example"'),
+            ('version = "v2"', 'timeout_seconds = true'),
+            ('backchannel_models = [{model = "qwen", voice = "ryan"}]', 'backchannel_models = []'),
+        ):
+            self.path.write_text(CONFIG.replace(before, after))
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                StationConfig.load(self.path)
+        with self.assertRaises(ValueError):
+            SpeechProfile.parse({"backchannel_models": ["runtime"]})
+        with self.assertRaises(ValueError):
+            SpeechProfile.parse({"models": [{"model": "supertonic", "voice": "F1"}], "supertonic_voice": "M2"})
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires local audio encoder")
+    async def test_local_transport_mastering_voice_selection_and_cache_invalidation(self):
+        heard = []
+
+        def render(voice, words, language):
+            heard.append((voice, words, language))
+            return 24000, b"\x01\x08\xff\xf7" * 3000
+
+        async def speak(timing=SpeechTiming.NORMAL):
+            name, seconds = await self.voices.synthesize("dj", "반갑습니다.", timing=timing)
+            self.assertTrue(name)
+            self.assertGreater(seconds, 0)
+            self.assertGreater(_mp3_frame_duration((self.root / name).read_bytes()), 0)
+            return name
+
+        with local_voice.listener(self.root, "qwen") as server:
+            server.settimeout(4)
+
+            def serve_one():
+                conn, _ = server.accept()
+                with conn:
+                    local_voice.serve_request(conn, "qwen", self.engine, render)
+
+            async def uncached(timing=SpeechTiming.NORMAL):
+                name, _ = await asyncio.gather(speak(timing), asyncio.to_thread(serve_one))
+                return name
+
+            first = await uncached()
+            self.assertEqual(first, await speak())
+            self.assertNotEqual(first, await uncached(SpeechTiming.BACKCHANNEL))
+            self.path.write_text(CONFIG.replace('voice = "sohee"', 'voice = "ryan"'))
+            self.config.reload_strict()
+            second = await uncached()
+            self.assertNotEqual(first, second)
+            self.path.write_text(self.path.read_text().replace('"v2"', '"v3"'))
+            self.config.reload_strict()
+            self.engine = self.config.station.local_voices["qwen"]
+            self.assertNotEqual(second, await uncached())
+        self.assertEqual(heard, [(v, "반갑습니다.", "ko") for v in ("sohee", "ryan", "ryan", "ryan")])
+
+    async def test_missing_local_engine_never_selects_an_unlisted_backend(self):
+        with (
+            patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync") as runtime,
+            patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", return_value=False) as paid,
+            patch.object(VoiceSynthesizer, "_synth_macos_say_sync") as say,
+        ):
+            self.assertIsNone((await self.voices.synthesize("dj", "안녕하세요"))[0])
+            paid.assert_not_called()
+            self.assertIsNone((await self.voices.synthesize("guest", "안녕"))[0])
+            paid.assert_called_once()
+            runtime.assert_not_called()
+            say.assert_not_called()
+
+    def test_paid_alias_never_substitutes_another_speaker(self):
+        path = self.root / "voices.json"
+        path.write_text(json.dumps({"guest": "privateVoice1"}))
+        route = self.config.station.speech["guest"].models[1]
+        client = VoiceSynthesizer(self.root, dialogue_model=route, voices_path=path)
+        self.assertIsNone(client._voice_id_for("guest"))
+        path.write_text(json.dumps({"guest": "privateVoice1", "studio": "anotherVoice2"}))
+        self.assertEqual(client._voice_id_for("guest"), "anotherVoice2")
+
+    async def test_paid_voice_and_cache_use_the_same_mapping_snapshot(self):
+        route = self.config.station.speech["guest"].models[1]
+        client = VoiceSynthesizer(self.root, dialogue_model=route)
+        audio = (b"\xff\xfb\x90\xc0" + bytes(413)) * 3
+        with (
+            patch.object(client, "_voice_id_for", side_effect=["studioVoice1", "studioVoice2"]),
+            patch.object(client, "_elevenlabs_key", return_value="fixture"),
+            patch.object(client, "_master_audio_bytes", return_value=audio),
+            patch("voice.urllib.request.urlopen") as post,
+        ):
+            reply = post.return_value.__enter__.return_value
+            reply.status, reply.headers, reply.read.return_value = 200, {}, audio
+            first, _ = await client.synthesize("guest", "안녕")
+            second, _ = await client.synthesize("guest", "안녕")
+            self.assertTrue(first and second)
+            self.assertNotEqual(first, second)
+            self.assertIn("/studioVoice1/", post.call_args_list[0].args[0].full_url)
+            self.assertIn("/studioVoice2/", post.call_args_list[1].args[0].full_url)
+
+    def test_stale_or_unregistered_local_work_never_enters_model(self):
+        render = Mock()
+        for override in ({"version": "v1"}, {"model": "runtime"}, {"deadline": 0}, {"voice": "other"}):
+            with self.subTest(override=override):
+                client, server = socket.socketpair()
+                with client, server:
+                    payload = canonical(dict({"model": "qwen", "version": "v2", "voice": "sohee",
+                                              "text": "한 마디", "language": "ko",
+                                              "deadline": time.monotonic() + 5}, **override))
+                    client.sendall(struct.pack("!I", len(payload)) + payload)
+                    with self.assertRaises(ValueError):
+                        local_voice.serve_request(server, "qwen", self.engine, render)
+        render.assert_not_called()
+
+    def test_longer_reloaded_timeout_is_accepted_by_a_warm_model(self):
+        client, server = socket.socketpair()
+        with client, server:
+            request = canonical({"model": "qwen", "version": "v2", "voice": "sohee",
+                                 "text": "안녕하세요", "language": "ko", "deadline": time.monotonic() + 60})
+            client.sendall(struct.pack("!I", len(request)) + request)
+            local_voice.serve_request(server, "qwen", self.engine, lambda *_: (24000, bytes(20)))
+            self.assertEqual(client.recv(8), local_voice.HEADER.pack(24000, 20))
+
+    def test_protocol_rejects_truncation_and_unsafe_destinations(self):
+        with local_voice.listener(self.root, "qwen"):
+            with self.assertRaises(BlockingIOError), local_voice.listener(self.root, "qwen"):
+                self.fail("two owners")
+            path = local_voice.bound_socket(self.root, "qwen")
+            path.chmod(0o666)
+            with self.assertRaises(ValueError):
+                local_voice.bound_socket(self.root, "qwen")
+        self.assertFalse(path.exists())
+        for rate, size in ((24000, 3), (24000, 0), (24000, 2 ** 32 - 2), (1, 48000)):
+            with self.assertRaises(ValueError):
+                local_voice.check_pcm(rate, size)
+        client, server = socket.socketpair()
+        with server:
+            client.close()
+            with self.assertRaises(ValueError):
+                local_voice.receive(server, 8, time.monotonic() + 1)

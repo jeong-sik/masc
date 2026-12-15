@@ -3421,6 +3421,97 @@ models = ["runtime", "eleven_flash_v2_5"]
         turn = await self._question_during_music()
         return turn["panel_ask"]["ask_id"]
 
+    async def test_profile_changed_during_successful_render_discards_unqueued_reply(self):
+        aid = await self._profiled_guest()
+        output = self.store.audio_dir / ("a" * 64 + ".mp3")
+
+        async def switch_voice(*args, **kwargs):
+            self.cfg_path.write_text(self.cfg_path.read_text().replace(
+                '"runtime", "eleven_flash_v2_5"', '"supertonic"'))
+            self.config.reload_strict()
+            output.write_bytes(b"old voice")
+            return output.name, 1.0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=switch_voice):
+            with self.assertRaisesRegex(ValueError, "Speaker configuration changed"):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="베이스죠.")
+        self.assertFalse(output.exists())
+        self.assertIsNone(self.store.get_panel_ask(aid)["reply_segment_id"])
+
+    async def test_language_changed_during_successful_render_discards_unqueued_reply(self):
+        aid = await self._profiled_guest()
+
+        async def switch_language(speaker, words, **options):
+            self.cfg_path.write_text(self.cfg_path.read_text().replace('language = "ko"', 'language = "en"'))
+            return await self.voice.synthesize(speaker, words)
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=switch_language):
+            with self.assertRaisesRegex(ValueError, "Speaker configuration changed"):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="베이스죠.")
+        self.assertIsNone(self.store.get_panel_ask(aid)["reply_segment_id"])
+
+    async def test_only_the_selected_voice_mapping_guards_a_delayed_fallback(self):
+        from voice import DialogueVoices
+
+        aid = await self._profiled_guest()
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            '"eleven_flash_v2_5"', '{model="eleven_flash_v2_5", voice="studio"}'))
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
+                                                 voices_path=self.config.voices_path)
+        voice_map = VoiceSynthesizer(self.store.audio_dir, voices_path=self.config.voices_path)
+        for revised in (
+            {"studio": "anotherVoice2"},
+            {},
+            {"studio": "originalVoice1", "unrelated": "anotherVoice2"},
+        ):
+            with self.subTest(voices=revised):
+                self.config.voices_path.write_text('{"studio":"originalVoice1"}')
+
+                def delayed(*args, **options):
+                    self.config.voices_path.write_text(json.dumps(revised))
+                    return False
+
+                with (
+                    patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", side_effect=delayed),
+                    patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", return_value=False) as paid,
+                ):
+                    with self.assertRaises(ValueError):
+                        await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                                   consent=True, text="베이스죠.")
+                    self.assertEqual(voice_map._load_voices(), revised)
+                    if revised.get("studio") != "originalVoice1":
+                        paid.assert_not_called()
+                    else:
+                        paid.assert_called_once()
+                        self.assertEqual(paid.call_args.kwargs["selected_id"], "originalVoice1")
+                self.assertIsNone(self.store.get_panel_ask(aid)["reply_segment_id"])
+
+    async def test_voice_mapping_changed_at_the_worker_lookup_blocks_a_paid_attempt(self):
+        from voice import DialogueModel, DialogueVoices
+
+        aid = await self._profiled_guest()
+        self.config.voices_path.write_text('{"guest-c":"originalVoice1"}')
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
+                                                 voices_path=self.config.voices_path)
+        attempts = VoiceSynthesizer._attempts
+
+        def edit_at_lookup(renderer, *args, **kwargs):
+            if renderer.dialogue_model == DialogueModel.FLASH:
+                self.config.voices_path.write_text('{"guest-c":"anotherVoice2"}')
+            yield from attempts(renderer, *args, **kwargs)
+
+        with (
+            patch.object(VoiceSynthesizer, "_attempts", edit_at_lookup),
+            patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", return_value=False),
+            patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", return_value=False) as paid,
+        ):
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="베이스죠.")
+            paid.assert_not_called()
+
     async def _queued_flash(self, action):
         from voice import DialogueModel
 

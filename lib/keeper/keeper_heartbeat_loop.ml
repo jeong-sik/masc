@@ -449,7 +449,8 @@ end
    [Keeper_turn_driver.next_dispatch_after_failure], which the chat lane's
    deferred retry also reads; this maps it onto the heartbeat's sleep. The
    assignment is the one a turn without a deferred suffix walks. *)
-let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_turn.turn_failure)
+let after_failure_walking ?keeper_name ~spill ~now ~assignment_id
+      (failure : Keeper_unified_turn.turn_failure)
   : after_failure option
   =
   match
@@ -458,6 +459,7 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
       ?failure_release_at:(match failure.source_disposition with
         | Keeper_unified_turn.Follow_failure_route -> None
         | Response_releases_at at -> Some at)
+      ~spill
       ~now
       ~route:failure.route
       ~assignment_id
@@ -474,6 +476,13 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
     Some (Continue_on_deferred_lane { next_runtime_id = runtime_id })
   | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on; basis }) ->
     Some (Wait_for_path_release { release_at; waiting_on; basis })
+;;
+
+(* A failed turn's next dispatch walks as its Keeper: its spread order and,
+   for an operator Keeper, the spare lane. *)
+let after_failure ~keeper_name ~now ~assignment_id failure =
+  after_failure_walking ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now
+    ~assignment_id failure
 ;;
 
 (* What a cycle leaves the next one. A failed turn's next dispatch is decided
@@ -550,9 +559,10 @@ exception Event_queue_cycle_failed of string
 let provider_wait_interrupt
       ~keeper_name ~dispatch_snapshot ~assignment_id ~deferred_runtime_lane ~basis =
   let walk_rest ~now =
+    let spill = Runtime.spill_of_keeper ~keeper_name in
     match deferred_runtime_lane with
-    | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now lane
-    | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~now assignment_id
+    | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~spill ~now lane
+    | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~spill ~now assignment_id
   in
   let serving now =
     match walk_rest ~now with
@@ -2473,7 +2483,7 @@ module For_testing = struct
   ;;
 
   let after_failure ~now ~assignment_id failure =
-    after_failure ~now ~assignment_id failure
+    after_failure_walking ~spill:Runtime.Own_assignment_only ~now ~assignment_id failure
   ;;
   let settle_stall_retry = settle_stall_retry
   let next_cycle_starts_now = next_cycle_starts_now

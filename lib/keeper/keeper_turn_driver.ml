@@ -139,8 +139,11 @@ let deferred_runtime_ids hint =
    that hint belongs to. [Untried]: the hint names it, so no turn of the chain
    has attempted it (for a chat operation resumed on the path it failed on,
    the hint names that path). [Retry_of_tried]: a candidate of the lane the
-   hint does not name. [Failed_last]: the runtime whose failure recorded the
-   hint. A walk that did not resume a hint has only [Untried] candidates. *)
+   hint does not name. A spare candidate the recording walk did not hold is
+   one too: the hint cannot tell it from a candidate tried before the
+   failure, so it is not counted as a candidate still behind. [Failed_last]:
+   the runtime whose failure recorded the hint. A walk that did not resume a
+   hint has only [Untried] candidates. *)
 type resumed_member =
   | Untried
   | Retry_of_tried
@@ -324,6 +327,28 @@ let account_request walk_owner ~runtime_id =
     Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
+(* Only an operator Keeper's own turn goes on into the spare lane. A person's
+   Keeper runs only on its owner's runtimes, a guest walk is a walk of its own
+   that records no failed attempt, and a one-shot walk belongs to no Keeper
+   (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told). *)
+let spill_of_walk_owner = function
+  | Fleet_keeper_turn _ -> Runtime.Operator_keeper_spill
+  | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk ->
+    Runtime.Own_assignment_only
+
+(* Why a walk reached a spare candidate, written in the one log line the walk
+   writes when it calls one. The line is for measuring the spare lane; nothing
+   stores it. *)
+type spare_entry =
+  | Own_candidates_behind
+  | Own_candidates_did_not_answer
+
+let spare_entry_to_string = function
+  | Own_candidates_behind ->
+    "the walk put every own candidate after it (resting, failed earlier, or \
+     inside a time its provider stated)"
+  | Own_candidates_did_not_answer -> "the own candidates this walk called did not answer"
+
 (* The request of a reading the walk makes on no Runtime, such as an
    attachment it transcribes: a Keeper's turn asks as that Keeper, a guest
    walk as its host, and a one-shot walk as the operator, as the walk itself
@@ -371,11 +396,13 @@ let quota_ordered_runtime_ids ~now ~walk runtime_ids =
    follow in declared order, and the runtime that failed goes after all of
    them: the input is not handed straight back to it, and the walk still
    reaches it. An assignment that resolves to no lane adds nothing to the
-   hint. *)
-let resumed_walk_order ?keeper_name hint =
+   hint. An operator Keeper's walk reads the lane with the spare candidates
+   after it ([Runtime.lane_walk]), so an untried spare candidate also comes
+   before the runtime that failed. *)
+let resumed_walk_order ?keeper_name ~spill hint =
   let lane =
     match Runtime.resolve_assignment hint.assignment_id with
-    | `Lane lane -> Runtime_lane.ordered_candidates_for ?keeper_name lane
+    | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ?keeper_name ~spill lane)
     | `Missing | `Unavailable _ -> []
   in
   let named =
@@ -402,19 +429,23 @@ let resumed_walk_order ?keeper_name hint =
    [resumed_walk_order] under the quota and backpressure demotion that orders
    the rest of every walk. The hint itself is kept, so a lane already resumed
    is resumed again from its hint. *)
-let resumed_runtime_lane ?keeper_name ~now hint =
+let resumed_runtime_lane ?keeper_name ~spill ~now hint =
   match
     quota_ordered_runtime_ids ~now ~walk:Every_mark_demotes
-      (resumed_walk_order ?keeper_name hint)
+      (resumed_walk_order ?keeper_name ~spill hint)
   with
   | head :: rest -> { hint with resumed = Resumed { head; rest } }
   | [] -> hint
 ;;
 
+(* A hint no walk has resumed is read as it was recorded: the ids it names and
+   its assignment's declared lane. Spare candidates join when
+   [resumed_runtime_lane] fixes the order, which every turn resuming a hint
+   does before it dispatches. *)
 let resumed_walk_ids lane =
   match lane.resumed with
   | Resumed { head; rest } -> head :: rest
-  | Not_resumed -> resumed_walk_order lane
+  | Not_resumed -> resumed_walk_order ~spill:Runtime.Own_assignment_only lane
 ;;
 
 let resumed_head lane =
@@ -593,15 +624,16 @@ let walk_rest ~now ~head ~later =
 (* The walk a turn resuming the deferred suffix dispatches
    ([resumed_runtime_lane]), so a resting suffix path does not hold the turn
    while a lane candidate that was not told to rest can take it. *)
-let deferred_lane_rest ?keeper_name ~now hint =
-  match resumed_walk_ids (resumed_runtime_lane ?keeper_name ~now hint) with
+let deferred_lane_rest ?keeper_name ~spill ~now hint =
+  match resumed_walk_ids (resumed_runtime_lane ?keeper_name ~spill ~now hint) with
   | head :: later -> walk_rest ~now ~head ~later
   | [] -> walk_rest ~now ~head:hint.next_runtime_id ~later:hint.later_runtime_ids
 ;;
 
 (* A fresh walk of an assignment, ordered as [run_named] orders a turn without
    a deferred suffix: the lane's declared candidates (cyclically rotated per
-   Keeper on [spread_by_keeper] lanes), then quota and backpressure demotion. *)
+   Keeper on [spread_by_keeper] lanes) and, for an operator Keeper's walk, the
+   spare candidates after them, then quota and backpressure demotion. *)
 type walk_order =
   { lane_id : string
   ; declared : string list
@@ -618,27 +650,30 @@ let assignment_refusal_to_string = function
     "capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing
 ;;
 
-let assignment_walk_order ~now ~walk assignment_id =
+let assignment_walk_order ~now ~walk ~spill assignment_id =
   match Runtime.resolve_assignment assignment_id with
   | `Lane lane ->
     let lane_id = Runtime_lane.id lane in
-    let declared = Runtime_lane.ordered_candidates lane in
+    let declared = Runtime_lane.walk_ids (Runtime.lane_walk ~spill lane) in
     let starting_order =
-      Runtime_lane.ordered_candidates_for
-        ?keeper_name:(keeper_name_of_walk_start walk)
-        lane
+      Runtime_lane.walk_ids
+        (Runtime.lane_walk ?keeper_name:(keeper_name_of_walk_start walk) ~spill lane)
     in
     Ok { lane_id; declared; order = quota_ordered_runtime_ids ~now ~walk starting_order }
   | `Unavailable missing -> Error (Catalog_unavailable missing)
   | `Missing -> Error Assignment_missing
 ;;
 
-let resolved_lane_walk_rest ?keeper_name ~now lane =
+let resolved_lane_walk_rest ?keeper_name ~spill ~now lane =
   (* Whose walk it is only moves a failed attempt, and a failed attempt never
      rests (RFC-0458 §3.4), so [Every_mark_demotes] keeps rest semantics intact
      while [ordered_candidates_for] aligns the reported serving head with the
-     Keeper's rotated entry candidate on a [spread_by_keeper] lane. *)
-  let starting_order = Runtime_lane.ordered_candidates_for ?keeper_name lane in
+     Keeper's rotated entry candidate on a [spread_by_keeper] lane. The walk
+     the turn dispatches decides, so an operator Keeper's rest also reads the
+     spare candidates. *)
+  let starting_order =
+    Runtime_lane.walk_ids (Runtime.lane_walk ?keeper_name ~spill lane)
+  in
   match quota_ordered_runtime_ids ~now ~walk:Every_mark_demotes starting_order with
   | head :: later -> Some (walk_rest ~now ~head ~later)
   | [] -> None
@@ -646,10 +681,10 @@ let resolved_lane_walk_rest ?keeper_name ~now lane =
 
 (* An assignment the walk would refuse still names a path whose rest the
    failure wait reads; it rests as its own single candidate. *)
-let assignment_walk_rest ?keeper_name ~now assignment_id =
+let assignment_walk_rest ?keeper_name ~spill ~now assignment_id =
   match Runtime.resolve_assignment assignment_id with
   | `Lane lane ->
-    Option.value (resolved_lane_walk_rest ?keeper_name ~now lane)
+    Option.value (resolved_lane_walk_rest ?keeper_name ~spill ~now lane)
       ~default:(Walk_head_serving { runtime_id = assignment_id })
   | `Unavailable _ | `Missing ->
     Walk_head_serving { runtime_id = assignment_id }
@@ -657,8 +692,8 @@ let assignment_walk_rest ?keeper_name ~now assignment_id =
 
 (* The earliest moment after [now] at which a rest on this assignment's walk
    ends. The walk's shown rest can move at that moment without any write. *)
-let assignment_next_dated_release ~now assignment_id =
-  match assignment_walk_order ~now ~walk:Every_mark_demotes assignment_id with
+let assignment_next_dated_release ~now ~spill assignment_id =
+  match assignment_walk_order ~now ~walk:Every_mark_demotes ~spill assignment_id with
   | Error (Assignment_missing | Catalog_unavailable _) -> None
   | Ok { order; _ } ->
     List.concat_map
@@ -721,10 +756,10 @@ let failure_deadline ~observed_at ~quota_reset_at = function
    turn's route need not name what its attempts were told. An effect fence
    ends a turn as [Exhausted_visible_alive] even when the fenced attempt was a
    provider-stated quota, and that attempt has already rested its path. *)
-let next_dispatch_after_failure ?keeper_name ?failure_release_at ~now ~route ~assignment_id deferred =
+let next_dispatch_after_failure ?keeper_name ?failure_release_at ~spill ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
   let observed_walk_rest () =
-    match assignment_walk_rest ?keeper_name ~now assignment_id with
+    match assignment_walk_rest ?keeper_name ~spill ~now assignment_id with
     | Walk_head_serving _ -> None
     | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
       Some (Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest })
@@ -748,14 +783,14 @@ let next_dispatch_after_failure ?keeper_name ?failure_release_at ~now ~route ~as
       | Route.Rotate_now _ | Route.Exhausted_visible_alive _ )
     , Some hint ) ->
     Some
-      (match deferred_lane_rest ?keeper_name ~now hint with
+      (match deferred_lane_rest ?keeper_name ~spill ~now hint with
        | Walk_head_serving { runtime_id } -> Dispatch_now { runtime_id }
        | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
          Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest })
   | ( Route.Retry_after_observed
         { retry_class = (Route.Rate_limited | Route.Hard_quota _) as retry_class; retry_after }
     , None ) ->
-    let walk = assignment_walk_order ~now ~walk:Every_mark_demotes assignment_id in
+    let walk = assignment_walk_order ~now ~walk:Every_mark_demotes ~spill assignment_id in
     (match walk with
      | Ok { order = _ :: _ :: _; _ } ->
        (* The refusal names the last failed candidate, not every path in the
@@ -766,7 +801,7 @@ let next_dispatch_after_failure ?keeper_name ?failure_release_at ~now ~route ~as
      | Ok { order = [] | [ _ ]; _ }
      | Error (Assignment_missing | Catalog_unavailable _) ->
        let path, waiting_on, basis =
-         match assignment_walk_rest ?keeper_name ~now assignment_id with
+         match assignment_walk_rest ?keeper_name ~spill ~now assignment_id with
          | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
            Some release_at, resting_runtime_id, Observed_path_rest
          | Walk_head_serving _ -> None, assignment_id, Failure_response
@@ -820,10 +855,10 @@ type provider_rest =
    usable [retry_after] is the time the provider stated. The wait is the one
    [next_dispatch_after_failure] gives, so the rest names the time the
    heartbeat sleeps until. *)
-let provider_rest_of_failure ?failure_release_at ~now ~route ~assignment_id deferred =
+let provider_rest_of_failure ?failure_release_at ~spill ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
   let rest_of_wait () =
-    match next_dispatch_after_failure ?failure_release_at ~now ~route ~assignment_id deferred with
+    match next_dispatch_after_failure ?failure_release_at ~spill ~now ~route ~assignment_id deferred with
     | Some (Wait_until { release_at; waiting_on; basis }) ->
       Some { release_at; waiting_on; basis }
     | Some (Dispatch_now _) | None -> None
@@ -2791,28 +2826,38 @@ let run_named
        | Terminal_pending _ -> Error (Agent_core.Error.Internal
            "native terminal disposition awaits Owner settlement")) in
   let walk_keeper_name = keeper_name_of_walk_owner walk_owner in
-  let* lane_candidate_ids =
+  let lane_walk lane =
+    Runtime.lane_walk ?keeper_name:walk_keeper_name ~spill:(spill_of_walk_owner walk_owner) lane
+  in
+  let assignment_walk assignment_id =
+    match Runtime.resolve_assignment assignment_id with
+    | `Lane lane -> Some (lane_walk lane)
+    | `Missing | `Unavailable _ -> None
+  in
+  (* [walk_parts] tells own candidates from spare ones; an exact walk calls
+     its one runtime and has neither. *)
+  let* walk_parts, lane_candidate_ids =
     match native_runtime with
     | Some saved_runtime ->
-      let fallback = match Runtime.resolve_assignment runtime_id with
-        | `Lane lane ->
-          Runtime_lane.ordered_candidates_for ?keeper_name:walk_keeper_name lane
-          |> demote_quota_exhausted
-        | `Missing | `Unavailable _ -> [] in
-      Ok (saved_runtime :: List.filter (fun id -> not (String.equal id saved_runtime)) fallback)
+      let walk_parts = assignment_walk runtime_id in
+      let fallback = match walk_parts with
+        | Some walk -> Runtime_lane.walk_ids walk |> demote_quota_exhausted
+        | None -> [] in
+      Ok
+        ( walk_parts
+        , saved_runtime :: List.filter (fun id -> not (String.equal id saved_runtime)) fallback )
     | None -> (match output_contract, deferred_runtime_lane with
-    | Tool_verdict, _ -> Ok [runtime_id]
-    | Provider_default, Some hint -> Ok (resumed_walk_ids hint)
+    | Tool_verdict, _ -> Ok (None, [runtime_id])
+    | Provider_default, Some hint -> Ok (assignment_walk hint.assignment_id, resumed_walk_ids hint)
     | Provider_default, None ->
       (match Runtime.resolve_assignment runtime_id with
-       | `Missing -> Ok []
+       | `Missing -> Ok (None, [])
        | `Unavailable missing ->
          Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
            ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
        | `Lane lane ->
-         Ok
-           (Runtime_lane.ordered_candidates_for ?keeper_name:walk_keeper_name lane
-            |> demote_quota_exhausted)))
+         let walk = lane_walk lane in
+         Ok (Some walk, Runtime_lane.walk_ids walk |> demote_quota_exhausted)))
   in
   if lane_candidate_ids = []
   then
@@ -2897,6 +2942,13 @@ let run_named
       ~deferred_runtime_lane
       ~first_candidate
       ~remaining_runtimes
+      (* While an own candidate stands ahead of the spare ones, an image turn
+         does not go to a spare candidate first. *)
+      |> List.filter (fun (runtime : Runtime_instance.t) ->
+        match walk_parts with
+        | Some walk ->
+          Runtime_lane.may_lead_media_walk walk ~ordered:lane_candidate_ids runtime.id
+        | None -> true)
   in
   let reroute_decision =
     lane_modality_reroute_decision
@@ -3067,6 +3119,21 @@ let run_named
     ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
       (fun ?on_request_evidence ~provider_returned_at ~quota_reset_at ~on_retry_runtime ~active_id ~idx
            ~runtime_id:attempt_runtime_id candidate ->
+      (match walk_parts with
+       | Some walk when List.exists (String.equal attempt_runtime_id) walk.Runtime_lane.spare ->
+         let entry =
+           if List.exists (Runtime_lane.is_own walk) !attempted_runtime_ids
+           then Own_candidates_did_not_answer
+           else Own_candidates_behind
+         in
+         Log.Keeper.info ~keeper_name
+           "%s: the walk calls spare candidate %s for assignment %s: %s"
+           keeper_name attempt_runtime_id
+           (match deferred_runtime_lane with
+            | Some hint -> hint.assignment_id
+            | None -> runtime_id)
+           (spare_entry_to_string entry)
+       | Some _ | None -> ());
       if not (List.exists (String.equal attempt_runtime_id) !attempted_runtime_ids)
       then attempted_runtime_ids := attempt_runtime_id :: !attempted_runtime_ids;
       let project_images =

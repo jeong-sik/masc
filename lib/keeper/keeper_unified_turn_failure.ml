@@ -46,8 +46,11 @@ type turn_failure_rest =
    after admission, whose next dispatch waits is a rest: neither a turn
    failure nor a success. Both lanes ask this one function, so a refusal
    counts the same whichever lane ran the turn. *)
-let rest_of_turn_failure ?failure_release_at ~now ~assignment_id ~route ~err deferred =
-  match Keeper_turn_driver.provider_rest_of_failure ?failure_release_at ~now ~route ~assignment_id deferred with
+let rest_of_turn_failure ?failure_release_at ~keeper_name ~now ~assignment_id ~route ~err deferred =
+  match
+    Keeper_turn_driver.provider_rest_of_failure ?failure_release_at
+      ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now ~route ~assignment_id deferred
+  with
   | Some rest -> Quota_rest rest
   | None ->
     (match route with
@@ -168,6 +171,7 @@ let record_chat_turn_failure
   match
     rest_of_turn_failure
       ?failure_release_at
+      ~keeper_name:meta.name
       ~now:(Time_compat.now ())
       ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
       ~route:(failure_route err)

@@ -1952,6 +1952,75 @@ let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
     resolve_host_assignment state assigned_id
 ;;
 
+type spill =
+  | Own_assignment_only
+  | Operator_keeper_spill
+[@@deriving eq]
+
+(* The same admission [Keeper_agent_run.resolve_turn_walk_owner] reads: a
+   registered operator Keeper's turns walk as operator turns, so they are the
+   turns that go on into the spare lane. *)
+let spill_of_keeper ~keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper -> Operator_keeper_spill
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain -> Own_assignment_only
+;;
+
+(* Which ids a person registered as a runtime, or [None] while the
+   authorization zone cannot say; then no spare candidate joins a walk. Outside
+   the multi-account server no person registers one. *)
+let person_runtime_test () =
+  match Runtime_account_access.current () with
+  | Some (Runtime_account_access.Multi_account { zone; base_path = _; now = _ }) ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> None
+     | Ok trusted ->
+       let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       Some (is_registered_person_runtime authz))
+  | Some (Runtime_account_access.Host_tool _) | None -> Some (fun (_ : string) -> false)
+;;
+
+(* A spare candidate joins only when the host table binds it, its context
+   window is known, and that window is at least the smallest the lane's own
+   candidates know: the turn's budget is shaped from the own candidates alone,
+   so a spare candidate never receives a prompt larger than its window. The
+   raw window is compared, so Keepers with different context overrides get the
+   same spare candidates. *)
+let lane_walk_in (state : loaded_state) ?keeper_name ~spill lane =
+  match spill, Option.bind state.spare_lane_id (find_declared_lane state.lanes) with
+  | Own_assignment_only, (Some _ | None) | Operator_keeper_spill, None ->
+    Runtime_lane.own_walk ?keeper_name lane
+  | Operator_keeper_spill, Some spare ->
+    let window runtime_id =
+      Option.bind
+        (List.find_opt (fun (runtime : t) -> String.equal runtime.id runtime_id) state.runtimes)
+        (fun runtime -> Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime))
+    in
+    let own_floor =
+      List.fold_left
+        (fun floor runtime_id ->
+           match window runtime_id, floor with
+           | None, (Some _ | None) -> floor
+           | Some size, None -> Some size
+           | Some size, Some smallest -> Some (min size smallest))
+        None
+        (Runtime_lane.ordered_candidates lane)
+    in
+    (match own_floor, person_runtime_test () with
+     | None, (Some _ | None) | Some _, None -> Runtime_lane.own_walk ?keeper_name lane
+     | Some floor, Some is_person_runtime ->
+       Runtime_lane.with_spare ?keeper_name lane ~spare ~admit:(fun runtime_id ->
+         (match window runtime_id with
+          | Some size -> size >= floor
+          | None -> false)
+         && not (is_person_runtime runtime_id)))
+;;
+
+let lane_walk ?keeper_name ~spill lane = lane_walk_in (runtime_state ()) ?keeper_name ~spill lane
+
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
   ; rs_spare_lane : Runtime_lane.t option

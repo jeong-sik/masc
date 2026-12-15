@@ -11,9 +11,12 @@ type turn_failure_rest =
       (** The shared account seat stayed busy after bounded admission. *)
 
 (** Whether a failed turn is a rest instead of a failure. A rest leaves the
-    turn failure streak, the failure cause and Health as they were. *)
+    turn failure streak, the failure cause and Health as they were. The rest
+    reads the walk [keeper_name]'s next turn takes, so an operator Keeper's
+    reads the spare candidates too. *)
 val rest_of_turn_failure
   :  ?failure_release_at:float
+  -> keeper_name:string
   -> now:float
   -> assignment_id:string
   -> route:Keeper_runtime_failure_route.route

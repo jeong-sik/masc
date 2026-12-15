@@ -34,3 +34,32 @@ val id : t -> string
 val order : t -> order
 val ordered_candidates : t -> string list
 val ordered_candidates_for : ?keeper_name:string -> t -> string list
+
+(** The candidates one walk may call, in the order it starts from: the
+    assignment's own, then the spare lane's ([\[runtime\].spare]) that the
+    assignment does not already name. The parts stay apart so a caller can
+    tell a spare candidate from an own one. *)
+type walk = private
+  { own : string list
+  ; spare : string list
+  }
+
+(** The assignment's candidates alone, as {!ordered_candidates_for} orders them. *)
+val own_walk : ?keeper_name:string -> t -> walk
+
+(** [lane]'s candidates, then [spare]'s in [spare]'s own order, each once,
+    keeping only the spare candidates [admit] takes. *)
+val with_spare : ?keeper_name:string -> admit:(string -> bool) -> t -> spare:t -> walk
+
+(** [own], then [spare]. *)
+val walk_ids : walk -> string list
+
+(** Whether the assignment itself names [runtime_id]. *)
+val is_own : walk -> string -> bool
+
+(** Whether [runtime_id] may lead an image turn's media walk, given the order
+    [ordered] the walk dispatches in: an own candidate may, and a spare
+    candidate only when [ordered] already puts it ahead of every own one. While
+    an own candidate stands ahead, an image turn does not go to a spare
+    candidate first. *)
+val may_lead_media_walk : walk -> ordered:string list -> string -> bool

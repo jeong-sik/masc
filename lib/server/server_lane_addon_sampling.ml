@@ -41,7 +41,7 @@ let route_of_binding = function
 
 let route_candidates route =
   match Keeper_turn_driver.assignment_walk_order ~now:(Time_compat.now ())
-      ~walk:Keeper_turn_driver.Every_mark_demotes route with
+      ~walk:Keeper_turn_driver.Every_mark_demotes ~spill:Runtime.Own_assignment_only route with
   | Ok {order=[];_} -> Error "host model route has no configured candidates"
   | Ok {order;_} -> Ok order
   | Error refusal -> Error (Keeper_turn_driver.assignment_refusal_to_string refusal)

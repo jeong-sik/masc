@@ -37,9 +37,21 @@ let recompute ~config ~now =
   let shown = List.map (fun name -> name, shown_rest ~now name) names in
   let next_release =
     names
-    |> List.filter_map Keeper_meta_contract.runtime_route_of_keeper_name
-    |> List.sort_uniq String.compare
-    |> List.filter_map (Keeper_turn_driver.assignment_next_dated_release ~now)
+    |> List.filter_map (fun keeper_name ->
+      Option.map
+        (fun route -> route, Runtime.spill_of_keeper ~keeper_name)
+        (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name))
+    |> List.fold_left
+         (fun walks ((route, spill) as walk) ->
+            if List.exists
+                 (fun (seen_route, seen_spill) ->
+                    String.equal seen_route route && Runtime.equal_spill seen_spill spill)
+                 walks
+            then walks
+            else walk :: walks)
+         []
+    |> List.filter_map (fun (route, spill) ->
+      Keeper_turn_driver.assignment_next_dated_release ~now ~spill route)
     |> earliest
   in
   shown, next_release

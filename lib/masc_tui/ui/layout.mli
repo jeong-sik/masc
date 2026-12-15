@@ -1,6 +1,5 @@
 (** Responsive 4-breakpoint classification, deterministic constraint layout
-    splits, v2.5 spatial rhythm spacing helpers, chrome row budgets, and
-    empty-card non-eviction collapsing.
+    splits, v2.5 spatial rhythm spacing helpers, and chrome row budgets.
 
     Pure geometry only — zero global state, zero terminal I/O. *)
 

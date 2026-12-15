@@ -514,7 +514,13 @@ let test_zero_pending_history mode () =
   check (option int) "lost pair counted once" (Some (if mode = `Lost_pair then 2 else 0))
     (Json_util.get_int decision "dropped_event_count");
   check bool "orphan evidence" true
-    (Yojson.Safe.Util.member "unmatched_tool_completion" decision = `Bool (mode = `Orphan))
+    (Yojson.Safe.Util.member "unmatched_tool_completion" decision = `Bool (mode = `Orphan));
+  let module M = Masc.Keeper_runtime_manifest in
+  let public = M.make ~keeper_name:"a" ~trace_id:"coverage" ~event:M.Event_bus_correlated
+      ~decision () |> M.public_to_json |> Yojson.Safe.Util.member "decision" in
+  List.iter (fun key ->
+    check bool key true (Yojson.Safe.Util.member key public = Yojson.Safe.Util.member key decision))
+    ["pending_tool_count"; "dropped_event_count"; "unmatched_tool_completion"]
 ;;
 
 let test_lost_return_preserves_audit_prefix () =

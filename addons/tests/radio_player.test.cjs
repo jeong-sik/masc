@@ -1009,7 +1009,7 @@ test("unavailable local weather falls back to its national file only while tuned
   for (const outcome of ["recover", "stop", "expire"]) {
     const requests = [];
     const local = "/voice/weather-regional.mp3";
-    const fallback = { url: "/voice/weather-national.mp3", restore() { this.restored = true; } };
+    const fallback = { url: "/voice/weather-national.mp3", restore() { this.restored = true; return true; } };
     let failed;
     const { radio, starts, decodes, advance } = receiver({
       RadioWeather: { nationalFor: seg => seg?.audio_url === local ? fallback : null },
@@ -1037,6 +1037,40 @@ test("unavailable local weather falls back to its national file only while tuned
       assert.equal(starts.length, 0);
     }
   }
+});
+
+test("a poll during a late listener's national weather download preserves the original request", async () => {
+  const local = "/voice/weather-regional.mp3";
+  const national = "/voice/weather-national.mp3";
+  const requests = [];
+  let current = local;
+  let finish;
+  const { radio, starts, decodes, advance } = receiver({
+    RadioWeather: { nationalFor: seg => seg?.audio_url === local
+      ? { url: national, restore() { current = national; return true; } } : null },
+    fetch: async url => {
+      requests.push(url);
+      if (url === local) return { ok: false, status: 404 };
+      return new Promise(resolve => {
+        finish = () => resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+      });
+    },
+  });
+  const poll = elapsed => radio.sync(station(100 + elapsed,
+    { ...voice(20, elapsed), kind: "spot", audio_url: current }));
+  poll(13.5);
+  await flush();
+  advance(3);
+  poll(16.5);
+  await flush();
+  assert.deepEqual(requests, [local, national]);
+  advance(1);
+  finish();
+  await flush();
+  decodes.shift()(speech(20));
+  await flush();
+  assert.equal(starts.length, 1);
+  assert.ok(Math.abs(starts[0].offset - 17.5) < 0.04);
 });
 
 test("an active voice can recover before the next event, but expiry and stopping retire the retry", async () => {

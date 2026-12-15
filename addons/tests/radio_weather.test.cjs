@@ -149,10 +149,10 @@ test("a regional failure restores both the latest transcript and the national fi
   const first = page.air(1);
   const next = page.air(1);
   const original = page.events.RadioWeather.nationalFor(first);
-  original.restore();
+  assert.equal(original.restore(), true);
   assert.equal(next.text, "국내 실황");
   assert.equal(page.air(1).audio_url, url(0));
   assert.equal(page.air(2).audio_url, url(108));
-  original.restore();
+  assert.equal(original.restore(), false);
   assert.equal(page.air(2).audio_url, url(108));
 });

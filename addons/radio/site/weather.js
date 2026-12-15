@@ -162,7 +162,7 @@
     national.set(item, {
       url: original.url,
       restore() {
-        if (turn !== selectedAtStart) return;
+        if (turn !== selectedAtStart) return false;
         turn.code = "";
         const caption = byId("np-text");
         if (caption?.textContent === item.text) caption.textContent = original.text;
@@ -171,6 +171,7 @@
           seg.text = original.text;
           national.delete(seg);
         }
+        return true;
       },
     });
     item.audio_url = city.audio_url;

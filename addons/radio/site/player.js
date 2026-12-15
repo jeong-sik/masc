@@ -2022,7 +2022,9 @@
       decoded = await decode(url, prepared, national ? null : buffered);
     } catch (err) {
       if (!national || !currentTurn() || awaitingFirstSnapshot || clock.position() >= clock.end) throw err;
-      national.restore();
+      if (!national.restore()) throw err;
+      // Keep the national download alive when the next poll sees its restored URL.
+      activeDeckKey = `voice:${national.url}`;
       decoded = await decode(national.url, null, buffered);
     }
     if (!decoded || !currentTurn()) return;

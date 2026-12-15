@@ -1284,6 +1284,13 @@
             }
             if (previousVideoEvent(ev)) return;
             const isPlaying = ev.data === YT.PlayerState.PLAYING;
+            // A confirmed resume supersedes the previous pause or prompt even
+            // when the tab hid between pressing Play and this callback.
+            if (isPlaying && tuned && activeSource === "youtube") {
+              ytBufferPause = null;
+              gestureSeq = null;
+              if (hearBtn) hearBtn.hidden = true;
+            }
             if (isPlaying && (!tuned || activeSource !== "youtube" || !videoVisible())) {
               ytPlaying = false;
               try {
@@ -1296,8 +1303,7 @@
             const initialBuffer = ytBufferedSeq === seq && ytPlayedSeq !== seq;
             // A pause during a source handoff wins over a later authorization.
             const changingPlayer = activeRoute && (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir));
-            if (isPlaying) ytBufferPause = null;
-            else if (ev.data === YT.PlayerState.PAUSED
+            if (ev.data === YT.PlayerState.PAUSED
                 && (initialBuffer || ytBufferPause?.seq === seq || ytLastSeek?.pending || ytBufferWatch ||
                     (ytPlaying && (document.visibilityState === "visible" || changingPlayer)))) {
               const prior = ytBufferPause?.seq === seq ? ytBufferPause : null;
@@ -1336,11 +1342,8 @@
             }
             if (ytPlaying) {
               ytPlayedSeq = ytLoadSeq;
-              gestureSeq = null;
               if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
                 hearBtn.hidden = false;
-              } else if (hearBtn) {
-                hearBtn.hidden = true;
               }
               catchUpYouTube();
               if (p === ytPlayer && ytLoadSeq === seq) listening?.render(listening.slot(lastSyncOnAir));
@@ -2853,8 +2856,13 @@
     if (hidden) ytStage.hidden = false;
     const box = ytStage.getBoundingClientRect();
     if (hidden) ytStage.hidden = true;
-    const width = Math.min(box.right, window.innerWidth) - Math.max(box.left, 0);
-    const height = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+    // Pinch zoom and a mobile keyboard can shrink or pan the visible
+    // area without changing the layout viewport used by the observer.
+    const view = window.visualViewport;
+    const left = view?.offsetLeft ?? 0;
+    const top = view?.offsetTop ?? 0;
+    const width = Math.min(box.right, left + (view?.width ?? window.innerWidth)) - Math.max(box.left, left);
+    const height = Math.min(box.bottom, top + (view?.height ?? window.innerHeight)) - Math.max(box.top, top);
     return box.width >= 200 && box.height >= 200
       && width > 0 && height > 0 && 2 * width * height > box.width * box.height;
   }
@@ -2887,6 +2895,12 @@
       // Foreground recovery is owned by the app's fresh /on-air request.
       if (document.visibilityState === "hidden") refreshVideoView();
     });
+    window.visualViewport?.addEventListener("resize", refreshVideoView);
+    // The document can move underneath a zoomed visual viewport too.
+    window.addEventListener("scroll", () => {
+      if (window.visualViewport?.scale > 1 || !window.IntersectionObserver) refreshVideoView();
+    }, { passive: true });
+    window.visualViewport?.addEventListener("scroll", refreshVideoView);
     if (window.IntersectionObserver) {
       new window.IntersectionObserver(refreshVideoView, { threshold: [0, 0.5, 0.501, 1] }).observe(ytStage);
     }

@@ -460,7 +460,8 @@
     if (choices[0]?.provider === "youtube" && skipVideo(ready)) {
       const audio = choices.filter(c => c.provider !== "youtube" &&
         (c.connected || c.substitute || c.signal || c.checking || c.waiting));
-      if (audio.some(c => !c.waiting)) choices = audio;
+      // A pending check has no audio. Keep the frame available for re-entry.
+      if (audio.some(c => !c.waiting && !c.checking)) choices = audio;
     }
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {

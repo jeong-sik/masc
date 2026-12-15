@@ -2399,6 +2399,96 @@ test("video visibility rechecks after frame initialization and stops active auto
   }
 });
 
+test("pinching and panning use the visible part of the screen, including the exact halfway point", async t => {
+  const listeners = {};
+  const viewport = {
+    offsetLeft: 0, offsetTop: 0, width: 390, height: 350,
+    addEventListener(name, fn) { listeners[name] = fn; },
+  };
+  const r = viewReceiver(t, { timers: { visualViewport: viewport } });
+  // The entire frame is inside the layout viewport but only half is on screen.
+  r.move(250);
+  r.radio.sync(track("request", onScreenSong()));
+  await flush();
+  assert.deepEqual(r.loads, []);
+  r.advance(5);
+  viewport.offsetTop = 1;
+  listeners.scroll();
+  await flush();
+  assert.deepEqual(r.loads, [7]);
+  r.playing(7);
+  viewport.height = 500;
+  viewport.width = 180;
+  listeners.resize();
+  assert.equal(r.radio.youtubePlayback(), "offscreen");
+  r.advance(2);
+  viewport.width = 220;
+  viewport.offsetLeft = 200;
+  listeners.scroll();
+  await flush();
+  assert.deepEqual(r.loads, [7]);
+  viewport.offsetLeft = 180;
+  listeners.scroll();
+  await flush();
+  assert.deepEqual(r.loads, [7, 9]);
+});
+
+test("video visibility can rejoin the original while the station still checks an alternative", async t => {
+  for (const pending of ["station_fallback_pending", "station_music_pending"]) {
+    let check;
+    const r = viewReceiver(t, { timers: {
+      IntersectionObserver: class {
+        constructor(fn) { check = fn; }
+        observe() {}
+      },
+    } });
+    const song = track("live", onScreenSong());
+    song.playing[pending] = true;
+    r.move(630);
+    r.radio.sync(song);
+    await flush();
+    assert.deepEqual(r.loads, []);
+    assert.deepEqual(r.audio.plays, []);
+    r.advance(4);
+    r.move(100);
+    check();
+    await flush();
+    assert.deepEqual(r.loads, [6], pending);
+  }
+});
+
+test("video visibility follows a play that reaches the current iframe just after hiding", async t => {
+  for (const prior of ["pause", "blocked"]) {
+    const r = viewReceiver(t);
+    const song = track("request", onScreenSong());
+    r.radio.sync(song);
+    await flush();
+    if (prior === "pause") {
+      r.playing(2);
+      r.pause();
+    } else {
+      r.blocked();
+      assert.equal(r.elements.hear.hidden, false);
+    }
+    r.advance(5);
+    r.hide();
+    assert.deepEqual(r.stops, [], "no intent to resume yet");
+    r.playing(7);
+    await flush();
+    assert.ok(r.stops.length);
+    assert.equal(r.radio.youtubePlayback(), "offscreen", prior);
+    assert.equal(r.elements.hear.hidden, true);
+    r.advance(4);
+    r.show();
+    r.radio.sync(song, 9);
+    await flush();
+    assert.deepEqual(r.loads, [2], "ignore the pre-return snapshot");
+    r.radio.sync({ ...song }, 9);
+    await flush();
+    assert.deepEqual(r.loads, [2, 11], prior);
+  }
+});
+
 test("video visibility requires more than half the stage for automatic start, including late ready", async t => {
   for (const late of [false, true]) {
     const r = viewReceiver(t, { delayReady: late });

@@ -41,6 +41,12 @@ export function radioVoiceCandidate(instance: LaneAddonInstanceRow) {
     && !!instance.incarnation && !!instance.instance_id
 }
 
+export function radioStudioCandidate(instance: LaneAddonInstanceRow) {
+  const tools = instance.package?.exported_tools
+  return radioVoiceCandidate(instance) && isStringArray(tools)
+    && tools.includes('radio_studio_cue') && tools.includes('radio_studio_turn')
+}
+
 function sameOrigin() {
   try {
     return new URL(resolveWorkspaceUrl(endpoint), location.href).origin === location.origin

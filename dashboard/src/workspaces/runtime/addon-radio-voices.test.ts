@@ -67,6 +67,9 @@ async function open() {
   const screen = mount()
   fireEvent.click(screen.getByRole('button', { name: /목소리 설정/ }))
   await screen.findByLabelText('방송 화자')
+  const line = screen.getByLabelText('미리듣기 대사') as HTMLInputElement
+  expect(line.value).toBe('')
+  fireEvent.change(line, { target: { value: '첫 대사' } })
   return screen
 }
 

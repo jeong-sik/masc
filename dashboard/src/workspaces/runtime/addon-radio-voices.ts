@@ -1,10 +1,11 @@
-import { AudioLines, Check, ChevronDown, RotateCw, Save, X } from 'lucide-react'
+import { AudioLines, Check, ChevronDown, Headphones, RotateCw, Save, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { RadioStudio } from './addon-radio-studio'
 import { RadioVoicePlan } from './radio-voice-plan'
 import {
-  bindRadioVoices, canUse, radioVoiceCandidate, RadioVoiceRetryable, type RadioVoiceModel, type RadioVoiceProfile,
+  bindRadioVoices, canUse, radioStudioCandidate, radioVoiceCandidate, RadioVoiceRetryable, type RadioVoiceModel, type RadioVoiceProfile,
   type RadioVoiceRoute, type RadioVoices, type RadioVoiceSession, type VoiceSection,
 } from './radio-voices'
 import type { LaneAddonInstanceRow } from './types'
@@ -52,12 +53,14 @@ function Player({ audio }: { audio: Blob }) {
   return html`<audio controls preload="metadata" aria-label="미리듣기 재생" ref=${ref} />`
 }
 
-function Desk({ session, visible }: { session: RadioVoiceSession; visible: boolean }) {
+type Room = 'voices' | 'studio'
+
+function Desk({ session, room }: { session: RadioVoiceSession; room: Room | null }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
   const [selected, select] = useState('')
   const [section, setSection] = useState<VoiceSection>('models')
   const [draft, setDraft] = useState<RadioVoiceProfile>({})
-  const [line, setLine] = useState('잠깐, 방금 그 소리 들었어요? 베이스가 반 박자 먼저 들어오잖아요.')
+  const [line, setLine] = useState('')
   const [clip, setClip] = useState<Clip | null>(null)
   const [confirm, setConfirm] = useState<Audition | null>(null)
   const [busy, setBusy] = useState<'loading' | 'saving' | null>('loading')
@@ -157,6 +160,12 @@ function Desk({ session, visible }: { session: RadioVoiceSession; visible: boole
     else void listen(sample)
   }
 
+  if (room === 'studio') {
+    if (busy) return html`<p role="status">목소리 설정을 확인하는 중</p>`
+    return html`<${RadioStudio} session=${session} catalog=${catalog}
+      voiceBlocked=${dirty || listening || !!(clip?.error && clip.id)} />`
+  }
+
   return html`
     <div className="rv-desk">
       <div className="rv-head">
@@ -205,7 +214,7 @@ function Desk({ session, visible }: { session: RadioVoiceSession; visible: boole
             change=${change} preview=${preview} busy=${listening || !line.trim()} />
           <div className="rv-sample">
             <label>미리듣기 대사
-              <input type="text" maxLength=${80} value=${line}
+              <input type="text" maxLength=${80} value=${line} placeholder="들어 볼 대사를 직접 입력하세요."
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => { setLine(e.currentTarget.value); setConfirm(null) }} />
             </label>
             ${confirm && html`
@@ -225,7 +234,7 @@ function Desk({ session, visible }: { session: RadioVoiceSession; visible: boole
                 ${listening && html`<p role="status">합성 중입니다. 창을 닫아도 이미 보낸 요청은 계속됩니다.</p>`}
                 ${clip.error && html`<p role="alert">${clip.error}</p>`}
                 ${clip.error && clip.id && html`<button type="button" onClick=${() => void listen(clip.sample, clip.id)}>결과만 다시 받기</button>`}
-                ${visible && clip.audio && html`<${Player} audio=${clip.audio} />`}
+                ${room && clip.audio && html`<${Player} audio=${clip.audio} />`}
               </div>
             `}
           </div>
@@ -253,7 +262,7 @@ function Desk({ session, visible }: { session: RadioVoiceSession; visible: boole
   `
 }
 
-function RadioConnection({ instance, epoch, unavailable, visible }: Props & { visible: boolean }) {
+function RadioConnection({ instance, epoch, unavailable, room }: Props & { room: Room | null }) {
   const usable = useRef(!unavailable)
   useLayoutEffect(() => { usable.current = !unavailable }, [unavailable])
   const [connection, setConnection] = useState<RadioVoiceSession | null>(null)
@@ -269,23 +278,32 @@ function RadioConnection({ instance, epoch, unavailable, visible }: Props & { vi
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
   if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
-  return html`<${Desk} session=${connection} visible=${visible} />`
+  return html`<${Desk} session=${connection} room=${room} />`
 }
 
 export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
-  const [expanded, setExpanded] = useState<boolean | null>(null)
-  const open = !!expanded && !unavailable
+  const [expanded, setExpanded] = useState<Room | false | null>(null)
+  const studio = radioStudioCandidate(instance)
+  const room = !expanded || unavailable || (!studio && expanded === 'studio') ? null : expanded
   if (!radioVoiceCandidate(instance) || !canManageWorkspaceContent(authSession.value) || sessionEpoch.value !== epoch) return null
   return html`
     <section className="radio-voices" aria-label="Radio 목소리">
-      <button type="button" className="rv-toggle" aria-expanded=${open} disabled=${unavailable} onClick=${() => setExpanded(!expanded)}>
+      <button type="button" className="rv-toggle" aria-expanded=${room === 'voices'} disabled=${unavailable}
+        onClick=${() => setExpanded(room === 'voices' ? false : 'voices')}>
         <${AudioLines} size=${19} /><strong>목소리 설정</strong><span>화자별 모델 · 맞장구 · 미리듣기</span>
         <${ChevronDown} size=${17} />
       </button>
+      ${studio && html`
+        <button type="button" className="rv-toggle" aria-expanded=${room === 'studio'} disabled=${unavailable}
+          onClick=${() => setExpanded(room === 'studio' ? false : 'studio')}>
+          <${Headphones} size=${19} /><strong>비공개 청음실</strong><span>Patchbay · 기획과 대화 · 녹음</span>
+          <${ChevronDown} size=${17} />
+        </button>
+      `}
       ${expanded !== null && html`
-        <div hidden=${!open}>
+        <div hidden=${!room}>
           <${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}
-            instance=${instance} epoch=${epoch} unavailable=${unavailable} visible=${open} />
+            instance=${instance} epoch=${epoch} unavailable=${unavailable} room=${room} />
         </div>
       `}
     </section>

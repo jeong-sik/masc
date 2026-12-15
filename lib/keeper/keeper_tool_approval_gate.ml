@@ -68,6 +68,21 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
          ; because
          }
     in
+    let observe =
+      External_activity_capture.decision ~base_path ~keeper:keeper_name ~approval_id
+        ~tool:request.tool_name
+    in
+    (* Publication, not principal resolution or late-answer lookup, marks
+       the request time in the timeline. *)
+    let asked_at = ref None in
+    let publish_request () =
+      asked_at := Some (Eio.Time.now clock);
+      publish requested
+    in
+    let settle outcome =
+      publish (Keeper_chat_events.Tool_approval_settled { tool_call_id; approval_id; outcome });
+      Option.iter (fun issued -> observe ~asked_at:issued ~at:(Eio.Time.now clock) outcome) !asked_at
+    in
     let decision, label =
       (* A remembered late answer settles this call before anyone is asked:
          it is the answer to this exact call (same keeper, tool, and
@@ -84,28 +99,16 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
           (* [take] has already spent the decision. Publishing can fail, but
              that never restores it or acknowledges an uncertain consume.
              A journaled Deliver records intent, not tool-effect completion. *)
-          (try publish requested with
+          (try publish_request () with
            | Eio.Cancel.Cancelled _ as exn ->
              let backtrace = Printexc.get_raw_backtrace () in
              Eio.Cancel.protect (fun () ->
-               publish
-                 (Keeper_chat_events.Tool_approval_settled
-                    {
-                      tool_call_id;
-                      approval_id;
-                      outcome = Keeper_chat_events.Cancelled;
-                    }));
+               settle Keeper_chat_events.Cancelled);
              Printexc.raise_with_backtrace exn backtrace
            | exn ->
              let backtrace = Printexc.get_raw_backtrace () in
              Eio.Cancel.protect (fun () ->
-               publish
-                 (Keeper_chat_events.Tool_approval_settled
-                    {
-                      tool_call_id;
-                      approval_id;
-                      outcome = Keeper_chat_events.Failed;
-                    }));
+               settle Keeper_chat_events.Failed);
              Printexc.raise_with_backtrace exn backtrace);
           ( (match remembered with
              | Registry.Approve -> Agent_core.Hooks.Approved
@@ -117,7 +120,6 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
              | Registry.Approve -> Keeper_chat_events.Remembered_approve
              | Registry.Deny -> Keeper_chat_events.Remembered_deny) )
       | None -> (
-          let published_requested = ref false in
           let outcome =
             try
               Registry.await ~base_path
@@ -133,9 +135,7 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
                     ~base_path ~keeper_name ~tool_call_id ~approval_id
                     ~tool_name:request.tool_name ~args:request.input ())
                 registry ~clock
-                ~on_registered:(fun () ->
-                  published_requested := true;
-                  publish requested)
+                ~on_registered:publish_request
                 ~keeper_name ~tool_call_id ~approval_id
                 ~tool_name:request.tool_name
                 ~args ~question ~because
@@ -143,27 +143,15 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
             with
             | Eio.Cancel.Cancelled _ as exn ->
               let backtrace = Printexc.get_raw_backtrace () in
-              if !published_requested then
+              if Option.is_some !asked_at then
                 Eio.Cancel.protect (fun () ->
-                  publish
-                    (Keeper_chat_events.Tool_approval_settled
-                       {
-                         tool_call_id;
-                         approval_id;
-                         outcome = Keeper_chat_events.Cancelled;
-                       }));
+                  settle Keeper_chat_events.Cancelled);
               Printexc.raise_with_backtrace exn backtrace
             | exn ->
               let backtrace = Printexc.get_raw_backtrace () in
-              if !published_requested then
+              if Option.is_some !asked_at then
                 Eio.Cancel.protect (fun () ->
-                  publish
-                    (Keeper_chat_events.Tool_approval_settled
-                       {
-                         tool_call_id;
-                         approval_id;
-                         outcome = Keeper_chat_events.Failed;
-                       }));
+                  settle Keeper_chat_events.Failed);
               Printexc.raise_with_backtrace exn backtrace
           in
           match outcome with
@@ -183,9 +171,7 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
        showing the prompt stops showing it. Protect from ambient cancellation
        so a cancellation racing with settlement cannot orphan the open prompt. *)
     Eio.Cancel.protect (fun () ->
-      publish
-        (Keeper_chat_events.Tool_approval_settled
-           { tool_call_id; approval_id; outcome = label }));
+      settle label);
     decision
   in
   { pre_tool_use; tool_approval;

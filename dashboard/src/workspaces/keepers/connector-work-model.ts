@@ -67,7 +67,7 @@ export function indexWork(rows: readonly TimelineRow[], catalog: WorkCatalog) {
     item.rows.push(row)
     if (newestFirst(row, item.latest) < 0) item.latest = row
     if (row.outcome === 'waiting') item.waiting++
-    if (['failed', 'attention', 'malformed', 'unsettled'].includes(row.outcome)) item.attention++
+    if (['failed', 'attention', 'malformed', 'unsettled', 'expired', 'interrupted'].includes(row.outcome)) item.attention++
     const keeper = rowKeeper(row)
     if (keeper) item.keepers.add(keeper)
     return item

@@ -31,6 +31,7 @@ const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'lo
 type RenderResult = (row: TimelineCall) => ReactNode
 interface TimelineProps {
   readonly personal?: boolean
+  readonly summaries?: boolean
   readonly accounts?: TimelineAccounts
   readonly decisions?: DecisionControls
   readonly scopeSwitch?: (work?: ConnectorTimelineTarget) => ReactNode
@@ -115,7 +116,7 @@ interface TimelineViewProps extends TimelineProps {
 
 function TimelineView({ target, sources, rows: received, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
-  preferences, directWebhook, personal, decisions, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
+  preferences, directWebhook, personal, summaries, decisions, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
     const saved = preferences?.view.columns
     return saved === 'runtime' && personal ? 'keeper' : saved ?? 'stream'
@@ -129,7 +130,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
   const directPatch = target?.kind === 'patch'
   const directTools = target?.kind === 'tools'
   const hidePatches = preferences?.view.patches === 'hidden' && !directPatch
-  const hideRawTools = preferences?.view.rawTools === 'hidden' && !directTools
+  const hideRawTools = !summaries && preferences?.view.rawTools === 'hidden' && !directTools
   const { rows, hidden, hiddenRawTools } = useMemo(() => {
     if (!hidePatches && !hideRawTools) return { rows: received, hidden: [], hiddenRawTools: [] }
     const visible: TimelineRow[] = []
@@ -662,9 +663,9 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
               <option value="hidden">Patchbay 숨김${hidden.length > 0 ? ` · ${hidden.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
-        ${preferences && directTools && preferences.view.rawTools !== 'all' && html`
+        ${preferences && !summaries && directTools && preferences.view.rawTools !== 'all' && html`
           <span role="status">이 링크를 보는 동안 원문 전용 호출을 모두 표시합니다.</span>`}
-        ${preferences && !directTools && html`
+        ${preferences && !summaries && !directTools && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.rawTools !== 'all'}
             title="표시할 기록만 고릅니다. 카드 템플릿이 없는 호출도 계속 기록됩니다.">
             <${FileCode2} size=${14} aria-hidden="true" />

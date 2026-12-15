@@ -93,7 +93,10 @@ export interface TimelinePatch {
   readonly search: string
 }
 
-export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | TimelineDecision
+// Keep the canonical request when the display is grouped with its service.
+// The original object is the write guard for the current decision snapshot.
+type DisplayDecision = TimelineDecision & { readonly request?: TimelineDecision }
+export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | DisplayDecision
 export type TimelineOutcome = TimelineRow['outcome']
 
 export function rowKeeper(row: TimelineRow): string | null {
@@ -108,7 +111,7 @@ export function rowKeeper(row: TimelineRow): string | null {
 
 function operationKey(row: TimelineRow) {
   switch (row.flow) {
-    case 'decision': return null
+    case 'decision': return row.request ? row.operation : null
     case 'tool': return row.operationKey ?? row.entry.tool
     case 'in':
     case 'out': return 'receipt:' + row.receipt.kind
@@ -161,6 +164,29 @@ export function matchedService(source: TimelineSource, tool: string) {
   return source.connections.reduce<IdentityConnection | undefined>((best, current) =>
     current.providerId && tool.startsWith(current.providerId + '_')
       && (!best || current.providerId.length > best.providerId.length) ? current : best, undefined)
+}
+
+export function groupDecisions(rows: readonly TimelineDecision[], sources: readonly TimelineSource[]): DisplayDecision[] {
+  const byKeeper = new Map(sources.map(source => [source.name, source]))
+  return rows.map(row => {
+    if (row.decision.kind === 'ask') return row
+    const source = byKeeper.get(row.keeper)
+    if (!source) return row
+    // Gate operations are opaque. Only an explicit, server-projected
+    // identity may connect them. Tool approvals already name the model tool.
+    const gate = row.decision.kind === 'gate' || row.decision.kind === 'resolved' ? row.decision : null
+    const identity = gate?.identity
+    const operation = identity ? identity.provider + '_' + identity.name : row.operation
+    const service = gate
+      ? source.connections.find(connection => connection.providerId === identity?.provider)
+      : matchedService(source, operation)
+    if (!service || !operation.slice(service.providerId.length + 1).trim()) return row
+    const { providerId, providerLabel } = service
+    const alias = Object.hasOwn(providerAliases, providerId)
+      ? providerAliases[providerId as keyof typeof providerAliases] : ''
+    return { ...row, request: row, operation, connection: { providerId, providerLabel },
+      search: row.search + normalizeActivity([providerId, providerLabel, alias, operation].join(' ')) }
+  })
 }
 
 export function connectorCalls(source: TimelineSource, entries: readonly KeeperToolCallEntry[]): TimelineCall[] {
@@ -239,7 +265,8 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const keeper = rowKeeper(row)
     const operationId = operationKey(row)
     const matchesFlow = !filters.flow || row.flow === filters.flow
-    if (operationId !== null && singleService === provider && matchesFlow) tools.set(operationId, row.operation)
+    if (operationId !== null && singleService === provider && matchesFlow
+      && (row.flow !== 'decision' || !tools.has(operationId))) tools.set(operationId, row.operation)
     const excludedByKeeper = keepers.size > 0 && (keeper === null || !keepers.has(keeper))
     if (excludedByKeeper && row.flow !== 'patch') continue
     if (selectedScopes.size && !row.scopes.some(scope => selectedScopes.has(scope.key))) continue

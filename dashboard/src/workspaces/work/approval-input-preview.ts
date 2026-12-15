@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 
@@ -181,14 +181,18 @@ function maskedApprovalInput(source: string): string {
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 
-export function ApprovalInputPreview({ source, label, testId }: {
+export function ApprovalInputPreview({ source, label, testId, formatMasked }: {
   readonly source: string
   readonly label: string
   readonly testId: string
+  /** Optional display of the masked bytes. Revealing always shows the original. */
+  readonly formatMasked?: (masked: string) => ReactElement | null
 }) {
   const masked = useMemo(() => maskedApprovalInput(source), [source])
   const [revealedSource, setRevealedSource] = useState<string | null>(null)
   const revealed = revealedSource === source
+  const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])
+  const raw = html`<pre className="wk-code-preview">${revealed ? source : masked}</pre>`
   return html`
     <section aria-label=${label} data-testid=${testId}>
       <span className="kp-block-sublabel">${label}</span>
@@ -198,7 +202,10 @@ export function ApprovalInputPreview({ source, label, testId }: {
           ${revealed ? '민감값 숨기기' : '민감값 표시'}
         </button>
       `}
-      <pre className="wk-code-preview">${revealed ? source : masked}</pre>
+      ${formatted && !revealed ? html`
+        ${formatted}
+        <details><summary>요청 원문</summary>${raw}</details>
+      ` : raw}
     </section>
   `
 }

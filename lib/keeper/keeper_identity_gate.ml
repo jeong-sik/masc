@@ -191,19 +191,29 @@ let decide
       ~(call : replay_call)
       ()
   =
-  Keeper_gate.decide_external_service
-    ?cycle_grant:gate_grant
-    ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
-    { keeper_name = meta.name
-    ; operation = gate_operation
-    ; input = call.input
-    ; call_summary = call_summary call
-    ; sandbox_profile = None
-    ; base_path = config.Workspace.base_path
-    ; causal_context = Option.map (fun current -> current ()) gate_context
-    ; task_id = Option.map Keeper_id.Task_id.to_string meta.current_task_id
-    ; continuation_channel
-    }
+  let observe =
+    External_activity_capture.gate_identity ~base_path:config.Workspace.base_path
+      ~keeper:meta.name ~provider_id:call.provider_id ~remote_name:call.remote_name
+  in
+  let decision =
+    Keeper_gate.decide_external_service
+      ?cycle_grant:gate_grant
+      ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
+      { keeper_name = meta.name
+      ; operation = gate_operation
+      ; input = call.input
+      ; call_summary = call_summary call
+      ; sandbox_profile = None
+      ; base_path = config.Workspace.base_path
+      ; causal_context = Option.map (fun current -> current ()) gate_context
+      ; task_id = Option.map Keeper_id.Task_id.to_string meta.current_task_id
+      ; continuation_channel
+      }
+  in
+  (match decision with
+   | Keeper_gate.Deferred { approval_id; _ } -> observe ~approval_id
+   | Allow _ | Unavailable _ -> ());
+  decision
 ;;
 
 let gate_unavailable_message reason =

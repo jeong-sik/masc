@@ -18,8 +18,9 @@ const request = {
   continuation_channel: { kind: 'keeper', keeper_name: 'studio' },
 }
 
-function mountCards({ queue = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [] }: {
+function mountCards({ queue = [], identity = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [] }: {
   queue?: unknown[]
+  identity?: unknown[]
   input?: string
   owners?: ReadonlySet<string>
   personal?: boolean
@@ -29,16 +30,17 @@ function mountCards({ queue = [], input = '{}', owners = readers, personal = fal
 }) {
   const paths: string[] = []
   const gate = JSON.stringify({
+    identity_operations: identity,
     approval_queue: queue, approval_queue_state: { state: 'ready' },
     recent_resolved: [], recent_resolved_state: { state: 'ready' },
     recent_resolved_page: {
       returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false,
     },
-    approval_rules: [], approval_rules_state: { state: 'ready' },
+    approval_rules: [], approval_rules_state: { state: 'unavailable', error: 'Workspace rules are not part of this timeline.' },
     hitl: {
       gate_mode: { mode: 'manual', configured: true, state: 'ready' },
       external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-      judge_lane: { status: 'available', lane_id: 'gate-judge', slots: ['judge'] },
+      judge_lane: { status: 'unavailable', lane_id: 'gate-judge', reason: 'Judge configuration is not part of this timeline.' },
     },
   }).replace('"RAW_INPUT"', () => input)
   authSession.value = makeSignedInSession({ role })
@@ -48,6 +50,7 @@ function mountCards({ queue = [], input = '{}', owners = readers, personal = fal
     if (url.pathname === '/api/v1/external-activity/gate' || url.pathname === '/api/v1/external-activity/mine/gate') {
       return new Response(gate, { headers: { 'Content-Type': 'application/json' } })
     }
+    if (url.pathname.endsWith('/decisions')) return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
     if (url.pathname === '/api/v1/dashboard/gate/resolve') return Response.json({
       ok: true, id: request.id, decision: 'approve', rule_id: null, rule_expires_at: null,
       audit_receipts: [{ event: 'resolved', recorded: true }],
@@ -98,6 +101,44 @@ describe('connector timeline Gate decisions', () => {
     expect(view.container.textContent).not.toContain('sensitive')
   })
 
+  const operation = {
+    keeper: 'studio', approval_id: request.id, provider_id: 'slack', remote_name: 'post_message',
+  }
+  const identityRequest = { ...request, tool_name: 'identity_call', input: 'RAW_INPUT' }
+
+  it('shows a verified target, account and every masked argument without changing the source', async () => {
+    const input = '{"provider_id":"slack","account":"office","remote_name":"post_message",'
+      + '"arguments":{"channel":"#release","text":"A < B","thread_ts":9223372036854775807,'
+      + '"blocks":[{"id":9223372036854775808,"secret":"private"}],"token":"private"},'
+      + '"read_only":false,"input_schema":{"type":"object"}}'
+    const view = mountCards({ queue: [identityRequest], input, identity: [operation] })
+    const args = within(await view.findByTestId('ct-tool-args'))
+    expect(args.getByText('office')).toBeTruthy()
+    expect(args.getAllByRole('definition').map(field => field.textContent)).toEqual([
+      '#release', 'A < B', '9223372036854775807', '[{"id":9223372036854775808,"secret":"[REDACTED]"}]', '"[REDACTED]"',
+    ])
+    expect(view.container.textContent).not.toContain('private')
+    fireEvent.click(args.getByText('요청 원문'))
+    expect(view.container.querySelector('pre')?.textContent).toBe(input.replaceAll('private', '[REDACTED]'))
+    fireEvent.click(args.getByRole('button', { name: '민감값 표시' }))
+    expect(view.container.querySelector('pre')?.textContent).toBe(input)
+    fireEvent.click(args.getByRole('button', { name: '민감값 숨기기' }))
+    expect(view.container.textContent).not.toContain('private')
+    expect(args.getByText('#release')).toBeTruthy()
+  })
+
+  it.each([
+    ['repeated fields', '"arguments":{"channel":"#one","channel":"#two"}', [operation]],
+    ['unknown envelope fields', '"arguments":{"channel":"#one"},"extra":"#two"', [operation]],
+    ['unverified operation', '"arguments":{"channel":"#one"}', []],
+  ] as const)('keeps the lossless masked JSON for %s', async (_reason, args, identity) => {
+    const input = `{"provider_id":"slack","remote_name":"post_message",${args}}`
+    const view = mountCards({ queue: [identityRequest], input, identity: [...identity] })
+    const preview = await view.findByTestId('ct-tool-args')
+    expect(preview.querySelector('dl')).toBeNull()
+    expect(preview.querySelector('pre')?.textContent).toBe(input)
+  })
+
   it('offers human decisions for queued manual requests and leaves judging requests read-only', async () => {
     const pending = { ...request, input: {}, input_preview: '{}' }
     const view = mountCards({ queue: [pending, { ...pending, id: 'gate-2', phase: 'judging', summary_status: 'pending' }] })
@@ -128,6 +169,7 @@ describe('connector timeline Gate decisions', () => {
       expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
       const refresh = view.getByRole('button', { name: '다시 읽기' })
       await waitFor(() => expect(refresh.hasAttribute('disabled')).toBe(false))
+      expect(view.queryByRole('alert')).toBeNull()
       fireEvent.click(refresh)
     }
     await waitFor(() => expect(view.paths).toContain('/api/v1/external-activity/mine/gate?force=1'))
@@ -142,14 +184,14 @@ describe('connector timeline Gate decisions', () => {
     expect(view.paths).toEqual([])
   })
 
-  it('distinguishes a tool decision without a waiting call and discloses the pending-only list', async () => {
+  it('distinguishes a tool decision without a waiting call and discloses recorded history coverage', async () => {
     const view = mountCards({ approvals: [{
       id: 'tool:1', approvalId: 'a1', keeper: 'studio', tool: 'write', toolCallId: 't1',
       args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
     }] })
     fireEvent.click(await view.findByRole('button', { name: '이번만 승인' }))
     expect((await view.findByRole('status')).textContent).toContain('대기 중인 호출이 없어')
-    expect(view.getByText(/도구 승인 · 현재 응답을 기다리는 요청만/)).toBeTruthy()
+    expect(await view.findByText(/도구 결정 ·/)).toBeTruthy()
   })
 
   it('links an open AskUser to its own Inbox question', async () => {

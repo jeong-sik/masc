@@ -12,7 +12,7 @@ import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { ConnectorTimeline } from './connector-timeline'
-import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { useExternalActivity } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
@@ -201,10 +201,11 @@ function ConnectedTimeline(props: ConnectedProps) {
     const page = pages?.get(source.name)
     return page ? [page] : []
   }), [sources, pages])
+  const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
-    ...all.flatMap(page => page.rows), ...receipts, ...decisions.rows,
+    ...all.flatMap(page => page.rows), ...receipts, ...decisionRows,
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
-  ], [all, receipts, patchRead, decisions.rows])
+  ], [all, receipts, patchRead, decisionRows])
   const issues = all.filter(page => page.failed || page.warning)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
@@ -281,6 +282,10 @@ function ConnectedTimeline(props: ConnectedProps) {
     ${external.next && !external.failed && html`
       <button type="button" disabled=${!!external.pending} onClick=${external.requestMore}>이전 수발신 더 보기</button>
     `}
+    ${decisions.history.page?.next && html`
+      <button type="button" disabled=${decisions.history.pending}
+        onClick=${() => decisions.history.older.current()}>이전 도구 결정 더 보기</button>
+    `}
     ${!busy && all.some(page => page.full) && read.limit < 200 && html`
       <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, 200))}>이전 호출 50건 더 확인</button>
     `}
@@ -289,7 +294,7 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} scopeSwitch=${scopeSwitch} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
+  return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}

@@ -1,19 +1,23 @@
 import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import type { DashboardGateResponse, KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
+import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isRecord } from '../../lib/type-guards'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
 import { workScopes, type ActivityScope } from './connector-timeline-scope'
 
 export type DecisionSource = 'asks' | 'approvals' | 'gate'
+interface IdentityOperation { readonly provider: string; readonly name: string }
 export type Decision =
   | { readonly kind: 'ask'; readonly item: TimelineAsk }
   | { readonly kind: 'approval'; readonly item: KeeperToolApprovalRow }
-  | { readonly kind: 'gate'; readonly item: KeeperApprovalQueueItem; readonly inputSource: string | null }
-  | { readonly kind: 'resolved'; readonly item: KeeperResolvedApprovalItem }
+  | { readonly kind: 'settled'; readonly askedAt: number; readonly result: Settlement }
+  | { readonly kind: 'gate'; readonly item: KeeperApprovalQueueItem; readonly inputSource: string | null; readonly identity?: IdentityOperation }
+  | { readonly kind: 'resolved'; readonly item: KeeperResolvedApprovalItem; readonly identity?: IdentityOperation }
 
 export const decisionStates = {
   waiting: '응답 대기', answered: '답변 기록', withdrawn: '질문 철회',
+  expired: '시간 초과', interrupted: '요청 중단',
   approved: '승인', rejected: '거절', judging: '자동 판정 중', queued: '판정 대기',
 } as const
 
@@ -96,9 +100,46 @@ export function approvalRow(item: KeeperToolApprovalRow): TimelineDecision | nul
     item.tool, 'waiting', null, [item.question, item.because])
 }
 
+export const settlementLabels = {
+  approve: ['approved', '이번 호출 승인'],
+  deny: ['rejected', '이번 호출 거절'],
+  remembered_approve: ['approved', '이전 승인 결정을 동일한 호출에 적용'],
+  remembered_deny: ['rejected', '이전 거절 결정을 동일한 호출에 적용'],
+  timed_out: ['expired', '응답 기한 만료'],
+  displaced: ['interrupted', '호출 ID 중복으로 요청 중단'],
+  cancelled: ['interrupted', '요청 취소'],
+  failed: ['interrupted', '승인 요청 처리 실패'],
+} as const
+type Settlement = keyof typeof settlementLabels
+
+export function settlementPage(raw: unknown, readers: ReadonlySet<string>, before?: string): DecisionPage {
+  if (!isRecord(raw) || raw.schema !== 'masc.tool_decisions.v1' || !Array.isArray(raw.entries)
+    || !(raw.next === null || typeof raw.next === 'string' && /^[a-f0-9]{64}$/.test(raw.next)
+      && raw.next === raw.entries.at(-1)?.id && raw.next !== before)) throw new Error('잘못된 승인 이력')
+  const seen = new Set<string>()
+  // Server visibility may exceed the mounted roster. Keep the server's
+  // cursor above, but do not flag intentionally excluded rows as invalid.
+  const visible = raw.entries.filter(entry => !isRecord(entry) || !named(entry.keeper) || readers.has(entry.keeper))
+  const rows = visible.map((entry): TimelineDecision | null => {
+    if (!isRecord(entry) || !named(entry.id) || !/^[a-f0-9]{64}$/.test(entry.id)
+      || entry.id === before || seen.has(entry.id) || !named(entry.keeper)
+      || !named(entry.approval_id) || !named(entry.tool) || !named(entry.outcome)
+      || !Object.hasOwn(settlementLabels, entry.outcome)
+      || ![entry.asked_at, entry.ts].every(ts => typeof ts === 'number' && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime()))) return null
+    seen.add(entry.id)
+    const result = entry.outcome as Settlement
+    const [state, label] = settlementLabels[result]
+    return row('approvals', { kind: 'settled', askedAt: entry.asked_at as number, result },
+      entry.keeper, entry.approval_id, entry.ts as number, entry.tool, state, null, [label])
+  })
+  const page = decisionPage(rows)
+  return { ...page, next: raw.next ?? undefined, coverage: '도구 결정 · 이력 저장을 시작한 시점부터 표시' }
+}
+
 export interface DecisionPage {
   readonly rows: readonly TimelineDecision[]
   readonly issue?: string
+  readonly next?: string
   readonly coverage?: string
 }
 
@@ -132,9 +173,32 @@ function gateWork(raw: unknown, violations: readonly { index: number }[] = []) {
     isRecord(item) ? { task: item.task_id, goal: item.goal_id } : null) : []
 }
 
+// Only the scoped Gate endpoint projects these labels. Do not extract
+// identities from a truncated preview, a nested argument or the prompt.
+function identityOperations(raw: unknown) {
+  const label = (s: unknown): s is string =>
+    named(s) && !/[^A-Za-z0-9_.-]/u.test(s) && !isSecretJsonValue(s)
+  const indexed = new Map<string, IdentityOperation | undefined>()
+  if (Array.isArray(raw)) for (const record of raw) {
+    if (!isRecord(record) || !named(record.keeper) || !named(record.approval_id)) continue
+    const key = JSON.stringify([record.keeper, record.approval_id])
+    indexed.set(key, indexed.has(key) || !label(record.provider_id) || !label(record.remote_name)
+      ? undefined : { provider: record.provider_id, name: record.remote_name })
+  }
+  return (item: KeeperApprovalQueueItem | KeeperResolvedApprovalItem) => {
+    if (item.tool_name !== 'identity_call') return
+    const target = indexed.get(JSON.stringify([item.keeper_name, item.id]))
+    if (!target) return
+    if ('input' in item && item.input !== undefined && (!isRecord(item.input)
+      || target.provider !== item.input.provider_id || target.name !== item.input.remote_name)) return
+    return target
+  }
+}
+
 export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<string>, raw: Record<string, unknown>): DecisionPage {
   const problems: string[] = []
   const rows: TimelineDecision[] = []
+  const identity = identityOperations(raw.identity_operations)
   if (!data.approval_queue || data.approval_queue_state.state !== 'ready') problems.push('승인 대기열 확인 불가')
   else {
     const work = gateWork(raw.approval_queue, data.approval_queue_violations)
@@ -144,7 +208,7 @@ export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<strin
       // supplied. A restricted account can still see the request status.
       const inputSource = item.input === undefined ? null : item.input_preview ?? null
       const ts = item.requested_at ? Date.parse(item.requested_at) / 1000 : null
-      rows.push(row('gate', { kind: 'gate', item, inputSource }, item.keeper_name, item.id, ts,
+      rows.push(row('gate', { kind: 'gate', item, inputSource, identity: identity(item) }, item.keeper_name, item.id, ts,
         item.tool_name, gateOutcome(item), work[i] ?? null, ['승인 요청']))
     }
   }
@@ -152,7 +216,7 @@ export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<strin
   const history = gateWork(raw.recent_resolved, data.recent_resolved_violations)
   for (const [i, item] of (data.recent_resolved ?? []).entries()) {
     if (!readers.has(item.keeper_name)) continue
-    rows.push(row('gate', { kind: 'resolved', item }, item.keeper_name, item.id,
+    rows.push(row('gate', { kind: 'resolved', item, identity: identity(item) }, item.keeper_name, item.id,
       Date.parse(item.resolved_at) / 1000, item.tool_name, item.decision === 'approve' ? 'approved' : 'rejected',
       history[i] ?? null, [item.actor, item.decision_reason, item.decision_source]))
   }

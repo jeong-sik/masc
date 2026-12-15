@@ -1,12 +1,14 @@
-import { useId, type ChangeEvent } from 'react'
+import { useId, useState, type ChangeEvent } from 'react'
 import { Check, CheckCircle2, ChevronRight, Send, X } from 'lucide-react'
 import { html } from '../../lib/html'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { ApprovalInputPreview } from '../work/approval-input-preview'
+import { formatIdentityArguments } from './connector-identity-arguments'
+import { RecordedAnswers } from './connector-recorded-answers'
 import type { TimelineAsk } from './connector-questions'
-import type { TimelineDecision } from './connector-decision-model'
+import { settlementLabels, type TimelineDecision } from './connector-decision-model'
 import type { Answer, DecisionControls } from './connector-decision-read'
 import './connector-decision-panel.css'
 
@@ -60,6 +62,7 @@ function Question({ question: q, response, update, readonly }: {
 }
 
 function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
+  const [expanded, setExpanded] = useState(false)
   const draft = controls.drafts.get(row.id)
   const replies = draft?.at === ask.askedAt ? draft.replies : new Map<string, Answer>()
   const res = ask.resolution
@@ -82,11 +85,12 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
       update=${(next?: Answer) => controls.answer(row.id, ask.askedAt, q.questionId, next)} />`)}
   </div>`
   if (res.__typename !== 'KeeperAskOpen') {
-    return html`<details>
+    return html`<details onToggle=${(event: { currentTarget: HTMLDetailsElement }) => setExpanded(event.currentTarget.open)}>
       <summary>${when(ask.askedAt)} 요청 · ${res.__typename === 'KeeperAskAnswered'
-        ? `${res.answeredQuestionIds.length}개 답변 기록` : '질문 철회'} · 질문 보기</summary>
+        ? `${res.answeredQuestionIds.length}개 답변 기록 · 질문과 선택 보기` : '질문 철회 · 질문 보기'}</summary>
       ${res.__typename === 'KeeperAskWithdrawn' && html`<p>철회 사유 · ${res.reason}</p>`}
-      ${body}
+      ${expanded && html`<${RecordedAnswers} key=${JSON.stringify([ask.askId, ask.askedAt, row.ts])}
+        ask=${ask} personal=${controls.personal} />`}
     </details>`
   }
   return html`<fieldset disabled=${!controls.fresh(row) || controls.sending !== null}>
@@ -104,6 +108,13 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
 function Approval({ row, controls }: Props) {
   const { decision } = row
   if (decision.kind === 'ask') return null
+  if (decision.kind === 'settled') {
+    return html`<div>
+      <strong>${settlementLabels[decision.result][1]}</strong>
+      <p>${when(decision.askedAt)} 요청 → ${row.ts && when(row.ts)} 처리</p>
+      <small>도구 실행 결과는 해당 호출 기록에서 확인하세요.</small>
+    </div>`
+  }
   if (decision.kind === 'resolved') {
     const { decision_source, actor, decision_reason, summary_status } = decision.item
     return html`<div>
@@ -120,11 +131,13 @@ function Approval({ row, controls }: Props) {
   const brief = gate?.summary_status.status === 'available' ? gate.summary_status.summary : null
   const input = decision.kind === 'gate' ? decision.inputSource : decision.item.args
   return html`<div>
-    ${gate && html`<strong>${approvalPhaseView(gate.phase).detail}</strong>`}
+    ${gate && html`<strong>${gate.phase === 'queued' && row.outcome === 'waiting'
+      ? '관리자 승인 필요' : approvalPhaseView(gate.phase).detail}</strong>`}
     ${tool && html`<small>응답 기한 · ${when(tool.askedAt + tool.timeoutSec)}</small>`}
     ${[tool?.question, tool?.because, brief?.context_summary, ...brief?.key_questions ?? [], brief?.rationale]
       .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}
-    ${input && html`<${ApprovalInputPreview} key=${row.id} source=${input} label="요청 인자" testId="ct-tool-args" />`}
+    ${input && html`<${ApprovalInputPreview} key=${row.id} source=${input} label="요청 인자" testId="ct-tool-args"
+      formatMasked=${decision.kind === 'gate' && decision.identity ? formatIdentityArguments : undefined} />`}
     ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>
       ${gate && html`<label>거절 사유

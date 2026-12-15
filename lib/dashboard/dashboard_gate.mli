@@ -21,9 +21,12 @@ val scoped_json :
   base_path:string ->
   keepers:string list ->
   include_input:bool ->
+  principal:(string -> string option) option ->
   limit:int ->
   window_minutes:int ->
   Yojson.Safe.t
 (** Gate queue and history restricted to the already authorized Keepers.
     Workspace rules, judge configuration and storage diagnostics are omitted.
-    Only callers authorized to resolve may request pending input and preview. *)
+    Only callers authorized to resolve may request pending input and preview.
+    A principal resolver from the same request enables identity labels for
+    the timeline. Ordinary dashboard snapshots omit this field. *)

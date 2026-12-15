@@ -9,18 +9,20 @@ import { apiGet, apiMutate } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { readGatePayload } from '../work/approval-input-preview'
-import { approvalRow, askRow, decisionPage, gatePage, type DecisionPage, type DecisionSource, type TimelineDecision } from './connector-decision-model'
+import { approvalRow, askRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type TimelineDecision } from './connector-decision-model'
 import { readTimelineAsks } from './connector-questions'
 
+type ReadSource = DecisionSource | 'history'
 const topics = {
+  history: ['tool_approval', 'keeper_tool_approval_waits_changed'],
   asks: ['ask', 'keeper_ask', 'keeper_asks_changed'],
   approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
   gate: ['gate', 'approval:pending', 'approval:resolved', 'approval:summary_updated'],
 }
-const labels = { asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
+const labels = { history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 
-async function load(source: DecisionSource, readers: ReadonlySet<string>, personal: boolean,
-  signal: AbortSignal, force: boolean): Promise<DecisionPage> {
+async function load(source: ReadSource, readers: ReadonlySet<string>, personal: boolean,
+  signal: AbortSignal, force: boolean, before?: string): Promise<DecisionPage> {
   if (!readers.size) return { rows: [] }
   switch (source) {
     case 'asks': {
@@ -30,8 +32,14 @@ async function load(source: DecisionSource, readers: ReadonlySet<string>, person
     case 'approvals': {
       const res = await readKeeperToolApprovals({ signal })
       if (!res.ok) throw new Error(res.error.message)
-      const page = decisionPage(res.value.filter(item => readers.has(item.keeper)).map(approvalRow))
-      return { ...page, coverage: '도구 승인 · 현재 응답을 기다리는 요청만 표시' }
+      return decisionPage(res.value.filter(item => readers.has(item.keeper)).map(approvalRow))
+    }
+    case 'history': {
+      const path = personal ? '/api/v1/external-activity/mine/decisions' : '/api/v1/external-activity/decisions'
+      const res = await apiGet<unknown>(path + (before ? '?' + new URLSearchParams({ before }) : ''),
+        { signal, cache: 'no-store' })
+      if (!res.ok) throw new Error(res.error.message)
+      return settlementPage(res.value, readers, before)
     }
     case 'gate': {
       const path = personal ? '/api/v1/external-activity/mine/gate' : '/api/v1/external-activity/gate'
@@ -50,47 +58,80 @@ async function load(source: DecisionSource, readers: ReadonlySet<string>, person
   }
 }
 
+function mergeHistory(prior: DecisionPage, snapshot: DecisionPage, before?: string): DecisionPage {
+  if (before) {
+    const seen = new Set(prior.rows.map(row => row.id))
+    const older = snapshot.rows.filter(row => !seen.has(row.id))
+    return {
+      ...snapshot, rows: [...prior.rows, ...older],
+      issue: older.length !== snapshot.rows.length ? '중복된 결정 제외' : snapshot.issue,
+      coverage: snapshot.coverage ?? prior.coverage,
+    }
+  }
+  // Reuse the older tail only when the new page overlaps it, so a burst
+  // larger than a page never hides a gap or an intervening new cursor.
+  const ids = new Set(snapshot.rows.map(row => row.id))
+  if (!snapshot.next || !prior.rows.some(row => ids.has(row.id))) return snapshot
+  return { ...snapshot, rows: [...snapshot.rows, ...prior.rows.filter(row => !ids.has(row.id))], next: prior.next }
+}
+
 // A change while reading invalidates that sample immediately. Finish that
 // read and take one new sample so even shared GET flights cannot revive it.
-function useSource(source: DecisionSource, readers: ReadonlySet<string>, personal: boolean) {
+function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: boolean, settled?: Set<string>) {
   const [page, setPage] = useState<DecisionPage | null>(null)
   const [pending, setPending] = useState(true)
   const current = useRef<DecisionPage | null>(null)
   const refresh = useRef<() => void>(() => {})
+  const retry = useRef<() => void>(() => {})
+  const older = useRef<() => void>(() => {})
   useEffect(() => {
     const epoch = currentSessionEpoch()
     const ctrl = new AbortController()
     let dirty = false
     let running = false
     const active = () => !ctrl.signal.aborted && isEpochCurrent(epoch)
-    async function read(force: boolean) {
-      if (!active()) return
+    let prior: DecisionPage | null = null
+    let failedBefore: string | undefined
+    async function read(force: boolean, before?: string) {
+      if (!active() || (before && running)) return
       current.current = null
       setPending(true)
       if (running) { dirty = true; return }
       running = true
       do {
         dirty = false
-        const snapshot = await load(source, readers, personal, ctrl.signal, force).catch(() => ({
-          rows: [], issue: '기록을 불러오지 못했습니다.',
-        }))
+        const snapshot = await load(source, readers, personal, ctrl.signal, force, before).catch(() => null)
         if (!active()) return
+        // A terminal decision stays final even when a newer head replaces
+        // this page, or an observer invalidation supersedes this read.
+        if (settled && snapshot) for (const row of snapshot.rows) settled.add(row.id)
         if (!dirty) {
-          current.current = snapshot
-          setPage(snapshot)
+          // Keep only immutable history on failure. A valid page may have
+          // zero visible rows but still move the cursor past exclusions.
+          const history = source === 'history' ? prior : null
+          failedBefore = snapshot ? undefined : before
+          const next: DecisionPage = !snapshot
+            ? { ...(history ?? { rows: [] }), issue: '기록을 불러오지 못했습니다.' }
+            : history ? mergeHistory(history, snapshot, before) : snapshot
+          current.current = next
+          prior = next
+          setPage(next)
           setPending(false)
         }
+        before = undefined
         force = true
       } while (dirty)
       running = false
     }
-    const retry = () => void read(true)
-    refresh.current = retry
+    const refreshHead = () => void read(true)
+    refresh.current = refreshHead
+    retry.current = () => void read(true, failedBefore)
+    older.current = () => { if (prior?.next) void read(false, prior.next) }
     const unsubscribe = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).some(topic => topics[source].includes(topic))) retry()
+      if (extractObserverTopics(frame).some(topic => topics[source].includes(topic))) refreshHead()
     })
-    const resync = subscribeObserverResync(retry)
-    const reconnect = subscribeObserverReconnect(retry)
+    const resync = subscribeObserverResync(refreshHead)
+    const reconnect = subscribeObserverReconnect(refreshHead)
     void read(false)
     return () => {
       current.current = null
@@ -99,9 +140,9 @@ function useSource(source: DecisionSource, readers: ReadonlySet<string>, persona
       reconnect()
       resync()
     }
-  }, [readers, source, personal])
+  }, [readers, source, personal, settled])
   return {
-    pending, page, retry: refresh, label: labels[source],
+    pending, page, retry, refresh, older, label: labels[source],
     current: (row: TimelineDecision) => current.current?.rows.includes(row) === true,
   }
 }
@@ -158,13 +199,16 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
 }
 
 export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean) {
+  const epoch = currentSessionEpoch()
+  const settled = useMemo(() => new Set<string>(), [readers, personal, epoch])
   const asks = useSource('asks', readers, personal)
   const approvals = useSource('approvals', readers, personal)
   const gate = useSource('gate', readers, personal)
-  const sources = { asks, approvals, gate }
-  const rows = useMemo(() => [...asks.page?.rows ?? [], ...approvals.page?.rows ?? [], ...gate.page?.rows ?? []],
-    [asks.page, approvals.page, gate.page])
-  const epoch = currentSessionEpoch()
+  const history = useSource('history', readers, personal, settled)
+  const sources = { asks, approvals, gate, history }
+  const rows = useMemo(() => [...asks.page?.rows ?? [], ...gate.page?.rows ?? [],
+    ...history.page?.rows ?? [], ...approvals.page?.rows.filter(row => !settled.has(row.id)) ?? []],
+    [asks.page, approvals.page, gate.page, history.page, settled])
   const [feedback, setFeedback] = useState<Receipt | null>(null)
   const [sending, setSending] = useState<string | null>(null)
   // Drafts only live for this observer and ownership scope. A filter or
@@ -195,7 +239,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     })
   }
   const locked = useRef(false)
-  const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper)
+  const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper) && !settled.has(row.id)
     && (row.decision.kind === 'gate'
       ? row.decision.inputSource !== null && canManageWorkspaceContent(authSession.peek())
       : canWriteWorkspaceContent(authSession.peek()))
@@ -217,7 +261,8 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     })
     setSending(null)
     setFeedback({ ...result, message: `${row.keeper} · ${row.operation} — ${result.message}` })
-    read.retry.current()
+    read.refresh.current()
+    if (row.source === 'approvals') history.refresh.current()
     resourceCache.invalidateTopic(topics[row.source][0]!)
     // Shell Gate refreshes read the entire workspace, including unrelated requests.
     if (row.source === 'gate') return
@@ -226,11 +271,11 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   }
   const reads = Object.values(sources)
   return {
-    rows, reads, submit, sending, canWrite, feedback, drafts, answer, gateReason, setGateReason,
+    personal, history, rows, reads, submit, sending, canWrite, feedback, drafts, answer, gateReason, setGateReason,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),
     incomplete: reads.some(r => r.page?.issue),
-    refresh: () => reads.forEach(r => r.retry.current()),
+    refresh: () => reads.forEach(r => r.refresh.current()),
     fresh: (row: TimelineDecision) => !sources[row.source].pending && sources[row.source].current(row),
   }
 }

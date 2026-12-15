@@ -42,7 +42,11 @@ let judge_lane_json () =
 
 type scope =
   | Workspace
-  | Selected of { keepers : string list; include_input : bool }
+  | Selected of
+      { keepers : string list
+      ; include_input : bool
+      ; principal : (string -> string option) option
+      }
 
 let hitl_status_json ~base_path ~scope =
   let mode json =
@@ -93,11 +97,25 @@ let recent_resolved_page_json (history : Keeper_approval.Audit.resolved_history)
 
 module Names = Set.Make (String)
 
+(* The producer owns the identity envelope. Never guess a service from an
+   argument, from the approval summary, or from an opaque Gate operation. *)
+let pending_identity (entry : Keeper_approval_queue_rules_types.pending_approval) =
+  if not (String.equal entry.tool_name Keeper_identity_gate.gate_operation) then None
+  else
+    match Keeper_identity_gate.replay_of_gate_input entry.input with
+    | Error _ -> None
+    | Ok call ->
+      External_activity.gate_identity ~keeper:entry.keeper_name ~approval_id:entry.id
+        ~provider_id:call.provider_id ~remote_name:call.remote_name
+;;
+
 let queue_items ~base_path ~scope =
   match scope with
-  | Workspace -> Keeper_approval_queue.list_pending_dashboard_json_for_workspace ~base_path
-  | Selected { keepers = []; include_input = _ } -> Ok []
-  | Selected { keepers; include_input } ->
+  | Workspace ->
+    Keeper_approval_queue.list_pending_dashboard_json_for_workspace ~base_path
+    |> Result.map (fun rows -> rows, [])
+  | Selected { keepers = []; _ } -> Ok ([], [])
+  | Selected { keepers; include_input; principal } ->
     let names = Names.of_list keepers in
     let unavailable : Keeper_approval_queue_result.storage_error =
       { path = "approval queue"; reason = "unavailable" }
@@ -105,14 +123,33 @@ let queue_items ~base_path ~scope =
     (match Keeper_approval_queue.pending_entries_snapshot_for_workspace ~base_path with
      | Error _ | Ok { read_errors = _ :: _; _ } -> Error unavailable
      | Ok { entries; read_errors = []; _ } ->
-       Ok
-         (List.filter_map
-            (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-              if Names.mem entry.keeper_name names
-              then Some (`Assoc (Keeper_approval_queue_projection.pending_entry_json_fields
-                                   ~include_input entry))
-              else None)
-            entries))
+       let visible =
+         List.filter (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+           Names.mem entry.keeper_name names) entries
+       in
+       let rows = List.map (fun entry ->
+         `Assoc (Keeper_approval_queue_projection.pending_entry_json_fields ~include_input entry))
+           visible
+       in
+       let identities = match principal with
+         | None -> []
+         | Some _ -> List.filter_map pending_identity visible
+       in
+       Ok (rows, identities))
+;;
+
+let resolved_identities ~base_path ~principal rows =
+  let ( let* ) = Option.bind in
+  let request json =
+    let* tool = Safe_ops.json_string_opt "tool_name" json in
+    if not (String.equal tool Keeper_identity_gate.gate_operation) then None
+    else (
+      let* name = Safe_ops.json_string_opt "keeper_name" json in
+      let* id = Safe_ops.json_string_opt "id" json in
+      let* principal = principal name in
+      Some (External_activity.Keeper { name; principal }, id))
+  in
+  External_activity.gate_identities ~base_path (List.filter_map request rows)
 ;;
 
 let rules_json ~base_path ~scope =
@@ -129,12 +166,12 @@ let rules_json ~base_path ~scope =
 ;;
 
 let gate_json ~scope ~base_path ~limit ~window_minutes =
-  let approval_queue, approval_queue_state =
+  let approval_queue, approval_queue_state, pending =
     match queue_items ~base_path ~scope with
-    | Ok items ->
-      `List items, Keeper_approval_queue_result.approval_queue_ready_state_json
+    | Ok (items, pending) ->
+      `List items, Keeper_approval_queue_result.approval_queue_ready_state_json, pending
     | Error error ->
-      `Null, Keeper_approval_queue_result.approval_queue_unavailable_state_json error
+      `Null, Keeper_approval_queue_result.approval_queue_unavailable_state_json error, []
   in
   (* NDT-OK: HTTP observation boundary; captured once for the pure projection,
      matching [Keeper_gate_tool_events.read]. *)
@@ -143,7 +180,7 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
     match scope with
     | Workspace ->
       Keeper_approval.Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
-    | Selected { keepers; include_input = _ } ->
+    | Selected { keepers; _ } ->
       Keeper_approval.Audit.list_recent_resolved_for_keepers
         ~base_path ~now_ts ~keepers ~limit ~window_minutes
   in
@@ -168,8 +205,18 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
           ] )
   in
   let approval_rules, approval_rules_state = rules_json ~base_path ~scope in
+  let operations =
+    match scope with
+    | Workspace | Selected { principal = None; _ } -> []
+    | Selected { principal = Some principal; _ } ->
+      let recorded = match recent with
+        | Ok history -> resolved_identities ~base_path ~principal history.resolved_rows
+        | Error _ -> []
+      in
+      [ "identity_operations", `List (pending @ recorded) ]
+  in
   `Assoc
-    [ "generated_at", `String (Masc_domain.now_iso ())
+    (operations @ [ "generated_at", `String (Masc_domain.now_iso ())
     ; ( "note"
       , `String
           "External effects use exact Always Allowed, Auto Judge, or nonblocking human HITL." )
@@ -181,11 +228,11 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
     ; "approval_rules", approval_rules
     ; "approval_rules_state", approval_rules_state
     ; "hitl", hitl_status_json ~base_path ~scope
-    ]
+    ])
 ;;
 
 let dashboard_json = gate_json ~scope:Workspace
 
-let scoped_json ~base_path ~keepers ~include_input ~limit ~window_minutes =
-  gate_json ~scope:(Selected { keepers; include_input }) ~base_path ~limit ~window_minutes
+let scoped_json ~base_path ~keepers ~include_input ~principal ~limit ~window_minutes =
+  gate_json ~scope:(Selected { keepers; include_input; principal }) ~base_path ~limit ~window_minutes
 ;;

@@ -1,5 +1,14 @@
 module A = External_activity
 
+type payload =
+  | Traffic of A.event
+  | Gate_identity of { provider_id : string; remote_name : string }
+  | Settlement of {
+      tool : string;
+      asked_at : float;
+      outcome : Keeper_chat_events.approval_settlement;
+    }
+
 type observation = {
   base_path : string;
   owner : A.owner;
@@ -7,11 +16,24 @@ type observation = {
   at : float;
   receipt_id : string option;
   detail : A.detail_code option;
-  event : A.event;
+  event : payload;
 }
 
 let write { base_path; owner; key; at; receipt_id; detail; event } =
-  A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail event
+  match event with
+  | Traffic event -> A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail event
+  | Gate_identity { provider_id; remote_name } ->
+    (* Auto-resolution may already have published its Gate event. Refresh
+       that same projection once its service label is actually readable. *)
+    if A.observe_gate_identity ~base_path ~owner ~approval_id:key ~provider_id ~remote_name
+    then Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Gate
+  | Settlement { tool; asked_at; outcome } ->
+    A.observe_settlement ~base_path ~owner ~approval_id:key ~tool ~asked_at ~at outcome;
+    (* Registry removal can race ahead of the asynchronous write. Readers
+       can now refresh the recorded outcome as well as the wait list. *)
+    (match owner with
+     | Keeper { name; _ } -> Keeper_tool_approval_broadcast.waits_changed ~keeper_name:name
+     | Installation -> ())
 
 let sink = Atomic.make write
 
@@ -72,18 +94,38 @@ let post_channel service ~channel_id continuation =
 let reply_key ~operation_id ~first_seq =
   Yojson.Safe.to_string (`List [`String operation_id; `Int first_seq])
 
-let chat ~base_path ~keeper ?room ?key channel =
-  let owner = match A.keeper keeper with
+let owner_of keeper =
+  match A.keeper keeper with
     | result -> result
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception _ -> None in
+    | exception _ -> None
+
+let gate_identity ~base_path ~keeper ~provider_id ~remote_name =
+  let owner = owner_of keeper in
+  fun ~approval_id ->
+    Option.iter (fun owner ->
+      observe (fun () ->
+        { base_path; owner; key = approval_id; at = Time_compat.now ();
+          receipt_id = None; detail = None;
+          event = Gate_identity { provider_id; remote_name } })) owner
+
+let decision ~base_path ~keeper ~approval_id ~tool =
+  let owner = owner_of keeper in
+  fun ~asked_at ~at outcome ->
+    Option.iter (fun owner ->
+      observe (fun () ->
+        { base_path; owner; key = approval_id; at; receipt_id = None; detail = None;
+          event = Settlement { tool; asked_at; outcome } })) owner
+
+let chat ~base_path ~keeper ?room ?key channel =
+  let owner = owner_of keeper in
   fun interaction ->
     Option.iter (fun owner ->
       observe (fun () ->
         let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in
         { base_path; owner; key; at = Time_compat.now ();
           receipt_id = None; detail = None;
-          event = A.Chat { channel; room; interaction } })) owner
+          event = Traffic (A.Chat { channel; room; interaction }) })) owner
 
 let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
     ?receipt_id ?detail delivery =
@@ -94,4 +136,4 @@ let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
     let installation = connection.installation_id and binding = connection.binding_id in
     let key = Yojson.Safe.to_string (`List [`String installation; `String binding; `String key]) in
     { base_path; owner; key; at; receipt_id; detail;
-      event = A.Webhook { installation; binding; delivery } })
+      event = Traffic (A.Webhook { installation; binding; delivery }) })

@@ -245,9 +245,9 @@ let gate_page_bounds request =
   limit, window_minutes
 ;;
 
-let scoped_gate_http_json request ~base_path ~keepers ~include_input =
+let scoped_gate_http_json request ~base_path ~keepers ~include_input ~principal =
   let limit, window_minutes = gate_page_bounds request in
-  Dashboard_gate.scoped_json ~base_path ~keepers ~include_input ~limit ~window_minutes
+  Dashboard_gate.scoped_json ~base_path ~keepers ~include_input ~principal ~limit ~window_minutes
 ;;
 
 let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payload =

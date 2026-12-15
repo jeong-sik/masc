@@ -30,3 +30,14 @@ val webhook :
   key:string -> at:float ->
   ?receipt_id:string -> ?detail:External_activity.detail_code ->
   External_activity.webhook -> unit
+
+val decision :
+  base_path:string -> keeper:string -> approval_id:string -> tool:string ->
+  (asked_at:float -> at:float -> Keeper_chat_events.approval_settlement -> unit)
+(** Capture the private principal when the question is made. Only a published
+    settlement can create a decision, including timeouts and cancellations. *)
+
+val gate_identity :
+  base_path:string -> keeper:string -> provider_id:string -> remote_name:string ->
+  (approval_id:string -> unit)
+(** Bind the owner before an identity call. Observe only a deferred Gate ID. *)

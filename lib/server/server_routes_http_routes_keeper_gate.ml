@@ -324,9 +324,13 @@ let read_gate view state request reqd =
       let keepers =
         List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper) names
       in
+      let principal = match view with
+        | Dashboard -> None
+        | Personal | Operators -> Some (Lane_webhook_grant.subject_in ~state:authz)
+      in
       Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
-        (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers ~include_input:can_resolve)
+        (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers ~include_input:can_resolve ~principal)
         reqd
     in
     let owned () = scoped (Access.owned_keeper_names ~state:authz caller) in

@@ -80,7 +80,9 @@ let with_activity_scope scope request reqd use =
       | (Personal | Workspace), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
           denied ()
 
-let activity scope state _actor request reqd =
+type activity_kind = Traffic | Tool_decisions
+
+let activity scope kind state _actor request reqd =
   let module A = External_activity in
   let module Access = Server_auth_context in
   let bad_cursor () = failure request reqd `Bad_request "invalid activity cursor" in
@@ -95,7 +97,10 @@ let activity scope state _actor request reqd =
             |> Option.map (fun principal -> A.Keeper { name; principal })) in
         let readers = match scope with Workspace -> A.Installation :: readers | Personal -> readers in
         let base_path = (Mcp_server.workspace_config state).base_path in
-        match A.page_with_visibility ~webhooks ~base_path ~readers ~before with
+        let page = match kind with
+          | Traffic -> A.page_with_visibility ~webhooks ~base_path ~readers ~before
+          | Tool_decisions -> A.settlements ~base_path ~readers ~before in
+        match page with
         | Ok json -> reply request reqd `OK json
         | Error Invalid_cursor -> bad_cursor ()
         | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
@@ -103,7 +108,7 @@ let activity scope state _actor request reqd =
         | [] -> read (Option.value webhooks ~default:A.All) before
         | ("before", [id]) :: rest when id <> "" && Option.is_none before ->
             parse (Some id) webhooks rest
-        | ("webhooks", [mode]) :: rest when Option.is_none webhooks ->
+        | ("webhooks", [mode]) :: rest when kind = Traffic && Option.is_none webhooks ->
             (match mode with
              | "all" -> parse before (Some A.All) rest
              | "problems" -> parse before (Some A.Problems) rest
@@ -111,6 +116,46 @@ let activity scope state _actor request reqd =
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
       parse None None (Uri.query (Uri.of_string request.Httpun.Request.target)))
+
+(* Fetch only on explicit expansion. The canonical fold resolves competing
+   answers. Never echo free text, a responder's identity or a session id. *)
+let answer_selection (answer : Keeper_ask.answer) =
+  let kind, choices = match answer.response with
+    | Chose { choice_ids } -> "chose", choice_ids
+    | Wrote _ -> "wrote", []
+    | Skipped -> "skipped", [] in
+  `Assoc [ "question_id", `String answer.question_id; "kind", `String kind;
+           "choice_ids", `List (List.map (fun id -> `String id) choices) ]
+
+let answer scope state _actor request reqd =
+  with_activity_scope scope request reqd (fun authz caller names ->
+    let unavailable () = failure request reqd `Not_found "recorded answer unavailable" in
+    match Uri.query (Uri.of_string request.Httpun.Request.target) with
+    | [ "keeper", [keeper_name]; "ask", [id] ]
+    | [ "ask", [id]; "keeper", [keeper_name] ]
+      when Keeper_config.validate_name keeper_name && String.trim id <> "" ->
+      if not (List.mem keeper_name names &&
+              Server_auth_context.can_read_keeper_private ~state:authz caller ~keeper:keeper_name)
+      then failure request reqd `Forbidden "activity scope unavailable"
+      else
+        let base_path = (Mcp_server.workspace_config state).base_path in
+        let snapshot = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_ask_store.rows_result ~base_path ~keeper_name) in
+        (match snapshot with
+         | Error _ -> failure request reqd `Service_unavailable "answer history unavailable"
+         | Ok Missing_log -> unavailable ()
+         | Ok (Stored_rows rows) ->
+           match List.assoc_opt id rows with
+           | None | Some (_, (Keeper_ask.Open | Keeper_ask.Withdrawn_because _)) ->
+             unavailable ()
+           | Some (ask, Keeper_ask.Answered_by { answers; answered_at; _ }) ->
+             if String.equal ask.keeper_name keeper_name && String.equal ask.ask_id id then
+               reply request reqd `OK
+                 (`Assoc [ "keeper", `String keeper_name; "ask_id", `String id;
+                           "asked_at", `Float ask.asked_at; "answered_at", `Float answered_at;
+                           "selections", `List (List.map answer_selection answers) ])
+             else unavailable ())
+    | _ -> failure request reqd `Bad_request "expected one keeper and one ask")
 
 (* An explicit projection. No raw arguments, execution references, output,
    file targets or diagnostic text, even if the tool log gains more fields. *)
@@ -792,9 +837,17 @@ let register_remote_webhook state _actor request reqd =
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
-       "/api/v1/external-activity" (activity Workspace)
+       "/api/v1/external-activity" (activity Workspace Traffic)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
-       "/api/v1/external-activity/mine" (activity Personal)
+       "/api/v1/external-activity/mine" (activity Personal Traffic)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/external-activity/decisions" (activity Workspace Tool_decisions)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine/decisions" (activity Personal Tool_decisions)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/external-activity/answer" (answer Workspace)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine/answer" (answer Personal)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
        "/api/v1/external-activity/mine/calls" personal_calls
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)

@@ -314,16 +314,16 @@ const memberCardKey = (groupId: string, name: string) => `${groupId}:${name}`
 /** The key of the status card of a Keeper on the 개인 Keeper card. A group id is a slug, so no member key starts with `@`. */
 const directCardKey = (name: string) => `@${name}`
 
-/** The Keepers the cables send from or deliver to by name, in cable order, with repeats. */
-/** A template's tile, drawn like an installed patch's: the cover the template
- *  names, or else the one its text points to. */
-function templateTile(patch: PatchbayPatch, seed: string, size: LaneHeadSize) {
+/** A template's tile, drawn with the inputs the rack head uses once the template opens as a patch: the
+ *  cover the template names, or else the one its text points to. */
+function templateTile(patch: PatchbayPatch, size: LaneHeadSize) {
   const identity = resolvePatchIdentity(patch, [])
   return html`
     <${LaneHeadTile}
       archetype=${identity.archetype}
       topic=${identity.topic}
-      seed=${seed}
+      theme=${identity.autoTheme}
+      seed=${`${patch.id}::${patch.name}`}
       cover=${identity.cover ?? identity.autoTheme}
       size=${size}
       alt=""
@@ -339,6 +339,7 @@ function archetypeBadge(patch: PatchbayPatch) {
     : html`<span className="pb-pop-badge" data-archetype=${archetype}>${LANE_ARCHETYPE_META[archetype].label}</span>`
 }
 
+/** The Keepers the cables send from or deliver to by name, in cable order, with repeats. */
 function keepersWiredBy(cables: readonly PatchbayCable[]): readonly string[] {
   const names: string[] = []
   for (const c of cables) {
@@ -5482,7 +5483,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
                           onClick=${() => { close(); handleOpenTemplate(template) }}
                         >
-                          ${templateTile(template.patch, template.templateId, 'thumb')}
+                          ${templateTile(template.patch, 'thumb')}
                           <span className="pb-pop-preset-copy">
                             <span className="pb-pop-title-row">
                               <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
@@ -5513,7 +5514,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                               data-selected=${activePresetId === preset.id ? 'true' : 'false'}
                               onClick=${() => { close(); handleTogglePreset(preset) }}
                             >
-                              ${templateTile(preset.patch, preset.id, 'thumb')}
+                              ${templateTile(preset.patch, 'thumb')}
                               <span className="pb-pop-preset-copy">
                                 <span className="pb-pop-title-row">
                                   <span className="pb-pop-title">${preset.shortLabel}</span>
@@ -6015,7 +6016,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           >
             <header className="pb-sheet-head">
               <div className="pb-sheet-head-lead">
-                ${templateTile(activePreset.patch, activePreset.id, 'flagship')}
+                ${templateTile(activePreset.patch, 'flagship')}
                 <div>
                   <div className="pb-sheet-title-row">
                     <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>

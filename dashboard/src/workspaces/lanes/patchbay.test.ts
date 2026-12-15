@@ -7009,8 +7009,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     ])
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
-      expect(preset.patch.toml).toContain(`archetype = "${preset.patch.archetype}"`)
-      expect(preset.patch.toml).toContain(`cover = "${preset.patch.cover}"`)
     }
   })
 

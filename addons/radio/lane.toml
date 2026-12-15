@@ -18,6 +18,7 @@ export = [
   "radio_speak",
   "radio_studio_cue",
   "radio_studio_turn",
+  "radio_studio_review",
   "radio_scripts",
   "radio_script_review",
   "radio_script_redispatch",

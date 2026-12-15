@@ -11,13 +11,10 @@ from typing import TYPE_CHECKING
 from inputs import Refusal, fields, require_bool, require_enum, require_int
 from models import SignalKind, identity, plain, slug, spoken, token
 from patchbay_signal import event_id
+from studio_editor import MAX_WIRE_INT, Assignment, Review, StudioEditor, Verdict
 
 if TYPE_CHECKING:
     from air import AirEngine
-
-
-# This limit travels through the Keeper schema validator and JSON in the browser.
-MAX_WIRE_INT = 2**53 - 1
 
 
 def _copies_direction(text: str, directions: tuple[str | None, ...]) -> bool:
@@ -38,6 +35,7 @@ class Continuation(StrEnum):
 
 
 class Dispatch(StrEnum):
+    OPERATOR = "operator"
     PENDING = "pending"
     RETAINED = "retained"
     FAILED = "failed"
@@ -48,6 +46,7 @@ class Operation(StrEnum):
     STATUS = "status"
     START = "start"
     INVITE = "invite"
+    FOLLOW_UP = "follow_up"
     STOP = "stop"
     CLEAR = "clear"
 
@@ -59,6 +58,7 @@ class StudioDesk:
         self.air = air
         self.store = air.store
         self.db = self.store.db
+        self.editor = StudioEditor(self.db)
         self.installation = installation
         self.page_size = page_size
 
@@ -77,12 +77,13 @@ class StudioDesk:
         # Patchbay chooses the recipient after dispatch. Bind the invitation
         # to all speaker directions without persisting private text or tying
         # completed takes to later voice settings.
-        return identity(self._wiring(), {
+        return identity(self._wiring(), self.editor.plan(), {
             name: profile.direction for name, profile in self.air.config.station.speech.items() if profile.direction
         })
 
     def _revision(self, row):
-        return identity(row["nonce"], self._wiring(), {name: asdict(port) for name, port in self._ports().items()})
+        return identity(row["nonce"], self._wiring(), self.editor.plan(),
+                        {name: asdict(port) for name, port in self._ports().items()})
 
     def _roles(self, args):
         after = slug(args["after_role"], "role cursor") if "after_role" in args else None
@@ -94,25 +95,31 @@ class StudioDesk:
             raise Refusal("studio_output_missing", "Install the configured studio output before inviting this role")
         return port
 
+    def _same_wiring(self, row) -> bool:
+        return (self.editor.plan() is not None and row["wiring"] == self._invitation_wiring()
+                and not self.air.config.last_error)
+
     def current(self, delivery: str) -> bool:
         row = self._row()
-        return bool(row["delivery_id"] == delivery and row["wiring"] == self._invitation_wiring()
-                    and not self.air.config.last_error)
+        return bool(delivery and row["delivery_id"] == delivery and self._same_wiring(row))
 
     def _pending(self, row):
         delivery = row["delivery_id"]
-        if not delivery:
+        if not row["role"]:
             return None
         signal = self.db.execute("SELECT delivered_at,terminal_error FROM signals WHERE id=?", (delivery,)).fetchone()
-        if not self.current(delivery):
+        if not self._same_wiring(row):
             state = Dispatch.CHANGED
+        elif not delivery:
+            state = Dispatch.OPERATOR
         elif not signal or signal["terminal_error"]:
             state = Dispatch.FAILED
         elif signal["delivered_at"] is not None:
             state = Dispatch.RETAINED
         else:
             state = Dispatch.PENDING
-        return {"role": row["role"], "delivery_id": delivery, "state": state}
+        assignment, _ = self.editor.current()
+        return {"role": row["role"], "delivery_id": delivery, "state": state, "task": assignment}
 
     def _history(self, args):
         before = require_int(args["before"], "before", minimum=1, maximum=MAX_WIRE_INT) if "before" in args else None
@@ -129,7 +136,10 @@ class StudioDesk:
 
     def _status(self, args):
         row = self._row()
+        before = (require_int(args["before_review"], "before_review", minimum=1, maximum=MAX_WIRE_INT)
+                  if "before_review" in args else None)
         return {
+            "review": self.editor.plan(), **self.editor.log(before, self.page_size),
             "revision": self._revision(row), "studio_id": row["studio_id"], "topic": row["topic"],
             "handoff": bool(row["handoff"]), "pending": self._pending(row), **self._history(args),
             "next_after_role": None,
@@ -160,10 +170,29 @@ class StudioDesk:
             (nonce, name, delivery, event_id(self.installation, port.binding, delivery), self._invitation_wiring()),
         )
 
+    def _follow_up(self, role):
+        if self.editor.plan()["auto_followup"]:
+            self._invite(role)
+        else:
+            # The reviewer's event is already retired. Store the exact assignment
+            # without queuing a signal or opening another recipient grant.
+            self.db.execute("UPDATE radio_studio SET role=?,wiring=? WHERE desk=1",
+                            (role, self._invitation_wiring()))
+
+    def _release(self, row, args):
+        fields(args, ("action", "revision"))
+        pending = self._pending(row)
+        if not pending or pending["state"] != Dispatch.OPERATOR or pending["task"] not in (
+            Assignment.REVISE, Assignment.REDIRECT
+        ):
+            raise Refusal("studio_no_followup", "Read the current request before sending it")
+        self.db.execute("UPDATE radio_studio SET studio_id=? WHERE desk=1", (secrets.token_hex(),))
+        self._invite(row["role"])
+
     def operate(self, args, mark_effect):
         op = Operation(require_enum(args["action"], "action", set(Operation)))
         if op == Operation.STATUS:
-            fields(args, ("action",), ("before", "after_role"))
+            fields(args, ("action",), ("before", "after_role", "before_review"))
             return self._status(args)
 
         with self.store.transaction():
@@ -175,14 +204,18 @@ class StudioDesk:
                 if token(args["studio_id"]) != row["studio_id"]:
                     raise Refusal("studio_changed", "This rehearsal has been cleared")
                 self._retire(row)
+                self.editor.stop()
                 self.db.execute("UPDATE radio_studio SET handoff=0 WHERE desk=1")
             else:
                 if token(args.get("revision")) != self._revision(row):
                     raise Refusal("studio_changed", "Read the current rehearsal before changing it")
-                if row["delivery_id"]:
+                if op == Operation.FOLLOW_UP:
+                    self._release(row, args)
+                elif row["role"]:
                     raise Refusal("studio_busy", "Stop the current invitation before making changes")
-                if op == Operation.CLEAR:
+                elif op == Operation.CLEAR:
                     fields(args, ("action", "revision"))
+                    self.editor.clear()
                     self.db.execute("DELETE FROM radio_studio_turns")
                     self.db.execute(
                         "UPDATE radio_studio SET nonce=?,studio_id=NULL,topic=NULL,handoff=0 WHERE desk=1",
@@ -192,9 +225,10 @@ class StudioDesk:
                     required = ("action", "revision", "role")
                     handoff = require_bool(args.get("handoff", False), "handoff")
                     if op == Operation.START:
-                        fields(args, (*required, "topic"), ("handoff",))
+                        fields(args, (*required, "topic", "review"), ("handoff",))
                         if row["studio_id"]:
                             raise Refusal("studio_busy", "Clear the existing rehearsal before starting another")
+                        self.editor.begin(args["review"])
                         self.db.execute(
                             "UPDATE radio_studio SET topic=? WHERE desk=1", (spoken(args["topic"], 600),)
                         )
@@ -202,6 +236,11 @@ class StudioDesk:
                         fields(args, required, ("handoff",))
                         if not row["studio_id"]:
                             raise Refusal("studio_empty", "Start a rehearsal first")
+                    review_role = self.editor.role()
+                    if review_role is not None:
+                        self._port(review_role)
+                        if args["role"] == review_role:
+                            raise Refusal("studio_editor_reserved", "Select a contributor other than the review role")
                     # The stop handle follows automatic handoffs only. A delayed
                     # stop from before this manual invitation cannot cancel it.
                     self.db.execute("UPDATE radio_studio SET studio_id=?,handoff=? WHERE desk=1",
@@ -214,11 +253,16 @@ class StudioDesk:
         """Resolve consented words for a single preview, on the worker loop before accepting it."""
         fields(ref, ("revision", "turn_id"))
         row = self._row()
-        if not row["studio_id"] or row["delivery_id"] or token(ref["revision"]) != self._revision(row):
+        if not row["studio_id"] or row["role"] or token(ref["revision"]) != self._revision(row):
             raise Refusal("studio_changed", "Read the settled rehearsal before auditioning it")
+        review_role = self.editor.role()
         turn = self.db.execute(
-            "SELECT text,backchannel FROM radio_studio_turns WHERE id=? AND decision=?",
-            (require_int(ref["turn_id"], "turn_id", minimum=1, maximum=MAX_WIRE_INT), Decision.SPEAK),
+            """SELECT t.text,t.backchannel FROM radio_studio_turns t
+               LEFT JOIN radio_studio_proposals p ON p.turn_id=t.id
+               WHERE t.id=? AND t.decision=? AND (? IS NULL OR
+                   (p.verdict=? AND p.reviewer IS NOT NULL AND p.reviewer<>t.actor))""",
+            (require_int(ref["turn_id"], "turn_id", minimum=1, maximum=MAX_WIRE_INT),
+             Decision.SPEAK, review_role, Verdict.APPROVE),
         ).fetchone()
         if not turn or (backchannel and not turn["backchannel"]):
             raise Refusal("studio_no_audio", "This turn has no such recording to preview")
@@ -236,21 +280,63 @@ class StudioDesk:
         ).fetchone()
         return bool(previous and previous["decision"] == Decision.SPEAK and previous["actor"] != actor)
 
+    def _listen(self, proposal):
+        """Show the editor what listeners would hear in sequence, including across silent notes."""
+        previous = self.db.execute(
+            "SELECT role,actor,text FROM radio_studio_turns WHERE decision=? ORDER BY id DESC LIMIT 1",
+            (Decision.SPEAK,),
+        ).fetchone()
+
+        def line(item):
+            port = self._ports().get(item["role"])
+            return {"actor": item["actor"], "role": item["role"], "label": port.label if port else None,
+                    "text": item["text"]}
+
+        return {"last_accepted_speech": line(previous) if previous else None,
+                "proposed_speech": line(proposal) if Decision(proposal["decision"]) == Decision.SPEAK else None}
+
     def cue(self, actor, grant, args):
         row = self._authorize(grant)
         port = self._port(row["role"])
-        speech = self.air.config.station.speech.get(actor)
+        assignment, proposal = self.editor.current()
+        review_role = self.editor.role()
+        previous_feedback = editor_request = None
+        if assignment == Assignment.REVIEW:
+            self.editor.independent(actor, proposal)
+            previous_feedback, editor_request = self.editor.review_context(row["topic"], proposal)
+        elif assignment == Assignment.REDIRECT:
+            editor_request = self.editor.request(row["topic"], proposal["redirect_turn_id"])
+            proposal = None
+        if proposal is not None:
+            target = proposal["next_role"]
+            proposal["continuation"] = Continuation.INVITE if target is not None else Continuation.FINISH
+            proposal["next_role_label"] = self._port(target).label if target is not None else None
+        speech = self.air.config.station.speech.get(actor) if assignment != Assignment.REVIEW else None
         return {
+            "task": assignment, "proposal": proposal, "editor_request": editor_request,
+            "previous_feedback": previous_feedback,
             "topic": row["topic"], "role": row["role"], "label": port.label,
-            "actor": actor, "can_backchannel": self._can_backchannel(actor),
+            "actor": actor, "can_backchannel": assignment != Assignment.REVIEW and self._can_backchannel(actor),
             "direction": port.direction, "my_speech": speech.directions() if speech else {},
             "handoff": bool(row["handoff"]),
             "next_after_role": None,
             "next_roles": [{"role": name, "label": target.label}
                            for name, target in self._roles(args)
-                           if row["handoff"] and target.binding in self.air.wired_outputs],
+                           if row["handoff"] and name != review_role and target.binding in self.air.wired_outputs
+                           and (assignment != Assignment.REVIEW or name != proposal["role"])],
             **self._history(args),
+            "listening_order": self._listen(proposal) if assignment == Assignment.REVIEW else None,
         }
+
+    def _check_private(self, row, actor, text, cue=None):
+        speech = self.air.config.station.speech.get(actor)
+        directions = (self._port(row["role"]).direction, speech.direction if speech else None)
+        if _copies_direction(text, directions) or (cue and _copies_direction(cue["text"], directions)):
+            raise Refusal(
+                "studio_direction",
+                "Private direction copied verbatim. This invitation is still open. "
+                "Use your own words and the same webhook_event_id.",
+            )
 
     def turn(self, actor, grant, args, mark_effect):
         decision = Decision(require_enum(args["decision"], "decision", set(Decision)))
@@ -258,6 +344,10 @@ class StudioDesk:
         required = ("webhook_event_id", "decision", "continuation")
         with self.store.transaction():
             row = self._authorize(grant)
+            assignment, previous = self.editor.current()
+            if assignment == Assignment.REVIEW:
+                raise Refusal("studio_review_required", "Review the pending contribution with radio_studio_review")
+            review_role = self.editor.role()
             following = None
             if continuation == Continuation.INVITE:
                 if not row["handoff"]:
@@ -265,6 +355,8 @@ class StudioDesk:
                 if "next_role" not in args:
                     raise Refusal("invalid_fields", "Invite requires next_role from the cue. To stop, use finish.")
                 following = args["next_role"]
+                if review_role is not None and following == review_role:
+                    raise Refusal("studio_editor_reserved", "The review role cannot take a speaking turn")
                 self._port(following)
                 required += ("next_role",)
 
@@ -289,22 +381,54 @@ class StudioDesk:
             # Keep the invitation open for the recipient. Production directions
             # may describe a voice, but they are not dialogue or a shared note.
             if text is not None:
-                speech = self.air.config.station.speech.get(actor)
-                directions = (self._port(row["role"]).direction, speech.direction if speech else None)
-                if _copies_direction(text, directions) or (cue and _copies_direction(cue["text"], directions)):
-                    raise Refusal(
-                        "studio_direction",
-                        "Private direction copied verbatim. This invitation is still open. "
-                        "Respond to the topic in your own words or pass using the same webhook_event_id.",
-                    )
+                self._check_private(row, actor, text, cue)
 
+            submission = {"role": row["role"], "actor": actor, "decision": decision,
+                          "text": text, "backchannel": cue, "next_role": following}
             self._retire(row)
-            self.db.execute(
-                """INSERT INTO radio_studio_turns(role,actor,decision,text,backchannel,next_role)
-                   VALUES(?,?,?,?,?,?)""",
-                (row["role"], actor, decision, text, json.dumps(cue, ensure_ascii=False) if cue else None, following),
-            )
-            if following is not None:
-                self._invite(following)
+            if review_role is not None:
+                candidate = self.editor.submit(submission, previous)
+                self._invite(review_role)
+                mark_effect()
+                return {"invitation_closed": True, "awaiting_review": candidate}
+            self._accept(submission)
             mark_effect()
         return {"invitation_closed": True, "decision": decision, "continuation": continuation, "next_role": following}
+
+    def _accept(self, contribution):
+        cue = contribution["backchannel"]
+        turn = self.db.execute(
+            """INSERT INTO radio_studio_turns(role,actor,decision,text,backchannel,next_role)
+               VALUES(?,?,?,?,?,?)""",
+            (contribution["role"], contribution["actor"], contribution["decision"], contribution["text"],
+             json.dumps(cue, ensure_ascii=False) if cue else None, contribution["next_role"]),
+        ).lastrowid
+        if contribution["next_role"] is not None:
+            self._invite(contribution["next_role"])
+        return turn
+
+    def review(self, actor, grant, args, mark_effect):
+        with self.store.transaction():
+            row = self._authorize(grant)
+            assignment, proposal = self.editor.current()
+            if assignment != Assignment.REVIEW or self.editor.role() != row["role"]:
+                raise Refusal("studio_not_review", "Only an active editorial invitation can review a proposal")
+            self.editor.independent(actor, proposal)
+            review = Review.read(proposal["id"], args)
+            self._check_private(row, actor, review.feedback)
+            if review.verdict == Verdict.REVISE and Decision(proposal["decision"]) == Decision.PASS:
+                raise Refusal("studio_declined", "A pass is final for its author. Approve, redirect or hold.")
+            if review.verdict == Verdict.REDIRECT:
+                if not row["handoff"] or review.redirect_role in (row["role"], proposal["role"]):
+                    raise Refusal("studio_redirect", "Choose an available different role or hold for the operator")
+                self._port(review.redirect_role)
+                self.editor.request(row["topic"], review.redirect_turn_id)
+            self._retire(row)
+            turn_id = self._accept(proposal) if review.verdict == Verdict.APPROVE else None
+            self.editor.record(actor, proposal["id"], review, turn_id)
+            if review.verdict == Verdict.REVISE:
+                self._follow_up(proposal["role"])
+            elif review.verdict == Verdict.REDIRECT:
+                self._follow_up(review.redirect_role)
+            mark_effect()
+        return {"invitation_closed": True, "proposal_id": proposal["id"], "verdict": review.verdict}

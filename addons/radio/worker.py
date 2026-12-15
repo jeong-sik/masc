@@ -78,8 +78,9 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
+from studio_editor import MAX_WIRE_INT, ReviewMode, Verdict as StudioVerdict
 from studio_desk import (
-    MAX_WIRE_INT, Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
+    Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
 )
 from shift_log import on_air_today, report as shift_report, standby_history
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
@@ -125,7 +126,7 @@ BREAK_NOTE = {
                    "what remains open, and why switch to music now? Explain if the panel is unavailable.",
 }
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
-STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn"}
+STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn", "radio_studio_review"}
 RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"} | STUDIO_RECIPIENT_TOOLS
 
 
@@ -141,20 +142,46 @@ STUDIO_WORDS = {**STR, "maxLength": 80}  # private radio_voices preview limit
 
 TOOL_SPECS = {
     "radio_studio": (
-        "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk.",
+        "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk. "
+        "Start requires review with mode independent, a reserved role and auto_followup, or explicit mode direct. "
+        "When pending.state is operator, send follow_up with the current revision or stop the invitation.",
         closed({"action": {"type": "string", "enum": list(StudioOperation)}, "studio_id": STR,
                 "revision": STR, "topic": {**STR, "maxLength": 600}, "role": STR, "handoff": BOOL,
-                "before": STUDIO_CURSOR, "after_role": STR}, ("action",)),
+                "review": closed({"mode": {**STR, "enum": list(ReviewMode)}, "role": STR,
+                                  "auto_followup": {**BOOL, "description": (
+                                      "Required for independent review. Send revision and redirect requests "
+                                      "automatically. False waits for the operator after each such decision.")}},
+                                 ("mode",)),
+                "before": STUDIO_CURSOR, "after_role": STR, "before_review": STUDIO_CURSOR}, ("action",)),
     ),
     "radio_studio_cue": (
         "Read a private rehearsal from the radio_studio_cue Patchbay wake with its webhook_event_id. "
         "Read the topic, your direction, your own speech preferences and the actual conversation. "
         "Use before for older turns and next_after_role as after_role for more roles. "
-        "Reply only with radio_studio_turn. Never send rehearsal material to air.",
+        "For task=review, call radio_studio_review. For contribute, revise or redirect, call radio_studio_turn. "
+        "Never send rehearsal material to air.",
         closed({"webhook_event_id": STR, "before": STUDIO_CURSOR, "after_role": STR}, ("webhook_event_id",)),
     ),
+    "radio_studio_review": (
+        "Only for a review cue. Compare the named speakers in listening_order. What would be lost "
+        "if the proposed line were removed? Consider the brief, accepted turns and previous feedback. "
+        "An invite is mid-conversation. The named role can only answer after approval. "
+        "For finish, check whether the brief is resolved. Approve the whole proposal, revise with feedback "
+        "to the author, redirect an unanswered question to a different offered role, or hold for the operator. "
+        "A pass cannot be revised. Only approval accepts the proposal. Do not write dialogue.",
+        closed({"webhook_event_id": STR, "proposal_id": STUDIO_CURSOR,
+                "feedback": {**STR, "maxLength": 600, "description": (
+                    "For approval explain what this turn adds or why it should be silent. For revise or hold "
+                    "give a reason. For redirect explain the handoff privately. Only the selected source is shared.")},
+                "verdict": {**STR, "enum": list(StudioVerdict)},
+                "redirect_role": {**STR, "description": "Only for redirect. Use a role from next_roles."},
+                "redirect_turn_id": {**STUDIO_CURSOR, "description": (
+                    "Only for redirect. Select an accepted speak turn ID. Omit to ask about the original topic.")}},
+               ("webhook_event_id", "proposal_id", "feedback", "verdict")),
+    ),
     "radio_studio_turn": (
-        "Answer the private cue once. Choose speak (up to 80 characters and consent=true), note "
+        "Answer a contribution once. On revise, read proposal.feedback. On redirect, read editor_request. "
+        "Choose speak (up to 80 characters and consent=true), note "
         "(a silent production contribution up to 600 characters), or pass without text. Separately "
         "choose continuation. To ask a role for an answer, invite it by ID. Finish when there is "
         "nothing left for another role. Only include backchannel when "
@@ -2075,6 +2102,8 @@ class RadioWorker:
             return self.air.studio.cue(actor, grant, args)
         if tool == "radio_studio_turn":
             return self.air.studio.turn(actor, grant, args, mark_effect)
+        if tool == "radio_studio_review":
+            return self.air.studio.review(actor, grant, args, mark_effect)
 
         if tool == "radio_scripts":
             return self.air.scripts.list(

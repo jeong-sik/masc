@@ -86,6 +86,13 @@ one_play_per_day = true
 선곡을 바꾸면 새 녹음에 대해 다시 허용해야 합니다.
 선택을 바꾸려면 `radio_script_revise`에 새 값과 원고 전문, 동의를 보내 다시 검수받습니다.
 
+일반 선곡에서 선택을 자꾸 빠뜨리면 `[station]`에 `require_station_music_choice = true`를
+설정하세요. 기본값은 꺼짐이고 `station_music = "on_failure"`에서만 작동합니다.
+새 곡을 검수에 맡기거나 재선곡할 때 `allow_station_music`을 정해야 합니다.
+다른 곡으로 이어도 되면 `true`, 해당 녹음을 지켜야 하면 `false`입니다. 생략하면
+`station_music_choice_required`를 돌려주고 검수 요청이나 곡 예약은 만들지 않습니다.
+신청곡에는 이 값을 생략합니다. 즉흥 문답과 이미 제출한 원고는 그대로 진행됩니다.
+
 같은 녹음을 재생할 수 없는 청취자에게만 안내 뒤 방송국 곡을 들려줍니다.
 원래 곡이 들리는 청취자의 소리와 다음 멘트 시각은 그대로입니다.
 음원 전송이 시작되면 같은 채널에서 그 원곡을 쓴 것으로 잡습니다.
@@ -352,7 +359,8 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
    답변이 끝나고 마이크가 돌아오면 진행자는 `radio_status(discussion=true)`의
    `channel.next_break.panel_song_intro`에서 현재 대담으로 곡을 소개할 수 있습니다.
    `suggested_call`은 선곡을 예약하지 않습니다. `radio_search`로 확인한 `track_id`, 직접 쓴
-   `text`와 `break_note`, 송출 동의를 추가합니다. 신청곡이면 `request_id`도 넣습니다.
+   `text`와 `break_note`, 송출 동의를 추가합니다. `required`에 `allow_station_music`이
+   있으면 대체 여부를 정하세요. 신청곡에는 이 값 대신 `request_id`를 넣습니다.
    “지금 듣겠습니다”라는 말은 패널에게 받은 답과 함께 곡 소개에 담아 검수를 한 번만 요청하세요.
    예를 들어 “손님이 먼저 일어나야 하나요?”에 “다 먹었으면요”라는 답이 왔다면
    “그럼 다 먹었는지 누가 알죠? 전 마지막 한 입 남겨 두고 얘기하는데요”처럼 실제로 걸리는 대목을 먼저 묻습니다.

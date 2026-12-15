@@ -976,6 +976,11 @@ class StationConfig:
     revision: str = ""
     calendar_editor: str | None = None
     news_editor: str | None = None
+    require_station_music_choice: bool = False
+
+    @property
+    def station_music_choice_required(self) -> bool:
+        return self.station_music == "on_failure" and self.require_station_music_choice
 
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -1362,7 +1367,7 @@ class StationConfig:
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds",
             "panel_followup_seconds", "panel_review_seconds",
             "review_repeated_questions",
-            "explicit_panel_turns", "review_prepared_replies",
+            "explicit_panel_turns", "review_prepared_replies", "require_station_music_choice",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
@@ -1454,6 +1459,9 @@ class StationConfig:
         station_music = st.get("station_music", True)
         if type(station_music) is not bool and station_music != "on_failure":
             raise ValueError('station_music must be a boolean or "on_failure"')
+        require_choice = st.get("require_station_music_choice", False)
+        if type(require_choice) is not bool:
+            raise ValueError("require_station_music_choice must be a boolean")
         prefer_auto_sources = st.get("prefer_auto_sources", False)
         if type(prefer_auto_sources) is not bool:
             raise ValueError("prefer_auto_sources must be a boolean")
@@ -1560,6 +1568,7 @@ class StationConfig:
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
             review_repeated_questions=review_repeats,
             explicit_panel_turns=explicit_panel_turns, review_prepared_replies=review_replies,
+            require_station_music_choice=require_choice,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
             song_cooldown_hours=cooldown, fallback_excerpt_cooldown_hours=excerpt_hours,
             repeat_break_music=repeat_break_music, recordings=recordings,
@@ -1580,6 +1589,8 @@ class StationConfig:
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
         snapshot = asdict(cfg)
+        if not require_choice:
+            snapshot.pop("require_station_music_choice")
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
         if excerpt_hours is None:

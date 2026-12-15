@@ -125,7 +125,9 @@ DELIVERY = {"type": "string", "enum": list(Delivery)}
 ALLOW_STATION_MUSIC = {
     **BOOL, "description": (
         "For an ordinary scripted song only, allow an announced station original for listeners who "
-        "cannot play this recording. Leave off for requests and comparisons. A wording edit keeps "
+        "cannot play this recording. Omit for requests. Use false for comparisons. When "
+        "channel.require_station_music_choice is set, choose true or false on new non-request "
+        "scripted picks and replacements. A wording edit keeps "
         "the choice. After reselect, opt in again for the new recording if appropriate."
     ),
 }
@@ -1113,16 +1115,21 @@ class RadioWorker:
                 and slot_end - now > HANDOVER_SECONDS
                 and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
                 and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)):
+            required = ["text", "track_id", "break_note", "consent"]
+            request_hint = "For a listener pick, add request_id."
+            if st.station_music_choice_required:
+                required.append("allow_station_music")
+                request_hint = "For a listener pick, supply request_id instead of allow_station_music."
             channel_break["panel_song_intro"] = {
                 "suggested_call": {
                     "tool": "radio_speak", "channel": ch.id,
                     "thread_id": exchange["thread_id"], "no_reply": True,
                     "delivery": Delivery.SCRIPTED, "queue_revision": revision,
                 },
-                "required": ["text", "track_id", "break_note", "consent"],
+                "required": required,
                 "guidance": "If you choose music, verify a recording with radio_search first. "
                             "Answer the guest and introduce the song in the same text. "
-                            "Only promise it in this paired introduction. For a listener pick, add request_id.",
+                            f"Only promise it in this paired introduction. {request_hint}",
             }
         status = {
             "queue_revision": revision,
@@ -1167,6 +1174,7 @@ class RadioWorker:
                 "review_repeated_questions": st.review_repeated_questions,
                 "explicit_panel_turns": st.explicit_panel_turns,
                 "review_prepared_replies": st.review_prepared_replies,
+                "require_station_music_choice": st.station_music_choice_required,
                 "active_shift": active_shift,
                 "next_break": channel_break,
                 "station_breaks_ready": calendar["ready"],
@@ -1247,6 +1255,7 @@ class RadioWorker:
             "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
             "script_delivery", "station_music", "prefer_auto_sources", "review_repeated_questions", "explicit_panel_turns",
             "review_prepared_replies", "next_break", "pending_request_count", "now_playing",
+            "require_station_music_choice",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
         focus["preparable_panelists"] = (
@@ -2015,6 +2024,7 @@ class RadioWorker:
                 "review_repeated_questions": st.review_repeated_questions,
                 "explicit_panel_turns": st.explicit_panel_turns,
                 "review_prepared_replies": st.review_prepared_replies,
+                "require_station_music_choice": st.station_music_choice_required,
                 "prefer_auto_sources": st.prefer_auto_sources,
                 "channels": [
                     {
@@ -2333,7 +2343,7 @@ class RadioWorker:
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
-                    break_note=break_note, allow_station_music=bool(allow_station_music),
+                    break_note=break_note, allow_station_music=allow_station_music,
                     queue_revision=revision,
                     mark_effect=mark_effect,
                 )
@@ -2346,7 +2356,7 @@ class RadioWorker:
                 request_id = token(require_str(args["request_id"], "request_id", max_len=64)) if "request_id" in args else None
                 return await self.air.play_track(
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
-                    break_note=break_note, allow_station_music=bool(allow_station_music),
+                    break_note=break_note, allow_station_music=allow_station_music,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
                     consent=consent, request_id=request_id, mark_effect=mark_effect,
                 )

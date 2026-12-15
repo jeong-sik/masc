@@ -108,7 +108,7 @@ let test_refusals db =
         ~compute:(fun () -> Error decision) ~send with
       | R.Failed actual -> check bool "typed admission survives the panel" true (actual = decision)
       | _ -> fail "invalidated model must not issue a decision")
-    R.[Revalidate_before_model; Reservation_released; Reservation_unavailable "busy"];
+    R.[Revalidate_before_model; Station_unavailable; Reservation_released; Reservation_unavailable "busy"];
   refused (Station.prepare invitation row ~read:(fun () -> Ok (current ~revision:"changed" ()))
     ~compute:(fun () -> fail "changed question reached the model") ~send);
   List.iter (fun choice ->
@@ -208,6 +208,25 @@ let test_lost_review state db =
   check string "the next invitation can run" (F.id next) (Option.get (claim ())).id
 ;;
 
+let test_provider_wait db =
+  let row = admit db (current ()) in
+  let open_ = current () in
+  let latest = ref open_ in
+  let run () =
+    let guard = R.request_guard (fun () -> Station.revalidate invitation row !latest) in
+    require (guard ());
+    latest := rewrite open_ "state" (`String "withdrawn");
+    check bool "withdrawn after an earlier authorization" true (Result.is_error (guard ()));
+    latest := open_;
+    check bool "a retry cannot bypass withdrawal" true (Result.is_error (guard ()));
+    check bool "a new revision cannot use the sealed context" true
+      (Result.is_error (Station.revalidate invitation row (current ~revision:"r2" ())));
+    let same = rewrite open_ "question"
+        (rewrite (J.member "question" open_) "phase" (`String "playing")) in
+    require (Station.revalidate invitation row same) in
+  Eio_main.run (fun _ -> run ())
+;;
+
 let test_availability () =
   let code s = "code", `String s in
   let failed pairs = Some (`Assoc ["structuredContent", `Assoc pairs]) in
@@ -227,6 +246,7 @@ let () =
     ["invitation", [test_case "installation guest bindings" `Quick test_binding;
                     test_case "transient inbox responses only" `Quick test_availability;
                     test_case "exact recipient and question" `Quick test_address;
+                    case "fresh invitation after model wait" test_provider_wait;
                     case "drift, consent and destination" test_refusals];
      "acknowledgement", [
        case "review commit survived response loss" (test_lost_review "in_review");

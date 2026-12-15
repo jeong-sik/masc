@@ -497,7 +497,7 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         let draft = match run reload_same with
           | Ok draft -> draft
           | Error (Rejected reason) -> fail reason
-          | Error (Revalidate_before_model | Reservation_released | Reservation_unavailable _) ->
+          | Error (Revalidate_before_model | Station_unavailable | Reservation_released | Reservation_unavailable _) ->
             fail "unexpected invalidation" in
         check bool "an identical binding can finish after reload" true !unchanged;
         check string "result only" "FORK ANSWER" draft.text;

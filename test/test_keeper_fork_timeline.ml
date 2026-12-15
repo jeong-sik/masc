@@ -274,10 +274,13 @@ let station ~base_path ~open_db ~child:_ =
     R.Question (snap.invitation, snap.context) in
   let computed = ref 0 in
   let compute (row : S.row) () =
-    incr computed;
-    send (`Assoc ["model_input", Yojson.Safe.from_string row.input.context]);
-    let text = Yojson.Safe.to_string (read ()) in
-    Ok F.{text; runtime="fixture"; input_tokens=None; output_tokens=None} in
+    match Radio.revalidate wire row (inbox ()) with
+    | Error why -> Error (R.Rejected why)
+    | Ok () ->
+      incr computed;
+      send (`Assoc ["model_input", Yojson.Safe.from_string row.input.context]);
+      let text = Yojson.Safe.to_string (read ()) in
+      Ok F.{text; runtime="fixture"; input_tokens=None; output_tokens=None} in
   let post intent args =
     check "intent durable before station write" (stored (S.can_issue db intent Authorized));
     let response = call "radio_panel_reply" args in

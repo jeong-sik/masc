@@ -211,13 +211,26 @@ let original w (row : Store.row) =
   | Thought _ | Panel_delivery _ | Panel _ -> Error "wrong invitation owner"
 ;;
 
+let checked w sealed payload =
+  let live = snapshot w payload in
+  let question = Result.to_option (Result.map (fun s -> s.invitation) live) in
+  match Keeper_fork_laws.question_guard ( = ) sealed question with
+  | None -> live
+  | Some Stale -> Error "question changed before the model ran"
+  | Some (Revoked | Unreadable | Authorized) -> Error "cannot confirm an open panel invitation"
+;;
+
+let revalidate w row payload =
+  let* sealed = original w row in
+  Result.map ignore (checked w sealed payload)
+;;
+
 let prepare w row ~read ~compute ~send =
   let reject result = Result.map_error (fun why -> Runner.Rejected why) result in
   let plan () =
-    let* p = reject (original w row) in
+    let* sealed = reject (original w row) in
     let* current = reject (read ()) in
-    let* now = reject (snapshot w current) in
-    let* () = reject (check (now.invitation = p) "question changed before the model ran") in
+    let* now = reject (checked w sealed current) in
     let* draft = compute () in
     let+ choice = reject (decision draft.Fork.text) in
     Runner.Authorized_effect (draft, issue w now choice send)

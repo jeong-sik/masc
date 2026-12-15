@@ -7,7 +7,7 @@ module Policy = Keeper_fork_policy
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
   ; capture : Store.row -> Runner.capture
-  ; prepare : Store.row -> compute:(running:Store.row -> authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, Runner.failure) result) -> Runner.preflight
+  ; prepare : Store.row -> compute:(running:Store.row -> authorize:(unit -> (unit, Keeper_fork_runner.failure) result) -> (Keeper_fork.draft, Runner.failure) result) -> Runner.preflight
   ; observe : Store.row -> string option
   }
 
@@ -57,12 +57,12 @@ let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~
       |> Option.to_result ~none:(Runner.Rejected "fork supervisor unavailable") in
   let recheck () =
     let permissions () =
-      let* access = Access.recheck ~base_path row.input in
+      let* access = Access.recheck ~base_path row.input |> Result.map_error (fun why -> Runner.Rejected why) in
       let* () = authorize () in
       Ok access in
     let* access =
       permissions () |> Result.map_error (fun why ->
-        if owner.current () && same_station () then Runner.Rejected why
+        if owner.current () && same_station () then why
         else Runner.Revalidate_before_model) in
     (* Looking up the original delivery can yield for I/O. A stop may
        commit during that lookup. Check the live reservation last. *)

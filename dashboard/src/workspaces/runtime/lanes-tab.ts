@@ -9,7 +9,7 @@
  *   exact_output | task_verification | goal_verification, cursor pagination) + click opens
  *   read-only onInspect Quick-Peek Drawer showing slot observations, schema status, and raw payload
  *   (/api/v1/dashboard/exact-lane-runs/:run_id).
- * - Fusion: /api/v1/dashboard/fusion-runs + Fusion launch modal (POST /api/v1/keepers/:k/fusion,
+ * - Fusion: GraphQL Query.fusionRuns / Query.fusionRun via Relay + Fusion launch modal (POST /api/v1/keepers/:k/fusion,
  *   strictly closed topology union Simple | Refine | Conditional | Judge_of_judges | Staged_judge_of_judges).
  */
 
@@ -32,7 +32,6 @@ import type { LanesTabRuntimeConfigRawQuery } from '../../__generated__/LanesTab
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import {
-  apiGet,
   apiMutate,
   authSession,
   canAccessAdmin,
@@ -61,7 +60,12 @@ import {
   type CommittedRuntimeTomlConfig,
   type RuntimeTomlRequestOptions,
 } from '../../api/dashboard-runtime'
-import { parseFusionRunsResponse, type DashboardFusionRunsResponse, type FusionRunRecord } from '../../api/dashboard-fusion'
+import {
+  fetchFusionRunDetailGql,
+  fetchFusionRunsGql,
+  type DashboardFusionRunsResponse,
+  type FusionRunRecord,
+} from '../../api/dashboard-fusion'
 import type { LaneRunKind, LaneRunsResponse, LaneRunSummary } from '../../api/dashboard-exact-lane-runs'
 import { exactRunTokenLines } from './exact-run-usage'
 import { DataTable, StructuredPayloadView, VirtualList, type DataTableColumn } from '../../components/primitives'
@@ -350,7 +354,7 @@ function loadFusion(reason: 'mount' | 'manual' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return
   return resourceCache.fetch(
     FUSION_RUNS_KEY,
-    (signal) => apiGet('/api/v1/dashboard/fusion-runs', { signal, decode: parseFusionRunsResponse }),
+    (signal) => fetchFusionRunsGql({ signal }),
     { ttlMs: 15_000, topics: [FUSION_RUNS_TOPIC], reason },
   )
 }
@@ -361,7 +365,7 @@ function FusionRunSnapshot({ row, epoch }: { row: FusionRunRecord; epoch: number
   useEffect(() => {
     if (!current) return
     const controller = new AbortController()
-    void apiGet(`/api/v1/dashboard/fusion-runs/${encodeURIComponent(row.runId)}`, {
+    void fetchFusionRunDetailGql(row.runId, {
       signal: controller.signal,
     }).then((result) => {
       if (!controller.signal.aborted && isEpochCurrent(epoch)) setRead(result)

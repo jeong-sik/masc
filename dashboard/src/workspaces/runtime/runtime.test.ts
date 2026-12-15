@@ -164,6 +164,19 @@ function emptyDashboardToolsGql(): Response {
   })
 }
 
+function emptyFusionRunsGql(): Response {
+  return jsonResponse({
+    data: {
+      fusionRuns: {
+        generatedAt: '2026-11-24T00:00:00Z',
+        count: 0,
+        replay: { status: 'NOT_REPLAYED', linesRead: null, malformedLines: null, droppedRunning: null },
+        historicalEvidence: [],
+        runs: [],
+      },
+    },
+  })
+}
 function emptyToolSeriesGql(): Response {
   return jsonResponse({
     data: {
@@ -1502,24 +1515,29 @@ describe('workspaces/runtime', () => {
   })
 
   it('reads the current Fusion run again on Observer events and reports a failed registry read', async () => {
-    let wireStatus: 'running' | 'completed' | 'unavailable' = 'running'
-    let stage = 'panel'
+    let wireStatus: 'RUNNING' | 'COMPLETED' | 'unavailable' = 'RUNNING'
+    let stage: 'PANEL' | 'JUDGE' = 'PANEL'
     let reads = 0
     let stream!: ReadableStreamDefaultController<Uint8Array>
     globalThis.fetch = vi.fn(async () => {
       reads += 1
       if (wireStatus === 'unavailable') return jsonResponse({ error: 'registry unavailable' }, 500)
-      const completed = wireStatus === 'completed'
+      const completed = wireStatus === 'COMPLETED'
       return jsonResponse({
-        generated_at: '2026-11-24T00:00:00Z',
-        count: 1,
-        replay: { status: 'not_replayed' },
-        historical_evidence: [],
-        runs: [{
-          run_id: 'fusion-1', keeper: 'keeper-1', preset: 'panel', topology: 'simple',
-          status: wireStatus, stage: completed ? 'completed' : stage,
-          started_at: 100, finished_at: completed ? 112 : null,
-        }],
+        data: {
+          fusionRuns: {
+            generatedAt: '2026-11-24T00:00:00Z',
+            count: 1,
+            replay: { status: 'NOT_REPLAYED', linesRead: null, malformedLines: null, droppedRunning: null },
+            historicalEvidence: [],
+            runs: [{
+              runId: 'fusion-1', keeper: 'keeper-1', preset: 'panel', topology: 'SIMPLE',
+              status: wireStatus, stage: completed ? 'COMPLETED' : stage,
+              startedAt: 100, finishedAt: completed ? 112 : null,
+              error: null, failureCode: null,
+            }],
+          },
+        },
       })
     }) as typeof fetch
     render(
@@ -1527,7 +1545,7 @@ describe('workspaces/runtime', () => {
       { container },
     )
     await vi.waitFor(() => expect(container.textContent).toContain('패널 응답 수집'))
-    stage = 'judge'
+    stage = 'JUDGE'
     const observer = startObserverStream({
       autoReconnect: false,
       fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
@@ -1542,7 +1560,7 @@ describe('workspaces/runtime', () => {
     }
     try {
       await vi.waitFor(() => expect(container.textContent).toContain('판정 중'))
-      wireStatus = 'completed'
+      wireStatus = 'COMPLETED'
       notify('completed')
       await vi.waitFor(() => expect(container.textContent).toContain('12초'))
       expect(reads).toBe(3)
@@ -1567,11 +1585,8 @@ describe('workspaces/runtime', () => {
         toolStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
-        return jsonResponse({
-          generated_at: '2026-11-24T00:00:00Z',
-          count: 0, runs: [], replay: { status: 'not_replayed' }, historical_evidence: [],
-        })
+      if (isGraphqlOp(url, 'DashboardFusionRunsQuery')) {
+        return emptyFusionRunsGql()
       }
       if (url.startsWith('/api/v1/keepers/') && url.endsWith('/fusion') && init?.method === 'POST') {
         postCalls.push({ url, body: JSON.parse(String(init.body)) })
@@ -4985,8 +5000,8 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
-        return jsonResponse({ runs: [] })
+      if (isGraphqlOp(url, 'DashboardFusionRunsQuery')) {
+        return emptyFusionRunsGql()
       }
       if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
         return emptyRuntimeProbeGql()
@@ -5124,7 +5139,7 @@ describe('workspaces/runtime', () => {
       .find((b) => b.textContent?.trim() === 'Fusion')!
     fusionTab.click()
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
+      expect(seenUrls.some((u) => isGraphqlOp(u, 'DashboardFusionRunsQuery'))).toBe(true)
     })
     expect(container.querySelector('[data-testid="fusion-mode-notice"]')).toBeNull()
 
@@ -5138,7 +5153,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
     expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
     expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
+    expect(seenUrls.some((u) => isGraphqlOp(u, 'DashboardFusionRunsQuery'))).toBe(true)
     // Quotas manages no credentials: no personal accounts read, no inventory controls.
     expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()

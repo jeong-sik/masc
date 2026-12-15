@@ -1980,7 +1980,10 @@ class AirEngine:
             head = lines[0]
             if head["id"] in expired:
                 current.add(head["id"])
-            elif not head["is_panel"] and self._opening_wait(st, lines, now) <= 0:
+            # A temporary rollback can put this thread's most recent admission
+            # ahead of now. Only a missed deadline or reversed admission order
+            # inside this thread survives a subsequent clock correction.
+            elif not head["is_panel"] and self._opening_wait(st, lines, max(now, lines[-1]["created_at"])) <= 0:
                 opening = self.store.question_for_segment(head["id"])
                 if opening and opening["turn_index"] == 1:
                     current.add(head["id"])
@@ -4539,6 +4542,11 @@ class AirEngine:
                 )
                 if not ok:
                     raise ValueError("Panel ask is no longer open")
+                # Retire a declined private question before the next cut chooses
+                # a different thread. Reviewed questions keep their fallback cue.
+                if preparing and not ask["reply_review_id"]:
+                    self.store.finish_segment(ask["ask_segment_id"], SegmentStatus.CANCELLED, ts)
+                    self.scripts.cancel_unplayed(ask["ask_segment_id"], "programme_changed", ts)
                 self.store.enqueue_signal(
                     binding=self._host_binding(ask["host"]),
                     kind=SignalKind.PANEL_REPLY,

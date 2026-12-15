@@ -7311,6 +7311,46 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_discussion_idle_clock_observes_survivors_of_a_decline_on_the_expiry_tick(self):
         await self._two_openings_with_clock_change(decline_first=True)
 
+    async def _concurrent_openings(self, first_at, second_at):
+        self.now = _kst_ts(13, 0)
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        song = await self.finish_current()
+        start = song["started_at"]
+        self.now = start + first_at
+        first = await self.ask_without_track()
+        self.now = start + second_at
+        second = await self.air.speak(actor="host-a", channel="main", consent=True,
+                                      text="What about a different subject?", ask_guest="host-b")
+        return first, second, song
+
+    async def _decline_opening(self, guest, turn):
+        declined = await self._call_keeper(guest, "radio_panel_reply",
+                                          {"ask_id": turn["panel_ask"]["ask_id"], "decision": "decline"})
+        self.assertFalse(declined["isError"], declined)
+
+    async def test_discussion_idle_clock_ignores_another_threads_backward_timestamp(self):
+        first, other, song = await self._concurrent_openings(95, 75)
+        await self.air.tick()
+        self.now = song["started_at"] + 105
+        await self._decline_opening("host-b", other)
+        await self.air.tick()
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual(await self._discussion_wait(), {
+            "thread_id": first["panel_ask"]["thread_id"], "hold_limit_at": song["started_at"] + 205,
+        })
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+
+    async def test_discussion_idle_clock_keeps_the_survivor_if_a_guest_declines_at_the_cut(self):
+        first, other, song = await self._concurrent_openings(145, 155)
+        self.now = song["ends_at"] - 0.05
+        await self._decline_opening("host-b", other)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertEqual(await self._discussion_wait(), {
+            "thread_id": first["panel_ask"]["thread_id"], "hold_limit_at": song["started_at"] + 255,
+        })
+
     async def test_discussion_idle_clock_cannot_enable_an_unbuffered_discussion(self):
         self._buffer_discussion(0, idle=80)
         turn = await self.ask_without_track()

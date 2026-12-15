@@ -20,7 +20,7 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
         sys.path.insert(0, p)
 
 from air import AirEngine  # noqa: E402
-from models import ControlCommand, SegmentStatus  # noqa: E402
+from models import ControlCommand, SegmentKind, SegmentStatus  # noqa: E402
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, edition, next_cue  # noqa: E402
 from readings import Book, Piece, Readings, load_readings_document  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
@@ -247,7 +247,9 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         (self.station.store.audio_dir / self.approved().books[0].pieces[1].filename).unlink()
         tries = []
         cur = await self.finish()
-        while cur is not None and cur["text"] == "B":
+        for _ in range(4):
+            if cur is None or cur["text"] != "B":
+                break
             tries.append(cur)
             cur = await self.at(self.station.clock.now + 1)
         self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
@@ -257,6 +259,19 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_unit_that_cannot_finish_before_the_programme_ends_does_not_start(self):
         self.assertIsNone(await self.at(kst(DAY, 1, 59) + 10))
         self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
+
+    async def test_a_queued_item_waits_for_the_piece_boundary_then_the_book_resumes(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        (self.station.store.audio_dir / "station-news.mp3").write_bytes(b"ID3news")
+        self.station.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=10, speaker="station",
+                                           text="News", audio_file="station-news.mp3", now=a["started_at"] + 5,
+                                           programme_key=a["programme_key"])
+        self.assertEqual(self.text(await self.at(a["started_at"] + 6)), "A")
+        self.assertEqual(self.text(await self.at(a["ends_at"])), "News")
+        self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
+        self.assertEqual(self.text(await self.finish()), "unsu resume")
+        self.assertEqual(self.text(await self.finish()), "B")
 
     async def test_an_hourly_ad_airs_first_and_no_unit_crosses_it(self):
         self.breaks(ad_minute=1)

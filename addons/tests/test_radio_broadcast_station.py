@@ -806,6 +806,39 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.search, "_mixed_catalog", side_effect=replace):
             self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
         self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        (self.data_dir / "station.toml").write_text("[[recordings")
+        self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        path.write_bytes(b"original")
+        hit = await self._keeper("host-a", "radio_search", {"query": "apple:112244"})
+        self.assertEqual(hit["structuredContent"]["tracks"][0]["auto_sources"], [])
+
+    async def test_automatic_file_refills_a_shortlist_lost_during_discovery(self):
+        self.search.music_dir = self.media_dir
+        self.search.allow_live_network = True
+        self.store.upsert_track(track_id="ytRecord001", source=TrackSource.YOUTUBE,
+                                seconds=184, artist="North Quartet", title="Last Train", now=self.now)
+        files = []
+        for n in range(2):
+            path = self.media_dir / f"take-{n}.mp3"
+            path.write_bytes(b"take")
+            path.chmod(0o600)
+            files.append(path)
+            self.store.upsert_track(track_id=f"local:{n:064x}", source=TrackSource.LOCAL,
+                                    local_path=str(path), seconds=184, artist="North Quartet",
+                                    title="Last Train", now=self.now + n + 1)
+        (self.data_dir / "station.toml").write_text(
+            SAMPLE_STATION_TOML.replace("[station]", "[station]\nprefer_auto_sources = true"))
+
+        def remove(*args):
+            for path in files:
+                path.unlink()
+            return []
+
+        with patch.object(self.search, "_search_spotify_api_sync", side_effect=remove), \
+                patch.object(self.search, "_discover_itunes_sync", return_value=[]):
+            result = await self._keeper("host-a", "radio_search", {"query": "North Quartet", "limit": 1})
+        self.assertEqual([t["id"] for t in result["structuredContent"]["tracks"]], ["ytRecord001"])
+        self.assertFalse(any(p.exists() for p in files))
 
     async def test_automatic_file_rechecks_deleted_direct_file_without_a_group(self):
         tid = await self._station_audio()

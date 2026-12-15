@@ -341,7 +341,7 @@ class ScriptDesk:
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 detail["auto_sources"] = (
-                    self.store.auto_sources([track], self.air.config.approved_recordings,
+                    self.store.auto_sources([track], self.air.config.recording_access,
                                             file_ready=file_ready)[song["id"]]
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )

@@ -1033,11 +1033,30 @@ class TrackSearcher:
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
-        # Even an offline sort can yield while a file is being replaced. Drop
-        # stale direct files but retain the provider's original catalog entry.
         if mixed and check_files:
-            for tid in await check_files(list(by_id.values()), True):
-                by_id.pop(tid, None)
+            # Even an offline sort can yield while a file is being replaced. Refill
+            # from the unexamined catalog. A rejected ID cannot enter the page again.
+            seen = set(by_id)
+            while lost := by_id.keys() & await check_files(list(by_id.values()), True):
+                for tid in lost:
+                    del by_id[tid]
+                remaining = [row for row in matches if row["id"] not in seen]
+                if not remaining:
+                    break
+                used = rotation(previews) if rotation else None
+                preferred = prefer_auto(remaining) if prefer_auto else None
+                excluded = recently if preferred is not None and used is None else used
+                more = await self._mixed_catalog(remaining, norm_q, shortlist, vault, excluded, preferred)
+                if not more:
+                    break
+                by_id.update((row["id"], row) for row in more)
+                seen.update(by_id)
+            # Another channel can reserve an upload during the last disk read.
+            # Project the metadata upsert will retain, with no wait before commit.
+            if pending_uploads:
+                previews = self.store.preview_uploads(pending_uploads)
+                by_id.update(previews)
+            recently = self.store.recently_played_track_ids(channel)
         annotated = annotate(by_id.values())
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")

@@ -2305,6 +2305,36 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((chosen["id"], chosen["auto_sources"]), ("liveTake001", ["youtube"]))
         self.assertIsNone(self.store.get_track("liveTake002"))
 
+    async def test_automatic_file_refreshes_upload_pinned_during_last_file_check(self):
+        import search
+
+        self.worker.search = TrackSearcher(self.store, music_dir=self.root, yt_dlp="yt-dlp", allow_live_network=False)
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1))
+        self.store.upsert_track(track_id="liveTake001", source=TrackSource.YOUTUBE,
+                                artist="소나기", title="새벽 (Live)", seconds=185)
+        path = self.root / "demo.mp3"
+        path.write_bytes(b"demo")
+        path.chmod(0o600)
+        self.store.upsert_track(track_id="local:" + "a" * 64, source=TrackSource.LOCAL, local_path=str(path),
+                                artist="소나기", title="새벽 (Demo)", seconds=181)
+        batch = [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 181}
+                 for tid in ("liveTake001", "liveTake002")]
+        check = search._audio_available
+
+        async def pin(*args):
+            ok = await check(*args)
+            if discover.await_count and not self.store.queued_segments("cinema"):
+                self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, track_id="liveTake001",
+                                           duration=185, now=self.now)
+            return ok
+
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch) as discover, \
+                patch.object(search, "_audio_available", side_effect=pin):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
+        self.assertTrue(self.store.queued_segments("cinema"))
+        self.assertEqual([t["id"] for t in page["tracks"]], ["liveTake002"])
+        self.assertEqual(self.store.get_track("liveTake001")["title"], "새벽 (Live)")
+
     async def test_auto_preference_accounts_for_an_upload_changing_length_on_this_page(self):
         self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
         cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)

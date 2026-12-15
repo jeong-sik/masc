@@ -236,6 +236,11 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertEqual((await self.client.get(url)).status, 200)
         self.local.write_bytes(b"other-audio")
         self.assertEqual((await self.client.get(url)).status, 404)
+        self.config_file.write_text("[[recordings")
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.local.write_bytes(b"local-audio")
+        self.assertEqual((await self.client.get(url)).status, 200)
+        self.assertNotIn("alternatives", (await self.on_air())["track"])
 
     async def test_only_the_live_song_opens_declared_renditions_and_one_original(self):
         local_url = "/track/" + LOCAL

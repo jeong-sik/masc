@@ -182,6 +182,17 @@ describe('patchDiagram', () => {
     expect(edges[2]?.label).toContain(mermaidLabel(humanGateLabel('approval_clear')))
   })
 
+  it('retains a closed module gate on explicitly open cables in both views', () => {
+    const output = { ...cables[2]!, gate: 'true' }
+    const also = { ...output, id: 'also' }
+    const patch = { cables: [output, also], utilities }
+    const wire = layout.cables[2]!
+    const drawing = patchDiagram(patch, { ...layout, cables: [wire, { ...wire, cableId: also.id }] }, new Map())
+    if (drawing.kind !== 'text' || !drawing.overview) throw new Error('missing grouped route')
+    expect(parse(drawing.text).edges.map(edge => edge.line)).toEqual(['-.', '-.'])
+    expect(parse(drawing.overview.text).edges.map(edge => edge.line)).toEqual(['-.'])
+  })
+
   it('keeps the complete source and the order and membership of the folded lines', () => {
     const extra = cable('c-more', 'domain:tasks.out.task_submitted', 'group:builders.in.dispatch_one')
     const patch = { cables: [extra, ...cables], utilities }

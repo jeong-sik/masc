@@ -726,8 +726,9 @@ if [ "$1" = login ]; then
   printf '{"session_file":"%s/.masc/auth/local-operator.session"}\\n' "$3"
   exit 0
 fi
-printf '%s\\n' "$0" "$@" "$MASC_BASE_PATH" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
-  "${MCP_TOKEN-unset}" "${SLACK_BOT_TOKEN-unset}" "${OLLAMA_CLOUD_API_KEY-unset}" > "$MASC_BASE_PATH/launched"
+[ "$1" = --port ] && [ "$3" = --base-path ] && [ "$#" = 4 ] || exit 2
+printf '%s\\n' "$0" "$@" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
+  "${MCP_TOKEN-unset}" "${SLACK_BOT_TOKEN-unset}" "${OLLAMA_CLOUD_API_KEY-unset}" > "$4/launched"
 exec sleep 15
 ''')
             server.chmod(0o755)
@@ -763,7 +764,7 @@ printf '%s' "$PORT"
             self.assertEqual(result.returncode, 0, result.stderr)
             launched = (root / "target/launched").read_text().splitlines()
             self.assertEqual(launched, [str(server), "--port", result.stdout, "--base-path",
-                             str(root / "target"), str(root / "target"), str(root / "config"),
+                             str(root / "target"), str(root / "config"),
                              "0", "unset", "unset", "unset"])
 
     def test_build_directory_and_frozen_binaries_share_one_owner(self):

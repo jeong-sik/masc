@@ -1977,7 +1977,7 @@ class RadioStore:
             return repeat or not self._theme_played(channel, programme_key, row)
         if not row or row["started_at"] is None or row["ends_at"] is None:
             return False
-        if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
+        if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign", "signal"):
             return False
         # A preview may project the natural end of exactly the current notice.
         if playing_id is not None:

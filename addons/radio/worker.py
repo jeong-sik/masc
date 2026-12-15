@@ -2700,7 +2700,7 @@ async def air_loop(air: AirEngine):
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(delay)
+        await air.wait_for_boundary(delay)
 
 
 SIGNAL_BATCH_CONCURRENCY = 8

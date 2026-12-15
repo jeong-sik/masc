@@ -1,4 +1,5 @@
 """Exercise the broadcast clock, not just the playlist reader."""
+import asyncio
 import hashlib
 from pathlib import Path
 import sys
@@ -8,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
-from models import ControlCommand, LiveConfig, ReplyDecision, SegmentStatus, TrackSource
+from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 
@@ -53,13 +54,13 @@ sha256 = "{self.signal}"
         (path / (digest + ".mp3")).write_bytes(data)
         return digest
 
-    async def boot(self, *, campaign=False):
+    async def boot(self, *, campaign=False, original=False):
         self.air = AirEngine(self.store, self.config, FakeVoice(self.store.audio_dir), clock=lambda: self.now)
         self.addAsyncCleanup(self.air.shutdown)
         clips = [
             StationClip("Usual", "Notice", "station-notice.mp3", 9, None),
             StationClip("Other channel", "Intro", "station-song.mp3", 31, 4,
-                        Rotation("original", channels=("main",))),
+                        Rotation("original", channels=("cinema",) if original else ("main",))),
         ]
         if campaign:
             clips.append(StationClip("Booked", "Campaign", "station-booked.mp3", 12, None, Rotation(
@@ -121,12 +122,78 @@ sha256 = "{self.signal}"
         self.now += 2.09
         await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
                                    consent=True, text="나무 문이 열렸어요.")
-        cut = await self.at(self.now)
+        cut = self.store.current_segment("cinema")
         self.assertEqual(cut["ends_at"], signal["started_at"] + 2.25)
         guest = await self.at(cut["ends_at"])
         self.assertEqual(guest["speaker"], "guest-c")
         self.assertTrue(guest["is_panel"])
         self.assertEqual(self.store.get_segment(signal["id"])["status"], SegmentStatus.FINISHED)
+
+    async def test_first_tick_spans_boundary_and_stop_before_it_keeps_grace(self):
+        start = self.now
+        self.now = start - .01
+        original = self.air._tick_channel
+
+        async def crossing(ch, st, ts):
+            self.now = start + .01
+            return await original(ch, st, ts)
+
+        self.air._tick_channel = crossing
+        await self.air.tick()
+        self.air._tick_channel = original
+        self.assertGreater(self.air._last_tick_at, start)
+        self.assertEqual((await self.at(start + .14))["title"], "Cinema doors")
+        tomorrow = start + 86400
+        await self.at(tomorrow - 1)
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+        self.assertIsNone(await self.at(tomorrow))
+        self.assertEqual((await self.at(tomorrow + 10))["title"], "Blue signal")
+
+    async def test_last_show_question_and_queue_do_not_block_new_opening(self):
+        previous = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, channel="cinema", duration=2, speaker="host-b",
+            programme_key="previous", thread_id="old", now=self.now - 4,
+        )
+        self.store.create_panel_ask(ask_segment_id=previous["id"], guest="guest-c",
+                                    prompt="이전 회차의 질문", now=self.now - 4)
+        self.assertEqual((await self.at(self.now))["title"], "Cinema doors")
+        self.assertEqual(self.store.get_segment(previous["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
+
+    async def test_signal_preserves_rotation_of_originals_in_memory_and_on_restart(self):
+        for restart in (False, True):
+            if restart:
+                self.now += 86400
+                (self.home / "station.toml").write_text(
+                    MULTI_CHANNEL_TOML.replace("[station]", "[station]\nrepeat_break_music = false"))
+                self.config.reload_strict()
+                await self.boot(original=True)
+            else:
+                await self.boot(original=True)
+            first = await self.at(_kst_ts(16, 30) + (86400 if restart else 0))
+            self.assertEqual(first["title"], "Blue signal")
+            if restart:
+                await self.boot(original=True)
+                self.air.reconcile_on_boot()
+            second = await self.at(first["ends_at"])
+            self.assertEqual(second["title"], "Other channel")
+            third = await self.at(second["ends_at"])
+            self.assertEqual(third["title"], "Blue signal")
+            if restart:
+                await self.boot(original=True)
+                self.air.reconcile_on_boot()
+                self.assertNotEqual((await self.at(third["ends_at"]))["title"], "Other channel")
+
+    async def test_no_extra_beat_when_regular_tick_falls_after_admitted_cut(self):
+        signal = await self.at(_kst_ts(16, 7))
+        self.now += 1.49
+        waiter = asyncio.create_task(self.air.wait_for_boundary(60))
+        await asyncio.sleep(0)
+        await self.talk()
+        await asyncio.wait_for(waiter, 1)
+        self.assertAlmostEqual(self.air.next_tick_delay(.2), .01, places=5)
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], signal["started_at"] + 1.5)
+        self.assertEqual((await self.at(self.now + .11))["speaker"], "host-b")
 
     async def test_no_midshow_opening_and_explicit_stop_or_change_of_programme_wins(self):
         initial = await self.at(_kst_ts(16, 36))

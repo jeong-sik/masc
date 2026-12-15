@@ -540,13 +540,13 @@ function projectToolMetrics(m: MicrovmSandbox['toolMetrics24h']): Record<string,
 function projectAgentSocket(socket: MicrovmSandbox['agentSocket']): Record<string, unknown> {
   switch (socket.__typename) {
     case 'SandboxSocketPresent':
-      return { status: 'socket_present', path_basename: socket.pathBasename }
+      return { status: 'socket_present', exists: true, path_basename: socket.pathBasename }
     case 'SandboxSocketAbsent':
-      return { status: 'socket_absent', path_basename: socket.pathBasename }
+      return { status: 'socket_absent', exists: false, path_basename: socket.pathBasename }
     case 'SandboxSocketNonSocket':
-      return { status: 'non_socket', file_kind: socket.fileKind }
+      return { status: 'non_socket', exists: true, file_kind: socket.fileKind }
     case 'SandboxSocketUnreadable':
-      return { status: 'unreadable' }
+      return { status: 'unreadable', exists: false }
     case '%other':
       return { status: socket.__typename }
     default: {
@@ -584,7 +584,7 @@ function projectWorkVolume(volume: MicrovmSandbox['volume']): Record<string, unk
     case 'SandboxWorkVolumeDeclared':
       return { status: 'declared', name: volume.name }
     case 'SandboxWorkVolumeInvalid':
-      return { status: 'invalid', detail: volume.detail }
+      return { status: 'invalid', name: null, detail: volume.detail }
     case '%other':
       return { status: volume.__typename }
     default: {
@@ -642,14 +642,14 @@ function projectLastDispatch(
   switch (dispatch.__typename) {
     case 'SandboxPayloadFinished':
       return {
-        kind: 'finished',
+        kind: 'payload_finished',
         at_unix: dispatch.atUnix,
         process_status: processStatusWire(dispatch.processStatus),
         code: dispatch.code,
       }
     case 'SandboxDispatchFailed':
       return {
-        kind: 'failed',
+        kind: 'dispatch_failed',
         at_unix: dispatch.atUnix,
         failure: dispatchFailureWire(dispatch.failure),
         detail: dispatch.detail,

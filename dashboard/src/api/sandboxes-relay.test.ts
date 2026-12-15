@@ -198,4 +198,34 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
     })
     expect(mismatch).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
+
+  it.each([
+    [{ __typename: 'SandboxPayloadFinished', atUnix: 1700000000, processStatus: 'EXITED', code: 0 },
+      { kind: 'payload_finished', at_unix: 1700000000, process_status: 'exited', code: 0 }],
+    [{ __typename: 'SandboxDispatchFailed', atUnix: 1700000010, failure: 'LOCAL_TIMEOUT', detail: 'timeout' },
+      { kind: 'dispatch_failed', at_unix: 1700000010, failure: 'local_timeout', detail: 'timeout' }],
+  ] as const)('retains the raw last dispatch kind in Keeper details for %j', async (dispatch, expected) => {
+    const body = keeperSandboxFoundGqlBody({ keeper: 'alpha', backend: 'ssh_bound' })
+    const sandbox = body.data.keeperSandbox.sandbox as { session: { lastDispatch: unknown } }
+    sandbox.session.lastDispatch = dispatch
+    const result = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(body) })
+    expect(result).toMatchObject({ ok: true, value: { summary: { session: { last_dispatch: expected } } } })
+  })
+
+  it.each([
+    [{ __typename: 'SandboxSocketPresent', pathBasename: 'agent.sock' }, true],
+    [{ __typename: 'SandboxSocketAbsent', pathBasename: 'agent.sock' }, false],
+    [{ __typename: 'SandboxSocketNonSocket', fileKind: 'regular' }, true],
+    [{ __typename: 'SandboxSocketUnreadable', unreadable: true }, false],
+  ] as const)('keeps reported socket existence and an explicitly absent volume name for %j', async (socket, exists) => {
+    const body = keeperSandboxFoundGqlBody({ keeper: 'alpha', backend: 'microvm' })
+    Object.assign(body.data.keeperSandbox.sandbox as object, {
+      agentSocket: socket,
+      volume: { __typename: 'SandboxWorkVolumeInvalid', detail: 'unavailable' },
+    })
+    const result = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(body) })
+    expect(result).toMatchObject({ ok: true, value: { summary: {
+      agent_socket: { exists }, volume: { name: null, status: 'invalid', detail: 'unavailable' },
+    } } })
+  })
 })

@@ -45,3 +45,12 @@ Print Assumptions Composition.Operator.projection_has_no_gap.
 Print Assumptions Composition.Operator.pending_is_current.
 Print Assumptions Composition.Operator.pending_no_claim.
 Print Assumptions Composition.Operator.compact_without_full.
+Print Assumptions Composition.Terminal.writes_iff.
+Print Assumptions Composition.Terminal.gone_iff.
+Print Assumptions Composition.Terminal.replay_iff.
+Print Assumptions Composition.Terminal.confirmed_iff.
+Print Assumptions Composition.Terminal.serves_iff.
+Print Assumptions Composition.Terminal.replaced_selection.
+Print Assumptions Composition.Terminal.siblings.
+Print Assumptions Composition.Terminal.committed_then_replayed.
+Print Assumptions Composition.Terminal.displaced.

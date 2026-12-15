@@ -844,7 +844,7 @@
 
   function clearSpotifyFrame() {
     const request = spotifyRequest;
-    if (heldWidget === request) heldWidget = null;
+    if (heldWidget?.owner === request) heldWidget = null;
     spotifyRequest = null;
     spPlaying = false;
     request?.cancel?.();
@@ -880,7 +880,7 @@
     scClock = null;
     if (scWidget) {
       const widget = scWidget;
-      if (heldWidget === widget) heldWidget = null;
+      if (heldWidget?.owner === widget) heldWidget = null;
       scWidget = null;
       try { widget.pause(); } catch (_) {}
       const events = window.SC.Widget.Events;
@@ -1544,7 +1544,7 @@
               && Number.isFinite(data.position) && data.position >= data.duration;
             const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
             if (playing || finished) heldWidget = null;
-            else if (spPlaying && (data.isPaused || data.isBuffering)) heldWidget = request;
+            else if (spPlaying && (data.isPaused || data.isBuffering)) heldWidget = { owner: request };
             spPlaying = playing;
           };
           ctrl.addListener("playback_started", ev => observe(ev, true));
@@ -1944,7 +1944,7 @@
         widget.bind(event, () => {
           if (widget !== scWidget) return;
           if (event !== PAUSE) heldWidget = null;
-          else if (scPlaying && owns()) heldWidget = widget;
+          else if (scPlaying && owns()) heldWidget = { owner: widget };
           scPlaying = false;
         });
       }
@@ -3685,10 +3685,16 @@
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
-      // A pause can arrive on either side of onVisible. Wait for the first
-      // fresh offer before choosing. Ordinary songs rejoin at live time.
-      if (restoring && heldWidget && !onAir.continuity && !seg?.station_fallback_pending
-          && !Object.hasOwn(seg || {}, "station_fallback")) heldWidget = null;
+      // A relay or a pending check cannot establish whether a speech
+      // alternative exists. Only a fresh origin poll can settle this return.
+      let rejoinWidget = false;
+      if (heldWidget && fresh && (restoring || heldWidget.awaitingOffer)) {
+        heldWidget.awaitingOffer = Boolean(onAir.continuity || seg?.station_fallback_pending);
+        if (!heldWidget.awaitingOffer && !Object.hasOwn(seg || {}, "station_fallback")) {
+          heldWidget = null;
+          rejoinWidget = true;
+        }
+      }
       // A click before the first fresh poll belongs to that exact pause.
       // PLAYING or another PAUSED replaces it before this handoff.
       if (restoring && ytBufferPause?.seq === seq && ytBufferPause.retryOnReturn) {
@@ -3707,7 +3713,7 @@
       // the cut. Calling stop(later) cannot revive the previous source.
       const restartDirect = (directAudio !== directElement && directAudio.cutReached)
         || ((restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error)));
-      const restartProvider = restoring && !outputSilent()
+      const restartProvider = (restoring || rejoinWidget) && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
         // A new line after the preceding live deck is a handoff, even if

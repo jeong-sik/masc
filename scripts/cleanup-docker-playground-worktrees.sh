@@ -26,7 +26,6 @@ Usage:
 
 Options:
   --root PATH     Docker playground root. Defaults to
-                  $MASC_BASE_PATH/.masc/playground/docker, then
                   $PWD/.masc/playground/docker.
   --days N        Candidate age threshold from last git commit. Default: 7.
   --keeper NAME   Limit to one keeper directory under the Docker playground.
@@ -75,8 +74,7 @@ else
 fi
 
 if [ -z "$ROOT" ]; then
-  BASE="${MASC_BASE_PATH:-$(pwd)}"
-  ROOT="$BASE/.masc/playground/docker"
+  ROOT="$(pwd)/.masc/playground/docker"
 fi
 
 ROOT="${ROOT%/}"

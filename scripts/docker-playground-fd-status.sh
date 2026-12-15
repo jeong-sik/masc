@@ -20,7 +20,6 @@ Usage:
 
 Options:
   --root PATH   Docker playground root. Defaults to
-                $MASC_BASE_PATH/.masc/playground/docker, then
                 $PWD/.masc/playground/docker.
   --limit N     Number of FD holder rows to print. Default: 20.
   --fd-warn N   Warn when a single process holds at least N FDs under root.
@@ -91,8 +90,7 @@ if [ -n "$AGGRESSIVE_CLEANUP_DAYS" ] && ! [[ "$AGGRESSIVE_CLEANUP_DAYS" =~ ^[0-9
 fi
 
 if [ -z "$ROOT" ]; then
-  BASE="${MASC_BASE_PATH:-$(pwd)}"
-  ROOT="$BASE/.masc/playground/docker"
+  ROOT="$(pwd)/.masc/playground/docker"
 fi
 
 ROOT="${ROOT%/}"

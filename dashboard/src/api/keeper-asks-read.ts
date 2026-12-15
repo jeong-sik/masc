@@ -13,7 +13,7 @@ import type {
   KeeperAsksOpenQuery,
 } from '../__generated__/KeeperAsksOpenQuery.graphql'
 import type { KeeperAskResolutionQuery } from '../__generated__/KeeperAskResolutionQuery.graphql'
-import { fetchRelayQuery, type FetchRelayQueryOptions } from '../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import type {
@@ -269,7 +269,7 @@ export function mapRelayOpenKeeperAsksResult(
 export async function readOpenKeeperAsks(
   opts: FetchRelayQueryOptions = {},
 ): Promise<Result<readonly DecodedKeeperAskWire[], ApiError>> {
-  const res = await fetchRelayQuery<KeeperAsksOpenQuery>(keeperAsksOpenQuery, {}, opts)
+  const res = await fetchRelaySnapshot<KeeperAsksOpenQuery>(keeperAsksOpenQuery, {}, opts)
   if (!res.ok) return res
   return mapRelayOpenKeeperAsksResult(res.value?.keeperAsks)
 }
@@ -321,7 +321,7 @@ export async function readKeeperAskResolutionRelay(
   askId: string,
   opts: FetchRelayQueryOptions = {},
 ): Promise<RelayAskResolution | null> {
-  const res = await fetchRelayQuery<KeeperAskResolutionQuery>(
+  const res = await fetchRelaySnapshot<KeeperAskResolutionQuery>(
     keeperAskResolutionQuery,
     { keeper },
     opts,

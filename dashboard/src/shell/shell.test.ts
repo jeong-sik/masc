@@ -25,7 +25,8 @@ import { resourceCache } from '../core/resource-cache'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { schedulePagePath } from '../workspaces/work/schedule-observation'
 import { loadSchedulePage } from '../workspaces/work/schedule-read'
-import { readSchedulesFeed } from './notifications/feed'
+import { readOpenKeeperAsks } from '../api/keeper-asks-read'
+import { readOpenAsksFeed, readSchedulesFeed } from './notifications/feed'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
@@ -1108,6 +1109,63 @@ describe('Proposal A+ Shell components', () => {
     expect(effectiveHitlSourceStatus.value.verification).toEqual({ kind: 'ok' })
     expect(container.textContent).not.toContain('Awaiting Verifications')
     vi.unstubAllGlobals()
+  })
+
+  describe('Shared queue snapshots', () => {
+    beforeEach(() => {
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    })
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('keeps answered asks out of Inbox while Notifications holds a previous read', async () => {
+      let finish!: (response: Response) => void
+      let answered = false
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          answered = true
+          return hitlJson({ ok: true, recorded: true })
+        }
+        if (!isKeeperAsksOpenRead(String(input))) return hitlJson({})
+        if (answered) return hitlJson({ data: gqlKeeperAsksListData([]) })
+        return new Promise<Response>(resolve => { finish = resolve })
+      })
+      const feed = readOpenAsksFeed('manual')
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      const result = await apiMutate('POST', '/api/v1/keepers/ask-answer', { ask_id: 'ask-1' })
+      expect(result.ok).toBe(true)
+      resourceCache.invalidateTopic('ask')
+      const inbox = readOpenKeeperAsks({})
+      finish(hitlJson({ data: gqlKeeperAsksListData([gqlKeeperAsk()]) }))
+      await feed
+      expect(await inbox).toEqual({ ok: true, value: [] })
+    })
+
+    it('keeps cancelled schedules out of Work while Notifications holds a previous read', async () => {
+      const page = schedulePagePath(true, '')
+      let finish!: (response: Response) => void
+      let cancelled = false
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          cancelled = true
+          return hitlJson({ ok: true })
+        }
+        if (!isScheduledAutomationPageRead(String(input))) return hitlJson({})
+        if (cancelled) return hitlJson(EMPTY_ACTIVE_SCHEDULES)
+        return new Promise<Response>(resolve => { finish = resolve })
+      })
+      const feed = readSchedulesFeed('manual')
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      const result = await apiMutate('POST', '/api/v1/tools/masc_schedule_cancel', { schedule_id: 'sc-1' })
+      expect(result.ok).toBe(true)
+      resourceCache.invalidateTopic('schedules')
+      const work = loadSchedulePage(page, 'manual')
+      finish(hitlJson({ data: gqlScheduledAutomationPageData([
+        gqlScheduleRequestFromRest({ schedule_id: 'sc-1', status: 'scheduled' }),
+      ]) }))
+      await feed
+      expect(await work).toMatchObject({ kind: 'value', stale: false, data: { state: 'available', rows: [] } })
+    })
   })
 
   describe('Upcoming Schedules', () => {

@@ -22,7 +22,7 @@ import type {
   ScheduledAutomationPageQuery,
 } from '../../__generated__/ScheduledAutomationPageQuery.graphql'
 import type { ScheduledAutomationDetailQuery } from '../../__generated__/ScheduledAutomationDetailQuery.graphql'
-import { fetchRelayQuery, type FetchRelayQueryOptions } from '../../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type {
@@ -957,7 +957,7 @@ export async function fetchScheduledAutomationPage(
   vars: ScheduledAutomationPageVars,
   opts: FetchRelayQueryOptions = {},
 ): Promise<Result<ScheduleProjection, ApiError>> {
-  const res = await fetchRelayQuery<ScheduledAutomationPageQuery>(
+  const res = await fetchRelaySnapshot<ScheduledAutomationPageQuery>(
     scheduledAutomationPageQuery,
     {
       activeOnly: vars.activeOnly,
@@ -1017,7 +1017,7 @@ export function mapRelayScheduleFeedResult(
 export async function fetchScheduledAutomationFeedPage(
   opts: FetchRelayQueryOptions = {},
 ): Promise<Result<ScheduledAutomationFeedPage, ApiError>> {
-  const res = await fetchRelayQuery<ScheduledAutomationPageQuery>(
+  const res = await fetchRelaySnapshot<ScheduledAutomationPageQuery>(
     scheduledAutomationPageQuery,
     { activeOnly: true, payloadTarget: null, cursor: null },
     opts,
@@ -1155,7 +1155,7 @@ export async function fetchScheduledAutomationDetail(
   instanceId: string,
   opts: FetchRelayQueryOptions = {},
 ): Promise<Result<ScheduleDetail, ApiError>> {
-  const res = await fetchRelayQuery<ScheduledAutomationDetailQuery>(
+  const res = await fetchRelaySnapshot<ScheduledAutomationDetailQuery>(
     scheduledAutomationDetailQuery,
     { scheduleId },
     opts,

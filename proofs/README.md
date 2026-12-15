@@ -137,7 +137,8 @@ a fair opportunity to recheck are still required.
 
 If the reservation cannot be read before a model attempt, `lost_read`
 blocks admission. A committed recovery from `Running` to `Waiting` can
-allow one fresh check of the same ticket in that maintenance generation.
+reopen that ticket after a failed journal read once per maintenance
+generation. This bounds reopenings due to journal failure alone.
 A second failed read parks it until maintenance. A cancellation or an
 unconfirmed effect cannot enter that recovery path. The adapter must
 distinguish a committed recovery from a lost revision race and retain

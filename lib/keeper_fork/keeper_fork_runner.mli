@@ -19,9 +19,9 @@ type failure =
   | Reservation_unavailable of string
   | Rejected of string
 (** Preserve the exact decision at admission. A changed owner or station
-    requires a fresh check. A temporarily unavailable journal defers
-    revalidation until maintenance. A model refusal, missing consent
-    or cleanup failure stays final. *)
+    requires a fresh check. Recovery from a journal read failure can
+    reopen a ticket once between maintenance pulses. A model refusal,
+    missing consent or cleanup failure stays final. *)
 
 type plan =
   | Proposal of Keeper_fork.draft

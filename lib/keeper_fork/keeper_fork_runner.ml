@@ -120,8 +120,6 @@ type prepared =
   ; observed : Preference.duration
   }
 
-type wait_for = Station of (int * int) | Journal of int
-
 type live =
   { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
   ; delivering : (string * string, unit) Hashtbl.t
@@ -129,17 +127,18 @@ type live =
   ; capturing : (station, unit) Hashtbl.t
   ; querying : (station, unit) Hashtbl.t
   ; prepared : (string, prepared) Hashtbl.t
-  ; deferred : (string, string * wait_for) Hashtbl.t
+  ; deferred : (string, string * (int * int)) Hashtbl.t
+  ; journal : (string, string * int * Laws.journal_gate) Hashtbl.t
   ; windows : (string * string, window) Hashtbl.t
   ; displaced : (string, string * int64 * Preference.allowance) Hashtbl.t
   }
 
 let deferred t live installation (r : Store.row) =
-  Hashtbl.find_opt live.deferred r.id = Some (r.input.keeper,Station (generation t installation))
+  Hashtbl.find_opt live.deferred r.id = Some (r.input.keeper,generation t installation)
 ;;
 
 let defer live generation (r : Store.row) =
-  Hashtbl.replace live.deferred r.id (r.input.keeper,Station generation)
+  Hashtbl.replace live.deferred r.id (r.input.keeper,generation)
 ;;
 
 (* Only this supervisor launches children. Mark a key before launch and
@@ -197,6 +196,28 @@ let finish t (r : Store.row) update =
   | Error error -> write_error t r error
 ;;
 
+(* Journal availability is separate from an unavailable station.
+   The ticket keeps its history across new claims and station changes.
+   A maintenance pulse permits another observation of the journal. *)
+let journal_gate t live (r : Store.row) =
+  match Hashtbl.find_opt live.journal r.id with
+  | Some (_,epoch,gate) when epoch = Atomic.get t.maintenance -> gate
+  | Some _ | None -> Laws.Available
+;;
+
+let recover t live (r : Store.row) reason =
+  match change t r (Writer_exited reason) with
+  | Error error -> write_error t r error
+  | Ok row ->
+    (* [change] replays and compares the original row before commit.
+       A stale revision may wake discovery, but cannot open this gate. *)
+    (match Hashtbl.find_opt live.journal row.id with
+     | Some (keeper,epoch,gate) ->
+       Hashtbl.replace live.journal row.id (keeper,epoch,Laws.recovery_committed gate row.phase)
+     | None -> ());
+    true
+;;
+
 let current t (r : Store.row) =
   Option.exists (fun o -> String.equal o.trace r.input.trace && o.current ())
     (t.hooks.active_owner ~keeper:r.input.keeper)
@@ -204,11 +225,11 @@ let current t (r : Store.row) =
 
 let compute t live ~owner ~same_station run (r : Store.row) stopped =
   let unavailable detail =
-    (* A transient read failure before the model is safe to retry.
-       Releasing capacity wakes siblings, so mark this one first. *)
-    Hashtbl.replace live.deferred r.id (r.input.keeper,Journal (Atomic.get t.maintenance));
+    let epoch = Atomic.get t.maintenance in
+    let gate = Laws.lost_read (journal_gate t live r) in
+    Hashtbl.replace live.journal r.id (r.input.keeper,epoch,gate);
     report t ~keeper:r.input.keeper detail;
-    finish t r (Writer_exited "model reservation could not be read")
+    recover t live r "model reservation could not be read"
   in
   let prepare () =
     match run r with
@@ -434,7 +455,7 @@ let reconcile t live ~absent (r : Store.row) =
      | Some (_,stop) ->
        if r.phase = Stopping then ignore (Eio.Promise.try_resolve stop () : bool)
      | None ->
-       if absent r.id && finish t r (Writer_exited "writer exited before settlement") then signal t)
+       if absent r.id && recover t live r "writer exited before settlement" then signal t)
   | Ready _ | Joined _ | Awaiting_snapshot | Waiting -> ()
 ;;
 
@@ -502,8 +523,7 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
           Hashtbl.add seen key ();
           (* A parked head cannot be overtaken on the same resource.
              Cancellation, writer recovery and handoff never wait here. *)
-          if Hashtbl.find_opt live.deferred r.id <> Some (keeper,Journal (Atomic.get t.maintenance))
-          then match r.input.source with
+          if Laws.can_recheck (journal_gate t live r) then match r.input.source with
           | Thought _ -> offer (r,(t.hooks.prepare ~owner,(fun () -> true)))
           | Panel p ->
             (match Hashtbl.find_opt live.prepared r.id with
@@ -552,6 +572,8 @@ let discover t ~sw live =
        not evidence of a cancelled ticket or an available station. *)
     retain (fun id item -> Hashtbl.mem present id && item.window.owner.current ()) live.prepared;
     retain (fun id (keeper,_) -> Hashtbl.mem unread keeper || Hashtbl.mem present id) live.deferred;
+    retain (fun id (keeper,_,_) ->
+      Hashtbl.mem unread keeper || Hashtbl.mem present id) live.journal;
     retain (fun id (keeper,revision,_) ->
       Hashtbl.mem unread keeper || Hashtbl.find_opt present id = Some (revision,true)) live.displaced;
     retain (fun k _ -> Hashtbl.mem traces k) live.windows
@@ -567,7 +589,7 @@ let start ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw sto
       let live = { writers = Hashtbl.create 16; delivering = Hashtbl.create 16;
                    observing = Hashtbl.create 16; capturing = Hashtbl.create 16;
                    querying = Hashtbl.create 16; prepared = Hashtbl.create 16;
-                   deferred = Hashtbl.create 16; windows = Hashtbl.create 16;
+                   deferred = Hashtbl.create 16; journal = Hashtbl.create 16; windows = Hashtbl.create 16;
                    displaced = Hashtbl.create 16 } in
       let rec loop () =
         Eio.Semaphore.acquire t.work;

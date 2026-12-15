@@ -397,47 +397,61 @@ let final_admission outcome db =
     (!merged = 1 && !entered = (if outcome = `Recheck then 2 else 1))
 ;;
 
-let unavailable_store ~panel_request ~cancel db =
+type outage = Brief | Repeated | Across_station | While_stopping
+
+let unavailable_store ~panel_request outage db =
   let ticket = add db (if panel_request then question "db" else thought "db") in
   let sibling = thought "second" in
   let attempts = ref 0 and errors = ref 0 and unavailable,observed = P.create () in
   let done_,finish = P.create () and free,progress = P.create () in
+  let paused,suspend = P.create () and preflights = ref 0 in
+  let failures = match outage with Brief | While_stopping -> 1 | Repeated | Across_station -> 2 in
   let prepare (row:S.row) =
     if row.id <> ticket.id then proposal row.id
     else (
       incr attempts;
-      if !attempts = 1 then (
-        if cancel then ignore (ok (S.request_cancel db ~now:2. row));
+      if !attempts <= failures then (
+        if outage = While_stopping then ignore (ok (S.request_cancel db ~now:2. row));
         R.Failed (Reservation_unavailable "temporarily unavailable"))
       else proposal row.id) in
-  let panel ~owner:_ ~same_station:_ _ = R.Prepared prepare in
+  let panel ~owner:_ ~same_station:_ _ =
+    incr preflights;
+    if outage = Across_station && !attempts = 1 && not (P.is_resolved paused)
+    then (P.resolve suspend ();R.Wait_for_station)
+    else R.Prepared prepare in
   let deliver (row:S.row) ~receipt =
     if row.id = F.id sibling then P.resolve progress ()
     else if row.id = ticket.id then (
       let expected = match row.phase with
-        | Ready Cancelled when cancel -> true
-        | Ready (Proposed _) when not cancel -> true
+        | Ready Cancelled when outage = While_stopping -> true
+        | Ready (Proposed _) when outage <> While_stopping -> true
         | _ -> false in
       require "cancel remains final" expected;
       P.resolve finish ());
     Ok receipt in
-  let error ~keeper:_ _ = incr errors;ignore (P.try_resolve observed () : bool) in
+  let error ~keeper:_ _ =
+    incr errors;
+    if !errors = failures then P.resolve observed () in
   serve db {(hooks ~slots:1 ~deliver) with prepare=(fun ~owner:_ -> prepare);panel;error}
     (fun runner ->
+      if outage = Across_station then (
+        P.await paused;
+        R.station_changed runner ~installation:"studio");
       P.await unavailable;
-      ignore (ok (R.submit runner sibling));
-      P.await free;
-      if not cancel then (
+      if failures = 2 then (
         R.station_changed runner ~installation:"studio";
         R.signal runner;
-        Eio.Fiber.yield ();
+        ignore (ok (R.submit runner sibling));
+        P.await free;
         let row = Option.get (ok (S.get db ~keeper ~id:ticket.id)) in
-        require "sibling and station signals cannot force a journal retry"
-          (row.phase = Waiting && !attempts = 1);
+        require "sibling and station signals cannot force a second retry"
+          (row.phase = Waiting && !attempts = 2);
         R.pulse runner);
       P.await done_);
-  require "one admission per availability hint"
-    (!errors = 1 && !attempts = (if cancel then 1 else 2))
+  require "one immediate recheck and no new attempt on cancellation"
+    (!errors = failures && !attempts = (if outage = While_stopping then 1 else failures+1));
+  if panel_request then require "each attempt checked its question"
+    (!preflights = !attempts + (if outage = Across_station then 1 else 0))
 ;;
 
 let failed_preference db =
@@ -605,9 +619,11 @@ let () =
                       case "consent refusal survives inventory change" (final_admission `Refusal);
                       case "cancel before provider" (final_admission `Released);
                       case "read exception releases preference" failed_preference;
-                      case "unavailable journal for personal work" (unavailable_store ~panel_request:false ~cancel:false);
-                      case "unavailable journal for a question" (unavailable_store ~panel_request:true ~cancel:false);
-                      case "stop while journal unavailable" (unavailable_store ~panel_request:true ~cancel:true);
+                      case "brief journal outage" (unavailable_store ~panel_request:true Brief);
+                      case "repeated outage for personal work" (unavailable_store ~panel_request:false Repeated);
+                      case "repeated outage for a question" (unavailable_store ~panel_request:true Repeated);
+                      case "station readiness cannot clear outage history" (unavailable_store ~panel_request:true Across_station);
+                      case "stop while journal unavailable" (unavailable_store ~panel_request:true While_stopping);
                       case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
                       case "distinct installations have a read budget" read_limit;

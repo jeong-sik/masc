@@ -435,6 +435,37 @@ let transient_partition ~defer db _ path =
     check "fresh confirmation beats later work" (List.rev !order = [other.id;question.id;tail.id]))
 ;;
 
+let journal_disappears ~during_write db _ path =
+  let r = create db (input "offline-read") in
+  let armed = ref false and injected = ref 0 and attempts = ref 0 and errors = ref 0 in
+  let missing = if during_write then 2 else 1 in
+  let complete,finish = Promise.create () and interrupted,observed = Promise.create () in
+  let run f =
+    if !armed && !injected < missing then (
+      (* A different file cannot stand in for this journal. Restore the
+         exact same inode before the attempted recovery transaction. *)
+      incr injected;
+      let parked = path ^ ".parked" in
+      Unix.rename path parked;
+      Fun.protect ~finally:(fun () -> Unix.rename parked path) f)
+    else (
+      let result = f () in
+      if not !armed && (find db r.id).phase = Running then armed := true;
+      result) in
+  let prepare _ = incr attempts;Runner.Proposal (draft "one") in
+  let deliver _ ~receipt = Promise.resolve finish ();Ok receipt in
+  let error ~keeper:_ _ = incr errors; if !errors = 2 then Promise.resolve observed () in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with error;io={run}} in
+      if during_write then (Promise.await interrupted;Runner.signal runner);
+      Promise.await complete)));
+  let final = find db r.id in
+  check "first read outage retried without a maintenance wake"
+    (!injected = missing && !attempts = 1 && !errors = missing && Option.is_some final.joined
+     && Option.exists (fun (c:S.claims) -> c.count = 2) final.claims)
+;;
+
 let damaged_observation db _ path =
   ignore (create db (invitation "show" "a"));
   let r = some (claim db) in
@@ -767,6 +798,8 @@ let () =
     "isolation", [case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
                   case "priority survives a failed scan" (transient_partition ~defer:false);
+                  case "lost journal returns before write" (journal_disappears ~during_write:false);
+                  case "journal returns after failed recovery write" (journal_disappears ~during_write:true);
                   case "deferred read survives a failed scan" (transient_partition ~defer:true);
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];

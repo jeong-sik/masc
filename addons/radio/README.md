@@ -2002,6 +2002,22 @@ backward jump between recordings cannot reopen an expired wait.
 Inspect `queued` for the guest's actual reply. A guest can disagree or ask
 back. Let the participants decide whether the discussion needs another turn.
 
+To start at a cut when enough conversation is ready, set
+`panel_buffer_seconds = 480` and `panel_start_seconds = 60`, for example.
+All invitations in the opening queue must have answers. Playable voices
+from that exchange must cover both 60 seconds and the longest gap between
+successive admissions. With 68 seconds of speech and a slowest gap of 35
+seconds, the exchange can start when the current audio finishes. With an
+80-second gap or a new unanswered question before the cut, the existing
+wait rules apply. Each answer follows its own question even if the replies
+arrive in reverse order. A due campaign that fits the original window
+keeps its booking. The presenter and guest can continue once on air.
+
+`panel_start_seconds` accepts integers from 0 to 900. Omit it or set it
+to zero to disable this condition. A positive value requires a positive
+`panel_buffer_seconds`. With `buffer_panel_after_song` enabled the same
+check applies to new voices prepared for the return from a song.
+
 When preparation is waiting for a guest, or the presenter has yet to
 respond to a finished guest turn, enabled channels can use current weather
 and traffic before another station ID after `break_reminder_seconds`.
@@ -2205,8 +2221,10 @@ cable and the same ID across worker replacement. If only the assigned
 outputs disappear, an unsent invitation can move to a new shared cue once
 the question is on air. See `signals.return_binding`
 for a selected return cable. A null value uses `signals.binding`.
-`signals.reserved` is 1 only while the station knows a private invitation
-has not been sent. This applies both to advance and live invitations.
+`signals.reserved` is 1 for a known unsent private invitation (advance or
+live) or a story cue (`prepare_story`). Only an invitation can move to the
+shared cue when the question airs. The station rechecks the story hint
+before the first send and keeps the same payload for retries after sending.
 
 While Patchbay is slow the station can wait for receipts on up to eight
 different destinations. Each destination has only one outstanding delivery.

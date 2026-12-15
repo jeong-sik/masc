@@ -211,7 +211,8 @@ class MusicReserve:
                 return None
             # Only the private opening batch can wait. Live questions, a
             # separate conversation and the presenter's close keep the floor.
-            lead = air._panel_lead(ch, st, head, host, key, now, end)
+            window = air._panel_window(ch, st, head, host, key, now, end)
+            lead = window.seconds if booking else window.wait
             if lead <= 0:
                 return None
             queued = {line["id"] for line in air.store.queued_ownership(ch.id)}

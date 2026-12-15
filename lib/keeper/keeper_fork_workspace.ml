@@ -12,6 +12,12 @@ let installed ~base_path =
   Option.bind (Paths.find_opt (key base_path) (Atomic.get cells)) Atomic.get
 ;;
 
+let owner_changed ~base_path =
+  match Option.bind (Paths.find_opt base_path (Atomic.get cells)) Atomic.get with
+  | Some (runner, _) -> Keeper_fork_runner.pulse runner
+  | None -> ()
+;;
+
 let find ~base_path = Option.map fst (installed ~base_path)
 
 let offer_panel ~base_path ~keeper ~event =

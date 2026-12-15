@@ -189,7 +189,7 @@ module Promise = Eio.Promise
 let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
     slots = (fun ~keeper:_ -> slots); active_trace = (fun ~keeper:_ -> Some "lifetime");
-    prepare; deliver; observe = (fun _ -> None);
+    capture = (fun _ -> failwith "unexpected delivery"); prepare; deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
 ;;
 
@@ -322,7 +322,7 @@ let lost_ack db reopen _ =
   let row = create db (invitation "thread" "ask") in
   let issued = ref 0 and stored = ref None in
   let prepare _ =
-    Runner.Authorized_effect (draft "spoken words", fun () ->
+    Runner.Authorized_effect (draft "spoken words", fun _ ->
       let before = find db row.id in
       incr issued;
       match before.phase with
@@ -408,7 +408,7 @@ let cancellation_isolation db _ _ =
   in
   let prepare (r : S.row) =
     if r.id = first.id then local_cancel ()
-    else if r.id = second.id then Runner.Authorized_effect (draft "panel", local_cancel)
+    else if r.id = second.id then Runner.Authorized_effect (draft "panel", fun _ -> local_cancel ())
     else Runner.Proposal (draft "next")
   in
   let done_, finish = Promise.create () in
@@ -433,6 +433,124 @@ let workspace db _ _ =
     check "different database name space"
       (S.change second ~now:103. other Cancel = Error Stale_revision);
     check "original revision still held" ((find second own.id).phase = Waiting)) ()
+;;
+
+let envelope ask =
+  let p = match (invitation "episode" ask).source with
+    | Panel p -> p | _ -> Alcotest.fail "fixture requires a question" in
+  let input = { (input ask) with
+    parent=p.event; context=p.event;
+    source=Panel_delivery {installation=p.installation; output=p.output; event=p.event}} in
+  input, p
+;;
+
+let seal_once db reopen _ =
+  let raw, p = envelope "first" in
+  let received = create db raw in
+  check "original event lives before any read" (received.phase = Awaiting_snapshot);
+  check "an envelope cannot start the model" (claim db = None);
+  check "an envelope cannot claim a write"
+    (S.change db ~now:2. received (Begin_effect (draft "not yet", Authorized)) = Error Invalid_transition);
+  check "wrong event is refused"
+    (S.change db ~now:2. received (Capture ({p with event="other"}, "context")) = Error Invalid_transition);
+  let db = reopen () in
+  let sealed = step db received (Capture (p,"question")) in
+  check "the asserted origin survives" (sealed.input = {raw with source=Panel p;context="question"});
+  check "snapshot cannot change twice"
+    (S.change db ~now:2. sealed (Capture (p,"new answer")) = Error Invalid_transition);
+  check "late read cannot write over it"
+    (S.change db ~now:2. received (Capture (p,"again")) = Error Stale_revision);
+  let db = reopen () in
+  (match ok (S.submit db ~now:12. raw) with
+   | Existing r ->
+     check "delivery replay sees the frozen question" (r.input = sealed.input && r.phase = Waiting)
+   | Created _ -> Alcotest.fail "replayed invitation created a new row");
+  check "post-seal redelivery cannot change the original header"
+    (S.submit db ~now:12. {raw with persona="other"} = Error Input_conflict);
+  let active = some (claim db) in
+  let reservation = step db active (Begin_effect (draft "answer",Authorized)) in
+  check "only the current dispatch can issue" (ok (S.can_issue db reservation Authorized));
+  ignore (step db reservation (Outcome_unknown "lost acknowledgement"));
+  check "late RPC cannot use a retired reservation" (not (ok (S.can_issue db reservation Authorized)))
+;;
+
+let slow_capture db _ _ =
+  let first, p = envelope "first" and second, q = envelope "second" in
+  let original = create db first and next = create db second in
+  let independent = create db (input "independent") in
+  let reading, begin_read = Promise.create () and work, reached_parent = Promise.create () in
+  let all, done_ = Promise.create () in
+  let same_thread = ref [] and arrivals = ref [] in
+  let capture (row : S.row) =
+    if row.id = original.id then (
+      Promise.resolve begin_read ();
+      Promise.await work;
+      Runner.Question (p, "first snapshot"))
+    else Runner.Question (q, "second snapshot")
+  in
+  let prepare (row : S.row) =
+    if row.id = independent.id then Promise.await reading
+    else same_thread := row.input.context :: !same_thread;
+    Runner.Proposal (draft row.input.context)
+  in
+  let deliver (row : S.row) ~receipt =
+    arrivals := row.id :: !arrivals;
+    if row.id = independent.id then Promise.resolve reached_parent ();
+    if row.id = next.id then Promise.resolve done_ ();
+    Ok receipt
+  in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture});
+      Promise.await all)));
+  check "slow station consumes no model capacity" (List.rev !arrivals = [independent.id; original.id; next.id]);
+  check "conversation resolved in ticket order" (List.rev !same_thread = ["first snapshot"; "second snapshot"])
+;;
+
+let restart_readiness db reopen _ =
+  let raw, p = envelope "recover" in
+  let pending = create db raw in
+  let db = reopen () in
+  let personal = create db (input "while-down") in
+  let reads = ref 0 and attempts = ref 0 and sends = ref 0 in
+  let station_open = ref false and owner_ready = ref false in
+  let first, observed = Promise.create () and second, deferred = Promise.create () in
+  let work, work_done = Promise.create () and completed, finish = Promise.create () in
+  let capture _ =
+    incr reads;
+    if not !station_open then (
+      ignore (Promise.try_resolve observed () : bool);
+      Runner.Not_available)
+    else Runner.Question (p,"question")
+  in
+  let prepare (row : S.row) =
+    if row.id = personal.id then Runner.Proposal (draft "independent")
+    else (
+      incr attempts;
+      if !attempts = 1 then (Promise.resolve deferred (); Runner.Wait_for_station)
+      else Runner.Authorized_effect (draft "answer",fun _ -> incr sends; Runner.Confirmed "done"))
+  in
+  let deliver (r : S.row) ~receipt =
+    if r.id = personal.id then Promise.resolve work_done () else Promise.resolve finish ();
+    Ok receipt
+  in
+  let active_trace ~keeper:_ = if !owner_ready then Some "lifetime" else None in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture;active_trace} in
+      Eio.Fiber.yield ();
+      owner_ready := true; Runner.pulse runner;
+      Promise.await first;
+      Promise.await work;
+      check "unavailable worker retained the original event" ((find db pending.id).phase = Awaiting_snapshot);
+      check "sibling does not start a retry loop" (!reads = 1);
+      station_open := true; Runner.pulse runner;
+      Promise.await second;
+      Eio.Fiber.yield ();
+      Runner.pulse runner;
+      Promise.await completed)));
+  check "one successful read, one attempt suspended before inference" (!reads = 2 && !attempts = 2);
+  check "dispatch exactly once" (!sends = 1 && ok (S.pending db) = [])
 ;;
 
 let publication () =
@@ -472,6 +590,9 @@ let () =
                    case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];
+    "capture", [case "one sealed snapshot" seal_once;
+                case "independent work during a slow station read" slow_capture;
+                case "startup order and transient station loss" restart_readiness];
     "journal", [Alcotest.test_case "atomic initialization and recovery" `Quick publication;
                 case "panel source across lifetimes" panel_replay;
                 case "racing claims and origin ownership" concurrent;

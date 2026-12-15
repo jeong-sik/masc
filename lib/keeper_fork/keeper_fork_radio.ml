@@ -155,8 +155,8 @@ let confirmation w {invitation=p; review; _} choice payload =
     evidence p "recorded" ["segment_id",`String id]
 ;;
 
-let issue w snapshot choice send () =
-  match send (arguments snapshot choice) with
+let issue w snapshot choice send intent =
+  match send intent (arguments snapshot choice) with
   | Error (Before_effect why) -> Runner.Not_applied why
   | Error (Unknown why) -> Runner.Unconfirmed why
   | Ok reply ->
@@ -170,7 +170,7 @@ let original w (row : Store.row) =
   | Panel p when String.equal row.input.keeper w.keeper && String.equal p.event w.event
                  && String.equal p.output w.output && String.equal p.installation w.installation ->
     Ok p
-  | Thought _ | Panel _ -> Error "wrong invitation owner"
+  | Thought _ | Panel_delivery _ | Panel _ -> Error "wrong invitation owner"
 ;;
 
 let prepare w row ~read ~compute ~send =

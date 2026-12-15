@@ -3,9 +3,10 @@ module Fork = Keeper_fork
 let ( let* ) = Result.bind
 
 let prompt (input : Fork.input) =
-  let template = match input.source with
-    | Thought _ -> Prompt_names.keeper_fork
-    | Panel _ -> Prompt_names.keeper_fork_panel in
+  let* template = match input.source with
+    | Thought _ -> Ok Prompt_names.keeper_fork
+    | Panel _ -> Ok Prompt_names.keeper_fork_panel
+    | Panel_delivery _ -> Error "no question has been captured" in
   let* guidance = Prompt_registry.render_prompt_template template [] in
   match String.trim input.persona with
   | "" -> Ok guidance

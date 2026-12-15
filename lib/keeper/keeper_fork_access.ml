@@ -70,7 +70,9 @@ let recheck ~base_path (snapshot : Keeper_fork.input) =
     | Thought _ -> Ok live
     | Panel p when Policy.allows_panel live.policy ~keeper
                       ~installation:p.installation ~output:p.output -> Ok live
-    | Panel _ -> Error "panel enrollment changed"
+    | Panel_delivery p when Policy.allows_panel live.policy ~keeper
+                               ~installation:p.installation ~output:p.output -> Ok live
+    | Panel _ | Panel_delivery _ -> Error "panel enrollment changed"
 ;;
 
 let input host ~parent ~subject ~context ~source : Keeper_fork.input =

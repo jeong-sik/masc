@@ -29,20 +29,22 @@ let delivery ~config ~keeper ~event =
 ;;
 
 let restore ~config (row : Store.row) =
-  match row.input.source with
-  | Thought _ -> Error "personal work has no radio authority"
-  | Panel p ->
-    let* original = delivery ~config ~keeper:row.input.keeper ~event:p.event in
-    match original with
-    | Some d when String.equal d.origin.installation_id p.installation
-                  && String.equal d.origin.output_id p.output -> Ok d
-    | None | Some _ -> Error "radio invitation no longer belongs to the original route"
+  let* event, installation, output = match row.input.source with
+    | Thought _ -> Error "personal work has no radio authority"
+    | Panel_delivery p -> Ok (p.event, p.installation, p.output)
+    | Panel p -> Ok (p.event, p.installation, p.output) in
+  let* original = delivery ~config ~keeper:row.input.keeper ~event in
+  match original with
+  | Some d when String.equal d.origin.installation_id installation
+                && String.equal d.origin.output_id output -> Ok d
+  | None | Some _ -> Error "radio invitation no longer belongs to the original route"
 ;;
 
-let surface ~config (meta : Keeper_meta_contract.keeper_meta)
+let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
     (profile : Keeper_types_profile.keeper_profile_defaults) =
   let snapshot = Keeper_agent_run.capture_skill_snapshot ~base_path:config.Workspace.base_path in
-  let frozen = Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name ~snapshot in
+  let frozen = Keeper_turn_tool_authority.capture_with_exports
+      ~config ~keeper_name:meta.name ~snapshot ~exports in
   Surface.create_with_descriptors_policy
     ~masc_enabled:(Keeper_meta_contract.effective_masc_tools_enabled meta)
     ~tool_descriptors:frozen.descriptors ~tool_deny:profile.tool_deny
@@ -65,12 +67,17 @@ let admitted surface {origin;_} name =
 ;;
 
 let panel_tools ~config (host : Access.t) d =
-  let tools = surface ~config host.meta host.profile in
-  let* reader = admitted tools d "radio_inbox" in
-  let* writer = admitted tools d "radio_panel_reply" in
-  let+ () = check (Export.equal_owner reader.owner writer.owner)
-      "the radio tools do not share one worker" in
-  tools, reader, writer
+  let inventory = Lane.snapshot ~config ~keeper_name:host.meta.name in
+  let belongs (export : Export.t) = Export.belongs_to export.owner ~package_id:"radio"
+      ~run_id:d.origin.run_id ~installation_id:d.origin.installation_id in
+  if not (List.exists belongs inventory.exports) then Ok None
+  else
+    let tools = surface ~config ~exports:inventory.exports host.meta host.profile in
+    let* reader = admitted tools d "radio_inbox" in
+    let* writer = admitted tools d "radio_panel_reply" in
+    let+ () = check (Export.equal_owner reader.owner writer.owner)
+        "the radio tools do not share one worker" in
+    Some (tools, reader, writer)
 ;;
 
 (* Use only the producer's typed disposition and structured result. An
@@ -110,33 +117,48 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
       let* () = check
           (Keeper_turn_driver.can_run_fork ~keeper_name:keeper ~runtime_id:host.route)
           "no candidate for an isolated radio answer" in
-      let* tools, reader, _ = panel_tools ~config host d in
-      let* payload = inbox ~config ~keeper ~tools reader d in
-      let* snap = Radio.snapshot d.wire payload in
-      let p = snap.invitation in
-      let input = Access.input host ~parent:event ~subject:"radio_panel_ask"
-          ~context:snap.context ~source:(Panel p) in
-      let+ _ = Access.recheck ~base_path input in Some input
+      let+ tools = panel_tools ~config host d in
+      Option.map (fun _ ->
+        let source = Keeper_fork.Panel_delivery
+            {installation=d.origin.installation_id; output=d.origin.output_id; event} in
+        Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source) tools
     | None | Some _ -> Ok None
+;;
+
+let live ~(config : Workspace.config) (row : Store.row) =
+  let* d = restore ~config row in
+  let* host = Access.recheck ~base_path:config.base_path row.input in
+  let+ current = panel_tools ~config host d in
+  Option.map (fun (tools,reader,writer) -> d,host,tools,reader,writer) current
+;;
+
+let capture ~config (row : Store.row) =
+  match live ~config row with
+  | Error why -> Runner.Refusal why
+  | Ok None -> Runner.Not_available
+  | Ok (Some (d,_,tools,reader,_)) ->
+    match inbox ~config ~keeper:row.input.keeper ~tools reader d with
+    | Error why -> Runner.Refusal why
+    | Ok payload ->
+      match Radio.snapshot d.wire payload with
+      | Error why -> Runner.Refusal why
+      | Ok snap -> Runner.Question (snap.invitation,snap.context)
 ;;
 
 let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   let keeper = row.input.keeper in
-  let live () =
-    let* d = restore ~config row in
-    let* host = Access.recheck ~base_path:config.base_path row.input in
-    let+ tools, reader, writer = panel_tools ~config host d in
-    d, tools, reader, writer in
-  match live () with
+  match live ~config row with
   | Error why -> Runner.Failed why
-  | Ok (d, tools, reader, _) ->
+  | Ok None -> Runner.Wait_for_station
+  | Ok (Some (d,_,tools,reader,_)) ->
     let read () = inbox ~config ~keeper ~tools reader d in
-    let send arguments =
+    let send intent arguments =
       (* The worker itself checks the question revision inside its commit
          transaction, including after asynchronous voice synthesis. *)
-      match live () with
+      match live ~config intent with
       | Error why -> Error (Radio.Before_effect why)
-      | Ok (_, tools, _, writer) -> call ~config ~keeper ~tools writer arguments
+      | Ok None -> Error (Radio.Before_effect "station unavailable before dispatch")
+      | Ok (Some (_, _, tools, _, writer)) -> call ~config ~keeper ~tools writer arguments
     in
     Radio.prepare d.wire row ~read ~compute ~send
 ;;
@@ -146,7 +168,8 @@ let observe ~(config : Workspace.config) (row : Store.row) =
   let read () =
     let* d = restore ~config row in
     let* meta, profile = Access.current_profile ~base_path:config.base_path ~keeper in
-    let tools = surface ~config meta profile in
+    let exports = (Lane.snapshot ~config ~keeper_name:keeper).exports in
+    let tools = surface ~config ~exports meta profile in
     let* reader = admitted tools d "radio_inbox" in
     let+ payload = inbox ~config ~keeper ~tools reader d in
     Radio.closure_evidence d.wire row payload
@@ -157,5 +180,5 @@ let observe ~(config : Workspace.config) (row : Store.row) =
 ;;
 
 let panel ~config : Keeper_fork_service.panel =
-  {invitation=invitation ~config; prepare=prepare ~config; observe=observe ~config}
+  {invitation=invitation ~config; capture=capture ~config; prepare=prepare ~config; observe=observe ~config}
 ;;

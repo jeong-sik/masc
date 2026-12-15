@@ -17,7 +17,8 @@ type invitation =
   ; revision : string
   }
 
-type source = Thought of request | Panel of invitation
+type delivery = { installation : string; output : string; event : string }
+type source = Thought of request | Panel_delivery of delivery | Panel of invitation
 
 type input =
   { keeper : string
@@ -72,16 +73,17 @@ let id i =
   | Thought r ->
     thought_id ~keeper:i.keeper ~trace:i.trace ~turn:r.turn ~call:r.call
   | Panel p -> panel_id ~keeper:i.keeper ~event:p.event
+  | Panel_delivery p -> panel_id ~keeper:i.keeper ~event:p.event
 ;;
 
 let resource i =
   match i.source with
-  | Thought { resource = None; _ } -> Independent (id i)
+  | Panel_delivery _ | Thought { resource = None; _ } -> Independent (id i)
   | Thought { resource = Some key; _ } -> Ordered key
   | Panel p -> Conversation (p.installation, p.channel_id, p.thread)
 ;;
 
-let scope i = match i.source with Thought _ -> Laws.Private | Panel _ -> Laws.Scoped
+let scope i = match i.source with Thought _ -> Laws.Private | Panel _ | Panel_delivery _ -> Laws.Scoped
 
 let ( let* ) = Result.bind
 let map_option f = function None -> `Null | Some x -> f x
@@ -97,6 +99,8 @@ let source_to_json = function
   | Thought r ->
     `List [ str "turn"; str r.turn; str r.call; map_option str r.resource;
             map_option Fun.id r.channel ]
+  | Panel_delivery p ->
+    `List [str "delivery";str p.installation;str p.output;str p.event]
   | Panel p ->
     `List [ str "panel"; str p.installation; str p.output; str p.event;
             str p.channel_id; str p.thread; str p.ask;
@@ -114,12 +118,24 @@ let source_of_json = function
       | _ -> Error "invalid fork continuation"
     in
     Ok (Thought { turn; call; resource; channel })
+  | `List [ `String "delivery"; `String installation; `String output; `String event ]
+    when List.for_all nonblank [installation;output;event] ->
+    Ok (Panel_delivery {installation;output;event})
   | `List [ `String "panel"; `String installation; `String output; `String event;
             `String channel_id; `String thread; `String ask;
             `String revision ]
     when List.for_all nonblank [installation; output; event; channel_id; thread; ask; revision] ->
     Ok (Panel { installation; output; event; channel_id; thread; ask; revision })
   | _ -> Error "invalid fork source"
+;;
+
+let invitation_to_json p = source_to_json (Panel p)
+
+let invitation_of_json json =
+  let* source = source_of_json json in
+  match source with
+  | Panel p -> Ok p
+  | Panel_delivery _ | Thought _ -> Error "expected a resolved invitation"
 ;;
 
 (* The fixed tuple is the private store format. Public projections below
@@ -139,7 +155,8 @@ let input_of_json = function
     let* source = source_of_json source in
     (match source with
      | Thought r when not (String.equal r.turn parent) -> Error "mismatched parent turn"
-     | Thought _ | Panel _ ->
+     | Panel_delivery p when not (String.equal p.event parent) -> Error "mismatched panel delivery"
+     | Thought _ | Panel _ | Panel_delivery _ ->
        Ok { keeper; trace; parent; task; basis; persona; route; subject; context; source })
   | _ -> Error "invalid fork snapshot"
 ;;
@@ -178,6 +195,7 @@ let result_to_json (o : outcome) =
 
 let phase_name (s : phase) =
   match s with
+  | Awaiting_snapshot -> "awaiting_snapshot"
   | Waiting -> "waiting"
   | Running -> "running"
   | Stopping -> "stopping"
@@ -196,6 +214,7 @@ let pocket i ~sequence ~basis result =
   let origin =
     match i.source with
     | Thought r -> `Assoc ["tool_use_id", str r.call; "resource", map_option str r.resource]
+    | Panel_delivery p -> `Assoc ["webhook_event_id",str p.event]
     | Panel p ->
       `Assoc ["webhook_event_id", str p.event; "ask_id", str p.ask;
               "channel", str p.channel_id; "thread_id", str p.thread]

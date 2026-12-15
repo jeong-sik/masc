@@ -25,7 +25,7 @@ val prepare :
   wire -> Keeper_fork_store.row ->
   read:(unit -> (Yojson.Safe.t, string) result) ->
   compute:(unit -> (Keeper_fork.draft, string) result) ->
-  send:(Yojson.Safe.t -> (Yojson.Safe.t, rejection) result) ->
+  send:(Keeper_fork_store.row -> Yojson.Safe.t -> (Yojson.Safe.t, rejection) result) ->
   Keeper_fork_runner.plan
 (** Recheck the invitation before using the isolated model. Only a
     well-formed decision can produce an effect closure. [send] must

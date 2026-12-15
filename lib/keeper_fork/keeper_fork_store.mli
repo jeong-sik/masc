@@ -26,6 +26,7 @@ type row = private
   { database : t
   ; id : string
   ; ticket : int64
+  ; admission_digest : string
   ; input : Fork.input
   ; created : float
   ; revision : int64
@@ -56,11 +57,15 @@ val pending : t -> (row list, error) result
 val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result
 (** Newest tickets first. [before] is an exclusive ticket cursor. *)
 
-val claim : t -> keeper:string -> trace:string -> slots:int -> now:float -> (row option, error) result
+val claim : ?blocked:Fork.resource list -> t -> keeper:string -> trace:string -> slots:int -> now:float -> (row option, error) result
 (** The sole path to [Running]. Only the active lifetime supplies new
-    candidates. Occupied resources and unresolved effects span lifetimes. *)
+    candidates. Occupied resources and unresolved effects span lifetimes.
+    [blocked] holds keys awaiting an external readiness notification. *)
 
 type change =
+  | Capture of Fork.invitation * string
+      (** Resolve the authenticated delivery once, keeping the original
+          owner, trace, route, task, persona and execution basis. *)
   | Cancel
   | Worker_stopped
   | Propose of Fork.draft
@@ -82,6 +87,9 @@ val request_cancel : t -> now:float -> row -> (row, error) result
 (** A stop belongs to the immutable invocation. Re-read under the writer
     lock so a concurrent start can be stopped and a lost stop receipt is
     replayed without appending another transition. *)
+
+val can_issue : t -> row -> Laws.clearance -> (bool, error) result
+(** Re-read and match the exact dispatch intent after the worker mutex. *)
 
 val receipt : row -> string option
 (** Digest over the exact input, fork id, immutable result and settlement

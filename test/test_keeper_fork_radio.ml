@@ -90,7 +90,7 @@ let test_refusals db =
   let row = admit db (current ()) in
   let refused plan =
     match plan with R.Failed _ -> () | _ -> fail "expected refusal before any effect" in
-  let send _ = fail "unauthorized dispatch" in
+  let send _ _ = fail "unauthorized dispatch" in
   refused (Station.prepare invitation row ~read:(fun () -> Ok (current ~revision:"changed" ()))
     ~compute:(fun () -> fail "changed question reached the model") ~send);
   List.iter (fun choice ->
@@ -111,7 +111,10 @@ let test_effect review_required model reply expected db =
   let row = admit db payload in
   let delivery, resolve = Eio.Promise.create () in
   let writes = ref [] in
-  let send arguments =
+  let send intent arguments =
+    check bool "current dispatch is authorized" true (stored (S.can_issue db intent Authorized));
+    check bool "old request lacks the dispatch reservation" false (stored (S.can_issue db row Authorized));
+    check bool "revocation during queue wait" false (stored (S.can_issue db intent Revoked));
     writes := arguments :: !writes;
     let observed = stored (S.get db ~keeper ~id:row.id) |> Option.get in
     check string "intent durable before posting" "dispatching" (F.phase_name observed.phase);
@@ -122,7 +125,8 @@ let test_effect review_required model reply expected db =
   let deliver (row : S.row) ~receipt = Eio.Promise.resolve resolve row; Ok receipt in
   let hooks : R.hooks = {
     now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 2);
-    active_trace=(fun ~keeper:_ -> Some "life"); prepare; deliver;
+    active_trace=(fun ~keeper:_ -> Some "life"); capture=(fun _ -> fail "unexpected capture");
+    prepare; deliver;
     observe=(fun _ -> None); error=(fun ~keeper:_ detail -> fail detail)} in
   let completed = Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->

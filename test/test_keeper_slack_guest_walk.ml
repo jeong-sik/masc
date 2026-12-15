@@ -508,6 +508,7 @@ let test_fork_replay_and_delivery () =
           let store = stored (Store.open_store ~directory:(Common.masc_dir_from_base_path ~base_path)) in
           let hooks : Runner.hooks =
             { now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 0)
+            ; capture=(fun _ -> fail "unexpected capture")
             ; active_trace=(fun ~keeper:_ -> None); prepare=(fun _ -> fail "unexpected start")
             ; deliver=(fun _ ~receipt:_ -> fail "unexpected delivery"); observe=(fun _ -> None)
             ; error=(fun ~keeper:_ reason -> fail reason) } in

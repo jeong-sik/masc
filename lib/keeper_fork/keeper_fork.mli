@@ -19,7 +19,8 @@ type invitation =
   ; revision : string
   }
 
-type source = Thought of request | Panel of invitation
+type delivery = { installation : string; output : string; event : string }
+type source = Thought of request | Panel_delivery of delivery | Panel of invitation
 
 type input =
   { keeper : string
@@ -58,6 +59,8 @@ val id : input -> string
 (** Stable across replays of the original invocation. A changed payload
     under that identity is a conflict. *)
 
+val invitation_to_json : invitation -> Yojson.Safe.t
+val invitation_of_json : Yojson.Safe.t -> (invitation, string) result
 val input_to_json : input -> Yojson.Safe.t
 val input_of_json : Yojson.Safe.t -> (input, string) result
 val draft_to_json : draft -> Yojson.Safe.t

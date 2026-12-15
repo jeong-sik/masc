@@ -3859,7 +3859,12 @@ let run_without_lifecycle
           ; stop_owner = ignore
           }
         in
-        execute_with_entry entry ~persistent:false)
+        (* A turn-scoped child has no pool owner. Close stdin before
+           the switch cancels its process daemon, including on an early
+           session refusal. Some terminal paths have already closed it. *)
+        Fun.protect
+          ~finally:(fun () -> if Acp.is_alive client then Acp.close client)
+          (fun () -> execute_with_entry entry ~persistent:false))
   in
   let stage_history ~tool_calls_json ~assistant_output ~usage_json ~after_append =
     match input_source, keeper_turn_ref with

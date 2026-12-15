@@ -15,14 +15,49 @@ open Masc
    mode is 0o500. *)
 let mock_agent =
   {|#!/usr/bin/env python3
-import json, os, sys
+import json, os, signal, sys, time
 
 cwd_marker = sys.argv[1]
 lock = sys.argv[2] == "lock"
+scenario = sys.argv[3]
+recovering = False
+
+def stamp(event):
+    with open(cwd_marker + ".events", "a") as log:
+        log.write("%s %.9f\n" % (event, time.time()))
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+def stop_at_boundary():
+    import http.client, urllib.parse
+    root = sys.argv[sys.argv.index("--gemini-dir") + 1]
+    with open(os.path.join(root, "config", "mcp_config.json")) as f:
+        server, = json.load(f)["mcpServers"].values()
+    url = urllib.parse.urlsplit(server["url"])
+    assert url.hostname in ("127.0.0.1", "::1", "localhost")
+    headers = dict(server["headers"])
+    headers.update({"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    def post(method, params, ident=None):
+        body = {"jsonrpc": "2.0", "method": method, "params": params}
+        if ident is not None:
+            body["id"] = ident
+        conn = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        conn.request("POST", url.path, body=json.dumps(body), headers=headers)
+        response = conn.getresponse()
+        data = response.read()
+        conn.close()
+        assert response.status in (200, 202)
+        if ident is not None:
+            return json.loads(data)["result"]
+    init = post("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                             "clientInfo": {"name": "host-test", "version": "1"}}, 1)
+    headers["MCP-Protocol-Version"] = init["protocolVersion"]
+    post("notifications/initialized", {})
+    tool, = post("tools/list", {}, 2)["tools"]
+    stamp("calling")
+    post("tools/call", {"name": tool["name"], "arguments": {}}, 3)
 
 for line in sys.stdin:
     line = line.strip()
@@ -31,12 +66,35 @@ for line in sys.stdin:
     msg = json.loads(line)
     method = msg.get("method")
     req_id = msg.get("id")
+    if method == "session/cancel" and scenario == "stop":
+        stamp("cancelled")
+        send({"jsonrpc": "2.0", "id": prompt_id,
+              "error": {"code": 429, "message": "rate limit exceeded"}})
+        continue
     if method is None or req_id is None:
         continue
+    if scenario == method:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        stamp(method)
+        send({"jsonrpc": "2.0", "id": req_id,
+              "error": {"code": 429, "message": "rate limit exceeded"}})
+        sys.stdin.read()
+        stamp("closed")
+        break
+    if scenario == "recover":
+        if method in ("initialize", "session/resume", "session/load", "session/new", "session/prompt"):
+            stamp(method)
+        if method in ("session/resume", "session/load"):
+            recovering = True
+            send({"jsonrpc": "2.0", "id": req_id,
+                  "error": {"code": 429, "message": "rate limit exceeded"}})
+            continue
     if method == "initialize":
+        caps = {"loadSession": True, "sessionCapabilities": {"resume": {}}} if scenario == "recover" else {}
         send({"jsonrpc": "2.0", "id": req_id, "result": {
-            "protocolVersion": 1, "agentCapabilities": {}}})
+            "protocolVersion": 1, "agentCapabilities": caps}})
     elif method == "session/new":
+        session = "fresh" if recovering else "host-folders"
         with open(cwd_marker, "w") as marker:
             marker.write(os.getcwd())
         if lock:
@@ -46,10 +104,14 @@ for line in sys.stdin:
                 kept.write("kept")
             os.chmod(locked, 0o500)
         send({"jsonrpc": "2.0", "id": req_id, "result": {
-            "sessionId": "host-folders", "configOptions": []}})
+            "sessionId": session, "configOptions": []}})
     elif method == "session/prompt":
+        if scenario == "stop":
+            prompt_id = req_id
+            stop_at_boundary()
+            continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
-            "sessionId": "host-folders",
+            "sessionId": session,
             "update": {"sessionUpdate": "agent_message_chunk",
                        "content": {"type": "text", "text": "ANSWER"}}}})
         send({"jsonrpc": "2.0", "id": req_id, "result": {
@@ -109,11 +171,19 @@ let with_keeper keeper_name f =
 ;;
 
 (* One Keeper turn on the mock, by [host_switch]. *)
-let run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture host_switch =
+let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
+  match outcome.result with
+  | Ok (_ : Runtime_agent.run_result) -> ()
+  | Error error -> failf "the turn failed: %s" (Agent_core.Error.to_string error)
+;;
+
+let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
+      ?(tools = []) ?on_official_client_tool_boundary
+      ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture host_switch =
   let config : Runtime_execution.acp_client =
     { driver = Runtime_acp_client.Antigravity
     ; cli_path = "python3"
-    ; args = [ script; cwd_marker; (if lock then "lock" else "keep") ]
+    ; args = [ script; cwd_marker; (if lock then "lock" else "keep"); scenario ]
     ; strip_env = []
     ; skills_dirs = []
     ; model = Runtime_acp_client.keep_cli_default
@@ -154,22 +224,21 @@ let run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture hos
         ~goal:"QUESTION"
         ~goal_blocks:None
         ~system_prompt:"System prompt."
-        ~tools:[]
+        ~tools
+        ?on_official_client_tool_boundary
         ~initial_messages:[]
         ~model_input_projection:None
         ~on_transmitted_model_input:ignore
         ~hooks:None
         ~context_injector:None
-        ~context:None
+        ~context:(match tools with [] -> None | _ :: _ -> Some (Agent_core.Context.create ()))
         ~event_bus:None
         ~raw_trace:None
         ~on_event:None
         ~config
         ()
     in
-    match outcome.result with
-    | Ok (_ : Runtime_agent.run_result) -> ()
-    | Error error -> failf "the turn failed: %s" (Agent_core.Error.to_string error)
+    check_attempt outcome
   in
   let snapshot = Eio_context.snapshot_state () in
   Fun.protect
@@ -292,6 +361,117 @@ let test_the_keepers_folder_stays host_switch () =
       check bool "the Keeper's folder stays" true (exists keeper_folder)))
 ;;
 
+let events marker =
+  In_channel.with_open_bin (marker ^ ".events") In_channel.input_lines
+  |> List.map (fun line -> Scanf.sscanf line "%s %f" (fun name at -> name, at))
+;;
+
+let selected_time (outcome : Keeper_official_client_attempt.outcome) =
+  match outcome.provider_returned_at with
+  | Some at -> at
+  | None -> fail "the host returned a result without a time"
+;;
+
+(* The fake agent timestamps the RPC just before sending and the EOF
+   caused by cleanup. No sleeps or minimum duration are needed. *)
+let test_setup_refusal host_switch scenario () =
+  let keeper_name = "refusal-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let at = ref None in
+      let check_attempt (outcome : Keeper_official_client_attempt.outcome) =
+        match outcome.result with
+        | Error (Agent_core.Error.Provider (Llm_provider.Error.RateLimit _)) ->
+          at := Some (selected_time outcome)
+        | Error error -> fail (Agent_core.Error.to_string error)
+        | Ok _ -> fail "the session accepted the refused request"
+      in
+      let closed =
+        run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+          ~posture:Runtime_native_tools.Native_none ~scenario ~check_attempt host_switch
+      in
+      check string "the refusing agent was reaped" "closed" (outcome_label closed);
+      match !at, events cwd_marker with
+      | Some at, [ (sent, before); ("closed", after) ] ->
+        check string "failed RPC" scenario sent;
+        check bool "selected between the refusal and cleanup" true
+          (before <= at && at <= after)
+      | _ -> fail "missing refusal or close marker"))
+;;
+
+let test_recovered_session host_switch () =
+  let keeper_name = "recover-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let run check_attempt =
+        let closed =
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"recover" ~check_attempt host_switch
+        in
+        check string "evicted between turns" "closed" (outcome_label closed)
+      in
+      run expect_answer;
+      Unix.unlink (cwd_marker ^ ".events");
+      run (fun outcome ->
+        expect_answer outcome;
+        let calls = events cwd_marker in
+        check (list string) "resume and load failed before the fresh prompt"
+          [ "initialize"; "session/resume"; "session/load"; "session/new"; "session/prompt" ]
+          (List.map fst calls);
+        check bool "only the successful prompt owns the result time" true
+          (List.assoc "session/prompt" calls <= selected_time outcome);
+        (match outcome.settled_session with
+         | Some { phase = Settled { session_id; _ }; _ } ->
+           check string "the new session settled" "fresh" session_id
+         | _ -> fail "the fresh session did not settle");
+        check (option bool) "the prompt ran on a new session" (Some false)
+          (Result.get_ok outcome.result).session_resumed)))
+;;
+
+(* A deferred tool stops the host. The agent settles its prompt with a
+   429 only when it sees the cancel notification. The selected result
+   and its timestamp must both belong to the stop. *)
+let test_stop_precedes_cancelled_result () =
+  let keeper_name = "stopped-host" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let tool =
+        Agent_core.Tool.create ~name:"status" ~description:"Read status" ~parameters:[]
+          (fun _ -> Ok { Agent_core.Types.content = "done"; content_blocks = None; _meta = None })
+      in
+      let on_official_client_tool_boundary ~tool_name =
+        Ok (Some (Keeper_official_client_host.Terminal_tool_boundary
+                    { tool_name; outcome = Durable_stimulus_deferred }))
+      in
+      let selected = ref None in
+      let check_attempt (outcome : Keeper_official_client_attempt.outcome) =
+        match outcome.result with
+        | Error error -> fail (Agent_core.Error.to_string error)
+        | Ok { stop_reason = Runtime_agent.Yielded_to_durable_stimulus _; _ } ->
+          check bool "the stopped turn settled" true (Option.is_some outcome.settled_session);
+          (* A cancel timeout also settles the turn but evicts the
+             host. A reply on the wire keeps the isolated folder. *)
+          check bool "the cancelled prompt settled on the live host" true
+            (exists (read_file cwd_marker));
+          check (option (float 0.)) "no quota carried by the stop" None outcome.quota_reset_at;
+          selected := Some (selected_time outcome)
+        | Ok _ -> fail "lost the host stop"
+      in
+      let closed =
+        Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"stop" ~check_attempt
+            ~tools:[tool] ~on_official_client_tool_boundary Root_switch)
+      in
+      check string "the stopped agent was reaped" "closed" (outcome_label closed);
+      check bool "eviction removed that host" false (exists (read_file cwd_marker));
+      match !selected, events cwd_marker with
+      | Some at, [ ("calling", before); ("cancelled", after) ] ->
+        check bool "host stop observed before the agent received cancel" true
+          (before <= at && at <= after)
+      | _ -> fail "missing tool call or prompt cancellation"))
+;;
+
 let () =
   run
     "keeper_acp_host_folders"
@@ -304,6 +484,14 @@ let () =
                 (test_an_isolated_host_folder_left_is_named host_switch)
             ; test_case "the Keeper's folder stays" `Quick
                 (test_the_keepers_folder_stays host_switch)
+            ; test_case "initialize refusal precedes eviction" `Quick
+                (test_setup_refusal host_switch "initialize")
+            ; test_case "session refusal precedes eviction" `Quick
+                (test_setup_refusal host_switch "session/new")
+            ; test_case "fresh prompt replaces resume and load errors" `Quick
+                (test_recovered_session host_switch)
             ] ))
-       [ Root_switch; Turn_switch ])
+       [ Root_switch; Turn_switch ]
+     @ [ "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
+                     test_stop_precedes_cancelled_result ] ])
 ;;

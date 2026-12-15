@@ -514,6 +514,73 @@ let test_exit_before_turn_start_is_pre_dispatch () =
           | Dispatched -> "dispatched"))
 ;;
 
+(* A malformed first reply is a [Protocol_error] raised while the client is
+   still in [initialize], before any turn/start frame exists. The keeper
+   layer's [turn_start_written] fence is what proves nothing was sent, so a
+   retained review rotates exactly like the exit case above (#59302). *)
+let test_malformed_initialize_reply_is_pre_dispatch () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       let cli_path = Filename.concat base_path "codex-garbles.sh" in
+       write_file cli_path
+         "#!/bin/sh\ncase \"$1\" in --masc-warmup) exit 0 ;; esac\nIFS= read -r request\nprintf \
+          'this is not json\\n'\nexec sleep 30\n";
+       Unix.chmod cli_path 0o700;
+       let attempt =
+         with_direct_attempt ~base_path ~cli_path
+           (fun ~sw:_ ~attempt ->
+              attempt ~system_prompt:"fixture instructions"
+                ~on_transmitted_model_input:
+                  (fun _ -> fail "a garbling app-server took input") ())
+       in
+       let outcome = attempt.Keeper_codex_runtime.outcome in
+       (match outcome.result with
+        | Error _ -> ()
+        | Ok _ -> fail "a garbling app-server completed a turn");
+       check string "dispatch" "rejected_before_dispatch"
+         (match
+            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+          with
+          | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
+          | Dispatched -> "dispatched"))
+;;
+
+(* An RPC error reply to [initialize] itself ([Rpc_error]) is equally
+   pre-turn: the refusal arrives before thread/start and turn/start are ever
+   written, so the same fence applies. *)
+let test_initialize_refusal_is_pre_dispatch () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       let cli_path = Filename.concat base_path "codex-refuses.sh" in
+       write_file cli_path
+         "#!/bin/sh\ncase \"$1\" in --masc-warmup) exit 0 ;; esac\nIFS= read -r request\nid=$(printf \
+          '%s' \"$request\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\nprintf \
+          '{\"id\":%s,\"error\":{\"code\":-32603,\"message\":\"fixture refusal\"}}\\n' \"$id\"\nexec \
+          sleep 30\n";
+       Unix.chmod cli_path 0o700;
+       let attempt =
+         with_direct_attempt ~base_path ~cli_path
+           (fun ~sw:_ ~attempt ->
+              attempt ~system_prompt:"fixture instructions"
+                ~on_transmitted_model_input:
+                  (fun _ -> fail "a refusing app-server took input") ())
+       in
+       let outcome = attempt.Keeper_codex_runtime.outcome in
+       (match outcome.result with
+        | Error _ -> ()
+        | Ok _ -> fail "a refusing app-server completed a turn");
+       check string "dispatch" "rejected_before_dispatch"
+         (match
+            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+          with
+          | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
+          | Dispatched -> "dispatched"))
+;;
+
 let () =
   run
     "keeper_codex_blank_system_prompt"
@@ -538,6 +605,14 @@ let () =
             "exit before turn/start is pre-dispatch"
             `Quick
             test_exit_before_turn_start_is_pre_dispatch
+        ; test_case
+            "malformed initialize reply is pre-dispatch"
+            `Quick
+            test_malformed_initialize_reply_is_pre_dispatch
+        ; test_case
+            "RPC refusal of initialize is pre-dispatch"
+            `Quick
+            test_initialize_refusal_is_pre_dispatch
         ] )
     ]
 ;;

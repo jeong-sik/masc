@@ -483,6 +483,14 @@
       // A successful local start consumes the deferred retry before the
       // next poll. It cannot make a later, too-long notice fit.
       const backups = others.filter(c => !c.waiting && !c.pendingFallback && c.key !== ready.deferredVideo);
+      // A waiting card, a short joining signal or a substitution must never
+      // shorten the original's startup window. The next feature must fit whole.
+      const next = others[0];
+      if (selected.provider === "youtube" && Object.hasOwn(seg, "station_fallback")
+          && !seg.station_fallback_pending && !ready.continuity) {
+        if (next?.promo) selected.idleHandoff = next.track.seconds;
+        else if (next?.connected && next.provider !== "youtube") selected.idleHandoff = 0;
+      }
       selected.startupVideo = others.find(c => c.key === ready.deferredVideo)?.key;
       selected.hasNext = backups.length > 0;
       selected.canWait = others.some(c => c.waiting || c.pendingFallback);
@@ -627,6 +635,10 @@
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
     canSwitchAutomatically(remaining) {
       return preferred === "auto" && !pendingSelection && hasBackup(remaining);
+    },
+    canLeaveIdleVideo(key, remaining) {
+      return preferred === "auto" && !pendingSelection && selected?.provider === "youtube" && selected.key === key
+        && Number.isFinite(selected.idleHandoff) && remaining > selected.idleHandoff && hasBackup(remaining);
     },
     completeFallback(channel, id, promoKey) {
       // Losing the live feed clears the selector, not a completed recording.

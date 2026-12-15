@@ -346,6 +346,12 @@ Speech continues on the station clock.
 See the [YouTube player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)
 and [background playback policy](https://developers.google.com/youtube/terms/developer-policies).
 
+In **Automatic**, if YouTube reports an unstarted video and three seconds
+pass without data or buffering, the receiver can try another connected
+source or a station feature that fits in full. This applies only to slots
+that permit alternatives. Explicit player choices and original-only
+requests keep their normal startup window.
+
 If a playing YouTube video buffers at the same position for eight seconds,
 the receiver tries the next available source. Pausing the video cancels
 this switch. If no backup is available, use **Retry at live position**.

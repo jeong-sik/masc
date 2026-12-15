@@ -25,6 +25,7 @@
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
   const PROVIDER_READY_MS = 8000;
+  const UNSTARTED_VIDEO_MS = 3000;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -1170,7 +1171,27 @@
 
   function clearYouTubeBufferWatch() {
     if (ytBufferWatch) window.clearTimeout(ytBufferWatch.timer);
+    if (ytBufferWatch?.idleTimer != null) window.clearTimeout(ytBufferWatch.idleTimer);
     ytBufferWatch = null;
+  }
+
+  // Only the provider's explicit UNSTARTED event qualifies. A cold API,
+  // normal buffering and a seek keep the original eight-second check.
+  function watchIdleVideo(player) {
+    const watch = ytBufferWatch;
+    if (!watch || watch.idleTimer != null || watch.timer === null || watch.at !== null
+        || ytBufferedSeq === seq || ytPlayedSeq === seq || watch.loaded > 0 || youtubeLoadedFraction(player) > 0) return;
+    watch.idleTimer = window.setTimeout(() => {
+      if (watch !== ytBufferWatch || watch.timer === null || watch.mySeq !== seq || player !== ytPlayer
+          || !tuned || activeSource !== "youtube" || !ytClock || awaitingFirstSnapshot || ytBufferPause?.seq === seq
+          || ytBufferedSeq === seq || ytPlayedSeq === seq || gestureSeq === seq || musicSilent() || !videoVisible()
+          || !listening?.canLeaveIdleVideo?.(activeRoute, ytClock.end - ytClock.position())) return;
+      try {
+        if (player.getPlayerState() !== window.YT.PlayerState.UNSTARTED
+            || player.getVideoLoadedFraction() !== 0 || player.isMuted() || player.getVolume?.() === 0) return;
+      } catch (_) { return; }
+      retryPlayer(watch.mySeq);
+    }, UNSTARTED_VIDEO_MS);
   }
 
   // The initial offset can appear before any media arrives. Only use the
@@ -1317,6 +1338,7 @@
             // UNSTARTED and BUFFERING may alternate. State changes alone
             // neither cancel the watch nor buy the player a fresh interval.
             if (ev.data === YT.PlayerState.BUFFERING) ytBufferedSeq = ytLoadSeq;
+            if (ev.data === YT.PlayerState.UNSTARTED) watchIdleVideo(p);
             const waiting = youtubeWaiting(ev.data);
             if (waiting) {
               if (!ytBufferWatch && (ytPlaying || ytLastSeek)) {

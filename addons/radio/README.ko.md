@@ -157,6 +157,9 @@ fallback_excerpt_cooldown_hours = 12
   다음 멘트는 원래 시간에 이어집니다.
   [YouTube 재생 요건](https://developers.google.com/youtube/terms/required-minimum-functionality)과
   [백그라운드 재생 정책](https://developers.google.com/youtube/terms/developer-policies)을 따릅니다.
+- **자동 선택**에서 YouTube가 재생을 시작하지 못했다고 알리고 3초 동안 받은 데이터나
+  버퍼링 신호가 없으면, 연결된 다른 음원이나 남은 시간에 끝까지 들을 수 있는 방송국 코너를
+  시도합니다. 방송국이 대체를 허용한 경우에만 적용합니다. 직접 고른 재생기와 원곡 전용 신청곡은 그대로 둡니다.
 - 재생되던 YouTube 영상이 같은 위치에서 8초 동안 버퍼링하면 다음 음원을 시도합니다.
   직접 일시정지하면 이 전환을 취소합니다. 대체 음원이 없으면 **현재 시점에서 다시 재생**을 눌러 보세요.
 - **자동 선택**에서 YouTube가 재생을 시작하기 전에 HTML5 오류를 알리면 바로 쓸 수 있는

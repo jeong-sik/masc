@@ -88,14 +88,17 @@
     }
   }
 
-  function scheduleSseRefresh(mySeq, reason) {
+  function scheduleSseRefresh(mySeq, reason, programmeMusic = false) {
     if (reason === "segment_start" || reason === "segment_end") ssePlaylistPending = true;
     // Queue and buffer updates leave the current audio valid. An actual
     // handoff or control change still invalidates every earlier snapshot.
     if (!["station_buffer", "interval_ready", "panel_backchannel", "panel_reply", "speak", "play_track"].includes(reason)) {
       cancelAirReads();
     }
-    if (sseRefreshTimer) return;
+    const musicCut = programmeMusic || reason === "music_exit"
+      || (lastOnAir?.playing?.programme_music && (reason === "segment_start" || reason === "segment_end"));
+    if (sseRefreshTimer && !musicCut) return;
+    if (sseRefreshTimer) window.clearTimeout(sseRefreshTimer);
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
@@ -104,7 +107,7 @@
         ssePlaylistPending = false;
         refreshPlaylist(null);
       }
-    }, 150);
+    }, musicCut ? 0 : 150);
   }
 
   function connectEvents() {
@@ -168,7 +171,10 @@
           renderReactions(parsed.reactions);
           return;
         }
-        scheduleSseRefresh(mySeq, reason);
+        // The next beat can arrive before a round trip to /on-air.
+        // Cut only a matching deck. A poll still owns the next speaker.
+        if (reason === "music_exit") window.RadioPlayer?.musicExit?.(parsed);
+        scheduleSseRefresh(mySeq, reason, parsed?.programme_music === true);
         if (category === "config") {
           refreshStation();
         }
@@ -531,6 +537,8 @@
   }
 
   function speechLabel(seg, hostLabel, spotLabel) {
+    if (seg.programme_music?.kind === "opening") return "OPENING";
+    if (seg.programme_music?.kind === "signal") return "SIGNAL";
     if (seg.kind === "spot") return seg.is_newsroom ? "NEWSROOM SPOT" : spotLabel;
     if (seg.is_standby) return "STANDBY RELIEF";
     if (seg.is_newsroom) return "NEWSROOM";

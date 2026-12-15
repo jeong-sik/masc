@@ -119,11 +119,15 @@ sha256 = "{self.signal}"
         signal = await self.at(line["ends_at"])
         self.assertEqual(signal["title"], "Blue signal")
         ask = self.store.open_panel_asks(channel="cinema")[0]
+        updates = []
+        self.air.add_change_listener(lambda *e: updates.append(e))
         self.now += 2.09
         await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
                                    consent=True, text="나무 문이 열렸어요.")
         cut = self.store.current_segment("cinema")
         self.assertEqual(cut["ends_at"], signal["started_at"] + 2.25)
+        self.assertIn(("cinema", "music_exit", "playback",
+                       {"music_id": signal["id"], "ends_at": cut["ends_at"]}), updates)
         guest = await self.at(cut["ends_at"])
         self.assertEqual(guest["speaker"], "guest-c")
         self.assertTrue(guest["is_panel"])

@@ -92,7 +92,7 @@ function receiver(overrides = {}, options = {}) {
         return {
           playbackRate: { setValueAtTime(rate, at) { rates.push([rate, at]); } },
           start(at, offset) { starts.push({ offset, rates, source: this }); this.at = at; },
-          stop() { this.stopped = true; }, connect(node) { this.to = node; }, disconnect() { this.disconnected = true; },
+          stop(at) { this.until = at; this.stopped = at == null; }, connect(node) { this.to = node; }, disconnect() { this.disconnected = true; },
         };
       }
     },
@@ -609,6 +609,176 @@ const station = (now, part, finished = null, ch = "main") => ({
   state: part ? "live" : "waiting", channel: { id: ch }, now,
   playing: part ? { ...part, started_at: now - part.elapsed } : null,
   finished_voice_ids: Array.isArray(finished) ? finished : (finished ? [finished] : []),
+});
+
+const programme = (elapsed, end = 52, kind = "signal") => ({
+  ...voice(end, elapsed), kind: "spot", id: "music", ends_at: 10 + end,
+  remaining: end - elapsed, audio_url: "/voice/theme-123456789.mp3",
+  programme_music: kind === "signal" ? { kind, beat_seconds: .75 } : { kind, talk_at: 3.5 },
+});
+
+test("a programme opening follows the music fader and never stretches to save notes", async () => {
+  const { radio, starts, mixer, decodes, advance } = receiver();
+  radio.sync(station(9.5, null));
+  radio.sync(station(10.4, programme(.4, 16, "opening")));
+  await flush();
+  advance(.6);
+  decodes.shift()(speech(16));
+  await flush();
+  const { source, offset, rates } = starts[0];
+  assert.equal(source.to.to, mixer.input("music"));
+  assert.equal(offset, 0);
+  assert.deepEqual(rates, []);
+  advance(2);
+  radio.sync(station(13, programme(3, 3.5, "opening")));
+  assert.equal(starts.length, 1);
+  const until = source.until;
+  assert.ok(Math.abs(until - 3.1) < 1e-9);
+  assert.deepEqual(source.to.gain.events, [[1, until - .1], [0, until]]);
+  radio.sync(station(13, programme(3, 16, "opening")));
+  assert.equal(source.until, until);
+  assert.equal(starts.length, 1);
+  radio.toggleTune();
+  assert.equal(source.stopped, true);
+});
+
+test("a station cut can beat the next poll, including while decoding, for its own channel only", async () => {
+  const r = receiver();
+  r.radio.sync(station(10, programme(0)));
+  await flush();
+  const event = { channel: "main", music_id: "music", ends_at: 12.25 };
+  r.radio.musicExit({ ...event, channel: "cinema", ends_at: 10.25 });
+  r.radio.musicExit({ ...event, music_id: "other", ends_at: 10.5 });
+  r.radio.musicExit({ ...event, ends_at: null });
+  r.advance(.5);
+  r.radio.musicExit({ ...event, ends_at: 13 });
+  r.decodes.shift()(speech(52));
+  await flush();
+  const { source } = r.starts[0];
+  assert.equal(source.until, 3);
+  r.advance(1.71);
+  r.radio.musicExit(event);
+  assert.equal(source.until, 2.25);
+  assert.deepEqual(source.to.gain.events.at(-1), [0, 2.25]);
+  r.radio.sync(station(12.21, programme(2.21, 52)));
+  assert.equal(source.until, 2.25);
+  assert.equal(r.starts.length, 1);
+});
+
+test("tuning before the first poll catches the opening even if that response arrives after the hour", async () => {
+  const r = receiver();
+  r.advance(.6);
+  r.radio.sync(station(10.4, programme(.4, 16, "opening")));
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  assert.equal(r.starts[0].offset, 0);
+  assert.ok(Math.abs(r.starts[0].source.until - 16.2) < 1e-9);
+});
+
+test("an opening first heard mid-show follows the live clock", async () => {
+  const r = receiver();
+  r.radio.sync(station(12, programme(2, 16, "opening")));
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  assert.equal(r.starts[0].offset, 2);
+});
+
+test("a signal shortened behind an audible line keeps its cut through the deferred handoff", async () => {
+  const r = receiver();
+  r.radio.sync(station(6, null));
+  r.radio.sync(station(7, voice(3, 0)));
+  await flush();
+  r.advance(1.5);
+  r.decodes.shift()(speech(3));
+  await flush();
+  r.advance(1.5);
+  assert.equal(r.radio.sync(station(10, programme(0), "intro")), "deferred");
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 12.25 });
+  r.advance(.2);
+  r.starts[0].source.onended();
+  await flush();
+  r.decodes.shift()(speech(52));
+  await flush();
+  assert.equal(r.starts[1].source.until, 5.25);
+});
+
+test("stop and tune from a cached card respect a cut received while stopped", async () => {
+  const r = receiver();
+  const old = station(10, programme(0));
+  r.radio.sync(old);
+  await flush();
+  r.decodes.shift()(speech(52));
+  await flush();
+  r.radio.toggleTune();
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 12.25 });
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 13 });
+  r.advance(.5);
+  r.radio.toggleTune();
+  r.radio.sync(old, .5);
+  await flush();
+  assert.equal(r.starts.at(-1).source.until, 2.25);
+});
+
+test("a later cue does not lengthen a stopped receiver's last confirmed card", async () => {
+  const r = receiver();
+  const old = station(10, programme(0));
+  r.radio.sync(old);
+  await flush();
+  r.decodes.shift()(speech(52));
+  await flush();
+  r.radio.toggleTune();
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 12.25 });
+  r.radio.musicExit({ channel: "main", music_id: "next", ends_at: 14 });
+  r.advance(3);
+  r.radio.toggleTune();
+  r.radio.sync(old, 3);
+  await flush();
+  assert.equal(r.starts.length, 1);
+});
+
+test("a cut received while decoding the signal suppresses the next strike and preserves a reply", async () => {
+  const r = receiver();
+  r.radio.sync(station(10, programme(0)));
+  await flush();
+  r.advance(1.8);
+  r.radio.sync(station(11.8, programme(1.8, 2.25)));
+  r.decodes.shift()(speech(52));
+  await flush();
+  const { source } = r.starts[0];
+  assert.equal(source.until, 2.25);
+  assert.deepEqual(source.to.gain.events, [[1, 2.15], [0, 2.25]]);
+  r.advance(.45);
+  source.onended();
+  r.radio.sync(station(12.25, { ...voice(3, 0), id: "guest", is_panel: true }, "music"));
+  await flush();
+  r.advance(1.18);
+  r.decodes.shift()(speech(3));
+  await flush();
+  assert.equal(r.starts.length, 2);
+  assert.equal(r.starts[1].source.to, r.mixer.input("panel"));
+  assert.ok(r.starts[1].offset < 1, "the first audible sample of the guest was not skipped");
+});
+
+test("a changed slot cancels a pending theme and the outgoing instrumental never holds its successor", async () => {
+  for (const decoded of [false, true]) {
+    const r = receiver();
+    r.radio.sync(station(10, programme(0)));
+    await flush();
+    const theme = r.decodes.shift();
+    if (decoded) theme(speech(52));
+    await flush();
+    r.advance(.5);
+    r.radio.sync(station(10.5, { ...voice(3, 0), id: "host" }, "music"));
+    await flush();
+    if (!decoded) theme(speech(52));
+    r.decodes.shift()(speech(3));
+    await flush();
+    assert.equal(r.starts.length, decoded ? 2 : 1);
+    assert.equal(r.starts.at(-1).source.to, r.mixer.input("host"));
+    if (decoded) assert.equal(r.starts[0].source.stopped, true);
+  }
 });
 
 const bridge = (now, id = "relay", ch = "main") => ({

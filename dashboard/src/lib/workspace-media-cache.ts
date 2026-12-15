@@ -23,6 +23,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../core/auth'
+import { keepLeadingNewlines } from './artifact-html-dom'
 import { isAbortError } from './async-state'
 import {
   WORKSPACE_MEDIA_MAX_BYTES,
@@ -766,10 +767,13 @@ export async function hydrateSandboxedHtmlMedia(
     else elementsByPath.set(src, [img as HTMLImageElement])
   }
 
+  if (elementsByPath.size === 0 && invalidCount === 0) {
+    return ok({ html: rawHtml, resolvedCount: 0, failedCount: 0, skippedCount: 0, totalBytes: 0 })
+  }
+
+  // Both serialization paths below feed another HTML parse in the preview.
+  keepLeadingNewlines(parsed)
   if (elementsByPath.size === 0) {
-    if (invalidCount === 0) {
-      return ok({ html: rawHtml, resolvedCount: 0, failedCount: 0, skippedCount: 0, totalBytes: 0 })
-    }
     return ok({
       html: doctypePrefix + parsed.documentElement.outerHTML,
       resolvedCount: 0,

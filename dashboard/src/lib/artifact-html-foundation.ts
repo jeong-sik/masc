@@ -16,6 +16,7 @@
  * - Idempotent across repeated calls.
  */
 
+import { htmlTemplateContents, keepLeadingNewlines } from './artifact-html-dom'
 import FOUNDATION_TOKENS from './artifact-foundation/tokens.json'
 import COMPONENT_CSS from './artifact-foundation/components.css?raw'
 import ELEMENT_CSS from './artifact-foundation/elements.css?raw'
@@ -1523,33 +1524,6 @@ function applyStyleNonce(root: Document | DocumentFragment, nonce: string): void
   }
   for (const content of htmlTemplateContents(root)) {
     applyStyleNonce(content, nonce)
-  }
-}
-
-// The content of each HTML <template> directly under `root`. An SVG or MathML
-// element named template has no content.
-function htmlTemplateContents(root: Document | DocumentFragment): DocumentFragment[] {
-  return [...root.querySelectorAll('template')].flatMap(template =>
-    template instanceof HTMLTemplateElement ? [template.content] : [])
-}
-
-const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
-
-// The HTML parser drops a newline that comes right after a <pre>, <textarea>
-// or <listing> start tag, and outerHTML does not write one back. A text that
-// starts with a newline gets one more here, so the frame, which parses the
-// document again, reads the text the author wrote. Elements of the same name
-// in SVG or MathML lose nothing and are left alone.
-function keepLeadingNewlines(root: Document | DocumentFragment): void {
-  for (const el of root.querySelectorAll('pre, textarea, listing')) {
-    if (el.namespaceURI !== XHTML_NAMESPACE) continue
-    const first = el.firstChild
-    if (first !== null && first.nodeType === Node.TEXT_NODE && first.textContent?.startsWith('\n')) {
-      first.textContent = `\n${first.textContent}`
-    }
-  }
-  for (const content of htmlTemplateContents(root)) {
-    keepLeadingNewlines(content)
   }
 }
 

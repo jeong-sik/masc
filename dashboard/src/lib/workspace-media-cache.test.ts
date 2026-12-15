@@ -420,6 +420,34 @@ describe('workspace-media-cache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
+  it.each([
+    { kind: 'inlined', src: makePath('2'), resolved: 1 },
+    { kind: 'invalid', src: WORKSPACE_MEDIA_PREFIX + 'not-valid', resolved: 0 },
+  ])('preserves blank lines when rewriting an $kind workspace image', async ({ src, resolved }) => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(makePngResponse())))
+    const source = [
+      `<!doctype html><img alt="Chart" src="${src}">`,
+      '<pre>\n\nMarch</pre><textarea>\n\nApril</textarea><listing>\n\nMay</listing>',
+      '<template><pre>\n\nJune</pre></template>',
+    ].join('')
+    const hydrated = await hydrateSandboxedHtmlMedia(source)
+    expect(hydrated.ok).toBe(true)
+    if (!hydrated.ok) return
+    expect(hydrated.value.resolvedCount).toBe(resolved)
+    expect(hydrated.value.failedCount).toBe(1 - resolved)
+    const page = new DOMParser().parseFromString(hydrated.value.html, 'text/html')
+    expect(page.querySelector('pre')?.textContent).toBe('\nMarch')
+    expect(page.querySelector('textarea')?.value).toBe('\nApril')
+    expect(page.querySelector('listing')?.textContent).toBe('\nMay')
+    expect(page.querySelector('template')?.content.querySelector('pre')?.textContent).toBe('\nJune')
+  })
+
+  it('leaves the source unchanged when a media path is only mentioned in text', async () => {
+    const source = `<pre>\n\n${makePath('3')}</pre>`
+    const hydrated = await hydrateSandboxedHtmlMedia(source)
+    expect(hydrated.ok && hydrated.value.html).toBe(source)
+  })
+
   it('acquires inline data: URL and hydrates sandboxed HTML while preserving DOCTYPE & bounds', async () => {
     const p1 = makePath('2', 1)
     const pMissing = makePath('2', 2)

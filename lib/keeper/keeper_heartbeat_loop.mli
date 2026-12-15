@@ -577,16 +577,16 @@ module For_testing : sig
     | Lane_missing
     | Lane_unavailable
 
-  (** Load the durable hint for [keeper_name] under [keepers_dir]. A missing file is no hint; a
-      store error is logged with its path and also yields no hint, leaving the
-      file in place as evidence. A suffix naming an id the assignment no
-      longer has as a candidate, or an assignment no longer configured, is
-      dropped and its file removed, so an edited [runtime.toml] wins. *)
   (** The [lane_now] production passes for [keeper_name]: the candidates that
       Keeper's walk of the assignment calls, spare candidates included for an
       operator Keeper. *)
   val current_deferred_lane : keeper_name:string -> string -> deferred_lane_now
 
+  (** Load the durable hint for [keeper_name] under [keepers_dir]. A missing file is no hint; a
+      store error is logged with its path and also yields no hint, leaving the
+      file in place as evidence. A suffix naming an id the assignment no
+      longer has as a candidate, or an assignment no longer configured, is
+      dropped and its file removed, so an edited [runtime.toml] wins. *)
   val restore_deferred_lane_slot :
     lane_now:(string -> deferred_lane_now) ->
     base_path:string ->

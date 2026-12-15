@@ -88,7 +88,7 @@ export function usePresetOutputs(
   addons: readonly PatchbayAddonPort[],
   epoch: number,
   saving: boolean,
-  resetKeepers: () => void,
+  retainAssignments: (groups: ReadonlySet<string>) => void,
 ) {
   const enabled = preset?.outputBinding === 'radio-studio'
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -118,10 +118,6 @@ export function usePresetOutputs(
       && latest?.kind === 'value' && !latest.stale
       && studioStations(latest.data, latestAddons ?? live.addons).some(item => item.key === station.key)
   }
-  const change = (next: Selection) => {
-    resetKeepers()
-    setSelection(next)
-  }
   const controls = html`
     <section className="pb-output-binding" aria-label="청음실 역할 연결">
       ${loading ? html`<p role="status">실행 중인 방송국 확인 중…</p>`
@@ -133,7 +129,8 @@ export function usePresetOutputs(
             <select className="pb-select" value=${station?.id ?? ''} disabled=${saving || stale}
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                 const selected = stations.find(item => item.id === e.currentTarget.value)
-                change({ station: selected?.key ?? '', routes: new Map() })
+                retainAssignments(new Set())
+                setSelection({ station: selected?.key ?? '', routes: new Map() })
               }}>
               <option value="">설치 선택</option>
               ${stations.map(item => html`<option key=${item.id} value=${item.id}>${item.id}</option>`)}
@@ -145,7 +142,12 @@ export function usePresetOutputs(
               <code title=${row.jack}>${row.id}</code>
               <select className="pb-select" disabled=${saving || stale} value=${row.group}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
-                  if (selection) change({ ...selection, routes: new Map(selection.routes).set(row.jack, e.currentTarget.value) })
+                  if (!selection || !station) return
+                  const routes = new Map(selection.routes).set(row.jack, e.currentTarget.value)
+                  // An assignment belongs to the group, even when several outputs share it.
+                  const next = bindStudioOutputs(preset, station, routes)
+                  retainAssignments(new Set(next.groups.map(group => group.id)))
+                  setSelection({ ...selection, routes })
                 }}>
                 <option value="">연결 안 함</option>
                 ${binding.slots.map(({ group }) => html`<option key=${group.id} value=${group.id}>${group.name} · ${group.id}</option>`)}

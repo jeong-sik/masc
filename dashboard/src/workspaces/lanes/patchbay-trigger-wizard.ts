@@ -80,6 +80,8 @@ import {
   validateWebhookDraft,
   validateWebhookKey,
   WEBHOOK_PROTOCOL_INFO,
+  WEBHOOK_PROTOCOLS,
+  webhookDefaults,
   type PokeWebhookReceipt,
   type RemoteWebhookCredentialOption,
   type RemoteWebhookRegistrationReceipt,
@@ -137,84 +139,23 @@ export interface WizardTriggerChoice {
   readonly example?: 'apps_script'
 }
 
+const protocolChoices = WEBHOOK_PROTOCOLS.map((defaultProtocol): WizardTriggerChoice => {
+  const info = WEBHOOK_PROTOCOL_INFO[defaultProtocol]
+  const { id, label, shortLabel, summary, popular, defaultDirection, setupSteps } = info
+  const defaults = webhookDefaults(defaultProtocol, defaultDirection)
+  return {
+    id, label, shortLabel, summary, popular, defaultDirection, setupSteps, defaultProtocol,
+    source: 'webhook', category: 'http_webhook',
+    keywords: [...info.keywords, ...info.providers, info.headerSpec],
+    bidirectional: info.inboundSupported && info.outboundSupported,
+    defaultBindingId: defaults.id, defaultPort: defaults.port,
+  }
+})
+
+// A sender recipe shares the Bearer wire contract with token-based tools
+// and supplies its own example, suggested port and delivery directions.
 const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
-  {
-    id: 'wh-github',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: true,
-    label: 'GitHub · Gitea · Forgejo',
-    shortLabel: 'GitHub',
-    summary: 'PR, 댓글, 푸시, 이슈, CI 이벤트를 패치에 연결합니다.',
-    keywords: ['github', 'gitea', 'forgejo', 'bitbucket', 'pr', 'push', 'issue', 'webhook', '깃헙'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'github_v1',
-    defaultBindingId: 'github-events',
-    defaultPort: 'github_event',
-    setupSteps: [
-      'GitHub 저장소 → Settings → Webhooks → Add webhook 을 엽니다.',
-      'Payload URL 에 아래 수신 주소를, Content type 은 application/json 을 선택합니다.',
-      'Secret 에 저장한 서명 키를 그대로 붙여 넣고 Add webhook 을 누릅니다.',
-    ],
-  },
-  {
-    id: 'wh-slack',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: true,
-    label: 'Slack 채널 알림 / Events API',
-    shortLabel: 'Slack',
-    summary: 'Keeper 결과를 Slack 채널로 바로 보내거나(발신), Slack 멘션·메시지로 깨울 수 있습니다(수신).',
-    keywords: ['slack', '슬랙', '알림', '멘션', 'incoming webhook', 'events api'],
-    defaultDirection: 'outbound',
-    bidirectional: true,
-    defaultProtocol: 'slack_v1',
-    defaultBindingId: 'notify-slack',
-    defaultPort: 'notify_slack',
-    setupSteps: [
-      '발신: Slack App → Incoming Webhooks 에서 받은 https://hooks.slack.com/services/... URL을 입력하면 완료됩니다.',
-      '수신: Slack App → Event Subscriptions → Request URL 에 아래 수신 주소를 넣고 Signing Secret 을 키로 저장하세요 (url_verification 자동 응답).',
-    ],
-  },
-  {
-    id: 'wh-discord',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: true,
-    label: 'Discord 채널 알림 발신',
-    shortLabel: 'Discord',
-    summary: 'Keeper 턴 완료·작업 제출 이벤트를 Discord 채널 Embed 메시지로 자동 전송합니다.',
-    keywords: ['discord', '디스코드', '알림', 'embed', '채널'],
-    defaultDirection: 'outbound',
-    bidirectional: false,
-    defaultProtocol: 'discord_v1',
-    defaultBindingId: 'alert-discord',
-    defaultPort: 'alert_discord',
-    setupSteps: [
-      'Discord 채널 설정 → 연동(Integrations) → 웹후크(Webhooks) → 새 웹후크 만들기 후 URL을 복사합니다.',
-      '복사한 https://discord.com/api/webhooks/... 주소를 입력하고 연결하면 자동 발신됩니다.',
-    ],
-  },
-  {
-    id: 'wh-bearer',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: true,
-    label: 'GitLab · n8n · Zapier · Grafana',
-    shortLabel: 'Bearer/Token',
-    summary: 'Bearer, X-Gitlab-Token, X-Api-Key를 사용하는 자동화·모니터링 도구의 이벤트를 받습니다.',
-    keywords: ['gitlab', 'n8n', 'zapier', 'make', 'grafana', 'alertmanager', 'bearer', 'token', '토큰'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'bearer_v1',
-    defaultBindingId: 'token-hook',
-    defaultPort: 'token_event',
-    setupSteps: [
-      'GitLab/Grafana/n8n/Zapier 웹훅 설정의 URL에 아래 수신 주소를 입력합니다.',
-      '인증 헤더로 Authorization: Bearer <저장한 토큰> 또는 X-Gitlab-Token: <저장한 토큰> 을 설정합니다.',
-    ],
-  },
+  ...protocolChoices,
   {
     id: 'wh-apps-script',
     source: 'webhook',
@@ -238,102 +179,8 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     ],
     example: 'apps_script',
   },
-  {
-    id: 'wh-stripe',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: false,
-    label: 'Stripe 결제 · 구독 웹훅',
-    shortLabel: 'Stripe',
-    summary: 'Stripe 결제 성공·환불·구독 변경 이벤트를 Stripe-Signature 검증과 함께 수신합니다.',
-    keywords: ['stripe', '결제', '구독', '스트라이프', 'whsec'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'stripe_v1',
-    defaultBindingId: 'stripe-events',
-    defaultPort: 'stripe_event',
-    setupSteps: [
-      'Stripe Dashboard → Developers → Webhooks → Add endpoint 에 아래 수신 주소를 등록합니다.',
-      '발급된 Signing secret (whsec_...) 을 이 연결의 서명 키로 저장하세요.',
-    ],
-  },
-  {
-    id: 'wh-linear',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: false,
-    label: 'Linear 이슈 · 댓글 웹훅',
-    shortLabel: 'Linear',
-    summary: 'Linear-Signature를 검증해 이슈 생성·상태 변경·코멘트 이벤트를 받습니다.',
-    keywords: ['linear', '이슈', '리니어', '티켓'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'linear_v1',
-    defaultBindingId: 'linear-events',
-    defaultPort: 'linear_event',
-    setupSteps: [
-      'Linear Settings → API → Webhooks → New webhook 에 아래 수신 주소를 등록합니다.',
-      '표시된 Signing secret 을 이 연결의 서명 키로 저장하세요.',
-    ],
-  },
-  {
-    id: 'wh-hmac',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: false,
-    label: 'Shopify · Vercel · Sentry · 범용 HMAC',
-    shortLabel: 'HMAC-256',
-    summary: 'Hex·Base64 HMAC-SHA256 서명 헤더를 자동 인식해 다양한 SaaS와 사내 서버 이벤트를 수신합니다.',
-    keywords: ['shopify', 'vercel', 'sentry', 'supabase', 'hmac', 'sha256', 'custom'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'hmac_sha256_v1',
-    defaultBindingId: 'hmac-hook',
-    defaultPort: 'hmac_event',
-    setupSteps: [
-      '대상 서비스의 Webhook URL 에 아래 수신 주소를 등록하고 X-Signature-256 / X-Shopify-Hmac-Sha256 서명을 켭니다.',
-      '서비스와 MASC 양쪽에 동일한 공유 시크릿을 저장하세요.',
-    ],
-  },
-  {
-    id: 'wh-standard',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: false,
-    label: 'Standard Webhooks 1.0 (Svix · Clerk · OpenAI)',
-    shortLabel: 'Standard',
-    summary: '표준 Webhook의 ID, 시각과 서명을 확인해 이벤트를 받습니다.',
-    keywords: ['standard', 'svix', 'clerk', 'resend', 'openai', 'whsec'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'standard_v1',
-    defaultBindingId: 'standard-hook',
-    defaultPort: 'standard_event',
-    setupSteps: [
-      'Svix / Clerk / Resend / OpenAI 웹훅 설정에 아래 수신 주소를 등록합니다.',
-      '발급된 whsec_<base64> 시크릿을 그대로 서명 키로 저장하세요.',
-    ],
-  },
-  {
-    id: 'wh-masc',
-    source: 'webhook',
-    category: 'http_webhook',
-    popular: false,
-    label: 'MASC 전용 서명 릴레이',
-    shortLabel: 'MASC',
-    summary: '다른 MASC 인스턴스나 사내 스크립트에서 X-MASC-Signature 봉투로 안전하게 이벤트를 중계합니다.',
-    keywords: ['masc', 'relay', '릴레이', '서명', '커스텀'],
-    defaultDirection: 'inbound',
-    bidirectional: true,
-    defaultProtocol: 'masc_v1',
-    defaultBindingId: 'masc-relay',
-    defaultPort: 'received',
-    setupSteps: [
-      '송신 측에 아래 수신 주소와 저장한 서명 키를 전달합니다.',
-      '아래 테스트 curl 명령으로 웹훅 접수 여부를 확인하세요.',
-    ],
-  },
 ]
+
 
 const POPULAR_SIGNALS = new Set<SignalTriggerKind>([
   'udp',
@@ -603,6 +450,7 @@ interface WizardCompletion {
   readonly identity: WebhookIdentity
   readonly sourceRevision: string
   readonly keyProvisioned: boolean
+  readonly providerKeyPending: boolean
   readonly keyCanRetry: boolean
   readonly keyError: string | null
   readonly wireOutcome: WizardWireOutcome
@@ -707,15 +555,8 @@ function defaultTargetFromProps(
 }
 
 function isUrlTokenOutbound(direction: 'inbound' | 'outbound', protocol: WebhookProtocol): boolean {
-  return direction === 'outbound' && (protocol === 'discord_v1' || protocol === 'slack_v1')
+  return direction === 'outbound' && WEBHOOK_PROTOCOL_INFO[protocol].urlToken
 }
-
-const EXTERNAL_SECRET_ISSUED_PROTOCOLS = new Set<WebhookProtocol>([
-  'stripe_v1',
-  'linear_v1',
-  'slack_v1',
-  'standard_v1',
-])
 
 function computePlannedJacks(params: {
   readonly direction: 'inbound' | 'outbound'
@@ -794,6 +635,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [signalArg, setSignalArg] = useState('')
   const [destination, setDestination] = useState('')
   const [ephemeralSecret, setEphemeralSecret] = useState('')
+  const [secretProvided, setSecretProvided] = useState(false)
+  const generateSecret = (protocol: WebhookProtocol) => {
+    setSecretProvided(false)
+    setEphemeralSecret(generateWebhookKey(protocol))
+  }
+  const enterSecret = (e: SyntheticEvent) => {
+    setSecretProvided(true)
+    setEphemeralSecret((e.currentTarget as HTMLInputElement).value)
+  }
   const [ephemeralBridgeToken, setEphemeralBridgeToken] = useState('')
   const [showSecret, setShowSecret] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -1371,23 +1221,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     // port even if their binding ID is given a unique suffix.
     const existingPorts = new Set((decl?.bindings ?? []).filter(b => b.direction === dir).map(b => b.port))
 
-    const baseId = choice.source === 'signal'
-      ? choice.defaultBindingId
-      : dir === 'outbound'
-        ? protoInfo.suggestedOutboundPort.replace(/_/g, '-')
-        : choice.defaultDirection === 'inbound'
-          ? choice.defaultBindingId
-          : protoInfo.suggestedInboundPort.replace(/_/g, '-')
-
-    const basePort = choice.source === 'signal'
-      ? choice.defaultPort
-      : dir === 'outbound'
-        ? protoInfo.suggestedOutboundPort
-        : protoInfo.suggestedInboundPort
-
+    const defaults = webhookDefaults(proto, dir)
+    const baseId = dir === choice.defaultDirection ? choice.defaultBindingId : defaults.id
+    const basePort = dir === choice.defaultDirection ? choice.defaultPort : defaults.port
     const nextBindingId = uniqueId(baseId, existingIds)
     const nextPortName = choice.source === 'signal' ? basePort : uniquePort(basePort, existingPorts)
-    const nextTolerance = protoInfo.toleranceMode === 'required' || protoInfo.toleranceMode === 'optional'
+    const nextTolerance = dir === 'inbound' && protoInfo.toleranceMode !== 'forbidden'
       ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
       : ''
     const siblingIdentity = decl?.bindings[0]?.identity ?? null
@@ -1440,7 +1279,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       : null)
     applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, 'trigger')
     setSignalArg(choice.argDefault ?? '')
-    setEphemeralSecret(generateWebhookKey(choice.defaultProtocol))
+    generateSecret(choice.defaultProtocol)
     setEphemeralBridgeToken(
       choice.signalKind === 'websocket' || choice.signalKind === 'call_poke'
         ? generateBridgeToken()
@@ -1901,11 +1740,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       setReplaceSecretInput('')
       setReplaceSecretVisible(false)
       setReplaceSecretError(null)
-      setReplaceSecretOpen(
-        params.direction === 'inbound'
-        && params.choice.source === 'webhook'
-        && EXTERNAL_SECRET_ISSUED_PROTOCOLS.has(params.protocol),
-      )
+      const providerKeyPending = params.direction === 'inbound' && params.choice.source === 'webhook'
+        && WEBHOOK_PROTOCOL_INFO[params.protocol].providerKey && (params.fromStep1 || !secretProvided)
+      setReplaceSecretOpen(providerKeyPending)
 
       setCompletion({
         createdEpoch: startEpoch,
@@ -1926,6 +1763,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         identity: effectiveIdentity,
         sourceRevision: savedDoc.sourceRevision,
         keyProvisioned,
+        providerKeyPending,
         keyCanRetry,
         keyError,
         wireOutcome,
@@ -1938,10 +1776,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       completedStep3 = true
       setStep(3)
       pushShellToast(
-        keyProvisioned
-          ? `${params.choice.shortLabel} 설정과 서명 키를 저장했습니다.`
+        keyProvisioned && providerKeyPending
+          ? '수신 주소를 만들었습니다. 서비스에서 발급한 키를 저장하세요.'
+          : keyProvisioned ? `${params.choice.shortLabel} 설정과 서명 키를 저장했습니다.`
           : '선언은 저장됐지만 서명 키 등록이 필요합니다. 아래 안내를 확인해 주세요.',
-        keyProvisioned ? 'success' : 'info',
+        keyProvisioned && !providerKeyPending ? 'success' : 'info',
       )
     } finally {
       if (declarationMutated && !refreshed && isEpochCurrent(startEpoch)) {
@@ -2016,6 +1855,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setIdentityKind(defaults.identityKind)
     setIdentityKeeper(defaults.identityKeeper)
     setSignalArg(choice.argDefault ?? '')
+    setSecretProvided(false)
     setEphemeralSecret(freshSecret)
     setEphemeralBridgeToken('')
     setShowSecret(false)
@@ -2097,12 +1937,13 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setEphemeralSecret(trimmed)
+      setSecretProvided(true)
       setReplaceSecretInput('')
       setReplaceSecretVisible(false)
       setReplaceSecretOpen(false)
       setRemoteReceipt(null)
       setRemoteError(null)
-      setCompletion((cur) => cur === null ? null : { ...cur, keyProvisioned: true, keyCanRetry: false, keyError: null })
+      setCompletion((cur) => cur === null ? null : { ...cur, keyProvisioned: true, providerKeyPending: false, keyCanRetry: false, keyError: null })
       pushShellToast('외부 서비스 시크릿으로 서명 키를 교체했습니다.', 'success')
       onRefreshAllRef.current()
     } finally {
@@ -2546,6 +2387,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                       : '수신'
                   const dirTone = choice.defaultDirection === 'outbound' && !choice.bidirectional ? 'warn' : 'ok'
                   const canQuickConnect = choice.source === 'webhook' && choice.defaultDirection === 'inbound'
+                  const action = WEBHOOK_PROTOCOL_INFO[choice.defaultProtocol].providerKey ? '수신 주소 만들기' : '바로 연결'
                   const isQuickBusy = quickConnectChoiceId === choice.id && busyStage !== null
                   const quickTargetLabel = target.kind === 'keeper'
                     ? `@${target.name}`
@@ -2574,14 +2416,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                             type="button"
                             className="pb-btn pb-btn--sm pb-btn--primary pb-wiz-quick-btn"
                             data-testid=${`pb-wiz-quick-${choice.id}`}
-                            aria-label=${`${choice.shortLabel} 바로 연결 (${quickTargetLabel})`}
+                            aria-label=${`${choice.shortLabel} ${action} (${quickTargetLabel})`}
                             disabled=${pendingPatch || missingTarget || busyStage !== null || waitingForInventory}
                             onClick=${() => void handleQuickConnect(choice)}
                           >
                             <${Zap} size=${13} aria-hidden="true" />
                             ${isQuickBusy
                               ? busyStage
-                              : `바로 연결 (${quickTargetLabel})`}
+                              : `${action} (${quickTargetLabel})`}
                           </button>
                         </div>
                       `}
@@ -2598,7 +2440,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   if (step === 2) {
     const protoInfo = WEBHOOK_PROTOCOL_INFO[protocol]
     const needsDestination = direction === 'outbound'
-    const needsTolerance = direction === 'inbound' && (protoInfo.toleranceMode === 'required' || protoInfo.toleranceMode === 'optional')
+    const needsIssuedKey = !needsDestination && protoInfo.providerKey
+    const needsTolerance = direction === 'inbound' && protoInfo.toleranceMode !== 'forbidden'
     const endpoint = target.kind === 'keeper' ? `@${target.name}`
       : selectedGroup ? groupLabel(selectedGroup) : null
     // Routing changes retain an explicitly requested installation.
@@ -2963,7 +2806,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <div className="pb-wiz-section">
             <div className="pb-wiz-key-head">
               <span className="pb-wiz-label">
-                <${KeyRound} size=${13} aria-hidden="true" /> 서명 키 (자동 생성됨 · 그대로 쓰거나 외부 서비스 키 붙여넣기)
+                <${KeyRound} size=${13} aria-hidden="true" />
+                ${needsIssuedKey && !secretProvided ? '임시 서명 키 · 서비스에서 받은 키로 교체하세요' : '서명 키'}
               </span>
               <div className="pb-wiz-key-btns">
                 <button
@@ -2979,7 +2823,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   type="button"
                   className="pb-btn pb-btn--sm pb-btn--quiet"
                   disabled=${busyStage !== null}
-                  onClick=${editDraft(() => setEphemeralSecret(generateWebhookKey(protocol)))}
+                  onClick=${editDraft(() => generateSecret(protocol))}
                 >
                   <${RefreshCw} size=${13} aria-hidden="true" /> 새 랜덤 키
                 </button>
@@ -2994,9 +2838,17 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               placeholder=${protoInfo.keyPlaceholder}
               autoComplete="new-password"
               disabled=${busyStage !== null}
-              onInput=${editDraft(e => setEphemeralSecret((e.currentTarget as HTMLInputElement).value))}
+              onInput=${editDraft(enterSecret)}
             />
             <span className="pb-wiz-hint">${protoInfo.keyHint}</span>
+            ${needsIssuedKey && !secretProvided && html`<p className="pb-wiz-hint">
+              수신 주소가 먼저 필요하면 임시 키로 저장한 뒤 다음 화면에서 발급된 키를 등록하세요.
+            </p>`}
+            ${direction === 'inbound' && selectedChoice.source === 'webhook' && html`<details className="pb-wiz-guide">
+              <summary>서비스 설정과 요청 형식</summary>
+              <code>${protoInfo.headerSpec}</code>
+              <ol>${selectedChoice.setupSteps.map((step, i) => html`<li key=${i}>${step}</li>`)}</ol>
+            </details>`}
           </div>
         `}
 
@@ -3083,7 +2935,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                     value=${ephemeralSecret}
                     autoComplete="new-password"
                     disabled=${busyStage !== null}
-                    onInput=${editDraft(e => setEphemeralSecret((e.currentTarget as HTMLInputElement).value))}
+                    onInput=${editDraft(enterSecret)}
                   />
                 </label>
               `}
@@ -3199,12 +3051,13 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     <div className="pb-wiz" data-testid="pb-trigger-wizard-done">
       ${renderStepper()}
 
-      <div className="pb-wiz-done-banner" data-tone=${completion.keyProvisioned && wireSummary.tone === 'ok' ? 'ok' : 'warn'}>
+      <div className="pb-wiz-done-banner" data-tone=${completion.keyProvisioned && !completion.providerKeyPending && wireSummary.tone === 'ok' ? 'ok' : 'warn'}>
         <${CheckCircle2} size=${18} aria-hidden="true" />
         <div className="pb-wiz-done-copy">
           <strong>
-            ${completion.keyProvisioned
-              ? `${completion.choice.label} 설정과 서명 키를 저장했습니다`
+            ${completion.keyProvisioned && completion.providerKeyPending
+              ? `${completion.choice.shortLabel} 수신 주소 생성됨 · 발급된 키 등록 필요`
+              : completion.keyProvisioned ? `${completion.choice.label} 설정과 서명 키를 저장했습니다`
               : `${completion.choice.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`}
           </strong>
           <span className="mono">
@@ -3803,7 +3656,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               onSubmit=${(e: SyntheticEvent) => void handleReplaceSecret(e)}
             >
               <span className="pb-wiz-hint">
-                ${EXTERNAL_SECRET_ISSUED_PROTOCOLS.has(completion.protocol)
+                ${WEBHOOK_PROTOCOL_INFO[completion.protocol].providerKey
                   ? '외부 서비스에 위 수신 URL을 등록한 뒤 발급된 Signing Secret을 아래에 붙여 넣으면 즉시 덮어씁니다.'
                   : '외부 서비스에 이미 설정된 시크릿을 쓰려면 아래에 붙여 넣어 바로 교체하세요.'}
               </span>

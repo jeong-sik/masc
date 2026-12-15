@@ -2,9 +2,7 @@
  * Lanes → Add-ons & Patchbay inline Webhook drawer: structured Webhook
  * connector management panel.
  *
- * Supports all 9 webhook protocols (GitHub, Stripe, Slack, Discord, Linear,
- * Standard Webhooks 1.0, Universal HMAC-SHA256, Bearer/GitLab Token, MASC),
- * multi-port dynamic Patchbay jacks on `package = "webhook"`, quick SaaS
+ * Supports dynamic Patchbay jacks, quick setup
  * presets, copyable curl test commands, localhost HTTPS tunnel notice,
  * live credential readiness, and write-only signing key provisioning.
  */
@@ -35,6 +33,7 @@ import {
   SIGNAL_TRIGGER_TRANSPORTS,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   WEBHOOK_PROTOCOL_INFO,
+  webhookSupports,
   WEBHOOK_PROTOCOLS,
   WEBHOOK_QUICK_PRESETS,
   type WebhookBindingInventory,
@@ -149,7 +148,7 @@ function initialDraft(
       keeperName: existingIdentity?.kind === 'keeper' ? existingIdentity.keeper : '',
       protocol: preset.protocol,
       secretName: `${id}_key`,
-      timestampToleranceSeconds: info.toleranceMode === 'required' ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS) : '',
+      timestampToleranceSeconds: preset.direction === 'inbound' && info.toleranceMode === 'required' ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS) : '',
     }
   }
   const defaultOutput = inventory?.availableOutputs[0] ?? 'received'
@@ -440,7 +439,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     : (inventory?.availableActions ?? ['send'])
   const draftProtocolInfo = WEBHOOK_PROTOCOL_INFO[draft.protocol]
   const protocolOptions = WEBHOOK_PROTOCOLS.filter((p) =>
-    draft.direction === 'inbound' ? WEBHOOK_PROTOCOL_INFO[p].inboundSupported : WEBHOOK_PROTOCOL_INFO[p].outboundSupported,
+    webhookSupports(p, draft.direction),
   )
   const portListId = `wh-ports-${props.installationId ?? 'decl'}-${draft.direction}`
   const portSuggestions = draft.direction === 'inbound'
@@ -866,7 +865,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 onChange=${(event: SyntheticEvent) => {
                   const direction = (event.currentTarget as HTMLSelectElement).value as 'inbound' | 'outbound'
                   setDraft((cur) => {
-                    const nextProtocol: WebhookProtocol = direction === 'inbound' && !WEBHOOK_PROTOCOL_INFO[cur.protocol].inboundSupported
+                    const nextProtocol: WebhookProtocol = !webhookSupports(cur.protocol, direction)
                       ? 'github_v1'
                       : cur.protocol
                     const info = WEBHOOK_PROTOCOL_INFO[nextProtocol]
@@ -932,7 +931,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 }}
               >
                 ${protocolOptions.map((proto) => html`
-                  <option key=${proto} value=${proto}>${WEBHOOK_PROTOCOL_INFO[proto].optionLabel}</option>
+                  <option key=${proto} value=${proto}>${WEBHOOK_PROTOCOL_INFO[proto].label}</option>
                 `)}
               </select>
             </label>

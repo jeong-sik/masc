@@ -3318,6 +3318,19 @@
   font-weight: 600;
   color: var(--fg-1);
 }
+.pb-wiz-guide {
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pb-wiz-guide summary { cursor: pointer; color: var(--fg-1); }
+.pb-wiz-guide code { display: block; margin-block: var(--sp-2); white-space: normal; }
+.pb-wiz-guide ol { padding-inline-start: 1.4em; list-style: decimal; }
 .pb-wiz-hint {
   font-size: var(--fs-12);
   color: var(--fg-3);

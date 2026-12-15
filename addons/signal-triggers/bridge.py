@@ -111,6 +111,7 @@ INBOUND_BRIDGE_PROTOCOLS = (
     "stripe_v1",
     "slack_v1",
     "linear_v1",
+    "vercel_v1",
     "hmac_sha256_v1",
     "bearer_v1",
 )
@@ -184,6 +185,11 @@ class MascWebhookSender:
         elif self.protocol == "bearer_v1":
             headers["Authorization"] = f"Bearer {self.secret}"
             headers["Idempotency-Key"] = deliv
+        elif self.protocol == "vercel_v1":
+            # Vercel carries the delivery id inside the signed JSON.
+            event = {"id": deliv, **payload}
+            body = json.dumps(event, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            headers["X-Vercel-Signature"] = hmac.new(self.secret.encode("utf-8"), body, hashlib.sha1).hexdigest()
         elif self.protocol == "hmac_sha256_v1":
             sig = hmac.new(self.secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
             headers["X-Signature-256"] = f"sha256={sig}"

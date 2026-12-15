@@ -1,3 +1,4 @@
+import type { WebhookProtocol } from './webhook-protocols'
 /**
  * Lanes → Add-ons: the inputs a declaration file names, beside the inputs its worker runs with, and the one
  * entry an admin puts in, moves or takes out (`POST /api/v1/lane-addons/declaration/edit`,
@@ -424,20 +425,7 @@ export type InputChange =
   | { readonly kind: 'replace_record'; readonly sourceId: string; readonly record: RecordSpec; readonly shown: string }
   | { readonly kind: 'remove_record'; readonly sourceId: string; readonly shown: string }
 
-/** Mirrors `Lane_webhook_config.protocol`. */
-export const WEBHOOK_PROTOCOLS = [
-  'standard_v1',
-  'github_v1',
-  'stripe_v1',
-  'slack_v1',
-  'discord_v1',
-  'linear_v1',
-  'hmac_sha256_v1',
-  'bearer_v1',
-  'masc_v1',
-] as const
-
-export type WebhookProtocol = (typeof WEBHOOK_PROTOCOLS)[number]
+export { WEBHOOK_PROTOCOLS, type WebhookProtocol } from './webhook-protocols'
 
 /** Mirrors `Lane_webhook_config.identity`. */
 export type WebhookIdentity =

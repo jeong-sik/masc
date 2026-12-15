@@ -9,7 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
 import { patchbayPath, patchbayTriggerSetupPath, patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
-import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
@@ -19,7 +19,6 @@ import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import {
   filterWizardTriggers,
   PatchbayTriggerWizard,
-  WIZARD_TRIGGER_CHOICES,
   type WizardWireOutcome,
 } from './patchbay-trigger-wizard'
 
@@ -205,7 +204,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
 
     const drawer = view.getByTestId('patchbay-webhooks-drawer')
-    expect(drawer.textContent).toContain('지원 프로토콜 9종')
+    expect(drawer.textContent).toContain('Vercel')
     expect(drawer.textContent).toContain('gh-pr')
     expect(drawer.textContent).toContain('slack-out')
   })
@@ -550,13 +549,25 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((pokeCalls[0]?.payload as Record<string, unknown>)?.source).toBe('patchbay_canvas')
   })
 
-  it('indexes all 32 triggers (10 HTTP webhooks + 22 signal triggers) with search & category filtering', () => {
-    expect(WIZARD_TRIGGER_CHOICES).toHaveLength(32)
-    expect(filterWizardTriggers('', 'all')).toHaveLength(32)
-    expect(filterWizardTriggers('', 'http_webhook')).toHaveLength(10)
-    expect(filterWizardTriggers('', '개발/시스템')).toHaveLength(5)
-    expect(filterWizardTriggers('', 'popular').length).toBeGreaterThanOrEqual(10)
-    // Searching while on 'popular' tab searches across all 32 triggers so non-popular triggers like MQTT/MIDI/process_watch are found.
+  it('keeps wizard choices and presets aligned with each registered protocol and its directions', () => {
+    const choices = filterWizardTriggers('', 'http_webhook')
+    expect(choices.filter(choice => !choice.example).map(choice => choice.defaultProtocol).sort()).toEqual([...WEBHOOK_PROTOCOLS].sort())
+    for (const preset of WEBHOOK_QUICK_PRESETS) {
+      const info = WEBHOOK_PROTOCOL_INFO[preset.protocol]
+      expect(preset.direction === 'inbound' ? info.inboundSupported : info.outboundSupported).toBe(true)
+      expect(preset.defaultPort).toBe(preset.direction === 'inbound' ? info.suggestedInboundPort : info.suggestedOutboundPort)
+    }
+    for (const [name, protocol] of [['Resend', 'standard_v1'], ['Svix', 'standard_v1'], ['Sentry', 'hmac_sha256_v1'],
+      ['Vercel', 'vercel_v1'], ['X-Vercel-Signature', 'vercel_v1'], ['Sentry-Hook-Signature', 'hmac_sha256_v1']] as const) {
+      expect(filterWizardTriggers(name, 'http_webhook').map(item => item.defaultProtocol)).toEqual([protocol])
+    }
+    expect(filterWizardTriggers('Vercel', 'popular')[0]).toMatchObject({
+      defaultDirection: 'inbound', bidirectional: false, defaultPort: 'vercel_event',
+    })
+    expect(filterWizardTriggers('discord', 'http_webhook')[0]).toMatchObject({
+      defaultDirection: 'outbound', bidirectional: false,
+    })
+    // Search from the default tab also finds less common non-HTTP sources.
     const mqttHits = filterWizardTriggers('mqtt', 'popular')
     expect(mqttHits.map((c) => c.id)).toContain('sig-mqtt')
     const midiHits = filterWizardTriggers('건반 midi', 'popular')
@@ -3217,6 +3228,20 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-stripe')) })
     expect(view.getByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('발급된 키 등록 필요')
+    await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'whsec_fixture' } }) })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
+    fireEvent.click(view.getByTestId('pb-wiz-choice-wh-vercel'))
+    const setup = view.getByTestId('pb-trigger-wizard-step2')
+    expect(setup.textContent).toContain('X-Vercel-Signature')
+    fireEvent.input(view.getByLabelText('서명 키'), { target: { value: 'vendor-fixture-only' } })
+    await act(async () => { fireEvent.submit(setup) })
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
+    expect(view.queryByTestId('pb-wiz-replace-secret-form')).toBeNull()
   })
 
   it('routes 1-click quick connect to Step 2 instead of silently escalating a disabled declaration', async () => {

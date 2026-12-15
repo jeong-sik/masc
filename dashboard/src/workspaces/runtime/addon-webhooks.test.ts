@@ -211,8 +211,7 @@ describe('addon-webhooks wire decoding and validation', () => {
     })
   })
 
-  it('supports all 9 webhook protocols, dynamic multi-port validation, and curl generation', () => {
-    expect(WEBHOOK_PROTOCOLS).toHaveLength(9)
+  it('supports declared webhook protocols, dynamic multi-port validation, and curl generation', () => {
     for (const proto of WEBHOOK_PROTOCOLS) {
       const key = generateWebhookKey(proto)
       expect(validateWebhookKey(proto, key)).toBeNull()
@@ -223,6 +222,15 @@ describe('addon-webhooks wire decoding and validation', () => {
       }
     }
 
+    const vercel = {
+      id: 'deploy-in', direction: 'inbound', port: 'deploy', destination: '',
+      identityKind: 'installation', keeperName: '', protocol: 'vercel_v1',
+      secretName: 'deploy_key', timestampToleranceSeconds: '',
+    } as const
+    const save = validateWebhookDraft(vercel, [], null)
+    expect(save.ok && save.value.spec).toMatchObject({ protocol: 'vercel_v1', direction: 'inbound', outputId: 'deploy' })
+    expect(validateWebhookDraft({ ...vercel, direction: 'outbound', destination: 'https://example.org/test' }, [], null).ok).toBe(false)
+    expect(buildWebhookCurlExample('vercel_v1', 'https://example.org/test')).toContain('X-Vercel-Signature')
     // Discord is outbound-only.
     const discordIn = validateWebhookDraft({
       id: 'dc-in',

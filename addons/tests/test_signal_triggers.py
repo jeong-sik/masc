@@ -371,6 +371,9 @@ class SignalTriggersTests(unittest.TestCase):
                 self.assertIn("webhookTimestamp", json.loads(body.decode("utf-8")))
             elif proto == "bearer_v1":
                 self.assertEqual(headers["Authorization"], "Bearer test-secret-key")
+            elif proto == "vercel_v1":
+                self.assertEqual(json.loads(body)["id"], "deliv-1")
+                self.assertEqual(headers["X-Vercel-Signature"], hmac.new(sec.encode(), body, hashlib.sha1).hexdigest())
             elif proto == "hmac_sha256_v1":
                 self.assertTrue(headers["X-Signature-256"].startswith("sha256="))
             elif proto == "masc_v1":

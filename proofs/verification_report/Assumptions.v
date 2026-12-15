@@ -1,4 +1,5 @@
 From MascVerificationReport Require Import VerificationReportLaws.
+From MascVerificationReport Require Composition.
 
 Print Assumptions agrees_iff.
 Print Assumptions matches_iff.
@@ -34,3 +35,11 @@ Print Assumptions Reply.foreign_keeps.
 Print Assumptions Reply.waiting_iff.
 Print Assumptions Reply.answers_keep.
 Print Assumptions Reply.fresh_iff.
+Print Assumptions Composition.Observation.superseded.
+Print Assumptions Composition.Observation.live_iff.
+Print Assumptions Composition.Observation.signal_exact.
+Print Assumptions Composition.Observation.late_exit_control.
+Print Assumptions Composition.Observation.receive_iff.
+Print Assumptions Composition.Observation.verified_iff.
+Print Assumptions Composition.Observation.delivered_invalidation.
+Print Assumptions Composition.Observation.rebound_rejects_old_answer.

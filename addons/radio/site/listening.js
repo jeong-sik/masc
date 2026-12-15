@@ -281,8 +281,11 @@
     }
     // Only reviewed ordinary slots carry this field. A null choice means
     // the pool is exhausted. A pending check can still supply a recording.
-    const pending = seg.station_fallback_pending === true;
-    const once = pending || Object.hasOwn(seg, "station_fallback");
+    const completed = completedFallback.get(ready.channel) === seg.id;
+    // The relay carries the song clock without a new offer. Like an ongoing
+    // check it can keep the playing deck, never issue another file.
+    const pending = seg.station_fallback_pending === true || (ready.relayFallback && !completed);
+    const once = pending || Object.hasOwn(seg, "station_fallback") || (ready.continuity && completed);
     const introduced = once ? seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
@@ -309,7 +312,7 @@
         pendingFallback: pending, track: {} }];
     }
     if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url) &&
-        (!once || (station.manual_only === false && completedFallback.get(ready.channel) !== seg.id))) {
+        (!once || (station.manual_only === false && !completed))) {
       const after = station.music_after;
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
       const key = legacy ? station.audio_url : station.audio_url + ":" + after;

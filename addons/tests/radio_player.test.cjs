@@ -7994,3 +7994,331 @@ test("ordinary fallback survives a missed poll or channel change before the ende
     assert.equal(r.audio.plays.length, reason === "missed poll" ? 2 : 3, reason);
   }
 });
+
+function relaySong(remaining, extra) {
+  const snapshot = ordinary(remaining, extra);
+  // The public receiver remembers the song and its clock, never a fallback offer.
+  delete snapshot.playing.station_fallback;
+  return { ...snapshot, continuity: true };
+}
+
+test("ordinary fallback keeps its playhead while the receiver relays the same song", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(ordinary(90));
+  await flush();
+  r.advance(9);
+  r.audio.currentTime = 9;
+  r.radio.sync(relaySong(81));
+  await flush();
+  assert.equal(r.audio.currentTime, 9);
+  assert.equal(r.embed.children.length, 0);
+  r.advance(2);
+  r.audio.currentTime = 11;
+  r.radio.sync(ordinary(79));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.audio.currentTime, 11);
+});
+
+test("ordinary fallback ends only once when a relay outlasts the file", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const state = ordinary(90);
+  r.audio.readyState = 4;
+  r.audio.duration = state.playing.station_fallback.seconds = 20;
+  r.radio.sync(state);
+  await flush();
+  r.advance(3);
+  r.audio.currentTime = 3;
+  assert.equal(r.radio.keepStationAudio(), true);
+  r.radio.sync(relaySong(87));
+  await flush();
+  assert.equal(r.audio.currentTime, 3);
+  r.advance(17);
+  r.audio.currentTime = 20;
+  r.audio.onended();
+  await flush();
+  r.radio.sync(relaySong(69));
+  r.radio.sync(ordinary(68));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.embed.children.length, 0);
+});
+
+test("ordinary fallback stops on withdrawal, a different relay slot or another channel", async t => {
+  for (const change of ["withdrawn", "absent", "relayed null", "song", "channel", "off"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(5);
+    r.audio.currentTime = 5;
+    r.radio.sync(relaySong(85));
+    await flush();
+    assert.equal(r.audio.currentTime, 5, change);
+    const update = relaySong(84);
+    if (change === "withdrawn" || change === "absent") delete update.continuity;
+    if (change === "withdrawn" || change === "relayed null") update.playing.station_fallback = null;
+    if (change === "song") update.playing.id = "new";
+    if (change === "channel") update.channel = { id: "other" };
+    if (change === "off") update.state = "off_schedule";
+    r.radio.sync(update);
+    await flush();
+    assert.equal(r.audio.onended, null, change);
+    assert.deepEqual(r.audio.plays, [0], change);
+  }
+});
+
+test("ordinary fallback waits for the origin to confirm a stalled deck before resuming", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(ordinary(90));
+  await flush();
+  r.advance(9);
+  r.audio.currentTime = 9;
+  assert.equal(r.radio.keepStationAudio(), true);
+  r.audio.readyState = 1;
+  r.radio.sync(relaySong(81));
+  r.radio.sync(relaySong(79));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.embed.children.length, 0);
+  r.radio.sync(ordinary(77));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 9]);
+});
+
+test("ordinary fallback rechecks a failed relay read before resuming the same file", async t => {
+  for (const outcome of ["same", "offline", "different", "withdrawn"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    if (outcome === "offline") assert.equal(r.radio.keepStationAudio(), true);
+    else r.radio.sync(relaySong(81));
+    r.audio.onerror();
+    await flush();
+    r.radio.sync(relaySong(80));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0], outcome);
+    const recovered = ordinary(79);
+    if (outcome === "different") recovered.playing.station_fallback.audio_url = "/interval/" + "b".repeat(64) + ".mp3";
+    if (outcome === "withdrawn") recovered.playing.station_fallback = null;
+    r.radio.sync(recovered);
+    await flush();
+    const expected = { same: [0, 9], offline: [0, 9], different: [0, 0], withdrawn: [0] };
+    assert.deepEqual(r.audio.plays, expected[outcome], outcome);
+    assert.equal(r.embed.children.length, 0);
+  }
+});
+
+test("ordinary fallback keeps a failed file position across successive missed polls only", async t => {
+  for (const condition of ["single", "repeat", "refused", "switched"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+    r.audio.onerror();
+    await flush();
+    if (condition !== "single") {
+      for (let i = 0; i < 2; i++) {
+        assert.equal(r.radio.keepStationAudio(), false);
+        r.radio.stop({ interrupted: true });
+      }
+    }
+    if (condition === "refused") r.radio.stop({ interrupted: false });
+    if (condition === "switched") r.radio.stop();
+    r.radio.sync(ordinary(79), 0, condition === "single" ? { retryNetwork: true } : { force: true });
+    await flush();
+    const resumes = condition === "single" || condition === "repeat";
+    assert.deepEqual(r.audio.plays, resumes ? [0, 9] : [0, 0], condition);
+  }
+});
+
+test("a single missed poll leaves other station audio alone", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(announcedSong(90));
+  await flush();
+  assert.equal(r.radio.keepStationAudio({ grace: true }), false);
+  assert.equal(r.radio.keepStationAudio(), true);
+});
+
+test("ordinary fallback keeps its cut through a delayed relay and a restored origin", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  let ends = 0;
+  r.radio.setOnTrackEnded(() => { ends++; });
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(15, { ends_at: 120 }));
+  await flush();
+  r.advance(12);
+  r.audio.currentTime = 12;
+  // The relay sampled five seconds ago. Its copy has the same scheduled end.
+  r.radio.sync(relaySong(8, { ends_at: 120 }));
+  await flush();
+  assert.deepEqual([...r.timers.values()], [3000]);
+  const stale = [...r.timers.keys()][0];
+  r.advance(1);
+  r.radio.sync(ordinary(6, { ends_at: 120 }));
+  stale();
+  assert.deepEqual([...r.timers.values()], [2000]);
+  assert.equal(ends, 0);
+  r.advance(2);
+  r.fire(2000);
+  assert.equal(ends, 1);
+  assert.equal(r.audio.onended, null);
+});
+
+test("ordinary fallback resumes after a browser pause during a healthy relay", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(15, { ends_at: 120 }));
+  await flush();
+  r.advance(9);
+  r.audio.currentTime = 9;
+  r.radio.sync(relaySong(6, { ends_at: 120 }));
+  const ended = r.audio.onended;
+  r.audio.paused = true;
+  r.advance(2);
+  r.radio.sync(relaySong(4, { ends_at: 120 }));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.advance(1);
+  r.radio.sync(ordinary(4, { ends_at: 120 }));
+  r.audio.paused = false;
+  await flush();
+  ended();
+  assert.deepEqual(r.audio.plays, [0, 9]);
+  assert.deepEqual([...r.timers.values()], [3000]);
+  assert.equal(r.radio.keepStationAudio(), true);
+});
+
+test("a browser pause between failed polls does not lose a one-play cursor", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(90));
+  await flush();
+  r.advance(9);
+  r.audio.currentTime = 9;
+  assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+  r.advance(3);
+  r.audio.currentTime = 11;
+  r.audio.paused = true;
+  assert.equal(r.radio.keepStationAudio({ grace: false }), false);
+  r.radio.stop({ interrupted: true });
+  r.advance(3);
+  r.radio.sync(ordinary(75), 0, { force: true });
+  r.audio.paused = false;
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 11]);
+  assert.deepEqual([...r.timers.values()], [75000]);
+});
+
+test("the first origin poll can catch a relay file between its last samples and a stall", async t => {
+  for (const stalled of [true, false]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.audio.readyState = 4;
+    r.radio.sync(ordinary(35, { ends_at: 120 }));
+    await flush();
+    r.advance(8);
+    r.audio.currentTime = 8;
+    r.radio.sync(relaySong(27, { ends_at: 120 }));
+    await flush();
+    r.advance(3);
+    r.audio.currentTime = 9.5;
+    r.audio.readyState = 1;
+    r.radio.sync(ordinary(24, { ends_at: 120 }));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    r.advance(3);
+    if (!stalled) {
+      r.audio.currentTime = 12.5;
+      r.audio.readyState = 4;
+    }
+    r.radio.sync(ordinary(21, { ends_at: 120 }));
+    await flush();
+    assert.deepEqual(r.audio.plays, stalled ? [0, 9.5] : [0]);
+    assert.deepEqual([...r.timers.values()], [21000]);
+  }
+});
+
+test("a pause or pending media error before the first missed poll preserves the cursor", async t => {
+  for (const event of ["pause", "error"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.audio.readyState = 4;
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    if (event === "pause") r.audio.paused = true;
+    else r.audio.error = { code: 2 };
+    assert.equal(r.radio.keepStationAudio({ grace: true }), false);
+    if (event === "error") r.audio.onerror();
+    await flush();
+    r.advance(3);
+    r.audio.error = null;
+    r.radio.sync(ordinary(78), 0, { retryNetwork: true });
+    r.audio.paused = false;
+    await flush();
+    assert.deepEqual(r.audio.plays, [0, 9], event);
+  }
+});
+
+test("an interval advancing during a missed poll does not reopen at its buffer boundary", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(35, { ends_at: 120 }));
+  await flush();
+  r.advance(8);
+  r.audio.currentTime = 8;
+  r.audio.readyState = 1;
+  assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+  r.advance(3);
+  r.audio.currentTime = 11;
+  r.radio.sync(ordinary(24, { ends_at: 120 }));
+  await flush();
+  r.advance(2);
+  r.audio.currentTime = 13;
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(22, { ends_at: 120 }));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.deepEqual([...r.timers.values()], [22000]);
+});
+
+test("a second outage while loading metadata keeps the previous fallback position", async t => {
+  for (const outcome of ["stop", "range", "refused"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    assert.ok(r.radio.keepStationAudio({ grace: true }));
+    r.audio.onerror();
+    await flush();
+    r.audio.readyState = 0;
+    r.radio.sync(ordinary(79));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    assert.equal(r.radio.keepStationAudio({ grace: true }), false);
+    if (outcome === "range") r.audio.onerror();
+    else r.radio.stop({ interrupted: outcome !== "refused" });
+    r.audio.readyState = 4;
+    r.radio.sync(ordinary(77), 0, { force: true });
+    await flush();
+    assert.deepEqual(r.audio.plays, outcome === "refused" ? [0, 0] : [0, 9], outcome);
+  }
+});

@@ -888,6 +888,7 @@ async function runAppTest() {
 
   const syncCalls = [];
   let stopCalls = 0;
+  const interruptions = [];
   let onAirIntervalFn = null;
   let onAirCallCount = 0;
   let resolvePoll1 = null;
@@ -932,7 +933,7 @@ async function runAppTest() {
     RadioPlayer: {
       setOnTrackEnded(fn) { this.ended = fn; },
       sync: (data, drift, opts) => syncCalls.push({ segId: data.playing && data.playing.id, opts }),
-      stop: () => { stopCalls += 1; },
+      stop: opts => { stopCalls += 1; interruptions.push(opts?.interrupted); },
     },
     fetch: (path, init) => {
       if (path.startsWith("/station")) {
@@ -1139,19 +1140,26 @@ async function runAppTest() {
   assert.ok(!syncCalls.at(-1).opts?.retryNetwork);
 
   // The receiver owns the cut for an already playing station interval.
-  ctx.RadioPlayer.keepStationAudio = () => true;
+  const grace = [];
+  ctx.RadioPlayer.keepStationAudio = opts => { grace.push(opts?.grace); return true; };
   els.get("np-title").textContent = "Credited interval";
   unavailable = 530;
   await onAirIntervalFn();
   await onAirIntervalFn();
   assert.strictEqual(stopCalls, stops);
   assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  assert.deepStrictEqual(grace, [true, false]);
   assert.strictEqual(els.get("np-title").textContent, "Credited interval");
   assert.strictEqual(els.get("up-next-wrap").hidden, true);
   unavailable = 403;
   await onAirIntervalFn();
   assert.strictEqual(stopCalls, stops + 1);
+  assert.strictEqual(interruptions.at(-1), false);
   assert.strictEqual(els.get("np-title").textContent, "");
+  ctx.RadioPlayer.keepStationAudio = () => false;
+  unavailable = 503;
+  await onAirIntervalFn();
+  assert.strictEqual(interruptions.at(-1), true);
 }
 
 runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });

@@ -1114,16 +1114,17 @@
       // A response requested before this failure cannot establish recovery.
       cancelAirReads(read.seq);
       onAirFailures += 1;
-      if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
+      const interrupted = fetching && (err instanceof TypeError || err?.status >= 500);
+      const grace = onAirFailures < ON_AIR_FAIL_STOP_THRESHOLD;
+      const finishing = interrupted && window.RadioPlayer?.keepStationAudio?.({ grace });
+      if (!grace) {
         // Two overlapping failures stop playback, but a boundary that already
         // fired is still owed one fresh read after these requests settle.
         if (handoverTimer?.fired) sseAirPending = true;
         forgetPlayback();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();
-        const interrupted = fetching && (err instanceof TypeError || err?.status >= 500);
-        const finishing = interrupted && window.RadioPlayer?.keepStationAudio?.();
-        if (!finishing) window.RadioPlayer?.stop();
+        if (!finishing) window.RadioPlayer?.stop({ interrupted });
         clearNowPlaying(finishing);
         const pill = $("live-pill");
         const stateEl = $("live-state");

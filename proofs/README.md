@@ -83,7 +83,7 @@ module paths are excluded from the run.
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` | 51 |
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
-| `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
+| `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 44 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | Not wired yet: the `[[walks]]` save check, walk owner and receipt store of RFC §6 layer 1 read it | 57 |
@@ -1031,6 +1031,19 @@ visible pocket, including after restart. It also preserves existing
 change and reconsideration signals. `mixed_needs_pass` uses the partition
 checked at commit. `rebuilt_quiet` permits an unchanged capture to stop
 once the readable partition covers those live sources again.
+
+[Readership.receipt_move](keeper_working_context/Composition.v) follows
+the queue receipt through the move from pending to delivered. The
+outbox uses the extracted Task selector on their concatenation.
+`Projection.resubmission` feeds the new Task status into the owner
+check. A retained rejection cannot keep a mixed pocket visible, even
+if the verification identifier is reused. A live sibling in that
+partition triggers a new pass with both change flags off.
+`Replay.queued_to_repair` runs the queue decision through the new pass
+and reconstruction. The comparison assumes an unchanged canonical
+payload, a unique reference per source, a shared backlog read within
+one capture and a committed partition. Unreadable and superseded rows
+both hide text but still have distinct storage consequences.
 
 The adapters build the sets from one capture. Tool previews, Librarian
 capture and recall check verdict input and current rejection standing.

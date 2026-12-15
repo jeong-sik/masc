@@ -1,7 +1,8 @@
 module D = Masc_domain
-module Source = Workspace_task_lifecycle_laws.VerdictDelivery
-module Confirm = Workspace_task_lifecycle_laws.VerdictConfirmation
-module Rejection = Workspace_task_lifecycle_laws.Rejection
+module Lifecycle = Workspace_task_lifecycle_laws
+module Source = Lifecycle.VerdictDelivery
+module Confirm = Lifecycle.VerdictConfirmation
+module Rejection = Lifecycle.Rejection
 open Result.Syntax
 
 type standing = Current | Obsolete
@@ -29,7 +30,7 @@ let competing (backlog : D.backlog) task_id =
 
 let standing_in_backlog (backlog : Masc_domain.backlog)
       ~task_id ~verification_id ~producer ~reason ~authority =
-  let relations = List.filter (for_task task_id)
+  let relations = Lifecycle.locate (for_task task_id)
     (backlog.pending_completion_rejections @ backlog.delivered_completion_rejections)
   in
   let read_target () =
@@ -39,7 +40,7 @@ let standing_in_backlog (backlog : Masc_domain.backlog)
   if not (String.equal task_id (String.trim task_id))
   then Error "completion rejection has a noncanonical Task id"
   else match relations with
-  | [] ->
+  | Lifecycle.Missing ->
     let* target = read_target () in
     (match target with
      | Some {task_status=Masc_domain.InProgress {assignee; _}; _}
@@ -49,8 +50,8 @@ let standing_in_backlog (backlog : Masc_domain.backlog)
          | Masc_domain.InProgress _ | Masc_domain.AwaitingVerification _
          | Masc_domain.Done _ | Masc_domain.Cancelled _); _}
      | None -> Ok Obsolete)
-  | _ :: _ :: _ -> Error "multiple current completion rejection relations"
-  | [item] ->
+  | Lifecycle.Ambiguous -> Error "multiple current completion rejection relations"
+  | Lifecycle.Unique item ->
     if not (String.equal item.task_id task_id)
     then Error "completion rejection aliases the requested Task"
     else if not (String.equal item.verification_id verification_id) then Ok Obsolete

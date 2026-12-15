@@ -470,7 +470,9 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   // Failover inline routing/assignment & optional [runtime.media] override form state
   const [defaultRouteInput, setDefaultRouteInput] = useState('')
-  const [spareLaneInput, setSpareLaneInput] = useState('')
+  // null: the field shows the saved spare lane. A typed value outlives refreshes
+  // until it is saved, so a cleared field is not filled back in.
+  const [spareLaneDraft, setSpareLaneDraft] = useState<string | null>(null)
   const [assignKeeper, setAssignKeeper] = useState('')
   const [assignRuntime, setAssignRuntime] = useState('')
   const [mediaVisionReaderInput, setMediaVisionReaderInput] = useState('')
@@ -739,6 +741,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [mode, runKindFilter, currentCursor, epoch, session.kind, canReadMember, adminLocked])
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
+  const spareLaneInput = spareLaneDraft ?? resolvedData?.spare_lane ?? ''
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
   // The probe list opens on the runtimes the lanes use: those are the ones a
   // Keeper calls, and the others are one click away. Which runtimes the lanes
@@ -750,9 +753,6 @@ export function LanesTab(props: WorkspaceViewProps) {
     if (resolvedData) {
       if (!defaultRouteInput && resolvedData.default_route) {
         setDefaultRouteInput(resolvedData.default_route)
-      }
-      if (!spareLaneInput && resolvedData.spare_lane) {
-        setSpareLaneInput(resolvedData.spare_lane)
       }
       if (!assignKeeper && resolvedData.assignments?.[0]) {
         setAssignKeeper(resolvedData.assignments[0].keeper)
@@ -1162,7 +1162,8 @@ export function LanesTab(props: WorkspaceViewProps) {
     await runConfigWrite('routing', (options) => patchRuntimeSpare(targetLane === '' ? null : targetLane, options),
       targetLane === ''
         ? '예비 레인을 runtime.toml에서 지웠습니다.'
-        : `예비 레인 ${targetLane}를 runtime.toml에 저장했습니다.`)
+        : `예비 레인 ${targetLane}를 runtime.toml에 저장했습니다.`,
+      () => setSpareLaneDraft(null))
   }
 
   const handleSaveApiConcurrency = async (event: SyntheticEvent) => {
@@ -1539,13 +1540,13 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list=${SPARE_LANE_SUGGESTIONS_ID}
                         aria-label="예비 레인 ID"
                         value=${spareLaneInput}
-                        onInput=${(e: SyntheticEvent) => setSpareLaneInput((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setSpareLaneDraft((e.target as HTMLInputElement).value)}
                         placeholder="비우면 예비 레인 없음"
                         style=${{ flex: 1, minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       <button type="submit" className="btn-primary" disabled=${busy === 'routing'}>적용</button>
                     </div>
-                    <span>운영자 Keeper 는 자기 후보가 모두 막히면 이 레인의 후보로 이어서 부릅니다.</span>
+                    <span>운영자 Keeper 턴은 자기 후보 다음에 이 레인 후보를 부릅니다. 창이 자기 후보보다 작은 런타임과 사람의 런타임은 빠집니다.</span>
                   </form>
 
                   ${resolvedData?.runtimes.some(rt => rt.api_max_concurrent != null) && html`

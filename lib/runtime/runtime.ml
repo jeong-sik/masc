@@ -4062,10 +4062,12 @@ let runtime_scalar_text ~key ~runtime_id content =
   else
     match runtime_id with
     | Some runtime_id when String.equal runtime_id "" ->
-      Error "runtime_id must not be empty"
+      Error (Printf.sprintf "[%s].%s must not be empty" runtime_table key)
     | Some runtime_id when contains_newline runtime_id ->
-      Error "runtime_id must not contain newlines"
-    | Some _ | None -> update_runtime_scalar_text content ~key ~runtime_id |> closed_edit
+      Error (Printf.sprintf "[%s].%s must not contain newlines" runtime_table key)
+    | Some _ | None ->
+      update_runtime_scalar_text content ~key ~runtime_id
+      |> Result.map_error Toml_line_editor.nested_edit_error_message
 ;;
 
 let set_runtime_scalar ?runtime_config_path ~key ~runtime_id () =
@@ -4143,7 +4145,7 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
     in
     let* next =
       update_runtime_scalar_text content ~key:"default" ~runtime_id:(Some runtime_id)
-      |> closed_edit
+      |> Result.map_error Toml_line_editor.nested_edit_error_message
     in
     (* The HTTP runtime chosen here becomes an exact-output slot below, and
        a slot whose provider declares no [exact-body-timeout-s] cannot be

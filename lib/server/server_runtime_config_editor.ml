@@ -235,13 +235,15 @@ let runtime_config_write_operation_details =
     ; "max_concurrent", `Int limit
     ]
   | Runtime_config_spare lane_id ->
+    (* The shape of a default write, so the audit summary reads
+       "routing updated: spare -> <lane>" or "routing cleared: spare". *)
     [ ("operation", `String "routing")
-    ; ("action", `String "spare")
+    ; ("lane", `String "spare")
     ; ("cleared", `Bool (Option.is_none lane_id))
     ]
     @ (match lane_id with
        | None -> []
-       | Some id -> [ ("lane", `String id) ])
+       | Some id -> [ ("runtime_id", `String id) ])
   | Runtime_config_routing (lane, runtime_id) ->
     [ ("operation", `String "routing")
     ; ("lane", `String (runtime_route_lane_to_string lane))

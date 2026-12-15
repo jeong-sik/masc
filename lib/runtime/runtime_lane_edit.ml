@@ -174,10 +174,12 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
           |> reference_edit
         | Text.Default_runtime ->
           Text.update_runtime_scalar_text text ~key:"default" ~runtime_id:(Some new_lane_id)
-          |> closed_edit
+          |> Result.map_error Toml_line_editor.nested_edit_error_message
+          |> reference_edit
         | Text.Spare_lane ->
           Text.update_runtime_scalar_text text ~key:"spare" ~runtime_id:(Some new_lane_id)
-          |> closed_edit
+          |> Result.map_error Toml_line_editor.nested_edit_error_message
+          |> reference_edit
         | Text.Fusion_seat _ -> Ok text
       in
       let* renamed =

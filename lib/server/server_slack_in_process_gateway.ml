@@ -1514,10 +1514,11 @@ let guest_place ~app ~conversation ~event_team_id ~gateway_team_id ~channel_id =
 (* The [received] row of an admitted guest's message. The event id is the
    one the Keeper's attention record would give the same message, so the
    [message] and [app_mention] events of one mention are one row. A
-   channel message is the conversation of its thread, whose root is the
-   message itself when it opens one (the Keeper answers in that thread); a
-   direct message, and a message in the app's Messages tab, is the
-   conversation of its channel (RFC a-keeper-answers-its-slack-guests §3.5). *)
+   channel message is its guest's conversation in its thread, whose root
+   is the message itself when it opens one (the Keeper answers in that
+   thread); a direct message, and a message in the app's Messages tab, is
+   the conversation of its channel (RFC a-keeper-answers-its-slack-guests
+   §3.5). *)
 let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_id ~thread_ts ~ts
     ~user_id ~sender_team_id ~text =
   let module Line = Keeper_slack_guest_inbox_line in

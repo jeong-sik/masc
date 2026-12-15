@@ -40,13 +40,13 @@ let sender_of user =
   }
 ;;
 
-let thread_key ?(engine_name = engine_name) ?(channel_id = channel_id) ?(user = "U0001") root_ts =
+let thread_key ?(engine_name = engine_name) ?(channel_id = channel_id) root_ts =
   Conversation.key
     ~engine_name
     ~team_id
     ~channel_id
     ~thread:(Conversation.Thread root_ts)
-    ~sender:(sender_of user)
+    ~sender:(sender_of "U0001")
   |> Result.map_error Conversation.key_error_to_string
   |> get "key"
 ;;

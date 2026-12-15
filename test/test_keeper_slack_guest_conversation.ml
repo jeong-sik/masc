@@ -180,7 +180,7 @@ let test_appended_exchanges_come_back_oldest_first () =
             (key_exn ~thread:(Conversation.Thread "1712345678.000200") ())
             ~max_exchanges:20 ~max_bytes:roomy));
     (* Two guests in one thread: each walk reads only its own guest's
-       exchanges (RFC a-patch-cable-runs-a-named-keeper-walk §6, layer 0). *)
+       exchanges (RFC a-keeper-answers-its-slack-guests §3.5). *)
     let other_guest = key_exn ~sender:(sender_exn ~user:"U0002" ()) () in
     check (list string) "another guest in the same thread sees none of them" []
       (questions (recent_exn ~base_path other_guest ~max_exchanges:20 ~max_bytes:roomy));

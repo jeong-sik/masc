@@ -49,16 +49,25 @@ jobs:
               print("::notice::The settled run lists no pull request of this repository.")
               raise SystemExit(0)
           repository = os.environ["GITHUB_REPOSITORY"]
+          # The settled run carries what the Keeper and the Dashboard show
+          # first: the pull request's title when the event happened, and who
+          # acted last (GitHub's sender), not who opened it. Both belong to
+          # the settled run, so a re-run sends the same body. The burst may
+          # hold several actions, so none is named.
+          title = run.get("display_title")
+          sender = (run.get("actor") or {}).get("login")
 
           def send(number):
-              payload = {
-                  "repository": repository,
-                  "pull_request": {
-                      "number": number,
-                      "url": f"https://github.com/{repository}/pull/{number}",
-                      "head_sha": run["head_sha"],
-                  },
+              pull_request = {
+                  "number": number,
+                  "url": f"https://github.com/{repository}/pull/{number}",
+                  "head_sha": run["head_sha"],
               }
+              if isinstance(title, str) and title.strip():
+                  pull_request["title"] = title
+              payload = {"repository": repository, "pull_request": pull_request}
+              if isinstance(sender, str) and sender:
+                  payload["sender"] = sender
               # A re-run repeats the delivery ID and body, so MASC keeps one receipt.
               body = json.dumps(
                   {"delivery_id": f"github-actions-{run['id']}-{number}", "payload": payload},

@@ -18,25 +18,57 @@ let matches (source : Queue.stimulus) = function
     && Keeper_event_queue_time.same_clock source.arrived_at ref_.arrived_at
     && String.equal ref_.source_ref (State.source_snapshot_ref {source with urgency = ref_.urgency})
 
-let select state ~identical (left : State.schedule_occurrence) (right : State.schedule_occurrence) =
-  (* A genuine return leaves a full receiving binding even once both
-     dispositions have become compact. Priority can change between hops.
-     The sender's revision and the time of projection have no local rank. *)
-  let compatible () =
-    String.equal left.occurrence_id right.occurrence_id
-    && List.exists (fun (t : State.accepted_transfer) ->
-        String.equal t.source.post_id left.occurrence_id
-        && matches t.source left.occurrence_source
-        && matches t.source right.occurrence_source)
-      (State.accepted_transfer_projections state)
-  in
-  Law.select (fun a b -> Int64.compare a b < 0)
-    left.occurrence_incarnation right.occurrence_incarnation
-    (forwarded left) (forwarded right) identical compatible
+module Binding = Keeper_schedule_binding
 
-let retain ~state ~previous ~incoming =
+let earlier a b = Int64.compare a b < 0
+
+let linked ~base_path ~keeper_name ~state ~bindings
+      (left : State.schedule_occurrence) (right : State.schedule_occurrence) () =
+  let old, recent =
+    if earlier left.occurrence_incarnation right.occurrence_incarnation
+    then left, right else right, left in
+  let live arrival =
+    match recent.occurrence_state with
+    | Occurrence_pending ->
+      List.exists (fun (entry : State.pending_selection) ->
+        Int64.equal entry.arrival arrival
+        && Int64.equal recent.occurrence_incarnation entry.admitted_revision
+        && matches entry.source recent.occurrence_source)
+        (State.pending_selections state)
+    | Occurrence_transfer_projecting_to _ | Occurrence_transferred_to _
+    | Occurrence_completed _ | Occurrence_cancelled _ -> true
+  in
+  let inspect ((t : State.accepted_transfer), proposed) =
+    if not (String.equal t.to_keeper keeper_name
+            && String.equal t.source.post_id old.occurrence_id
+            && matches t.source old.occurrence_source
+            && matches t.source recent.occurrence_source)
+    then None
+    else match proposed with
+      | Some _ -> proposed
+      | None ->
+        (match Binding.lookup ~base_path ~keeper_name t with
+         | Ok stamp -> stamp
+         | Error _ -> None)
+  in
+  String.equal old.occurrence_id recent.occurrence_id
+  && Law.linked earlier old.occurrence_incarnation recent.occurrence_incarnation
+       live inspect (Lazy.force bindings)
+;;
+
+let committed state =
+  lazy (List.rev_map (fun t -> t, None) (State.accepted_transfer_projections state))
+;;
+
+let select compatible ~identical (left : State.schedule_occurrence) (right : State.schedule_occurrence) =
+  Law.select earlier left.occurrence_incarnation right.occurrence_incarnation
+    (forwarded left) (forwarded right) identical (compatible left right)
+
+let retain ~base_path ~keeper_name ~state ~previous ~incoming =
   match State.schedule_occurrence_of_witness previous, State.schedule_occurrence_of_witness incoming with
-  | Some left, Some right -> select state ~identical:(fun () -> Owner.same_witness previous incoming) left right
+  | Some left, Some right ->
+    select (linked ~base_path ~keeper_name ~state ~bindings:(committed state))
+      ~identical:(fun () -> Owner.same_witness previous incoming) left right
   | None, _ | Some _, None -> Conflict
 
 let in_queue state receipt =
@@ -45,7 +77,7 @@ let in_queue state receipt =
     | State.Projected_witness witness -> Owner.same_witness witness receipt)
     (State.projected_dispositions state)
 
-let resolve ~state rows receipt =
+let walk ~state compatible rows receipt =
   let open Result.Syntax in
   let* rows = match receipt with
     | None -> Ok rows
@@ -70,12 +102,44 @@ let resolve ~state rows receipt =
   match List.sort compare rows with
   | [] -> Ok None
   | row :: rest ->
-    (match Law.walk (select state ~identical:(fun () -> false)) row rest with
+    (match Law.walk (select compatible ~identical:(fun () -> false)) row rest with
      | Law.Selected current -> Ok (Some current)
      | Law.Disputed (prior, next) ->
        Error (Printf.sprintf
          "conflicting durable queue dispositions for occurrence %s incarnations %Ld and %Ld"
          prior.occurrence_id prior.occurrence_incarnation next.occurrence_incarnation))
+;;
+
+let resolve ~base_path ~keeper_name ~state =
+  walk ~state (linked ~base_path ~keeper_name ~state ~bindings:(committed state))
+;;
+
+let plan_incoming ~base_path ~keeper_name ~current ~next ~inserted ~receipt
+      (transfer : State.accepted_transfer) =
+  let open Result.Syntax in
+  let occurrence_id = transfer.source.post_id in
+  let* stamp =
+    if not inserted then Ok None
+    else match List.filter (fun (entry : State.pending_selection) ->
+      Keeper_event_queue_time.exact entry.source transfer.source) (State.pending_selections next) with
+    | [entry] -> Ok (Some (entry.admitted_revision, entry.arrival))
+    | [] | _ :: _ :: _ -> Error "schedule transfer has no unique receiving entry"
+  in
+  let* install = Binding.prepare ~base_path ~keeper_name transfer stamp in
+  (* The proposed stamp is available only for a new insertion. An
+     attachment must stand on previously committed bindings. *)
+  let bindings = match stamp with
+    | None -> committed current
+    | Some _ -> lazy ((transfer, stamp) :: Lazy.force (committed current)) in
+  let rows = State.schedule_occurrences next
+    |> List.filter (fun (r : State.schedule_occurrence) -> String.equal r.occurrence_id occurrence_id) in
+  let* selected = walk ~state:next (linked ~base_path ~keeper_name ~state:next ~bindings) rows receipt in
+  match selected with
+  | Some {occurrence_state = Occurrence_pending; _} -> Ok install
+  | None
+  | Some {occurrence_state = Occurrence_transfer_projecting_to _ | Occurrence_transferred_to _
+                           | Occurrence_completed _ | Occurrence_cancelled _; _} ->
+    Error "target already disposed of this scheduled occurrence"
 ;;
 
 module Posts = Map.Make (String)
@@ -85,13 +149,13 @@ type standing = Deliverable | Retired_duplicate | Uncertain of string
 (* Only a single pending copy of an earlier, positively recorded
    terminal is irrelevant to the next firing. Unreadable receipts and
    ambiguous observations must still block supersession. *)
-let retired_duplicate ~state ~source ~incarnation rows archived =
+let retired_duplicate ~resolve ~source ~incarnation rows archived =
   let pending, prior = List.partition (fun (row : State.schedule_occurrence) ->
     row.occurrence_state = State.Occurrence_pending) rows in
   match pending with
   | [row] when Int64.equal row.occurrence_incarnation incarnation ->
-    (match resolve ~state prior archived with
-     | Ok (Some past) ->
+    (match resolve prior archived with
+     | Ok (Some (past : State.schedule_occurrence)) ->
        let recorded = match past.occurrence_state with
          | Occurrence_cancelled (_, Terminal_evidence_recorded)
          | Occurrence_completed Terminal_evidence_recorded -> true
@@ -99,15 +163,16 @@ let retired_duplicate ~state ~source ~incarnation rows archived =
          | Occurrence_completed (Terminal_evidence_pending _)
          | Occurrence_pending | Occurrence_transferred_to _
          | Occurrence_transfer_projecting_to _ -> false in
-       recorded && Int64.compare past.occurrence_incarnation incarnation < 0
-       && matches source past.occurrence_source
+       Law.retired earlier past.occurrence_incarnation incarnation recorded
+         (matches source past.occurrence_source)
      | Error _ | Ok None -> false)
   | [] | [_] | _ :: _ :: _ -> false
 ;;
 
 (* Index this immutable queue once. Only an actual schedule needs a
    point read, and only its own history can prevent its selection. *)
-let pending_checker ~state ~receipt =
+let pending_checker ~base_path ~keeper_name ~state ~receipt =
+  let resolve = resolve ~base_path ~keeper_name ~state in
   let index = lazy (
     List.fold_left (fun posts (row : State.schedule_occurrence) ->
       Posts.update row.occurrence_id (function
@@ -123,9 +188,9 @@ let pending_checker ~state ~receipt =
       | Error detail -> Uncertain detail
       | Ok archived ->
         let rows = Option.value ~default:[] (Posts.find_opt occurrence_id (Lazy.force index)) in
-        match resolve ~state rows archived with
+        match resolve rows archived with
         | Error detail ->
-          if retired_duplicate ~state ~source ~incarnation rows archived
+          if retired_duplicate ~resolve ~source ~incarnation rows archived
           then Retired_duplicate else Uncertain detail
         | Ok resolved ->
           let module Laws = Keeper_event_queue_transition_laws in

@@ -184,3 +184,7 @@ Print Assumptions Generation.return_only.
 Print Assumptions Generation.selected_iff.
 Print Assumptions Generation.prior_terminal_blocks.
 Print Assumptions Generation.same_generation_blocks.
+Print Assumptions Generation.linked_iff.
+Print Assumptions Generation.disjoint_intervals.
+Print Assumptions Generation.unbound.
+Print Assumptions Generation.retired_iff.

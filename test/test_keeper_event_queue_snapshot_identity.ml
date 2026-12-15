@@ -193,9 +193,12 @@ let schedule_roundtrip () =
       ; occurrence_source=compact source} in
     let forward = row 1L (Occurrence_transferred_to "sender") in
     let terminal = row 3L (Occurrence_completed Terminal_evidence_recorded) in
-    Keeper_schedule_generation.resolve ~state [forward; terminal] None
+    let base_path = Filename.temp_dir "schedule-generation" "" in
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+      Keeper_schedule_generation.resolve ~base_path ~keeper_name:"receiver" ~state
+        [forward; terminal] None)
   in
-  check bool "finite return remains attributable" true (Option.is_some (ok (resolve (wake 1.))));
+  refuses "the sending record alone cannot date a return" (resolve (wake 1.));
   refuses "a damaged return cannot authorize the generation change" (resolve (wake infinity))
 
 let () =

@@ -185,7 +185,7 @@ let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
     let decision = match previous, compact with
       | None, Projected_witness _ -> Keeper_schedule_generation.Replace
       | Some previous, Projected_witness incoming ->
-        Keeper_schedule_generation.retain ~state ~previous ~incoming
+        Keeper_schedule_generation.retain ~base_path ~keeper_name ~state ~previous ~incoming
       | _, Current_receipt _ -> Keeper_schedule_generation.Conflict in
     (match decision with
      | Keep -> confirm_schedule_receipt ~base_path ~path ~just_written:false

@@ -39,6 +39,7 @@
   keeper_event_queue_operation_owner
   keeper_queue_receipt_store
   keeper_schedule_generation
+  keeper_schedule_binding
   keeper_event_queue_transition_reference
   keeper_event_queue_state_core
   keeper_event_queue_state_wire
@@ -52,6 +53,7 @@
   keeper_event_queue_persistence
   keeper_continuation_channel)
  (private_modules
+  keeper_schedule_binding
   keeper_event_stimulus
   keeper_event_queue_encoding
   keeper_event_queue_identity

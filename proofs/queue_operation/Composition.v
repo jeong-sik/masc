@@ -746,5 +746,145 @@ Qed.
 End Pocket.
 End History.
 
+(** One queue read supplies all receiving operations, each with at most
+    one local stamp. Matching checks the owner and immutable source of
+    both rows. For a pending target the adapter verifies the saved
+    arrival even if a priority change has advanced the revision. *)
+Section Receiving.
+Context {Revision Ticket Transfer : Type}.
+Variable earlier rev_eq : Revision -> Revision -> bool.
+Hypothesis rev_ok : forall x y, rev_eq x y = true <-> x = y.
+Local Notation obs := (@observation Revision).
+Variable receipts : list Transfer.
+Variable stamp : Transfer -> option (Revision * Ticket).
+Variable matches_pair : obs -> obs -> Transfer -> bool.
+Variable live : obs -> Ticket -> bool.
+
+Definition link (x y : obs) :=
+  Q.Generation.linked earlier (revision x) (revision y) (live y)
+    (fun t => if matches_pair x y t then stamp t else None) receipts.
+
+Definition received (x y : obs) t :=
+  In t receipts /\ matches_pair x y t = true /\
+  exists issued arrival, stamp t = Some (issued, arrival) /\
+    Q.Generation.covers earlier (revision x) (revision y) issued = true /\
+    live y arrival = true.
+
+Theorem link_iff x y : link x y = true <-> exists t, received x y t.
+Proof.
+  unfold link, received, Q.Generation.covers.
+  rewrite Q.Generation.linked_iff. split.
+  - intros [t [r [a [Member [Read [L [H Live]]]]]]].
+    destruct (matches_pair x y t) eqn:M; [|discriminate].
+    exists t. split; [assumption|]. split; [assumption|].
+    exists r, a. rewrite L, H. auto.
+  - intros [t [Member [M [r [a [Stored [C Live]]]]]]].
+    rewrite andb_true_iff, negb_true_iff in C.
+    exists t, r, a. rewrite M. tauto.
+Qed.
+
+Fixpoint traced (x : obs) others :=
+  match others with
+  | [] => True
+  | y :: rest =>
+    before earlier x y = true /\ status x = Moved /\
+    (exists t, received x y t) /\ traced y rest
+  end.
+
+Theorem traced_iff x others :
+  Q.Generation.transfers (before earlier) forward link x others <-> traced x others.
+Proof.
+  revert x. induction others as [|y rest IH]; intros x; [reflexivity|].
+  cbn [Q.Generation.transfers traced]. rewrite link_iff, IH.
+  unfold forward at 1. destruct (status x); intuition discriminate.
+Qed.
+
+Definition service r target first others :=
+  single (guarded r (check earlier rev_eq link r target first others) Projectable true).
+
+Theorem receiving_service_iff r target first others :
+  prior r = Q.PD_None ->
+  Q.Generation.ordered (before earlier) first others ->
+  service r target first others = true <->
+    let tip := Q.Generation.newest first others in
+    eligible r /\ traced first others /\
+    status tip = Pending /\ revision tip = target /\
+    finite (stimulus tip) = true /\ finite (requested r) = true /\
+    fields (stimulus tip) (requested r) = true /\
+    clocks (stimulus tip) = clocks (requested r).
+Proof.
+  intros Fresh Order. unfold service.
+  rewrite (fresh_service_iff earlier rev_eq rev_ok) by assumption.
+  unfold authorized. rewrite traced_iff. tauto.
+Qed.
+
+Theorem distinct_receivers r target x y z rest :
+  prior r = Q.PD_None ->
+  Q.Generation.ordered (before earlier) x (y :: z :: rest) ->
+  service r target x (y :: z :: rest) = true ->
+  exists a b, received x y a /\ received y z b /\ a <> b.
+Proof.
+  intros Fresh Order Served.
+  apply (receiving_service_iff _ _ _ _ Fresh Order) in Served.
+  destruct Served as [_ [Trace _]].
+  cbn [traced] in Trace.
+  destruct Trace as [_ [_ [[a A] [_ [_ [[b B] _]]]]]].
+  exists a, b. split; [exact A|]. split; [exact B|]. intros E; subst b.
+  destruct A as [_ [_ [u [i [First [L _]]]]]].
+  destruct B as [_ [_ [v [j [Second [R _]]]]]].
+  rewrite First in Second. inversion Second; subst.
+  apply (Q.Generation.disjoint_intervals earlier (revision x) (revision y)
+           (revision z)) in L. congruence.
+Qed.
+
+Theorem unbound_copy r target x y rest :
+  prior r = Q.PD_None ->
+  Q.Generation.ordered (before earlier) x (y :: rest) ->
+  (forall t, ~ received x y t) ->
+  service r target x (y :: rest) = false.
+Proof.
+  intros Fresh Order None_bound.
+  destruct (service r target x (y :: rest)) eqn:Served; [|reflexivity].
+  apply (receiving_service_iff _ _ _ _ Fresh Order) in Served.
+  destruct Served as [_ [Trace _]]. cbn [traced] in Trace.
+  destruct Trace as [_ [_ [[t H] _]]]. contradiction (None_bound t H).
+Qed.
+
+(** A singleton live row restored over a recorded terminal cannot serve
+    again. An unreadable terminal or different source must continue to
+    hold the clock. The adapter supplies these flags after checking all
+    earlier rows and counting the pending entries of this occurrence. *)
+Theorem closed_copy r target x y recorded same_source :
+  eligible r -> before earlier y x = false ->
+  (status x = Finished \/ status x = Cancelled) ->
+  let outstanding := negb (Q.Generation.retired earlier (revision x) (revision y)
+                             recorded same_source) in
+  service r target x [y] = false /\
+  (outstanding = false <->
+    recorded = true /\ earlier (revision x) (revision y) = true /\ same_source = true).
+Proof.
+  intros Valid Order Ended. cbv zeta. split.
+  - exact (proj2 (no_reopening earlier rev_eq link r target x y [] Projectable true
+                    Valid Order Ended)).
+  - rewrite negb_false_iff. apply Q.Generation.retired_iff.
+Qed.
+End Receiving.
+
 End Queue.
+
+(** Each receiver initially got the same stimulus. After the second
+    arrival a priority edit advances the selection to revision 6.
+    Keeping only the old stamp or restoring at another arrival breaks
+    the chain, even though all the stimulus comparisons still match. *)
+Theorem return_control :
+  let run stamps arrival :=
+    service Nat.eqb Nat.eqb (fun n => [n]) Nat.eqb (fun _ => true) Nat.ltb Nat.eqb
+      stamps (fun p : nat * nat => Some p) (fun _ _ _ => true)
+      (fun row a => match status row with Pending => Nat.eqb arrival a | _ => true end)
+      (Read 1 [] Q.PD_None Q.CC_One 8 8 true Q.CC_One true)
+      6 (Observed 1 8 Moved) [Observed 3 8 Moved; Observed 6 8 Pending] in
+  run [(2, 7); (5, 9)] 9 = true /\
+  run [(2, 7)] 9 = false /\
+  run [(2, 7); (5, 9)] 10 = false.
+Proof. repeat split; reflexivity. Qed.
 End Terminal.

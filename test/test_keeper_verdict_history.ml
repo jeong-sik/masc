@@ -234,6 +234,186 @@ let scheduled occurrence_id : Q.stimulus =
       schedule_id = "schedule"; due_at = 1.; title = None; message = "wake";
       payload_digest = "digest"; result_delivery = None } }
 
+let moves ~base_path ~order one =
+    let module S = Keeper_event_queue_state in
+    let receive ~replay (transfer : P.accepted_transfer) =
+      let keeper_name = transfer.to_keeper in
+      let history = Ledger.transfer_history ~base_path ~keeper_name in
+      let authorize_first_projection () =
+        if replay then Alcotest.fail "an old projection tried to reauthorize" else Ok () in
+      match ok (P.project_accepted_transfer_guarded_result
+                  ~history ~base_path ~keeper_name ~transfer ~after_commit:ignore
+                  ~authorize_first_projection) with
+      | Transfer_projection_result Transfer_projected when not replay -> ()
+      | Transfer_projection_result Transfer_already_projected when replay -> ()
+      | _ -> Alcotest.fail "unexpected binding status"
+    in
+    let move from_keeper to_keeper operator_operation_id =
+      let entry : S.pending_selection = one from_keeper in
+      let transfer : P.accepted_transfer =
+        { from_keeper; to_keeper; operator_operation_id; source = entry.source
+        ; source_incarnation = entry.admitted_revision
+        ; target_trace_id = ok (Keeper_id.Trace_id.of_string ("trace-" ^ to_keeper)) } in
+      ok (P.check_fresh_transfer_result ~base_path ~keeper_name:to_keeper ~transfer
+            ~history:(Ledger.transfer_history ~base_path ~keeper_name:to_keeper));
+      let receipt = match ok (P.transfer_pending_accepted_result ~base_path ~keeper_name:from_keeper
+                               ~transfer ~applied_at:2. ()) with
+        | Transition_applied receipt -> receipt
+        | _ -> Alcotest.fail "repeated move id" in
+      receive ~replay:false transfer;
+      transfer, receipt
+    in
+    let project ((t : P.accepted_transfer), (r : S.transition_receipt)) =
+      ok (Ledger.project_event_queue_transition_outbox_result ~base_path ~keeper_name:t.from_keeper
+            ~expected_transition_id:r.transition_id) in
+    let move from_keeper to_keeper id =
+      let sent = move from_keeper to_keeper id in
+      if order = `Immediate then project sent;
+      sent
+    in
+    receive, project, move
+
+let stale_receiver repeated () =
+  let module S = Keeper_event_queue_state in
+  with_root (fun base_path ->
+    let schedule = scheduled "stale-receiver" in
+    let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+    let one owner = match S.pending_selections (load owner) with
+      | [row] -> row | _ -> Alcotest.fail "expected one admission" in
+    let receive, _, move = moves ~base_path ~order:`Immediate one in
+    let origin = "origin" and other = "other" in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:origin schedule));
+    let first, _ = move origin keeper_name "in" in
+    ignore (move keeper_name other "out");
+    let older =
+      if repeated then (
+        let back, _ = move other keeper_name "back" in
+        ignore (move keeper_name other "out-again");
+        back)
+      else first
+    in
+    (* A raw restore added the very same bytes to the old owner. No one
+       transferred the occurrence back to that owner this time. *)
+    ok (P.For_testing.checkpoint_with_sync ~base_path ~keeper_name
+          ~sync:Fs_compat.sync_file_and_parent_strict (`Add schedule));
+    let stray = one keeper_name and live = one other in
+    let view keeper_name = ok (P.delivery_view_result ~base_path ~keeper_name ~order:`Intake) in
+    let finish keeper_name selection =
+      P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+        ~selection ~applied_at:5. () in
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    receive ~replay:true older;
+    let held = view keeper_name in
+    Alcotest.(check bool) "only the previous owner's copy is in dispute" true
+      (held.deliverable = [] && List.map fst held.held = [stray]
+       && (view other).deliverable = [live]);
+    Alcotest.(check bool) "a past operation cannot authorize the restored entry" true
+      (Result.is_error (finish keeper_name stray));
+    Alcotest.(check bool) "the refused completion preserved the queue" true
+      (one keeper_name = stray);
+    (match ok (finish other live) with
+     | Turn_terminal_committed (Transition_applied _) -> ()
+     | _ -> Alcotest.fail "the new owner lost its live admission"))
+
+let uncommitted_receiving_stamp () =
+  let module S = Keeper_event_queue_state in
+  with_root (fun base_path ->
+    let wake = scheduled "interrupted" in
+    let transfer : P.accepted_transfer =
+      { from_keeper="sender"; to_keeper=keeper_name; operator_operation_id="in"
+      ; target_trace_id=ok (Keeper_id.Trace_id.of_string "trace-owner")
+      ; source=wake; source_incarnation=1L } in
+    let history = Ledger.transfer_history ~base_path ~keeper_name in
+    let send () = P.project_accepted_transfer_guarded_result ~base_path ~keeper_name
+      ~transfer ~history ~authorize_first_projection:(fun () -> Ok ()) ~after_commit:ignore in
+    let owner = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    let restore state =
+      ok (Fs_compat.save_file_atomic_strict (Filename.concat owner P.snapshot_filename)
+        (Keeper_event_queue_snapshot_codec.encode_state state));
+      P.For_testing.reset_snapshot_cache_for_testing ()
+    in
+    ignore (ok (send ()));
+    (* Restore the queue from before its commit while leaving the
+       receiving stamp in place. A separate ordinary admission would
+       take the same arrival number. *)
+    restore (S.with_pending (Q.enqueue Q.empty wake) S.empty);
+    let snapshot () = ok (P.load_state_result ~base_path ~keeper_name) in
+    let before = snapshot () in
+    Alcotest.(check bool) "attachment cannot turn a stray stamp into evidence" true
+      (Result.is_error (send ()));
+    Alcotest.(check bool) "refusal preserves the ordinary admission" true
+      (snapshot () = before && S.accepted_transfer_projections before = []);
+    restore S.empty;
+    Alcotest.(check bool) "recovery may still perform a new insertion" true
+      (ok (send ()) = P.Transfer_projection_result P.Transfer_projected);
+    Alcotest.(check bool) "the receiving projection is durable" true
+      (S.accepted_transfer_projections (snapshot ()) = [transfer]))
+
+let receiving_receipts () =
+  let module S = Keeper_event_queue_state in
+  with_root (fun base_path ->
+    let wake = scheduled "receiving" in
+    let origin = "origin" in
+    let one keeper_name = match ok (P.pending_selections_result ~base_path ~keeper_name) with
+      | [entry] -> entry | _ -> Alcotest.fail "expected one pending admission" in
+    let stamps () =
+      let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+      if not (Sys.file_exists dir) then []
+      else Sys.readdir dir |> Array.to_list
+        |> List.filter (String.starts_with ~prefix:"schedule-receive-")
+        |> List.map (Filename.concat dir) in
+    let bytes path = In_channel.with_open_bin path In_channel.input_all in
+    let receive, _, move = moves ~base_path ~order:`Immediate one in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:origin wake));
+    let first, _ = move origin keeper_name "in" in
+    let first_stamp = List.hd (stamps ()) in
+    ignore (move keeper_name origin "out");
+    let returning : P.accepted_transfer =
+      {first with operator_operation_id="second"; source_incarnation=(one origin).admitted_revision} in
+    let history = Ledger.transfer_history ~base_path ~keeper_name in
+    let preflight () = ok (P.check_fresh_transfer_result ~base_path ~keeper_name ~transfer:returning
+        ~history) in
+    preflight ();
+    let refused = ok (P.project_accepted_transfer_guarded_result ~base_path ~keeper_name
+      ~transfer:returning ~history ~authorize_first_projection:(fun () -> Error ()) ~after_commit:ignore) in
+    Alcotest.(check bool) "neither preflight nor refusal installed a stamp" true
+      (refused = P.First_projection_rejected () && stamps () = [first_stamp]);
+    let second, _ = move origin keeper_name "second" in
+    let last = one keeper_name in
+    let path = List.find (fun path -> path <> first_stamp) (stamps ()) in
+    let saved = bytes path in
+    let view () =
+      P.For_testing.reset_snapshot_cache_for_testing ();
+      ok (P.delivery_view_result ~base_path ~keeper_name ~order:`Intake) in
+    let audit () =
+      let module D = Masc.Keeper_durable_store in
+      let check = Option.get (D.preflight_scan D.Id.Keeper_reaction_ledger) in
+      (ok (D.run check ~base_path)).refused in
+    let blocked () =
+      Alcotest.(check bool) "preflight detects an unprovable return" true (audit () > 0);
+      let rows = view () in
+      Alcotest.(check bool) "the return cannot be verified" true
+        (rows.deliverable = [] && List.map fst rows.held = [last]);
+      Alcotest.(check bool) "no new terminal may be written" true
+        (Result.is_error (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+          ~selection:last ~applied_at:3. ()));
+      Alcotest.(check bool) "return stays inspectable" true
+        (S.pending_selections rows.state = [last] && one keeper_name = last)
+    in
+    Alcotest.(check int) "preflight accepts the chain" 0 (audit ());
+    Sys.remove path;
+    receive ~replay:true second;
+    Alcotest.(check bool) "replaying the old request did not invent evidence" false (Sys.file_exists path);
+    blocked ();
+    ok (Fs_compat.save_file_atomic path (bytes first_stamp));
+    blocked ();
+    ok (Fs_compat.save_file_atomic path (saved ^ "0"));
+    blocked ();
+    ok (Fs_compat.save_file_atomic path saved);
+    Alcotest.(check int) "preflight accepts the repaired chain" 0 (audit ());
+    Alcotest.(check bool) "the matching stamp restores the same selection" true
+      ((view ()).deliverable = [last]))
+
 let two_returns kind order () =
   let module S = Keeper_event_queue_state in
   let module Consumer = Server_schedule_consumers in
@@ -274,41 +454,7 @@ let two_returns kind order () =
     (match kind with
      | `Approval | `Rejection -> retry P.Verdict_pending
      | `Schedule -> ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name original)));
-    let receive ~replay (transfer : P.accepted_transfer) =
-      let keeper_name = transfer.to_keeper in
-      let history = Ledger.transfer_history ~base_path ~keeper_name in
-      let authorize_first_projection () =
-        if replay then Alcotest.fail "an old projection tried to reauthorize" else Ok () in
-      match ok (P.project_accepted_transfer_guarded_result
-                  ~history ~base_path ~keeper_name ~transfer ~after_commit:ignore
-                  ~authorize_first_projection) with
-      | Transfer_projection_result Transfer_projected when not replay -> ()
-      | Transfer_projection_result Transfer_already_projected when replay -> ()
-      | _ -> Alcotest.fail "unexpected binding status"
-    in
-    let move from_keeper to_keeper operator_operation_id =
-      let entry = one from_keeper in
-      let transfer : P.accepted_transfer =
-        { from_keeper; to_keeper; operator_operation_id; source = entry.source
-        ; source_incarnation = entry.admitted_revision
-        ; target_trace_id = ok (Keeper_id.Trace_id.of_string ("trace-" ^ to_keeper)) } in
-      ok (P.check_fresh_transfer_result ~base_path ~keeper_name:to_keeper ~transfer
-            ~history:(Ledger.transfer_history ~base_path ~keeper_name:to_keeper));
-      let receipt = match ok (P.transfer_pending_accepted_result ~base_path ~keeper_name:from_keeper
-                               ~transfer ~applied_at:2. ()) with
-        | Transition_applied receipt -> receipt
-        | _ -> Alcotest.fail "repeated move id" in
-      receive ~replay:false transfer;
-      transfer, receipt
-    in
-    let project ((t : P.accepted_transfer), (r : S.transition_receipt)) =
-      ok (Ledger.project_event_queue_transition_outbox_result ~base_path ~keeper_name:t.from_keeper
-            ~expected_transition_id:r.transition_id) in
-    let move from_keeper to_keeper id =
-      let sent = move from_keeper to_keeper id in
-      if order = `Immediate then project sent;
-      sent
-    in
+    let receive, project, move = moves ~base_path ~order one in
     let out1 = move keeper_name other "there" in
     if kind = `Schedule && order = `Immediate then
       Alcotest.(check bool) "ordinary input cannot impersonate a return" true
@@ -463,10 +609,10 @@ let schedule_round_trip newest_first () =
       let module G = Keeper_schedule_generation in
       List.iter (fun (previous, incoming) ->
         Alcotest.(check bool) "two terminal generations conflict in both orders" true
-          (G.retain ~state ~previous ~incoming = Conflict);
+          (G.retain ~base_path ~keeper_name ~state ~previous ~incoming = Conflict);
         let row = Option.get (S.schedule_occurrence_of_witness incoming) in
         Alcotest.(check bool) "conflict even with only one queue row and one archive" true
-          (Result.is_error (G.resolve ~state [row] (Some previous))))
+          (Result.is_error (G.resolve ~base_path ~keeper_name ~state [row] (Some previous))))
         [old, latest; latest, old];
       let bytes = S.durable_disposition_to_yojson (S.Projected_witness old) |> Yojson.Safe.to_string in
       ok (Fs_compat.save_file_atomic path bytes);
@@ -628,6 +774,11 @@ let () =
           (two_returns `Rejection `Reverse)
       ; Alcotest.test_case "rejection returns twice, project each hop" `Quick
           (two_returns `Rejection `Immediate)
+      ; Alcotest.test_case "uncommitted stamp cannot authorize an attachment" `Quick
+          uncommitted_receiving_stamp
+      ; Alcotest.test_case "return needs its own receiving stamp" `Quick receiving_receipts
+      ; Alcotest.test_case "a prior receipt at an intermediate owner" `Quick (stale_receiver false)
+      ; Alcotest.test_case "a prior return to the same owner" `Quick (stale_receiver true)
       ; Alcotest.test_case "schedule returns twice, oldest first" `Quick
           (two_returns `Schedule `Forward)
       ; Alcotest.test_case "schedule returns twice, newest first" `Quick

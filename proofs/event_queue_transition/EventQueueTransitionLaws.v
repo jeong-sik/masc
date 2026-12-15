@@ -1447,6 +1447,69 @@ Proof.
   intros L R. cbn [walk]. unfold compare_rows, select. now rewrite L, R.
 Qed.
 End Chain.
+(** A receiving operation at this owner can justify one distinct
+    interval of the local history. Its admission precedes or equals the
+    observed revision, since a later priority edit can advance that
+    revision. A pending entry also has to keep the arrival that the
+    receiver assigned. No sender revision participates in this order. *)
+Section Receiving.
+Context {Revision Ticket Transfer : Type}
+  (earlier : Revision -> Revision -> bool).
+
+Definition covers (lower upper received : Revision) :=
+  earlier lower received && negb (earlier upper received).
+
+Definition linked (lower upper : Revision) (live : Ticket -> bool)
+    (inspect : Transfer -> option (Revision * Ticket)) (receipts : list Transfer) :=
+  existsb (fun t =>
+    match inspect t with
+    | Some (received, arrival) => covers lower upper received && live arrival
+    | None => false
+    end) receipts.
+
+Theorem linked_iff lower upper live inspect receipts :
+  linked lower upper live inspect receipts = true <->
+    exists t received arrival,
+      In t receipts /\ inspect t = Some (received, arrival) /\
+      earlier lower received = true /\ earlier upper received = false /\
+      live arrival = true.
+Proof.
+  unfold linked. rewrite existsb_exists. split.
+  - intros [t [Member Used]]. destruct (inspect t) as [[r a]|] eqn:Read; [|discriminate].
+    unfold covers in Used. rewrite !andb_true_iff, negb_true_iff in Used.
+    exists t, r, a. tauto.
+  - intros [t [r [a [Member [Read [L [H Live]]]]]]].
+    exists t. split; [exact Member|]. now rewrite Read; unfold covers; rewrite L, H, Live.
+Qed.
+
+Theorem disjoint_intervals first middle last received :
+  covers first middle received = true -> covers middle last received = false.
+Proof.
+  unfold covers. destruct (earlier middle received); simpl; auto.
+  now rewrite andb_false_r.
+Qed.
+
+Theorem unbound lower upper live inspect receipts :
+  (forall t r a, In t receipts -> inspect t = Some (r, a) ->
+     earlier lower r = false \/ earlier upper r = true \/ live a = false) ->
+  linked lower upper live inspect receipts = false.
+Proof.
+  intro Invalid. destruct (linked lower upper live inspect receipts) eqn:Found; auto.
+  apply linked_iff in Found as [t [r [a [Member [Read [L [H Live]]]]]]].
+  specialize (Invalid t r a Member Read). intuition congruence.
+Qed.
+
+(** Only after resolving the history without the single restored
+    pending entry may the clock ignore that copy. *)
+Definition retired (previous current : Revision) (recorded same_source : bool) :=
+  recorded && earlier previous current && same_source.
+
+Theorem retired_iff previous current recorded same_source :
+  retired previous current recorded same_source = true <->
+    recorded = true /\ earlier previous current = true /\ same_source = true.
+Proof. unfold retired. rewrite !andb_true_iff. tauto. Qed.
+End Receiving.
+
 End Generation.
 
 (** A request can reuse a target observation only when it followed the

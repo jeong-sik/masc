@@ -15,7 +15,8 @@ import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
-import { providers, type WebhookVisibility } from './external-activity'
+import type { ChannelSelection } from './connector-activity-read'
+import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { onEventClock, receiptRow, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
@@ -55,7 +56,7 @@ interface TimelineProps {
   readonly onResetTarget?: () => void
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
-  readonly onSelection?: (filters: TimelineFilters) => void
+  readonly onSelection?: (filters: TimelineFilters, selection: ChannelSelection) => void
   readonly onFilter?: (rows: readonly TimelineCall[]) => void
 }
 
@@ -87,6 +88,7 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
   }
 }
 
+const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 12
 
 function useExpandedRows() {
@@ -127,6 +129,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   })
   const [managerOpen, setManagerOpen] = useState(false)
   const [focused, setFocused] = useState(false)
+  const linked = target?.kind === 'receipt'
   const workLink = target?.kind === 'task' || target?.kind === 'goal'
   const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
   const [scale, setScale] = useState<TimeScale>(() => preferences?.view.scale ?? 'minute')
@@ -180,7 +183,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const next = useRef<HTMLButtonElement>(null)
   const close = () => { setPanel(null); setNeedle('') }
   const start = useRef<HTMLDivElement>(null)
-  const pendingScroll = useRef(false)
+  const pendingScroll = useRef(linked)
   const returnToStart = () => {
     pendingScroll.current = true
     setLimit(batch)
@@ -280,7 +283,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     previousSources.current = sources
     const keepers = filters.keepers?.filter(name => name === linkedKeeper.current
       || keeperNames.includes(name) || !previous.some(s => s.name === name))
-    const retained = (id: string) => id === linkedService.current || services.has(id)
+    const retained = (id: string) => id === linkedService.current || services.has(id) || (moreReceipts && isChannel(id))
       || !previous.some(s => s.connections.some(c => c.providerId === id))
     const selected = filters.services?.filter(retained)
     const retainedScopes = filters.scopes?.filter(key => {
@@ -295,12 +298,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       // Do not resurrect a confirmed detach on the next visit or link exit.
       if (!target) preferences?.update({ filters: updated })
     }
-  }, [sourcesReady, sources, services, keeperNames, filters, target, preferences])
-  // Give the next history slot to the committed picker choice, even if the
-  // list is still rendering. Only retire result reads once their rows leave.
-  useLayoutEffect(() => {
-    onSelection?.({ keepers: filters.keepers, services: filters.services })
-  }, [filters.keepers, filters.services, onSelection])
+  }, [sourcesReady, sources, services, keeperNames, filters, target, preferences, moreReceipts])
   const later = useDeferredValue(filters)
   const visibility = preferences?.view.webhooks
   const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
@@ -394,9 +392,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <${Icon} size=${16} aria-hidden="true" />${label} ${count > 0 && html`<b>${count}</b>`}
       <${ChevronDown} size=${14} aria-hidden="true" />
     </button>`
+  // The picker can ask for a supported messenger before its first receipt
+  // arrives. Only observed sources supply counts, attachments and tenants.
+  const serviceLabel = (id: string) => services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id)
   const optionIds = panel === 'keepers' ? keeperNames : panel === 'services' ? Array.from(services.keys()) : []
-  const choices = optionIds.filter(id =>
-    (id + ' ' + (panel === 'services' ? services.get(id) : accounts?.personal.get(id) ?? '')).toLowerCase().includes(needle.trim().toLowerCase()))
+  if (panel === 'services' && (moreReceipts || filters.services?.some(isChannel))) {
+    for (const id of channels) if (!services.has(id)) optionIds.push(id)
+  }
+  const choices = optionIds.filter(id => {
+    const label = panel === 'services'
+      ? serviceLabel(id) + (isChannel(id) ? ' ' + providerAliases[id] : '')
+      : accounts?.personal.get(id) ?? ''
+    return (id + ' ' + label).toLowerCase().includes(needle.trim().toLowerCase())
+  })
   const selected = panel === 'keepers' ? filters.keepers : filters.services
   const hasDates = !!(filters.from || filters.to)
   const hasHour = filters.hour !== undefined
@@ -405,7 +413,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const { group, service, account } = scope ?? rememberedScope(key) ?? {}
     // A saved filter identifies an alias. It does not authorize an account.
     const choice = account && changes?.choices.get(serviceKey(account))
-    const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
+    const channel = group === 'tenant' && isTenantChannel(service) ? service : null
     const label = scope ? scopeName(scope, services) : choice && account
       ? scopeName(connectionAccountScope(account.keeper, account.provider, account.account), services)
       : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
@@ -414,15 +422,25 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const recovery = changeRecovery(changes, filters)
   const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
-    && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
-  const canPageReceipts = moreReceipts && canMatchReceipts
-    && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
-    && (!pickedScopes.length || pickedScopes.some(s => s.channel || s.webhook))
-  const onlyWebhooks = canMatchReceipts && !directWebhook
-    && (!filters.tool || filters.tool.startsWith('receipt:webhook_'))
+    && (!filters.outcome || receiptOutcomes.has(filters.outcome))
+  const webhookOperation = filters.tool?.startsWith('receipt:webhook_')
+  const canMatchChannels = canMatchReceipts && !webhookOperation
+    && (!filters.services?.length || filters.services.some(isChannel))
+    && (!pickedScopes.length || pickedScopes.some(s => s.channel
+      && (!filters.services?.length || filters.services.includes(s.channel))))
+  const canMatchWebhooks = canMatchReceipts && (!filters.tool || webhookOperation)
     && (!filters.services?.length || filters.services.includes('webhook'))
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
+  const canPageReceipts = moreReceipts && (canMatchChannels || canMatchWebhooks)
+  const onlyWebhooks = !directWebhook && canMatchWebhooks
     && (filters.services?.length === 1 || (pickedScopes.length > 0 && pickedScopes.every(s => s.webhook)))
+  // The next tool and receipt reads follow the committed selection, even
+  // when the deferred list still shows the preceding filter.
+  const channelSelection: ChannelSelection = !canMatchChannels ? 'none' : !canMatchWebhooks ? 'only'
+    : filters.services?.some(isChannel) || pickedScopes.some(s => s.channel) ? 'mixed' : 'none'
+  useLayoutEffect(() => {
+    onSelection?.({ keepers: filters.keepers, services: filters.services }, channelSelection)
+  }, [filters.keepers, filters.services, channelSelection, onSelection])
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
@@ -446,6 +464,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
   const renderEvent = (row: TimelineRow, playing = false) => html`<${TimelineEvent} key=${row.id} row=${row} playing=${playing}
+    selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
@@ -479,10 +498,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     <div className="ct-view" data-work=${work.active} data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
-          <h2><${Clock3} size=${20} aria-hidden="true" />커넥터 타임라인</h2>
+          <h2><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : '커넥터 타임라인'}</h2>
           <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
           ${scopeSwitch?.(work.active ? work.link : workLink ? target : undefined)}
-          ${!beforeWaiting && html`<button type="button" className="ct-by-work" aria-pressed=${work.active}
+          ${!linked && !beforeWaiting && html`<button type="button" className="ct-by-work" aria-pressed=${work.active}
             title=${workLink ? '내 보기로' : '작업별 보기'}
             onClick=${() => {
               if (workLink && work.active) { onResetTarget?.(); return }
@@ -519,7 +538,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
               전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
-            ${choicesByFlow.filter(({ id }) => !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
+            ${choicesByFlow.filter(({ id }) => linked ? id === 'in' || id === 'out'
+              : !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
                 onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
                 <${Icon} size=${15} aria-hidden="true" />
@@ -560,19 +580,20 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 <option value="hour">1시간</option>
               </select>`}
           </div>
-          <div className="ct-density" role="group" aria-label="타임라인 표시 방식">
+          ${!linked && html`<div className="ct-density" role="group" aria-label="타임라인 표시 방식">
             <button type="button" aria-pressed=${!compact} onClick=${() => setCompact(false)}>
               <${PanelsTopLeft} size=${14} aria-hidden="true" /> 상세
             </button>
             <button type="button" aria-pressed=${compact} onClick=${() => setCompact(true)}>
               <${List} size=${15} aria-hidden="true" /> 목록
             </button>
-          </div>
+          </div>`}
         </div>
         <div className="ct-options">
           <label className="ct-search">
             <${Search} size=${16} aria-hidden="true" />
-            <input type="search" aria-label="Keeper, 서비스, 작업 검색" placeholder="서비스, 채널, 작업, 질문과 결정 검색"
+            <input type="search" aria-label=${linked ? '수발신 검색' : 'Keeper, 서비스, 작업 검색'}
+              placeholder=${linked ? 'Keeper, 채널, 상태 검색' : '서비스, 채널, 작업, 질문과 결정 검색'}
               value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
           </label>
           <button className="ct-more-filters" type="button" aria-controls=${optionsId}
@@ -581,13 +602,13 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </button>
           <div id=${optionsId} className="ct-advanced" data-open=${moreFilters}>
             ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
-            ${picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
+            ${!linked && picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
             ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
             ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
-              ${Object.entries(outcomes).filter(([id]) => !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+              ${Object.entries(outcomes).filter(([id]) => linked ? receiptOutcomes.has(id) : !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
             </select>
             ${(tools.size > 1 || filters.tool) && html`
               <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
@@ -633,19 +654,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               ${choices.map(id => html`
                 <button key=${id} type="button" data-provider=${panel === 'services' ? id : undefined} aria-pressed=${!!selected?.includes(id)}
                   onClick=${() => patch({ [panel]: toggle(selected, id) })}>
-                  ${panel === 'services' && html`<${ServiceMark} id=${id} label=${services.get(id)} />`}
-                  <bdi>${panel === 'keepers' ? accounts?.personal.get(id) ?? id : services.get(id)}</bdi>
-                  ${panel === 'services' && html`<small aria-hidden="true">${counts.get(id) ?? 0}</small>`}
+                  ${panel === 'services' && html`<${ServiceMark} id=${id} label=${serviceLabel(id)} />`}
+                  <bdi>${panel === 'keepers' ? accounts?.personal.get(id) ?? id : serviceLabel(id)}</bdi>
+                  ${panel === 'services' && services.has(id) && html`<small aria-hidden="true">${counts.get(id) ?? 0}</small>`}
                   ${selected?.includes(id) && html`<${Check} size=${15} aria-hidden="true" />`}
                 </button>`)}
               ${choices.length === 0 && html`<span>일치하는 항목이 없습니다.</span>`}
             </div>
           `}
         </div>`}
-        ${(active || target) && html`
+        ${(active || (target && !linked)) && html`
           <div className="ct-picked">
             ${filters.keepers?.map(name => chip('keeper:' + name, accounts?.personal.get(name) ?? name, () => patch({ keepers: toggle(filters.keepers, name) })))}
-            ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id), () => patch({ services: toggle(filters.services, id) })))}
+            ${filters.services?.map(id => chip('service:' + id, serviceLabel(id), () => patch({ services: toggle(filters.services, id) })))}
             ${pickedScopes.map(({ key, label }) =>
               chip('scope:' + key, label, () => patch({ scopes: toggle(filters.scopes, key) })))}
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}
@@ -686,7 +707,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="hidden">Webhook 숨김</option>
             </select>
           </label>`}
-        ${hasEventTimes && html`
+        ${hasEventTimes && !linked && html`
           <label className="ct-webhook-mode" data-quiet=${timeBasis === 'occurred'}
             title="불러온 CloudEvents의 정렬, 날짜, 시간대 필터에 적용합니다. 발생 시각이 없으면 수신 시각을 씁니다.">
             <${Clock3} size=${14} aria-hidden="true" />
@@ -736,7 +757,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
-        : !results.length && html`<div className="ct-empty" role="status">
+        : !results.length && (!linked || active) && html`<div className="ct-empty" role="status">
           ${webhookConflict ? html`
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`

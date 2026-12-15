@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircle, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
-import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { addonSettingsPath, connectorTimelinePath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { isOperatorKeeper } from './keeper-access'
@@ -69,6 +69,7 @@ interface EventProps {
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
   playing?: boolean
+  selected?: boolean
   remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
   open: boolean
@@ -81,13 +82,15 @@ export function eventStatus(row: TimelineRow) {
   return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
 }
 
-export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, playing,
+export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, playing, selected,
   patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
   const keeperLabel = keeper !== null ? names?.get(keeper) ?? keeper : null
   const receipt = row.flow === 'in' || row.flow === 'out' ? row.receipt : null
   const label = connection.providerLabel
+  const receiptTime = receipt && instant && byOccurrence && instant.getTime() !== new Date(receipt.ts * 1000).getTime()
+    ? new Date(receipt.ts * 1000) : null
   const settings = personal ? null : row.flow === 'tool' && isOperatorKeeper(row.source.ownership)
     ? keeperToolsPath(row.source.name, connection.providerId)
     : row.flow === 'change' ? keeperToolsPath(row.keeper, row.connection.providerId)
@@ -108,10 +111,19 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
     .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${playing ? 'step' : undefined}
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${selected ? 'location' : playing ? 'step' : undefined}
       data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
-        <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
+        <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>
+          ${receipt && instant && !selected
+            ? html`<a className="ct-receipt-link"
+                href=${'#' + connectorTimelinePath({ kind: 'receipt', id: receipt.id }, personal)}
+                title=${receiptTime ? '수신 시각 기준 · ' + receiptTime.toLocaleString('ko-KR') : '이 기록부터 수발신 보기'}
+                aria-label=${receiptTime ? `${label} · 수신 시각 ${clock.format(receiptTime)} 기준으로 이 기록 보기`
+                  : `${label} · ${clock.format(instant)}부터 수발신 보기`}>${clock.format(instant)}</a>`
+            : instant ? clock.format(instant) : '—'}
+        </time>
+        ${selected && html`<span className="ct-selected-label">선택한 기록</span>`}
         <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
           onClick=${() => patch({ services: [connection.providerId] })}>
           <${ServiceMark} id=${connection.providerId} label=${label} /><bdi>${label}</bdi>

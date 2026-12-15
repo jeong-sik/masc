@@ -180,6 +180,7 @@ export type ConnectorTimelineTarget =
   | { kind: 'service'; service: string; keeper?: string }
   | { kind: 'tools'; keeper: string }
   | { kind: 'webhook'; installation: string; binding?: string }
+  | { kind: 'receipt'; id: string }
   | { kind: 'patch'; id: string }
   | { kind: 'task' | 'goal'; id: string }
 
@@ -201,6 +202,7 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
     case 'task':
     case 'goal':
     case 'patch':
+    case 'receipt':
       params.set(target.kind, target.id)
       break
   }
@@ -208,11 +210,12 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
   return `${ROUTE.keepers}?${params}`
 }
 
-export function connectorSetupPath(target?: ConnectorTimelineTarget): string {
-  return `${connectorTimelinePath(target)}&setup=add`
+export function connectorSetupPath(target?: ConnectorTimelineTarget, personal = false): string {
+  return `${connectorTimelinePath(target, personal)}&setup=add`
 }
 
 export function connectorTimelineTarget(query: Readonly<Record<string, string>>): ConnectorTimelineTarget | undefined {
+  if (query.receipt !== undefined) return { kind: 'receipt', id: query.receipt }
   if (query.installation) return { kind: 'webhook', installation: query.installation, binding: query.binding }
   if (query.patch) return { kind: 'patch', id: query.patch }
   if (query.task) return { kind: 'task', id: query.task }

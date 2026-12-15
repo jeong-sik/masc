@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { currentSessionEpoch } from '../../core/auth'
 import { apiGet } from '../../core/transport'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isCloudEventProtocol } from '../runtime/webhook-protocols'
@@ -28,8 +26,13 @@ export type Channel = Exclude<keyof typeof providers, 'webhook'>
 export const channels = (Object.keys(providers) as (keyof typeof providers)[])
   .filter((id): id is Channel => id !== 'webhook')
 
-export function isChannel(id: string): id is Channel {
+export function isChannel(id: unknown): id is Channel {
   return channels.some(channel => channel === id)
+}
+
+// Only these receipt sources record a workspace or server at delivery.
+export function isTenantChannel(service: unknown) {
+  return service === 'slack' || service === 'discord'
 }
 
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
@@ -97,8 +100,12 @@ export interface WebhookReceiptEvidence {
 
 function invalid(): never { throw new Error('수발신 기록의 형식을 확인할 수 없습니다.') }
 
+export function isActivityId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+
 function id(value: unknown): string {
-  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : invalid()
+  return isActivityId(value) ? value : invalid()
 }
 
 function label(value: unknown): string | null {
@@ -169,7 +176,7 @@ function decodeReceipt(value: unknown): Receipt {
   if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
-  if (value.tenant_id != null && service !== 'slack' && service !== 'discord') return invalid()
+  if (value.tenant_id != null && !isTenantChannel(service)) return invalid()
   // Do not merge a malformed identifier into another workspace by stripping
   // characters from it. A missing displayable id still leaves a valid receipt.
   const observed = value.tenant_id == null ? null : label(value.tenant_id)
@@ -198,7 +205,7 @@ function decodeReceipt(value: unknown): Receipt {
     }
     return invalid()
   }
-  if (service !== 'slack' && service !== 'discord' && service !== 'telegram' && service !== 'imessage') return invalid()
+  if (!isChannel(service)) return invalid()
   if (keeper === null || installation !== null || http !== null) return invalid()
   if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...base, keeper, service, kind, state, http, tenantId }
   if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
@@ -248,12 +255,12 @@ export async function fetchWebhookReceipt(
   return result.value
 }
 
-interface Page {
+export interface ActivityPage {
   readonly entries: readonly Receipt[]
   readonly next: string | null
 }
 
-function decodePage(raw: unknown, schema: string): Page {
+function decodePage(raw: unknown, schema: string): ActivityPage {
   if (!isRecord(raw) || raw.schema !== schema || !Array.isArray(raw.entries)
     || raw.entries.length > ACTIVITY_PAGE_SIZE) return invalid()
   const entries = raw.entries.map(decodeReceipt)
@@ -264,7 +271,7 @@ function decodePage(raw: unknown, schema: string): Page {
   return { entries, next }
 }
 
-export function decodeActivity(raw: unknown): Page {
+export function decodeActivity(raw: unknown): ActivityPage {
   return decodePage(raw, 'masc.external_activity.v1')
 }
 
@@ -281,62 +288,34 @@ export function activityPath(personal: boolean): string {
 
 export type WebhookVisibility = 'all' | 'problems' | 'hidden'
 
-interface Request {
-  readonly before: string | null
-}
-interface History extends Page {
-  readonly webhooks: WebhookVisibility
-  readonly pending: Request | null
-  readonly failed: Request | null
-}
-
-function firstPage(webhooks: WebhookVisibility): History {
-  return { webhooks, entries: [], next: null, pending: { before: null }, failed: null }
+// The display decoder can trim a label or omit an unsafe tenant. Retain
+// only one exact wire comparison key in the reader, never in a route or
+// rendered receipt. The same Webhook port can cross authorized Keepers.
+function wireSource(value: unknown): string {
+  if (!isRecord(value)) return invalid()
+  return JSON.stringify([value.service, value.installation, value.label,
+    value.service === 'webhook' ? null : value.keeper, value.tenant_id ?? null])
 }
 
-// Mounted under the account, observer and roster ownership key. The external
-// reader is independent of all per-Keeper tool queues and result pages.
-export function useExternalActivity(webhooks: WebhookVisibility = 'all', personal = false) {
-  const [history, setHistory] = useState<History>(() => firstPage(webhooks))
-  // A cursor belongs to the view that produced it. Reset only receipt pages,
-  // without restarting any of the tool and patch reads.
-  if (history.webhooks !== webhooks) setHistory(firstPage(webhooks))
-  const pending = history.pending
-  useEffect(() => {
-    if (!pending) return
-    const controller = new AbortController()
-    const epoch = currentSessionEpoch()
-    const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
-    const params = new URLSearchParams()
-    if (webhooks !== 'all') params.set('webhooks', webhooks)
-    if (pending.before) params.set('before', pending.before)
-    const path = activityPath(personal) + (params.size ? '?' + params.toString() : '')
-    const failed = () => {
-      if (current()) setHistory(old => old.pending !== pending ? old : { ...old, pending: null, failed: pending })
-    }
-    void apiGet(path, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeActivity })
-      .then(result => {
-        if (!current()) return
-        if (!result.ok) return failed()
-        setHistory(old => {
-          if (old.pending !== pending) return old
-          const page = result.value
-          if (pending.before === null) return { webhooks, ...page, pending: null, failed: null }
-          const seen = new Set(old.entries.map(e => e.id))
-          const last = old.entries.at(-1)
-          if (!last || page.entries.some(entry => entry.ts > last.ts || seen.has(entry.id))) {
-            return { ...old, pending: null, failed: pending }
-          }
-          return { webhooks, entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
-        })
-      }, failed)
-    return () => controller.abort()
-  }, [pending, webhooks, personal])
+export function receiptPrecedes(newer: Receipt, older: Receipt) {
+  return newer.ts > older.ts || (newer.ts === older.ts && newer.id > older.id)
+}
 
-  const refresh = useCallback(() => setHistory(firstPage(webhooks)), [webhooks])
-  const requestMore = useCallback(() => setHistory(old => {
-    if (old.pending || (!old.failed && !old.next)) return old
-    return { ...old, pending: old.failed ?? { before: old.next }, failed: null }
-  }), [])
-  return { ...history, requestMore, refresh }
+function ordered(rows: readonly Receipt[]) {
+  return rows.every((item, i) => i === 0 || receiptPrecedes(rows[i - 1]!, item))
+}
+
+export function decodeLinkedPage(raw: unknown) {
+  const page = decodeActivity(raw)
+  if (!isRecord(raw) || !Array.isArray(raw.entries)) return invalid()
+  const key = raw.entries.length ? wireSource(raw.entries[0]) : null
+  if (!ordered(page.entries) || raw.entries.some(entry => wireSource(entry) !== key)) return invalid()
+  return { ...page, wireSource: key }
+}
+
+export function decodeChannelPage(raw: unknown, earlierIds?: ReadonlySet<string>): ActivityPage {
+  const page = decodeActivity(raw)
+  if (!ordered(page.entries)
+    || page.entries.some(row => row.service === 'webhook' || earlierIds?.has(row.id))) return invalid()
+  return page
 }

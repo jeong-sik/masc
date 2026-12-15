@@ -47,6 +47,10 @@ describe('Connector timeline destination', () => {
     resetRouterForTests(address + '&service=slack&keeper=studio')
     commands.find(c => c.destination === setup)!.run()
     expect(routeAddress(currentRoute.peek())).toBe(address + '&service=slack&keeper=studio&setup=add')
+    const personal = address + '&receipt=' + 'a'.repeat(64) + '&scope=personal'
+    resetRouterForTests(personal)
+    commands.find(c => c.destination === setup)!.run()
+    expect(routeAddress(currentRoute.peek())).toBe(personal + '&setup=add')
     for (const session of [
       makeSignedInSession({ role: 'worker' }),
       makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' }),

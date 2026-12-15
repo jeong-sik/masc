@@ -367,10 +367,25 @@ a request.
 
 Open **Settings → 외부 연결** (`#/settings/connectors`) and select a messenger.
 The tiles show current status. **최근 수신** and **최근 발신 확인** show recorded
-inbound messages and confirmed outbound deliveries. Select a timestamp to
-open the timeline. Passive observations, unconfirmed sends and past failures
-have separate labels. Refresh to read the latest records. Administrators see
-the Keepers they may read. Members see their own Keepers.
+inbound messages and confirmed outbound deliveries. Passive observations,
+unconfirmed sends and past failures have separate labels. Refresh to read
+the latest records. Administrators see the Keepers they may read. Members
+see their own Keepers.
+
+Select a receipt timestamp in Settings or the timeline to open that record
+at the top. Choose **이전 수발신 더 보기** for older records from the same
+source. Chat history uses the recorded Keeper, service, tenant and room
+label. Webhook history follows the same installation and binding. MASC
+leaves unknown labels unresolved and checks access on every page.
+
+For CloudEvents this view uses receipt time even when the timeline shows
+the event's occurrence time. **내 타임라인으로** restores your saved filters
+and Webhook visibility.
+
+When you follow a messenger's **타임라인** link or filter for a messenger,
+MASC reads past a page of Webhooks to find earlier chat activity. This also
+works for a saved Slack workspace or Discord server. Clear the filter to
+resume the original list.
 
 | Question | Where to look |
 |---|---|

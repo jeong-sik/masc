@@ -2,7 +2,7 @@ module F = Keeper_fork
 module S = Keeper_fork_store
 module L = Keeper_fork_laws
 
-type enrollment = Unconfigured | Configured of int | Unreadable
+type enrollment = Unconfigured | Configured of int | Unbound of int | Unreadable
 
 let option f = function Some value -> f value | None -> `Null
 let text str = `String str
@@ -84,6 +84,7 @@ let inspect ~directory ~keeper ~enrollment ~before ~limit =
   let configured,slots = match enrollment with
     | Unconfigured -> "absent",`Int 0
     | Configured n -> (if n = 0 then "paused" else "enabled"),`Int n
+    | Unbound n -> "unbound",`Int n
     | Unreadable -> "unreadable",`Null in
   S.inspect ~directory ~keeper ~before ~limit
   |> Result.map (fun snapshot ->

@@ -54,8 +54,16 @@ Use the workspace configuration directory, `<base-path>/.masc/config`. Merge
 the desired entries into `keeper-forks.toml`.
 Keep the CLI and the engine on the same configuration root.
 
+Replace the example ID with `keeper_id` from
+`masc inspect-forks --base-path /path/to/workspace --keeper music-sensei`.
+If it is null, first verify that this Keeper has started in this workspace.
+Recreating a Keeper under the same name requires enrolling its new ID.
+`unbound` means the configured slots cannot be used by this identity.
+When reactive turns are disabled, new invitations stay on the ordinary path.
+
 ```toml
 [keepers.music-sensei]
+keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
 slots = 1
 
 [keepers.music-sensei.panels]

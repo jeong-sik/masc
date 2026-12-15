@@ -1,9 +1,12 @@
 # Merge the desired entries into the workspace's keeper-forks.toml.
+# Replace both sample keeper_id values with the current keeper_id from
+# masc inspect-forks --base-path PATH --keeper NAME for that Keeper.
 # Match the exact installation and output IDs in the installed Patchbay.
 # Set slots to 0 to pause new forks. Ordinary invitations can still arrive.
 # Use radio_panel_withdraw with the original ask_id to withdraw at the station.
 
 [keepers.music-sensei]
+keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
 slots = 2
 
 [keepers.music-sensei.panels]
@@ -13,4 +16,5 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 
 # Independent proposals only. No automatic panel responses.
 [keepers.editor]
+keeper_id = "keeper-715e0e8c-aeff-4fed-8123-89cbb850abb2"
 slots = 1

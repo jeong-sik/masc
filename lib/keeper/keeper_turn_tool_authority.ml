@@ -69,12 +69,15 @@ let live_descriptors ~config ~keeper_name ~exports ~one_destination =
   let available = one_destination && Option.is_some (Keeper_fork_workspace.find ~base_path) in
   let enrollment = lazy (
     let keeper = keeper_name in
-    match Keeper_fork_policy.load ~base_path with
-    | Ok p when Keeper_fork_policy.enrolled p ~keeper ->
-      (match Runtime_account_access.engine_keeper_admission keeper with
-       | Registered_operator_keeper -> Some (Keeper_fork_policy.slots p ~keeper)
-       | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain -> None)
-    | Ok _ | Error _ -> None) in
+    match Keeper_registry.get ~base_path keeper with
+    | None -> None
+    | Some entry ->
+      match Keeper_fork_policy.observe ~base_path ~keeper ~uid:entry.meta.keeper_id with
+      | Configured slots ->
+        (match Runtime_account_access.engine_keeper_admission keeper with
+         | Registered_operator_keeper -> Some slots
+         | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain -> None)
+      | Unconfigured | Unbound _ | Unreadable -> None) in
   let show (d : Keeper_tool_descriptor.t) =
     match Tool_schemas_fork.find_definition d.internal_name with
     | None -> true

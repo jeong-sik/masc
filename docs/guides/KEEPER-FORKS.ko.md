@@ -25,8 +25,14 @@
 3. 워크스페이스의 설정 디렉터리에 있는 `keeper-forks.toml`에 원하는 항목만 합칩니다.
    경로는 `<base-path>/.masc/config/keeper-forks.toml`입니다. 조회 명령도 같은 `--base-path`로 실행하세요.
 
+등록 전에 `masc inspect-forks --base-path "$HOME/me" --keeper music-sensei`를 실행하고
+아래 예시의 `keeper_id`를 출력에 나온 값으로 교체합니다. 다른 워크스페이스에서는
+해당 기본 경로를 사용하세요. 값이 `null`이면 이 워크스페이스에서 Keeper가 시작되어
+신원이 확인되는지 먼저 살펴보세요. 같은 이름으로 다시 만들어도 새 ID로 등록해야 합니다.
+
 ```toml
 [keepers.music-sensei]
+keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
 slots = 2
 
 [keepers.music-sensei.panels]
@@ -39,6 +45,7 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 반환 출력이 생깁니다. 없다면 배열에 패널 출력만 적으세요. 인증된 개별 초대 한 건을
 `wake=now` 또는 `wake=steer`로 받았을 때만 자동 분기를 시도합니다. `at_tick`과 `carry`,
 여러 사건을 합친 알림, 공유 신호, 신청곡, 검수와 교대 알림은 기존 경로를 따릅니다.
+`[reactive] enabled = false`이면 새 초대도 일반 대기열에서 기다립니다.
 패널 초대에 자동으로 답할 권한을 주려는 경우에만 `panels`를 설정합니다.
 [설정 예시](../examples/keeper-forks.toml)에는 비공개 제안만 허용하는 항목도 있습니다.
 
@@ -129,6 +136,7 @@ masc inspect-forks --base-path "$HOME/me" --keeper music-sensei --limit 20
 십진수 문자열입니다. 사이에 다른 사건이 끼면 번호가 건너뜁니다. 실제 시각은 유닉스 초입니다.
 
 - `enrollment`와 `configured_slots`는 현재 파일 설정을 보여 줍니다. `absent`는 미등록,
+  `unbound`는 등록된 ID와 현재 Keeper의 일치 여부를 확인할 수 없는 상태,
   `paused`는 0자리, `unreadable`은 설정을 해석할 수 없다는 뜻입니다. `enabled`만으로 모델이
   준비됐다고 판단하지 마세요. `journal=absent`이면 아직 분기 저널이 없습니다.
 - `outstanding`은 해당 Keeper의 이전 수명과 다른 페이지를 포함합니다. 보류와 수신 대기가

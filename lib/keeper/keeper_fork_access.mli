@@ -26,6 +26,7 @@ val current_profile : base_path:string -> keeper:string ->
 (** Current tool authority without permission to start a new fork. *)
 
 val capture : base_path:string -> keeper:string -> (t, string) result
+val allows_panel : t -> installation:string -> output:string -> bool
 val recheck : base_path:string -> Keeper_fork.input -> (t, string) result
 (** Check the current owner, lifetime, policy, assigned lane and instructions
     before entering the model or issuing a scoped effect. *)

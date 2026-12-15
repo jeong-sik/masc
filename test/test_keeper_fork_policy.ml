@@ -6,30 +6,46 @@ let policy text =
   match Policy.parse text with Error detail -> fail detail | Ok p -> p
 ;;
 
+let uid = Some (Keeper_id.Uid.of_string "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11" |> Result.get_ok)
+
 let test_enrollment () =
   let p = policy {|
     [keepers.sangsu]
+    keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
     slots = 2
     [keepers.sangsu.panels]
     radio = ["panel-sangsu", "return-sangsu"]
     [keepers.author]
+    keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
     slots = 1
     [keepers.paused]
+    keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
     slots = 0
     [keepers.paused.panels]
     radio = ["panel-paused"]
   |} in
-  let allows keeper installation output = Policy.allows_panel p ~keeper ~installation ~output in
-  check int "independent" 2 (Policy.slots p ~keeper:"sangsu");
+  let allows keeper installation output =
+    Policy.allows_panel p ~keeper ~uid ~reactive:true ~installation ~output in
+  check int "independent" 2 (Policy.slots p ~keeper:"sangsu" ~uid);
+  List.iter (fun uid ->
+      check int "unknown or replaced owner has no new slots" 0 (Policy.slots p ~keeper:"sangsu" ~uid);
+      check bool "a name cannot authorize the successor" false
+        (Policy.allows_panel p ~keeper:"sangsu" ~uid ~reactive:true
+           ~installation:"radio" ~output:"panel-sangsu");
+      check bool "configuration is distinguishable from an active grant" true
+        (Policy.binding p ~keeper:"sangsu" ~uid = Unbound 2))
+    [None; Some (Keeper_id.Uid.generate ())];
+  check bool "reaction switch off" false
+    (Policy.allows_panel p ~keeper:"sangsu" ~uid ~reactive:false ~installation:"radio" ~output:"panel-sangsu");
   check bool "accepted" true (allows "sangsu" "radio" "return-sangsu");
   check bool "installation" false (allows "sangsu" "radio-2" "panel-sangsu");
   check bool "output" false (allows "sangsu" "radio" "panel-sangsu-2");
   check bool "personal only" false (allows "author" "radio" "panel-sangsu");
-  check bool "retains controls" true (Policy.enrolled p ~keeper:"paused");
+  check bool "retains controls" true (Policy.binding p ~keeper:"paused" ~uid = Configured 0);
   check bool "zero suspends effects" false (allows "paused" "radio" "panel-paused");
-  check bool "missing keeper" false (Policy.enrolled p ~keeper:"other");
-  check int "missing keeper" 0 (Policy.slots p ~keeper:"other");
-  check int "missing enrollment" 0 (Policy.slots (policy "") ~keeper:"sangsu")
+  check bool "missing keeper" true (Policy.binding p ~keeper:"other" ~uid = Unconfigured);
+  check int "missing keeper" 0 (Policy.slots p ~keeper:"other" ~uid);
+  check int "missing enrollment" 0 (Policy.slots (policy "") ~keeper:"sangsu" ~uid)
 ;;
 
 let test_invalid () =
@@ -38,17 +54,19 @@ let test_invalid () =
     | Ok _ -> failf "accepted invalid policy: %s" text
     | Error _ -> ()
   in
-  List.iter bad
+  bad "keepers.sangsu.slots = 2";
+  bad "[keepers.sangsu]\nkeeper_id = 'not-an-id'\nslots = 1";
+  List.iter (fun text -> bad ("keepers.sangsu.keeper_id = 'keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11'\n" ^ text))
     [ "keppers.sangsu.slots = 1"
     ; "keepers.sangsu.slots = -1"
     ; "keepers.sangsu.slots = 1.5"
     ; "keepers.sangsu.slots = true"
     ; "keepers.sangsu.panels.radio = []"
-    ; "[keepers.sangsu]\nslots = 1\nslot = 2"
-    ; "[keepers.sangsu]\nslots = 1\npanels.radio = 'panel-sangsu'"
-    ; "[keepers.sangsu]\nslots = 1\npanels.radio = [' a']"
-    ; "[keepers.sangsu]\nslots = 1\npanels.radio = ['a','a']"
-    ; "[keepers.sangsu]\nslots = 1\npanels.radio = [1]"
+    ; "keepers.sangsu.slots = 1\nkeepers.sangsu.slot = 2"
+    ; "keepers.sangsu.slots = 1\nkeepers.sangsu.panels.radio = 'panel-sangsu'"
+    ; "keepers.sangsu.slots = 1\nkeepers.sangsu.panels.radio = [' a']"
+    ; "keepers.sangsu.slots = 1\nkeepers.sangsu.panels.radio = ['a','a']"
+    ; "keepers.sangsu.slots = 1\nkeepers.sangsu.panels.radio = [1]"
     ]
 ;;
 

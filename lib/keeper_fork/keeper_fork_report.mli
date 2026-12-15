@@ -1,7 +1,7 @@
 (** Operator readback. No task text, credentials, private prompts,
     replies, model diagnostics or original routing data. *)
 
-type enrollment = Unconfigured | Configured of int | Unreadable
+type enrollment = Unconfigured | Configured of int | Unbound of int | Unreadable
 
 val inspect :
   directory:string -> keeper:string -> enrollment:enrollment ->

@@ -55,12 +55,20 @@ let store_version = "v9"
 let schema = "masc.keeper.paused-work-disposition." ^ store_version
 let store_dirname = "paused-work-dispositions-" ^ store_version
 
+let source_of_operation = function
+  | Resume_owner -> None
+  | Ack_source_terminal a -> Some a.source
+  | Transfer_owner t -> Some t.source
+;;
+
 let equal left right =
   String.equal left.keeper_name right.keeper_name
   && Keeper_id.Trace_id.equal left.expected_trace_id right.expected_trace_id
   && String.equal left.operator_operation_id right.operator_operation_id
-  && Float.equal left.requested_at right.requested_at
+  && Keeper_event_queue_time.same_clock left.requested_at right.requested_at
   && left.operation = right.operation
+  && Option.equal Keeper_event_queue_time.exact
+       (source_of_operation left.operation) (source_of_operation right.operation)
 ;;
 
 let continuation_binding_of_source source =

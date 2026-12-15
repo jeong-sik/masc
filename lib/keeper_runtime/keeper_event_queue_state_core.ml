@@ -1,3 +1,5 @@
+module Clock = Keeper_event_queue_time
+
 type accepted_cancellation =
   { source : Keeper_event_queue.stimulus
   ; source_incarnation : int64
@@ -372,6 +374,23 @@ let transition_ref transition =
       ~operator_operation_id:terminal.operator_operation_id kind
 ;;
 
+let transition_equal left right =
+  left = right && Clock.exact (transition_source left) (transition_source right)
+;;
+
+let transition_receipt_equal (left : transition_receipt) (right : transition_receipt) =
+  String.equal left.transition_id right.transition_id
+  && String.equal left.event_id right.event_id
+  && Clock.same_clock left.applied_at right.applied_at
+  && transition_equal left.transition right.transition
+;;
+
+let witness_equal (left : projected_disposition_witness) right =
+  left = right
+  && Clock.same_clock left.source_arrived_at right.source_arrived_at
+  && Clock.same_clock left.applied_at right.applied_at
+;;
+
 let witness_of_receipt receipt =
   let transition = receipt.transition in
   let source = transition_source transition in
@@ -414,21 +433,19 @@ let witness_receipt_for_exact_transition witness transition =
     ; transition
     }
   in
-  if witness_of_receipt receipt = witness
+  if Clock.finite (transition_source transition)
+     && witness_equal (witness_of_receipt receipt) witness
   then Ok receipt
   else Error "projected disposition conflicts with reconstructed receipt"
 ;;
 
 let durable_matches_receipt disposition (receipt : transition_receipt) =
   match disposition with
-  | Current_receipt current ->
-    String.equal current.transition_id receipt.transition_id
-    && String.equal current.event_id receipt.event_id
-    && Float.equal current.applied_at receipt.applied_at
-    && current.transition = receipt.transition
+  | Current_receipt current -> transition_receipt_equal current receipt
   | Projected_witness witness ->
     String.equal witness.transition_id receipt.transition_id
-    && witness_of_receipt receipt = witness
+    && Clock.finite (transition_source receipt.transition)
+    && witness_equal (witness_of_receipt receipt) witness
 ;;
 
 let transition_receipt_is_projected receipt state =
@@ -537,6 +554,10 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
 let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state =
   let open Result.Syntax in
   let* () = validate_accepted_transfer transfer in
+  let* () =
+    if Clock.finite transfer.source then Ok ()
+    else Error "target transfer source timestamps must be finite"
+  in
   let module Destination = Keeper_event_queue_transition_laws.Destination in
   let same_operation (candidate : accepted_transfer) =
     Destination.same_key String.equal
@@ -571,8 +592,9 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     (* Even before the first sender's ledger has caught up, a return
        transfer needs a live pending selection at its destination. *)
     match
-      Destination.decide same_operation (( = ) transfer)
-        matches (fun (entry : pending_selection) -> entry.source = transfer.source)
+      Destination.decide same_operation
+        (fun previous -> previous = transfer && Clock.exact previous.source transfer.source)
+        matches (fun (entry : pending_selection) -> Clock.exact entry.source transfer.source)
         state.accepted_transfer_projections state.pending_entries
     with
     | Replay -> Ok (state, Transfer_already_projected)
@@ -617,8 +639,8 @@ let mark_transition_projected ~transition_id ~retain_previous state =
     let* retain =
       match state.last_transition with
       | Some receipt when retain_previous receipt ->
-        if Float.is_finite (transition_source receipt.transition).arrived_at then Ok true
-        else Error "cannot compact a retained source with a nonfinite arrival"
+        if Clock.finite (transition_source receipt.transition) then Ok true
+        else Error "cannot compact a retained source with a nonfinite timestamp"
       | Some _ | None -> Ok false
     in
     let projected_dispositions =
@@ -686,7 +708,7 @@ let reconcile_pending ~first_admitted_at pending state =
     | Some bucket ->
       let rec pull skipped = function
         | [] -> None, available_map
-        | (entry : pending_selection) :: rest when Stdlib.compare entry.source source = 0 ->
+        | (entry : pending_selection) :: rest when Clock.retained entry.source source ->
           let remaining = List.rev_append skipped rest in
           let updated_map =
             match remaining with
@@ -793,7 +815,10 @@ let validate_pending_selection
   in
   let entry_equal, source_equal =
     match matching with
-    | [ actual ] -> (actual = selection, actual.source = selection.source)
+    | [ actual ] ->
+      let same = Clock.exact actual.source selection.source in
+      (same && actual = selection && Option.equal Clock.same_clock
+         actual.first_admitted_at selection.first_admitted_at, same)
     | _ -> (false, false)
   in
   (match
@@ -935,24 +960,6 @@ let event_id_of_transition transition_id =
   "keeper-event-queue-transition:" ^ transition_id
 ;;
 
-let transition_equal left right =
-  match left, right with
-  | Cancel_accepted left, Cancel_accepted right -> left = right
-  | Transfer_accepted left, Transfer_accepted right -> left = right
-  | Ack_source_terminal left, Ack_source_terminal right ->
-    left = right
-  | Cancel_accepted _, (Transfer_accepted _ | Ack_source_terminal _)
-  | Transfer_accepted _, (Cancel_accepted _ | Ack_source_terminal _)
-  | Ack_source_terminal _, (Cancel_accepted _ | Transfer_accepted _) -> false
-;;
-
-let transition_receipt_equal (left : transition_receipt) (right : transition_receipt) =
-  String.equal left.transition_id right.transition_id
-  && String.equal left.event_id right.event_id
-  && Float.equal left.applied_at right.applied_at
-  && left.transition = right.transition
-;;
-
 let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   if String.equal (String.trim cancellation.source.post_id) ""
   then Error "accepted cancellation source post id must not be empty"
@@ -1035,12 +1042,7 @@ let transition_kind_of = function
 let validate_transition_for_stimuli transition stimuli =
   let source_matches =
     match stimuli with
-    | [ source ] -> (
-        match transition with
-        | Cancel_accepted cancellation -> cancellation.source = source
-        | Transfer_accepted transfer -> transfer.source = source
-        | Ack_source_terminal source_terminal ->
-            source_terminal.source = source)
+    | [ source ] -> Clock.exact (transition_source transition) source
     | _ -> false
   in
   (match
@@ -1207,7 +1209,7 @@ let cancel_pending_accepted
     (match matching with
      | [] -> Error "accepted cancellation source is not pending"
      | _ :: _ :: _ -> Error "accepted cancellation source identity is duplicated"
-     | [ source ] when source <> cancellation.source ->
+     | [ source ] when not (Clock.exact source cancellation.source) ->
        Error "accepted cancellation source snapshot changed"
      | [ source ] ->
        let pending =
@@ -1266,7 +1268,7 @@ let transfer_pending_accepted
     (match matching with
      | [] -> Error "accepted transfer source is not pending"
      | _ :: _ :: _ -> Error "accepted transfer source identity is duplicated"
-     | [ source ] when source <> transfer.source ->
+     | [ source ] when not (Clock.exact source transfer.source) ->
        Error "accepted transfer source snapshot changed"
      | [ source ] ->
        let pending =
@@ -1350,7 +1352,7 @@ let ack_pending_source_terminal
      | [] -> Error "source-terminal ACK source is not pending"
      | _ :: _ :: _ ->
        Error "source-terminal ACK source identity is duplicated"
-     | [ source ] when source <> source_terminal.source ->
+     | [ source ] when not (Clock.exact source source_terminal.source) ->
        Error "source-terminal ACK source snapshot changed"
      | [ source ] ->
        let pending =
@@ -1454,7 +1456,7 @@ let restore_pending_transition entry state apply =
   with
   | Some actual
     when transition_receipt_equal entry.receipt actual_receipt
-         && actual.stimuli = entry.stimuli ->
+         && List.equal Clock.exact actual.stimuli entry.stimuli ->
     Ok replayed
   | Some _ | None ->
     Error
@@ -1464,13 +1466,17 @@ let restore_pending_transition entry state apply =
 ;;
 
 let replay_transition_outbox_entry entry state =
+  let open Result.Syntax in
+  let* () = validate_transition_for_stimuli entry.receipt.transition entry.stimuli in
   match
     List.find_opt
       (fun (current : outbox_entry) ->
          String.equal current.receipt.transition_id entry.receipt.transition_id)
       state.transition_outbox
   with
-  | Some current when current = entry -> Ok state
+  | Some current
+    when transition_receipt_equal current.receipt entry.receipt
+         && List.equal Clock.exact current.stimuli entry.stimuli -> Ok state
   | Some current ->
     Error
       (Printf.sprintf
@@ -1484,37 +1490,13 @@ let replay_transition_outbox_entry entry state =
      with
      | Some _ -> Ok state
      | None ->
-       (match entry.receipt.transition, entry.stimuli with
-     | Cancel_accepted cancellation, [ source ] when source = cancellation.source ->
+       let applied_at = entry.receipt.applied_at in
        restore_pending_transition entry state (fun state ->
-         cancel_pending_accepted
-           ~applied_at:entry.receipt.applied_at
-           ~cancellation
-           state)
-     | Cancel_accepted _, [ _ ] ->
-       Error "pending cancellation WAL source conflicts with its receipt"
-     | Cancel_accepted _, ([] | _ :: _ :: _) ->
-       Error "pending cancellation WAL must carry exactly one source"
-     | Transfer_accepted transfer, [ source ] when source = transfer.source ->
-       restore_pending_transition entry state (fun state ->
-         transfer_pending_accepted
-           ~applied_at:entry.receipt.applied_at
-           ~transfer
-           state)
-     | Transfer_accepted _, [ _ ] ->
-       Error "pending transfer WAL source conflicts with its receipt"
-     | Transfer_accepted _, ([] | _ :: _ :: _) ->
-       Error "pending transfer WAL must carry exactly one source"
-     | Ack_source_terminal source_terminal, [ source ]
-       when source = source_terminal.source ->
-       restore_pending_transition entry state (fun state ->
-         ack_pending_source_terminal
-           ~applied_at:entry.receipt.applied_at
-           ~source_terminal
-           state)
-     | Ack_source_terminal _, [ _ ] ->
-       Error "pending source-terminal ACK WAL source conflicts with its receipt"
-     | Ack_source_terminal _, ([] | _ :: _ :: _) ->
-       Error "pending source-terminal ACK WAL must carry exactly one source"
-    ))
+         match entry.receipt.transition with
+         | Cancel_accepted cancellation ->
+           cancel_pending_accepted ~applied_at ~cancellation state
+         | Transfer_accepted transfer ->
+           transfer_pending_accepted ~applied_at ~transfer state
+         | Ack_source_terminal source_terminal ->
+           ack_pending_source_terminal ~applied_at ~source_terminal state))
 ;;

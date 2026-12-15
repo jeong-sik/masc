@@ -1,6 +1,7 @@
 module State = Keeper_event_queue_state
 module Queue = Keeper_event_queue
 module Law = Keeper_event_queue_transition_laws.Generation
+module Owner = Keeper_event_queue_operation_owner
 
 type choice = Law.choice = Keep | Replace | Conflict
 
@@ -10,10 +11,11 @@ let forwarded (row : State.schedule_occurrence) =
   | Occurrence_pending | Occurrence_completed _ | Occurrence_cancelled _ -> false
 
 let matches (source : Queue.stimulus) = function
-  | State.Full_source other -> {source with urgency = other.urgency} = other
+  | State.Full_source other -> Keeper_event_queue_time.exact {source with urgency = other.urgency} other
   | State.Compact_source ref_ ->
-    String.equal source.post_id ref_.post_id
-    && Float.equal source.arrived_at ref_.arrived_at
+    Keeper_event_queue_time.finite source
+    && String.equal source.post_id ref_.post_id
+    && Keeper_event_queue_time.same_clock source.arrived_at ref_.arrived_at
     && String.equal ref_.source_ref (State.source_snapshot_ref {source with urgency = ref_.urgency})
 
 let select state ~identical (left : State.schedule_occurrence) (right : State.schedule_occurrence) =
@@ -34,14 +36,13 @@ let select state ~identical (left : State.schedule_occurrence) (right : State.sc
 
 let retain ~state ~previous ~incoming =
   match State.schedule_occurrence_of_witness previous, State.schedule_occurrence_of_witness incoming with
-  | Some left, Some right -> select state ~identical:(fun () -> previous = incoming) left right
+  | Some left, Some right -> select state ~identical:(fun () -> Owner.same_witness previous incoming) left right
   | None, _ | Some _, None -> Conflict
 
 let in_queue state receipt =
-  let expected = State.Projected_witness receipt in
   List.exists (function
-    | State.Current_receipt current -> State.durable_of_projected_receipt current = expected
-    | State.Projected_witness witness -> witness = receipt)
+    | State.Current_receipt current -> Owner.matches_witness receipt current
+    | State.Projected_witness witness -> Owner.same_witness witness receipt)
     (State.projected_dispositions state)
 
 let resolve ~state rows receipt =

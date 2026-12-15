@@ -270,12 +270,10 @@ let confirm_paused_ack ~base_path ~keeper_name (row : Persistence.transition_rec
   | Ok (Some receipt) ->
     match receipt.operation with
     | Intent.Ack_source_terminal operation
-      when Float.equal receipt.requested_at row.applied_at
+      when Keeper_event_queue_time.same_clock receipt.requested_at row.applied_at
            && Int64.equal operation.source_incarnation ack.source_incarnation
            && operation.source_receipt = ack.source_receipt
-           && operation.source = ack.source
-           && String.equal (Keeper_event_queue_state.source_snapshot_ref operation.source)
-                (Keeper_event_queue_state.source_snapshot_ref ack.source) ->
+           && Keeper_event_queue_time.exact operation.source ack.source ->
       Ok ()
     | Intent.Ack_source_terminal _ | Transfer_owner _ | Resume_owner ->
       Error (Outbox_unavailable "source ACK conflicts with its paused-work intent")

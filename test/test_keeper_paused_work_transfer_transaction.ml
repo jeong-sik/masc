@@ -594,6 +594,21 @@ let stage_source_ack ?(applied_at = 2.) config ~from_keeper ~to_keeper ~source_t
      |> require_ok "simulate committed source ACK")
 ;;
 
+let test_signed_zero_transfer () =
+  let source_of (source : Queue.stimulus) = {source with arrived_at = 0.} in
+  with_transfer_lane ~source_of @@ fun config from_keeper to_keeper _ _ request ->
+  let transfer = Transaction.transfer_pending config ~from_keeper ~to_keeper in
+  ignore (transfer request |> Result.map_error Transaction.error_to_string
+          |> require_ok "commit original transfer");
+  Persistence.For_testing.reset_snapshot_cache_for_testing ();
+  (match transfer {request with source={request.source with arrived_at = -0.}} with
+   | Error {cause=Receipt_conflict _; _} -> ()
+   | Error e -> Alcotest.fail (Transaction.error_to_string e)
+   | Ok _ -> Alcotest.fail "another source reused the same transfer intent");
+  ignore (transfer request |> Result.map_error Transaction.error_to_string
+          |> require_ok "the original transfer replays")
+;;
+
 let test_wrong_transfer_time () =
   with_transfer_lane @@ fun config from_keeper to_keeper source_meta target_meta request ->
   let base_path = config.Workspace.base_path in
@@ -1218,6 +1233,7 @@ let () =
         ; Alcotest.test_case "reconstruct the whole compact receipt"
             `Quick test_compact_transfer_rechecks_all_fields
         ; Alcotest.test_case "ambiguous saved intent before source ACK" `Quick test_legacy_intent_before_ack
+        ; Alcotest.test_case "full transfer keeps signed zero" `Quick test_signed_zero_transfer
         ; Alcotest.test_case "source receipt time mismatch" `Quick test_wrong_transfer_time
         ; Alcotest.test_case "refuse a conflicting target before accepting the transfer"
             `Quick test_new_transfer_checks

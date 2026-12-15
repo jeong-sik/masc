@@ -437,7 +437,7 @@ let accept_keeper_wake_with_source
   let* () =
     if String.equal stimulus.Keeper_event_queue.post_id stimulus_id
        && String.equal wake.occurrence_id stimulus_id
-       && Keeper_event_queue.scheduled_wake stimulus = Some wake
+       && Keeper_event_queue_time.retained stimulus {stimulus with payload=Schedule_due wake}
     then Ok ()
     else retryable_dispatch_failure "scheduled keeper wake request identity mismatch"
   in
@@ -518,6 +518,10 @@ let accept_keeper_wake_with_source
          "scheduled keeper wake transferred owner is missing occurrence owner=%s occurrence=%s"
          owner
          stimulus_id)
+  | Ok (Absent_at _) when not (Keeper_event_queue_time.finite stimulus && Float.is_finite now) ->
+    (* A retry can restore its original arrival from the queue. For a new
+       occurrence validate both clocks before withdrawing anything. *)
+    retryable_dispatch_failure "scheduled keeper wake timestamps must be finite"
   | Ok (Absent_at _) ->
     (* A recurring schedule advances as soon as its wake is enqueued
        ([Schedule_store.accept_running]), so while the keeper's autonomous

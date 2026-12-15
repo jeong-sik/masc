@@ -660,10 +660,24 @@ let transition_wal_entry_to_line owner ~pre_state outbox_entry =
   |> fun row -> row ^ "\n"
 ;;
 
-(* Preserve field order and every sibling. A NaN read twice from the
-   same snapshot cannot compare equal under structural [=]. *)
+(* Readback must preserve field order, signed zero and damaged siblings.
+   A NaN already present in an unrelated row can survive a round trip. *)
 let same_snapshot first second =
-  Stdlib.compare (State.to_yojson first) (State.to_yojson second) = 0
+  let rec same (a : Yojson.Safe.t) (b : Yojson.Safe.t) =
+    match a, b with
+    | `Assoc left, `Assoc right ->
+      List.equal (fun (k, x) (l, y) -> String.equal k l && same x y) left right
+    | `List left, `List right -> List.equal same left right
+    | `Float x, `Float y -> Keeper_event_queue_time.same_clock x y
+    | (`Null | `Bool _ | `Int _ | `Intlit _ | `String _), _ -> a = b
+    | (`Assoc _ | `List _ | `Float _), _ -> false
+  in
+  first == second || same (State.to_yojson first) (State.to_yojson second)
+;;
+
+let same_entry (a : State.outbox_entry) (b : State.outbox_entry) =
+  State.transition_receipt_equal a.receipt b.receipt
+  && List.equal Keeper_event_queue_time.exact a.stimuli b.stimuli
 ;;
 
 let validate_transition_wal_row pre_state outbox_entry =
@@ -677,7 +691,7 @@ let validate_transition_wal_row pre_state outbox_entry =
   else
     match State.replay_transition_outbox_entry outbox_entry pre_state with
     | Ok replayed
-      when State.transition_outbox replayed = prior_outbox @ [ outbox_entry ] ->
+      when List.equal same_entry (State.transition_outbox replayed) (prior_outbox @ [ outbox_entry ]) ->
       Ok { pre_state; outbox_entry }
     | Ok _ -> Error "transition WAL pre-state does not produce its exact outbox entry"
     | Error detail -> Error ("transition WAL pre-state is invalid: " ^ detail)
@@ -717,7 +731,7 @@ let transition_wal_entry_of_json owner = function
 let replay_transition_wal_bytes ~wal_only owner state bytes =
   let row_in_outbox (entry : State.outbox_entry) st =
     List.exists
-      (fun (existing : State.outbox_entry) -> existing = entry)
+      (same_entry entry)
       (State.transition_outbox st)
   in
   let row_is_already_projected (entry : State.outbox_entry) st =
@@ -1488,14 +1502,14 @@ let confirm_pending_transform ~source_incarnation (source : Keeper_event_queue.s
   let matching = State.pending_selections state
     |> List.filter (fun (entry : State.pending_selection) ->
       String.equal entry.source.post_id source.post_id
-      && (if scheduled then is_scheduled_source entry.source else entry.source = source)) in
+      && (if scheduled then is_scheduled_source entry.source else Keeper_event_queue_time.exact entry.source source)) in
   (* The post identifies a scheduled occurrence across priority changes.
      Count before checking the observed source and admission generation:
      multiple priorities are ambiguous. Never serialize unrelated entries. *)
   let count, same_source, same_generation =
     match matching with
     | [] -> Laws.CC_Zero, false, false
-    | [entry] -> Laws.CC_One, entry.source = source,
+    | [entry] -> Laws.CC_One, Keeper_event_queue_time.exact entry.source source,
                  Int64.equal entry.admitted_revision source_incarnation
     | _ :: _ :: _ -> Laws.CC_Many, false, false
   in
@@ -2161,7 +2175,7 @@ let ack_source_terminal_with ~before_write
        (* A second writer can finish between the optimistic read and
           this lock. Check its clock before the registry can publish it. *)
        match result with
-       | Transition_already_applied row when not (Float.equal acked_at row.applied_at) ->
+       | Transition_already_applied row when not (Keeper_event_queue_time.same_clock acked_at row.applied_at) ->
          Error "source-terminal ACK time conflicts with the stored request"
        | Transition_applied _ | Transition_already_applied _
        | Transition_committed_followup_failed _ -> Ok result)

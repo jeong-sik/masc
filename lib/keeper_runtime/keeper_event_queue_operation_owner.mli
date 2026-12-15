@@ -3,3 +3,11 @@
 val receipt : keeper_name:string -> Keeper_event_queue_state.transition_receipt -> bool
 val witness : keeper_name:string -> Keeper_event_queue_state.projected_disposition_witness -> bool
 val keep : keeper_name:string -> Keeper_event_queue_state.transition_receipt -> bool
+
+val same_witness :
+  Keeper_event_queue_state.projected_disposition_witness ->
+  Keeper_event_queue_state.projected_disposition_witness -> bool
+
+val matches_witness :
+  Keeper_event_queue_state.projected_disposition_witness ->
+  Keeper_event_queue_state.transition_receipt -> bool

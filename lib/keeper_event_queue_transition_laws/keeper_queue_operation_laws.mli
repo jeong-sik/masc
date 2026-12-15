@@ -35,3 +35,16 @@ module PausedAck :
     ('a1 -> bool) -> ('a1 -> bool) -> 'a2 -> (unit -> ('a1, 'a2) delivery) ->
     ('a1 -> 'a2 option) -> 'a1 option -> ('a1, 'a2) delivery
  end
+
+module Snapshot :
+ sig
+  val same_clocks : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+
+  val retained :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 -> bool) -> 'a1
+    -> 'a1 -> bool
+
+  val exact :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 -> bool) -> ('a1
+    -> bool) -> 'a1 -> 'a1 -> bool
+ end

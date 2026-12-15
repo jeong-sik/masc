@@ -14,7 +14,7 @@ const listeners = vi.hoisted(() => ({
   reconnect: new Set<() => void>(),
   resync: new Set<(reason: string) => void>(),
 }))
-const apiGet = vi.hoisted(() => vi.fn())
+const fetchLaneRunsPageGql = vi.hoisted(() => vi.fn())
 
 vi.mock('../../core/observer', async () => {
   const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
@@ -34,13 +34,12 @@ vi.mock('../../core/observer', async () => {
     },
   }
 })
-vi.mock('../../core/transport', async () => ({
-  ...await vi.importActual<typeof import('../../core/transport')>('../../core/transport'),
-  apiGet,
+vi.mock('../../api/dashboard-exact-lane-runs', async () => ({
+  ...await vi.importActual<typeof import('../../api/dashboard-exact-lane-runs')>('../../api/dashboard-exact-lane-runs'),
+  fetchLaneRunsPageGql,
 }))
 
 const PAGE: LaneRunsResponse = { runs: [], count: 0, total: 0, hasMore: false, generatedAt: '2026-12-10T00:00:00Z' }
-const RUNNING_PATH = '/api/v1/dashboard/exact-lane-runs?status=running&limit=200'
 
 /** What the observer does with a frame: drop the cached reads of its topics,
  *  then hand it to the listeners. */
@@ -65,8 +64,8 @@ describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
     vi.useFakeTimers()
     resetAuthStateForTests()
     resourceCache.clearAll()
-    apiGet.mockReset()
-    apiGet.mockResolvedValue(ok(PAGE))
+    fetchLaneRunsPageGql.mockReset()
+    fetchLaneRunsPageGql.mockResolvedValue(ok(PAGE))
     seen = null
   })
 
@@ -81,34 +80,34 @@ describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${Probe} />`)
     await settle()
-    expect(apiGet).toHaveBeenCalledTimes(1)
-    expect(apiGet.mock.calls[0]?.[0]).toBe(RUNNING_PATH)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(1)
+    expect(fetchLaneRunsPageGql.mock.calls[0]?.[0]).toEqual({ status: 'running', limit: 200 })
     expect(seen?.kind).toBe('value')
 
     // Another topic does not read the runs again.
     emit({ type: 'keeper_turn_changed' })
     act(() => { vi.advanceTimersByTime(1_000) })
-    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(1)
 
     emit({ type: RUN_REGISTRY_CHANGED_TOPIC, registry: 'exact_lane' })
     emit({ type: RUN_REGISTRY_CHANGED_TOPIC, registry: 'verification' })
     emit({ type: RUN_REGISTRY_CHANGED_TOPIC, registry: 'goal_verification' })
     act(() => { vi.advanceTimersByTime(249) })
-    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(1)
     act(() => { vi.advanceTimersByTime(1) })
     await settle()
-    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(2)
   })
 
   it('keeps the last list through a re-read that fails for a passing reason', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${Probe} />`)
     await settle()
-    apiGet.mockResolvedValue(err({ kind: 'network', status: null, code: 'offline', message: 'server away', retryable: true }))
+    fetchLaneRunsPageGql.mockResolvedValue(err({ kind: 'network', status: null, code: 'offline', message: 'server away', retryable: true }))
     emit({ type: RUN_REGISTRY_CHANGED_TOPIC, registry: 'exact_lane' })
     act(() => { vi.advanceTimersByTime(250) })
     await settle()
-    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(2)
     expect(seen?.kind).toBe('value')
     expect(seen?.kind === 'value' ? seen.refreshError?.message : null).toBe('server away')
   })
@@ -119,7 +118,7 @@ describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
     await settle()
     for (const listener of listeners.reconnect) listener()
     await settle()
-    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(2)
   })
 
   it('reads again on a resync, though the last read is inside its TTL', async () => {
@@ -128,7 +127,7 @@ describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
     await settle()
     for (const listener of listeners.resync) listener('observer_resync_required')
     await settle()
-    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(fetchLaneRunsPageGql).toHaveBeenCalledTimes(2)
   })
 
   it('sends no request for a session that is not Admin and reads absent', async () => {
@@ -136,7 +135,7 @@ describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
     render(html`<${Probe} />`)
     await settle()
     expect(listeners.frames.size).toBe(0)
-    expect(apiGet).not.toHaveBeenCalled()
+    expect(fetchLaneRunsPageGql).not.toHaveBeenCalled()
     expect(seen?.kind).toBe('absent')
   })
 })

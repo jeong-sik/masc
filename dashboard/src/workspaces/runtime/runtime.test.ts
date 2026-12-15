@@ -1189,8 +1189,35 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
-        return jsonResponse({ generated_at: '2026-11-24T00:00:00Z', count: 1, total: 1, has_more: false, runs: [{ run_id: 'r1', run_kind: 'task_verification', lane: 'verifier_exact', subject_id: 'task-1', actor: 'sangsu', started_at: 1_700_000_000, status: 'approved', elapsed_s: 2, selected_slot: null }] })
+      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+        return jsonResponse({
+          data: {
+            laneRunsPage: {
+              generatedAt: '2026-11-24T00:00:00Z',
+              count: 1,
+              total: 1,
+              hasMore: false,
+              nextCursor: null,
+              runs: [{
+                runId: 'r1',
+                runKind: 'TASK_VERIFICATION',
+                lane: 'verifier_exact',
+                subjectId: 'task-1',
+                actor: 'sangsu',
+                startedAt: 1_700_000_000,
+                cursor: 'c1',
+                status: 'APPROVED',
+                failure: null,
+                elapsedSeconds: 2,
+                selectedSlot: null,
+                completionOrigin: null,
+                usage: null,
+                persistenceFailure: null,
+                slotObservations: null,
+              }],
+            },
+          },
+        })
       }
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
         return jsonResponse({
@@ -1322,56 +1349,83 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/exact-lane-runs/run-exact-1')) {
+      if (isGraphqlOp(url, 'DashboardExactLaneRunDetailQuery')) {
         return jsonResponse({
-          generated_at: '2026-11-24T00:00:00Z',
-          run: {
-            run_id: 'run-exact-1',
-            run_kind: 'exact_output',
-            lane: 'librarian_exact',
-            subject_id: null,
-            actor: 'sangsu',
-            started_at: 1_700_000_000,
-            status: 'succeeded',
-            completion_origin: 'producer',
-            usage: null,
-            elapsed_s: 1.42,
-            selected_slot: 'slot-a',
-            input: { kind: 'exact', payload: null },
-            output: { verdict: 'ok' },
-            skill_evidence: { state: 'no_keeper_skills' },
-            payload_availability: { input: { state: 'available' }, output: { state: 'available' } },
+          data: {
+            laneRun: {
+              __typename: 'LaneRunDetailFound',
+              generatedAt: '2026-11-24T00:00:00Z',
+              run: {
+                runId: 'run-exact-1',
+                runKind: 'EXACT_OUTPUT',
+                lane: 'librarian_exact',
+                subjectId: null,
+                actor: 'sangsu',
+                startedAt: 1_700_000_000,
+                cursor: 'c-exact-1',
+                status: 'SUCCEEDED',
+                failure: null,
+                completionOrigin: 'PRODUCER',
+                usage: null,
+                elapsedSeconds: 1.42,
+                selectedSlot: 'slot-a',
+                persistenceFailure: null,
+                slotObservations: null,
+              },
+              inputJson: JSON.stringify({ kind: 'exact', payload: null }),
+              outputJson: JSON.stringify({ verdict: 'ok' }),
+              skillEvidenceState: 'NO_KEEPER_SKILLS',
+              inputAvailability: { state: 'AVAILABLE', error: null },
+              outputAvailability: { state: 'AVAILABLE', error: null },
+            },
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
+      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
         return jsonResponse({
-          generated_at: '2026-11-24T00:00:00Z',
-          count: 2,
-          total: 2,
-          has_more: false,
-          runs: [{
-            run_id: 'run-exact-1',
-            run_kind: 'exact_output',
-            lane: 'librarian_exact',
-            subject_id: null,
-            actor: 'sangsu',
-            started_at: 1_700_000_000,
-            status: 'succeeded',
-            completion_origin: 'producer',
-            usage: null,
-            elapsed_s: 1.42,
-            selected_slot: 'slot-a',
-          }, {
-            // The unfiltered listing also returns Verifier reviews.
-            run_id: 'run-goal-1',
-            run_kind: 'goal_verification',
-            lane: 'verifier_exact',
-            subject_id: 'goal-1',
-            actor: 'sangsu',
-            started_at: 1_699_999_000,
-            status: 'running',
-          }],
+          data: {
+            laneRunsPage: {
+              generatedAt: '2026-11-24T00:00:00Z',
+              count: 2,
+              total: 2,
+              hasMore: false,
+              nextCursor: null,
+              runs: [{
+                runId: 'run-exact-1',
+                runKind: 'EXACT_OUTPUT',
+                lane: 'librarian_exact',
+                subjectId: null,
+                actor: 'sangsu',
+                startedAt: 1_700_000_000,
+                cursor: 'c-exact-1',
+                status: 'SUCCEEDED',
+                failure: null,
+                completionOrigin: 'PRODUCER',
+                usage: null,
+                elapsedSeconds: 1.42,
+                selectedSlot: 'slot-a',
+                persistenceFailure: null,
+                slotObservations: null,
+              }, {
+                // The unfiltered listing also returns Verifier reviews.
+                runId: 'run-goal-1',
+                runKind: 'GOAL_VERIFICATION',
+                lane: 'verifier_exact',
+                subjectId: 'goal-1',
+                actor: 'sangsu',
+                startedAt: 1_699_999_000,
+                cursor: 'c-goal-1',
+                status: 'RUNNING',
+                failure: null,
+                completionOrigin: null,
+                usage: null,
+                elapsedSeconds: null,
+                selectedSlot: null,
+                persistenceFailure: null,
+                slotObservations: null,
+              }],
+            },
+          },
         })
       }
       return jsonResponse({})
@@ -4464,7 +4518,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(container.querySelector('[data-testid="efficiency-exact-pass-kpi"]')?.textContent).toContain('관리자 전용')
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
     expect(container.textContent).toContain('운영자 계정 한도는 admin 만 봅니다')
 
     // 2. Lanes tab skips exact-lane-runs & runtime/config/raw, and shows admin-locked states (also tolerating empty {} probe payload)
@@ -4472,7 +4526,7 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
     const cfgToggle = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!
     cfgToggle.click()
@@ -4483,7 +4537,7 @@ describe('workspaces/runtime', () => {
     exactTab.click()
     await flushUi(15)
     expect(container.querySelector('[data-testid="exact-runs-admin-locked"]')).not.toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
 
     // 3. Quotas tab skips runtime/config/raw and hides /settings deep-link buttons
     render(null, { container })
@@ -4747,9 +4801,20 @@ describe('workspaces/runtime', () => {
       const exactRunCalls: string[] = []
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
+        if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
           exactRunCalls.push(url)
-          return jsonResponse({ runs: [], has_more: false, next_cursor: null })
+          return jsonResponse({
+            data: {
+              laneRunsPage: {
+                generatedAt: '2026-11-24T00:00:00Z',
+                count: 0,
+                total: 0,
+                hasMore: false,
+                nextCursor: null,
+                runs: [],
+              },
+            },
+          })
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
           return jsonResponse({ state: 'unavailable', reason: 'disabled' })
@@ -4867,8 +4932,19 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
-        return jsonResponse({ runs: [], total: 0, has_more: false })
+      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+        return jsonResponse({
+          data: {
+            laneRunsPage: {
+              generatedAt: '2026-11-24T00:00:00Z',
+              count: 0,
+              total: 0,
+              hasMore: false,
+              nextCursor: null,
+              runs: [],
+            },
+          },
+        })
       }
       if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
         return jsonResponse({ runs: [] })
@@ -5127,7 +5203,7 @@ describe('workspaces/runtime', () => {
       expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('EfficiencyTabCacheStatsQuery'))).toBe(true)
       expect(seenUrls.some((u) => isGraphqlOp(u, 'EfficiencyTabKeeperEfficiencyQuery'))).toBe(true)
     })
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
 
     // 3. Admin on Addons can submit Ask-Answer
     render(null, { container })
@@ -5516,8 +5592,19 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
       // The now tab's open Exact lane runs (D13): none.
-      if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
-        return jsonResponse({ runs: [], count: 0, total: 0, has_more: false, generated_at: '2026-12-10T00:00:00Z' })
+      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+        return jsonResponse({
+          data: {
+            laneRunsPage: {
+              generatedAt: '2026-12-10T00:00:00Z',
+              count: 0,
+              total: 0,
+              hasMore: false,
+              nextCursor: null,
+              runs: [],
+            },
+          },
+        })
       }
       return jsonResponse({})
     }) as typeof fetch

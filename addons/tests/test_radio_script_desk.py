@@ -2401,8 +2401,19 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             self.cfg_live.reload_strict()
 
     async def test_automatic_file_loss_demotes_a_service_recording_before_the_cutoff(self):
-        search = self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_youtube=False)
-        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        await self._linked_shortlist(late=False)
+
+    async def test_automatic_file_loss_immediately_after_discovery_reorders_the_page(self):
+        await self._linked_shortlist(late=True)
+
+    async def test_automatic_file_grant_withdrawal_keeps_files_but_reorders_the_page(self):
+        await self._linked_shortlist(late=True, withdraw=True)
+
+    async def _linked_shortlist(self, *, late, withdraw=False):
+        search = self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_youtube=False,
+                                                    allow_live_network=late)
+        base = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        cfg = base
         self.store.upsert_track(track_id="ytRecord001", source=TrackSource.YOUTUBE,
                                 artist="소나기", title="새벽", seconds=181, now=self.now)
         paths = []
@@ -2419,17 +2430,34 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             pin = hashlib.sha256(path.read_bytes()).hexdigest()
             cfg += (f'\n[[recordings]]\ntracks = ["{apple}", "{tid}"]\n'
                     f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
-        self.cfg.write_text(cfg)
+        self.cfg.write_text(base if late else cfg)
         catalog = search._mixed_catalog
+        discovered = False
+        changed = False
+
+        def grant(*args):
+            nonlocal discovered
+            self.cfg.write_text(cfg)
+            discovered = True
+            return []
 
         async def disappear(*args, **kw):
+            nonlocal changed
             rows = await catalog(*args, **kw)
-            for path in paths:
-                path.unlink(missing_ok=True)
+            if not changed and (not late or discovered):
+                if withdraw:
+                    self.cfg.write_text(base)
+                else:
+                    for path in paths:
+                        path.unlink()
+                changed = True
             return rows
 
-        with patch.object(search, "_mixed_catalog", side_effect=disappear):
+        with patch.object(search, "_mixed_catalog", side_effect=disappear), \
+                patch.object(search, "_search_spotify_api_sync", side_effect=grant), \
+                patch.object(search, "_discover_itunes_sync", return_value=[]):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
+        self.assertTrue(changed)
         self.assertEqual([row["id"] for row in page["tracks"]], ["ytRecord001"])
 
     async def test_automatic_file_is_live_in_requests_and_review_without_rewriting_copy(self):

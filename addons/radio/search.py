@@ -1025,9 +1025,10 @@ class TrackSearcher:
         if mixed and fetch_plan and prefer_auto:
             current = prefer_auto(matches)
             if current != preferred:
+                preferred = current
                 used = rotation(previews) if rotation else None
-                excluded = recently if current is not None and used is None else used
-                catalog = await self._mixed_catalog(matches, norm_q, shortlist, vault, excluded, current)
+                excluded = recently if preferred is not None and used is None else used
+                catalog = await self._mixed_catalog(matches, norm_q, shortlist, vault, excluded, preferred)
         by_id = {tr["id"]: tr for tr in catalog}
         by_id.update(discovered)
 
@@ -1042,9 +1043,9 @@ class TrackSearcher:
                 missing = await check_files(matches, rows)
                 lost = by_id.keys() & missing
                 if not lost:
-                    # A service track stays listed when its alternate file disappears.
-                    # Refill if it lost the automatic playback that earned its place.
-                    current = prefer_auto(rows) if missing and preferred and prefer_auto else None
+                    # The file can still exist after the station withdraws its
+                    # grant. Check the preference that earned this page a place.
+                    current = prefer_auto(rows) if preferred and prefer_auto else None
                     if current is None or (preferred & by_id.keys()) <= current:
                         break
                 for tid in lost:

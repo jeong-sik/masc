@@ -171,6 +171,67 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(current["thread_id"], speech["thread_id"])
         self.assertEqual(self.store.get_segment(current["ask_segment_id"])["text"], new["text"])
 
+    async def test_drop_invitation_revises_the_followup_into_a_reviewed_close(self):
+        self.enable_repeat_review()
+        self.air.prepare_panel = True
+        speech, prior, _ = await self.aired_panel_pair()
+        draft = await self.call("host-a", "radio_speak", **speech)
+        ref = {k: draft[k] for k in ("script_id", "revision")}
+        closing = "다음에 볼 땐 발소리가 멈추는 순간에 귀를 기울여 볼게요."
+        await self.review(EDITOR, **ref, decision="revise", feedback="이미 들은 답이네요. 마무리해 주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, text=closing, consent=True, drop_invitation=True)
+        updated = {"script_id": ref["script_id"], "revision": 2}
+        desk = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(updated))
+        new, old = [item["copy"] for item in desk["history"]]
+        self.assertEqual((old["ask_guest"], old["question"]), ("guest-c", speech["question"]))
+        self.assertEqual(old["previous_exchange"]["ask_id"], prior)
+        self.assertEqual((new["ask_guest"], new["question"], new["thread_id"]), (None, None, speech["thread_id"]))
+        self.assertNotIn("repeat_of_ask_id", new)
+        self.assertIsNone(self.store.current_segment())
+        count = len(self.voice.calls)
+        approved = await self.review(EDITOR, **updated, decision="approve")
+        self.assertEqual(approved["voice_status"], "playing")
+        aired = self.store.current_segment()
+        self.assertEqual((aired["text"], aired["thread_id"]), (closing, speech["thread_id"]))
+        self.assertEqual(len(self.voice.calls), count + 1)
+        self.assertIsNone(self.store.question_for_segment(aired["id"]))
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertEqual(self.store.get_panel_ask(prior)["state"], "answered")
+
+    async def test_drop_invitation_can_keep_an_existing_closing_line_with_fresh_consent(self):
+        speech, _, _ = await self.aired_panel_pair()
+        text = "덕분에 한 번 더 보고 싶은 장면이 생겼어요."
+        ref = await self.draft(text=text, track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"])
+        old_event = self.event(ref)
+        self.assertIsNotNone(old_event)
+        await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True, drop_invitation=True,
+                        rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback="끝인사에 남아 있는 초대를 빼세요.")
+        for actor, consent, remove in (("host-b", True, True), ("host-a", False, True),
+                                       ("host-a", True, False), ("host-a", True, "yes")):
+            await self.call(actor, "radio_script_revise", **ref, text=text, consent=consent,
+                            drop_invitation=remove, rejected=True)
+        result = await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True, drop_invitation=True)
+        self.assertEqual((result["state"], result["revision"]), ("in_review", 2))
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.call(EDITOR, "radio_script_review", script_id=ref["script_id"], revision=2, decision="approve",
+                        grant=old_event, rejected=True)
+        await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True, drop_invitation=True,
+                        rejected=True)
+        approved = await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        self.assertEqual(self.store.get_segment(approved["voice_segment_id"])["text"], text)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+
+    async def test_drop_invitation_requires_an_actual_proposed_guest(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback="가수 이름을 고쳐 주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True,
+                        drop_invitation=True, rejected=True)
+        result = await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        self.assertEqual(result["revision"], 2)
+
     async def test_rewording_an_implicit_question_does_not_keep_a_stale_answer(self):
         self.enable_repeat_review()
         speech, prior, _ = await self.aired_panel_pair(implicit=True)

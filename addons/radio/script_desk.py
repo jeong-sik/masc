@@ -571,7 +571,7 @@ class ScriptDesk:
         )
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
-               listen_for: str | None, *, break_note: str | None = None) -> dict:
+               listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -589,7 +589,13 @@ class ScriptDesk:
             if break_note is not None and not copy["track_id"]:
                 raise ValueError("A private break_note requires a song introduction")
             note = plain(break_note, 600) if break_note is not None else copy.get("break_note")
-            if (words, cue, note) == (copy["text"], copy["listen_for"], copy.get("break_note")):
+            if drop_invitation:
+                if not copy.get("ask_guest"):
+                    raise ValueError("This draft has no guest invitation to remove")
+                # The previous revision keeps its full proposal. A new review
+                # covers the changed intent even when the closing words fit.
+                copy["ask_guest"] = copy["question"] = None
+            elif (words, cue, note) == (copy["text"], copy["listen_for"], copy.get("break_note")):
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note

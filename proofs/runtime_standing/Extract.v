@@ -40,4 +40,5 @@ Extraction "runtime_standing_laws.ml"
   earlier
   next_change
   Publication.eligible Publication.extend Publication.latest Publication.release Publication.floor_released
-  Waits.add Waits.active Waits.clear Waits.project Waits.display.
+  Waits.add Waits.active Waits.clear Waits.project Waits.display
+  Exact.stated Exact.place.

@@ -194,3 +194,24 @@ module Waits :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a3) -> ('a3 -> 'a1
     option) -> 'a2 list -> 'a3 option -> 'a3 option
  end
+
+module Exact :
+ sig
+  val scope_hold :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> 'a1 option
+
+  val rate_hold : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cell -> 'a1 option
+
+  val stated :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> ('a1, 'a2) cell
+    -> 'a1 option
+
+  type 't placement =
+  | Ready
+  | Resting
+  | Held of 't
+
+  val place :
+    ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
+    option -> ('a1, 'a2) cell -> 'a1 placement
+ end

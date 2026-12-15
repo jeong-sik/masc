@@ -276,7 +276,7 @@ let visit_cli
         | Error record_error -> Exact_lane_walk.Stop (Record_failed record_error)
         | Ok () ->
           let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
-          (match
+          let result =
              Exact_lane_slot_capture.run_selected_cli
                ?runner
                ~base_dir
@@ -285,23 +285,25 @@ let visit_cli
                ~requirement
                ~prompt
                ()
-           with
+          in
+          let observed_at = Time_compat.now () in
+          (match result with
            | Error failure ->
              (* RFC section 3.5: the client's refusal for its account's
                 standing goes in the same cell an HTTP 429 writes. *)
              if Oneshot.refused_for_binding_rest failure
              then
-               Runtime_candidate_backpressure.note_rate_limit
-                 ~candidate:runtime.candidate_backpressure
+               Runtime_candidate_backpressure.note_rate_limit_at
+                 ~noted_at:observed_at ~candidate:runtime.candidate_backpressure
                  ~retry_after:None;
              Exact_lane_walk.Advance (Cli_failed { runtime_id; failure })
            | Ok json ->
-             Runtime_candidate_backpressure.note_candidate_success
+             Runtime_candidate_backpressure.note_candidate_success_at ~answered_at:observed_at
                ~candidate:runtime.candidate_backpressure ~started_at;
              (* The client answered, so its account accepted the credential
                 (RFC quotas D4). The usage window the walks read is left as
                 it was. *)
-             Runtime_credential_refusal.note_answered
+             Runtime_credential_refusal.note_answered_at ~answered_at:observed_at
                ~scope:(Runtime_instance.quota_scope_of_runtime runtime);
              (match validate json with
               | Ok accepted ->

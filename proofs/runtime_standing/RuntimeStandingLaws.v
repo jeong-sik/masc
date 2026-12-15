@@ -1475,3 +1475,76 @@ Qed.
 
 End Frontier.
 End Waits.
+
+(** Exact-output admission. One observation decides both the hard
+    provider hold and the position among callable slots. *)
+Module Exact.
+Section Decisions.
+Context {T R : Type} (lt : T -> T -> bool) (rest : rate_limit T -> T).
+
+Definition scope_hold now (scope : option (scope_rest T)) :=
+  match scope_rest_at T lt now scope with
+  | Some s => match sr_by T s with
+              | By_provider => Some (sr_until T s)
+              | By_masc => None
+              end
+  | None => None
+  end.
+
+Definition rate_hold now (c : cell T R) :=
+  match c_rate T R (observe T lt R now c) with
+  | Some r => rl_retry_ends T r
+  | None => None
+  end.
+
+Definition stated now scope c :=
+  Publication.extend lt (scope_hold now scope) (rate_hold now c).
+
+Inductive placement := Ready | Resting | Held (until : T).
+
+Definition place now scope c :=
+  match stated now scope c with
+  | Some t => Held t
+  | None => match deferral T lt R rest now scope c with
+            | Some _ => Resting
+            | None => Ready
+            end
+  end.
+
+Theorem hold_iff now scope c t :
+  place now scope c = Held t <-> stated now scope c = Some t.
+Proof.
+  unfold place. destruct (stated now scope c), (deferral T lt R rest now scope c);
+    split; intro H; inversion H; reflexivity.
+Qed.
+
+Theorem later_hold now scope c u v :
+  scope_hold now scope = Some u ->
+  rate_hold now c = Some v ->
+  place now scope c = Held (if lt v u then u else v).
+Proof.
+  intros Quota Retry. apply hold_iff. unfold stated. rewrite Quota, Retry.
+  simpl. destruct (lt v u); reflexivity.
+Qed.
+
+Theorem callable_iff now scope c :
+  (place now scope c = Ready \/ place now scope c = Resting) <->
+  scope_hold now scope = None /\ rate_hold now c = None.
+Proof.
+  unfold place, stated. destruct (scope_hold now scope), (rate_hold now c);
+    simpl; repeat match goal with
+    | |- context [if ?b then _ else _] => destruct b
+    | |- context [deferral _ _ _ _ _ _ _] => destruct (deferral T lt R rest now scope c)
+    end; intuition discriminate.
+Qed.
+
+Theorem only_soft_rest now scope c :
+  place now scope c = Resting <->
+    stated now scope c = None /\ deferral T lt R rest now scope c <> None.
+Proof.
+  unfold place. destruct (stated now scope c), (deferral T lt R rest now scope c);
+    intuition discriminate.
+Qed.
+
+End Decisions.
+End Exact.

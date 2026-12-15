@@ -542,3 +542,49 @@ module Waits =
           | None -> Some (convert first))
        | None -> project convert held fallback)
  end
+
+module Exact =
+ struct
+  (** val scope_hold :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> 'a1 option **)
+
+  let scope_hold lt now scope =
+    match scope_rest_at lt now scope with
+    | Some s ->
+      (match s.sr_by with
+       | By_provider -> Some s.sr_until
+       | By_masc -> None)
+    | None -> None
+
+  (** val rate_hold :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cell -> 'a1 option **)
+
+  let rate_hold lt now c =
+    match (observe lt now c).c_rate with
+    | Some r -> r.rl_retry_ends
+    | None -> None
+
+  (** val stated :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> ('a1, 'a2) cell
+      -> 'a1 option **)
+
+  let stated lt now scope c =
+    Publication.extend lt (scope_hold lt now scope) (rate_hold lt now c)
+
+  type 't placement =
+  | Ready
+  | Resting
+  | Held of 't
+
+  (** val place :
+      ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1
+      scope_rest option -> ('a1, 'a2) cell -> 'a1 placement **)
+
+  let place lt rest now scope c =
+    match stated lt now scope c with
+    | Some t -> Held t
+    | None ->
+      (match deferral lt rest now scope c with
+       | Some _ -> Resting
+       | None -> Ready)
+ end

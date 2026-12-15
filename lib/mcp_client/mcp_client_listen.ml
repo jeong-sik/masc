@@ -69,11 +69,14 @@ let subset ~(requested : filter) (agreed : filter) =
   (not agreed.tools_list_changed || requested.tools_list_changed)
   && (not agreed.prompts_list_changed || requested.prompts_list_changed)
   && (not agreed.resources_list_changed || requested.resources_list_changed)
+  && List.compare_lengths agreed.resource_subscriptions requested.resource_subscriptions <= 0
+  && List.compare_lengths agreed.resource_subscriptions
+       (List.sort_uniq String.compare agreed.resource_subscriptions) = 0
   && List.for_all (fun uri -> List.mem uri requested.resource_subscriptions) agreed.resource_subscriptions
 
 type phase = Opening | Live of filter | Closing
 
-let run ~transport ~max_frame_bytes ~url ~headers ~body ~id ~requested ~on_event =
+let run ~transport ~max_frame_bytes ~url ~headers ~body ~id ~requested ~on_closing ~on_event =
   let exception Stop in
   let ended = ref None in
   let stop reason = ended := Some reason; raise Stop in
@@ -119,7 +122,9 @@ let run ~transport ~max_frame_bytes ~url ~headers ~body ~id ~requested ~on_event
         (match field "uri" params with
          | Some (`String uri) when List.mem uri agreed.resource_subscriptions -> emit (Resource_updated uri)
          | _ -> stop Invalid_stream)
-      else if name = Method.cancelled && matches "requestId" params then phase := Closing
+      else if name = Method.cancelled && matches "requestId" params then (
+        phase := Closing;
+        on_closing ())
       else stop Invalid_stream
   in
   let receive (frame : Sse_wire.frame) =

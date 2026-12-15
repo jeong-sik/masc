@@ -337,7 +337,7 @@ let rpc_body t ~capabilities ~id ~method_ ~params =
         ; "params", params
         ])
 
-let listen ~transport ~max_frame_bytes ~resources ~on_event t =
+let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
   let module Feed = Mcp_client_listen in
   let requested = Feed.select t.changes ~resources in
   match t.era, t.authorization with
@@ -355,7 +355,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_event t =
        | Acknowledged _ | Resources_changed | Prompts_changed | Resource_updated _ -> ());
       on_event event
     in
-    Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_event:deliver
+    Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_closing ~on_event:deliver
 
 let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
   let name =

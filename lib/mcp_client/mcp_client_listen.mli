@@ -54,8 +54,10 @@ val run :
   body:string ->
   id:int ->
   requested:filter ->
+  on_closing:(unit -> unit) ->
   on_event:(event -> bool) ->
   ending
 (** Called by [Mcp_client.listen]. A false callback result stops the
-    stream. Acknowledgement can narrow the request but cannot add a type
+    stream. [on_closing] starts the owner’s deadline for a final response.
+    Acknowledgement can narrow the request but cannot add a type
     or a resource. All notifications and completion refer to this id. *)

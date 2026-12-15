@@ -188,12 +188,15 @@ val listen :
   transport:Mcp_client_listen.transport ->
   max_frame_bytes:int ->
   resources:string list ->
+  on_closing:(unit -> unit) ->
   on_event:(Mcp_client_listen.event -> bool) ->
   t -> Mcp_client_listen.ending
 (** One subscription on a discovered stateless connection. Only explicit
     resource identifiers and advertised list changes are requested. No tool
     calls, credential renewal or automatic resubscription. A legacy or
-    transport-authorized connection never starts an outbound subscription. *)
+    transport-authorized connection never starts an outbound subscription.
+    The owner must bound the wait for completion after [on_closing] signals
+    a matching server cancellation. *)
 
 val cached_tools : t -> tool list option
 (** The complete catalog most recently returned by {!list_tools} on this

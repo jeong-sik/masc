@@ -49,7 +49,7 @@ let run ?(status=200) ?(headers=sse) ?(max_frame_bytes=4096) ?(resources=[uri])
     produce (member "id" request) on_chunk
   in
   let on_event event = events := event :: !events; current event in
-  let ending = Client.listen ~transport:{Listen.stream} ~resources ~max_frame_bytes ~on_event client in
+  let ending = Client.listen ~transport:{Listen.stream} ~resources ~max_frame_bytes ~on_closing:ignore ~on_event client in
   ending, List.rev !events
 
 let good () =
@@ -100,6 +100,9 @@ let invalid () =
   rejects (fun id -> [ack id only_tools; notify id Method.resources_list_changed]);
   rejects (fun id -> [ack id full; resource id (uri ^ "/private")]);
   rejects (fun id -> [ack id {full with resource_subscriptions=[uri; "file:///unrequested"]}]);
+  let result = run ~resources:[uri; "urn:second"] client (fun id chunk ->
+      chunk (frame (ack id {full with resource_subscriptions=[uri; uri]}))) in
+  check bool "duplicate agreement cannot stand for two resources" true (result = (Listen.Invalid_stream, []));
   rejects (fun id -> [ack id full; complete (`Int 1)]);
   rejects (fun id -> [ack id full; cancel id; changed id]);
   rejects (fun id -> [ack id full; notify id "notifications/other"]);

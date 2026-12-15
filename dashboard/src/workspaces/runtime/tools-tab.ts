@@ -13,6 +13,7 @@
 
 import { html } from '../../lib/html'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import { readFailureMessage } from '../../lib/read-failure'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
@@ -1197,12 +1198,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             names.push(t)
           }
         }
-        const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>(
-          '/api/v1/gate/keepers', { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-        )
+        const gateRes = await fetchKeeperRosterNamesGql({ timeoutMs: DEFAULT_GET_TIMEOUT_MS })
         if (cancelled) return
-        if (gateRes.ok && Array.isArray(gateRes.value.keepers)) {
-          for (const k of gateRes.value.keepers) addName(k?.name)
+        if (gateRes.ok) {
+          for (const name of gateRes.value) addName(name)
         }
         if (names.length === 0) {
           const configured = await fetchConfiguredKeeperGroups()
@@ -1233,14 +1232,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             }
           }
 
-          // Primary canonical roster endpoint: GET /api/v1/gate/keepers
+          // Primary canonical roster read: GraphQL Query.keepers
           if (canReadMember) {
-            const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>(
-              '/api/v1/gate/keepers', { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-            )
+            const gateRes = await fetchKeeperRosterNamesGql({ timeoutMs: DEFAULT_GET_TIMEOUT_MS })
             if (cancelled) return
-            if (gateRes.ok && Array.isArray(gateRes.value.keepers)) {
-              for (const k of gateRes.value.keepers) addName(k?.name)
+            if (gateRes.ok) {
+              for (const name of gateRes.value) addName(name)
             }
           }
 

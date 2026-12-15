@@ -6,6 +6,10 @@ import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { SharedStoragePanel } from './shared-storage-panel'
@@ -149,14 +153,15 @@ function setupCloudOAuthHost() {
 
   vi.stubGlobal('fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(request), 'http://localhost')
+    const rawUrl = String(request)
+    if (isKeepersRosterGqlUrl(rawUrl, init)) {
+      if (state.keepersFails) return jsonReply({ error: 'roster unavailable' }, 503)
+      return jsonReply(makeKeepersRosterGqlEnvelope({ keepers: state.keepers.map(name => ({ name })) }))
+    }
     if (url.pathname === '/graphql') {
       return jsonReply({
         data: { sharedStorage: state.folders, sharedStorageAddons: [], sharedStoragePresets: state.presets },
       })
-    }
-    if (url.pathname === '/api/v1/gate/keepers') {
-      if (state.keepersFails) return jsonReply({ error: 'roster unavailable' }, 503)
-      return jsonReply({ keepers: state.keepers.map(name => ({ name })) })
     }
     if (url.pathname === '/api/v1/keepers/oauth/providers') {
       return jsonReply({
@@ -243,7 +248,7 @@ async function expectHiddenAfterFailedRead(path: string) {
   // Initially hidden is also the loading state. Await the actual error
   // response and let React apply it before asserting the panel stayed hidden.
   const index = await waitFor(() => {
-    const i = get.mock.calls.findIndex(([url]) => url.startsWith(path))
+    const i = get.mock.calls.findIndex(([url]) => url.startsWith(path) || url.includes(path))
     expect(i).toBeGreaterThanOrEqual(0)
     return i
   })
@@ -567,9 +572,9 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(refreshed.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
     view.unmount()
 
-    // Failing /api/v1/gate/keepers must fail closed instead of drawing declaration-only rows.
+    // Failing KeeperRosterNamesQuery must fail closed instead of drawing declaration-only rows.
     server.keepersFails = true
-    await expectHiddenAfterFailedRead('/api/v1/gate/keepers')
+    await expectHiddenAfterFailedRead('KeeperRosterNamesQuery')
   })
 
   it('displays Google Drive 30 TiB cloud quota, refresh, unlimited/error states, and Google Workspace 8-service suite strip', async () => {

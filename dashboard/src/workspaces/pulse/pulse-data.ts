@@ -11,8 +11,8 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  *   `Query.worldMemory` (`PulseDataWorldMemoryQuery`),
  *   `Query.dashboardShell` (`PulseDataShellQuery`),
  *   `Query.boardPosts` (`PulseDataBoardPostsQuery`),
- *   `Query.keeperAsks` (`PulseDataKeeperAsksQuery`)
- * - Flat JSON (`apiGet`): `/api/v1/gate/keepers`
+ *   `Query.keeperAsks` (`PulseDataKeeperAsksQuery`),
+ *   `Query.keepers` (`PulseDataKeepersQuery`)
  *
  * The operator accounts (`/api/v1/runtime/accounts`) are an Admin read
  * (`../runtime/operator-accounts-read.ts`): another session sends no request
@@ -25,7 +25,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
+import { apiGetV2, type ApiError } from '../../core/transport'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
@@ -41,6 +41,10 @@ import type {
   PulseDataKeeperAsksQuery,
   PulseDataKeeperAsksQuery$data,
 } from '../../__generated__/PulseDataKeeperAsksQuery.graphql'
+import type {
+  PulseDataKeepersQuery,
+  PulseDataKeepersQuery$data,
+} from '../../__generated__/PulseDataKeepersQuery.graphql'
 import type {
   PulseDataRuntimeMetricsQuery,
   PulseDataRuntimeMetricsQuery$data,
@@ -313,6 +317,372 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
     })
   }
   return rows
+}
+
+const pulseDataKeepersQuery = graphql`
+  query PulseDataKeepersQuery {
+    keepers {
+      keepers {
+        __typename
+        ... on KeeperRosterReady {
+          name
+          status
+          phase
+          health
+          paused
+          keepaliveRunning
+          runtimeId
+          meta {
+            sandboxProfile
+          }
+          context {
+            contextRatio
+            contextTokens
+            contextMax
+            provenance
+            estimatedContextRatio
+            metricsUnavailableReason
+          }
+          nextAction
+          attention {
+            state
+            summary
+          }
+          runtimeBlockerSummary
+          runtimeBlockerSignature
+          runtimePathRest {
+            status
+            runtimeId
+            releaseAt
+            releaseBasis
+          }
+          operatorDisposition
+          operatorDispositionReason
+          failingSince
+          turnFailureStreak {
+            count
+            since
+          }
+          runtimeLaneObservationJson
+          lastFailure {
+            cause
+            atUnix
+          }
+          recentTurns {
+            knownSince
+            slots {
+              startsAt
+              ok
+              rested
+              failed
+              scheduled
+              reacted
+              chat
+              own
+              unknown
+            }
+          }
+          candleBalanceMilli
+        }
+        ... on KeeperRosterDeclared {
+          name
+          status
+          phase
+          keepaliveRunning
+          attention {
+            state
+            summary
+          }
+          candleBalanceMilli
+        }
+        ... on KeeperRosterUnreadable {
+          name
+          keepaliveRunning
+          effectiveMetaError {
+            message
+          }
+          persistedMeta {
+            sandboxProfile
+          }
+          candleBalanceMilli
+        }
+      }
+    }
+  }
+`
+
+function parseJsonStringOrNull(raw: string | null | undefined): unknown {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return null
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return null
+  }
+}
+
+function mapPulseContextProvenance(
+  provenance: 'MEASURED' | 'ESTIMATED' | 'UNAVAILABLE' | '%future added value',
+): Result<'measured' | 'estimated' | 'unavailable', ApiError> {
+  switch (provenance) {
+    case 'MEASURED':
+      return ok('measured')
+    case 'ESTIMATED':
+      return ok('estimated')
+    case 'UNAVAILABLE':
+      return ok('unavailable')
+    default: {
+      const unknownProv: '%future added value' = provenance
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_keeper_roster',
+        message: `Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+function mapPulseAttention(
+  attention: { readonly state: 'CLEAR' | 'RETRYING' | 'BLOCKED' | '%future added value'; readonly summary: string | null | undefined },
+): Result<PulseKeeperRow['attention'], ApiError> {
+  switch (attention.state) {
+    case 'CLEAR':
+      return ok(decodeKeeperAttention({ state: 'clear', summary: attention.summary }))
+    case 'RETRYING':
+      return ok(decodeKeeperAttention({ state: 'retrying', summary: attention.summary }))
+    case 'BLOCKED':
+      return ok(decodeKeeperAttention({ state: 'blocked', summary: attention.summary }))
+    default: {
+      const unknownState: '%future added value' = attention.state
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_keeper_roster',
+        message: `Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+function mapPulsePathRestStatus(
+  status: 'SERVING' | 'RESTING' | '%future added value',
+): Result<'serving' | 'resting', ApiError> {
+  switch (status) {
+    case 'SERVING':
+      return ok('serving')
+    case 'RESTING':
+      return ok('resting')
+    default: {
+      const unknownStatus: '%future added value' = status
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_keeper_roster',
+        message: `Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+export function mapRelayPulseKeepers(
+  page: PulseDataKeepersQuery$data['keepers'] | null | undefined,
+): Result<readonly PulseKeeperRow[], ApiError> {
+  if (!page || !Array.isArray(page.keepers as unknown)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_roster',
+      message: 'Query.keepers 응답 형식이 잘못되었습니다.',
+      retryable: false,
+    })
+  }
+  const rows: PulseKeeperRow[] = []
+  for (const item of page.keepers) {
+    if (!isRecord(item)) {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_keeper_roster',
+        message: 'Query.keepers: Keeper 행 형식이 잘못되었습니다.',
+        retryable: false,
+      })
+    }
+    switch (item.__typename) {
+      case 'KeeperRosterReady': {
+        const name = asStr(item.name)
+        if (!name) continue
+        const provRes = mapPulseContextProvenance(item.context.provenance)
+        if (!provRes.ok) return provRes
+        const attRes = mapPulseAttention(item.attention)
+        if (!attRes.ok) return attRes
+        const restStatusRes = mapPulsePathRestStatus(item.runtimePathRest.status)
+        if (!restStatusRes.ok) return restStatusRes
+        const lastFailure = item.lastFailure && asStr(item.lastFailure.cause)
+          ? { cause: asStr(item.lastFailure.cause)!, at_unix: asNum(item.lastFailure.atUnix) }
+          : null
+        const laneObs = parseJsonStringOrNull(item.runtimeLaneObservationJson)
+        const recentTurns = item.recentTurns
+          ? decodeTurnSlots({
+              known_since: item.recentTurns.knownSince,
+              slots: item.recentTurns.slots.map((slot) => ({
+                starts_at: slot.startsAt,
+                ok: slot.ok,
+                rested: slot.rested,
+                failed: slot.failed,
+                scheduled: slot.scheduled,
+                reacted: slot.reacted,
+                chat: slot.chat,
+                own: slot.own,
+                unknown: slot.unknown,
+              })),
+            })
+          : null
+        rows.push({
+          name,
+          status: asStr(item.status) ?? 'unknown',
+          phase: asStr(item.phase) ?? 'idle',
+          health: asStr(item.health) ?? 'unknown',
+          paused: item.paused === true,
+          keepalive_running: item.keepaliveRunning === true,
+          runtime_id: asStr(item.runtimeId) ?? 'unassigned',
+          sandbox_profile: asStr(item.meta.sandboxProfile),
+          context_ratio: asNum(item.context.contextRatio),
+          context_tokens: asNum(item.context.contextTokens),
+          context_max: asNum(item.context.contextMax),
+          context_provenance: provRes.value,
+          estimated_context_ratio: asNum(item.context.estimatedContextRatio),
+          context_unavailable_reason: asStr(item.context.metricsUnavailableReason),
+          next_action: asStr(item.nextAction),
+          attention: attRes.value,
+          runtime_blocker_summary: asStr(item.runtimeBlockerSummary),
+          runtime_blocker_signature: asStr(item.runtimeBlockerSignature),
+          runtime_blocker_class: null,
+          runtime_path_rest: decodeKeeperPathRest({
+            status: restStatusRes.value,
+            runtime_id: item.runtimePathRest.runtimeId,
+            release_at: item.runtimePathRest.releaseAt,
+            release_basis: item.runtimePathRest.releaseBasis,
+          }),
+          operator_disposition: asStr(item.operatorDisposition),
+          operator_disposition_reason: asStr(item.operatorDispositionReason),
+          failing_since: asNum(item.failingSince),
+          turn_failure_streak: item.turnFailureStreak
+            ? decodeTurnFailureStreak({
+                count: item.turnFailureStreak.count,
+                since: item.turnFailureStreak.since,
+              })
+            : null,
+          runtime_lane_failures: decodeKeeperLaneFailures(laneObs),
+          last_failure: lastFailure,
+          recent_turns: recentTurns,
+          candle_balance_milli: item.candleBalanceMilli ?? null,
+          directory_issue: null,
+        })
+        break
+      }
+      case 'KeeperRosterDeclared': {
+        const name = asStr(item.name)
+        if (!name) continue
+        const attRes = mapPulseAttention(item.attention)
+        if (!attRes.ok) return attRes
+        rows.push({
+          name,
+          status: asStr(item.status) ?? 'unknown',
+          phase: asStr(item.phase) ?? 'idle',
+          health: 'unknown',
+          paused: false,
+          keepalive_running: item.keepaliveRunning === true,
+          runtime_id: 'unassigned',
+          sandbox_profile: null,
+          context_ratio: null,
+          context_tokens: null,
+          context_max: null,
+          context_provenance: null,
+          estimated_context_ratio: null,
+          context_unavailable_reason: null,
+          next_action: null,
+          attention: attRes.value,
+          runtime_blocker_summary: null,
+          runtime_blocker_signature: null,
+          runtime_blocker_class: null,
+          runtime_path_rest: null,
+          operator_disposition: null,
+          operator_disposition_reason: null,
+          failing_since: null,
+          turn_failure_streak: null,
+          runtime_lane_failures: [],
+          last_failure: null,
+          recent_turns: null,
+          candle_balance_milli: item.candleBalanceMilli ?? null,
+          directory_issue: null,
+        })
+        break
+      }
+      case 'KeeperRosterUnreadable': {
+        const name = asStr(item.name)
+        if (!name) continue
+        const issue = asStr(item.effectiveMetaError.message)
+        rows.push({
+          name,
+          status: 'unknown',
+          phase: issue ? 'error' : 'idle',
+          health: issue ? 'failing' : 'unknown',
+          paused: false,
+          keepalive_running: item.keepaliveRunning === true,
+          runtime_id: 'unassigned',
+          sandbox_profile: item.persistedMeta ? asStr(item.persistedMeta.sandboxProfile) : null,
+          context_ratio: null,
+          context_tokens: null,
+          context_max: null,
+          context_provenance: null,
+          estimated_context_ratio: null,
+          context_unavailable_reason: null,
+          next_action: null,
+          attention: issue !== null ? { state: 'blocked', summary: issue } : { state: 'clear' },
+          runtime_blocker_summary: null,
+          runtime_blocker_signature: null,
+          runtime_blocker_class: null,
+          runtime_path_rest: null,
+          operator_disposition: null,
+          operator_disposition_reason: null,
+          failing_since: null,
+          turn_failure_streak: null,
+          runtime_lane_failures: [],
+          last_failure: null,
+          recent_turns: null,
+          candle_balance_milli: item.candleBalanceMilli ?? null,
+          directory_issue: issue,
+        })
+        break
+      }
+      default: {
+        const unknownRow: '%other' = item.__typename
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'invalid_keeper_roster',
+          message: `Query.keepers: 알 수 없는 KeeperRosterRow 분기: ${String(unknownRow)}`,
+          retryable: false,
+        })
+      }
+    }
+  }
+  return ok(rows)
+}
+
+async function fetchPulseKeepers(
+  signal: AbortSignal,
+): Promise<Result<readonly PulseKeeperRow[], ApiError>> {
+  const res = await fetchRelayQuery<PulseDataKeepersQuery>(
+    pulseDataKeepersQuery,
+    {},
+    { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+  )
+  if (!res.ok) return res
+  return mapRelayPulseKeepers(res.value.keepers)
 }
 
 const pulseDataKeeperCostsQuery = graphql`
@@ -1191,10 +1561,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<readonly PulseKeeperRow[]>(
       PULSE_CACHE_KEYS.keepers,
-      // Keepers may join this same GET after the operator leaves Pulse.
-      (signal) => wrapResult(apiGet('/api/v1/gate/keepers?detailed=true', {
-        signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodePulseKeepers,
-      })),
+      (signal) => wrapResult(fetchPulseKeepers(signal)),
       { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(

@@ -3,6 +3,10 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import {
@@ -295,7 +299,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls).toContain('/api/v1/gate/connectors')
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
+    expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u) || u.includes('/api/v1/gate/keepers'))).toBe(false)
 
     // Left navigation shows ONLY 메신저 커넥터 (no Storage or admin schema categories)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
@@ -319,8 +323,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: SAMPLE_CONNECTORS })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         const parsed = new URL(url, 'http://localhost')
@@ -353,7 +357,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(view.queryByTestId('connectors-readonly-notice')).toBeNull()
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     expect(requestedUrls).toContain('/api/v1/gate/connectors')
-    expect(requestedUrls).toContain('/api/v1/gate/keepers')
+    expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
     // SettingsCategoryNav puts 메신저 커넥터 right above Storage · 공유 폴더
     const navLinks = Array.from(
@@ -438,8 +443,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: invalidSlackConnectors })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
@@ -499,8 +504,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: disabledSlackConnectors })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
@@ -583,8 +588,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: allDisabledConnectors })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
@@ -636,8 +641,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: SAMPLE_CONNECTORS })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1018,8 +1023,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
           ],
         })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         const parsed = new URL(url, 'http://localhost')
@@ -1109,6 +1114,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
           mappings: [],
         })
       }
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+      }
       return jsonResponse({ keepers: [] })
     }) as typeof fetch
     const view = render(
@@ -1152,6 +1160,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
           mappings: [],
         })
       }
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+      }
       return jsonResponse({ keepers: [] })
     }) as typeof fetch
 
@@ -1175,8 +1186,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: SAMPLE_CONNECTORS })
       }
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [{ name: 'jeongsik-docs' }, { name: 'sangsu' }] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'jeongsik-docs' }, { name: 'sangsu' }] }))
       }
       if (url.startsWith('/graphql')) {
         const parsed = new URL(url, 'http://localhost')

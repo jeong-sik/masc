@@ -1,4 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { render, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { resourceCache } from '../../core/resource-cache'
@@ -227,8 +231,8 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         if (url.includes('/api/v1/dashboard/shell')) {
           return json({ counts: { keepers: 1, configured_keepers: 1 }, groups: [] })
         }
-        if (url.includes('/api/v1/gate/keepers')) {
-          return json({
+        if (isKeepersRosterGqlUrl(url)) {
+          return json(makeKeepersRosterGqlEnvelope({
             keepers: [
               {
                 name: 'e-masc-the-leader',
@@ -259,7 +263,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
                 last_failure: { cause: 'provider', at_unix: 1_700_000_050 },
               },
             ],
-          })
+          }))
         }
         return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
       }),

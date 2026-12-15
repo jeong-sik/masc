@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+} from '../test-support/keepers-graphql'
 import { html } from '../lib/html'
 import { act, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1521,8 +1525,8 @@ candidates = ["safe.model"]
         return jsonResponse(emptyToolSeriesGql())
       }
       if (url === '/api/v1/dashboard/tools') return jsonResponse({ tools: [] })
-      if (url === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: [{ name: 'sangsu' }, { name: 'code-reviewer-sister' }] })
+      if (isKeepersRosterGqlUrl(url)) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'code-reviewer-sister' }] }))
       }
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools')) {
         return jsonResponse({
@@ -1670,7 +1674,7 @@ candidates = ["safe.model"]
     const missingHttpsProblem = 'this provider requires an https:// callback; set MASC_HTTP_BASE_URL'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({
           keeper: 'sangsu',
@@ -1731,7 +1735,7 @@ candidates = ["safe.model"]
     const setupPage = 'https://console.cloud.google.com/auth/overview/personal'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({
           keeper: 'sangsu',
@@ -1802,7 +1806,7 @@ candidates = ["safe.model"]
     let answer!: (reply: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'studio' }] })
+      if (isKeepersRosterGqlUrl(url.toString())) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'studio' }] }))
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
         if (++reads === 1) return jsonResponse({ error: { message: 'service unavailable' } }, 503)
         return new Promise<Response>(resolve => { answer = resolve })
@@ -1830,7 +1834,7 @@ candidates = ["safe.model"]
     const held = (account: string) => ({ account, tool_count: 2, discovered_at: 1 })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'studio' }] })
+      if (isKeepersRosterGqlUrl(url.toString())) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'studio' }] }))
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
         return jsonResponse({ providers: [
           { provider: 'slack', provider_label: 'Slack', attached: false, enabled: true, accounts: [held('work')] },
@@ -1865,8 +1869,8 @@ candidates = ["safe.model"]
     const reads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: roster.map(name => ({ name })) })
+      if (isKeepersRosterGqlUrl(url.toString())) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: roster.map(name => ({ name })) }))
       }
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
         reads.push(url.searchParams.get('keeper')!)
@@ -1897,8 +1901,8 @@ candidates = ["safe.model"]
     const reads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/gate/keepers') {
-        return jsonResponse({ keepers: (await pending).map(name => ({ name })) })
+      if (isKeepersRosterGqlUrl(url.toString())) {
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: (await pending).map(name => ({ name })) }))
       }
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
         reads.push(url.searchParams.get('keeper')!)
@@ -1982,7 +1986,7 @@ candidates = ["safe.model"]
     const reads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/gate/keepers') return roster
+      if (isKeepersRosterGqlUrl(url)) return roster
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         reads.push(new URL(url, window.location.origin).searchParams.get('keeper')!)
         return jsonResponse({ providers: [{ provider: 'slack', provider_label: 'Slack', attached: true, enabled: true }] })
@@ -2002,7 +2006,7 @@ candidates = ["safe.model"]
     fireEvent.input(field, { target: { value: 'sangsu  ' } })
     fireEvent.click(ui.getByRole('button', { name: 'Slack 끄기' }))
     await vi.waitFor(() => expect(switches).toEqual(['/api/v1/keepers/sangsu/identity-switch']))
-    answerRoster(jsonResponse({ keepers: names.map(name => ({ name })) }))
+    answerRoster(jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: names.map(name => ({ name })) })))
     const select = await ui.findByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement
     expect(select.value).toBe('sangsu')
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결 해제' }))
@@ -2019,7 +2023,7 @@ candidates = ["safe.model"]
     const provider = (name: string) => ({ provider: 'slack', provider_label: name, attached: false, enabled: true })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'alpha' }, { name: 'beta' }] })
+      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'alpha' }, { name: 'beta' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         const keeper = new URL(url, window.location.origin).searchParams.get('keeper')!
         reads.push(keeper)
@@ -2083,7 +2087,7 @@ candidates = ["safe.model"]
         return jsonResponse(emptyToolSeriesGql())
       }
       if (url === '/api/v1/dashboard/tools') return jsonResponse({ tools: [] })
-      if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [] })
+      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (url.startsWith('/graphql?query=') && url.includes('operationName=DashboardShellGroupsQuery')) {
         return jsonResponse({
           data: {

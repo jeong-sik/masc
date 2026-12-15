@@ -2,6 +2,10 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 // @vitest-environment jsdom
 
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
@@ -4969,7 +4973,7 @@ describe('workspaces/runtime', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools')) {
         return jsonResponse({
           providers: [{ provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['pr'] }],

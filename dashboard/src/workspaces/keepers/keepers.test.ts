@@ -5,6 +5,13 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+  parseKeepersGqlVariables,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { effect } from '@preact/signals-react'
 import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
@@ -1095,18 +1102,23 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let release!: () => void
     const holdRow = new Promise<void>(resolve => { release = resolve })
     const requests: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = String(input)
+      const url = new URL(rawUrl, 'http://localhost')
       if (url.pathname === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
       }
-      if (url.pathname === '/api/v1/gate/keepers') {
-        const name = url.searchParams.get('name')
-        requests.push(name ?? (url.searchParams.has('fresh') ? 'fresh listing' : 'listing'))
+      if (isKeepersRosterGqlUrl(rawUrl, init)) {
+        const vars = parseKeepersGqlVariables(rawUrl, init)
+        const name = typeof vars.name === 'string' ? vars.name : null
+        requests.push(name ?? (vars.fresh === true ? 'fresh listing' : 'listing'))
         if (name) await holdRow
-        return Response.json({ observer_instance_id: scope, keepers: name ? rows.filter(row => row.name === name) : rows })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: scope, keepers: name ? rows.filter(row => row.name === name) : rows }))
       }
-      if (url.pathname === '/api/v1/keepers/turns') requests.push('turns')
+      if (isKeepersTurnsGqlUrl(rawUrl, init)) {
+        requests.push('turns')
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+      }
       return Response.json({ keepers: [], rows: [], operations: [], messages: [] })
     }))
     const stream = startObserverStream({ autoReconnect: false })
@@ -1162,28 +1174,30 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const holdFull = new Promise<void>(resolve => { releaseFull = resolve })
     let observer!: ReadableStreamDefaultController<Uint8Array>
     const requests: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = String(input)
+      const url = new URL(rawUrl, 'http://localhost')
       if (url.pathname === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
       }
-      if (url.pathname === '/api/v1/gate/keepers') {
-        const name = url.searchParams.get('name')
-        const fresh = url.searchParams.has('fresh')
+      if (isKeepersRosterGqlUrl(rawUrl, init)) {
+        const vars = parseKeepersGqlVariables(rawUrl, init)
+        const name = typeof vars.name === 'string' ? vars.name : null
+        const fresh = vars.fresh === true
         requests.push(name ?? (fresh ? 'fresh' : 'full'))
         if (name) await holdRow
         if (fresh) await holdFull
         const alpha = makeRosterKeeper({ name: 'alpha', candle_balance_milli: admin ? '12000' : null })
         const beta = makeRosterKeeper({ name: 'beta', candle_balance_milli: admin ? '34000' : null })
         const rows = workspace === 'a' ? [alpha, beta] : [alpha]
-        return Response.json({ observer_instance_id: workspace, ...(admin ? { candle: {} } : {}),
-          keepers: name ? rows.filter(row => row.name === name) : rows })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: workspace, ...(admin ? { candle: {} } : {}),
+          keepers: name ? rows.filter(row => row.name === name) : rows }))
       }
-      if (url.pathname === '/api/v1/keepers/turns') {
+      if (isKeepersTurnsGqlUrl(rawUrl, init)) {
         requests.push('turns')
-        return Response.json({ observer_instance_id: workspace, keepers: [
+        return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: workspace, keepers: [
           { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace },
-        ] })
+        ] }))
       }
       return Response.json({ keepers: [], rows: [], operations: [], messages: [] })
     }))
@@ -1233,20 +1247,21 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const writes: Record<string, unknown>[] = []
     const alpha = makeRosterKeeper({ name: 'alpha', chat_control_token: null })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/gate/keepers') {
+      const rawUrl = String(input)
+      const url = new URL(rawUrl, 'http://localhost')
+      if (isKeepersRosterGqlUrl(rawUrl, init)) {
         requests.push('listing')
         if (workspace === 'new') await full
-        return Response.json({ observer_instance_id: workspace, keepers: [alpha] })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: workspace, keepers: [alpha] }))
       }
-      if (url.pathname === '/api/v1/keepers/turns') {
+      if (isKeepersTurnsGqlUrl(rawUrl, init)) {
         requests.push('turns')
         if (submitting && scenario === 'failed') return Response.json({}, { status: 503 })
         const status = submitting && scenario === 'row unavailable' ? 'unavailable' : 'ok'
         const rows = submitting && scenario === 'row absent' ? [] : [
           { keeper_name: 'alpha', status, turn: null, chat_control_token: workspace === 'new' ? 'new-token' : null },
         ]
-        return Response.json({ observer_instance_id: workspace, keepers: rows })
+        return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: workspace, keepers: rows }))
       }
       if (init?.method === 'POST') {
         writes.push(JSON.parse(String(init.body)))
@@ -1302,17 +1317,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const writes: Record<string, unknown>[] = []
     const alpha = makeRosterKeeper({ name: 'alpha', chat_control_token: 'old-token' })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/gate/keepers') {
+      const rawUrl = String(input)
+      const url = new URL(rawUrl, 'http://localhost')
+      if (isKeepersRosterGqlUrl(rawUrl, init)) {
         requests.push('listing')
         if (workspace === 'new') await full
-        return Response.json({ observer_instance_id: workspace, keepers: [alpha] })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: workspace, keepers: [alpha] }))
       }
-      if (url.pathname === '/api/v1/keepers/turns') {
+      if (isKeepersTurnsGqlUrl(rawUrl, init)) {
         requests.push('turns')
         if (submitting && scenario === 'failed') return Response.json({}, { status: 503 })
         const rows = [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace === 'new' ? 'new-token' : 'old-token' }]
-        return Response.json({ observer_instance_id: workspace, keepers: rows })
+        return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: workspace, keepers: rows }))
       }
       if (init?.method === 'POST') {
         writes.push(JSON.parse(String(init.body)))
@@ -1352,10 +1368,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   })
 
   it.each([null, 'scoped'])('binds Steer to its initial listing with turns instance %s', async instance => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeKeepersTurnsGqlEnvelope({
       ...(instance ? { observer_instance_id: instance } : {}),
       keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'token' }],
-    })))
+    }))))
     const token = await fetchKeeperChatControl('alpha')
     expect(token).toEqual(instance
       ? { ok: false, error: 'workspace_unconfirmed' }
@@ -1368,14 +1384,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     ['maintenance', null],
     ['unknown_lane', null],
   ] as const)('keeps the Steer turn token only for an autonomous turn (lane %s)', async (lane, expected) => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeKeepersTurnsGqlEnvelope({
       keepers: [{
         keeper_name: 'alpha', status: 'ok', chat_control_token: 'token',
         turn: { lane, interrupt_token: 'turn-tok-1', owner_key: 'k', started_at_unix: 1 },
       }],
-    })))
+    }))))
     const control = await fetchKeeperChatControl('alpha')
-    expect(control).toEqual({ ok: true, value: { controlToken: 'token', autonomousTurnToken: expected } })
+    expect(control).toEqual(
+      lane === 'unknown_lane'
+        ? { ok: false, error: 'turns_unread' }
+        : { ok: true, value: { controlToken: 'token', autonomousTurnToken: expected } },
+    )
   })
 
   it('settles the newest workspace observed while the replacement listing is still pending', async () => {
@@ -1383,14 +1403,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let release!: () => void
     const secondListing = new Promise<void>(resolve => { release = resolve })
     const requests: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const listing = new URL(String(input), 'http://localhost').pathname === '/api/v1/gate/keepers'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const listing = isKeepersRosterGqlUrl(String(input), init)
       const instance = workspace
       requests.push((listing ? 'listing ' : 'turns ') + instance)
       if (listing && instance === 'B') await secondListing
-      return Response.json({ observer_instance_id: instance, keepers: listing
-        ? [makeRosterKeeper({ name: 'alpha', runtime_id: instance })]
-        : [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] })
+      return Response.json(listing
+        ? makeKeepersRosterGqlEnvelope({ observer_instance_id: instance, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: instance })] })
+        : makeKeepersTurnsGqlEnvelope({ observer_instance_id: instance, keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] }))
     }))
     await loadKeeperRoster('manual')
     workspace = 'B'
@@ -1416,19 +1436,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let turnReads = 0
     let release!: () => void
     const pendingListing = new Promise<void>(resolve => { release = resolve })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/gate/keepers') {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isKeepersRosterGqlUrl(String(input), init)) {
         listingReads += 1
         if (workspace === 'old') {
-          return Response.json({ observer_instance_id: workspace, candle: {},
-            keepers: [makeRosterKeeper({ name: 'previous' })] })
+          return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: workspace, candle: {},
+            keepers: [makeRosterKeeper({ name: 'previous' })] }))
         }
         if (listingReads === 2) await pendingListing
         return Response.json({ error: 'storage unavailable' }, { status: 503 })
       }
       turnReads += 1
-      return Response.json({ observer_instance_id: workspace, keepers: [] })
+      return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: workspace, keepers: [] }))
     }))
 
     await loadKeeperRoster('manual')
@@ -1448,15 +1467,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let listingReads = 0
     let release!: () => void
     const previousTurns = new Promise<void>(resolve => { release = resolve })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/gate/keepers') {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isKeepersRosterGqlUrl(String(input), init)) {
         listingReads += 1
-        return Response.json({ observer_instance_id: 'new',
-          keepers: [makeRosterKeeper({ name: 'current' })] })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: 'new',
+          keepers: [makeRosterKeeper({ name: 'current' })] }))
       }
       await previousTurns
-      return Response.json({ observer_instance_id: 'old', keepers: [] })
+      return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'old', keepers: [] }))
     }))
 
     const turns = loadKeeperRosterSource('turns', 'manual')
@@ -1480,16 +1498,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const requests = { listing: 0, turns: 0 }
     let release!: () => void
     const held = new Promise<void>(resolve => { release = resolve })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
-      const source = url.pathname === '/api/v1/gate/keepers' ? 'listing' : 'turns'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const source = isKeepersRosterGqlUrl(String(input), init) ? 'listing' : 'turns'
       const instance = workspace
       requests[source] += 1
       if (source === older && requests[source] === 1) await held
       if (source === older && requests[source] === 2 && status === 503) return Response.json({}, { status })
-      return Response.json({ observer_instance_id: instance, keepers: source === 'listing'
-        ? [makeRosterKeeper({ name: 'alpha', runtime_id: instance })]
-        : [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] })
+      return Response.json(source === 'listing'
+        ? makeKeepersRosterGqlEnvelope({ observer_instance_id: instance, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: instance })] })
+        : makeKeepersTurnsGqlEnvelope({ observer_instance_id: instance, keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] }))
     }))
     const presented = new Set<string>()
     const dispose = effect(() => {
@@ -1528,20 +1545,19 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const held = new Promise<void>(resolve => { release = resolve })
     let listingReads = 0
     let turnReads = 0
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/gate/keepers') {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isKeepersRosterGqlUrl(String(input), init)) {
         const initial = ++listingReads === 1
         const scope = initial && previousOwner === 'listing' ? 'old' : 'new'
         if (initial && delayed === 'listing') await held
-        return Response.json({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: scope })] })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: scope })] }))
       }
       const initial = ++turnReads === 1
       const scope = initial && previousOwner === 'turns' ? 'old' : 'new'
       if (initial && delayed === 'turns') await held
-      return Response.json({ observer_instance_id: scope, keepers: [
+      return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: scope, keepers: [
         { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: scope },
-      ] })
+      ] }))
     }))
     const read = loadKeeperRoster('manual')
     try {
@@ -1563,16 +1579,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it.each(['listing', 'third'])('stops when recovery reports %s and the turns owner disagrees', async confirmed => {
     let listingReads = 0
     let turnReads = 0
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const listing = new URL(String(input), 'http://localhost').pathname === '/api/v1/gate/keepers'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const listing = isKeepersRosterGqlUrl(String(input), init)
       if (listing) {
         const scope = ++listingReads === 1 ? 'listing' : confirmed
-        return Response.json({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha' })] })
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha' })] }))
       }
       turnReads += 1
-      return Response.json({ observer_instance_id: 'turns', keepers: [
+      return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'turns', keepers: [
         { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'foreign' },
-      ] })
+      ] }))
     }))
     await loadKeeperRoster('manual')
     const { roster, turns } = readKeeperRosterSources()
@@ -1602,13 +1618,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
           { headers: observerHeaders })
       }
-      if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
-      if (url.includes('/api/v1/keepers/turns')) {
+      if (isKeepersRosterGqlUrl(url)) return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
+      if (isKeepersTurnsGqlUrl(url)) {
         if (refresh) {
           refreshStarted()
           await delayedTurns
         }
-        return Response.json({ keepers: [running ? turn : { ...turn, turn: null }] })
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [running ? turn : { ...turn, turn: null }] }))
       }
       return Response.json({ operations: [], messages: [], rows: [] })
     }))
@@ -1664,12 +1680,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
           { headers: observerHeaders })
       }
-      if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
-      if (url.includes('/api/v1/keepers/turns')) {
+      if (isKeepersRosterGqlUrl(url)) return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
+      if (isKeepersTurnsGqlUrl(url)) {
         const read = reads[turnReads - 1]
         turnReads += 1
         if (read) await read.promise
-        return Response.json({ keepers: [turn] })
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [turn] }))
       }
       return Response.json({ operations: [], messages: [], rows: [] })
     }))
@@ -1715,9 +1731,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper()
     let unavailable = true
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes('/api/v1/gate/keepers')) {
+      if (isKeepersRosterGqlUrl(String(input))) {
         return unavailable ? Response.json({ error: { message: 'Roster is offline' } }, { status: 503 })
-          : Response.json({ keepers: [keeper] })
+          : Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
+      }
+      if (isKeepersTurnsGqlUrl(String(input))) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -1736,7 +1755,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('keeps Keeper creation available and returns focus to details when the roster is hidden', async () => {
     const keeper = makeRosterKeeper()
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
+      if (isKeepersRosterGqlUrl(String(input))) return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
+      if (isKeepersTurnsGqlUrl(String(input))) return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
     const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -1773,30 +1793,35 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const partial = change === 'partial list'
     const interrupted = partial || change === 'transient failure' || change === 'membership changed'
     let waiting = false
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const { pathname, searchParams } = new URL(String(input), 'http://localhost')
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = String(input)
+      const { pathname } = new URL(rawUrl, 'http://localhost')
       if (pathname === '/api/v1/attachments') return Response.json({
         attachment_id: id, url: '/api/v1/attachments/' + id,
         filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
       })
       const common = { observer_instance_id: grown && change === 'different observer' ? 'other' : 'draft' }
-      if (pathname === '/api/v1/gate/keepers') {
-        if (!grown && !partial) return Response.json({ ...common, limit: 1, total: 1, truncated: false, keepers: [keeper] })
+      if (isKeepersRosterGqlUrl(rawUrl, init)) {
+        const vars = parseKeepersGqlVariables(rawUrl, init)
+        if (!grown && !partial) return Response.json(makeKeepersRosterGqlEnvelope({ ...common, limit: 1, total: 1, truncated: false, keepers: [keeper] }))
         const owner = change === 'different owner'
           ? { ...keeper, ownership: { kind: 'person', owner_account_id: 'member' } } : keeper
         const scope = { ...common, limit: 1, total: 2, roster_revision: 'two' }
-        if (!searchParams.has('offset')) return Response.json({
+        if (vars.offset === undefined || vars.offset === null) return Response.json(makeKeepersRosterGqlEnvelope({
           ...scope, offset: 0, next_offset: 1, truncated: true, keepers: [owner],
-        })
+        }))
         const last = { ...scope, offset: 1, truncated: false, keepers: [extra] }
-        if (!grown) return Response.json({ ...last, keepers: [] })
+        if (!grown) return Response.json(makeKeepersRosterGqlEnvelope({ ...last, keepers: [] }))
         waiting = true
         await lastPage
-        if (!retry && change === 'membership changed') return Response.json({ ...last, roster_revision: 'new' })
+        if (!retry && change === 'membership changed') return Response.json(makeKeepersRosterGqlEnvelope({ ...last, roster_revision: 'new' }))
         if (!retry && (interrupted || change === 'refused')) {
           return Response.json({ error: 'not available' }, { status: interrupted ? 503 : 403 })
         }
-        return Response.json(last)
+        return Response.json(makeKeepersRosterGqlEnvelope(last))
+      }
+      if (isKeepersTurnsGqlUrl(rawUrl, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({ ...common, keepers: [] }))
       }
       return Response.json({ ...common, operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -1839,23 +1864,27 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it.each(['first', 'continuation'])('retains the mounted Keeper chat and draft on a retryable %s page failure', async page => {
     const keeper = makeRosterKeeper()
     let status = 200
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/api/v1/gate/keepers')) {
+      if (isKeepersRosterGqlUrl(url, init)) {
+        const vars = parseKeepersGqlVariables(url, init)
         if (page === 'continuation') {
           const scope = { observer_instance_id: 'draft', roster_revision: 'same', total: 2, limit: 1 }
-          if (!url.includes('&offset=1')) return Response.json({
+          if (vars.offset !== 1) return Response.json(makeKeepersRosterGqlEnvelope({
             ...scope, offset: 0, next_offset: 1, truncated: true, keepers: [keeper],
-          })
-          if (status === 200) return Response.json({
+          }))
+          if (status === 200) return Response.json(makeKeepersRosterGqlEnvelope({
             ...scope, offset: 1, truncated: false, keepers: [makeRosterKeeper({ name: 'studio' })],
-          })
+          }))
         }
-        return status === 200 ? Response.json({ keepers: [keeper] })
+        return status === 200 ? Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
           : Response.json({ error: 'roster unavailable' }, { status })
       }
-      if (page === 'continuation' && url.includes('/api/v1/keepers/turns')) {
-        return Response.json({ observer_instance_id: 'draft', keepers: [] })
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          ...(page === 'continuation' ? { observer_instance_id: 'draft' } : {}),
+          keepers: [],
+        }))
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
@@ -2633,7 +2662,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
-      if (String(input).endsWith('/api/v1/keepers/turns')) return Response.json({ keepers: rows })
+      if (isKeepersTurnsGqlUrl(String(input))) return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: rows }))
+      if (isKeepersRosterGqlUrl(String(input))) return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
       return Response.json({ operations: [], messages: [], rows: [] })
     }))
     const stream = startObserverStream({ autoReconnect: false })
@@ -3250,7 +3280,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
         )
       }
-      // /api/v1/keepers/turns: the roster carries no control token for this keeper.
+      // Query.keeperTurns: the roster carries no control token for this keeper.
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+      }
       return json({ keepers: [], messages: [], operations: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -3476,16 +3509,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ],
         })
       }
-      if (url.includes('/api/v1/gate/keepers')) {
-        return json({
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
           keepers: [
             { name: 'code-reviewer-sister', ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', attention: { state: 'clear' }, paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
           ],
-        })
+        }))
       }
-      if (url.includes('/api/v1/keepers/turns')) {
+      if (isKeepersTurnsGqlUrl(url)) {
         await waitForTurns
-        return json({ keepers: [{ keeper_name: 'code-reviewer-sister', status: 'ok', turn: { lane: 'chat_operation' } }] })
+        return json(makeKeepersTurnsGqlEnvelope({ keepers: [{ keeper_name: 'code-reviewer-sister', status: 'ok', turn: { lane: 'chat_operation' } }] }))
       }
       if (url.includes('/portrait.png')) {
         return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
@@ -3631,7 +3664,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         attachment_id: attachmentId, url: `/api/v1/attachments/${attachmentId}`,
         filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
       })
-      if (pathname === '/api/v1/gate/keepers') return Response.json({ keepers: [keeper, other, privateKeeper] })
+      if (isKeepersRosterGqlUrl(String(input), init)) return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper, other, privateKeeper] }))
+      if (isKeepersTurnsGqlUrl(String(input), init)) return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       if (pathname.endsWith('/items')) return Response.json({
         status: 'ready', keeper: pathname.split('/').at(-2), equipment: keeper.portrait_equipment,
         balance_milli: '0', owned_items: ['scarf'], catalog: [
@@ -3699,7 +3733,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const sent: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), 'http://localhost').pathname
-      if (path === '/api/v1/keepers/turns') return turns
+      if (isKeepersTurnsGqlUrl(String(input), init)) return turns
       if (path === '/api/v1/keepers/chat/stream') {
         sent.push(JSON.parse(String(init?.body)).message)
         return Response.json({ error: 'fixture' }, { status: 409 })
@@ -3711,14 +3745,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.input(input, { target: { value: 'first request' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     fireEvent.input(input, { target: { value: 'next unsent request' } })
-    await act(async () => resolveTurns(Response.json({ keepers: [{ keeper_name: keeper.name, status: 'ok', turn: null }] })))
+    await act(async () => resolveTurns(Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [{ keeper_name: keeper.name, status: 'ok', turn: null }] }))))
     await waitFor(() => expect(sent).toEqual(['first request']))
     expect(input.value).toBe('next unsent request')
   })
 
   describe('Steer on a running autonomous turn', () => {
     const AUTO_TOKEN = '0190a3e2-7b1c-4d2e-9f00-123456789abc'
-    const turnsBody = (keeperName: string, lane: string) => ({
+    const turnsBody = (keeperName: string, lane: string) => makeKeepersTurnsGqlEnvelope({
       keepers: [{
         keeper_name: keeperName, status: 'ok', chat_control_token: 'ctrl-auto',
         turn: { lane, interrupt_token: AUTO_TOKEN, owner_key: 'k', started_at_unix: 1 },
@@ -3733,7 +3767,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const bodies: Record<string, unknown>[] = []
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), 'http://localhost').pathname
-        if (path === '/api/v1/keepers/turns') return Response.json(turnsBody(keeper.name, lane))
+        if (isKeepersTurnsGqlUrl(String(input), init)) return Response.json(turnsBody(keeper.name, lane))
         if (path === '/api/v1/keepers/chat/stream') {
           bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
           return Response.json({ error: 'fixture' }, { status: 409 })
@@ -3766,7 +3800,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       let firstStream: ReadableStreamDefaultController<Uint8Array> | null = null
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), 'http://localhost').pathname
-        if (path === '/api/v1/keepers/turns') return Response.json(turnsBody(keeper.name, 'autonomous'))
+        if (isKeepersTurnsGqlUrl(String(input), init)) return Response.json(turnsBody(keeper.name, 'autonomous'))
         if (path === '/api/v1/keepers/chat/stream') {
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>
           bodies.push(body)
@@ -3811,7 +3845,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const turnsGate = new Promise<void>((resolve) => { releaseTurns = resolve })
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), 'http://localhost').pathname
-        if (path === '/api/v1/keepers/turns') {
+        if (isKeepersTurnsGqlUrl(String(input), init)) {
           await turnsGate
           return Response.json(turnsBody(keeper.name, 'autonomous'))
         }
@@ -3843,7 +3877,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const waitForTurns = new Promise<void>((resolve) => { releaseTurns = resolve })
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/keepers/turns')) await waitForTurns
+      if (isKeepersTurnsGqlUrl(url)) {
+        await waitForTurns
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+      }
       return new Response(JSON.stringify({ keepers: [], messages: [], operations: [] }), {
         headers: { 'Content-Type': 'application/json' },
       })
@@ -3855,7 +3892,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const input = view.getByLabelText('Keeper 채팅 입력')
     fireEvent.input(input, { target: { value: 'Steer current Keeper' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
-    await waitFor(() => expect(mockFetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/keepers/turns'))).toBe(true))
+    await waitFor(() => expect(mockFetch.mock.calls.some(([url]) => isKeepersTurnsGqlUrl(String(url)))).toBe(true))
     view.unmount()
     await act(async () => releaseTurns())
     expect(mockFetch.mock.calls.some(([url]) => String(url).includes('/api/v1/keepers/chat/stream'))).toBe(false)
@@ -6687,11 +6724,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/graphql') && url.includes('IntegrationsReadQuery')) {
         return new Response(JSON.stringify({ data: { personIntegrations: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/api/v1/gate/keepers')) {
-        return new Response(JSON.stringify({ keepers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (isKeepersRosterGqlUrl(url)) {
+        return new Response(JSON.stringify(makeKeepersRosterGqlEnvelope({ keepers: [] })), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/api/v1/keepers/turns')) {
-        return new Response(JSON.stringify({ keepers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (isKeepersTurnsGqlUrl(url)) {
+        return new Response(JSON.stringify(makeKeepersTurnsGqlEnvelope({ keepers: [] })), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
       if (url.includes('/api/v1/infra/sandboxes/other-keeper')) {
         return new Response(JSON.stringify({ error: { code: 'forbidden', message: 'not owner' } }), {
@@ -6716,7 +6753,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const wsView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`)
     expect(wsView.getByTestId('keepers-scope-switcher')).toBeTruthy()
     await waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
+      expect(seenUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
     })
     const operator = wsView.getByTestId('keepers-scope-operator')
     const personal = wsView.getByTestId('keepers-scope-personal')

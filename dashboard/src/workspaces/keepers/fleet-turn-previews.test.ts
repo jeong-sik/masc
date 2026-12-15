@@ -2,6 +2,12 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+} from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -193,13 +199,15 @@ describe('the Keepers workspace between two reads of the turns', () => {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
-      if (url.includes('/api/v1/gate/keepers')) return Response.json({ keepers: [row('alpha-one'), row('beta-two')] })
-      if (url.includes('/api/v1/keepers/turns')) {
+      if (isKeepersRosterGqlUrl(url)) {
+        return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [row('alpha-one'), row('beta-two')] }))
+      }
+      if (isKeepersTurnsGqlUrl(url)) {
         turnsRead += 1
-        return Response.json({ keepers: [
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [
           { keeper_name: 'alpha-one', status: 'ok', turn: turn('A', 'rt-1 · tool running: Grep', [tool('Grep', 'executing')]) },
           { keeper_name: 'beta-two', status: 'ok', turn: turn('B', 'rt-1 · tool running: Read', [tool('Read', 'executing')]) },
-        ] })
+        ] }))
       }
       if (url.includes('/portrait.png')) return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { 'Content-Type': 'image/png' } })
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })

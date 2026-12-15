@@ -132,10 +132,12 @@ export type ChannelSelection = 'none' | 'only' | 'mixed'
 export function useTimelineActivity(visibility: WebhookVisibility, personal: boolean, selection: ChannelSelection) {
   const mixed = useActivityPages(visibility, personal)
   const [prefix, setPrefix] = useState<readonly Receipt[]>()
-  const extend = selection !== 'none' && visibility !== 'hidden' && !!mixed.next
-    && mixed.entries.some(row => row.service === 'webhook')
-  // A refresh replaces the first row. Appending to this page retains it.
-  const initial = !extend ? undefined : prefix?.[0] === mixed.entries[0] ? prefix : mixed.entries
+  // A refresh replaces the first row. A terminal mixed page must still
+  // retain messages that arrived after the original Webhook-only page.
+  const eligible = selection !== 'none' && visibility !== 'hidden'
+  const initial = !eligible ? undefined
+    : prefix && prefix[0] === mixed.entries[0] ? prefix
+    : mixed.next && mixed.entries.some(row => row.service === 'webhook') ? mixed.entries : undefined
   if (prefix !== initial) setPrefix(initial)
   const boundary = useMemo(() => initial && ({
     last: initial.filter(row => isChannel(row.service)).at(-1),
@@ -149,6 +151,12 @@ export function useTimelineActivity(visibility: WebhookVisibility, personal: boo
     return [...mixed.entries, ...older.entries.filter(row => !loaded.has(row.id))]
   }, [boundary, mixed.entries, older.entries])
   if (!boundary) return mixed
-  const nextPage = mixed.failed || (selection === 'mixed' && !older.failed) ? mixed : older
+  // A second burst of messages can itself span pages above the mixed
+  // cursor. After the mixed history ends, only this gap needs paging.
+  const channelTail = older.entries.at(-1)
+  const initialTail = initial?.at(-1)
+  const gap = channelTail && initialTail && receiptPrecedes(channelTail, initialTail)
+  const followMixed = mixed.next ? selection === 'mixed' : !gap
+  const nextPage = mixed.failed || (followMixed && !older.failed) ? mixed : older
   return { ...nextPage, entries, pending: mixed.pending ?? older.pending, refresh: mixed.refresh }
 }

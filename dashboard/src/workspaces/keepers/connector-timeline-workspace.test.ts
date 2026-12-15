@@ -691,6 +691,44 @@ describe('Keeper workspace connector timeline', () => {
     expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['', '?webhooks=hidden', '?before=' + hook.id])
   })
 
+  it('keeps new messages above a terminal mixed cursor and retries a transient channel failure', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const saved = { compact: false, webhooks: 'all', filters: { services: ['slack', 'webhook'] } }
+    window.localStorage.setItem(key, JSON.stringify(saved))
+    const late = { ...incoming, ts: 500, label: 'fresh' }
+    const next = { ...incoming, ts: 490, id: '8'.repeat(64), label: 'second' }
+    let failed = false
+    const activity = vi.fn((url: URL) => {
+      const before = url.searchParams.get('before')
+      if (before === hook.id) return activityPage([{ ...hook, id: '7'.repeat(64), ts: 100, http_status: 204 }])
+      if (!url.searchParams.has('webhooks')) return activityPage([hook], hook.id)
+      if (!before) return activityPage([late], late.id)
+      if (failed) return activityPage([next])
+      failed = true
+      return Response.json({}, { status: 503 })
+    })
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#fresh')
+    const more = () => view.getByRole('button', { name: '이전 수발신 더 보기' })
+    fireEvent.click(more())
+    await view.findByText('HTTP 204')
+    expect(view.getByText('#fresh')).toBeTruthy()
+    fireEvent.click(more())
+    const retry = await view.findByRole('button', { name: '수발신 다시 시도' })
+    expect(view.getByText('#fresh')).toBeTruthy()
+    fireEvent.click(retry)
+    await view.findByText('#second')
+    expect(activity.mock.calls.slice(-2).map(([url]) => url.search)).toEqual(
+      Array(2).fill('?webhooks=hidden&before=' + late.id))
+    expect(view.queryByRole('button', { name: '이전 수발신 더 보기' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    await waitFor(() => expect(view.queryByText('#fresh')).toBeNull())
+    expect(view.queryByText('#second')).toBeNull()
+    expect(view.getByText('HTTP 204')).toBeTruthy()
+  })
+
   it('invalidates the whole timeline if access to the channel cursor is lost', async () => {
     let revoked = false
     const activity = vi.fn((url: URL) => {

@@ -21,6 +21,7 @@ val keeper_ask_answer_path : string
 val keeper_tool_approvals_path : string
 val keeper_tool_approval_path : string
 val gate_path : string
+(** [GET /graphql] path of [Query.dashboardGate]. *)
 val gate_resolve_path : string
 val gate_mode_path : string
 val gate_external_mode_path : string
@@ -1064,6 +1065,8 @@ type gate_snapshot = {
 }
 
 val decode_gate_snapshot : Yojson.Safe.t -> (gate_snapshot, string) result
+(** Decode a GraphQL [Query.dashboardGate] response via
+    {!Planning_graphql_normalize} and {!Dashboard_gate_graphql_j}. *)
 
 val encode_gate_resolution_with_policy :
   id:string ->

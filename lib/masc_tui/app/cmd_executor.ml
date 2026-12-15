@@ -1669,7 +1669,7 @@ let rec execute_get t ~epoch req =
             (* A failed read must settle the reducer's in-flight reservation. *)
             let result =
               match fetch_and_decode_get t ~path ~decode:(fun json ->
-                Result.map (fun rows -> rows, Wire_fleet.roster_observer_instance_id json)
+                Result.map (fun rows -> rows, Wire_fleet.keeper_turns_observer_instance_id json)
                   (Wire_fleet.decode_keeper_turns json)) with
               | result -> result
               | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex

@@ -1,0 +1,287 @@
+(* TUI read model for GraphQL [Query.dashboardGate].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [dashboard_gate_graphql_query.ml] and
+   [dashboard_gate_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type dashboard_gate_approval_queue_phase = [
+  | Phase_queued <json name="QUEUED">
+  | Phase_judging <json name="JUDGING">
+  | Phase_human_required <json name="HUMAN_REQUIRED">
+  | Phase_blocked <json name="BLOCKED">
+] <ocaml repr="classic">
+
+type dashboard_gate_advisory_judgment = [
+  | Adv_approve <json name="APPROVE">
+  | Adv_deny <json name="DENY">
+  | Adv_require_human <json name="REQUIRE_HUMAN">
+] <ocaml repr="classic">
+
+type dashboard_gate_exact_attempt_status = [
+  | Exact_dispatch_uncertain <json name="DISPATCH_UNCERTAIN">
+  | Exact_released_before_dispatch <json name="RELEASED_BEFORE_DISPATCH">
+  | Exact_released_recovery_required <json name="RELEASED_RECOVERY_REQUIRED">
+  | Exact_quarantined <json name="QUARANTINED">
+  | Exact_restart_quarantined <json name="RESTART_QUARANTINED">
+  | Exact_completed <json name="COMPLETED">
+] <ocaml repr="classic">
+
+type dashboard_gate_exact_attempt_quarantine_cause = [
+  | Cause_flow_execution_failed <json name="FLOW_EXECUTION_FAILED">
+  | Cause_cancellation <json name="CANCELLATION">
+  | Cause_attempt_replay <json name="ATTEMPT_REPLAY">
+  | Cause_domain_invalid_output <json name="DOMAIN_INVALID_OUTPUT">
+  | Cause_terminal_persistence_failure <json name="TERMINAL_PERSISTENCE_FAILURE">
+] <ocaml repr="classic">
+
+type dashboard_gate_pre_worker_unavailable_code = [
+  | Pre_auto_judge_unavailable <json name="AUTO_JUDGE_UNAVAILABLE">
+  | Pre_mode_state_invalid <json name="MODE_STATE_INVALID">
+  | Pre_start_reserved <json name="START_RESERVED">
+] <ocaml repr="classic">
+
+type dashboard_gate_decision_kind = [
+  | Decision_approve <json name="APPROVE">
+  | Decision_reject <json name="REJECT">
+] <ocaml repr="classic">
+
+type dashboard_gate_decision_source = [
+  | Source_always_allowed <json name="ALWAYS_ALLOWED">
+  | Source_auto_judge <json name="AUTO_JUDGE">
+  | Source_human_operator <json name="HUMAN_OPERATOR">
+] <ocaml repr="classic">
+
+type dashboard_gate_mode = [
+  | Mode_manual <json name="MANUAL">
+  | Mode_auto_judge <json name="AUTO_JUDGE">
+  | Mode_always_allow <json name="ALWAYS_ALLOW">
+] <ocaml repr="classic">
+
+type dashboard_gate_context_summary = {
+  context_summary <json name="contextSummary"> : string;
+  judgment : dashboard_gate_advisory_judgment;
+}
+
+type dashboard_gate_summary_available = {
+  summary : dashboard_gate_context_summary;
+}
+
+type dashboard_gate_summary_failed = {
+  summary_failed_reason <json name="reason"> : string;
+}
+
+type dashboard_gate_summary_not_requested = {
+  not_requested <json name="notRequested"> : bool;
+}
+
+type dashboard_gate_summary_pending = {
+  pending : bool;
+}
+
+type dashboard_gate_summary_status = [
+  | DashboardGateSummaryAvailable <json name="DashboardGateSummaryAvailable"> of dashboard_gate_summary_available
+  | DashboardGateSummaryFailed <json name="DashboardGateSummaryFailed"> of dashboard_gate_summary_failed
+  | DashboardGateSummaryNotRequested <json name="DashboardGateSummaryNotRequested"> of dashboard_gate_summary_not_requested
+  | DashboardGateSummaryPending <json name="DashboardGateSummaryPending"> of dashboard_gate_summary_pending
+] <ocaml repr="classic">
+
+type dashboard_gate_exact_attempt_bound = {
+  bound_approval_id <json name="approvalId"> : string;
+  bound_input_hash <json name="inputHash"> : string;
+  bound_sequence <json name="sequence"> : int;
+  slot_id <json name="slotId"> : string;
+  call_id <json name="callId"> : string;
+  plan_fingerprint <json name="planFingerprint"> : string;
+  request_body_sha256 <json name="requestBodySha256"> : string;
+  bound_status <json name="status"> : dashboard_gate_exact_attempt_status;
+  quarantine_cause <json name="quarantineCause"> : dashboard_gate_exact_attempt_quarantine_cause nullable;
+}
+
+type dashboard_gate_exact_attempt_unbound = {
+  unbound : bool;
+}
+
+type dashboard_gate_exact_attempt = [
+  | DashboardGateExactAttemptBound <json name="DashboardGateExactAttemptBound"> of dashboard_gate_exact_attempt_bound
+  | DashboardGateExactAttemptUnbound <json name="DashboardGateExactAttemptUnbound"> of dashboard_gate_exact_attempt_unbound
+] <ocaml repr="classic">
+
+type dashboard_gate_disposition_identity_unbound = {
+  id_unbound_detail <json name="operatorDetail"> : string;
+}
+
+type dashboard_gate_disposition_in_flight = {
+  in_flight <json name="inFlight"> : bool;
+}
+
+type dashboard_gate_disposition_persistence_uncertain = {
+  persist_uncertain_detail <json name="operatorDetail"> : string;
+}
+
+type dashboard_gate_disposition_pre_worker_unavailable = {
+  reason_code <json name="reasonCode"> : dashboard_gate_pre_worker_unavailable_code;
+  pre_worker_detail <json name="operatorDetail"> : string;
+}
+
+type dashboard_gate_disposition_ready = {
+  ready : bool;
+}
+
+type dashboard_gate_disposition_settled = {
+  settled : bool;
+}
+
+type dashboard_gate_summary_attempt_disposition = [
+  | DashboardGateDispositionIdentityUnbound <json name="DashboardGateDispositionIdentityUnbound"> of dashboard_gate_disposition_identity_unbound
+  | DashboardGateDispositionInFlight <json name="DashboardGateDispositionInFlight"> of dashboard_gate_disposition_in_flight
+  | DashboardGateDispositionPersistenceUncertain <json name="DashboardGateDispositionPersistenceUncertain"> of dashboard_gate_disposition_persistence_uncertain
+  | DashboardGateDispositionPreWorkerUnavailable <json name="DashboardGateDispositionPreWorkerUnavailable"> of dashboard_gate_disposition_pre_worker_unavailable
+  | DashboardGateDispositionReady <json name="DashboardGateDispositionReady"> of dashboard_gate_disposition_ready
+  | DashboardGateDispositionSettled <json name="DashboardGateDispositionSettled"> of dashboard_gate_disposition_settled
+] <ocaml repr="classic">
+
+type dashboard_gate_pending_approval = {
+  pending_approval_id <json name="approvalId"> : string;
+  pending_keeper_name <json name="keeperName"> : string;
+  pending_tool_name <json name="toolName"> : string;
+  pending_input_hash <json name="inputHash"> : string;
+  pending_sequence <json name="sequence"> : int;
+  waiting_sec <json name="waitingSec"> : float;
+  input_preview <json name="inputPreview"> : string;
+  phase : dashboard_gate_approval_queue_phase;
+  summary_status <json name="summaryStatus"> : dashboard_gate_summary_status;
+  exact_attempt <json name="exactAttempt"> : dashboard_gate_exact_attempt;
+  summary_attempt_disposition <json name="summaryAttemptDisposition"> : dashboard_gate_summary_attempt_disposition;
+}
+
+type dashboard_gate_approval_queue_ready = {
+  queue_items <json name="items"> : dashboard_gate_pending_approval list;
+}
+
+type dashboard_gate_approval_queue_unavailable = {
+  queue_title <json name="title"> : string;
+  queue_operator_detail <json name="operatorDetail"> : string;
+}
+
+type dashboard_gate_approval_queue_result = [
+  | DashboardGateApprovalQueueReady <json name="DashboardGateApprovalQueueReady"> of dashboard_gate_approval_queue_ready
+  | DashboardGateApprovalQueueUnavailable <json name="DashboardGateApprovalQueueUnavailable"> of dashboard_gate_approval_queue_unavailable
+] <ocaml repr="classic">
+
+type dashboard_gate_approval_rule = {
+  rule_id <json name="ruleId"> : string;
+  rule_keeper_name <json name="keeperName"> : string;
+  rule_tool_name <json name="toolName"> : string;
+  request_fingerprint <json name="requestFingerprint"> : string;
+  created_at <json name="createdAt"> : float;
+  created_by <json name="createdBy"> : string nullable;
+  source_approval_id <json name="sourceApprovalId"> : string nullable;
+  expires_at <json name="expiresAt"> : float nullable;
+}
+
+type dashboard_gate_approval_rules_ready = {
+  rules : dashboard_gate_approval_rule list;
+}
+
+type dashboard_gate_approval_rules_unavailable = {
+  rules_error <json name="error"> : string;
+}
+
+type dashboard_gate_approval_rules_result = [
+  | DashboardGateApprovalRulesReady <json name="DashboardGateApprovalRulesReady"> of dashboard_gate_approval_rules_ready
+  | DashboardGateApprovalRulesUnavailable <json name="DashboardGateApprovalRulesUnavailable"> of dashboard_gate_approval_rules_unavailable
+] <ocaml repr="classic">
+
+type dashboard_gate_resolved_approval = {
+  resolved_approval_id <json name="approvalId"> : string;
+  event : string;
+  resolved_keeper_name <json name="keeperName"> : string;
+  resolved_tool_name <json name="toolName"> : string;
+  decision : string;
+  decision_kind <json name="decisionKind"> : dashboard_gate_decision_kind;
+  decision_reason <json name="decisionReason"> : string nullable;
+  resolved_at <json name="resolvedAt"> : float;
+  actor : string nullable;
+  decision_source <json name="decisionSource"> : dashboard_gate_decision_source;
+}
+
+type dashboard_gate_resolved_page = {
+  truncated : bool;
+  scan_exhausted <json name="scanExhausted"> : bool;
+}
+
+type dashboard_gate_recent_resolved_ready = {
+  resolved_items <json name="items"> : dashboard_gate_resolved_approval list;
+  page : dashboard_gate_resolved_page;
+}
+
+type dashboard_gate_recent_resolved_unavailable = {
+  resolved_error <json name="error"> : string;
+}
+
+type dashboard_gate_recent_resolved_result = [
+  | DashboardGateRecentResolvedReady <json name="DashboardGateRecentResolvedReady"> of dashboard_gate_recent_resolved_ready
+  | DashboardGateRecentResolvedUnavailable <json name="DashboardGateRecentResolvedUnavailable"> of dashboard_gate_recent_resolved_unavailable
+] <ocaml repr="classic">
+
+type dashboard_gate_mode_ready = {
+  ready_mode <json name="mode"> : dashboard_gate_mode;
+  ready_configured <json name="configured"> : bool;
+}
+
+type dashboard_gate_mode_unavailable = {
+  unavail_mode <json name="mode"> : dashboard_gate_mode;
+  unavail_configured <json name="configured"> : bool;
+  unavail_read_error <json name="readError"> : string;
+}
+
+type dashboard_gate_mode_invalid = {
+  invalid_mode <json name="mode"> : dashboard_gate_mode;
+  invalid_configured <json name="configured"> : bool;
+  invalid_read_error <json name="readError"> : string;
+}
+
+type dashboard_gate_mode_status = [
+  | DashboardGateModeReady <json name="DashboardGateModeReady"> of dashboard_gate_mode_ready
+  | DashboardGateModeUnavailable <json name="DashboardGateModeUnavailable"> of dashboard_gate_mode_unavailable
+  | DashboardGateModeInvalid <json name="DashboardGateModeInvalid"> of dashboard_gate_mode_invalid
+] <ocaml repr="classic">
+
+type dashboard_gate_judge_lane_available = {
+  avail_lane_id <json name="laneId"> : string;
+  slots : string list;
+}
+
+type dashboard_gate_judge_lane_unavailable = {
+  unavail_lane_id <json name="laneId"> : string;
+  unavail_reason <json name="reason"> : string;
+}
+
+type dashboard_gate_judge_lane = [
+  | DashboardGateJudgeLaneAvailable <json name="DashboardGateJudgeLaneAvailable"> of dashboard_gate_judge_lane_available
+  | DashboardGateJudgeLaneUnavailable <json name="DashboardGateJudgeLaneUnavailable"> of dashboard_gate_judge_lane_unavailable
+] <ocaml repr="classic">
+
+type dashboard_gate_hitl_status = {
+  gate_mode <json name="gateMode"> : dashboard_gate_mode_status;
+  external_gate_mode <json name="externalGateMode"> : dashboard_gate_mode_status;
+  judge_lane <json name="judgeLane"> : dashboard_gate_judge_lane;
+}
+
+type dashboard_gate = {
+  generated_at <json name="generatedAt"> : string;
+  approval_queue <json name="approvalQueue"> : dashboard_gate_approval_queue_result;
+  approval_rules <json name="approvalRules"> : dashboard_gate_approval_rules_result;
+  recent_resolved <json name="recentResolved"> : dashboard_gate_recent_resolved_result;
+  hitl : dashboard_gate_hitl_status;
+}
+
+type query_root = {
+  dashboard_gate <json name="dashboardGate"> : dashboard_gate;
+}

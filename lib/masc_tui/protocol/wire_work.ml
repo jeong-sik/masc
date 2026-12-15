@@ -37,7 +37,7 @@ let keeper_asks_path ?keeper ?(include_resolved = false) () =
 let keeper_ask_answer_path = "/api/v1/keepers/ask-answer"
 let keeper_tool_approvals_path = Keeper_tool_approvals_graphql_query.get_path
 let keeper_tool_approval_path = "/api/v1/keepers/tool-approval"
-let gate_path = "/api/v1/dashboard/gate"
+let gate_path = Dashboard_gate_graphql_query.get_path
 let gate_resolve_path = "/api/v1/dashboard/gate/resolve"
 let gate_mode_path = "/api/v1/dashboard/gate/mode"
 let gate_external_mode_path = "/api/v1/dashboard/gate/external-mode"
@@ -2514,15 +2514,6 @@ let decode_tool_approvals json =
   decode_list "keeperToolApprovals" decode_tool_approval_row
     root.Keeper_tool_approvals_graphql_t.keeper_tool_approvals
 
-let decode_gate_pending json =
-  let* id = required_nonblank_string json "id" in
-  let* keeper = required_nonblank_string json "keeper_name" in
-  let* tool_name = required_nonblank_string json "tool_name" in
-  let* input_preview = optional_nonblank_string json "input_preview" in
-  let* waiting_s = optional_finite_float json "waiting_s" in
-  let* phase = required_nonblank_string json "phase" in
-  Ok { id; keeper; tool_name; input_preview; waiting_s; phase }
-
 let decode_ask_answers json =
   let* items = match json with
     | `List items -> Ok items
@@ -3634,113 +3625,237 @@ type gate_snapshot = {
   hitl : hitl_status option;
 }
 
-let decode_gate_mode_status json =
-  let* mode = decode_enum ~field:"mode" gate_mode_of_string json in
-  let* configured = required_bool_field json "configured" in
-  let* state = required_nonblank_string json "state" in
-  let* read_error = optional_nonblank_string json "read_error" in
-  Ok { mode; configured; state; read_error }
+let gql_gate_nonblank_opt raw =
+  let trimmed = String.trim raw in
+  if String.equal trimmed "" then None else Some trimmed
 
-let decode_judge_lane_status json =
-  let* status = required_nonblank_string json "status" in
-  let* lane_id = required_nonblank_string json "lane_id" in
-  match status with
-  | "available" ->
-      let* slots = optional_string_list json "slots" in
-      Ok (Judge_lane_available { lane_id; slots })
-  | "unavailable" ->
-      let* reason =
-        match optional_nonblank_string json "reason" with
-        | Ok (Some r) -> Ok r
-        | Ok None -> Ok "unavailable"
-        | Error _ as err -> err
+let gql_gate_require_nonblank ~field raw =
+  match gql_gate_nonblank_opt raw with
+  | Some v -> Ok v
+  | None -> Error (Printf.sprintf "field %S must not be blank" field)
+
+let gql_gate_require_finite ~field v =
+  if Float.is_finite v then Ok v
+  else Error (Printf.sprintf "field %S must be a finite number" field)
+
+let gate_mode_of_gql = function
+  | Dashboard_gate_graphql_t.Mode_manual -> Gate_manual
+  | Dashboard_gate_graphql_t.Mode_auto_judge -> Gate_auto_judge
+  | Dashboard_gate_graphql_t.Mode_always_allow -> Gate_always_allow
+
+let gate_phase_of_gql = function
+  | Dashboard_gate_graphql_t.Phase_queued -> "queued"
+  | Dashboard_gate_graphql_t.Phase_judging -> "judging"
+  | Dashboard_gate_graphql_t.Phase_human_required -> "human_required"
+  | Dashboard_gate_graphql_t.Phase_blocked -> "blocked"
+
+let gate_advisory_judgment_of_gql = function
+  | Dashboard_gate_graphql_t.Adv_approve -> "approve"
+  | Dashboard_gate_graphql_t.Adv_deny -> "deny"
+  | Dashboard_gate_graphql_t.Adv_require_human -> "require_human"
+
+let gate_exact_status_of_gql = function
+  | Dashboard_gate_graphql_t.Exact_dispatch_uncertain -> "dispatch_uncertain"
+  | Dashboard_gate_graphql_t.Exact_released_before_dispatch ->
+      "released_before_dispatch"
+  | Dashboard_gate_graphql_t.Exact_released_recovery_required ->
+      "released_recovery_required"
+  | Dashboard_gate_graphql_t.Exact_quarantined -> "quarantined"
+  | Dashboard_gate_graphql_t.Exact_restart_quarantined -> "restart_quarantined"
+  | Dashboard_gate_graphql_t.Exact_completed -> "completed"
+
+let gate_quarantine_cause_of_gql = function
+  | Dashboard_gate_graphql_t.Cause_flow_execution_failed ->
+      "flow_execution_failed"
+  | Dashboard_gate_graphql_t.Cause_cancellation -> "cancellation"
+  | Dashboard_gate_graphql_t.Cause_attempt_replay -> "attempt_replay"
+  | Dashboard_gate_graphql_t.Cause_domain_invalid_output ->
+      "domain_invalid_output"
+  | Dashboard_gate_graphql_t.Cause_terminal_persistence_failure ->
+      "terminal_persistence_failure"
+
+let gate_pre_worker_code_of_gql = function
+  | Dashboard_gate_graphql_t.Pre_auto_judge_unavailable ->
+      "auto_judge_unavailable"
+  | Dashboard_gate_graphql_t.Pre_mode_state_invalid -> "mode_state_invalid"
+  | Dashboard_gate_graphql_t.Pre_start_reserved -> "start_reserved"
+
+let gate_exact_attempt_to_yojson = function
+  | Dashboard_gate_graphql_t.DashboardGateExactAttemptUnbound _ ->
+      `Assoc [ ("state", `String "unbound") ]
+  | Dashboard_gate_graphql_t.DashboardGateExactAttemptBound b ->
+      let quarantine_cause =
+        match b.quarantine_cause with
+        | None -> `Null
+        | Some cause -> `String (gate_quarantine_cause_of_gql cause)
+      in
+      `Assoc
+        [
+          ("state", `String "bound");
+          ("approval_id", `String b.bound_approval_id);
+          ("input_hash", `String b.bound_input_hash);
+          ("sequence", `Int b.bound_sequence);
+          ("slot_id", `String b.slot_id);
+          ("call_id", `String b.call_id);
+          ("plan_fingerprint", `String b.plan_fingerprint);
+          ("request_body_sha256", `String b.request_body_sha256);
+          ("status", `String (gate_exact_status_of_gql b.bound_status));
+          ("quarantine_cause", quarantine_cause);
+        ]
+
+let gate_disposition_to_yojson = function
+  | Dashboard_gate_graphql_t.DashboardGateDispositionReady _ ->
+      `Assoc [ ("code", `String "ready") ]
+  | Dashboard_gate_graphql_t.DashboardGateDispositionInFlight _ ->
+      `Assoc [ ("code", `String "in_flight") ]
+  | Dashboard_gate_graphql_t.DashboardGateDispositionIdentityUnbound d ->
+      `Assoc
+        [
+          ("code", `String "identity_unbound");
+          ("operator_detail", `String d.id_unbound_detail);
+        ]
+  | Dashboard_gate_graphql_t.DashboardGateDispositionPersistenceUncertain d ->
+      `Assoc
+        [
+          ("code", `String "persistence_uncertain");
+          ("operator_detail", `String d.persist_uncertain_detail);
+        ]
+  | Dashboard_gate_graphql_t.DashboardGateDispositionPreWorkerUnavailable d ->
+      `Assoc
+        [
+          ("code", `String "pre_worker_unavailable");
+          ("reason_code", `String (gate_pre_worker_code_of_gql d.reason_code));
+          ("operator_detail", `String d.pre_worker_detail);
+        ]
+  | Dashboard_gate_graphql_t.DashboardGateDispositionSettled _ ->
+      `Assoc [ ("code", `String "settled") ]
+
+let decode_gql_gate_mode_status = function
+  | Dashboard_gate_graphql_t.DashboardGateModeReady m ->
+      {
+        mode = gate_mode_of_gql m.ready_mode;
+        configured = m.ready_configured;
+        state = "ready";
+        read_error = None;
+      }
+  | Dashboard_gate_graphql_t.DashboardGateModeUnavailable m ->
+      {
+        mode = gate_mode_of_gql m.unavail_mode;
+        configured = m.unavail_configured;
+        state = "unavailable";
+        read_error = gql_gate_nonblank_opt m.unavail_read_error;
+      }
+  | Dashboard_gate_graphql_t.DashboardGateModeInvalid m ->
+      {
+        mode = gate_mode_of_gql m.invalid_mode;
+        configured = m.invalid_configured;
+        state = "invalid";
+        read_error = gql_gate_nonblank_opt m.invalid_read_error;
+      }
+
+let decode_gql_judge_lane = function
+  | Dashboard_gate_graphql_t.DashboardGateJudgeLaneAvailable lane ->
+      let* lane_id =
+        gql_gate_require_nonblank ~field:"judgeLane.laneId" lane.avail_lane_id
+      in
+      Ok (Judge_lane_available { lane_id; slots = lane.slots })
+  | Dashboard_gate_graphql_t.DashboardGateJudgeLaneUnavailable lane ->
+      let* lane_id =
+        gql_gate_require_nonblank ~field:"judgeLane.laneId" lane.unavail_lane_id
+      in
+      let reason =
+        Option.value (gql_gate_nonblank_opt lane.unavail_reason)
+          ~default:"unavailable"
       in
       Ok (Judge_lane_unavailable { lane_id; reason })
-  | other -> Error (Printf.sprintf "unknown judge_lane status %S" other)
 
-let decode_hitl_status json =
-  let* gm_obj = required_object_field json "gate_mode" in
-  let* gate_mode = decode_gate_mode_status gm_obj in
-  let* egm_obj = required_object_field json "external_gate_mode" in
-  let* external_gate_mode = decode_gate_mode_status egm_obj in
-  let* jl_obj = required_object_field json "judge_lane" in
-  let* judge_lane = decode_judge_lane_status jl_obj in
-  Ok { gate_mode; external_gate_mode; judge_lane }
+let decode_gql_gate_pending
+    (p : Dashboard_gate_graphql_t.dashboard_gate_pending_approval) =
+  let* id =
+    gql_gate_require_nonblank ~field:"approvalQueue.items[].approvalId"
+      p.pending_approval_id
+  in
+  let* keeper =
+    gql_gate_require_nonblank ~field:"approvalQueue.items[].keeperName"
+      p.pending_keeper_name
+  in
+  let* tool_name =
+    gql_gate_require_nonblank ~field:"approvalQueue.items[].toolName"
+      p.pending_tool_name
+  in
+  let* waiting_sec =
+    gql_gate_require_finite ~field:"approvalQueue.items[].waitingSec"
+      p.waiting_sec
+  in
+  let pending =
+    {
+      id;
+      keeper;
+      tool_name;
+      input_preview = gql_gate_nonblank_opt p.input_preview;
+      waiting_s = Some waiting_sec;
+      phase = gate_phase_of_gql p.phase;
+    }
+  in
+  let retry_meta =
+    match gql_gate_nonblank_opt p.pending_input_hash with
+    | Some input_hash when p.pending_sequence > 0 ->
+        let summary_text, summary_judgment =
+          match p.summary_status with
+          | Dashboard_gate_graphql_t.DashboardGateSummaryAvailable s ->
+              ( gql_gate_nonblank_opt s.summary.context_summary,
+                Some (gate_advisory_judgment_of_gql s.summary.judgment) )
+          | Dashboard_gate_graphql_t.DashboardGateSummaryFailed f ->
+              (gql_gate_nonblank_opt f.summary_failed_reason, None)
+          | Dashboard_gate_graphql_t.DashboardGateSummaryNotRequested _
+          | Dashboard_gate_graphql_t.DashboardGateSummaryPending _ ->
+              (None, None)
+        in
+        Some
+          {
+            id;
+            input_hash;
+            sequence = p.pending_sequence;
+            exact_attempt = gate_exact_attempt_to_yojson p.exact_attempt;
+            summary_attempt_disposition =
+              gate_disposition_to_yojson p.summary_attempt_disposition;
+            summary_text;
+            summary_judgment;
+          }
+    | Some _ | None -> None
+  in
+  Ok (pending, retry_meta)
 
-let decode_gate_retry_meta_opt json =
-  match optional_nonblank_string json "id" with
-  | Error _ | Ok None -> None
-  | Ok (Some id) -> (
-      match optional_nonblank_string json "input_hash" with
-      | Error _ | Ok None -> None
-      | Ok (Some input_hash) -> (
-          match optional_int_field json "sequence" with
-          | Error _ | Ok None -> None
-          | Ok (Some sequence)
-            when sequence > 0
-                 && has_field json "exact_attempt"
-                 && has_field json "summary_attempt_disposition" ->
-              let exact_attempt = member "exact_attempt" json in
-              let summary_attempt_disposition =
-                member "summary_attempt_disposition" json
-              in
-              let summary_text, summary_judgment =
-                match member "summary_status" json with
-                | `Assoc _ as st -> (
-                    match optional_object_field st "summary" with
-                    | Ok (Some s) ->
-                        let txt =
-                          match optional_nonblank_string s "context_summary" with
-                          | Ok v -> v
-                          | Error _ -> None
-                        in
-                        let jdg =
-                          match optional_nonblank_string s "judgment" with
-                          | Ok v -> v
-                          | Error _ -> None
-                        in
-                        (txt, jdg)
-                    | Ok None | Error _ -> (
-                        let r =
-                          match optional_nonblank_string st "reason" with
-                          | Ok v -> v
-                          | Error _ -> None
-                        in
-                        (r, None)))
-                | `String _
-                | `Null
-                | `Bool _
-                | `Int _
-                | `Intlit _
-                | `Float _
-                | `List _ ->
-                    (None, None)
-              in
-              Some
-                {
-                  id;
-                  input_hash;
-                  sequence;
-                  exact_attempt;
-                  summary_attempt_disposition;
-                  summary_text;
-                  summary_judgment;
-                }
-          | Ok (Some _) -> None))
-
-let decode_gate_rule json =
-  let* id = required_nonblank_string json "id" in
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  let* tool_name = required_nonblank_string json "tool_name" in
+let decode_gql_gate_rule
+    (r : Dashboard_gate_graphql_t.dashboard_gate_approval_rule) =
+  let* id =
+    gql_gate_require_nonblank ~field:"approvalRules.rules[].ruleId" r.rule_id
+  in
+  let* keeper_name =
+    gql_gate_require_nonblank ~field:"approvalRules.rules[].keeperName"
+      r.rule_keeper_name
+  in
+  let* tool_name =
+    gql_gate_require_nonblank ~field:"approvalRules.rules[].toolName"
+      r.rule_tool_name
+  in
   let* request_fingerprint =
-    required_nonblank_string json "request_fingerprint"
+    gql_gate_require_nonblank
+      ~field:"approvalRules.rules[].requestFingerprint" r.request_fingerprint
   in
-  let* created_at = required_finite_float json "created_at" in
-  let* created_by = optional_nonblank_string json "created_by" in
-  let* source_approval_id =
-    optional_nonblank_string json "source_approval_id"
+  let* created_at =
+    gql_gate_require_finite ~field:"approvalRules.rules[].createdAt"
+      r.created_at
   in
-  let* expires_at = optional_finite_float json "expires_at" in
+  let* expires_at =
+    match r.expires_at with
+    | None -> Ok None
+    | Some v ->
+        let* f =
+          gql_gate_require_finite ~field:"approvalRules.rules[].expiresAt" v
+        in
+        Ok (Some f)
+  in
   Ok
     {
       id;
@@ -3748,8 +3863,9 @@ let decode_gate_rule json =
       tool_name;
       request_fingerprint;
       created_at;
-      created_by;
-      source_approval_id;
+      created_by = Option.bind r.created_by gql_gate_nonblank_opt;
+      source_approval_id =
+        Option.bind r.source_approval_id gql_gate_nonblank_opt;
       expires_at;
     }
 
@@ -3763,28 +3879,37 @@ let classify_gate_decision (r : gate_resolved_row) =
   | "approve" | "approved" | "allow" -> Gate_approved
   | other -> Gate_rejected_or_other other
 
-let decode_gate_resolved_row json =
-  let* id = required_nonblank_string json "id" in
-  let* event = required_nonblank_string json "event" in
+let decode_gql_gate_resolved
+    (r : Dashboard_gate_graphql_t.dashboard_gate_resolved_approval) =
+  let* id =
+    gql_gate_require_nonblank ~field:"recentResolved.items[].approvalId"
+      r.resolved_approval_id
+  in
+  let* event =
+    gql_gate_require_nonblank ~field:"recentResolved.items[].event" r.event
+  in
   let* keeper =
-    if has_field json "keeper" then required_nonblank_string json "keeper"
-    else required_nonblank_string json "keeper_name"
+    gql_gate_require_nonblank ~field:"recentResolved.items[].keeperName"
+      r.resolved_keeper_name
   in
   let* tool =
-    if has_field json "tool" then required_nonblank_string json "tool"
-    else required_nonblank_string json "tool_name"
+    gql_gate_require_nonblank ~field:"recentResolved.items[].toolName"
+      r.resolved_tool_name
   in
-  let* decision = required_string_field json "decision" in
-  let* decision_kind = optional_nonblank_string json "decision_kind" in
-  let* decision_reason = optional_nonblank_string json "decision_reason" in
-  let* decision_source = optional_nonblank_string json "decision_source" in
-  let* authorization_source =
-    optional_nonblank_string json "authorization_source"
-  in
-  let* actor = optional_nonblank_string json "actor" in
   let* ts =
-    if has_field json "ts" then required_finite_float json "ts"
-    else required_finite_float json "resolved_at"
+    gql_gate_require_finite ~field:"recentResolved.items[].resolvedAt"
+      r.resolved_at
+  in
+  let decision_kind =
+    match r.decision_kind with
+    | Dashboard_gate_graphql_t.Decision_approve -> Some "approve"
+    | Dashboard_gate_graphql_t.Decision_reject -> Some "reject"
+  in
+  let decision_source =
+    match r.decision_source with
+    | Dashboard_gate_graphql_t.Source_always_allowed -> Some "always_allowed"
+    | Dashboard_gate_graphql_t.Source_auto_judge -> Some "auto_judge"
+    | Dashboard_gate_graphql_t.Source_human_operator -> Some "human_operator"
   in
   Ok
     {
@@ -3792,83 +3917,91 @@ let decode_gate_resolved_row json =
       event;
       keeper;
       tool;
-      decision;
+      decision = r.decision;
       decision_kind;
-      decision_reason;
+      decision_reason = Option.bind r.decision_reason gql_gate_nonblank_opt;
       decision_source;
-      authorization_source;
-      actor;
+      authorization_source = None;
+      actor = Option.bind r.actor gql_gate_nonblank_opt;
       ts;
     }
 
 let decode_gate_snapshot json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* generated_at = optional_nonblank_string body "generated_at" in
-  let* queue_state = required_object_field body "approval_queue_state" in
-  let* qstate = required_nonblank_string queue_state "state" in
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Dashboard_gate_graphql_t.query_root) =
+    try
+      Ok
+        (Dashboard_gate_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("dashboardGate GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("dashboardGate GraphQL JSON error: " ^ msg)
+  in
+  let gate = root.Dashboard_gate_graphql_t.dashboard_gate in
+  let generated_at = gql_gate_nonblank_opt gate.generated_at in
   let* pending, retry_meta, pending_error =
-    match qstate with
-    | "ready" ->
-        let* items = required_list_field body "approval_queue" in
-        let* pend = decode_list "approval_queue" decode_gate_pending items in
-        let meta = List.filter_map decode_gate_retry_meta_opt items in
+    match gate.approval_queue with
+    | Dashboard_gate_graphql_t.DashboardGateApprovalQueueReady ready ->
+        let* decoded =
+          decode_list "dashboardGate.approvalQueue.items"
+            decode_gql_gate_pending ready.queue_items
+        in
+        let pend = List.map fst decoded in
+        let meta = List.filter_map snd decoded in
         Ok (pend, meta, None)
-    | "unavailable" ->
-        let* title = required_nonblank_string queue_state "title" in
-        let* detail = required_nonblank_string queue_state "operator_detail" in
+    | Dashboard_gate_graphql_t.DashboardGateApprovalQueueUnavailable unavail ->
+        let* title =
+          gql_gate_require_nonblank ~field:"approvalQueue.title"
+            unavail.queue_title
+        in
+        let* detail =
+          gql_gate_require_nonblank ~field:"approvalQueue.operatorDetail"
+            unavail.queue_operator_detail
+        in
         Ok ([], [], Some (title ^ ": " ^ detail))
-    | other -> Error (Printf.sprintf "unknown approval_queue_state %S" other)
   in
   let* rules, rules_error =
-    if not (has_field body "approval_rules_state") then Ok ([], None)
-    else
-      let* rstate_obj = required_object_field body "approval_rules_state" in
-      let* rstate = required_nonblank_string rstate_obj "state" in
-      match rstate with
-      | "ready" ->
-          let* items = optional_list_field body "approval_rules" in
-          let* rs = decode_list "approval_rules" decode_gate_rule items in
-          Ok (rs, None)
-      | "unavailable" ->
-          let* err = optional_nonblank_string rstate_obj "error" in
-          Ok ([], Some (Option.value err ~default:"rules store unavailable"))
-      | other ->
-          Error (Printf.sprintf "unknown approval_rules_state %S" other)
+    match gate.approval_rules with
+    | Dashboard_gate_graphql_t.DashboardGateApprovalRulesReady ready ->
+        let* rs =
+          decode_list "dashboardGate.approvalRules.rules" decode_gql_gate_rule
+            ready.rules
+        in
+        Ok (rs, None)
+    | Dashboard_gate_graphql_t.DashboardGateApprovalRulesUnavailable unavail ->
+        let err =
+          Option.value (gql_gate_nonblank_opt unavail.rules_error)
+            ~default:"rules store unavailable"
+        in
+        Ok ([], Some err)
   in
-  let* recent_resolved, recent_resolved_error =
-    if not (has_field body "recent_resolved_state") then Ok ([], None)
-    else
-      let* hstate_obj = required_object_field body "recent_resolved_state" in
-      let* hstate = required_nonblank_string hstate_obj "state" in
-      match hstate with
-      | "ready" ->
-          let* items = optional_list_field body "recent_resolved" in
-          let* rows =
-            decode_list "recent_resolved" decode_gate_resolved_row items
-          in
-          Ok (rows, None)
-      | "unavailable" ->
-          let* err = optional_nonblank_string hstate_obj "error" in
-          Ok ([], Some (Option.value err ~default:"audit store unavailable"))
-      | other ->
-          Error (Printf.sprintf "unknown recent_resolved_state %S" other)
+  let* recent_resolved, recent_resolved_error, recent_resolved_partial =
+    match gate.recent_resolved with
+    | Dashboard_gate_graphql_t.DashboardGateRecentResolvedReady ready ->
+        let* rows =
+          decode_list "dashboardGate.recentResolved.items"
+            decode_gql_gate_resolved ready.resolved_items
+        in
+        let partial = ready.page.truncated || ready.page.scan_exhausted in
+        Ok (rows, None, partial)
+    | Dashboard_gate_graphql_t.DashboardGateRecentResolvedUnavailable unavail ->
+        let err =
+          Option.value (gql_gate_nonblank_opt unavail.resolved_error)
+            ~default:"audit store unavailable"
+        in
+        Ok ([], Some err, false)
   in
-  let* hitl =
-    match optional_object_field body "hitl" with
-    | Error _ as err -> err
-    | Ok None -> Ok None
-    | Ok (Some h) ->
-        let* decoded = decode_hitl_status h in
-        Ok (Some decoded)
-  in
-  let* recent_resolved_partial =
-    match optional_object_field body "recent_resolved_page" with
-    | Error _ as err -> err
-    | Ok None -> Ok false
-    | Ok (Some page) ->
-        let* truncated = optional_bool_field page "truncated" in
-        let* scan_exhausted = optional_bool_field page "scan_exhausted" in
-        Ok (truncated = Some true || scan_exhausted = Some true)
+  let* judge_lane = decode_gql_judge_lane gate.hitl.judge_lane in
+  let hitl =
+    Some
+      {
+        gate_mode = decode_gql_gate_mode_status gate.hitl.gate_mode;
+        external_gate_mode =
+          decode_gql_gate_mode_status gate.hitl.external_gate_mode;
+        judge_lane;
+      }
   in
   Ok
     {

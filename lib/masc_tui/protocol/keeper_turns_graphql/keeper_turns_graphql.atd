@@ -1,0 +1,148 @@
+(* TUI read model for GraphQL [Query.keeperTurns].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_turns_graphql_query.ml] and
+   [keeper_turns_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type keeper_turn_lane = [
+  | Lane_autonomous <json name="AUTONOMOUS">
+  | Lane_chat_operation <json name="CHAT_OPERATION">
+  | Lane_maintenance <json name="MAINTENANCE">
+] <ocaml repr="classic">
+
+type keeper_turn_activity = [
+  | Act_preparing <json name="PREPARING">
+  | Act_awaiting_response <json name="AWAITING_RESPONSE">
+  | Act_receiving_response <json name="RECEIVING_RESPONSE">
+  | Act_tool_observed <json name="TOOL_OBSERVED">
+  | Act_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type keeper_turn_response_channel = [
+  | Chan_no_content <json name="NO_CONTENT">
+  | Chan_prefill <json name="PREFILL">
+  | Chan_thinking <json name="THINKING">
+  | Chan_text <json name="TEXT">
+] <ocaml repr="classic">
+
+type keeper_turn_tool_stage = [
+  | Stage_requested <json name="REQUESTED">
+  | Stage_executing <json name="EXECUTING">
+] <ocaml repr="classic">
+
+type keeper_turn_preparation_phase = [
+  | Phase_task <json name="TASK">
+  | Phase_world <json name="WORLD">
+  | Phase_context <json name="CONTEXT">
+  | Phase_prompt <json name="PROMPT">
+  | Phase_tools <json name="TOOLS">
+  | Phase_skills <json name="SKILLS">
+  | Phase_lane_inputs <json name="LANE_INPUTS">
+  | Phase_workspace_memory <json name="WORKSPACE_MEMORY">
+  | Phase_wiki <json name="WIKI">
+] <ocaml repr="classic">
+
+type keeper_turn_preparation_state = [
+  | State_active <json name="ACTIVE">
+  | State_prepared <json name="PREPARED">
+  | State_rejected <json name="REJECTED">
+  | State_raised <json name="RAISED">
+  | State_cancelled <json name="CANCELLED">
+] <ocaml repr="classic">
+
+type keeper_turn_prefill_progress = {
+  processed_tokens <json name="processedTokens"> : int;
+  total_tokens <json name="totalTokens"> : int;
+}
+
+type keeper_turn_open_response = {
+  resp_channel <json name="channel"> : keeper_turn_response_channel;
+  resp_prefill <json name="prefill"> : keeper_turn_prefill_progress nullable;
+  resp_started_at_unix <json name="startedAtUnix"> : float;
+  resp_since_unix <json name="sinceUnix"> : float;
+}
+
+type keeper_turn_tool_cohort = {
+  batch_index <json name="batchIndex"> : int;
+  batch_size <json name="batchSize"> : int;
+  concurrent : bool;
+}
+
+type keeper_turn_open_tool = {
+  tool_use_id <json name="toolUseId"> : string nullable;
+  tool_name <json name="name"> : string;
+  tool_stage <json name="stage"> : keeper_turn_tool_stage;
+  tool_started_at_unix <json name="startedAtUnix"> : float;
+  tool_since_unix <json name="sinceUnix"> : float;
+  tool_cohort <json name="cohort"> : keeper_turn_tool_cohort nullable;
+  tool_reach <json name="reach"> : string nullable;
+}
+
+type keeper_turn_open_activity = [
+  | KeeperTurnOpenResponse <json name="KeeperTurnOpenResponse"> of keeper_turn_open_response
+  | KeeperTurnOpenTool <json name="KeeperTurnOpenTool"> of keeper_turn_open_tool
+] <ocaml repr="classic">
+
+type keeper_turn_preparation = {
+  prep_phase <json name="phase"> : keeper_turn_preparation_phase;
+  prep_started_at_unix <json name="startedAtUnix"> : float;
+  prep_state <json name="state"> : keeper_turn_preparation_state;
+}
+
+type keeper_turn_work_context = {
+  work_task_id <json name="taskId"> : string nullable;
+  start_reasons <json name="startReasons"> : string list;
+}
+
+type keeper_turn_preview = {
+  status_text <json name="statusText"> : string;
+  activity : keeper_turn_activity;
+  open_activities <json name="openActivities"> : keeper_turn_open_activity list;
+  text_tail <json name="textTail"> : string;
+  last_tool <json name="lastTool"> : string nullable;
+  last_failure <json name="lastFailure"> : string nullable;
+  updated_at_unix <json name="updatedAtUnix"> : float;
+  revision : int;
+  preparation : keeper_turn_preparation nullable;
+  work_context <json name="workContext"> : keeper_turn_work_context nullable;
+}
+
+type keeper_active_turn = {
+  lane : keeper_turn_lane;
+  turn_ref <json name="turnRef"> : string nullable;
+  started_at_unix <json name="startedAtUnix"> : float;
+  interrupt_token <json name="interruptToken"> : string;
+  preview_observed_through <json name="previewObservedThrough"> : int;
+  preview : keeper_turn_preview nullable;
+}
+
+type keeper_turn_ready = {
+  ready_keeper_name <json name="keeperName"> : string;
+  chat_control_token <json name="chatControlToken"> : string;
+  turn : keeper_active_turn nullable;
+}
+
+type keeper_turn_unavailable = {
+  unavail_keeper_name <json name="keeperName"> : string;
+  detail : string;
+}
+
+type keeper_turn_entry = [
+  | KeeperTurnReady <json name="KeeperTurnReady"> of keeper_turn_ready
+  | KeeperTurnUnavailable <json name="KeeperTurnUnavailable"> of keeper_turn_unavailable
+] <ocaml repr="classic">
+
+type keeper_turns_snapshot = {
+  observer_instance_id <json name="observerInstanceId"> : string;
+  keepers : keeper_turn_entry list;
+}
+
+type query_root = {
+  keeper_turns <json name="keeperTurns"> : keeper_turns_snapshot;
+}

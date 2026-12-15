@@ -1,0 +1,44 @@
+(* TUI read model for GraphQL [Query.publishedArtifacts].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [published_artifacts_graphql_query.ml] and
+   [published_artifacts_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type published_artifact_blob = {
+  sha256 : string;
+  bytes : int;
+  mime : string;
+}
+
+type published_artifact_summary = {
+  artifact_id <json name="artifactId"> : string;
+  revision : int;
+  title : string;
+  summary : string;
+  author : string;
+  created_at <json name="createdAt"> : string;
+  body : published_artifact_blob;
+}
+
+type published_artifacts_listing = {
+  artifacts : published_artifact_summary list;
+}
+
+type published_artifacts_unavailable = {
+  message : string;
+}
+
+type published_artifacts_result = [
+  | PublishedArtifactsListing <json name="PublishedArtifactsListing"> of published_artifacts_listing
+  | PublishedArtifactsUnavailable <json name="PublishedArtifactsUnavailable"> of published_artifacts_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  published_artifacts <json name="publishedArtifacts"> : published_artifacts_result;
+}

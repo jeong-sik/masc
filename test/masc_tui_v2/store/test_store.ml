@@ -2273,7 +2273,8 @@ let test_verifier_regressions () =
        Alcotest.fail "EOF must not publish a checkpoint as the answer");
 
   (* P1-5: Live server routes + Goal confirmation strip dives instead of fabricating *)
-  Alcotest.(check string) "Get_artifacts path" "/api/v1/published-artifacts"
+  Alcotest.(check string) "Get_artifacts path"
+    Masc_tui_protocol.Wire_knowledge.published_artifacts_path
     (Cmd.get_request_path (Cmd.Get_artifacts { generation = 0 }));
   Alcotest.(check string) "Post_gate_resolution path"
     "/api/v1/dashboard/gate/resolve"

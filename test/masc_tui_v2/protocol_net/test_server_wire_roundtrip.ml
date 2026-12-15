@@ -1181,13 +1181,69 @@ let test_lane_run_statuses_roundtrip () =
             "a task review names its task" (Some "task-9") r.subject_id
       | None -> Alcotest.fail "task review row missing"
 
-(* GET /api/v1/dashboard/gate: Dashboard_gate.dashboard_json sends a null
-   approval_queue beside the unavailable state when the queue store cannot be
-   read. The TUI must report the failure instead of an empty queue. *)
+(* Query.dashboardGate: GraphQL returns a typed approvalQueue union (ready or
+   unavailable) when the queue store cannot be read. The TUI must report the
+   failure instead of an empty queue. *)
 let test_gate_queue_state_roundtrip () =
   let module Queue_result = Masc.Keeper_approval_queue_result in
-  let gate ~queue ~state =
-    `Assoc [ ("approval_queue", queue); ("approval_queue_state", state) ]
+  let gate approval_queue =
+    `Assoc
+      [
+        ( "data",
+          `Assoc
+            [
+              ( "dashboardGate",
+                `Assoc
+                  [
+                    ("generatedAt", `String "2026-11-24T09:00:00Z");
+                    ("approvalQueue", approval_queue);
+                    ( "approvalRules",
+                      `Assoc
+                        [
+                          ("__typename", `String "DashboardGateApprovalRulesReady");
+                          ("rules", `List []);
+                        ] );
+                    ( "recentResolved",
+                      `Assoc
+                        [
+                          ("__typename", `String "DashboardGateRecentResolvedReady");
+                          ("items", `List []);
+                          ( "page",
+                            `Assoc
+                              [
+                                ("truncated", `Bool false);
+                                ("scanExhausted", `Bool false);
+                              ] );
+                        ] );
+                    ( "hitl",
+                      `Assoc
+                        [
+                          ( "gateMode",
+                            `Assoc
+                              [
+                                ("__typename", `String "DashboardGateModeReady");
+                                ("mode", `String "MANUAL");
+                                ("configured", `Bool false);
+                              ] );
+                          ( "externalGateMode",
+                            `Assoc
+                              [
+                                ("__typename", `String "DashboardGateModeReady");
+                                ("mode", `String "MANUAL");
+                                ("configured", `Bool false);
+                              ] );
+                          ( "judgeLane",
+                            `Assoc
+                              [
+                                ( "__typename",
+                                  `String "DashboardGateJudgeLaneUnavailable" );
+                                ("laneId", `String "exact/hitl_summary");
+                                ("reason", `String "not configured");
+                              ] );
+                        ] );
+                  ] );
+            ] );
+      ]
   in
   let decode json =
     match Wire_work.decode_gate_snapshot json with
@@ -1195,16 +1251,25 @@ let test_gate_queue_state_roundtrip () =
     | Error error -> Alcotest.fail ("gate snapshot decode failed: " ^ error)
   in
   let ready =
-    decode (gate ~queue:(`List []) ~state:Queue_result.approval_queue_ready_state_json)
+    decode
+      (gate
+         (`Assoc
+            [
+              ("__typename", `String "DashboardGateApprovalQueueReady");
+              ("items", `List []);
+            ]))
   in
   Alcotest.(check int) "ready queue has no rows" 0 (List.length ready.pending);
   Alcotest.(check (option string)) "ready queue has no error" None ready.pending_error;
   let unavailable =
     decode
-      (gate ~queue:`Null
-         ~state:
-           (Queue_result.approval_queue_unavailable_state_json
-              { Queue_result.path = "/srv/masc/.masc/approvals"; reason = "corrupt" }))
+      (gate
+         (`Assoc
+            [
+              ("__typename", `String "DashboardGateApprovalQueueUnavailable");
+              ("title", `String Queue_result.approval_queue_unavailable_title);
+              ("operatorDetail", `String "approvals: corrupt");
+            ]))
   in
   match unavailable.pending_error with
   | Some reason ->
@@ -1459,9 +1524,35 @@ let test_published_artifact_roundtrip () =
   let response =
     `Assoc
       [
-        ( "artifacts",
-          `List [ Masc.Published_artifact.list_summary_to_json ~id revision ] );
-        ("diagnostics", `List []);
+        ( "data",
+          `Assoc
+            [
+              ( "publishedArtifacts",
+                `Assoc
+                  [
+                    ("__typename", `String "PublishedArtifactsListing");
+                    ( "artifacts",
+                      `List
+                        [
+                          `Assoc
+                            [
+                              ("artifactId", `String id);
+                              ("revision", `Int revision.revision);
+                              ("title", `String revision.title);
+                              ("summary", `String revision.summary);
+                              ("author", `String revision.author);
+                              ("createdAt", `String revision.created_at);
+                              ( "body",
+                                `Assoc
+                                  [
+                                    ("sha256", `String revision.body.sha256);
+                                    ("bytes", `Int revision.body.bytes);
+                                    ("mime", `String revision.body.mime);
+                                  ] );
+                            ];
+                        ] );
+                  ] );
+            ] );
       ]
   in
   match Wire_knowledge.decode_artifacts_list response with
@@ -3129,10 +3220,120 @@ let test_live_chat_stream_ownership_roundtrip () =
       (admitted_reply events) (tui_live_stream_reply events)
   done
 
-(* GET /api/v1/keepers/turns: Keeper_turn_preview.to_json and
-   Keeper_owner.turn_lane_to_string round-trip cleanly into Wire_fleet.active_turn. *)
+(* Query.keeperTurns: Keeper_turn_preview and Keeper_owner.turn_lane projected
+   through GraphQL round-trip cleanly into Wire_fleet.active_turn. *)
 let test_keeper_turns_preview_roundtrip () =
   let module Preview = Masc.Keeper_turn_preview in
+  let gql_lane = function
+    | Masc.Keeper_owner.Autonomous -> "AUTONOMOUS"
+    | Masc.Keeper_owner.Chat_operation -> "CHAT_OPERATION"
+    | Masc.Keeper_owner.Maintenance -> "MAINTENANCE"
+  in
+  let gql_activity = function
+    | Preview.Preparing -> "PREPARING"
+    | Preview.Awaiting_response -> "AWAITING_RESPONSE"
+    | Preview.Receiving_response -> "RECEIVING_RESPONSE"
+    | Preview.Tool_observed -> "TOOL_OBSERVED"
+    | Preview.Failed -> "FAILED"
+  in
+  let gql_prep_phase = function
+    | Preview.Task_preparation -> "TASK"
+    | Preview.World_preparation -> "WORLD"
+    | Preview.Context_preparation -> "CONTEXT"
+    | Preview.Prompt_preparation -> "PROMPT"
+    | Preview.Tool_preparation -> "TOOLS"
+    | Preview.Skill_preparation -> "SKILLS"
+    | Preview.Lane_inputs_preparation -> "LANE_INPUTS"
+    | Preview.Workspace_memory_preparation -> "WORKSPACE_MEMORY"
+    | Preview.Wiki_preparation -> "WIKI"
+  in
+  let gql_prep_state = function
+    | Preview.Preparation_active -> "ACTIVE"
+    | Preview.Preparation_finished { outcome = Preview.Prepared; _ } -> "PREPARED"
+    | Preview.Preparation_finished { outcome = Preview.Rejected; _ } -> "REJECTED"
+    | Preview.Preparation_finished { outcome = Preview.Raised; _ } -> "RAISED"
+    | Preview.Preparation_finished { outcome = Preview.Cancelled; _ } -> "CANCELLED"
+  in
+  let gql_open_activity = function
+    | Preview.Response_open r ->
+        let channel, prefill =
+          match r.channel with
+          | Preview.No_content -> ("NO_CONTENT", `Null)
+          | Preview.Prefill { processed_tokens; total_tokens; _ } ->
+              ( "PREFILL",
+                `Assoc
+                  [
+                    ("processedTokens", `Int processed_tokens);
+                    ("totalTokens", `Int total_tokens);
+                  ] )
+          | Preview.Thinking -> ("THINKING", `Null)
+          | Preview.Text -> ("TEXT", `Null)
+        in
+        `Assoc
+          [
+            ("__typename", `String "KeeperTurnOpenResponse");
+            ("channel", `String channel);
+            ("prefill", prefill);
+            ("startedAtUnix", `Float r.started_at);
+            ("sinceUnix", `Float r.since);
+          ]
+    | Preview.Tool_open t ->
+        let stage =
+          match t.stage with
+          | Preview.Tool_requested -> "REQUESTED"
+          | Preview.Tool_executing -> "EXECUTING"
+        in
+        let opt_str = function Some s -> `String s | None -> `Null in
+        `Assoc
+          [
+            ("__typename", `String "KeeperTurnOpenTool");
+            ("toolUseId", opt_str t.tool_use_id);
+            ("name", `String t.tool_name);
+            ("stage", `String stage);
+            ("startedAtUnix", `Float t.started_at);
+            ("sinceUnix", `Float t.since);
+            ("cohort", `Null);
+            ("reach", opt_str (Option.map Masc.Keeper_tool_reach.to_wire t.reach));
+          ]
+  in
+  let gql_preview (p : Preview.t) =
+    let opt_str = function Some s -> `String s | None -> `Null in
+    let prep =
+      match p.preparation with
+      | None -> `Null
+      | Some pr ->
+          `Assoc
+            [
+              ("phase", `String (gql_prep_phase pr.phase));
+              ("startedAtUnix", `Float pr.started_at);
+              ("state", `String (gql_prep_state pr.state));
+            ]
+    in
+    let work =
+      match p.work_context with
+      | None -> `Null
+      | Some w ->
+          `Assoc
+            [
+              ("taskId", opt_str w.task_id);
+              ( "startReasons",
+                `List (List.map (fun s -> `String s) w.start_reasons) );
+            ]
+    in
+    `Assoc
+      [
+        ("statusText", `String (Preview.status_text p));
+        ("activity", `String (gql_activity p.activity));
+        ("openActivities", `List (List.map gql_open_activity p.open_activities));
+        ("textTail", `String p.text_tail);
+        ("lastTool", opt_str p.last_tool);
+        ("lastFailure", opt_str p.last_failure);
+        ("updatedAtUnix", `Float p.updated_at);
+        ("revision", `Int p.revision);
+        ("preparation", prep);
+        ("workContext", work);
+      ]
+  in
   let writer =
     Preview.reset ~base_path:"/tmp/wire-rt" ~keeper_name:"roundtrip-keeper"
       ~execution_scope:None ~turn_ref:None ~now:1795503000.0
@@ -3160,47 +3361,57 @@ let test_keeper_turns_preview_roundtrip () =
   let envelope =
     `Assoc
       [
-        ("schema", `String "masc.keeper_turns.v1");
-        ( "keepers"
-        , `List
+        ( "data",
+          `Assoc
             [
-              `Assoc
-                [
-                  ("status", `String "ok");
-                  ("keeper_name", `String "roundtrip-keeper");
-                  ("chat_control_token", `String "ctrl-rt-1");
-                  ( "turn"
-                  , `Assoc
-                      [
-                        ( "lane"
-                        , `String
-                            (Masc.Keeper_owner.turn_lane_to_string
-                               Masc.Keeper_owner.Autonomous) );
-                        ("turn_ref", `String "trace-rt#42");
-                        ("started_at_unix", `Float 1795503000.0);
-                        ("interrupt_token", `String "itok-rt-1");
-                        ("preview_observed_through", `Int snap_stream.revision);
-                        ("preview", Preview.to_json snap_stream);
-                      ] );
-                ];
-              `Assoc
-                [
-                  ("status", `String "ok");
-                  ("keeper_name", `String "roundtrip-prep");
-                  ("chat_control_token", `String "ctrl-rt-2");
-                  ( "turn"
-                  , `Assoc
-                      [
-                        ( "lane"
-                        , `String
-                            (Masc.Keeper_owner.turn_lane_to_string
-                               Masc.Keeper_owner.Chat_operation) );
-                        ("turn_ref", `Null);
-                        ("started_at_unix", `Float 1795503010.0);
-                        ("interrupt_token", `String "itok-rt-2");
-                        ("preview", Preview.to_json prep_snap);
-                      ] );
-                ];
+              ( "keeperTurns",
+                `Assoc
+                  [
+                    ("observerInstanceId", `String "obs-rt-1");
+                    ( "keepers",
+                      `List
+                        [
+                          `Assoc
+                            [
+                              ("__typename", `String "KeeperTurnReady");
+                              ("keeperName", `String "roundtrip-keeper");
+                              ("chatControlToken", `String "ctrl-rt-1");
+                              ( "turn",
+                                `Assoc
+                                  [
+                                    ( "lane",
+                                      `String
+                                        (gql_lane Masc.Keeper_owner.Autonomous) );
+                                    ("turnRef", `String "trace-rt#42");
+                                    ("startedAtUnix", `Float 1795503000.0);
+                                    ("interruptToken", `String "itok-rt-1");
+                                    ( "previewObservedThrough",
+                                      `Int snap_stream.revision );
+                                    ("preview", gql_preview snap_stream);
+                                  ] );
+                            ];
+                          `Assoc
+                            [
+                              ("__typename", `String "KeeperTurnReady");
+                              ("keeperName", `String "roundtrip-prep");
+                              ("chatControlToken", `String "ctrl-rt-2");
+                              ( "turn",
+                                `Assoc
+                                  [
+                                    ( "lane",
+                                      `String
+                                        (gql_lane Masc.Keeper_owner.Chat_operation)
+                                    );
+                                    ("turnRef", `Null);
+                                    ("startedAtUnix", `Float 1795503010.0);
+                                    ("interruptToken", `String "itok-rt-2");
+                                    ( "previewObservedThrough",
+                                      `Int prep_snap.revision );
+                                    ("preview", gql_preview prep_snap);
+                                  ] );
+                            ];
+                        ] );
+                  ] );
             ] );
       ]
   in

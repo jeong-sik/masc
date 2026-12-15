@@ -6,7 +6,7 @@ let ( let* ) = Result.bind
 
 let dashboard_shell_path = Dashboard_shell_graphql_query.get_path
 let dashboard_keepers_path = "/api/v1/gate/keepers?detailed=true&fresh=true"
-let keepers_turns_path = "/api/v1/keepers/turns"
+let keepers_turns_path = Keeper_turns_graphql_query.get_path
 let fleet_stream_path = "/api/v1/stream/fleet"
 let keeper_chat_stream_path = "/api/v1/keepers/chat/stream"
 let keeper_turn_interrupt_path = "/api/v1/keepers/turn/interrupt"
@@ -1300,35 +1300,249 @@ let decode_active_turn json =
       preview;
     }
 
-let decode_keeper_turn_row json =
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  let* chat_control_token =
-    optional_nonblank_string json "chat_control_token"
-  in
-  let* status = required_nonblank_string json "status" in
-  match status with
-  | "unavailable" ->
-      let* detail = required_string_field json "detail" in
+let gql_nonblank_opt raw =
+  let trimmed = String.trim raw in
+  if String.equal trimmed "" then None else Some trimmed
+
+let gql_require_nonblank ~field raw =
+  match gql_nonblank_opt raw with
+  | Some v -> Ok v
+  | None -> Error (Printf.sprintf "field %S must not be blank" field)
+
+let gql_require_finite_float ~field v =
+  if Float.is_finite v then Ok v
+  else Error (Printf.sprintf "field %S must be a finite number" field)
+
+let turn_lane_of_gql = function
+  | Keeper_turns_graphql_t.Lane_autonomous -> Lane_proactive
+  | Keeper_turns_graphql_t.Lane_chat_operation -> Lane_chat
+  | Keeper_turns_graphql_t.Lane_maintenance -> Lane_maintenance
+
+let turn_activity_of_gql = function
+  | Keeper_turns_graphql_t.Act_preparing -> Preview_preparing
+  | Keeper_turns_graphql_t.Act_awaiting_response -> Preview_waiting
+  | Keeper_turns_graphql_t.Act_receiving_response -> Preview_streaming
+  | Keeper_turns_graphql_t.Act_tool_observed -> Preview_tool_observed
+  | Keeper_turns_graphql_t.Act_failed -> Preview_failed
+
+let turn_preparation_phase_of_gql = function
+  | Keeper_turns_graphql_t.Phase_task -> Prep_task
+  | Keeper_turns_graphql_t.Phase_world -> Prep_world
+  | Keeper_turns_graphql_t.Phase_context -> Prep_context
+  | Keeper_turns_graphql_t.Phase_prompt -> Prep_prompt
+  | Keeper_turns_graphql_t.Phase_tools -> Prep_tools
+  | Keeper_turns_graphql_t.Phase_skills -> Prep_skills
+  | Keeper_turns_graphql_t.Phase_lane_inputs -> Prep_lane_inputs
+  | Keeper_turns_graphql_t.Phase_workspace_memory -> Prep_workspace_memory
+  | Keeper_turns_graphql_t.Phase_wiki -> Prep_wiki
+
+let turn_preparation_state_of_gql = function
+  | Keeper_turns_graphql_t.State_active -> Prep_active
+  | Keeper_turns_graphql_t.State_prepared -> Prep_prepared
+  | Keeper_turns_graphql_t.State_rejected -> Prep_rejected
+  | Keeper_turns_graphql_t.State_raised -> Prep_raised
+  | Keeper_turns_graphql_t.State_cancelled -> Prep_cancelled
+
+let decode_gql_open_activity = function
+  | Keeper_turns_graphql_t.KeeperTurnOpenResponse r ->
+      let* started_at_unix =
+        gql_require_finite_float ~field:"startedAtUnix" r.resp_started_at_unix
+      in
+      let* since_unix =
+        gql_require_finite_float ~field:"sinceUnix" r.resp_since_unix
+      in
+      let* channel =
+        match (r.resp_channel, r.resp_prefill) with
+        | Keeper_turns_graphql_t.Chan_prefill, Some p ->
+            if
+              p.processed_tokens >= 0
+              && p.total_tokens > 0
+              && p.processed_tokens <= p.total_tokens
+            then
+              Ok
+                (Channel_prefill
+                   {
+                     processed_tokens = p.processed_tokens;
+                     total_tokens = p.total_tokens;
+                   })
+            else Error "invalid prompt prefill token counts"
+        | Keeper_turns_graphql_t.Chan_prefill, None ->
+            Error "prefill response channel requires prefill token counts"
+        | Keeper_turns_graphql_t.Chan_no_content, None -> Ok Channel_none
+        | Keeper_turns_graphql_t.Chan_thinking, None -> Ok Channel_thinking
+        | Keeper_turns_graphql_t.Chan_text, None -> Ok Channel_text
+        | ( ( Keeper_turns_graphql_t.Chan_no_content
+            | Keeper_turns_graphql_t.Chan_thinking
+            | Keeper_turns_graphql_t.Chan_text )
+          , Some _ ) ->
+            Error "prompt prefill requires the prefill response channel"
+      in
+      Ok (Open_response { channel; started_at_unix; since_unix })
+  | Keeper_turns_graphql_t.KeeperTurnOpenTool t ->
+      let* started_at_unix =
+        gql_require_finite_float ~field:"startedAtUnix" t.tool_started_at_unix
+      in
+      let* since_unix =
+        gql_require_finite_float ~field:"sinceUnix" t.tool_since_unix
+      in
+      let* name = gql_require_nonblank ~field:"name" t.tool_name in
+      let tool_use_id = Option.bind t.tool_use_id gql_nonblank_opt in
+      let stage =
+        match t.tool_stage with
+        | Keeper_turns_graphql_t.Stage_requested -> Tool_requested
+        | Keeper_turns_graphql_t.Stage_executing -> Tool_executing
+      in
+      let cohort =
+        Option.map
+          (fun (c : Keeper_turns_graphql_t.keeper_turn_tool_cohort) ->
+            {
+              batch_index = c.batch_index;
+              batch_size = c.batch_size;
+              concurrent = c.concurrent;
+            })
+          t.tool_cohort
+      in
+      let* reach =
+        match Option.bind t.tool_reach gql_nonblank_opt with
+        | None -> Ok None
+        | Some raw -> (
+            match turn_tool_reach_of_string raw with
+            | Some r -> Ok (Some r)
+            | None -> Error (Printf.sprintf "unknown open activity reach %S" raw))
+      in
       Ok
-        { keeper_name; chat_control_token; state = Turn_unavailable detail }
-  | "ok" -> (
-      let* turn_val = required_member json "turn" in
-      match turn_val with
-      | `Null -> Ok { keeper_name; chat_control_token; state = Turn_idle }
-      | `Assoc _ as turn_json ->
-          let* active = decode_active_turn turn_json in
-          Ok { keeper_name; chat_control_token; state = Turn_active active }
-      | bad -> field_type_error "turn" "an object or null" bad)
-  | other -> Error (Printf.sprintf "unknown keeper turn status %S" other)
+        (Open_tool
+           { tool_use_id; name; stage; started_at_unix; since_unix; cohort; reach })
+
+let decode_gql_turn_preview (p : Keeper_turns_graphql_t.keeper_turn_preview) =
+  let* updated_at_unix =
+    gql_require_finite_float ~field:"updatedAtUnix" p.updated_at_unix
+  in
+  let* () =
+    if p.revision >= 1 then Ok ()
+    else Error "preview revision must be positive"
+  in
+  let* preparation =
+    match p.preparation with
+    | None -> Ok None
+    | Some prep ->
+        let* started_at_unix =
+          gql_require_finite_float ~field:"preparation.startedAtUnix"
+            prep.prep_started_at_unix
+        in
+        Ok
+          (Some
+             {
+               phase = turn_preparation_phase_of_gql prep.prep_phase;
+               state = turn_preparation_state_of_gql prep.prep_state;
+               started_at_unix;
+             })
+  in
+  let work_context =
+    Option.map
+      (fun (w : Keeper_turns_graphql_t.keeper_turn_work_context) ->
+        {
+          task_id = Option.bind w.work_task_id gql_nonblank_opt;
+          start_reasons = List.map start_reason_of_string w.start_reasons;
+        })
+      p.work_context
+  in
+  let* open_activities =
+    decode_list "openActivities" decode_gql_open_activity p.open_activities
+  in
+  Ok
+    {
+      status_text = p.status_text;
+      activity = turn_activity_of_gql p.activity;
+      text_tail = p.text_tail;
+      last_tool = Option.bind p.last_tool gql_nonblank_opt;
+      last_failure = Option.bind p.last_failure gql_nonblank_opt;
+      updated_at_unix;
+      revision = Some p.revision;
+      preparation;
+      work_context;
+      open_activities = Some open_activities;
+    }
+
+let decode_gql_active_turn (t : Keeper_turns_graphql_t.keeper_active_turn) =
+  let* started_at_unix =
+    gql_require_finite_float ~field:"startedAtUnix" t.started_at_unix
+  in
+  let* preview =
+    match t.preview with
+    | None -> Ok None
+    | Some p ->
+        let* decoded = decode_gql_turn_preview p in
+        Ok (Some decoded)
+  in
+  let preview_revision = Option.bind preview (fun p -> p.revision) in
+  let* preview_observed_through =
+    if
+      t.preview_observed_through >= 0
+      && Option.compare Int.compare preview_revision
+           (Some t.preview_observed_through)
+         <= 0
+    then Ok (Some t.preview_observed_through)
+    else Error "invalid preview observation revision"
+  in
+  Ok
+    {
+      lane = turn_lane_of_gql t.lane;
+      turn_ref = Option.bind t.turn_ref gql_nonblank_opt;
+      started_at_unix;
+      interrupt_token = t.interrupt_token;
+      preview_observed_through;
+      preview;
+    }
+
+let decode_gql_keeper_turn_entry = function
+  | Keeper_turns_graphql_t.KeeperTurnReady row ->
+      let* keeper_name =
+        gql_require_nonblank ~field:"keeperName" row.ready_keeper_name
+      in
+      let chat_control_token = gql_nonblank_opt row.chat_control_token in
+      let* state =
+        match row.turn with
+        | None -> Ok Turn_idle
+        | Some t ->
+            let* active = decode_gql_active_turn t in
+            Ok (Turn_active active)
+      in
+      Ok { keeper_name; chat_control_token; state }
+  | Keeper_turns_graphql_t.KeeperTurnUnavailable row ->
+      let* keeper_name =
+        gql_require_nonblank ~field:"keeperName" row.unavail_keeper_name
+      in
+      Ok
+        {
+          keeper_name;
+          chat_control_token = None;
+          state = Turn_unavailable row.detail;
+        }
+
+let decode_keeper_turns_root json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  try
+    Ok
+      (Keeper_turns_graphql_j.query_root_of_string
+         (Yojson.Safe.to_string data))
+  with
+  | Atdgen_runtime.Oj_run.Error msg ->
+      Error ("keeperTurns GraphQL decode failed: " ^ msg)
+  | Yojson.Json_error msg ->
+      Error ("keeperTurns GraphQL JSON error: " ^ msg)
 
 let decode_keeper_turns json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* rows =
-    if has_field body "keepers" then required_list_field body "keepers"
-    else if has_field body "turns" then required_list_field body "turns"
-    else required_list_field body "rows"
-  in
-  decode_list "keepers" decode_keeper_turn_row rows
+  let* root = decode_keeper_turns_root json in
+  decode_list "keeperTurns.keepers" decode_gql_keeper_turn_entry
+    root.Keeper_turns_graphql_t.keeper_turns.keepers
+
+let keeper_turns_observer_instance_id json =
+  match decode_keeper_turns_root json with
+  | Ok root ->
+      gql_nonblank_opt
+        root.Keeper_turns_graphql_t.keeper_turns.observer_instance_id
+  | Error _ -> None
 
 
 let with_validated_turn_slot slot ~on_ok =

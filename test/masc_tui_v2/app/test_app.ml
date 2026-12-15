@@ -2604,8 +2604,10 @@ let test_artifact_list_respects_invalidation_during_read () =
     | 2 -> Eio.Promise.resolve second_started (); Eio.Promise.await release_second
     | _ -> Alcotest.fail "unexpected additional artifact list read");
     200, Yojson.Safe.from_string (Printf.sprintf
-      {|{"artifacts":[{"id":"report","revision":%d,"title":"Report","summary":"Draft",
-         "author":"test","created_at":1,"body":{"_blob":{"sha256":"abc","bytes":3,"mime":"text/plain"}}}]}|}
+      {|{"data":{"publishedArtifacts":{"__typename":"PublishedArtifactsListing",
+         "artifacts":[{"artifactId":"report","revision":%d,"title":"Report","summary":"Draft",
+         "author":"test","createdAt":"1970-01-01T00:00:01Z",
+         "body":{"sha256":"abc","bytes":3,"mime":"text/plain"}}]}}}|}
       revision)
   in
   with_loopback_executor ~respond @@ fun clock bus exec ->

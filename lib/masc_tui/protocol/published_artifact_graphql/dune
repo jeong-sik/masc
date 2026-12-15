@@ -1,0 +1,11 @@
+(rule
+ (targets published_artifact_graphql_t.ml published_artifact_graphql_t.mli)
+ (deps published_artifact_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets published_artifact_graphql_j.ml published_artifact_graphql_j.mli)
+ (deps published_artifact_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

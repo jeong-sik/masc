@@ -3610,6 +3610,76 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                  if t["inputSchema"].get("x-io.github.jeong-sik/masc.webhook-recipient") is True]
         self.assertCountEqual(opted, ["radio_script_review", "radio_scripts"])
 
+    def author_signal(self, ref, kind):
+        signal, = [s for s in self.store.due_signals(self.now, limit=50)
+                   if s["kind"] == kind and json.loads(s["payload_json"])["script_id"] == ref["script_id"]]
+        return signal["id"], event_id("radio", signal["binding"], signal["id"])
+
+    async def test_author_receipt_for_changes_can_race_the_response_and_be_reopened(self):
+        ref = await self.draft()
+        review = self.event(ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE, suggestion=REVISION)
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_CHANGES)
+        # The verified notification may reach the host before the sender gets its HTTP response.
+        item = await self.call("host-a", "radio_scripts", grant=receipt)
+        self.assertEqual((item["script_id"], item["revision"]), (ref["script_id"], 1))
+        self.assertEqual((item["history"][0]["feedback"], item["history"][0]["suggestion"]), (NOTE, REVISION))
+        await self.call(EDITOR, "radio_scripts", grant=review, rejected=True)
+        self.store.mark_signal_delivered(signal, receipt, self.now)
+        self.open_worker()
+        item = await self.call("host-a", "radio_scripts", grant=receipt, channel="main", script_id=ref["script_id"])
+        self.assertEqual(item["state"], "changes_requested")
+        new = await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        self.assertEqual(new["revision"], 2)
+        await self.call("host-a", "radio_scripts", grant=receipt, rejected=True)
+        await self.call(EDITOR, "radio_script_review", script_id=ref["script_id"], revision=2,
+                        decision="approve", grant=receipt, rejected=True)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_author_receipt_for_the_queue_does_not_grant_editor_access(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="approve")
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_QUEUED)
+        self.store.mark_signal_delivered(signal, receipt, self.now)
+        item = await self.call("host-a", "radio_scripts", grant=receipt)
+        self.assertEqual(item["state"], "queued")
+        self.assertEqual(item["script_id"], ref["script_id"])
+        other = await self.draft(track_id=None, text="창문으로 늦은 햇살이 들어오네요.")
+        for actor in ("host-b", EDITOR, "guest-c"):
+            await self.call(actor, "radio_scripts", grant=receipt, rejected=True)
+        await self.call("host-a", "radio_scripts", grant=receipt, script_id=other["script_id"], rejected=True)
+        await self.call("host-a", "radio_scripts", grant=receipt, channel="cinema", rejected=True)
+        await self.call("host-a", "radio_scripts", webhook_event_id=receipt, rejected=True)
+        await self.call(EDITOR, "radio_script_review", **other, grant=receipt, decision="approve", rejected=True)
+        detail = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(item, detail)
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_author_receipt_does_not_reopen_a_cancelled_or_replaced_copy(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_CHANGES)
+        self.store.mark_signal_delivered(signal, receipt, self.now)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.call("host-a", "radio_scripts", grant=receipt, rejected=True)
+        archived = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(archived["state"], "cancelled")
+
+    async def test_author_receipt_must_be_from_this_station_for_a_current_participant(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_CHANGES)
+        for installation, output in [("other", "script-host-a"), ("radio", "mic-host-a")]:
+            other = event_id(installation, output, signal)
+            await self.call("host-a", "radio_scripts", grant=other, rejected=True)
+        with patch.object(type(self.cfg_live.station), "is_participant", return_value=False):
+            await self.call("host-a", "radio_scripts", grant=receipt, rejected=True)
+        self.store.fail_signal(signal, self.now, terminal="withdrawn")
+        await self.call("host-a", "radio_scripts", grant=receipt, rejected=True)
+        own = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(own["history"][0]["feedback"], NOTE)
+
     async def test_authority_cancellation_and_incomplete_decisions(self):
         ref = await self.draft()
         for who in ("guest-c", "host-a", None):

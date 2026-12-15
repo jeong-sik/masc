@@ -481,6 +481,7 @@ CREATE TABLE IF NOT EXISTS signals (
 );
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
+CREATE INDEX IF NOT EXISTS idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
 """
 
 

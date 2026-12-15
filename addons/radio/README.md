@@ -1571,6 +1571,12 @@ this presenter and occurrence holds the next music break until it starts or is
 cancelled. The option governs new presenter submissions. Operator overrides,
 relief and automatic playout keep their own rules.
 
+Authors can pass the `webhook_event_id` from their own `radio_script_changes`
+or `radio_script_queued` notification to `radio_scripts`. Read the editor's
+`history[0].feedback` and optional `history[0].suggestion` before revising.
+The notification permits reading that copy in its current state. It grants
+no review authority. After cancellation or revision, use the script ID.
+
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
 revisions and separate voice and track states. The latest `delivery` includes
 its `delivery_id`, kind, pending/retained/failed/withdrawn status, attempts and any failure

@@ -815,29 +815,40 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_automatic_file_refills_a_shortlist_lost_during_discovery(self):
         self.search.music_dir = self.media_dir
         self.search.allow_live_network = True
-        self.store.upsert_track(track_id="ytRecord001", source=TrackSource.YOUTUBE,
+        self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
                                 seconds=184, artist="North Quartet", title="Last Train", now=self.now)
+        alias = self.media_dir / "station.mp3"
+        tid = "local:" + "a" * 64
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(alias),
+                                seconds=184, artist="Studio", title="Master")
+        cfg = SAMPLE_STATION_TOML.replace("[station]", "[station]\nprefer_auto_sources = true")
+        cfg += f'\n[[recordings]]\ntracks = ["apple:112244", "{tid}"]\n'
+        cfg += f'[recordings.local_sha256]\n"{tid}" = "{hashlib.sha256(b"master").hexdigest()}"\n'
+        (self.data_dir / "station.toml").write_text(cfg)
         files = []
         for n in range(2):
+            self.store.upsert_track(track_id="spotify:track:" + str(n) * 22, source=TrackSource.SPOTIFY,
+                                    seconds=184, artist="North Quartet", title="Last Train", now=self.now + n + 1)
             path = self.media_dir / f"take-{n}.mp3"
             path.write_bytes(b"take")
             path.chmod(0o600)
             files.append(path)
             self.store.upsert_track(track_id=f"local:{n:064x}", source=TrackSource.LOCAL,
                                     local_path=str(path), seconds=184, artist="North Quartet",
-                                    title="Last Train", now=self.now + n + 1)
-        (self.data_dir / "station.toml").write_text(
-            SAMPLE_STATION_TOML.replace("[station]", "[station]\nprefer_auto_sources = true"))
+                                    title="Last Train", now=self.now + n + 3)
 
         def remove(*args):
             for path in files:
                 path.unlink()
+            alias.write_bytes(b"master")
+            alias.chmod(0o600)
             return []
 
         with patch.object(self.search, "_search_spotify_api_sync", side_effect=remove), \
                 patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             result = await self._keeper("host-a", "radio_search", {"query": "North Quartet", "limit": 1})
-        self.assertEqual([t["id"] for t in result["structuredContent"]["tracks"]], ["ytRecord001"])
+        self.assertEqual([(t["id"], t["auto_sources"]) for t in result["structuredContent"]["tracks"]],
+                         [("apple:112244", ["local"])])
         self.assertFalse(any(p.exists() for p in files))
 
     async def test_automatic_file_rechecks_deleted_direct_file_without_a_group(self):

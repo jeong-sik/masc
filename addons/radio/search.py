@@ -811,7 +811,7 @@ class TrackSearcher:
         country: str = "US",
         rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
         prefer_auto: Callable[[list[dict]], set[str] | None] | None = None,
-        check_files: Callable[[list[dict], bool], Awaitable[set[str]]] | None = None,
+        check_files: Callable[[list[dict], list[dict]], Awaitable[set[str]]] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -912,7 +912,7 @@ class TrackSearcher:
         mixed = source == "all"
         if mixed:
             matches = self.store.matching_tracks(q)
-            if check_files and (missing := await check_files(matches, False)):
+            if check_files and (missing := await check_files(matches, [])):
                 matches = [row for row in matches if row["id"] not in missing]
             # A playable recording can already be below the catalog cutoff.
             # Resolve grants here, before the sort moves to a different thread.
@@ -998,7 +998,7 @@ class TrackSearcher:
             if mixed and check_files:
                 # A newly approved file may be attached to a provider result
                 # that was outside the first shortlist.
-                await check_files(matches, False)
+                await check_files(matches, [])
             for (kind, _), cands in zip(fetch_plan, fetched):
                 if not cands:
                     continue
@@ -1037,9 +1037,14 @@ class TrackSearcher:
             # Even an offline sort can yield while a file is being replaced. Refill
             # from the unexamined catalog. A rejected ID cannot enter the page again.
             seen = set(by_id)
-            while lost := by_id.keys() & await check_files(list(by_id.values()), True):
+            while True:
+                missing = await check_files(matches, list(by_id.values()))
+                lost = by_id.keys() & missing
+                if not lost:
+                    break
                 for tid in lost:
                     del by_id[tid]
+                seen.update(missing)
                 remaining = [row for row in matches if row["id"] not in seen]
                 if not remaining:
                     break

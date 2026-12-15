@@ -2005,11 +2005,15 @@ class RadioWorker:
                                                       file_ready=files.ready, ranking=True)
                     return {tid for tid, options in sources.items() if options}
 
-                async def check_files(rows: list[dict], shortlist: bool) -> set[str]:
+                async def check_files(matches: list[dict], shortlist: list[dict]) -> set[str]:
                     files.reset()
                     access = self.config.recording_access
-                    if access.alternatives or access.local_pins or shortlist:
-                        self.store.auto_sources(rows, access, file_ready=files.ready, ranking=not shortlist)
+                    # Alternatives may promote a candidate below the cutoff. Limit
+                    # direct checks to the page and collect both before the wait.
+                    if access.alternatives or access.local_pins:
+                        self.store.auto_sources(matches, access, file_ready=files.ready, ranking=True)
+                    if shortlist:
+                        self.store.auto_sources(shortlist, access, file_ready=files.ready)
                     return await files.verify()
 
                 tracks = await self.search.search(

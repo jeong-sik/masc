@@ -56,7 +56,7 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { pushShellToast } from '../../shell/shell-state'
+import { pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
 import {
   GOAL_PHASES,
   asNonEmptyString,
@@ -805,6 +805,7 @@ export function GoalsTab(props: GoalsTabProps) {
     }
     setActionFeedback(null)
     pushShellToast(`목표 ${confirmation.goalId} 최종 완료 확정됨`, 'success')
+    rereadHitlAfterDecision(['planning'])
     resourceCache.invalidateTopic('goals')
     void loadData('manual')
   }
@@ -850,6 +851,7 @@ export function GoalsTab(props: GoalsTabProps) {
     }
     setActionFeedback(null)
     pushShellToast(`검증 ${req.requestId} (${req.taskId}) ${verdict === 'approve' ? '승인' : '반려'} 완료`, 'success')
+    rereadHitlAfterDecision(['verification'])
     resourceCache.invalidateTopic('verification')
     void loadData('manual')
   }

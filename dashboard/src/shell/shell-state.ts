@@ -1593,6 +1593,23 @@ function runHitlSource(
   return job
 }
 
+/**
+ * Call once the server has accepted a decision on a row of one of [keys]. A read
+ * that is still out may have sampled the queue before the decision, and applying
+ * it would show the decided row again, so it is dropped and read anew. A queue
+ * with no read out is left alone: its next read starts after the decision.
+ */
+export function rereadHitlAfterDecision(keys: readonly HitlSourceKey[], fetchImpl?: typeof fetch): void {
+  const epoch = currentSessionEpoch()
+  for (const key of keys) {
+    const existing = inflightHitlBySource.get(key)
+    if (!existing || existing.epoch !== epoch) continue
+    const { dirtyExplicit } = existing
+    existing.controller.abort()
+    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, dirtyExplicit)
+  }
+}
+
 export async function refreshPendingHitl(
   fetchImpl?: typeof fetch,
   opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
@@ -1677,6 +1694,7 @@ export async function submitFastToolApproval(
     pendingApprovals.value = pendingApprovals.peek().filter(
       (row) => row.approvalId !== item.approvalId,
     )
+    rereadHitlAfterDecision(['approvals'], fetchImpl)
     resourceCache.invalidateTopic('tool_approval')
     pushShellToast(
       settled

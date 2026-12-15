@@ -49,7 +49,7 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { apiGet, apiMutate } from '../../core/transport'
 import { ok } from '../../lib/result'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
-import { refreshPendingHitl, visibleInboxAsk } from '../../shell/shell-state'
+import { refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
@@ -950,6 +950,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     } else {
       setFeedback({ kind: 'err', message: `${label} · 결정 접수를 확인하지 못했습니다.` })
     }
+    rereadHitlAfterDecision(['approvals'])
     resourceCache.invalidateTopic('tool_approval')
     await loadInbox('manual', ['tool_approval'])
     void refreshPendingHitl()
@@ -988,6 +989,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         ? `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨 · 감사 기록 저장 실패`
         : `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨`,
     })
+    rereadHitlAfterDecision(['gate'])
     resourceCache.invalidateTopic('gate')
     await loadInbox('manual', ['channel_gate'])
     void refreshPendingHitl()
@@ -1179,6 +1181,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         }
       }
     }
+    rereadHitlAfterDecision(['asks'])
     resourceCache.invalidateTopic('ask')
     await loadInbox('manual', ['keeper_ask'])
     void refreshPendingHitl()
@@ -1205,6 +1208,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       return
     }
     setFeedback({ kind: 'ok', message: `목표 ${ev.goalId} 완료 확정됨` })
+    rereadHitlAfterDecision(['planning'])
     resourceCache.invalidateTopic('goals')
     await loadInbox('manual', ['goal_confirmation'])
     void refreshPendingHitl()

@@ -840,6 +840,39 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     expect(view.queryByRole('link', { name: 'Example' })).toBeNull()
   })
 
+  it('never promotes inline structured labels before or instead of the execution page', async () => {
+    const text = 'structuredContent: {"issues":[]}'
+    const digest = 'c'.repeat(64)
+    const requests: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'direct', role: 'assistant', ts: 100, content: 'Read', tool_calls: [
+          { name: 'github_search_issues', execution_id: 'actual', status: 'ok', result: text },
+        ] }], has_more: false, next_cursor: null,
+      })
+      if (url.includes('/tool-result')) {
+        requests.push(url)
+        return jsonResponse({ keeper: 'code-reviewer-sister', execution_id: 'actual', state: 'page',
+          recorded_bytes: text.length, source_id: 'e'.repeat(64), body_sha256: digest, is_error: false,
+          mcp_view: { version: 1, content_digest: digest, schema_check: 'undeclared', parts: [], omitted: true },
+          page: { ok: true, offset: 0, next_offset: text.length, total_bytes: text.length, encoding: 'utf-8',
+            eof: true, content: text, sha256: digest } })
+      }
+      return jsonResponse({ operations: [] })
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    expect(card.open).toBe(false)
+    expect(card.querySelector('.connector-results')).toBeNull()
+    expect(requests).toEqual([])
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await waitFor(() => expect(card.textContent).toContain('structuredContent:'))
+    expect(card.querySelector('.connector-results')).toBeNull()
+  })
+
   it('leaves failed and unrecognized connector results collapsed in summary mode', async () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       if (String(input).includes('/chat/history/page')) return jsonResponse({

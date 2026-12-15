@@ -120,7 +120,7 @@ function sheet(value: unknown): SheetResult | null {
   const scalar = (cell: SheetCell) => cell === null ? 'null' : cell
   if (isSheetCell(value)) return { kind: 'sheet', range: '결과', columns: ['값'], rows: [[scalar(value)]] }
   const obj = asRecord(value)
-  if (obj && !usable(obj)) return null
+  if ((!obj && !Array.isArray(value)) || (obj && !usable(obj))) return null
   const records = Array.isArray(value) ? value
     : obj && Object.keys(obj).length === 1 && Array.isArray(obj.items) ? obj.items : [obj]
   const first = asRecord(records[0])
@@ -184,6 +184,7 @@ export function connectorPresentation(
   name: string, input: unknown, fallback: string | Row, state: ToolResultState | undefined,
   keeper: string, executionId: string | undefined, epoch: number, showImages: boolean,
 ): ConnectorPresentation | undefined {
+  if (executionId && !state) return
   if (state && (state.status !== 'loaded' || !state.eof || state.isBinary || state.isError || state.loadMoreConflict)) return
   const page = presentationForExecution(state?.presentation, keeper, executionId, epoch)
   if (page === null) return

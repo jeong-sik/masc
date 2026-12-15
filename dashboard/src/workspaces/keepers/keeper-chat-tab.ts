@@ -331,16 +331,16 @@ type KeeperMessagesState = {
   readonly entries: readonly ChatTranscriptEntry[]
 }
 
-/** A tool still open when its run ends, finished or cancelled: it completed
- *  if it has a result, else the run left it interrupted. A continuation that
- *  waited for gate approval and was cancelled in the queue ends here too, so
- *  its tool stops offering the approval. */
 function readOnOpen(tool: ChatToolBlock) {
   // An inline result can omit the original MCP index. Opening a real
   // execution explicitly should still load its authoritative page.
   return !tool.inferredName && toolStatusMeta(tool.status).tone !== 'bad'
 }
 
+/** A tool still open when its run ends, finished or cancelled: it completed
+ *  if it has a result, else the run left it interrupted. A continuation that
+ *  waited for gate approval and was cancelled in the queue ends here too, so
+ *  its tool stops offering the approval. */
 function settleToolAtRunEnd(tc: ChatToolBlock): ChatToolBlock {
   return tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
     ? {
@@ -1392,7 +1392,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
         const opened = explicit ?? (blockPrefsRef.current.tools === 'full')
         const native = canAccessAdmin(authSession.peek())
           && (mayHaveToolImages(tool.result) || (opened && prior && !tool.result))
-        if ((explicit === true && readOnOpen(tool)) || native || (!tool.result && connectorTemplate(tool.name))) {
+        const requested = (explicit === true || (opened && !!prior)) && readOnOpen(tool)
+        if (requested || native || (!tool.result && connectorTemplate(tool.name))) {
           void requestToolResult(id, 'settled')
         }
       })
@@ -3098,20 +3099,20 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   const templateFor = (tb: ChatToolBlock) =>
     canReadPrivateContent && !tb.inferredName ? connectorTemplate(tb.name) : undefined
-  const needsOriginal = (tb: ChatToolBlock) => !tb.result || (tb.tracePreview && !!templateFor(tb))
+  const needsOriginal = (tb: ChatToolBlock) => !tb.result || (!!tb.executionId && !!templateFor(tb) && readOnOpen(tb))
     || (!tb.inferredName && canAccessAdmin(discordSession) && (tb.tracePreview || mayHaveToolImages(tb.result)))
   // The group, card and result pane share this decision. Never auto-expand
   // raw arguments, errors, partial results or unrecognised documents.
   const connectorCards = useMemo(() => {
     const cards = new Map<ChatToolBlock, ConnectorPresentation>()
     if (!canReadPrivateContent || blockPrefs.tools === 'hidden') return cards
-    for (const { blocks } of visibleEntries) {
+    for (const { blocks, msg } of visibleEntries) {
       for (const tb of blocks.toolBlocks) {
         if (tb.inferredName) continue
         const cached = tb.executionId ? toolResultCache[tb.executionId] : undefined
         const tone = toolStatusMeta(tb.status).tone
         if (tone === 'bad') continue
-        if (!cached && (tb.tracePreview || tone !== 'ok')) continue
+        if (!cached && (msg.deliveryState === 'Streaming' || tb.tracePreview || tone !== 'ok')) continue
         const presentation = connectorPresentation(tb.name, tb.args, cached?.displayContent ?? tb.result ?? '', cached,
           keeper.name, tb.executionId, discordEpoch, canAccessAdmin(discordSession))
         if (presentation) cards.set(tb, presentation)
@@ -3711,7 +3712,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
 
     const template = templateFor(tb)
-    const preview = tb.tracePreview && needsOriginal(tb) && cachedRes?.status !== 'loaded'
+    const preview = !!tb.executionId && (needsOriginal(tb) || (isExpanded && readOnOpen(tb)))
+      && cachedRes?.status !== 'loaded'
     const cards = connectorCards.get(tb)
     const reference = cachedRes?.status === 'loaded' && !cachedRes.eof ? undefined : storedResultLabel(displayResult)
     const original = html`

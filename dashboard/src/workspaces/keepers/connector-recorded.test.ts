@@ -90,10 +90,12 @@ describe('host-indexed MCP results', () => {
 
   it('does not promote errors, unsupported methods, nested envelopes or private metadata', () => {
     for (const data of [
+      Number.MAX_SAFE_INTEGER + 1,
       { _meta: 'private', count: 1 }, { success: false }, { items: [{ resultType: 'input_required' }] },
       { isError: true }, { items: [{ a: 1 }, { b: 2 }] }, { big: Number.MAX_SAFE_INTEGER + 1 },
       { jsonrpc: '2.0', id: 1 }, { nested: { token: 'secret' } },
     ]) expect(result([['structured', JSON.stringify(data)]]).read()?.result).toBeNull()
+    expect(result([['structured', '1e400']]).read()?.result).toBeNull()
     expect(result([['structured', table]]).read('github_pull_request_read', { method: 'invented' })?.result).toBeNull()
     expect(result([['text', JSON.stringify({ content: [{ type: 'text', text: table }], structuredContent: { count: 1 } })]])
       .read()?.result).toBeNull()

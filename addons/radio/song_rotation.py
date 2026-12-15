@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -45,10 +47,11 @@ def expand(store: RadioStore, station: StationConfig, tracks: set[str], original
 
 def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBreaks | None,
                      channel: str, now: float, *, reserved: set[str] | None = None,
-                     previews: dict[str, dict] | None = None, include_today: bool = False) -> SongUse:
+                     previews: dict[str, dict] | None = None, include_today: bool = False,
+                     heard_through: float | None = None) -> SongUse:
     start, end = station.song_history_window(now, include_today=include_today)
     booked = reserved.union(store.scheduled_tracks(channel)) if reserved is not None else set()
-    music = store.station_music_since(channel, start, end, now)
+    music = store.station_music_since(channel, start, end, now if heard_through is None else heard_through)
     if reserved is not None:
         if intro := store.announced_original(channel, now):
             music.append(intro)
@@ -81,3 +84,25 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
                 used.remove(tid)
         catalog = frozenset(used)
     return SongUse(catalog, songs.originals.union(files))
+
+
+def original_history(store: RadioStore, station: StationConfig, reel: StationBreaks,
+                     channel: str, now: float) -> Callable[[float], frozenset[str]]:
+    """Share the same history across introductions until a past start actually expires."""
+    histories: dict[tuple[int, float], frozenset[str]] = {}
+    boundaries: list[float] = []
+    if station.song_cooldown_hours:
+        latest = now + max(c.music_after for c in reel.music if c.music_after is not None)
+        first = station.song_history_window(now)[0]
+        last = station.song_history_window(latest)[0]
+        if last > first:
+            boundaries = store.song_start_times(channel, first, last)
+
+    def played_at(onset: float) -> frozenset[str]:
+        since, end = station.song_history_window(onset)
+        key = bisect_left(boundaries, since), end
+        if key not in histories:
+            histories[key] = used_in_rotation(store, station, reel, channel, onset, heard_through=now).originals
+        return histories[key]
+
+    return played_at

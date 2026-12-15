@@ -2035,6 +2035,17 @@ class RadioStore:
             (channel, since),
         ))
 
+    def song_start_times(self, channel: str, since: float, until: float) -> list[float]:
+        """Boundaries at which the rolling set may change during a spoken lead-in."""
+        return [row[0] for row in self.db.execute(
+            """SELECT started_at FROM segments
+               WHERE channel=? AND kind='track' AND started_at>=? AND started_at<? AND started_at<ends_at
+               UNION
+               SELECT i.music_at FROM interludes i JOIN segments s ON s.id=i.segment_id
+               WHERE s.channel=? AND i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at
+               ORDER BY 1""", (channel, since, until, channel, since, until),
+        )]
+
     def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
         rows = self.db.execute(
             """SELECT DISTINCT s.audio_file, p.original_sha256 FROM interludes i

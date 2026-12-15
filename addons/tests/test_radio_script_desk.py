@@ -687,6 +687,101 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.song_limit(2)
         self.assertTrue(self.air.scripts.played_recently("main", self.track["id"], self.now))
 
+    async def test_song_cooldown_survives_clock_correction_across_station_midnight(self):
+        self.song_limit()
+        self.now = _kst_ts(0, 1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 200
+        await self.air.tick()
+        self.now -= 620
+        await self.air.tick()
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        self.assertTrue(self.air.scripts.played_recently("main", self.track["id"], self.now))
+
+    async def test_song_cooldown_grants_only_the_theme_whose_first_note_is_late_enough(self):
+        self.song_limit()
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        started = self.now
+        self.now += self.track["seconds"]
+        await self.air.tick()
+        self.daily_request_reel(continuous=True)
+        self.extend_music_hold()
+        short = self.air.breaks.music[0]
+        long = StationClip("Long intro", "Intro", "station-longer.mp3", 38, 7,
+                           Rotation("original"), short.original_sha256)
+        (self.store.audio_dir / long.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, self.air.breaks.short + [short, long])
+        self.now = started + 48 * 3600 - 15
+        await self.air.tick()
+        # The short credit would end one second early. The long one ends
+        # exactly on the boundary and must be eligible in the same selection.
+        self.assertEqual(self.store.current_segment("main")["title"], "Notice")
+        self.assertEqual((await self.next_daily_item())["title"], "Long intro")
+
+    async def test_song_cooldown_does_not_count_the_current_intro_against_itself(self):
+        self.daily_request_reel(continuous=True)
+        await self.air.tick()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.now += 1
+        self.extend_music_hold()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
+        self.now += 6
+        await self.air.tick()
+        self.assertTrue(self.air.scripts.played_recently("main", self.track["id"], self.now))
+
+    async def next_morning_before_theme(self):
+        self.daily_request_reel(continuous=True)
+        await self.air.tick()
+        self.assertEqual((await self.next_daily_item())["title"], "Theme")
+        self.now += 86400
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "Notice")
+
+    def extend_music_hold(self):
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nsong_cooldown_hours = 48", 1))
+        self.cfg_live.reload_strict()
+
+    async def test_song_cooldown_withdraws_an_unheard_theme_during_its_introduction(self):
+        await self.next_morning_before_theme()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.now += 1
+        self.extend_music_hold()
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["id"], intro["id"])
+        self.assertTrue(self.store.interlude_cut_before_music(intro["id"]))
+
+    async def test_song_cooldown_does_not_cut_music_that_has_already_started(self):
+        await self.next_morning_before_theme()
+        intro = await self.next_daily_item()
+        self.assertEqual(intro["title"], "Theme")
+        self.now += 7
+        self.extend_music_hold()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
+
+    async def test_song_cooldown_invalidates_the_previous_theme_hint_before_the_cut(self):
+        await self.next_morning_before_theme()
+        self.now += 1
+        await self.air.tick()
+        current = self.store.current_segment("main")
+
+        def hint():
+            st = self.cfg_live.station
+            ch = next(c for c in st.channels if c.id == "main")
+            return self.air.next_station_voice(ch, st, self.now, current)
+
+        before = hint()
+        self.assertEqual(before[1], "station-theme.mp3")
+        self.extend_music_hold()
+        self.assertNotEqual(hint(), before)
+        await self.air.tick()
+        self.assertNotEqual(hint(), before)
+        self.assertEqual((await self.next_daily_item())["title"], "Notice")
+
     def test_song_cooldown_rejects_ambiguous_values(self):
         for value in ("true", "-1", "1.5", '"48"', "9" * 350):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "song_cooldown_hours"):

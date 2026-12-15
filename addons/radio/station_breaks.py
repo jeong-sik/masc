@@ -157,6 +157,7 @@ class PreparedBreak:
     notice_repeat_seconds: int = 0
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
     reading: bool = False
+    station_revision: str = ""
 
 
 class StationBreaks:
@@ -278,6 +279,8 @@ class StationBreaks:
             if opening and not opening.reachable(channel, now + clip.duration, tz):
                 continue
             # A live reservation outlasts midnight on a continuous programme.
+            if music and remaining is not None and clip.duration > remaining:
+                continue
             if music and held and clip.original_sha256 in held:
                 continue
             if music and played_at:

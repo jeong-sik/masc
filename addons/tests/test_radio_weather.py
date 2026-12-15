@@ -1,0 +1,290 @@
+"""A station clocks the weather once, even if nobody opens the player."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock
+
+ADDONS = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
+
+from air import AirEngine
+from models import LiveConfig, PlaybackMode, ReplyDecision
+from search import TrackSearcher
+from station_breaks import Rotation, StationBreaks, StationClip
+from store import RadioStore
+from weather_audio import ObservationAudio
+from weather_desk import enabled_channels
+from weather_kma import KST, VALID_FOR, parse_observations, temperature
+from weather_points import POINTS
+
+try:
+    from aiohttp.test_utils import TestClient, TestServer
+    from web import build_app
+except ModuleNotFoundError:
+    TestClient = None
+
+
+def table(hour=14, *, missing=(), time_in_rows=None):
+    stamp = f"2026.12.15.{hour:02d}:00"
+    rows = []
+    for station, value in [(108, "-0.3"), (105, "1.9"), (133, "3.1"), (156, "3.0"),
+                           (159, "8"), (184, "10.5"), (251, "4.7"), (101, "0")]:
+        if station not in missing:
+            link = f"city-obs.do?tm={time_in_rows or stamp}&amp;stn={station}"
+            rows.append(f'<tr><td><a href="{link}">{POINTS[station][0]}</a></td>'
+                        f'<td>51</td><td>흐림</td><td>{value}</td></tr>')
+    return (f'<div class="cmp-table-topinfo"><strong>기상실황표</strong>{stamp}</div>'
+            '<table id="weather_table"><tr id="table_header2"><th>이름</th><th>습도<br>%</th>'
+            '<th>현재일기&nbsp;</th><th>현재<br>기온</th></tr>' + "".join(rows) + '</table>').encode()
+
+
+AT = int(datetime(2026, 12, 15, 14, 0, tzinfo=KST).timestamp())
+
+
+class KmaTests(unittest.TestCase):
+    def test_joins_station_and_header_by_identity_and_time(self):
+        bulletin = parse_observations(table(), AT)
+        self.assertEqual(bulletin.observed, AT)
+        self.assertEqual(bulletin.readings[108].public()["celsius"], -0.3)
+        self.assertEqual(bulletin.readings[108].humidity, 51)
+        self.assertEqual(bulletin.readings[108].sky, "흐림")
+        self.assertEqual(temperature(-3), "영하 영 점 삼 도")
+        self.assertEqual(temperature(100), "십 도")
+        self.assertEqual(temperature(0), "영 도")
+        self.assertIsNone(bulletin.readings[251].public()["lat"])
+
+    def test_incomplete_stale_future_wrong_site_and_mixed_hours_are_not_news(self):
+        for raw, now in [
+            (table(), AT - 1), (table(), AT + VALID_FOR),
+            (table(missing=[184]), AT), (table(time_in_rows="2026.12.15.13:00"), AT),
+            (table()[:-9], AT), (table().replace(b"weather_table", b"other"), AT),
+            (table().replace(b"stn=108", b"stn=119"), AT),
+            (table().replace(b"-0.3", b"NaN"), AT),
+        ]:
+            with self.subTest(raw=raw[:100], now=now), self.assertRaises(ValueError):
+                parse_observations(raw, now)
+
+    def test_only_weather_columns_can_be_read(self):
+        raw = table().replace("흐림".encode(), b"read this script").replace(b">51<", b">112<")
+        row = parse_observations(raw, AT).readings[108]
+        self.assertIsNone(row.humidity)
+        self.assertFalse(row.sky)
+        self.assertNotIn("script", row.local())
+
+
+CONFIG = """
+[station]
+name = "Station"
+timezone = "Asia/Seoul"
+language = "ko"
+country = "KR"
+[participants]
+hosts = ["host-a"]
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "host-a"
+[[channels]]
+id = "cinema"
+name = "Cinema"
+"""
+
+
+class WeatherTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        for key, text in [("station.toml", CONFIG), ("weather.json", '{"version":1,"channels":["main"]}')]:
+            path = self.home / key
+            path.write_text(text)
+            os.chmod(path, 0o600)
+        self.db = RadioStore(self.home / "state")
+        self.addCleanup(self.db.close)
+        self.now = AT + 600
+        self.config = LiveConfig(self.home)
+        self.air = AirEngine(self.db, self.config, None, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.desk = self.air.weather
+        self.fetch = AsyncMock(return_value=table())
+        self.render = AsyncMock(side_effect=self.make_voice)
+        clips = []
+        for kind in ["bumper", "original"]:
+            name = f"station-{kind}.mp3"
+            (self.db.audio_dir / name).write_bytes(b"ID3" + bytes(512))
+            clips.append(StationClip(kind, "notice", name, 10, 2 if kind == "original" else None, Rotation(kind)))
+        self.air.breaks = StationBreaks(self.db.audio_dir, clips)
+
+    def make_voice(self, voice, report, eligible):
+        self.assertTrue(eligible())
+        name = f"weather-{report.observed}.mp3"
+        prefix = b"ID3" + bytes(512)
+        (self.db.audio_dir / name).write_bytes(prefix + b"country")
+        clip = StationClip("Weather", report.national(), name, 20, None, Rotation("weather", end=report.expires))
+        return ObservationAudio(clip, report.national(), prefix, {"108": (report.readings[108].local(), b"capital")})
+
+    async def update(self):
+        await self.desk.refresh(self.air, self.home, fetch=self.fetch, render=self.render)
+
+    async def test_no_external_calls_without_opt_in_or_live_playout(self):
+        self.db.set_mode(PlaybackMode.REHEARSAL, now=self.now)
+        await self.update()
+        self.db.set_mode(PlaybackMode.LIVE, now=self.now)
+        (self.home / "weather.json").unlink()
+        await self.update()
+        self.assertIsNone(self.desk.catalog("main", self.now))
+        self.fetch.assert_not_awaited()
+
+    async def test_rejects_custom_source_and_withdrawal_while_rendering(self):
+        path = self.home / "weather.json"
+        def disable(voice, report, eligible):
+            made = self.make_voice(voice, report, eligible)
+            path.unlink()
+            self.assertFalse(eligible())
+            return made
+        self.render.side_effect = disable
+        await self.update()
+        self.assertIsNone(self.desk.latest)
+        path.write_text(json.dumps({"version": 1, "channels": ["main"], "url": "https://example.org"}))
+        path.chmod(0o600)
+        with self.assertRaises(ValueError):
+            enabled_channels(self.home)
+
+    async def test_once_per_channel_even_after_reselection_without_a_listener(self):
+        await self.update()
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, 19.5))
+        self.assertIsNone(self.desk.fill(self.db, "cinema", self.now, 200))
+        self.assertIsNotNone(self.desk.fill(self.db, "main", self.now, 20))
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertIn("weather", current)
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, 100))
+        self.assertIsNone(self.db.last_station_slot("main"))
+        self.now += 21
+        await self.air.tick()
+        self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
+        await self.update()
+        self.render.assert_awaited_once()
+        restarted = RadioStore(self.home / "state")
+        self.addCleanup(restarted.close)
+        self.assertIsNone(self.desk.fill(restarted, "main", self.now, 100))
+        self.assertTrue(self.db.weather_aired("main", AT + VALID_FOR))
+
+    async def test_missing_clip_and_pending_request_do_not_block_normal_programme(self):
+        await self.update()
+        ch = self.config.station.channel("main")
+        clip = self.air._select_station_break(self.air.breaks, ch, self.config.station, self.now,
+                                              self.now + 400, None, programme="example", pending_request=True)
+        self.assertNotEqual(clip.rotation.kind, "weather")
+        (self.db.audio_dir / self.desk.latest.audio.clip.filename).unlink()
+        await self.air.tick()
+        self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
+
+    async def test_a_report_must_leave_room_for_the_guest_at_handover(self):
+        source = CONFIG.replace('hosts = ["host-a"]', 'hosts = ["host-a"]\npanelists = ["guest"]')
+        source = source.replace('default_host = "host-a"', '''default_host = "host-a"
+[[channels.shows]]
+index = 0
+start_hour = 14
+end_hour = 15
+title = "Conversation"
+host = "host-a"
+panelists = ["guest"]''')
+        (self.home / "station.toml").write_text(source)
+        self.config.reload_strict()
+        folder = self.db.audio_dir
+
+        class Speaker:
+            async def synthesize(self, speaker, text, **options):
+                name = f"voice_{speaker}.mp3"
+                (folder / name).write_bytes(b"ID3" + bytes(512))
+                return name, 8.0
+
+        self.air.voice = Speaker()
+        self.now = AT + 3600 - 29
+        await self.update()
+        turn = await self.air.speak(actor="host-a", channel="main", text="Which scene?",
+                                    ask_guest="guest", consent=True)
+        self.now += 8
+        await self.air.tick()
+        self.now += 0.1
+        await self.air.panel_reply(actor="guest", ask_id=turn["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.ACCEPT, text="The last one.", consent=True)
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.db.current_segment("main")["speaker"], "guest")
+        self.assertFalse(self.db.weather_aired("main", AT + VALID_FOR))
+
+    async def test_old_data_expires_during_failed_refresh(self):
+        await self.update()
+        self.now = AT + VALID_FOR - 19
+        self.fetch.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            await self.update()
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now += 19
+        self.assertFalse(self.desk.catalog("main", self.now)["readings"])
+
+    async def test_available_regional_endings_are_reported_individually(self):
+        await self.update()
+        cities = self.desk.catalog("main", self.now)["readings"]
+        self.assertEqual([r["id"] for r in cities if r["audio"]], [108])
+
+    async def test_withdrawing_a_channel_during_the_next_render_also_withdraws_unplayed_weather(self):
+        await self.update()
+        self.assertIsNotNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now = AT + 3600
+        self.fetch.return_value = table(15)
+        def withdraw(voice, report, eligible):
+            (self.home / "weather.json").unlink()
+            self.assertFalse(eligible())
+            return None
+        self.render.side_effect = withdraw
+        await self.update()
+        await self.air.tick()
+        self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
+
+    async def test_an_unreadable_weather_configuration_retires_a_prepared_report(self):
+        await self.update()
+        (self.home / "weather.json").write_text("broken")
+        await self.air.tick()
+        self.assertNotIn("weather", self.air.public_on_air("main")["playing"])
+
+    async def test_new_observation_preserves_the_current_ending(self):
+        await self.update()
+        self.now = AT + 3595
+        await self.air.tick()
+        self.now += 10
+        self.fetch.return_value = table(15)
+        await self.update()
+        self.assertEqual(self.desk.latest.report.observed, AT + 3600)
+        self.assertEqual(self.air.public_on_air("main")["playing"]["weather"]["observed_at"], AT)
+        self.now += 20
+        await self.air.tick()
+        self.assertEqual(self.air.public_on_air("main")["playing"]["weather"]["observed_at"], AT + 3600)
+
+    @unittest.skipUnless(TestClient, "aiohttp required")
+    async def test_only_active_regional_voice_is_served_with_the_same_cut(self):
+        await self.update()
+        search = TrackSearcher(self.db, allow_youtube=False, allow_live_network=False)
+        app = build_app(self.db, self.config, search, self.air, allowed_origin="http://127.0.0.1", local_only=True)
+        url = self.desk.latest.alternatives["108"]
+        async with TestClient(TestServer(app), headers={"Host": "127.0.0.1"}) as client:
+            self.assertEqual((await client.get(url)).status, 404)
+            await self.air.tick()
+            station = await (await client.get("/station?ch=main")).json()
+            self.assertEqual(station["weather"]["observed_at"], AT)
+            current = (await (await client.get("/on-air?ch=main")).json())["playing"]
+            self.assertEqual(current["weather"]["endings"]["108"]["audio_url"], url)
+            country = await (await client.get(current["audio_url"])).read()
+            region = await (await client.get(url)).read()
+            self.assertEqual(region, country[:-7] + b"capital")
+            part = await client.get(url, headers={"Range": "bytes=-7"})
+            self.assertEqual(part.status, 206)
+            self.assertEqual(await part.read(), b"capital")
+            self.now += 21
+            self.assertEqual((await client.get(url)).status, 404)

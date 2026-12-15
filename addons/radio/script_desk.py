@@ -21,6 +21,7 @@ from song_rotation import expand, used_today
 if TYPE_CHECKING:
     from sqlite3 import Row
     from air import AirEngine
+    from models import StationConfig
 
 
 class Verdict(StrEnum):
@@ -99,7 +100,7 @@ class ScriptDesk:
 
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
-            """SELECT s.*, v.copy_json, v.review_event_id, v.submitted_at
+            """SELECT s.*, v.copy_json, v.review_event_id, v.review_ask_id, v.submitted_at
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.script_id = ?""", (token(script_id),),
         ).fetchone()
@@ -358,6 +359,38 @@ class ScriptDesk:
             raise ValueError("The delivery does not identify a current script revision")
         return author_copy
 
+    def _shared_turn(self, script_id: str, copy: dict) -> Row | None:
+        """Only the last guest turn can be the source for a follow-up in this thread."""
+        if not copy.get("thread_id") or not copy.get("ask_guest"):
+            return None
+        # Select the latest turn before checking its presenter, guest and consent.
+        latest = self.db.execute(
+            """SELECT a.id, a.host, s.author, a.guest, a.state, a.share_for_review, a.reply_segment_id
+               FROM panel_asks a JOIN radio_scripts s ON s.channel=a.channel
+               WHERE s.script_id=? AND a.thread_id=?
+               ORDER BY a.turn_index DESC, a.rowid DESC LIMIT 1""",
+            (script_id, copy["thread_id"]),
+        ).fetchone()
+        if (not latest or latest["host"] != latest["author"] or latest["guest"] != copy["ask_guest"]
+                or latest["state"] != "answered" or latest["share_for_review"] != 1):
+            return None
+        return latest
+
+    def _prepared_answer(self, row: dict, copy: dict, station: StationConfig) -> dict | None:
+        if not row["review_ask_id"]:
+            return None
+        latest = self._shared_turn(row["script_id"], copy)
+        if not latest or latest["id"] != row["review_ask_id"]:
+            return None
+        # Apply the same programme, withdrawal, expiry and queue boundaries as the host.
+        if not self.air.prepared_panel_decisions(station.channel(row["channel"]), row["author"],
+                                                 float(self.air.clock()), ask_id=latest["id"]):
+            return None
+        segment = self.store.get_segment(latest["reply_segment_id"])
+        if segment and segment["is_panel"] and segment["text"]:
+            return {"guest": latest["guest"], "text": segment["text"]}
+        return None
+
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
              file_ready: Callable[[dict, str | None], bool],
              before_revision: int | None = None, include_closed: bool = False,
@@ -399,6 +432,9 @@ class ScriptDesk:
             # Show the current options beside the submitted recording. A
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
+            if grant and actor and actor != row["author"] and before_revision is None:
+                if answer := self._prepared_answer(row, copy, station):
+                    detail["prepared_answer"] = answer
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 detail["auto_sources"] = (
@@ -632,9 +668,12 @@ class ScriptDesk:
             raise ValueError("A music break is already queued. Check radio_status and prepare the next discussion.")
 
     def _version(self, script_id: str, revision: int, copy: dict, now: float):
+        # Freeze the reference at submission, never the private words.
+        turn = self._shared_turn(script_id, copy)
         self.db.execute(
-            """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
-               VALUES(?, ?, ?, ?)""", (script_id, revision, json.dumps(copy, ensure_ascii=False), now),
+            """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at, review_ask_id)
+               VALUES(?, ?, ?, ?, ?)""",
+            (script_id, revision, json.dumps(copy, ensure_ascii=False), now, turn["id"] if turn else None),
         )
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,

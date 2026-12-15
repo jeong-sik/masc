@@ -15,41 +15,48 @@ interface LoginProps {
   readonly onLogin: (name?: string) => void
 }
 
+/** Use the same set for the visible options and the submitted choice. A name
+ * that became automatic or disappeared must not return on a later refresh. */
+export function useRegistrationChoice(names: readonly string[], hasApp: boolean) {
+  const [choice, setChoice] = useState<string>()
+  const options = hasApp ? names : names.slice(1)
+  const selected = choice && options.includes(choice) ? choice : undefined
+  useLayoutEffect(() => {
+    if (selected !== choice) setChoice(undefined)
+  }, [choice, selected])
+  return { hasApp, defaultName: names[0], options, selected, setChoice }
+}
+
 /** An empty selection leaves the account's filed app and its scopes in charge. */
-export function OAuthRegistrationChoice({ providerLabel, names, hasApp, value, onChange }: {
+export function OAuthRegistrationChoice({ providerLabel, registration }: {
   readonly providerLabel: string
-  readonly names: readonly string[]
-  readonly hasApp: boolean
-  readonly value?: string
-  readonly onChange: (name?: string) => void
+  readonly registration: ReturnType<typeof useRegistrationChoice>
 }) {
-  if (!names.length || (!hasApp && names.length === 1)) return null
+  const { hasApp, defaultName, options, selected, setChoice } = registration
+  if (!options.length) return null
   return html`
     <label className="ap-registration-choice">
       등록 이름
       <select className="ap-input" aria-label=${`${providerLabel} 등록 이름`}
-        value=${value ?? ''}
-        onChange=${(e: SyntheticEvent<HTMLSelectElement>) => onChange(e.currentTarget.value || undefined)}>
-        <option value="">${hasApp ? `저장된 앱 우선 · 없으면 ${names[0]}` : names[0]}</option>
-        ${(hasApp ? names : names.slice(1)).map(name => html`
+        value=${selected ?? ''}
+        onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setChoice(e.currentTarget.value || undefined)}>
+        <option value="">${hasApp ? `저장된 앱 우선 · 없으면 ${defaultName}` : defaultName}</option>
+        ${options.map(name => html`
           <option key=${name} value=${name}>${hasApp ? `새 등록 · ${name}` : name}</option>
         `)}
       </select>
-      ${hasApp && value && html`<span role="note">이번 연결은 저장된 앱 대신 새 앱으로 권한을 요청합니다.</span>`}
+      ${hasApp && selected && html`<span role="note">이번 연결은 저장된 앱 대신 새 앱으로 권한을 요청합니다.</span>`}
     </label>
   `
 }
 
 export function OAuthConnectButton({ providerLabel, showKeeperLabel, names, apps, onLogin }: LoginProps) {
-  const [choice, setChoice] = useState<string>()
-  const hasApp = mayHaveLoginApp(apps, DEFAULT_ACCOUNT)
-  const selected = choice && names.includes(choice) ? choice : undefined
+  const registration = useRegistrationChoice(names, mayHaveLoginApp(apps, DEFAULT_ACCOUNT))
   const action = showKeeperLabel ? 'Keeper 연결' : '연결'
   return html`
-    <${OAuthRegistrationChoice} providerLabel=${providerLabel} names=${names} hasApp=${hasApp}
-      value=${selected} onChange=${setChoice} />
+    <${OAuthRegistrationChoice} providerLabel=${providerLabel} registration=${registration} />
     <button type="button" className="btn-primary" aria-label=${`${providerLabel} ${action}`}
-      onClick=${() => onLogin(selected)}>${action}</button>
+      onClick=${() => onLogin(registration.selected)}>${action}</button>
   `
 }
 

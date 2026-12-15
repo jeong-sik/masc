@@ -9,7 +9,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { OAuthRegistrationChoice } from '../../components/common/oauth-client'
+import { OAuthRegistrationChoice, useRegistrationChoice } from '../../components/common/oauth-client'
 import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
 import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { KeeperAttachedAccount } from './types'
@@ -145,7 +145,6 @@ export function readiedAccountsOf(held: readonly string[], apps: readonly OAuthP
 
 export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
   const [name, setName] = useState('')
-  const [choice, setChoice] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
   // The form opens where its button asked for it; the name is the first thing to type.
   useEffect(() => { input.current?.focus() }, [])
@@ -163,8 +162,8 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const named = accountNameProblem(typed) === null
   const heldNote: 'held' | 'unknown' | null =
     !named ? null : held.includes(typed) ? 'held' : heldProblem !== undefined ? 'unknown' : null
-  const selected = choice && registrationNames.includes(choice) ? choice : undefined
-  const appNote = named && !selected ? appNoteFor(apps, typed, appsProblem) : null
+  const registration = useRegistrationChoice(registrationNames, mayHaveLoginApp(apps, typed, appsProblem))
+  const appNote = named && !registration.selected ? appNoteFor(apps, typed, appsProblem) : null
   const noted = heldNote !== null || appNote !== null
   const describedBy = [hintId, ...(noted ? [notesId] : []), ...(problem !== null ? [problemId] : [])]
   return html`
@@ -177,7 +176,7 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
         const typed = name.trim()
         const found = accountNameProblem(typed)
         setProblem(found)
-        if (found === null) onLogin(typed, selected)
+        if (found === null) onLogin(typed, registration.selected)
       }}
     >
       <label htmlFor=${inputId}>계정 이름</label>
@@ -194,7 +193,7 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
         aria-describedby=${describedBy.join(' ')}
         onInput=${(event: SyntheticEvent<HTMLInputElement>) => {
           setName(event.currentTarget.value)
-          setChoice(undefined)
+          registration.setChoice(undefined)
           setProblem(null)
         }}
       />
@@ -216,8 +215,7 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
         </span>
       `}
       ${problem !== null && html`<span id=${problemId} className="kp-identity-account-problem" role="alert">${problem}</span>`}
-      <${OAuthRegistrationChoice} providerLabel=${providerLabel} names=${registrationNames}
-        hasApp=${mayHaveLoginApp(apps, typed, appsProblem)} value=${selected} onChange=${setChoice} />
+      <${OAuthRegistrationChoice} providerLabel=${providerLabel} registration=${registration} />
       <div className="ap-service-actions">
         <button type="submit" className="btn-primary">로그인</button>
         <button type="button" className="btn-ghost" onClick=${onCancel}>취소</button>

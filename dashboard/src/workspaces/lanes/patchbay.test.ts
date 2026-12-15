@@ -10,6 +10,8 @@ import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import type { ObserverFrame, ObserverListener } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
+import * as addonAddress from '../runtime/addon-address'
+import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { shellToasts } from '../../shell/shell-state'
 import {
   CABLE_PASSAGES_SHOWN,
@@ -1771,6 +1773,7 @@ describe('PatchbayRack DOM integration', () => {
     options: {
       readonly canWrite?: boolean
       readonly isAdmin?: boolean
+      readonly personalKeepers?: ReadonlySet<string>
       readonly savedCalls?: Array<{ id: string; toml: string }>
       readonly transport?: PatchbayTransport
     } = {},
@@ -1781,6 +1784,7 @@ describe('PatchbayRack DOM integration', () => {
           isAdmin: options.isAdmin ?? true,
           canWrite: options.canWrite ?? true,
           initialSnapshot: snapshot,
+          personalKeepers: options.personalKeepers,
           transport: options.transport ?? makeMockTransport(options.savedCalls ?? []),
         }),
         { container },
@@ -3045,6 +3049,105 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-presets-empty"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-preset-starter-handoff"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
+  })
+
+  async function mountStudioSheet() {
+    const saved: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(saved)
+    const outputs = ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review']
+    const inventory: LaneAddonsPayload = {
+      rows: [], coverage: [],
+      configuration: { directory: '', complete: true, issues: [], declarations: [{
+        id: 'festival', run_id: 'east', source_path: '', enabled: true, title: null, ui_category: 'voice_media',
+        instance_id: 'running', source_revision: 'v1', desired_revision: 'v1',
+        application: { kind: 'applied', instance_id: 'running' },
+        webhook_outputs: outputs.filter(id => id !== 'studio-unknown'),
+      }] },
+      instances: [{
+        instance_id: 'running', incarnation: 'first', addon_id: 'festival', run_id: 'east', title: 'FM',
+        revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', action_schema: null,
+        observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media',
+          exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue', 'radio_studio_turn'] },
+      }],
+    }
+    const publish = (data: LaneAddonsPayload) =>
+      resourceCache.fetch(LANE_ADDONS_CACHE_KEY, async () => ok(data), { reason: 'manual' })
+    vi.spyOn(addonAddress, 'readLaneAddons').mockImplementation(() => publish(inventory))
+    await mountRack({ ...blankRackSnapshot(), availableAddons: [{
+      runId: 'east', installationId: 'festival', outputs, actions: [], inPorts: [], outPorts: outputs,
+      outJacks: outputs.map(id => ({ jack: `addon:east/festival.out.${id}`, produced: id !== 'studio-broken' })),
+    }] }, { transport, personalKeepers: new Set(['r-2']) })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-radio-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const submit = () => q('pb-preset-sheet-submit') as HTMLButtonElement
+    const panel = within(container.querySelector<HTMLElement>('[aria-label="청음실 역할 연결"]')!)
+    const selectStation = () => {
+      const station = panel.getByRole('combobox', { name: '방송국' }) as HTMLSelectElement
+      fireEvent.change(station, { target: { value: station.options[1]!.value } })
+    }
+    return { submit, selectStation, panel, publish, inventory, transport, saved }
+  }
+
+  it('binds private studio groups only to selected, produced outputs of the running station', async () => {
+    const { submit, selectStation, panel, publish, inventory, transport, saved } = await mountStudioSheet()
+    expect(submit().disabled).toBe(true)
+    expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
+    expect(panel.getByText(/\[studio\.floor\]/)).toBeTruthy()
+    selectStation()
+    expect(panel.getAllByRole('combobox')).toHaveLength(3)
+    expect((q('pb-preset-keeper-r-2') as HTMLSelectElement).disabled).toBe(true)
+    expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe('studio-editors')
+    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    expect(q('pb-preset-sheet-skip')).toBeTruthy()
+    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    expect(submit().disabled).toBe(true)
+    expect(q('pb-preset-sheet-skip')).toBeNull()
+    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    expect(submit().disabled).toBe(false)
+    await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, runtime_presence: 'retained' }] }) })
+    expect(submit().disabled).toBe(true)
+    expect(transport.saveGroup).not.toHaveBeenCalled()
+    await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'second' }] }) })
+    expect(submit().disabled).toBe(true)
+    selectStation()
+    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    await act(async () => { fireEvent.click(submit()) })
+    expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+    expect(transport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'studio-panel', createOnly: true }))
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.toml).toContain('from = "addon:east/festival.out.studio-outdoors"')
+    expect(saved[0]!.toml).toContain('to = "group:studio-panel.in.dispatch_one"')
+    expect(saved[0]!.toml).toContain('enabled = false')
+    expect(saved[0]!.toml).toContain('operator_authority = false')
+    expect(saved[0]!.toml.match(/\[\[cables\]\]/g)).toHaveLength(1)
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it.each(['group', 'assignment'])('stops a studio apply if the worker changes during the %s write', async step => {
+    const { submit, selectStation, publish, inventory, transport } = await mountStudioSheet()
+    selectStation()
+    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    const replace = () => publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'replacement' }] })
+    if (step === 'group') {
+      vi.mocked(transport.saveGroup).mockImplementationOnce(async input => {
+        await replace()
+        return ok({ kind: 'saved', group: { ...input, members: [], outJacks: [], requiredIdentities: [] } })
+      })
+    } else {
+      vi.mocked(transport.setKeeperGroup!).mockImplementationOnce(async (keeperName, groupId) => {
+        await replace()
+        return ok({ kind: 'updated', keeperName, groupId })
+      })
+    }
+    await act(async () => { fireEvent.click(submit()) })
+    expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+    expect(transport.setKeeperGroup).toHaveBeenCalledTimes(step === 'group' ? 0 : 1)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(q('pb-preset-sheet-error')?.textContent).toContain(step === 'group' ? '그룹 생성 1개' : 'Keeper 배정 1명')
+    act(() => { resourceCache.clearAll() })
   })
 
   it('stops applying a preset when someone else just created its group', async () => {
@@ -6230,7 +6333,7 @@ describe('patchbay-presets cartridge invariants', () => {
     expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
   })
 
-  it('validates all 11 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+  it('validates all 12 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
       ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
       ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
@@ -6243,6 +6346,7 @@ describe('patchbay-presets cartridge invariants', () => {
       ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
       ['10', 'preset-music-studio', 'pipeline', '음악 제작'],
       ['11', 'preset-broadcast-station', 'pipeline', '방송국 운영'],
+      ['12', 'preset-radio-studio', 'pipeline', '비공개 청음실'],
     ])
 
     const seenArchetypes = new Set<string>()
@@ -7002,6 +7106,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       ['preset-publishing-house', 'pipeline', 'publishing-house'],
       ['preset-music-studio', 'pipeline', 'music-studio'],
       ['preset-broadcast-station', 'pipeline', 'goal-campaign'],
+      ['preset-radio-studio', 'pipeline', 'music-studio'],
     ])
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
@@ -7348,7 +7453,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(11)
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(12)
     expect(container.querySelector('[data-testid="pb-preset-cat-starter"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-tools_addons"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-operations"]')).not.toBeNull()

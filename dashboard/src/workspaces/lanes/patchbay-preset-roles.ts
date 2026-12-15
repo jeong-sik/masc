@@ -43,7 +43,7 @@ export function presetRoster(
 interface PresetRolesProps {
   roster: ReturnType<typeof presetRoster>
   saving: boolean
-  disabledNote: string
+  disabledNote: (name: string) => string
   onChange: (choices: ReadonlyMap<string, string>) => void
 }
 
@@ -116,7 +116,7 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
                     <option key=${group.id} value=${group.id}>${roster.label(group)}</option>
                   `)}
                 </select>
-                ${blocked && html`<span id=${`${descriptionPrefix}-${encodeURIComponent(name)}`} className="pb-tpl-note">${disabledNote}</span>`}
+                ${blocked && html`<span id=${`${descriptionPrefix}-${encodeURIComponent(name)}`} className="pb-tpl-note">${disabledNote(name)}</span>`}
               </label>
             `
           })}

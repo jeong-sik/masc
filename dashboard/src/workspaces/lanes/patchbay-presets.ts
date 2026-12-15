@@ -38,6 +38,7 @@ export interface PatchbayPresetMetadata {
   readonly summary: string
   readonly archetype: LaneArchetype
   readonly cover: BuiltInCoverSlug
+  readonly outputBinding?: 'radio-studio'
 }
 
 export interface PatchbayPreset extends PatchbayPresetMetadata {
@@ -168,6 +169,18 @@ const BROADCAST_STATION_PRESET: PatchbayPresetMetadata = {
   cover: 'goal-campaign',
 }
 
+const RADIO_STUDIO_PRESET: PatchbayPresetMetadata = {
+  id: 'preset-radio-studio',
+  code: '12',
+  category: 'pipeline',
+  shortLabel: '비공개 청음실',
+  name: '방송국 · 비공개 청음실',
+  summary: '진행·패널·검토 그룹을 설치된 역할 출력에 연결합니다. 초대를 받은 Keeper가 참여와 인계를 정하고, 방송국 청음 믹서에서 함께 듣습니다.',
+  archetype: 'pipeline',
+  cover: 'music-studio',
+  outputBinding: 'radio-studio',
+}
+
 export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   STARTER_HANDOFF_PRESET,
   SOLO_WORKBENCH_PRESET,
@@ -180,6 +193,7 @@ export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   PRESS_PRESET,
   AUDIO_PRESET,
   BROADCAST_STATION_PRESET,
+  RADIO_STUDIO_PRESET,
 ]
 
 /** Resolve display metadata against the server's authoritative patch document. */

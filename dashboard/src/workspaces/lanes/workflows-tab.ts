@@ -439,6 +439,9 @@ function WorkflowsTabPatchbayHost(props: {
     [readWhole, listData.turnsObs, listData.listingObs, listData.snapshot.keepers],
   )
   const turnsObservation = useMemo(() => keeperTurnsObservation(listData.turnsObs), [listData.turnsObs])
+  const personalKeepers = useMemo(() => new Set(listData.listingObs.kind === 'value'
+    ? listData.listingObs.data.rows.filter(row => row.ownership?.kind === 'person').map(row => row.name)
+    : []), [listData.listingObs])
 
   return html`
     <${PatchbayRack}
@@ -447,6 +450,7 @@ function WorkflowsTabPatchbayHost(props: {
       canWrite=${props.canWrite}
       goals=${graphql.goals}
       keeperNames=${keeperNames}
+      personalKeepers=${personalKeepers}
       refreshToken=${props.refreshToken}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}

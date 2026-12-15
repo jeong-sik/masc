@@ -1,0 +1,4 @@
+[group]
+name = "청음실 패널"
+description = "주제에 대한 독자적 관점"
+instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽으세요. 직전 발언의 구체적인 대목을 골라 자기 관점으로 생각하세요. 덧붙일 게 있다면 한 호흡에 끝나는 짧은 문장으로 말하세요. 억지로 동의하거나 반박할 필요는 없습니다. 같은 webhook_event_id로 radio_studio_turn을 한 번 호출하세요. 비공개 청음에 동의한 발언(speak, consent=true), 제작 메모(note), 침묵(pass) 중 선택합니다. 이어갈 이유가 있을 때만 next_roles에서 next_role을 고르세요. 공개 송출하지 마세요."

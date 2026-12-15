@@ -1,0 +1,32 @@
+.pb-output-binding {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pb-output-binding label {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(176px, 100%), 1fr));
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pb-output-binding .pb-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding-inline: var(--sp-2);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 5px;
+}
+.pb-output-binding summary {
+  cursor: pointer;
+}
+.pb-output-binding p { margin: 0; }
+.pb-output-binding details > p { margin-top: var(--sp-2); }
+.pb-output-binding pre { white-space: pre-wrap; }

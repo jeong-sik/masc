@@ -33,7 +33,7 @@ let strings = List.map (fun s -> `String s)
 (* Normalize all three MCP encodings of a single select, and both
    encodings of array choices. The wire value stays distinct from its
    display label. The same choices supply the validation enum. *)
-let options ~redact ~multiple obj =
+let options ~redact ~multiple ~minimum obj =
   let select_key = if multiple then "anyOf" else "oneOf" in
   let field name = List.assoc_opt name obj in
   let* () = require (not (multiple && List.mem_assoc "enumNames" obj)) in
@@ -57,6 +57,7 @@ let options ~redact ~multiple obj =
     | _ -> Error ()
   in
   let* pairs = unique_values pairs in
+  let* () = require (minimum <= List.length pairs) in
   let display = List.map (fun (value, label) ->
       `Assoc ["value", `String value; "title", `String label]) pairs in
   Ok (("options", `List display), ("enum", `List (strings (List.map fst pairs))))
@@ -66,7 +67,7 @@ let safe_number = function
   | `Float n -> Float.is_finite n && Float.abs n <= 9_007_199_254_740_991.
   | _ -> false
 
-let bounds ~count low high obj =
+let bounds ?(integer=false) ~count low high obj =
   let read value =
     let valid = if count then match value with
       | `Int n -> n >= 0 && safe_number value
@@ -77,20 +78,33 @@ let bounds ~count low high obj =
   let* lower = optional read (List.assoc_opt low obj) in
   let* upper = optional read (List.assoc_opt high obj) in
   let* () = match lower, upper with
-    | Some a, Some b -> require (Yojson.Safe.Util.to_number a <= Yojson.Safe.Util.to_number b)
+    | Some a, Some b ->
+      let a = Yojson.Safe.Util.to_number a and b = Yojson.Safe.Util.to_number b in
+      require (if integer then Float.ceil a <= Float.floor b else a <= b)
     | _ -> Ok () in
   Ok (option_value (fun v -> low, v) lower @ option_value (fun v -> high, v) upper)
+
+(* Dashboard email controls collect a single, unquoted mailbox. *)
+let email_local = Re.Perl.compile_pat {mail|\A[A-Za-z0-9!#$%&'*+/=?^_`{|}~\-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~\-]+)*\z|mail}
+
+(* Uri.of_string is intentionally forgiving about schemes and escapes. *)
+let absolute_uri = Re.Perl.compile_pat {|\A[A-Za-z][A-Za-z0-9.+\-]*:(?:[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=\-]|%[a-fA-F0-9]{2})+\z|}
 
 let valid_format format value =
   let compact = String.for_all (fun ch -> ch > ' ' && ch <> '\127') value in
   match format with
   | "email" ->
     compact && (match String.split_on_char '@' value with
-      | [local; domain] -> local <> "" && domain <> ""
+      | [local; domain] ->
+        Re.execp email_local local && not (String.ends_with ~suffix:"." domain)
+        && Result.is_ok (Result.bind (Domain_name.of_string domain) Domain_name.host)
       | _ -> false)
   | "uri" ->
-    compact && (match Uri.of_string value with
-      | uri -> Option.is_some (Uri.scheme uri) && Option.is_none (Uri.userinfo uri)
+    Re.execp absolute_uri value && (match Uri.of_string value with
+      | uri -> Option.is_none (Uri.userinfo uri) && (match Uri.scheme uri with
+          | Some ("http" | "https") -> Result.is_ok (Uri.Absolute_http.of_uri uri)
+          | Some _ -> true
+          | None -> false)
       | exception Invalid_argument _ -> false)
   | "date" ->
     String.length value = 10 && Result.is_ok (Ptime.of_rfc3339 (value ^ "T00:00:00Z"))
@@ -126,7 +140,7 @@ let field ~redact required (name, definition) =
   let* constraints, display, validation, format = match kind with
     | "string" when List.exists (fun k -> List.mem_assoc k obj) ["oneOf"; "enum"; "enumNames"] ->
       let* () = allow ["oneOf"; "enum"; "enumNames"] in
-      let+ display, enum = options ~redact ~multiple:false obj in
+      let+ display, enum = options ~redact ~multiple:false ~minimum:0 obj in
       [], [display], [enum], None
     | "string" ->
       let* () = allow ["format"; "minLength"; "maxLength"] in
@@ -139,7 +153,7 @@ let field ~redact required (name, definition) =
     | "boolean" -> let+ () = allow [] in [], [], [], None
     | "number" | "integer" ->
       let* () = allow ["minimum"; "maximum"] in
-      let+ range = bounds ~count:false "minimum" "maximum" obj in range, [], [], None
+      let+ range = bounds ~integer:(kind = "integer") ~count:false "minimum" "maximum" obj in range, [], [], None
     | "array" ->
       let* () = allow ["items"; "minItems"; "maxItems"] in
       let* range = bounds ~count:true "minItems" "maxItems" obj in
@@ -149,7 +163,10 @@ let field ~redact required (name, definition) =
         | Some (`String "string") -> Ok ()
         | None when List.mem_assoc "anyOf" items -> Ok ()
         | Some _ | None -> Error () in
-      let+ display, enum = options ~redact ~multiple:true items in
+      let minimum = match List.assoc_opt "minItems" range with
+        | Some (`Int n) -> n
+        | _ -> 0 in
+      let+ display, enum = options ~redact ~multiple:true ~minimum items in
       range, [display], ["items", `Assoc ["type", `String "string"; enum]], None
     | _ -> Error () in
   let common = ("type", `String kind) :: constraints in

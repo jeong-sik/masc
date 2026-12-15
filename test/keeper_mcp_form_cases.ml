@@ -66,9 +66,34 @@ let unsupported () =
      {|"one":{"type":"string","enum":["a","b"],"enumNames":["A"]}|};
      {|"one":{"type":"string","enum":["a"],"oneOf":[{"const":"b","title":"B"}]}|};
      {|"n":{"type":"number","minimum":2,"maximum":1}|};
+     {|"n":{"type":"integer","minimum":0.1,"maximum":0.2}|};
+     {|"n":{"type":"integer","minimum":-1.9,"maximum":-1.1}|};
+     {|"items":{"type":"array","minItems":2,"items":{"type":"string","enum":["a"]}}|};
+     {|"items":{"type":"array","minItems":2,"items":{"anyOf":[{"const":"a","title":"A"}]}}|};
      {|"a":{"type":"string","type":"boolean"}|};
      {|"a":{"type":"string","pattern":"[ABC]" }|}];
   check bool "required field absent" true (Result.is_error (prepare {|{"type":"object","properties":{},"required":["missing"]}|}))
+
+let formats () =
+  let check_field format value valid =
+    let schema default =
+      `Assoc ["type",`String "object"; "properties",`Assoc [
+        "one",`Assoc (["type",`String "string";"format",`String format] @ default)]] in
+    let prepare default = Form.prepare ~redact (Input.Forms [form (schema default)]) in
+    check bool "default" valid (Result.is_ok (prepare ["default", `String value]));
+    let reply = `List [`Assoc ["action",`String "accept"; "content",`Assoc ["one",`String value]]] in
+    check bool "operator response" valid
+      (Result.is_ok (Form.answer ~redact (Result.get_ok (prepare [])) reply))
+  in
+  List.iter (fun addr -> check_field "email" addr false) ["a@b..c"; "a..b@c"; "@b"; "a@-b.co"; "x@y."];
+  check_field "email" "a.b+work@site.example" true;
+  List.iter (fun uri -> check_field "uri" uri false)
+    ["1bad:example"; "a_b:example"; "%61:example"; "//missing"; "https://a/%ab%zz"; "https://a b"; "https://user:pass@site.example"];
+  check_field "uri" "urn:test:user" true;
+  check_field "uri" "git+ssh://example.org/project" true;
+  check_field "uri" "https://site.example/q?q=%21" true;
+  check bool "fractional limits admit integer 1" true
+    (Result.is_ok (prepare {|{"type":"object","properties":{"n":{"type":"integer","minimum":0.1,"maximum":1.5}}}|}))
 
 let confirmation () =
   let plain = form (json {|{"type":"object","properties":{}}|}) in
@@ -88,5 +113,6 @@ let cases = "operator forms", [
   test_case "flat choices, defaults and exact explicit answers" `Quick normalized;
   test_case "server validates every response" `Quick invalid_content;
   test_case "unsupported forms never become empty confirmation" `Quick unsupported;
+  test_case "format constraints on defaults and submissions" `Quick formats;
   test_case "distinct explicit decisions and state-only continuation" `Quick confirmation;
 ]

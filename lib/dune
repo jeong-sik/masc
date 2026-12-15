@@ -198,6 +198,7 @@
   httpun
   gluten
   ipaddr
+  domain-name
   fmt
   masc.agent_core
   masc.agent_core.base

@@ -2896,10 +2896,9 @@
       if (document.visibilityState === "hidden") refreshVideoView();
     });
     window.visualViewport?.addEventListener("resize", refreshVideoView);
-    // The document can move underneath a zoomed visual viewport too.
-    window.addEventListener("scroll", () => {
-      if (window.visualViewport?.scale > 1 || !window.IntersectionObserver) refreshVideoView();
-    }, { passive: true });
+    // The page can move under a smaller visual viewport at normal zoom
+    // too, for example when the on-screen keyboard covers part of it.
+    window.addEventListener("scroll", refreshVideoView, { passive: true });
     window.visualViewport?.addEventListener("scroll", refreshVideoView);
     if (window.IntersectionObserver) {
       new window.IntersectionObserver(refreshVideoView, { threshold: [0, 0.5, 0.501, 1] }).observe(ytStage);

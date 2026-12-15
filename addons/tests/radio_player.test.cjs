@@ -2433,6 +2433,29 @@ test("pinching and panning use the visible part of the screen, including the exa
   assert.deepEqual(r.loads, [7, 9]);
 });
 
+test("video visibility follows page scrolling with a keyboard open at normal zoom", async t => {
+  let scroll;
+  const r = viewReceiver(t, { timers: {
+    visualViewport: { offsetLeft: 0, offsetTop: 0, width: 390, height: 350, scale: 1, addEventListener() {} },
+    IntersectionObserver: class { observe() {} },
+    addEventListener(name, fn) { if (name === "scroll") scroll = fn; },
+  } });
+  r.move(200);
+  r.radio.sync(track("request", onScreenSong()));
+  await flush();
+  r.playing(2);
+  r.advance(4);
+  // Still fully inside the layout viewport. Neither other observer fires.
+  r.move(251);
+  scroll();
+  assert.equal(r.radio.youtubePlayback(), "offscreen");
+  r.advance(3);
+  r.move(249);
+  scroll();
+  await flush();
+  assert.deepEqual(r.loads, [2, 9]);
+});
+
 test("video visibility can rejoin the original while the station still checks an alternative", async t => {
   for (const pending of ["station_fallback_pending", "station_music_pending"]) {
     let check;

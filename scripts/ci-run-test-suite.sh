@@ -620,6 +620,9 @@ run_targets() {
   # $1 is one target, or a shard's targets separated by spaces; dune takes them
   # all in one process. Building one suite per process cost about three minutes
   # of workspace parsing per suite, which no shard count survives.
+  # Set by run_suite_under_deadline only for this invocation. A later shard
+  # can return 124 without timing out or even starting.
+  local deadline_seen=false
   alias_target="$1"
   label="$2"
   echo "[test-suite] dune build ${label} (deadline ${deadline}s)"
@@ -637,7 +640,7 @@ run_targets() {
   # code to be 124 lost it whenever an earlier shard had already set that code
   # to 1: runs 49397562027 and 49402938740 (2026-12-14), shard 0/8 failed,
   # shard 2/8 hit the deadline, the run exited 1 and printed neither.
-  if [ "$rc" = 124 ] && [ "$deadline_seen" = true ]; then
+  if [ "$deadline_seen" = true ]; then
     print_deadline_evidence
   fi
   if [ "$rc" != 0 ] && [ "$overall_rc" = 0 ]; then
@@ -655,9 +658,6 @@ overall_rc=0
 # 49402938740 (2026-12-14) only the timing artifact said that shard 2/8 took
 # 4669s of the 5400s run-wide budget and shards 3-7 never started.
 shard_results=""
-# True once a shard of this invocation hit its deadline. A later shard that
-# the run-wide budget skips also returns 124, but has no observation to print.
-deadline_seen=false
 # run_suite_under_deadline restarts `started` for each build, so the total below
 # needs its own clock: a sharded run is several builds.
 run_started=$(date +%s)
@@ -752,13 +752,8 @@ timeout 120 du -xsh "$repo_root/_build" 2>&1 | sed 's/^/[test-suite] _build afte
 summarise_trace
 
 if [ "$rc" = 124 ]; then
-  # A shard that hit its deadline printed its evidence where it ended
-  # (print_deadline_evidence, from run_targets). 124 with no deadline seen is
-  # a shard the run-wide budget skipped: it has no observation, and the files
-  # would show the deadline before it, if any.
-  if [ "$deadline_seen" != true ]; then
-    echo "[test-suite] FAIL - ${shard_tag} did not start: the run-wide test budget ${suite_total_deadline}s was spent"
-  fi
+  # Each shard already reported whether it started and what it observed.
+  # The first failure code cannot identify the last shard or its deadline.
   full_log_evidence "$log"
   echo
   tail -60 "$log"

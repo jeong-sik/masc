@@ -70,6 +70,7 @@ class ListenerFallback:
     """A single verified choice for a scheduled song. Never choose by title."""
     excluded: frozenset[str] = frozenset()
     issued: tuple[str, str] | None = None
+    after_excerpt: frozenset[str] = frozenset()
 
     def accepts(self, original: str, digest: str) -> bool:
         if self.issued is not None:
@@ -181,6 +182,8 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     if slot.rotation is None:
         first = int(identity("radio-interval", slot.id), 16) % len(eligible)
         eligible = eligible[first:] + eligible[:first]
+        if slot.fallback:
+            eligible.sort(key=lambda row: row[-1] in slot.fallback.after_excerpt)
     # A failed master must not give its neighbour an extra turn.
     playable = {}
     approval = hashlib.sha256(catalog).digest()
@@ -207,7 +210,11 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     if not playable or slot.rotation is None:
         return None
     offset = int(identity("radio-interval", slot.channel), 16)
-    selected = list(playable.values())[(offset + slot.rotation - 1) % len(playable)]
+    choices = list(playable.values())
+    if slot.fallback and slot.fallback.after_excerpt:
+        # A stale file or withdrawn approval cannot displace a playable second choice.
+        choices = [entry for entry in choices if entry.original not in slot.fallback.after_excerpt] or choices
+    selected = choices[(offset + slot.rotation - 1) % len(choices)]
     # The rest of the pool can take time to verify. Recheck the chosen
     # file and catalog with the streaming reader before publishing its URL.
     return selected if selected.read_slice(0, 0) is not None else None

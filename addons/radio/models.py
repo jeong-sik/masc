@@ -940,6 +940,7 @@ class StationConfig:
     unavailable_youtube_embeds: tuple[str, ...] = ()
     one_play_per_day: bool = False
     song_cooldown_hours: int = 0
+    fallback_excerpt_cooldown_hours: int | None = None
     repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
     pre_break_seconds: int = 180
@@ -1365,6 +1366,7 @@ class StationConfig:
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
+            "fallback_excerpt_cooldown_hours",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1460,6 +1462,10 @@ class StationConfig:
             raise ValueError("one_play_per_day must be a boolean")
         cooldown = _strict_int(st.get("song_cooldown_hours", 0), "song_cooldown_hours",
                                minimum=0, maximum=2**63 - 1)
+        excerpt_hours = None
+        if "fallback_excerpt_cooldown_hours" in st:
+            excerpt_hours = _strict_int(st["fallback_excerpt_cooldown_hours"], "fallback_excerpt_cooldown_hours",
+                                        minimum=0, maximum=2**63 - 1)
         repeat_break_music = st.get("repeat_break_music", True)
         if type(repeat_break_music) is not bool:
             raise ValueError("repeat_break_music must be a boolean")
@@ -1555,7 +1561,7 @@ class StationConfig:
             review_repeated_questions=review_repeats,
             explicit_panel_turns=explicit_panel_turns, review_prepared_replies=review_replies,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
-            song_cooldown_hours=cooldown,
+            song_cooldown_hours=cooldown, fallback_excerpt_cooldown_hours=excerpt_hours,
             repeat_break_music=repeat_break_music, recordings=recordings,
             unavailable_youtube_embeds=tuple(sorted(set(unavailable))),
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
@@ -1576,6 +1582,8 @@ class StationConfig:
         snapshot = asdict(cfg)
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
+        if excerpt_hours is None:
+            snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:
             snapshot.pop("studio")
         if not unavailable:

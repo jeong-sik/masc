@@ -625,6 +625,18 @@ def build_app(
                     return slot
                 return replace(slot, fallback=ListenerFallback(issued=issued))
             used = used_in_rotation(store, st, air.breaks, channel, now, reserved=reserved, include_today=True)
+            hours = st.fallback_excerpt_cooldown_hours
+            if hours is not None and hours < st.song_cooldown_hours:
+                # Only a previous day's announced excerpt can relax. Keep the
+                # full history for signals, listener files and ordinary songs.
+                shorter = replace(st, song_cooldown_hours=hours)
+                cutoff, _ = shorter.song_history_window(now, include_today=True)
+                if cutoff > st.song_history_window(now, include_today=True)[0]:
+                    held = used_in_rotation(store, st, air.breaks, channel, now, reserved=reserved,
+                                            include_today=True, excerpt_since=cutoff)
+                    return replace(slot, fallback=ListenerFallback(
+                        held.originals, after_excerpt=used.originals - held.originals,
+                    ))
             return replace(slot, fallback=ListenerFallback(used.originals))
         return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())
 

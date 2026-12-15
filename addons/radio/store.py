@@ -2178,7 +2178,8 @@ class RadioStore:
                ORDER BY 1""", (channel, since, until) * 4,
         )]
 
-    def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
+    def station_music_since(self, channel: str, since: float, until: float, now: float, *,
+                            excerpt_since: float | None = None) -> list[tuple[str, str | None]]:
         rows = self.db.execute(
             """SELECT DISTINCT s.audio_file, p.original_sha256 FROM interludes i
                JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
@@ -2190,7 +2191,8 @@ class RadioStore:
                SELECT s.audio_file, p.original_sha256 FROM segments s JOIN station_plays p ON p.segment_id=s.id
                WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
                  AND p.category='signal'""",
-            (since, until, channel, now, f"heard_song:{channel}", channel, since, until),
+            (since if excerpt_since is None else excerpt_since, until, channel, now,
+             f"heard_song:{channel}", channel, since, until),
         )
         return [(r[0], r[1]) for r in rows]
 

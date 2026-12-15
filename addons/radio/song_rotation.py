@@ -48,10 +48,11 @@ def expand(store: RadioStore, station: StationConfig, tracks: set[str], original
 def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBreaks | None,
                      channel: str, now: float, *, reserved: set[str] | None = None,
                      previews: dict[str, dict] | None = None, include_today: bool = False,
-                     heard_through: float | None = None) -> SongUse:
+                   heard_through: float | None = None, excerpt_since: float | None = None) -> SongUse:
     start, end = station.song_history_window(now, include_today=include_today)
     booked = reserved.union(store.scheduled_tracks(channel)) if reserved is not None else set()
-    music = store.station_music_since(channel, start, end, now if heard_through is None else heard_through)
+    music = store.station_music_since(channel, start, end, now if heard_through is None else heard_through,
+                                      excerpt_since=excerpt_since)
     if reserved is not None:
         if intro := store.announced_original(channel, now):
             music.append(intro)

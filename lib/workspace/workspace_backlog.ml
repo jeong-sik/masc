@@ -7,8 +7,7 @@ open Workspace_utils
 
 let backlog_path = Workspace_utils.backlog_path
 
-let backlog_lock_path config =
-  Filename.concat (Filename.dirname (backlog_path config)) ".backlog"
+let backlog_lock_path = Workspace_goal_membership.backlog_lock_path
 
 let backlog_recovery_path config =
   backlog_path config ^ Common.recovery_mirror_suffix

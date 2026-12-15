@@ -371,19 +371,33 @@ let test_goal_after_takeover () =
 let test_index_after_takeover () =
   with_test_env (fun config ->
     let stale = { config with Workspace_utils.lock_expiry_minutes = 0 } in
-    let path = Filename.concat (Workspace_utils.tasks_dir config) ".goal-task-links" in
-    let result = race_publication
-      (fun suspend -> Workspace_utils.with_file_lock stale path (fun () ->
-         suspend ();
-         Workspace_goal_index.write_goal_task_links_result stale ["old", ["task-1"]]))
+    let path = Workspace_goal_membership.goal_task_links_lock_path config in
+    let first, ready = Eio.Promise.create () in
+    let second, took_over = Eio.Promise.create () in
+    let done_, finish = Eio.Promise.create () in
+    let result, () = Eio.Fiber.pair
+      (fun () -> Workspace_utils.with_file_lock stale path (fun () ->
+        Eio.Promise.resolve ready ();
+        Eio.Promise.await second;
+        let result = Workspace_goal_index.write_goal_task_links_result stale ["old", ["task-1"]] in
+        Eio.Promise.resolve finish ();
+        result))
       (fun () ->
-        match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"new" ~task_id:"task-2" with
-        | Ok () -> ()
-        | Error msg -> fail msg)
+        Eio.Promise.await first;
+        Workspace_utils.with_file_lock config path (fun () ->
+          match Workspace_goal_index.write_goal_task_links_result config ["new", ["task-2"]] with
+          | Error msg -> fail msg
+          | Ok () ->
+            Eio.Promise.resolve took_over ();
+            Eio.Promise.await done_))
     in
     check bool "no update from stale index" true (Result.is_error result);
     check (list (pair string (list string))) "takeover retained"
-      ["new", ["task-2"]] (Workspace_goal_index.read_goal_task_links config))
+      ["new", ["task-2"]] (Workspace_goal_index.read_goal_task_links config);
+    let primary = Workspace_goal_index.goal_task_links_path config in
+    check bool "recovery matches the current owner" true
+      (Yojson.Safe.equal (Yojson.Safe.from_file primary)
+         (Yojson.Safe.from_file (primary ^ ".last-good"))))
 ;;
 
 let finished_statuses =

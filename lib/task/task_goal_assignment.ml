@@ -55,26 +55,6 @@ let set_task_goal_error_to_string = function
   | Link_write_failed msg -> Printf.sprintf "failed to persist task goal link: %s" msg
 ;;
 
-(* The assignment reads both authorities before taking the index lock.
-   Recheck their distinct owners in acquisition order. Freezing pending
-   Patchbay inputs can itself commit the backlog, so it must finish
-   before taking the backlog publication fence here. *)
-let commit_link config ~task_id ~goal_id =
-  let under path write =
-    match Workspace_utils.commit_under_held_lease config path write with
-    | Error refusal ->
-      Error (Link_write_failed (Workspace_utils.lease_commit_refusal_to_string refusal))
-    | Ok result -> result
-  in
-  under (Goal_store.goals_path config) (fun () ->
-    under (Workspace_backlog.backlog_lock_path config) (fun () ->
-      match Workspace_goal_index.link_goalless_task_to_goal config ~goal_id ~task_id with
-      | Ok () -> Ok ()
-      | Error (Workspace_goal_index.Already_linked_to_goals existing_goal_ids) ->
-        Error (Already_assigned { task_id; existing_goal_ids })
-      | Error (Workspace_goal_index.Link_write_failed message) -> Error (Link_write_failed message)))
-;;
-
 let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result =
   let task_id = String.trim task_id in
   let goal_id = String.trim goal_id in
@@ -93,7 +73,14 @@ let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result 
              let open Result.Syntax in
              let* () = Workspace_patchbay_task_outbox.freeze_links config prepared.backlog ~task_id
                |> Result.map_error (fun message -> Link_write_failed message) in
-             commit_link config ~task_id ~goal_id
+             (* The index acquires its own lease before revalidating the
+                held Goal, backlog and index leases at publication. *)
+             (match Workspace_goal_index.link_goalless_task_to_goal config ~goal_id ~task_id with
+              | Ok () -> Ok ()
+              | Error (Workspace_goal_index.Already_linked_to_goals existing_goal_ids) ->
+                Error (Already_assigned { task_id; existing_goal_ids })
+              | Error (Workspace_goal_index.Link_write_failed message) ->
+                Error (Link_write_failed message))
          | [_] | _ :: _ :: _ -> Error (Ambiguous_task task_id))) with
     | Ok result -> result
     | Error error -> Error (Backlog_read_failed (Masc_domain.masc_error_to_string error))) with

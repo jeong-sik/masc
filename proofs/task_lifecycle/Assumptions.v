@@ -68,3 +68,7 @@ Print Assumptions Composition.both_complete.
 Print Assumptions Composition.approved_while_paused.
 Print Assumptions Composition.stale_proof_control.
 Print Assumptions Composition.revision_and_completion.
+Print Assumptions Composition.Membership.stable.
+Print Assumptions Composition.Membership.serialized_attachment.
+Print Assumptions Composition.Membership.missing_goal_check_control.
+Print Assumptions Composition.Membership.claim_between_reads.

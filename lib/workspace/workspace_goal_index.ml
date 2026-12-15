@@ -495,14 +495,11 @@ let notify_task_mutation () =
       (Printexc.to_string exn)
 ;;
 
-let goal_task_links_lock_path config =
-  Filename.concat (tasks_dir config) ".goal-task-links"
-;;
+let goal_task_links_lock_path = Workspace_goal_membership.goal_task_links_lock_path
 
-let write_goal_task_links_result_internal
+let prepare_link_write
       ?(rollback_on_recovery_failure = true)
       ?previous_links
-      ~task_mutation_notification
       config
       links
   =
@@ -559,26 +556,30 @@ let write_goal_task_links_result_internal
            "write_goal_task_links_result: recovery rollback failed after write failure: %s"
            rollback_msg)
   in
-  let notify_after_settlement ~failed =
-    match task_mutation_notification, failed with
-    | Notify_on_failure, false -> ()
-    | Notify_on_failure, true | Notify_always, _ ->
-        Workspace_backlog.announce_committed config;
-        notify_task_mutation ()
-  in
-  let publish () =
+  fun () ->
     match write_primary () with
     | Error _ as error -> rollback (); error
     | Ok () ->
       let result = write_recovery () in
       if rollback_on_recovery_failure && Result.is_error result then rollback ();
       result
-  in
+;;
+
+let notify_index_change config =
+  Workspace_backlog.announce_committed config;
+  notify_task_mutation ()
+;;
+
+let write_goal_task_links_result_internal
+      ?rollback_on_recovery_failure ?previous_links ~task_mutation_notification config links =
+  let publish = prepare_link_write ?rollback_on_recovery_failure ?previous_links config links in
   protect_goal_link_settlement (fun () ->
-    match commit_under_held_lease config (goal_task_links_lock_path config) publish with
-    | Error refusal -> Error (lease_commit_refusal_to_string refusal)
+    match Workspace_goal_membership.commit config publish with
+    | Error _ as error -> error
     | Ok result ->
-      notify_after_settlement ~failed:(Result.is_error result);
+      (match task_mutation_notification, result with
+       | Notify_on_failure, Ok () -> ()
+       | Notify_on_failure, Error _ | Notify_always, _ -> notify_index_change config);
       result)
 ;;
 
@@ -749,12 +750,18 @@ module For_testing = struct
   ;;
 end
 
+let with_index_lock config ~on_error f =
+  match with_file_lock_r config (goal_task_links_lock_path config) f with
+  | Ok result -> result
+  | Error error -> Error (on_error (masc_error_to_string error))
+;;
+
 let link_goalless_task_to_goal config ~goal_id ~task_id =
   let goal_id = normalize_link_id goal_id in
   let task_id = normalize_link_id task_id in
   if String.equal goal_id "" || String.equal task_id "" then Ok ()
   else
-    with_file_lock config (goal_task_links_lock_path config) (fun () ->
+    with_index_lock config ~on_error:(fun msg -> Link_write_failed msg) (fun () ->
       match read_goal_task_links_for_mutation config with
       | Error msg -> Error (Link_write_failed msg)
       | Ok links ->
@@ -769,7 +776,8 @@ let link_goalless_task_to_goal config ~goal_id ~task_id =
             | Ok () -> Ok ()
             | Error msg -> Error (Link_write_failed msg))
          | [ existing_goal_id ] when String.equal existing_goal_id goal_id ->
-           Ok ()
+           Workspace_goal_membership.commit config (fun () -> ())
+           |> Result.map_error (fun msg -> Link_write_failed msg)
          | existing_goal_ids -> Error (Already_linked_to_goals existing_goal_ids)))
 ;;
 

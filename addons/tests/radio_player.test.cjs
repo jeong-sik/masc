@@ -8592,6 +8592,58 @@ test("alternate YouTube recordings respect the cut even if the station reorders 
   }
 });
 
+test("a closing signal and the first available video share the same song deadline", async t => {
+  const card = (remaining, video, end = 220, id = "A".repeat(11)) => withPromos(remaining, {
+    started_at: 100, ends_at: end, duration: end - 100, elapsed: end - 100 - remaining,
+    station_fallback: null, track: { source: "youtube", id, video: null,
+      alternatives: video ? declaredVideo("B".repeat(11)) : [] },
+  });
+  for (const [name, next, expected] of [
+    ["late video", card(1, true), []],
+    ["extended", card(6, true, 225), [120]],
+    ["other song", card(90, true, 220, "C".repeat(11)), [30]],
+  ]) {
+    const timers = new Map();
+    const r = videoReceiver({ timers: {
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    } });
+    t.after(() => r.radio.stop());
+    r.radio.sync(card(8, false));
+    await flush();
+    assert.equal(r.signals.length, 3);
+    r.advance(8.25);
+    const elapsed = [...timers].find(([, ms]) => ms === 8000);
+    assert.ok(elapsed);
+    timers.delete(elapsed[0]);
+    elapsed[0]();
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(r.loads, expected, name);
+  }
+});
+
+test("network recovery preserves the song cut and permits a real extension", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const card = (remaining, ends_at = 220) => ordinary(remaining, {
+    started_at: 100, ends_at, elapsed: ends_at - 100 - remaining, duration: ends_at - 100,
+    track: { source: "youtube", id: "A".repeat(11), video: null, alternatives: declaredVideo("B".repeat(11)) },
+  });
+  r.radio.sync(card(12));
+  await flush();
+  r.playing(108);
+  r.advance(8);
+  r.radio.stop({ interrupted: true });
+  r.advance(4.25);
+  r.radio.sync(card(1), 0, { force: true });
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  r.radio.sync(card(6, 225));
+  await flush();
+  assert.deepEqual(r.loads, [108, 120]);
+});
+
 test("a changed recording can recover in the same YouTube slot after an old error", async t => {
   const r = videoReceiver();
   t.after(() => r.radio.stop());

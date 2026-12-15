@@ -472,6 +472,14 @@
       position: () => initial + (performance.now() - at) / 1000 };
   }
 
+  function sameRecording(previous, videos, trackId, relay) {
+    if (videos.length && previous.videos.size) return videos.some(id => previous.videos.has(id));
+    // When only one poll offers a video, the catalog ID connects the
+    // station signal to that recording. A relay can omit the offer.
+    if (trackId && previous.trackId) return trackId === previous.trackId;
+    return !videos.length && (!previous.videos.size || relay);
+  }
+
   // The app can offer the same card again after the deck has retired.
   // Keep just the station cut, never the discarded playback snapshot.
   function songDrift(onAir, at, drift) {
@@ -484,17 +492,19 @@
     // A withheld embed or reordered alternatives can still play the same recording.
     const videos = alternateVideos(part.track);
     if (part.track?.video) videos.push(part.track.video);
+    const trackId = part.track?.id;
     const same = !awaitingFirstSnapshot && songCut && songCut.channel === channel
-      && songCut.id === part.id && (videos.length ? videos.some(id => songCut.videos.has(id))
-        : !songCut.videos.size || onAir.continuity);
-    // The relay omits promo offers. It cannot reset an observed song deadline.
+      && songCut.id === part.id && sameRecording(songCut, videos, trackId, onAir.continuity);
     if (!same && !videos.length && !Array.isArray(part.station_promos)) {
       songCut = null;
       return drift;
     }
     const clock = playbackClock(part, at, drift, same ? songCut : null);
-    const keys = same && !videos.length && onAir.continuity ? songCut.videos : new Set(videos);
-    songCut = { channel, id: part.id, videos: keys, cut: clock.cut, end: clock.end, deadline: clock.deadline };
+    songCut = {
+      channel, id: part.id, trackId: trackId ?? (same ? songCut.trackId : null),
+      videos: same && !videos.length ? songCut.videos : new Set(videos),
+      cut: clock.cut, end: clock.end, deadline: clock.deadline,
+    };
     return clock.drift;
   }
 
@@ -3120,7 +3130,7 @@
       return tuned;
     },
     stop(options) {
-      songCut = null;
+      if (!options?.interrupted) songCut = null;
       // Repeated failed polls can retire all media without losing the
       // cursor. A refusal, explicit stop or channel change still clears it.
       let resume = null;

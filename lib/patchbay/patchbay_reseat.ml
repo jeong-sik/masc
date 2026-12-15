@@ -51,7 +51,8 @@ let name_of = function
   | FC.Mod_tool name -> Tool_name name
   | FC.Mod_goal FC.All_goals
   | FC.Mod_keeper _ | FC.Mod_addon _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_utility _ ->
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_utility _
+  | FC.Mod_walk _ ->
       Unnamed
 
 let group_slug = function

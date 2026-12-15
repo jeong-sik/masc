@@ -25,6 +25,7 @@ type module_kind =
   | Module_addon
   | Module_tool
   | Module_utility
+  | Module_walk
 [@@deriving enumerate]
 
 val module_kind_name : module_kind -> string
@@ -32,7 +33,7 @@ val module_kind_of_addr : Patchbay_first_class.module_addr -> module_kind
 
 val module_name : Patchbay_first_class.module_addr -> string option
 (** The part of the address that names one module: a Keeper's name, a
-    group, fusion or utility slug, a Goal id, a board's sub-board, a schedule
+    group, fusion, utility or walk slug, a Goal id, a board's sub-board, a schedule
     id or a tool name. [None] for a module the address names alone ([domain:tasks],
     [domain:verifier]), for every Goal
     ([domain:goals]), for every board ([domain:board]) and for an add-on, whose
@@ -79,6 +80,9 @@ type out_port_kind =
   | Out_tool_failed
   | Out_utility_fire
   | Out_switch_branch
+  | Out_walk_answered
+  | Out_walk_blocked
+  | Out_walk_failed
 [@@deriving enumerate]
 
 val out_port_kind_name : out_port_kind -> string
@@ -98,6 +102,7 @@ type in_port_kind =
   | In_addon_refresh
   | In_addon_act
   | In_utility_trigger
+  | In_walk_run
 [@@deriving enumerate]
 
 val in_port_kind_name : in_port_kind -> string

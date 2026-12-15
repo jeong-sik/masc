@@ -343,7 +343,7 @@ let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
       ( FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
       | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
       | FC.Mod_addon _ | FC.Mod_tool _
-      | FC.Mod_utility _ )
+      | FC.Mod_utility _ | FC.Mod_walk _ )
   | Error _ ->
       []
 
@@ -358,7 +358,7 @@ let heard_source_kind = function
   | FC.Mod_keeper _ -> Patchbay_heard_at_laws.SK_Keeper
   | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _
-  | FC.Mod_utility _ -> Patchbay_heard_at_laws.SK_Other
+  | FC.Mod_utility _ | FC.Mod_walk _ -> Patchbay_heard_at_laws.SK_Other
 ;;
 
 let heard_fact_class = function
@@ -394,7 +394,7 @@ let heard_keeper_ref (env : trigger_envelope) =
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
   | FC.Mod_group _ | FC.Mod_fusion _
   | FC.Mod_addon _ | FC.Mod_tool _
-  | FC.Mod_utility _ -> None
+  | FC.Mod_utility _ | FC.Mod_walk _ -> None
 ;;
 
 let heard_has_keeper (env : trigger_envelope) =
@@ -424,7 +424,7 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
       | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tasks | FC.Mod_verifier
   | FC.Mod_group _ | FC.Mod_fusion _
   | FC.Mod_addon _ | FC.Mod_tool _
-  | FC.Mod_utility _ -> [ env.source ])
+  | FC.Mod_utility _ | FC.Mod_walk _ -> [ env.source ])
   | Patchbay_heard_at_laws.HS_Source_and_keeper_groups -> (
       let keeper = heard_keeper_ref env in
       match keeper with
@@ -627,7 +627,7 @@ let validate_tool_filter (cable : cable) =
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
  | FC.Mod_addon _
-      | FC.Mod_utility _ ),
+      | FC.Mod_utility _ | FC.Mod_walk _ ),
       ( Filter_any | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
       | Filter_has_ref _ ) ) ->
       []

@@ -452,7 +452,8 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_fusion_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
-  | FC.Out_switch_branch _ ->
+  | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
+  | FC.Out_walk_failed ->
       None
 
 (* Witness envelopes spanning every constructor, instantiated with [jack]'s own
@@ -463,7 +464,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     match owner with
     | FC.Mod_keeper k -> k
     | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
         "witness-keeper"
   in
   let tool_name =
@@ -471,7 +472,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     | FC.Mod_tool t -> t
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
     | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
-    | FC.Mod_utility _ ->
+    | FC.Mod_utility _ | FC.Mod_walk _ ->
         "witness-tool"
   in
   let run_id, installation_id, addon_id =
@@ -482,14 +483,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
           Option.value (addon_port_id port) ~default:installation_id )
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
     | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
-    | FC.Mod_utility _ ->
+    | FC.Mod_utility _ | FC.Mod_walk _ ->
         ("witness-run", "witness-addon", "witness-addon")
   in
   let goal_id =
     match owner with
     | FC.Mod_goal (FC.Specific_goal g) -> g
     | FC.Mod_goal FC.All_goals | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
         "witness-goal"
   in
   let board =
@@ -497,14 +498,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     | FC.Mod_board (FC.Sub_board slug) -> Some slug
     | FC.Mod_board FC.All_boards | FC.Mod_keeper _ | FC.Mod_group _
     | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _
-    | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
         None
   in
   let groups_of_keeper k =
     match owner with
     | FC.Mod_group gid when String.equal k keeper_name -> [ gid ]
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
         []
   in
   let witnesses =
@@ -625,7 +626,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
               { schedule_id; occurrence_id = "w-occurrence"; keeper_name; message = "" };
           ]
       | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-      | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+      | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
           [])
   in
   (groups_of_keeper, witnesses)
@@ -662,3 +663,7 @@ let has_runtime_source ?utilities (jack : FC.out_jack) =
   | FC.Out_addon_action_completed _ | FC.Out_tool_called
   | FC.Out_tool_succeeded | FC.Out_tool_failed ->
       produces jack
+  (* Placeholder: no producer rings a walk's output until the walk owner and
+     its receipt store land (RFC a-patch-cable-runs-a-named-keeper-walk §6
+     layer 1). *)
+  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed -> false

@@ -308,6 +308,13 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         ("a branch the Switch does not declare", jack (FC.Mod_utility (slug "route")) (FC.Out_switch_branch "cold"), Silent);
         ("a branch of a Switch no cable triggers", jack (FC.Mod_utility (slug "idle-route")) (FC.Out_switch_branch "hot"), Silent);
       ]
+  (* No patch declares a walk and nothing runs one yet, so no walk end rings. *)
+  | FC.Out_walk_answered ->
+      [ ("an answer of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_answered, Silent) ]
+  | FC.Out_walk_blocked ->
+      [ ("a block of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_blocked, Silent) ]
+  | FC.Out_walk_failed ->
+      [ ("a failure of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_failed, Silent) ]
 
 (* One constructor per out port, without its argument. A new port stops
    [kind_of_port] from compiling until it has a kind, then [sample_of_kind]
@@ -350,6 +357,9 @@ type kind =
   | K_tool_failed
   | K_utility_fire
   | K_switch_branch
+  | K_walk_answered
+  | K_walk_blocked
+  | K_walk_failed
 [@@deriving enumerate]
 
 let kind_of_port : FC.out_port -> kind = function
@@ -389,6 +399,9 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_tool_failed -> K_tool_failed
   | FC.Out_utility_fire -> K_utility_fire
   | FC.Out_switch_branch _ -> K_switch_branch
+  | FC.Out_walk_answered -> K_walk_answered
+  | FC.Out_walk_blocked -> K_walk_blocked
+  | FC.Out_walk_failed -> K_walk_failed
 
 let sample_of_kind : kind -> FC.out_port = function
   | K_all -> FC.Out_all
@@ -427,6 +440,9 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_tool_failed -> FC.Out_tool_failed
   | K_utility_fire -> FC.Out_utility_fire
   | K_switch_branch -> FC.Out_switch_branch "hot"
+  | K_walk_answered -> FC.Out_walk_answered
+  | K_walk_blocked -> FC.Out_walk_blocked
+  | K_walk_failed -> FC.Out_walk_failed
 
 let ports = List.map sample_of_kind all_of_kind
 
@@ -482,6 +498,7 @@ let test_outside_a_patch () =
       ("out.all of an add-on that only acts", jack (addon "idle-actor") FC.Out_all, true);
       ("an output the add-on announces", jack (addon "reports") (FC.Out_addon_output "rows"), true);
       ("a utility's out.fire", fire "still-counting", false);
+      ("a walk's out.answered", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_answered, false);
     ]
 
 (* Events run through [step_trigger]. A Keeper submits a Task and the

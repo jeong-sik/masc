@@ -10,7 +10,7 @@ let visit_recipient_of_yojson = function
        | Ok (Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _) ->
            Ok (Stall_visit address)
        | Ok (Mod_goal _ | Mod_tasks | Mod_verifier | Mod_board _ | Mod_tool _
-            | Mod_schedule _ | Mod_utility _) | Error _ -> Error "invalid stalled destination")
+            | Mod_schedule _ | Mod_utility _ | Mod_walk _) | Error _ -> Error "invalid stalled destination")
   | _ -> Error "invalid cable recipient"
 
 type cable_visit = { patch_id : string; cable_id : string; recipient : visit_recipient } [@@deriving yojson, show]

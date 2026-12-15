@@ -69,7 +69,7 @@ let keeper_of_addr = function
   | FC.Mod_keeper name -> Some name
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
   | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
 let keepers_named (doc : Patchbay_toml.patch_doc) =

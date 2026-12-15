@@ -294,7 +294,8 @@ let default_wake_of_in_port = function
   | FC.In_fusion_deliberate
   | FC.In_addon_refresh
   | FC.In_addon_act _
-  | FC.In_utility_trigger ->
+  | FC.In_utility_trigger
+  | FC.In_walk_run ->
       FC.Wake_now
 
 let default_exclude_of_in_port ~is_feedback = function
@@ -306,7 +307,8 @@ let default_exclude_of_in_port ~is_feedback = function
   | FC.In_fusion_deliberate
   | FC.In_addon_refresh
   | FC.In_addon_act _
-  | FC.In_utility_trigger ->
+  | FC.In_utility_trigger
+  | FC.In_walk_run ->
       is_feedback
 
 let is_undeclared_switch_branch = function
@@ -316,6 +318,7 @@ let is_undeclared_switch_branch = function
   | FC.Incompatible_module_port _
   | FC.Invalid_quorum _
   | FC.Undeclared_utility _
+  | FC.Undeclared_walk _
   | FC.Disjoint_payload_refs _ ->
       false
 
@@ -413,7 +416,7 @@ let legacy_output ({ owner; port } : FC.out_jack) =
   | FC.Mod_tool _ -> FC.equal_out_port port FC.Out_tool_called
   | FC.Mod_board _ | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _
   | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _
-  | FC.Mod_addon _ | FC.Mod_utility _ -> false
+  | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ -> false
 
 let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
     (addr : FC.module_addr) : intake_option list =
@@ -509,6 +512,10 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           List.map
             (fun br -> opt (FC.Out_switch_branch br) ("분기: " ^ br))
             branches)
+  (* No patch declares a walk until [[walks]] lands (RFC
+     a-patch-cable-runs-a-named-keeper-walk §6 layer 1), so a walk card
+     offers no output, as an undeclared utility does. *)
+  | FC.Mod_walk _ -> []
 
 type in_candidates_result =
   | In_output_only
@@ -605,6 +612,9 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
               has_operator_option = false;
               is_group = false;
             })
+  (* Placeholder until [[walks]] (RFC a-patch-cable-runs-a-named-keeper-walk
+     §6 layer 1): no walk is declared, so its card takes no input. *)
+  | FC.Mod_walk _ -> In_empty
   | FC.Mod_goal _
   | FC.Mod_tasks
   | FC.Mod_verifier
@@ -674,6 +684,8 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
       | Some { kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
           Card_in_finite
             [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ])
+  (* Placeholder until [[walks]] (RFC §6 layer 1): no declared walk. *)
+  | FC.Mod_walk _ -> Card_in_finite []
   | FC.Mod_goal _
   | FC.Mod_tasks
   | FC.Mod_verifier
@@ -2036,7 +2048,8 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
       | FC.Mod_addon _
       | FC.Mod_tool _
 
-      | FC.Mod_utility _ ),
+      | FC.Mod_utility _
+      | FC.Mod_walk _ ),
       _ ) -> (
       let raw =
         Printf.sprintf "%s.in.%s" (FC.module_addr_to_string target) port_key
@@ -2063,7 +2076,8 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
     | FC.Mod_schedule _
     | FC.Mod_addon _
     | FC.Mod_tool _
-    | FC.Mod_utility _ ->
+    | FC.Mod_utility _
+    | FC.Mod_walk _ ->
         port_key
   in
   let raw =

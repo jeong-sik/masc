@@ -1664,7 +1664,8 @@ let add_group_addr ~valid_group_ids acc = function
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
   | Patchbay_first_class.Mod_tool _
-  | Patchbay_first_class.Mod_utility _ ->
+  | Patchbay_first_class.Mod_utility _
+  | Patchbay_first_class.Mod_walk _ ->
       acc
 
 let is_operator_access = function

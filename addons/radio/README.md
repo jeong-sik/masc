@@ -1291,6 +1291,9 @@ writes to the programme queue.
 4. In the brief, describe what you want to find out, whose perspective would help and
    what would resolve the question. Each Keeper interprets that brief. The Keeper's own
    instructions can describe the tastes, evidence and experiences that shape their views.
+   The cue passes the station's `language` to both the speaker and the reviewer. Each speaker
+   gets only their own speech directions. If the broadcast language or a speaker's dialect or
+   direction changes, stop any outstanding invitation and invite again.
    Keep the group's instructions about the work. Choose a separate editor role under
    **검수 방식**, then the starting role, and press **기획 시작**. The operator tool
    `radio_studio` supports `status`, `start`, `invite`, `follow_up`, `stop` and `clear`. Use the current

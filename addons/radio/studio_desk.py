@@ -77,8 +77,9 @@ class StudioDesk:
         # Patchbay chooses the recipient after dispatch. Bind the invitation
         # to all speaker directions without persisting private text or tying
         # completed takes to later voice settings.
-        return identity(self._wiring(), self.editor.plan(), {
-            name: profile.direction for name, profile in self.air.config.station.speech.items() if profile.direction
+        station = self.air.config.station
+        return identity(self._wiring(), self.editor.plan(), station.language, {
+            name: directions for name, profile in station.speech.items() if (directions := profile.directions())
         })
 
     def _revision(self, row):
@@ -314,7 +315,7 @@ class StudioDesk:
         speech = self.air.config.station.speech.get(actor) if assignment != Assignment.REVIEW else None
         return {
             "task": assignment, "proposal": proposal, "editor_request": editor_request,
-            "previous_feedback": previous_feedback,
+            "previous_feedback": previous_feedback, "language": self.air.config.station.language,
             "topic": row["topic"], "role": row["role"], "label": port.label,
             "actor": actor, "can_backchannel": assignment != Assignment.REVIEW and self._can_backchannel(actor),
             "direction": port.direction, "my_speech": speech.directions() if speech else {},

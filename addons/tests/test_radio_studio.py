@@ -677,6 +677,39 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
                          [(line, "old-records", None), (line, None, None)])
         self.assertFalse(self.store.due_signals(self.air.clock()))
 
+    async def test_station_language_reaches_review_without_sharing_private_dialect(self):
+        custom = STATION.replace("[station]", '[station]\nlanguage = "fr"').replace(
+            "[participants.speech.guest]", '[participants.speech.guest]\ndialect = "Québec"')
+        self.path.write_text(custom)
+        self.config.reload_strict()
+        take = await self.start(reviewer="fact-check", auto_followup=False)
+        grant = self.event("window")
+        cue = await self.run_tool("guest", tool="radio_studio_cue", grant=grant)
+        self.assertEqual(cue["language"], "fr")
+        self.assertEqual(cue["my_speech"]["dialect"], "Québec")
+        self.path.write_text(custom.replace("Québec", "Lyon"))
+        self.config.reload_strict()
+        self.assertEqual((await self.status())["pending"]["state"], "changed")
+        denied = await self.run_tool("guest", tool="radio_studio_turn", grant=grant, decision="pass",
+                                     continuation="finish", reject=True)
+        self.assertEqual(denied["code"], "studio_invitation_closed")
+        stopped = await self.run_tool(action="stop", studio_id=take["studio_id"])
+        await self.run_tool(action="invite", role="window", revision=stopped["revision"])
+        draft = await self.run_tool("guest", tool="radio_studio_turn", grant=self.event("window"),
+                                    decision="speak", text="Je garde le souffle.", consent=True, continuation="finish")
+        review = self.event("fact-check")
+        editor = await self.run_tool("editor", tool="radio_studio_cue", grant=review)
+        self.assertEqual(editor["language"], "fr")
+        self.assertNotIn("Lyon", str(editor))
+        self.path.write_text(custom.replace("Québec", "Lyon").replace('"fr"', '"ko"'))
+        self.config.reload_strict()
+        self.assertEqual((await self.status())["pending"]["state"], "changed")
+        denied = await self.run_tool("editor", tool="radio_studio_review", grant=review,
+                                     proposal_id=draft["awaiting_review"], verdict="approve",
+                                     feedback="Choix clair.", reject=True)
+        self.assertEqual(denied["code"], "studio_invitation_closed")
+        self.assertEqual((await self.status())["turns"], [])
+
     async def test_pending_invitation_tracks_direction_edits_but_not_voice_routes(self):
         state = await self.start()
         event = self.event("window")

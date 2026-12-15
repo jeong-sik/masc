@@ -4,7 +4,11 @@ type account_cause =
   | Key_unreadable
 
 type alert =
-  | Account_needs_person of { scope_id : string; cause : account_cause }
+  | Account_needs_person of
+      { scope_id : string
+      ; runtime_ids : string list
+      ; cause : account_cause
+      }
   | No_callable_candidate of
       { assignment_id : string
       ; release_at : float
@@ -30,10 +34,14 @@ let account_cause (account : Runtime_accounts_view.account) =
 let account_alerts ~now =
   (Runtime_accounts_view.load ~now).accounts
   |> List.filter_map (fun (account : Runtime_accounts_view.account) ->
-    Option.map (fun cause -> account.scope_id, cause) (account_cause account))
-  |> List.sort (fun (scope_a, (_ : account_cause)) (scope_b, (_ : account_cause)) ->
-    String.compare scope_a scope_b)
-  |> List.map (fun (scope_id, cause) -> Account_needs_person { scope_id; cause })
+    Option.map (fun cause -> account, cause) (account_cause account))
+  |> List.sort
+       (fun ((left : Runtime_accounts_view.account), (_ : account_cause))
+            ((right : Runtime_accounts_view.account), (_ : account_cause)) ->
+          String.compare left.scope_id right.scope_id)
+  |> List.map (fun ((account : Runtime_accounts_view.account), cause) ->
+    Account_needs_person
+      { scope_id = account.scope_id; runtime_ids = account.runtime_ids; cause })
 ;;
 
 (* The projections the turn's walk reads a candidate's stated rest through
@@ -158,7 +166,9 @@ let equal_account_cause a b =
 let equal a b =
   match a, b with
   | Account_needs_person a, Account_needs_person b ->
-    String.equal a.scope_id b.scope_id && equal_account_cause a.cause b.cause
+    String.equal a.scope_id b.scope_id
+    && List.equal String.equal a.runtime_ids b.runtime_ids
+    && equal_account_cause a.cause b.cause
   | No_callable_candidate a, No_callable_candidate b ->
     String.equal a.assignment_id b.assignment_id
     && Float.equal a.release_at b.release_at
@@ -175,10 +185,11 @@ let account_cause_to_wire = function
 ;;
 
 let alert_json = function
-  | Account_needs_person { scope_id; cause } ->
+  | Account_needs_person { scope_id; runtime_ids; cause } ->
     `Assoc
       [ "kind", `String "account_needs_person"
       ; "scope_id", `String scope_id
+      ; "runtime_ids", `List (List.map (fun runtime_id -> `String runtime_id) runtime_ids)
       ; "cause", `String (account_cause_to_wire cause)
       ]
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->

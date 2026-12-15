@@ -90,8 +90,8 @@ let current_alerts ~config =
 let accounts_needing_a_person ~config =
   current_alerts ~config
   |> List.filter_map (function
-    | Server_runtime_alerts.Account_needs_person { scope_id; cause } ->
-      Some (scope_id, cause_name cause)
+    | Server_runtime_alerts.Account_needs_person { scope_id; runtime_ids; cause } ->
+      Some (scope_id, (runtime_ids, cause_name cause))
     | No_callable_candidate _ -> None)
 ;;
 
@@ -131,14 +131,14 @@ let with_runtime f =
       f ~config:(Workspace.default_config base_path))
 ;;
 
-let accounts = list (pair string string)
+let accounts = list (pair string (pair (list string) string))
 
 (* The way production learns it: a reasonless 400, then the probe's smallest
    request refused the same way. *)
 let test_a_refused_smallest_request_holds_its_account_until_an_answer () =
   with_runtime @@ fun ~config ->
   let scope = scope_of own_id in
-  let held = [ Runtime_quota_window.scope_id scope, "every_request_refused" ] in
+  let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "every_request_refused") ] in
   check accounts "nothing holds the account yet" [] (accounts_needing_a_person ~config);
   Runtime_credential_refusal.note_refused ~scope ~at:1. Refused_without_reason;
   Runtime_credential_refusal.probe_refused ~scope ~at:2. (observed_refusal scope);
@@ -161,7 +161,7 @@ let test_a_probe_answer_releases_only_the_refusal_it_observed () =
   Runtime_credential_refusal.note_refused ~scope ~at:3. Credential_rejected;
   Runtime_credential_refusal.probe_answered ~scope observed;
   check accounts "a refusal noted while the probe ran keeps it held"
-    [ Runtime_quota_window.scope_id scope, "credential_rejected" ]
+    [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ]
     (accounts_needing_a_person ~config);
   Runtime_credential_refusal.probe_answered ~scope (observed_refusal scope);
   check accounts "a probe answer releases it" [] (accounts_needing_a_person ~config)
@@ -175,7 +175,7 @@ let test_a_probe_answer_releases_only_the_refusal_it_observed () =
 let test_a_hold_goes_with_the_time_of_its_own_refusal () =
   with_runtime @@ fun ~config ->
   let scope = scope_of own_id in
-  let held = [ Runtime_quota_window.scope_id scope, "credential_rejected" ] in
+  let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ] in
   Runtime_credential_refusal.note_refused ~scope ~at:10. Credential_rejected;
   Runtime_credential_refusal.note_answered_at ~answered_at:5. ~scope;
   check accounts "an answer noted before the 401" held (accounts_needing_a_person ~config);
@@ -199,7 +199,7 @@ let test_a_reasonless_refusal_holds_no_account_by_itself () =
   Runtime_credential_refusal.note_refused ~scope ~at:2. Credential_rejected;
   Runtime_credential_refusal.note_refused ~scope ~at:3. Refused_without_reason;
   check accounts "a 401 and then a reasonless 400 hold it"
-    [ Runtime_quota_window.scope_id scope, "credential_rejected" ]
+    [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ]
     (accounts_needing_a_person ~config);
   Runtime_credential_refusal.note_answered_at ~answered_at:4. ~scope;
   Runtime_credential_refusal.note_refused ~scope ~at:5. Refused_without_reason;

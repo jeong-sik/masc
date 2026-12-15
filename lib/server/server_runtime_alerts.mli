@@ -16,7 +16,13 @@ type account_cause =
   | Key_unreadable  (** the account's configured key cannot be read *)
 
 type alert =
-  | Account_needs_person of { scope_id : string; cause : account_cause }
+  | Account_needs_person of
+      { scope_id : string
+      ; runtime_ids : string list
+            (** The runtimes that use the account, as the operator named
+                them: [scope_id] is opaque, so these say which account. *)
+      ; cause : account_cause
+      }
       (** One per account scope, however many runtimes share it. *)
   | No_callable_candidate of
       { assignment_id : string

@@ -2,8 +2,8 @@
 
 Use the current MASC repository `addons/protocol.py` and a small existing package
 as a transport reference; record the revision copied. The protocol is ordinary
-MCP stdio, and [the wire contract](#wire-contract) below states it without
-Python. A worker in any language that follows it can be installed. Do not add
+MCP stdio, and [the wire contract](#wire-contract) below states it, with the
+rules the host enforces, without Python. Do not add
 host-side dispatch for your domain. The package owns its
 `observe` implementation, declared output ports and optional action schema.
 
@@ -36,7 +36,8 @@ lanes = ["changes"]
 
 `command` names any executable that follows the wire contract; `python3` is the
 example's choice. `msx-machine` and `dos-machine` run OCaml binaries, and
-`dos-world` runs Node.
+`dos-world` runs Node and also declares `act`, which this recipe's wire contract
+does not cover.
 
 Resource values above are an example worker allocation, not task or Keeper
 budgets. Choose them for the package workload. Prefer an immutable image identity
@@ -77,7 +78,10 @@ each ending in `\n` with no raw newline inside. stdout carries protocol messages
 only; write logs to stderr. A message without `id` is a notification and gets
 no reply. A message with `result` or `error` and no `method` is a response and
 is ignored unless the worker is waiting for one (see sampling). JSON numbers
-must be finite, strings valid UTF-8, and values acyclic.
+must be finite and strings valid UTF-8. Echo a request's `id` back unchanged,
+with its JSON type: the host sends integers and matches a reply by an equal
+`id`, so a worker that turns the `id` into a string is never answered. The
+worker is long-lived: it serves one call after another until stdin closes.
 
 **Methods.**
 
@@ -86,17 +90,21 @@ must be finite, strings valid UTF-8, and values acyclic.
 | `initialize` | `protocolVersion` `"2025-06-18"`, `capabilities` `{"tools": {}}`, `serverInfo` `{name, version}` |
 | `ping` | `{}` |
 | `tools/list` | one tool, `lane_observe`, with `inputSchema` and `outputSchema` as below |
-| `tools/call` | runs `lane_observe`; any other tool name is an error |
+| `tools/call` | runs `lane_observe`; another tool name or non-object `arguments` gets error `-32602` |
 | anything else | JSON-RPC error `-32601` |
 
 Malformed JSON gets error `-32700` with `id` `null`. A request that is not valid
 JSON-RPC 2.0 or has invalid params gets `-32602`.
 
-**Input.** `arguments` is exactly `{"binding": <object>, "sources": [<source>...]}`.
-Each source has `source_id` and `incarnation` (strings), `cursor` (string or
-null), `complete` (boolean), `detail` (string or null) and `observations`
-(array of objects). The host may add `snapshot_evidence`. The fields mean what
-the [source contract](#source-contract) says.
+**Input.** `arguments` holds `"binding"` (object) and `"sources"` (array of
+sources). A package that declares an action tool also gets `"context"`. Ignore
+keys you do not know, in `arguments` and in each source. Each source has
+`source_id` and `incarnation` (non-empty strings), `cursor` (non-empty string or
+null), `complete` (boolean), `detail` (non-empty string or null) and
+`observations` (array of objects). The host may add `snapshot_evidence`. The
+fields mean what the [source contract](#source-contract) says. The sources
+together can fill `max_reply_bytes`, and the binding and the JSON-RPC wrapper
+come on top, so do not cap the stdin line at `max_reply_bytes`.
 
 **Output.** A successful call returns
 `{"content": [{"type": "text", "text": <text>}], "structuredContent": {"rows": [...], "coverage": [...]}, "isError": false}`.
@@ -111,23 +119,46 @@ package supplies its own summary.
 - A coverage entry has exactly `source_id`, `incarnation`, `cursor`, `complete`
   and `detail`. The values come from the source it describes; `detail` may carry
   an added note, such as which observation kinds the package skipped.
-- Bad domain input is a result with `"isError": true` and a text message. It is
-  not a JSON-RPC error.
+- `structuredContent` is the only field the host reads on success. It may also
+  carry `artifacts` (see the [add-on README](../../../addons/README.md)); no other key.
+- Bad `binding` or `sources` content is a result with `"isError": true` and a
+  text message, not a JSON-RPC error. The host treats `isError: true`, and a
+  result without `structuredContent`, as a failed observation for every source,
+  not only the bad one.
+
+The host also rejects, as a failed observation:
+
+- a row or coverage string that is empty or only whitespace, including `id`,
+  `lane_id`, `title`, `subject_id`, `actor`, `related_ids` entries, evidence
+  `uri` and `sha256`, `cursor` and `detail`;
+- two rows with the same `id` in one result;
+- a row whose `fields` object repeats a key.
+
+A row whose `lane_id` is not in the `lanes` of a declared `[world.outputs.<name>]`
+does not appear in that output.
 
 **Reply size.** The manifest's `[resources].max_reply_bytes` bounds each reply
-line, counting the `\n`. A manifest can pass it to the worker with the
-`{max_reply_bytes}` placeholder in `command`. `protocol.py` replaces an
-oversized `tools/call` reply with an `isError` result, and any other oversized
-reply with error `-32603`.
+line, counting the `\n`. The check is mandatory: the host closes the connection
+on a longer line, and the call fails. A manifest can pass the value to the worker
+with the `{max_reply_bytes}` placeholder, which must be a whole argument after the
+executable in `command`. `protocol.py` replaces an oversized `tools/call` reply
+with an `isError` result, and any other oversized reply with error `-32603`.
 
-**Sampling (optional).** If `initialize` params carry `capabilities.sampling`
-as an object, a derivation worker may ask the host for a model completion
-while it handles a `tools/call`. It writes one `sampling/createMessage` request
-with a unique string `id`, then reads lines until the response with that `id`.
-While it waits, a host notification is skipped and a host request with a
-`method` gets a reply: `{}` for `ping`, error `-32000` for anything else. The
-request and the response must each fit the same byte bound; `protocol.py` uses
-`max_reply_bytes`. `addons/fusion-compute/server.py` is the working example.
+**Sampling (optional).** The host offers `capabilities.sampling` in `initialize`
+only when the manifest sets `[interface] model_access = "host_sampling"`. Then a
+derivation worker may ask the host for a model completion while it handles a
+`tools/call`. It writes one `sampling/createMessage` request with a unique
+string `id`, then reads lines until the response with that `id`. `protocol.py`
+treats a response with another `id` as an error. While it waits, a host
+notification is skipped and a host request with a `method` gets a reply: `{}`
+for `ping`, error `-32000` for anything else. The request and the response must
+each fit the same byte bound; `protocol.py` uses `max_reply_bytes`.
+
+The host refuses a sampling request made outside a `lane_observe` call, one whose
+`includeContext` is anything but `none`, and one whose `maxTokens` is not
+positive. A refusal or failure comes back as a JSON-RPC error whose message is
+text; for a failure after the host started the model call it is JSON with
+`status` and `evidence`. `addons/fusion-compute/server.py` is the working example.
 
 When `addons/protocol.py` and this section disagree, the code is right; fix this
 section.

@@ -9813,6 +9813,65 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
            (errors_of ~reads_keeper:(fun _ -> true) ~caller:player query)))
     (queries "alpha")
 
+let test_worker_reads_admitted_keeper_records () =
+  let module Log = Masc.Keeper_tool_call_log in
+  let open Yojson.Safe.Util in
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
+  with_workspace @@ fun ~base_path ~config ->
+  let keeper = "alpha" in
+  Masc_test_deps.declare_fixture_keeper ~base_path
+    ~sandbox_profile:(Some Masc.Keeper_types_profile.Docker) ~sandbox_image:"base" keeper;
+  let meta =
+    ok_or_fail "Keeper fixture"
+      (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper ]))
+  in
+  ok_or_fail "Keeper snapshot" (Masc.Keeper_meta_store.replace_snapshot config meta);
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  Masc.Keeper_prompt_capture.write ~config ~keeper ~trace_id ~absolute_turn:1
+    ~ordinary_memory_ids:None ~blocks:[] ~assembled:None ~system_prompt:None;
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+        (Log.store_dir ());
+      Log.reset_for_testing ())
+  @@ fun () ->
+  Log.init ~base_path ();
+  let log =
+    match Log.current_log_path () with
+    | Some path -> path
+    | None -> Alcotest.fail "no tool call ledger"
+  in
+  mkdir_p (Filename.dirname log);
+  Test_file_fixture.append_bytes log
+    "{\"keeper\":\"alpha\",\"tool\":\"Read\",\"execution_id\":\"e1\",\"ts\":1700.5}\n";
+  let caller = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let query = {|
+    {
+      keeperCheckpoints(keeper: "alpha") { keeper traceId }
+      keeperPromptCaptures(keeper: "alpha") { entries { traceId } }
+      keeperToolCalls(keeper: "alpha") { calls { tool } }
+      keeperToolCallsByExecutionIds(keeper: "alpha", executionIds: ["e1"]) { tool }
+    }
+  |} in
+  let response =
+    Graphql_api.handle_query ~config ~caller ~reads_keeper:(String.equal keeper) ~query ()
+  in
+  let json = Yojson.Safe.from_string response.body in
+  if response.status <> `OK || member "errors" json <> `Null then
+    Alcotest.failf "Worker read failed: %s" response.body;
+  let data = member "data" json in
+  let checkpoints = member "keeperCheckpoints" data in
+  Alcotest.(check string) "checkpoint owner" keeper (member "keeper" checkpoints |> to_string);
+  Alcotest.(check string) "checkpoint trace" trace_id
+    (member "traceId" checkpoints |> to_string);
+  let strings key rows = List.map (fun row -> member key row |> to_string) (to_list rows) in
+  Alcotest.(check (list string)) "prompt trace" [ trace_id ]
+    (data |> member "keeperPromptCaptures" |> member "entries" |> strings "traceId");
+  Alcotest.(check (list string)) "recent calls" [ "Read" ]
+    (data |> member "keeperToolCalls" |> member "calls" |> strings "tool");
+  Alcotest.(check (list string)) "call by execution id" [ "Read" ]
+    (data |> member "keeperToolCallsByExecutionIds" |> strings "tool")
+
 (* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
    workspace's attempts, a Player is refused. *)
 let test_keeper_late_approval_attempts_query () =
@@ -11214,6 +11273,8 @@ let () =
     ; ( "keeperPrivateReads"
       , [ test_case "four Keeper record reads declare CanReadState and are judged per Keeper"
             `Quick test_keeper_private_reads_declare_read_state_and_judge_the_keeper
+        ; test_case "Worker reads four record views for an admitted Keeper"
+            `Quick test_worker_reads_admitted_keeper_records
         ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"

@@ -6,7 +6,7 @@ import { decodeActivity, decodeWebhookReceiptEvidence } from './external-activit
 import { onEventClock, receiptRow, timelineOptions } from './connector-timeline-model'
 import { rememberedScope, useTimelinePreferences } from './connector-timeline-preferences'
 import { ConnectorTimeline } from './connector-timeline'
-import { WebhookReceiptRow } from './connector-webhook-receipt'
+import { useDeliverySummaries, WebhookReceiptRow } from './connector-webhook-receipt'
 import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
 
 const key = 'a'.repeat(64)
@@ -138,8 +138,13 @@ describe('scoped delivery summaries and details', () => {
     const fetch = vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetch)
     const listed = rows({ ...receipt, delivery: { ...delivery, last_at: 7201, count: 2 } })[0]!.receipt
-    const show = (expanded: boolean) => html`<${WebhookReceiptRow}
-      receipt=${listed} surface=${surface} expanded=${expanded} />`
+    function List({ expanded, visible }: { expanded: boolean; visible: boolean }) {
+      const { latest, remember } = useDeliverySummaries()
+      if (!visible || listed.kind !== 'webhook_in') return null
+      return html`<${WebhookReceiptRow} remember=${remember}
+        receipt=${latest(listed)} surface=${surface} expanded=${expanded} />`
+    }
+    const show = (expanded: boolean, visible = true) => html`<${List} expanded=${expanded} visible=${visible} />`
     const view = render(show(false))
     expect(view.container.textContent).toContain('총 2회 수신')
     expect(fetch).not.toHaveBeenCalled()
@@ -155,9 +160,32 @@ describe('scoped delivery summaries and details', () => {
     expect(copied).toContain('"quoted": "9223372036854775807"')
     expect(copied).toContain('"password": "[REDACTED]"')
     expect(copied).not.toContain('private')
+    view.rerender(show(false, false))
+    expect(view.container.textContent).toBe('')
     view.rerender(show(false))
     expect(view.container.textContent).toContain('총 3회 수신')
     expect(view.container.textContent).not.toContain('order_id')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('indexes a previously missing occurrence and keeps the payload closed when the row returns', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(raw), { headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetch)
+    const view = render(html`<${ConnectorTimeline} sources=${[]} rows=${rows({ ...receipt, delivery: undefined }, other)}
+      renderResult=${() => null} />`)
+    expect(view.queryByLabelText('이벤트 시간 기준')).toBeNull()
+    fireEvent.click(view.container.querySelector('.ct-receipt-toggle')!)
+    await waitFor(() => expect(view.getByLabelText('이벤트 시간 기준')).toBeTruthy())
+    fireEvent.change(view.getByLabelText('이벤트 시간 기준'), { target: { value: 'occurred' } })
+    const search = view.getByLabelText('Keeper, 서비스, 작업 검색')
+    fireEvent.change(search, { target: { value: 'no match' } })
+    await waitFor(() => expect(view.container.querySelectorAll('article.ct-row')).toHaveLength(0))
+    fireEvent.change(search, { target: { value: 'order updated' } })
+    await waitFor(() => expect(view.container.querySelectorAll('article.ct-row')).toHaveLength(2))
+    expect(view.container.textContent).toContain('총 3회 수신')
+    expect(view.container.querySelector('.wh-receipt-head')).toBeNull()
+    expect(view.container.querySelectorAll('.ct-ref[title*="/team/orders"]')).toHaveLength(2)
+    expect(view.container.querySelectorAll('.ct-row > .ct-line time')[1]?.getAttribute('datetime')).toBe(new Date(0).toISOString())
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 

@@ -10,22 +10,41 @@ type Surface = 'timeline' | 'logs'
 
 interface Props {
   readonly receipt: Inbound
+  readonly remember: (key: string, delivery: WebhookDelivery) => void
   readonly surface: Surface
   readonly expanded: boolean
   readonly byOccurrence?: boolean
 }
 
-// This component is keyed by the receipt ID in both lists. Only its summary
-// survives collapse. Unmount the body and cancel the read as soon as it closes.
-export function WebhookReceiptRow({ receipt, surface, expanded, byOccurrence }: Props) {
-  const [latest, setLatest] = useState<WebhookDelivery>()
-  const remember = useCallback((next: WebhookDelivery) => setLatest(old => old && old.count > next.count ? old : next), [])
-  const listed = receipt.delivery
-  const delivery = latest && (!listed || latest.count > listed.count) ? latest : listed
+// The owner of each list remounts on account or reader changes. Remember
+// summaries only within that list, keyed by the original receipt, never by
+// the selected clock, a display label, or an externally supplied event ID.
+function receiptKey(row: Inbound) {
+  return JSON.stringify([currentSessionEpoch(), row.id, row.receiptId, row.installation, row.label, row.keeper, row.ts])
+}
+
+export function useDeliverySummaries() {
+  const [updates, setUpdates] = useState<ReadonlyMap<string, WebhookDelivery>>(() => new Map())
+  const remember = useCallback((key: string, next: WebhookDelivery) => setUpdates(old => {
+    const prior = old.get(key)
+    if (prior && prior.count >= next.count) return old
+    return new Map(old).set(key, next)
+  }), [])
+  const latest = useCallback((row: Inbound) => {
+    const found = updates.get(receiptKey(row))
+    return found && (!row.delivery || found.count > row.delivery.count) ? { ...row, delivery: found } : row
+  }, [updates])
+  return { remember, latest }
+}
+
+export function WebhookReceiptRow({ receipt, surface, expanded, byOccurrence, remember }: Props) {
+  const delivery = receipt.delivery
+  const key = receiptKey(receipt)
+  const onDelivery = useCallback((next: WebhookDelivery) => remember(key, next), [remember, key])
   return html`
     ${delivery && html`<${DeliverySummary} delivery=${delivery} byOccurrence=${byOccurrence} showSource=${surface === 'logs'} />`}
-    ${expanded && receipt.receiptId && html`<${ReceiptBody} receipt=${receipt} surface=${surface} onDelivery=${remember}
-      key=${listed?.count} minimum=${delivery?.count} />`}
+    ${expanded && receipt.receiptId && html`<${ReceiptBody} receipt=${receipt} surface=${surface} onDelivery=${onDelivery}
+      minimum=${delivery?.count} />`}
   `
 }
 

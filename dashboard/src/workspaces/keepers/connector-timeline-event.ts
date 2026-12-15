@@ -11,7 +11,7 @@ import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
 import { ACTIVITY_DETAIL_LABELS } from './external-activity'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
-import { WebhookReceiptRow } from './connector-webhook-receipt'
+import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
 
 export const outcomes = {
@@ -67,13 +67,14 @@ interface EventProps {
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
+  remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
   open: boolean
   toggle: (id: string) => void
 }
 
 export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult,
-  patch, onKeeper, onService, inKeeperColumn, byOccurrence, open, toggle }: EventProps) {
+  patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
   const keeperLabel = keeper !== null ? names?.get(keeper) ?? keeper : null
@@ -174,7 +175,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         </div>`}
       ${row.flow === 'tool' && !row.summary && (!compact || open) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
       ${receipt?.kind === 'webhook_in' && receipt.receiptId && html`
-        <${WebhookReceiptRow} key=${receipt.receiptId} receipt=${receipt} surface="timeline"
+        <${WebhookReceiptRow} key=${receipt.receiptId} receipt=${receipt} surface="timeline" remember=${remember}
           byOccurrence=${byOccurrence} expanded=${open} />`}
     </article>
   `

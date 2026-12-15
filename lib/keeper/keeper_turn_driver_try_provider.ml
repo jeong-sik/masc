@@ -5289,6 +5289,7 @@ let connection_recovery_sequence ~same_run_retry_authorized ~on_reconnect
 ;;
 
 let run_try_provider_with_truncation_recovery
+      ?on_reconnect_admission
       ?on_memory_capacity_refusal
       ?continuation_checkpoint
       (ctx : try_provider_ctx)
@@ -5318,7 +5319,13 @@ let run_try_provider_with_truncation_recovery
               ; "connection_reuse", `String "disabled"
               ])
             Keeper_runtime_manifest.Provider_lane_resolved)
-        ~reconnect:(fun () -> Provider_connection_cache_ref.with_fresh_connections attempt)
+        ~reconnect:(fun () ->
+          let admitted = match on_reconnect_admission with
+            | None -> Ok ()
+            | Some recheck -> recheck () in
+          match admitted with
+          | Ok () -> Provider_connection_cache_ref.with_fresh_connections attempt
+          | Error error -> Error error,None,None)
         ~attempt ()
     | Some { Runtime_instance.execution =
         (Codex_app_server _ | Claude_code _ | Acp _); _ }

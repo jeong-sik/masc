@@ -56,13 +56,14 @@ let compute ~base_path (row : Store.row) ~authorize =
   let recheck () =
     (* Looking up the original delivery can yield for I/O. A stop may
        commit during that lookup. Check the live reservation last. *)
-    let* _ = Access.recheck ~base_path row.input in
-    let* () = authorize () in
     let* runner = Keeper_fork_workspace.find ~base_path
         |> Option.to_result ~none:"fork supervisor unavailable" in
+    let same_station = Runner.unchanged_inventory runner row.input in
+    let* _ = Access.recheck ~base_path row.input in
+    let* () = authorize () in
     let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-model-reservation" (fun () ->
         Store.can_compute (Runner.store runner) row) |> Result.map_error Store.describe in
-    if allowed then Ok () else Error "model reservation no longer current" in
+    if allowed && same_station () then Ok () else Error "model reservation no longer current" in
   Keeper_fork_walk.run ~base_path ~recheck row.input
 ;;
 

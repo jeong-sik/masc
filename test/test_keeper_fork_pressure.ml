@@ -82,10 +82,10 @@ let hooks ~slots ~deliver : R.hooks =
   ; error=(fun ~keeper:_ detail -> Format.eprintf "%s@." detail) }
 ;;
 
-let serve db hooks f =
+let serve ?sleep db hooks f =
   Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
-      Eio.Switch.run (fun sw -> f (R.start ~sw db hooks))))
+      Eio.Switch.run (fun sw -> f (R.start ?sleep ~sw db hooks))))
 ;;
 
 let slow_preflight db =
@@ -183,6 +183,30 @@ let superseded_read ~changed db =
     (Option.is_some (Option.get (ok (S.get db ~keeper ~id:waiting.id))).joined)
 ;;
 
+let paused_read db =
+  ignore (add db (question "paused"));
+  let reading,begun = P.create () and released,allow = P.create () in
+  let paused,observed = P.create () and done_,finish = P.create () in
+  let active = ref true and reads = ref 0 and entered = ref [] in
+  let active_trace ~keeper:_ =
+    if !active then Some trace else (ignore (P.try_resolve observed () : bool);None) in
+  let panel _ =
+    incr reads;
+    let attempt = !reads in
+    if attempt = 1 then (P.resolve begun (); P.await released);
+    R.Prepared (fun r -> entered := attempt :: !entered;proposal r.id) in
+  let deliver _ ~receipt = P.resolve finish (); Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel;active_trace} (fun runner ->
+    P.await reading;
+    active := false; R.signal runner;
+    P.await paused;
+    active := true; R.signal runner;
+    Eio.Fiber.yield ();
+    P.resolve allow ();
+    P.await done_);
+  require "same trace must recheck after a pause" (!entered = [2])
+;;
+
 let interrupted_grant db =
   let r = add db (thought "stop") in
   let done_,finish = P.create () and calls = ref 0 and stopped = ref false in
@@ -234,6 +258,41 @@ let displaced ~slow db =
   require "first payload discarded before model" (not !outdated && !checked > 1);
   let expected = if slow then [first.id;other.id;question.id] else [first.id;question.id;other.id] in
   require "fast rechecks get one turn and slow ones cannot occupy it" (List.rev !runs = expected)
+;;
+
+let repeated_contention db =
+  let panelist = add db (question "contest") in
+  let count = 7 in
+  ignore (List.init count (fun n -> add db (thought (string_of_int n))));
+  (* Simulate a station that takes longer than the first two chances.
+     At a longer opportunity, the read finishes before any later job.
+     No wall clock or scheduler speed participates in this test. *)
+  let alarms = ref [] and reads = ref 0 and started = ref [] in
+  let waiters = Queue.create () and finished,finish = P.create () in
+  let sleep duration =
+    alarms := duration :: !alarms;
+    if List.length !alarms <= 2 then Eio.Fiber.yield () else Eio.Fiber.await_cancel () in
+  let prepare (row:S.row) =
+    started := row.id :: !started;
+    if not (Queue.is_empty waiters) then P.resolve (Queue.take waiters) ();
+    proposal row.id in
+  let panel _ =
+    incr reads;
+    if !reads <= 3 then (
+      let ready,release = P.create () in
+      Queue.add release waiters;
+      P.await ready);
+    R.Prepared prepare in
+  let delivered = ref 0 in
+  let deliver _ ~receipt =
+    incr delivered;
+    if !delivered = count+1 then P.resolve finish ();
+    Ok receipt in
+  serve ~sleep db {(hooks ~slots:1 ~deliver) with prepare;panel} (fun _ -> P.await finished);
+  require "a delayed question does not wait for the queue to empty"
+    (List.nth (List.rev !started) 3 = panelist.id);
+  require "observed displacement increases the next opportunity"
+    (match List.rev !alarms with a::b::c::_ -> a<b && b<c | _ -> false)
 ;;
 
 let observation_after_ack db =
@@ -359,7 +418,9 @@ let () =
                       case "other installations retain their read" (superseded_read ~changed:false);
                       case "fresh check when a slot opens" (displaced ~slow:false);
                       case "unresponsive recheck releases capacity" (displaced ~slow:true);
+                      case "same owner returned after a pause" paused_read;
                       case "cancel before model dispatch" interrupted_grant;
+                      case "repeated displacement" repeated_contention;
                       case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
                       case "distinct installations have a read budget" read_limit;

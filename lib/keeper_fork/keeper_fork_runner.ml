@@ -39,6 +39,7 @@ type t =
   { store : Store.t
   ; hooks : hooks
   ; requested : bool Atomic.t
+  ; sleep : float -> unit
   ; maintenance : int Atomic.t
   ; stations : int Stations.t Atomic.t
   ; work : Eio.Semaphore.t
@@ -70,6 +71,15 @@ let station_changed t ~installation =
 
 let inventory t installation = version (Atomic.get t.stations) installation
 let generation t installation = Atomic.get t.maintenance,inventory t installation
+
+let unchanged_inventory t (input : Keeper_fork.input) =
+  match input.source with
+  | Thought _ -> (fun () -> true)
+  | Panel_delivery _ -> (fun () -> false)
+  | Panel p ->
+    let initial = inventory t p.installation in
+    (fun () -> inventory t p.installation = initial)
+;;
 
 let submit t input =
   let now = t.hooks.now () in
@@ -108,7 +118,7 @@ type live =
   ; prepared : (string, int * Store.row * (Store.row -> plan)) Hashtbl.t
   ; deferred : (string, int * int) Hashtbl.t
   ; windows : (string * string, window) Hashtbl.t
-  ; displaced : (string, int64) Hashtbl.t
+  ; displaced : (string, int64 * float) Hashtbl.t
   }
 
 let deferred t live installation (r : Store.row) =
@@ -264,11 +274,21 @@ let launch t ~sw ~keeper table key value f =
       if again then signal t))
 ;;
 
+(* A ready question lost the remaining capacity during its read. Keep
+   just the revision and a bounded opportunity to revalidate. Repeated
+   displacement gets a longer opportunity, up to one second. *)
+let displaced live (r : Store.row) =
+  let delay = match Hashtbl.find_opt live.displaced r.id with
+    | Some (revision,prior) when Int64.equal revision r.revision -> min 1. (2. *. prior)
+    | Some _ | None -> 0.1 in
+  Hashtbl.replace live.displaced r.id (r.revision,delay)
+;;
+
 let lose_capacity live window (rows : Store.row list) =
   window.batch <- window.batch + 1;
   List.iter (fun (r:Store.row) ->
     if Hashtbl.mem live.prepared r.id then (
-      Hashtbl.replace live.displaced r.id r.revision;
+      displaced live r;
       Hashtbl.remove live.prepared r.id)) rows
 ;;
 
@@ -323,24 +343,29 @@ let preflight t ~sw live ~window ~reserve ~installation (r : Store.row) =
       match window.rechecking with
       | Some (_,current) when current == token -> window.rechecking <- None; signal t
       | None | Some _ -> () in
-    if Option.is_none window.rechecking && Hashtbl.find_opt live.displaced r.id = Some r.revision
-    then (
-      (* A question which already yielded to another job gets one short
-         revalidation opportunity ahead of later tickets. No DB slot is
-         occupied, and the timer never cancels a worker RPC. *)
-      Hashtbl.remove live.displaced r.id;
-      window.rechecking <- Some (r.id,token);
-      Eio.Fiber.fork ~sw (fun () -> Eio_unix.sleep 0.1; release ()));
+    (match window.rechecking,Hashtbl.find_opt live.displaced r.id with
+     | None,Some (revision,delay) when Int64.equal revision r.revision ->
+       (* Later work can still use every other slot. The alarm releases
+          a preference alone. It has no power to cancel the read. *)
+       window.rechecking <- Some (r.id,token);
+       Eio.Fiber.fork ~sw (fun () -> t.sleep delay; release ())
+     | (None | Some _), (None | Some _) -> ());
     launch t ~sw ~keeper live.querying station () (fun () ->
       Fun.protect ~finally:release (fun () ->
         if not (current t r) then false
         else match t.hooks.panel r with
+          | (Wait_for_station | Prepared _)
+            when not (Option.exists ((==) window)
+              (Hashtbl.find_opt live.windows (keeper,r.input.trace))) ->
+            (* A pause can retire this window even if the same trace
+               later resumes. The new window owns its own capacity. *)
+            true
           | Wait_for_station ->
             defer live generation r;
             true
           | Prepared run ->
             if snd generation = inventory t installation then (
-              if batch <> window.batch then Hashtbl.replace live.displaced r.id r.revision
+              if batch <> window.batch then displaced live r
               else Hashtbl.replace live.prepared r.id (snd generation,r,run));
             true)))
 ;;
@@ -477,8 +502,8 @@ let discover t ~sw live =
     prune traces live.windows
 ;;
 
-let start ~sw store hooks =
-  let t = { store; hooks; requested = Atomic.make false; maintenance = Atomic.make 0;
+let start ?(sleep=Eio_unix.sleep) ~sw store hooks =
+  let t = { store; hooks; sleep; requested = Atomic.make false; maintenance = Atomic.make 0;
             stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in
   Eio.Switch.check sw;

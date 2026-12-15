@@ -4452,6 +4452,9 @@ let run_named
           Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
           let provider_result, checkpoint_after, _success_sample =
             Keeper_turn_driver_try_provider.run_try_provider_with_truncation_recovery
+              ?on_reconnect_admission:(match input_source with
+                | Keeper_request_source.Sessionless Fork_snapshot -> Some on_guidance_prepared
+                | Sessionless (Slack_guest | Completion_review) | Keeper_history _ -> None)
               ?on_memory_capacity_refusal
               ?continuation_checkpoint:
                 (if continue_from_checkpoint then agent_core_checkpoint else None)

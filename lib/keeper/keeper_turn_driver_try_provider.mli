@@ -912,6 +912,7 @@ val connection_recovery_sequence :
     candidate (RFC #52028 §3.5). *)
 
 val run_try_provider_with_truncation_recovery :
+  ?on_reconnect_admission:(unit -> (unit, Agent_core.Error.t) result) ->
   ?on_memory_capacity_refusal:Keeper_memory_delivery_reprojection.t ->
   ?continuation_checkpoint:Agent_core.Checkpoint.t ->
   try_provider_ctx ->

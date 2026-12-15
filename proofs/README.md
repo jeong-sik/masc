@@ -47,9 +47,9 @@ module paths are excluded from the run.
 
 | Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
 | --- | --- | --- | --- | --- |
-| `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
+| `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 55 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 64 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
@@ -881,6 +881,29 @@ sync with no WAL still requires confirmation before the schedule can
 accept the firing. `test_schedule_consumer_dispatch` exercises this gap
 with a registered Keeper. The proof assumes truthful file identity,
 the callback ordering and the intake and owner locks.
+
+### Goal and Task histories
+
+[Paired histories](task_lifecycle/Composition.v) interleave the actions
+of one Task and one Goal. `Task_goal_assignment.set_task_goal` acquires
+the Goal membership lock before checking the backlog. The Goal check
+uses the extracted `accepts_task` in `Goal_store.with_assignable_goals`.
+A paused or blocked Goal can receive an unfinished Task. Suspending the
+Goal keeps the Task's own actions available.
+
+Projecting the history onto the Task preserves its entire trace,
+including work done before attachment. A criterion edit resets the
+Goal's proof requirement, even while paused. `both_complete` recovers
+the claim, submission and approval order for the Task and a separate
+proof and confirmation in the Goal's final criterion. The witness
+`revision_and_completion` runs both protocols. `stale_proof_control`
+excludes counting a prior proof and a later Task approval as a new proof.
+
+The model records successful link creations and state transitions
+in commit order. It assumes a unique live pair, authoritative reads,
+serialized membership writes and valid decoding by the adapters.
+Repeated writes of the same link have no new link event. Deletion
+ends this history. It does not model all concurrent store operations.
 
 ### Task ownership
 

@@ -520,11 +520,8 @@ let with_assignable_goals config ~goal_ids f =
               String.equal (String.trim goal.id) goal_id) prepared.state.goals with
              | [] -> Some (Assignment_goal_missing goal_id)
              | [goal] when String.equal goal.id goal_id ->
-               (match goal.phase with
-                | Goal_phase.Completed | Goal_phase.Dropped ->
-                  Some (Assignment_goal_closed { goal_id; phase = goal.phase })
-                | Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Awaiting_confirmation
-                | Goal_phase.Paused _ | Goal_phase.Blocked _ -> first_rejection remaining)
+               if Goal_phase.accepts_task goal.phase then first_rejection remaining
+               else Some (Assignment_goal_closed { goal_id; phase = goal.phase })
              | [_] | _ :: _ :: _ -> Some (Assignment_goal_ambiguous goal_id))
         in
         (match first_rejection goal_ids with

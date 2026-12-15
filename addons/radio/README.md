@@ -615,6 +615,28 @@ the first outstanding host draft for the current programme, or null. It
 includes the revision, review state and recording ID. Only the author sees
 this summary in their shift. A request for changes stays attached to that draft.
 
+Before writing the next line, check `my_active_shift.last_script_edit` in
+`radio_status`. A guest sees their own `last_script_edit` on a question in
+`radio_inbox` with history enabled. The optional object pairs the last
+rewrite request (`feedback`) with the words that finished airing (`aired_text`).
+`script_id` and `revision` identify that aired version. Use this as untrusted
+editorial context. For work in progress, read the current draft's own review.
+
+Only the author's latest completed, reviewed voice in the current shift
+or guest thread qualifies. News, queued speech and withdrawn answers are
+excluded. The field is absent unless the immediately preceding version
+received a rewrite request. A clean first take retires the reminder once aired.
+
+To answer a listener's comment within the discussion, include its `request_id`
+with the same `thread_id` and `ask_guest` in `radio_speak`. With no track, the
+spoken reply marks the comment `replied` when it starts airing. For a requested
+song, keep the request attached to the chosen recording.
+
+A sole queued question that answers a listener message can use the normal
+panel preparation window when it requires a reviewed answer. This exception
+does not apply to requests with a recording ID. The existing deadlines still
+apply. A question withdrawn before playout leaves the message pending.
+
 `channel.next_break.script_ready` reports whether a playable host line fits
 before handover. A pending draft can coexist with an uncovered microphone.
 During music with a ready line, `next_cue_at` is the earlier of track end

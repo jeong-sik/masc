@@ -3136,10 +3136,11 @@ class RadioStore:
         tracks = self.tracks_by_id([row["track_id"] for row in rows if row["track_id"]])
         return [{**row, "track": tracks.get(row["track_id"])} for row in rows]
 
-    def has_pending_request(self, channel: str, segment_id: str) -> bool:
+    def has_pending_request(self, channel: str, segment_id: str, *, songs_only: bool = False) -> bool:
         return self.db.execute(
-            "SELECT 1 FROM listener_requests WHERE reply_segment_id=? AND channel=? AND status=? LIMIT 1",
-            (segment_id, channel, RequestStatus.PENDING.value),
+            """SELECT 1 FROM listener_requests WHERE reply_segment_id=? AND channel=? AND status=?
+                 AND (NOT ? OR track_id IS NOT NULL) LIMIT 1""",
+            (segment_id, channel, RequestStatus.PENDING.value, songs_only),
         ).fetchone() is not None
 
     def check_listener_request(self, req_id: str, channel: str, track_id: str | None) -> dict:

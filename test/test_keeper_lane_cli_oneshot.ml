@@ -406,6 +406,7 @@ command = %S
 api-name = "gpt-fixture"
 max-context = 400000
 [codex.codex-fixture]
+max-concurrent = 1
 |} agy_cli oauth_source codex_cli
 ;;
 
@@ -794,10 +795,18 @@ let candidate_state runtime =
    never arrive. *)
 let seed_candidate runtime =
   let candidate = runtime.Runtime_instance.candidate_backpressure in
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:None;
-  Runtime_candidate_backpressure.note_failed_attempt ~candidate
+  let noted_at = Time_compat.now () -. 1. in
+  Runtime_candidate_backpressure.note_rate_limit_at ~noted_at ~candidate ~retry_after:None;
+  Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at ~candidate
     ~failure:Runtime_candidate_backpressure.Network_transient
-    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"fixture-owner")
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"fixture-owner");
+  match candidate_state runtime with
+  | Some { Runtime_candidate_backpressure.rate_limit =
+             Some (Unknown_scope_rate_limit { noted_at = rate_at; _ });
+           failed_attempt = Some (Failed_attempt { noted_at = failure_at; _ }) } ->
+    check (float 0.) "the throttle was installed" noted_at rate_at;
+    check (float 0.) "the failed attempt was installed" noted_at failure_at
+  | Some _ | None -> fail "the dispatched candidate must carry both marks"
 ;;
 
 let codex_error_terminal info =
@@ -807,6 +816,51 @@ let codex_error_terminal info =
        "willRetry", `Bool false; "error", `Assoc
          ["message", `String "fixture refusal"; "codexErrorInfo", `String info;
           "additionalDetails", `Null]]])
+;;
+
+let test_official_client_is_the_only_standing_writer () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli:_ ~load_config:_ ~env ->
+    let module Slots = Masc.Exact_lane_slots in
+    let runtime = runtime_exn c in
+    let proceed _ = Ok () in
+    ignore (Slots.walk
+      ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_dir:dir
+      ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
+      ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Judge this." })
+      ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
+      ~before_dispatch:proceed ~validate_http:(fun _ -> Exact_output.Accept ())
+      ~validate_cli:(fun _ -> Ok ()) ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+      ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
+      [Slots.Cli_slot { runtime_id = c; runtime = Some runtime }]);
+    check (list string) "one client call" ["C"] (calls marker);
+    check bool "the spent account is recorded" true
+      (Runtime_quota_window.is_exhausted ~scope:(scope c) ~now:(Time_compat.now ()));
+    check bool "the walk does not turn quota into a second throttle" true
+      (Option.is_none (candidate_state runtime)))
+;;
+
+let test_acp_final_usage_sees_the_answer_once () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker:_ ~claude_cli:_ ~load_config:_ ~env:_ ->
+    let original = runtime_exn b in
+    let scope = scope b in
+    seed_candidate original;
+    let callbacks = ref 0 in
+    let on_usage _ =
+      incr callbacks;
+      check bool "ACP publishes before final usage" true
+        (Option.is_none (candidate_state original));
+      Runtime_credential_refusal.note_refused ~scope ~at:(Float.succ (Time_compat.now ()))
+        Runtime_credential_refusal.Credential_rejected in
+    Fun.protect ~finally:(fun () -> Runtime_credential_refusal.note_answered ~scope) @@ fun () ->
+    (match Masc.Fusion_official_client.run_with_images ~on_usage
+       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+       ~base_dir:dir ~runtime:original ~system_prompt:"" ~prompt:"Judge this." () with
+     | Ok _ -> ()
+     | Error error -> failf "ACP fixture: %s"
+         (Masc.Fusion_official_client.failure_detail ~runtime_id:b error));
+    check int "one final usage record" 1 !callbacks;
+    check bool "a callback's newer refusal survives" true
+      (Option.is_some (Runtime_credential_refusal.refused_at ~scope)))
 ;;
 
 let test_preseeded_rate_dispatches_other_cli_candidate () =
@@ -907,20 +961,32 @@ let test_rate_observation_stays_on_dispatch_snapshot () =
     check (list string) "original Codex adapter actually ran" ["C"] (calls marker))
 ;;
 
-let test_success_observation_precedes_usage_rebind_and_json () =
-  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli ~load_config ~env:_ ->
+let seed_claude_answer ~claude_cli ~marker original =
+  let scope = Runtime_instance.quota_scope_of_runtime original in
+  seed_candidate original;
+  let now = Time_compat.now () in
+  Runtime_quota_window.note_observed_exhausted_at ~now:(now -. 1.)
+    ~source:Runtime_quota_window.Provider_quota_refused ~scope;
+  check bool "the account starts exhausted" true (Runtime_quota_window.is_exhausted ~scope ~now);
+  write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body:(claude_answer "not JSON"))
+;;
+
+let test_success_observation_precedes_json () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env:_ ->
     let original = runtime_exn a1 in
-    let original_scope = Runtime_instance.quota_scope_of_runtime original in
-    seed_candidate original;
-    Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope:original_scope;
-    write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body:(claude_answer "not JSON"));
+    seed_claude_answer ~claude_cli ~marker original;
     (match walk_real ~dir [a1] with
      | Error [Cli_oneshot.Invalid_json_output _] -> ()
      | Ok _ | Error _ -> fail "actual answer must reach strict JSON rejection");
     check bool "transport answer clears candidate despite JSON rejection" true
-      (Option.is_none (candidate_state original));
-    seed_candidate original;
-    Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope:original_scope;
+      (Option.is_none (candidate_state original)))
+;;
+
+let test_success_observation_precedes_usage_rebind () =
+  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli ~load_config ~env:_ ->
+    let original = runtime_exn a1 in
+    let original_scope = Runtime_instance.quota_scope_of_runtime original in
+    seed_claude_answer ~claude_cli ~marker original;
     let replacement_cli = path "replacement-claude" in
     let callbacks = ref 0 in
     let on_usage _ =
@@ -1187,7 +1253,11 @@ let () =
             test_a_held_only_slot_calls_no_runner
         ] )
     ; ( "quota across real adapters",
-        [ test_case "new and prior rejection order account siblings" `Quick test_real_quota_reorders_siblings_and_next_walk
+        [ test_case "the exact walker leaves the client's typed quota intact" `Quick
+            test_official_client_is_the_only_standing_writer
+        ; test_case "ACP records the answer before one final usage callback" `Quick
+            test_acp_final_usage_sees_the_answer_once
+        ; test_case "new and prior rejection order account siblings" `Quick test_real_quota_reorders_siblings_and_next_walk
         ; test_case "absolute reset and transport success before JSON parsing" `Quick test_provider_reset_and_success_before_json_validation
         ; test_case "a stated reset holds the sibling before its dispatch" `Quick test_a_stated_reset_holds_the_sibling_before_its_dispatch
         ; test_case "Codex usage limit is read by the next walk" `Quick test_codex_usage_limit_is_read_by_the_next_walk
@@ -1195,7 +1265,8 @@ let () =
         ; test_case "typed rate crosses walks without account quota" `Quick test_real_rate_is_candidate_only_across_walks
         ; test_case "dispatch observer retains original runtime" `Quick test_dispatch_observer_keeps_actual_runtime
         ; test_case "rate observation keeps dispatch snapshot" `Quick test_rate_observation_stays_on_dispatch_snapshot
-        ; test_case "success clears before usage rebind and JSON rejection" `Quick test_success_observation_precedes_usage_rebind_and_json
+        ; test_case "success clears before usage rebind" `Quick test_success_observation_precedes_usage_rebind
+        ; test_case "success clears before JSON rejection" `Quick test_success_observation_precedes_json
         ; test_case "catalog reload keeps in-flight scope" `Quick test_catalog_reload_does_not_move_inflight_quota ])
     ; ( "cli one-shot"
       , [ test_case

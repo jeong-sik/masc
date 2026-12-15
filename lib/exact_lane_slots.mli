@@ -142,9 +142,10 @@ type ('accepted, 'rejection, 'record_error) walk_result =
     {b CLI visit.} Without [cli_request] the slot is [Cli_unfit]. Otherwise
     [before_cli_visit] records the visit. The runtime selected for the seat
     stays the dispatch target even across a reload. It runs once and
-    [validate_cli] reads its JSON value. A refusal of the account's
-    standing notes a rate limit on the runtime's own cell, as an HTTP 429
-    does, so the next order rests the slot; an answer clears the cell.
+    [validate_cli] reads its JSON value. The official client publishes the
+    original typed result before returning. The walk records a refusal
+    or an answer itself only for an injected runner. A shared quota does
+    not become an additional candidate throttle on the default path.
 
     [on_advance] records a move after a failed slot, as in
     {!Exact_lane_walk.walk}.

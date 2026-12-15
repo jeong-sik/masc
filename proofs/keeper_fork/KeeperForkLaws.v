@@ -532,3 +532,86 @@ Proof.
     + split; [discriminate|intros (s & H & K); congruence].
   - split; [discriminate|intros (s & H & _); discriminate].
 Qed.
+
+(** One SQLite snapshot supplies all rows in a pass. A busy Keeper may
+    finish quickly, but a pass can never admit more than its initial
+    capacity. [fuel] also permits the single-ticket API. *)
+Section Batch.
+Context {key ticket : Type}.
+Variable same : key -> key -> bool.
+
+Fixpoint reserve (fuel slots : nat) (busy holds : list key)
+    (waiting : list (key * ticket)) : list (key * ticket) :=
+  match fuel with
+  | 0 => []
+  | S n =>
+    match schedule same slots busy holds waiting with
+    | None => []
+    | Some r => r :: reserve n slots (fst r :: busy) holds waiting
+    end
+  end.
+
+Theorem pass_capacity fuel slots busy holds waiting :
+  length (reserve fuel slots busy holds waiting) <= slots - length busy.
+Proof.
+  revert busy. induction fuel as [|n IH]; intros busy; simpl; [lia|].
+  destruct (schedule same slots busy holds waiting) as [r|] eqn:E; [|simpl; lia].
+  unfold schedule in E. apply pick_first in E as (Space & _).
+  specialize (IH (fst r :: busy)). simpl in *. lia.
+Qed.
+
+Theorem pass_unique fuel slots busy holds waiting :
+  (forall k, same k k = true) -> NoDup busy ->
+  NoDup (rev (map fst (reserve fuel slots busy holds waiting)) ++ busy).
+Proof.
+  revert busy. induction fuel as [|n IH]; intros busy Refl Unique; simpl; [assumption|].
+  destruct (schedule same slots busy holds waiting) as [r|] eqn:E; [|assumption].
+  simpl. rewrite <- app_assoc. simpl. apply IH; auto.
+  eapply preserves_unique; [exact Refl | exact Unique | exact E].
+Qed.
+
+Theorem pass_admitted fuel slots busy holds waiting :
+  Forall (fun r => In r waiting /\ free same holds r = true)
+    (reserve fuel slots busy holds waiting).
+Proof.
+  revert busy. induction fuel as [|n IH]; intros busy; simpl; [constructor|].
+  destruct (schedule same slots busy holds waiting) as [r|] eqn:E; [|constructor].
+  constructor; [|apply IH]. unfold schedule in E.
+  apply pick_first in E as (_ & _ & p & t & E & _).
+  apply filter_In. rewrite E. apply in_or_app. right. simpl. auto.
+Qed.
+
+Theorem pass_progress fuel slots busy holds waiting r :
+  length busy < slots -> In r waiting ->
+  free same holds r = true -> free same busy r = true ->
+  reserve (S fuel) slots busy holds waiting <> [].
+Proof.
+  intros Space W H B. simpl.
+  pose proof (no_head_of_line_blocking same slots busy holds waiting r Space W H B) as P.
+  destruct (schedule same slots busy holds waiting); congruence.
+Qed.
+End Batch.
+
+(** A preflight is a value for exactly one waiting revision. An in-flight
+    child might exit while a discovery read yields to another fiber.
+    Reserve no side effect from that stale scan. *)
+Definition prepared {revision : Type} (equal : revision -> revision -> bool)
+    (now : revision) (seen : option revision) :=
+  match seen with None => false | Some prior => equal now prior end.
+
+Theorem prepared_exact {revision : Type} (eqb : revision -> revision -> bool)
+    current observed :
+  prepared eqb current observed = true <->
+  exists prior, observed = Some prior /\ eqb current prior = true.
+Proof.
+  destruct observed as [v|]; simpl.
+  - split; [intro; now exists v|intros (p & E & H); congruence].
+  - split; [discriminate|intros (p & E & _); discriminate].
+Qed.
+
+Definition may_launch (busy_at_scan busy_now : bool) :=
+  negb busy_at_scan && negb busy_now.
+
+Theorem no_repeat_in_pass before after :
+  may_launch before after = true <-> before = false /\ after = false.
+Proof. destruct before, after; simpl; intuition discriminate. Qed.

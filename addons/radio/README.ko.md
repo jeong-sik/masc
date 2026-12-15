@@ -150,6 +150,31 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 | 재검수 | 작성자 | `radio_script_revise`로 같은 원고의 현재 버전과 수정한 문장 전체를 보내고 낭독에 다시 동의합니다. 검수 요청은 다시 패치베이로 갑니다. |
 | 승인 | 검수자 | `decision="approve"`로 승인하면 해당 버전으로 녹음하고 예약합니다. 같은 곡을 다시 등록할 필요가 없습니다. |
 
+### 선곡 자체를 다시 검토하기
+
+`radio_search`와 추천곡의 `airplay`는 이 채널에서 지난 한 달간 곡을 시작한 횟수와 최근 시각입니다.
+방송국 현지 시각으로 전월 같은 날부터 조회합니다. 해당 날짜가 없으면 그 달 말일을 씁니다.
+예약은 제외하고 실제 시작한 뒤 중단한 곡은 포함합니다. 날짜가 바뀌어도 어제 선곡은 조회됩니다.
+등록된 대체 녹음과 동일한 가수·제목을 묶습니다. 다른 가수의 커버와 다른 표기의 판본은 직접 비교하세요.
+
+- 제작진은 `radio_status(channel=…, airplay_offset=0)`으로 방송 당시 표기별 목록을 열고
+  이후에는 첫 페이지의 `channel`과 `now`를 각각 `channel`, `airplay_at`에 넣고 `airplay_offset=next_offset`으로 읽습니다.
+  진행자 교대나 대타 종료 뒤에도 같은 채널을 조회합니다. CLI에서는 `--channel`, `--at`, `--offset`입니다.
+  첫 보유 기록은 `earliest_recorded_start`입니다. 서로 다른 제목 표기를 그대로 두며, 녹음 ID 수와 마지막 ID를 함께 제공합니다.
+- 현재 검수 중인 곡은 `radio_scripts`의 `airplay.last_play`와 `prior_same_hours`에서 최근 방송과
+  이전 같은 시간대에 실제로 끝까지 나간 소개를 확인합니다. 편성표가 바뀌면 시간대가 같아도 다른 프로그램일 수 있습니다.
+- 유행이 선곡 이유라면 `radio_status(channel=…, chart="apple_music")`으로 방송국 국가의
+  [Apple Music 인기곡](https://rss.marketingtools.apple.com/)을 확인합니다. 요청한 때만 지역 코드로
+  조회합니다. 순위와 `updated_at`, `source_url`을 확인하고 자료가 없으면 유행이라고 단정하지 않습니다.
+  운영자 CLI에서는 `airplay --channel main`과 `chart --channel main`을 씁니다.
+
+검수자는 실제 대담과 `break_note`, 이전 소개를 나란히 봅니다. 오늘의 분위기에 맞는 재선곡은
+이유를 써서 승인할 수 있습니다. 문장만 고칠 때는 `revise`, 곡이 맞지 않으면
+`radio_script_review(decision="reselect", feedback=…)`로 돌려보냅니다. 작성자는 같은 원고의
+`radio_script_revise`에 다른 곡의 `replacement_track_id`, 새 `text`와 `break_note`,
+`consent=true`를 보냅니다. 이전 `listen_for`는 복사하지 않습니다. 새 판본의 검수가 끝나야
+예약됩니다. 청취자가 신청한 곡은 이 방식으로 바꿀 수 없습니다.
+
 ### 오늘의 방송을 질문과 답에 연결하기
 
 진행자는 `radio_status`의 `channel.today`, 패널은 `radio_inbox`의 `today_by_channel[채널명]`,

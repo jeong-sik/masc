@@ -3014,7 +3014,7 @@ class AirEngine:
                     and last["status"] == SegmentStatus.FINISHED
                     and track["seconds"] <= math.ceil(remaining)
                     and self._unit_fits(ch, st, now, min(float(track["seconds"]), remaining), slot_end, key)):
-                started = self._start_song(ch, st, now, key, slot_end, track)
+                started = self._start_song(ch, st, now, key, slot_end, track, plan.segment_id)
                 if started is not None:
                     return started
             # The block still counts as closed, so the next boundary reopens it without a song.
@@ -3069,7 +3069,7 @@ class AirEngine:
         return started
 
     def _start_song(self, ch: ChannelConfig, st: StationConfig, now: float, key: str, slot_end: int,
-                    track: dict) -> dict | None:
+                    track: dict, intro_id: str) -> dict | None:
         with self.store.transaction():
             if self.store.current_segment(ch.id) or self.store.next_queued(ch.id):
                 return None
@@ -3082,6 +3082,8 @@ class AirEngine:
                                                fill=FillSource.STANDBY)
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+            else:
+                self.store.attach_intro(started["id"], intro_id)
         return started
 
     def _prepare_song(self, ch: ChannelConfig, st: StationConfig, current: dict, now: float, key: str,

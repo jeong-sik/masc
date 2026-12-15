@@ -2235,9 +2235,13 @@ class RadioStore:
         if not ids:
             return set()
         rows = self.db.execute(
-            """SELECT other.id FROM json_each(?) wanted JOIN tracks t ON t.id=wanted.value
-               JOIN tracks other ON other.artist=t.artist COLLATE NOCASE AND other.title=t.title COLLATE NOCASE
-               WHERE t.artist<>'' AND t.title<>''""", (json.dumps(sorted(ids)),),
+            """WITH credits AS (
+                 SELECT DISTINCT t.artist COLLATE NOCASE AS artist,t.title COLLATE NOCASE AS title
+                   FROM json_each(?) wanted JOIN tracks t ON t.id=wanted.value
+                   WHERE t.artist<>'' AND t.title<>''
+               )
+               SELECT other.id FROM credits c JOIN tracks other
+                 ON other.artist=c.artist COLLATE NOCASE AND other.title=c.title COLLATE NOCASE""", (json.dumps(sorted(ids)),),
         )
         return ids.union(r[0] for r in rows)
 

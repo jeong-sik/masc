@@ -8,6 +8,7 @@ import json
 import secrets
 from typing import TYPE_CHECKING, Callable
 
+import airplay
 from inputs import Refusal
 from models import (
     AIR_TICK_SECONDS, AskState, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 class Verdict(StrEnum):
     APPROVE = "approve"
     REVISE = "revise"
+    RESELECT = "reselect"
 
 
 class State(StrEnum):
@@ -102,7 +104,7 @@ class ScriptDesk:
 
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
-            """SELECT s.*, v.copy_json, v.review_event_id, v.review_ask_id, v.submitted_at
+            """SELECT s.*, v.copy_json, v.review_event_id, v.review_ask_id, v.submitted_at, v.decision
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.script_id = ?""", (token(script_id),),
         ).fetchone()
@@ -522,6 +524,10 @@ class ScriptDesk:
                     detail["prepared_answer"] = answer
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
+                if before_revision is None and row["state"] in (State.REVIEW, State.CHANGES):
+                    detail["airplay"] = airplay.selections(
+                        self.store, station, row["channel"], float(self.air.clock()), [song], review=True,
+                    )[song["id"]]
                 detail["auto_sources"] = (
                     self.store.auto_sources([track], self.air.config.recording_access,
                                             file_ready=file_ready)[song["id"]]
@@ -816,7 +822,7 @@ class ScriptDesk:
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
-               drop_listen_for: bool = False) -> dict:
+               drop_listen_for: bool = False, replacement_track_id: str | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -844,6 +850,28 @@ class ScriptDesk:
                 cue = None
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
+            replacing = Verdict(row["decision"]) == Verdict.RESELECT
+            if replacing:
+                if words == copy["text"]:
+                    raise ValueError("Write a new spoken introduction for the replacement song")
+                if not replacement_track_id or not break_note:
+                    raise ValueError("Choose a new song and explain the replacement in a new break_note")
+                channel = row["channel"]
+                track = self.store.get_track(replacement_track_id)
+                if not track or replacement_track_id in self.song_ids({copy["track_id"]}):
+                    raise ValueError("Choose another song from the verified catalogue")
+                ch = self.air.config.station.channel(channel)
+                key = self.air._programme_key(ch, now)
+                if key is None:
+                    raise ValueError("The programme has ended")
+                self.air._check_music_turn(ch, key, now)
+                self.check_unreserved(channel, replacement_track_id, now, replacing_script=script_id)
+                # Never inherit the rejected song's listening cue or private reason.
+                if listen_for is None:
+                    cue = None
+                copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
+            elif replacement_track_id is not None:
+                raise ValueError("Only an editorial reselect decision can change the song")
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
             if break_note is not None and not copy["track_id"]:
@@ -915,7 +943,7 @@ class ScriptDesk:
                 self._withdraw(row, "channel_stopped")
             return self.store.cancel_queued(channel)
 
-    def next_song_reserved(self, channel: str) -> bool:
+    def next_song_reserved(self, channel: str, *, replacing_script: str | None = None) -> bool:
         """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot."""
         if self.store.mode() != PlaybackMode.LIVE:
             return False
@@ -924,12 +952,13 @@ class ScriptDesk:
                UNION ALL
                SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?,?) AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
+                 AND s.script_id IS NOT ?
                LIMIT 1""",
-            (channel, SegmentStatus.QUEUED, SegmentKind.TRACK, channel, State.REVIEW, State.CHANGES),
+            (channel, SegmentStatus.QUEUED, SegmentKind.TRACK, channel, State.REVIEW, State.CHANGES, replacing_script),
         ).fetchone() is not None
 
-    def check_unreserved(self, channel: str, track_id: str, now: float):
-        if self.air.config.station.one_song_ahead and self.next_song_reserved(channel):
+    def check_unreserved(self, channel: str, track_id: str, now: float, *, replacing_script: str | None = None):
+        if self.air.config.station.one_song_ahead and self.next_song_reserved(channel, replacing_script=replacing_script):
             raise Refusal("next_song_reserved",
                           "The next song is already in review or queued. Check radio_scripts and radio_status. "
                           "Leave listener requests pending until that song starts or is withdrawn.")
@@ -1279,7 +1308,10 @@ class ScriptDesk:
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
-            if verdict == Verdict.REVISE:
+            if verdict == Verdict.RESELECT and (
+                    not submitted.get("recording") or submitted.get("request_id") or source or reply):
+                raise ValueError("Only a presenter song without a listener request can be reselected")
+            if verdict in (Verdict.REVISE, Verdict.RESELECT):
                 if not note:
                     raise ValueError("Give the author a specific reason for the rewrite")
                 example = spoken(suggestion, 480 if source or reply else 600) if suggestion is not None else None
@@ -1292,7 +1324,7 @@ class ScriptDesk:
                 result = self._summary(self._get(script_id))
             elif suggestion is not None:
                 raise ValueError("Suggested wording requires a revision and fresh host consent")
-        if verdict == Verdict.REVISE:
+        if verdict in (Verdict.REVISE, Verdict.RESELECT):
             mark_effect()
             return result
 

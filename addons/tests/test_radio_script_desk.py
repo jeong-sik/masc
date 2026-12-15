@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -841,6 +842,171 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         for value in ("true", "-1", "1.5", '"48"', "9" * 350):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "song_cooldown_hours"):
                 self.song_limit(value)
+
+    async def test_month_of_airplay_in_search_and_independent_review(self):
+        self.daily_rotation()
+        first = self.now
+        ref = await self.draft(break_note="제작진만 볼 메모")
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        intro = self.store.current_segment()
+        self.now = intro["ends_at"]
+        await self.air.tick()
+        song = self.store.current_segment()
+        self.now = song["ends_at"]
+        await self.air.tick()
+        self.assertEqual(song["track_id"], self.track["id"])
+        self.now = first + 86400
+        other = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+                                        artist=self.track["artist"], title=self.track["title"], seconds=183)
+        hit = (await self.call("host-a", "radio_search", query=other["id"], channel="main"))["tracks"][0]
+        self.assertFalse(hit["recently_played"])
+        self.assertEqual(hit["airplay"]["starts"], 1)
+        fresh = await self.draft(track_id=other["id"])
+        check = await self.call(EDITOR, "radio_scripts", script_id=fresh["script_id"], grant=self.event(fresh))
+        seen = check["airplay"]
+        self.assertEqual(seen["starts"], 1)
+        self.assertEqual(seen["last_play"]["spoken_intro"], intro["text"])
+        self.assertEqual(seen["prior_same_hours"]["track_id"], self.track["id"])
+        self.assertNotIn("제작진만 볼 메모", str(seen))
+        page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(page["songs"][0]["starts"], 1)
+        self.assertEqual(page["songs"][0]["last_track_id"], self.track["id"])
+        self.assertEqual(page["songs"][0]["recording_ids"], 1)
+        self.assertIsNone(page["next_offset"])
+        elsewhere = await self.call("host-b", "radio_status", channel="cinema", airplay_offset=0)
+        self.assertEqual(elsewhere["songs"], [])
+        self.now += 32 * 86400
+        old = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(old["songs"], [])
+
+    async def test_editor_can_return_a_song_for_a_new_recording_and_review(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\none_song_ahead = true", 1))
+        self.cfg_live.reload_strict()
+        other = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                        artist="바람", title="등대", seconds=168)
+        alias = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+                                        artist=self.track["artist"], title=self.track["title"], seconds=178)
+        ref = await self.draft(text=REVISION, listen_for="처음 바다 소리", break_note="해변 이야기")
+        old = self.event(ref)
+        await self.review(EDITOR, **ref, decision="reselect", rejected=True)
+        feedback = "이어진 밤의 편지 얘기는 어제 들었습니다. 이번엔 기다리는 사람 쪽은 어때요?"
+        await self.review(EDITOR, **ref, decision="reselect", feedback=feedback)
+        self.assertIsNone(self.store.next_queued())
+        self.assertFalse(self.voice.calls)
+        edit = dict(text="불이 켜질 때까지 기다리는 사람에게, 바람의 등대를 띄웁니다.",
+                    consent=True, break_note="기다리는 쪽으로 건너갑니다.", **ref)
+        await self.call("host-a", "radio_script_revise", rejected=True, **edit)
+        await self.call("host-a", "radio_script_revise", rejected=True,
+                        replacement_track_id=other["id"], **{**edit, "text": "  " + REVISION})
+        self.assertIsNone(self.store.next_queued())
+        for track_id in (self.track["id"], alias["id"], "unknown"):
+            await self.call("host-a", "radio_script_revise", rejected=True,
+                            replacement_track_id=track_id, **edit)
+        await self.call("host-a", "radio_script_revise", replacement_track_id=other["id"], **edit)
+        updated = {**ref, "revision": 2}
+        await self.call(EDITOR, "radio_script_review", grant=old, decision="approve", rejected=True, **updated)
+        second = await self.call(EDITOR, "radio_scripts", grant=self.event(updated), script_id=ref["script_id"])
+        new, original = second["history"]
+        self.assertEqual(original["decision"], "reselect")
+        self.assertEqual(original["feedback"], feedback)
+        self.assertEqual(new["copy"]["recording"]["id"], other["id"])
+        self.assertIsNone(new["copy"]["listen_for"])
+        self.assertIsNone(self.store.next_queued())
+        await self.review(EDITOR, **updated, decision="approve", feedback="오늘의 시선이 선명해졌습니다.")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["text"], edit["text"])
+        self.assertEqual(self.store.next_queued()["track_id"], other["id"])
+
+    async def test_airplay_pages_keep_the_cut_before_the_next_song(self):
+        def play(number, when):
+            track = self.store.upsert_track(track_id=f"{number:011}", source=TrackSource.YOUTUBE,
+                                            artist="연주자", title=f"제목 {number}", seconds=120)
+            seg = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=120,
+                                             title=track["title"], track_id=track["id"], now=when)
+            self.store.start_segment(seg["id"], when)
+            self.store.finish_segment(seg["id"], now=when + 120)
+
+        for number in range(21):
+            play(number, self.now - (21 - number) * 180)
+        page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.now += 300
+        play(0, self.now - 200)
+        after = await self.call("host-a", "radio_status", channel="main", airplay_at=page["now"],
+                                airplay_offset=page["next_offset"])
+        self.assertEqual(after["songs"][0]["aired_title"], "제목 0")
+        self.assertEqual(after["songs"][0]["starts"], 1)
+        newest = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(newest["songs"][0]["starts"], 2)
+
+    async def test_airplay_continuation_requires_first_channel_across_handover(self):
+        for n in range(21):
+            when = self.now - (21 - n) * 20
+            row = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK,
+                                             duration=10, title=f"song {n}", track_id=self.track["id"], now=when)
+            self.store.start_segment(row["id"], when)
+            self.store.finish_segment(row["id"], now=when + 10)
+        first = await self.call("host-b", "radio_status", airplay_offset=0)
+        self.assertEqual(first["channel"], "cinema")
+        self.assertEqual(first["next_offset"], 20)
+        self.now = _kst_ts(19)
+        self.assertEqual(self.air.default_channel("host-b", self.now).id, "main")
+        await self.call("host-b", "radio_status", rejected=True, airplay_at=first["now"], airplay_offset=20)
+        last = await self.call("host-b", "radio_status", channel=first["channel"],
+                               airplay_at=first["now"], airplay_offset=20)
+        self.assertEqual(last["channel"], "cinema")
+        self.assertEqual([song["aired_title"] for song in last["songs"]], ["song 0"])
+
+    async def test_airplay_only_counts_station_music_from_the_audible_downbeat(self):
+        self.daily_request_reel()
+        await self.air.tick()
+        playing = await self.next_daily_item()
+        self.assertEqual(playing["title"], "Theme")
+        entry = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(entry["songs"], [])
+        self.now += 6
+        page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+        self.assertEqual(page["songs"][0]["last_at"], self.now)
+        hit = await self.call("host-a", "radio_search", channel="main", query=self.track["id"])
+        self.assertEqual(hit["tracks"][0]["airplay"]["starts"], 1)
+
+    async def test_requested_song_cannot_be_reselected(self):
+        other = self.next_song_policy(daily=True)
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        await self.review(EDITOR, **ref, decision="reselect", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION, break_note=NOTE,
+                        replacement_track_id=other, rejected=True)
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION)
+        saved = (await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["history"][0]["copy"]
+        self.assertEqual((saved["track_id"], saved["request_id"]), (self.track["id"], rid))
+
+    async def test_reselect_does_not_edit_speech_or_normal_rewrites(self):
+        spoken = await self.draft(track_id=None, text="어제의 이야기를 마칩니다.")
+        await self.review(EDITOR, **spoken, decision="reselect", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **spoken, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", replacement_track_id=self.track["id"],
+                        consent=True, text=REVISION, **spoken, rejected=True)
+
+    async def test_chart_is_opt_in_reports_its_source_and_preserves_unavailability(self):
+        feed = {"country": self.cfg_live.station.country.lower(), "updated": "Tue, 15 Dec 2026 13:00:00 +0000",
+                "results": [{"kind": "songs", "artistName": "하늘", "name": "먼 바다", "id": "3001"}]}
+        with patch("airplay._http_get_json_sync", return_value={"feed": feed}) as fetch:
+            await self.call("host-a", "radio_status", channel="main")
+            fetch.assert_not_called()
+            chart = await self.call("host-a", "radio_status", channel="main", chart="apple_music")
+            fetch.assert_called_once_with(chart["source_url"])
+            self.assertEqual(chart["songs"][0]["apple_id"], "3001")
+            self.assertEqual(chart["updated_at"], "2026-12-15T13:00:00+00:00")
+            fetch.return_value = None
+            missing = await self.call("host-a", "radio_status", channel="main", chart="apple_music")
+            self.assertFalse(missing["available"])
+            self.assertNotIn("songs", missing)
+            fetch.side_effect = IncompleteRead(b"partial")
+            cut = await self.call("host-a", "radio_status", channel="main", chart="apple_music")
+            self.assertFalse(cut["available"])
+            self.assertEqual((await self.call("host-a", "radio_status", channel="main"))["channel"]["id"], "main")
 
     async def test_daily_rotation_blocks_other_releases_until_local_midnight(self):
         self.daily_rotation()

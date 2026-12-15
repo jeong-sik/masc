@@ -18,7 +18,7 @@ const invitation = {
   pending: 'Patchbay로 초대를 보내는 중',
   retained: '신호 접수 · 응답 대기 중',
   failed: '전달 실패 · 배선을 확인하고 중단한 뒤 다시 초대하세요.',
-  changed: '역할 구성이 달라졌습니다. 중단한 뒤 다시 초대하세요.',
+  changed: '역할이나 말투 지시가 달라졌습니다. 중단한 뒤 다시 초대하세요.',
 }
 const choice = { note: '제작 메모', speak: '발언', pass: '패스' }
 

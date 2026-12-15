@@ -196,7 +196,10 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
                 rejected = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
                                                decision=decision, text=text, next_role="fact-check",
                                                reject=True, **attrs)
+                self.assertEqual(rejected["code"], "studio_direction")
                 self.assertNotIn(text, str(rejected))
+            await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="note",
+                                text=f"받은 역할은 {text}입니다.", reject=True)
         self.assertEqual(self.event("window"), event)
         self.assertEqual((await self.status())["turns"], [])
         await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
@@ -208,6 +211,40 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.event("window"), following)
         await self.run_tool("scribe", tool="radio_studio_turn", grant=following, decision="pass")
         self.assertEqual([t["decision"] for t in (await self.status())["turns"]], ["speak", "pass"])
+
+    async def test_one_word_direction_can_appear_naturally_in_a_reply(self):
+        self.path.write_text(STATION.replace("just for this guest", "천천히"))
+        self.config.reload_strict()
+        await self.start()
+        event = self.event("window")
+        await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
+                            text="천천히", consent=True, reject=True)
+        reply = "기타 소리가 천천히 멀어지던데요."
+        await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
+                            text=reply, consent=True)
+        self.assertEqual([t["text"] for t in (await self.status())["turns"]], [reply])
+
+    async def test_pending_invitation_tracks_direction_edits_but_not_voice_routes(self):
+        state = await self.start()
+        event = self.event("window")
+        cue = await self.run_tool("guest", tool="radio_studio_cue", grant=event)
+        original = cue["my_speech"]["direction"]
+        routed = STATION.replace("[participants.speech.guest]",
+                                 '[participants.speech.guest]\nmodels = [{model = "supertonic", voice = "F2"}]')
+        self.path.write_text(routed)
+        self.config.reload_strict()
+        self.assertEqual(await self.run_tool("guest", tool="radio_studio_cue", grant=event), cue)
+        for replacement in ('direction = "new delivery"', ''):
+            self.path.write_text(routed.replace('direction = "just for this guest"', replacement))
+            self.config.reload_strict()
+            self.assertEqual((await self.status())["pending"]["state"], "changed")
+            await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
+                                consent=True, text=original, reject=True)
+            self.assertEqual((await self.status())["turns"], [])
+        stopped = await self.run_tool(action="stop", studio_id=state["studio_id"])
+        self.path.write_text(STATION)
+        self.config.reload_strict()
+        self.assertEqual((await self.status())["revision"], stopped["revision"])
 
     async def test_private_handoffs_follow_recipient_choices_across_restart(self):
         await self.start(handoff=True)

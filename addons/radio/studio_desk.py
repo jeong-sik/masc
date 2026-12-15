@@ -20,6 +20,13 @@ if TYPE_CHECKING:
 MAX_WIRE_INT = 2**53 - 1
 
 
+def _copies_direction(text: str, directions: tuple[str | None, ...]) -> bool:
+    # An explanation can quote the whole instruction inside a longer note.
+    # A one-word style tag can also occur naturally in a sentence.
+    line = " ".join(text.split())
+    return any(d and (line == d or (" " in d and d in line)) for d in directions)
+
+
 class Decision(StrEnum):
     SPEAK = "speak"
     NOTE = "note"
@@ -62,6 +69,14 @@ class StudioDesk:
             name: asdict(port) for name, port in self._ports().items() if port.binding in self.air.wired_outputs
         })
 
+    def _invitation_wiring(self):
+        # Patchbay chooses the recipient after dispatch. Bind the invitation
+        # to all speaker directions without persisting private text or tying
+        # completed takes to later voice settings.
+        return identity(self._wiring(), {
+            name: profile.direction for name, profile in self.air.config.station.speech.items() if profile.direction
+        })
+
     def _revision(self, row):
         return identity(row["nonce"], self._wiring(), {name: asdict(port) for name, port in self._ports().items()})
 
@@ -77,7 +92,7 @@ class StudioDesk:
 
     def current(self, delivery: str) -> bool:
         row = self._row()
-        return bool(row["delivery_id"] == delivery and row["wiring"] == self._wiring()
+        return bool(row["delivery_id"] == delivery and row["wiring"] == self._invitation_wiring()
                     and not self.air.config.last_error)
 
     def _pending(self, row):
@@ -138,7 +153,7 @@ class StudioDesk:
                                              dedup_key=nonce, now=self.air.clock())
         self.db.execute(
             """UPDATE radio_studio SET nonce=?,role=?,delivery_id=?,event_id=?,wiring=? WHERE desk=1""",
-            (nonce, name, delivery, event_id(self.installation, port.binding, delivery), self._wiring()),
+            (nonce, name, delivery, event_id(self.installation, port.binding, delivery), self._invitation_wiring()),
         )
 
     def operate(self, args, mark_effect):
@@ -267,7 +282,7 @@ class StudioDesk:
             if text is not None:
                 speech = self.air.config.station.speech.get(actor)
                 directions = (self._port(row["role"]).direction, speech.direction if speech else None)
-                if text in directions or (cue and cue["text"] in directions):
+                if _copies_direction(text, directions) or (cue and _copies_direction(cue["text"], directions)):
                     raise Refusal(
                         "studio_direction",
                         "Private direction copied verbatim. This invitation is still open. "

@@ -82,10 +82,13 @@ function utilityOf(module: PatchbayPlacedModule, utilities: readonly PatchbayUti
 const OUT_MARK = '.out.'
 const IN_MARK = '.in.'
 
+/** The module a jack belongs to: the server puts the direction marker before the last dot, and a port has none. */
+const jackModule = (jack: string, mark: string) => jack.slice(0, jack.lastIndexOf(mark))
+
 /** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
 function edgeLabel(cable: PatchbayCable, groupNameById: ReadonlyMap<string, string>): string {
-  const from = shortPortLabel(cable.fromJack.slice(cable.fromJack.lastIndexOf(OUT_MARK) + OUT_MARK.length))
-  const to = shortPortLabel(cable.toJack.slice(cable.toJack.lastIndexOf(IN_MARK) + IN_MARK.length))
+  const from = shortPortLabel(cable.fromJack.slice(jackModule(cable.fromJack, OUT_MARK).length + OUT_MARK.length))
+  const to = shortPortLabel(cable.toJack.slice(jackModule(cable.toJack, IN_MARK).length + IN_MARK.length))
   const filter = cable.whenFilter.trim()
   const parts = [`${from} → ${to}`]
   if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))
@@ -128,7 +131,8 @@ const slotKey = (bay: number, slot: number) => `${bay}:${slot}`
 /** The k-th edge id, which names the k-th cable of the layout. */
 export const diagramEdgeId = (index: number) => `c${index}`
 
-/** The text, or the routed cable the patch does not explain: a layout from another document than the cables. */
+/** The text, or the first cable the layout and the patch disagree on: a layout made from another document than
+ *  the cables, such as the server's layout of a patch edited since. */
 export type PatchDiagram =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'layout_mismatch'; readonly cableId: string }
@@ -139,13 +143,12 @@ export function patchDiagram(
   groupNameById: ReadonlyMap<string, string>,
 ): PatchDiagram {
   const lines = ['flowchart LR']
-  const nodeAt = new Map<string, string>()
+  const nodeAt = new Map<string, { readonly id: string; readonly address: string }>()
   layout.bays.forEach((bay, bayOrder) => {
-    const title = bay.title.trim() === '' ? `${bay.index + 1}` : bay.title
-    lines.push(`  subgraph b${bayOrder}["${mermaidLabel(title)}"]`)
+    lines.push(`  subgraph b${bayOrder}["${mermaidLabel(bay.title)}"]`)
     for (const module of [...bay.modules].sort((a, b) => a.slotIndex - b.slotIndex)) {
       const id = `n${nodeAt.size}`
-      nodeAt.set(slotKey(bay.index, module.slotIndex), id)
+      nodeAt.set(slotKey(bay.index, module.slotIndex), { id, address: module.address })
       const name = stageCardName(module, groupNameById, patch.utilities)
       const label = name.sub === null ? name.title : `${name.title} · ${name.sub}`
       lines.push(`    ${id}${nodeShape(module.kind, utilityOf(module, patch.utilities), label)}`)
@@ -153,14 +156,26 @@ export function patchDiagram(
     lines.push('  end')
   })
   const cableById = new Map(patch.cables.map((cable) => [cable.id, cable]))
+  // Every cable is drawn once: none is left out of the layout, and the layout routes none twice.
+  const routedIds = new Set<string>()
+  for (const routed of layout.cables) {
+    if (routedIds.has(routed.cableId)) return { kind: 'layout_mismatch', cableId: routed.cableId }
+    routedIds.add(routed.cableId)
+  }
+  const unrouted = patch.cables.find((cable) => !routedIds.has(cable.id))
+  if (unrouted !== undefined) return { kind: 'layout_mismatch', cableId: unrouted.id }
   for (const [index, routed] of layout.cables.entries()) {
     const cable = cableById.get(routed.cableId)
     const from = nodeAt.get(slotKey(routed.fromBay, routed.fromSlot))
     const to = nodeAt.get(slotKey(routed.toBay, routed.toSlot))
-    if (cable === undefined || from === undefined || to === undefined) {
+    if (
+      cable === undefined || from === undefined || to === undefined
+      || jackModule(cable.fromJack, OUT_MARK) !== from.address || jackModule(cable.toJack, IN_MARK) !== to.address
+    ) {
       return { kind: 'layout_mismatch', cableId: routed.cableId }
     }
-    lines.push(`  ${edgeText(diagramEdgeId(index), from, to, edgeLine(cable, routed), edgeLabel(cable, groupNameById))}`)
+    const line = edgeText(diagramEdgeId(index), from.id, to.id, edgeLine(cable, routed), edgeLabel(cable, groupNameById))
+    lines.push(`  ${line}`)
   }
   return { kind: 'text', text: lines.join('\n') }
 }

@@ -12,6 +12,7 @@ import {
   type PatchbayUtility,
 } from './patchbay-model'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
+import { stageCardName } from './patchbay-stage-model'
 
 const FIRST_PRINTABLE = 0x20
 const LAST_PRINTABLE = 0x7e
@@ -76,8 +77,12 @@ function expectDiagramOf(patch: Pick<PatchbayPatch, 'cables' | 'utilities'>, lay
     expect(nodes.has(edge.from)).toBe(true)
     expect(nodes.has(edge.to)).toBe(true)
   }
-  // 3. One node per placed module, in the box of its bay.
-  expect([...boxes.values()].map((ids) => ids.length)).toEqual(layout.bays.map((bay) => bay.modules.length))
+  // 3. One node per placed module, in the box of its bay, in slot order.
+  expect([...boxes.values()].map((ids) => ids.map((id) => nodes.get(id)!))).toEqual(layout.bays.map((bay) =>
+    [...bay.modules].sort((a, b) => a.slotIndex - b.slotIndex).map((module) => {
+      const name = stageCardName(module, new Map(), patch.utilities)
+      return expect.stringContaining(mermaidLabel(name.sub === null ? name.title : `${name.title} · ${name.sub}`))
+    })))
   const svg = render(text).svg ?? ''
   for (const edge of edges) expect(svg).toContain(`data-id="${edge.id}"`)
   return { text, boxes, nodes, edges, svg }
@@ -102,10 +107,14 @@ describe('mermaidLabel', () => {
     expect(wrong).toEqual([])
   })
 
-  it('keeps Korean and arrows, and a name that looks like markup draws as written', () => {
+  it.each([
+    ['a node', (label: string) => `flowchart LR\n  n0{{"${label}"}}`],
+    ['an edge', (label: string) => `flowchart LR\n  n0["a"]\n  n1["b"]\n  n0 c0@== "${label}" ==> n1`],
+    ['a box title', (label: string) => `flowchart LR\n  subgraph b0["${label}"]\n    n0["a"]\n  end`],
+  ])('keeps Korean and arrows in %s, and a name that looks like markup draws as written', (_where, text) => {
     const name = '검수 · 반려 → 고치기 (2/3) `**x**` <b>q</b> #quot; &amp; [a]|{b}'
-    const drawn = drawnText(render(`flowchart LR\n  n0{{"${mermaidLabel(name)}"}}`).svg ?? '')
-    expect(squeeze(drawn)).toBe(squeeze(name))
+    const drawn = drawnText(render(text(mermaidLabel(name))).svg ?? '')
+    expect(squeeze(drawn)).toContain(squeeze(name))
   })
 })
 
@@ -126,7 +135,7 @@ describe('patchDiagram', () => {
         { address: 'group:builders', kind: 'GROUP', slotIndex: 0 },
         { address: 'utility:wait', kind: 'UTILITY', slotIndex: 1 },
       ] },
-      { index: 2, bayId: 'auto-2', title: '', pinned: false, modules: [
+      { index: 2, bayId: 'auto-2', title: '3단', pinned: false, modules: [
         { address: 'keeper:lead', kind: 'KEEPER', slotIndex: 1 },
         { address: 'group:reviewers', kind: 'GROUP', slotIndex: 0 },
       ] },
@@ -157,8 +166,7 @@ describe('patchDiagram', () => {
     expect(nodes.get('n1')).toBe(`[["${mermaidLabel('앱 개발 · builders')}"]]`)
     expect(nodes.get('n2')!.startsWith('{"')).toBe(true)
     expect(nodes.get('n4')).toBe(`(["${mermaidLabel('lead')}"])`)
-    // An empty bay title is the bay's number.
-    expect(text).toContain('subgraph b2["3"]')
+    expect(text).toContain(`subgraph b2["${mermaidLabel('3단')}"]`)
     expect(edges[0]!.label).toBe(mermaidLabel('작업 생성 → 구성원 1명'))
     expect(edges[1]!.label).toBe(mermaidLabel('작업 제출 → 입력 · 코드 리뷰에 쉬는 Keeper 있을 때'))
     expect(edges[3]!.label).toBe(mermaidLabel('검증 반려 → 원 작성자 · 반려 판정만'))
@@ -189,6 +197,21 @@ describe('patchDiagram', () => {
   it('reports a layout cable the patch does not have instead of drawing half a diagram', () => {
     const missing = { ...layout, cables: [...layout.cables, { ...layout.cables[0]!, cableId: 'gone' }] }
     expect(patchDiagram({ cables, utilities }, missing, new Map())).toEqual({ kind: 'layout_mismatch', cableId: 'gone' })
+  })
+
+  it('reports a cable the layout leaves out, or routes twice', () => {
+    const extra = [...cables, cable('c-new', 'group:builders.out.task_done', 'keeper:lead.in.inbox')]
+    expect(patchDiagram({ cables: extra, utilities }, layout, new Map())).toEqual({ kind: 'layout_mismatch', cableId: 'c-new' })
+    const twice = { ...layout, cables: [...layout.cables, layout.cables[1]!] }
+    expect(patchDiagram({ cables, utilities }, twice, new Map())).toEqual({ kind: 'layout_mismatch', cableId: 'c-done' })
+  })
+
+  it('reports a cable plugged into another module since the layout was made', () => {
+    // An edited patch still carries the server's layout of the document it came from.
+    const replugged = cables.map((c) => c.id === 'c-ok' ? { ...c, toJack: 'group:builders.in.dispatch_one' } : c)
+    expect(patchDiagram({ cables: replugged, utilities }, layout, new Map())).toEqual({ kind: 'layout_mismatch', cableId: 'c-ok' })
+    const moved = cables.map((c) => c.id === 'c-in' ? { ...c, fromJack: 'domain:verifier.out.verdict_approved' } : c)
+    expect(patchDiagram({ cables: moved, utilities }, layout, new Map())).toEqual({ kind: 'layout_mismatch', cableId: 'c-in' })
   })
 })
 

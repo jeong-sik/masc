@@ -3034,6 +3034,151 @@ type KeeperMemoryDerivation {
   premiseIds: [String!]!
 }
 
+type KeeperMemoryDiff {
+  keeper: String!
+  range: MemoryDiffRange!
+  coverage: KeeperMemoryDiffCoverage!
+  counts: KeeperMemoryDiffCounts!
+  retrievalHeat: MemoryRetrievalHeat!
+  revisions: [KeeperMemoryDiffRevision!]!
+  added: [KeeperMemoryDiffAddedFact!]!
+  updated: [KeeperMemoryDiffUpdatedFact!]!
+  retracted: [KeeperMemoryDiffRetractedFact!]!
+  invalidated: [KeeperMemoryDiffInvalidatedFact!]!
+  unresolvedLinks: [KeeperMemoryDiffUnresolvedLink!]!
+  writerStatus: KeeperMemoryWriterStatus!
+}
+
+type KeeperMemoryDiffAddedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  addedAtRev: Int
+  fact: KeeperMemoryDiffFact!
+}
+
+enum KeeperMemoryDiffBodySource {
+  SAME_COMMIT
+  HELD_BEFORE
+  CURRENT_SNAPSHOT
+  ARCHIVED_FACT
+}
+
+type KeeperMemoryDiffCounts {
+  totalFactsNow: Int!
+  added: Int!
+  updated: Int!
+  retracted: Int!
+  invalidated: Int!
+  journalFailuresInWindow: Int!
+  journalQuarantinesInWindow: Int!
+  undecodableJournalLines: Int!
+}
+
+type KeeperMemoryDiffCoverage {
+  status: KeeperMemoryDiffCoverageStatus!
+  foldedDetail: KeeperMemoryFoldedHistory
+  retentionApplies: Boolean!
+  inputLimited: Boolean!
+  outputLimited: Boolean!
+  limitCauses: [KeeperMemoryDiffLimitCause!]!
+  rowLimit: Int!
+  byteLimit: Int!
+  conflictingSequences: Int!
+  unsequencedInWindow: Int!
+  unplacedInRevisionRange: Int!
+  missingSequences: [KeeperMemorySequenceGap!]!
+  snapshotAhead: Boolean!
+  snapshotBehind: Boolean!
+  unreadableLines: Int!
+  unresolvedSuccessors: Int!
+}
+
+enum KeeperMemoryDiffCoverageStatus {
+  COMPLETE
+  PARTIAL
+}
+
+type KeeperMemoryDiffFact {
+  memoryId: String!
+  category: String!
+  origin: String!
+  text: String!
+  firstSeenUnix: Float!
+  lastSeenUnix: Float!
+  retrievalCount: Int
+  lastRetrievedAtUnix: Float
+  heat: MemoryRetrievalHeatTier
+}
+
+type KeeperMemoryDiffInvalidatedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  memoryId: String!
+  text: String!
+  atRev: Int
+  missingPremiseIds: [String!]!
+}
+
+enum KeeperMemoryDiffLimitCause {
+  LIVE_ROWS
+  LIVE_BYTES
+  ARCHIVE_ROWS
+  ARCHIVE_BYTES
+  RESULT_ROWS
+  RESULT_BYTES
+}
+
+enum KeeperMemoryDiffRelation {
+  REVISION
+  PROGRAM_REVISION
+  PROGRAM_ABSORPTION
+}
+
+type KeeperMemoryDiffRetractedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  memoryId: String!
+  category: String!
+  text: String!
+  removedAtRev: Int
+  removedBy: String
+  dropReason: String
+}
+
+type KeeperMemoryDiffRevision {
+  seq: Int!
+  rev: Int!
+  atUnix: Float!
+  source: String!
+  added: Int!
+  removed: Int!
+  invalidated: Int!
+}
+
+type KeeperMemoryDiffUnresolvedLink {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  beforeId: String!
+  afterId: String!
+  relation: KeeperMemoryDiffRelation!
+  atRev: Int
+}
+
+type KeeperMemoryDiffUpdatedFact {
+  order: Int!
+  seq: Int
+  atUnix: Float!
+  relation: KeeperMemoryDiffRelation!
+  atRev: Int
+  before: KeeperMemoryDiffFact!
+  after: KeeperMemoryDiffFact!
+  afterSource: KeeperMemoryDiffBodySource!
+}
+
 type KeeperMemoryDigestMeta {
   present: Boolean!
   revision: Int
@@ -3077,6 +3222,14 @@ type KeeperMemoryFacts {
 type KeeperMemoryFactsAtHour {
   recordedAt: Float!
   facts: Int!
+}
+
+type KeeperMemoryFoldedHistory {
+  throughSeq: Int!
+  minRevision: Int!
+  maxRevision: Int!
+  minAt: Float!
+  maxAt: Float!
 }
 
 type KeeperMemoryHealth {
@@ -3290,6 +3443,11 @@ type KeeperMemorySearchTurn {
   count: Int!
 }
 
+type KeeperMemorySequenceGap {
+  first: Int!
+  last: Int!
+}
+
 type KeeperMemorySnapshotFact {
   memoryId: String!
   claim: String!
@@ -3299,6 +3457,19 @@ type KeeperMemorySnapshotFact {
   originKind: KeeperMemoryFactOrigin!
   originTraceId: String!
   basis: KeeperMemoryFactBasis!
+}
+
+type KeeperMemorySnapshotFile {
+  kind: KeeperMemorySnapshotKind!
+  sha: String
+  bytes: Int
+}
+
+enum KeeperMemorySnapshotKind {
+  PRESENT
+  ABSENT
+  NOT_A_SNAPSHOT_FILE
+  NOT_READ
 }
 
 type KeeperMemorySourceBoundAbsent {
@@ -3358,177 +3529,6 @@ type KeeperMemoryUpdateSource {
 type KeeperMemoryVisionErrorReason {
   reason: String!
   count: Int!
-}
-
-type KeeperMemoryDiff {
-  keeper: String!
-  range: MemoryDiffRange!
-  coverage: KeeperMemoryDiffCoverage!
-  counts: KeeperMemoryDiffCounts!
-  retrievalHeat: MemoryRetrievalHeat!
-  revisions: [KeeperMemoryDiffRevision!]!
-  added: [KeeperMemoryDiffAddedFact!]!
-  updated: [KeeperMemoryDiffUpdatedFact!]!
-  retracted: [KeeperMemoryDiffRetractedFact!]!
-  invalidated: [KeeperMemoryDiffInvalidatedFact!]!
-  unresolvedLinks: [KeeperMemoryDiffUnresolvedLink!]!
-  writerStatus: KeeperMemoryWriterStatus!
-}
-
-type KeeperMemoryDiffAddedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  addedAtRev: Int
-  fact: KeeperMemoryDiffFact!
-}
-
-enum KeeperMemoryDiffBodySource {
-  SAME_COMMIT
-  HELD_BEFORE
-  CURRENT_SNAPSHOT
-  ARCHIVED_FACT
-}
-
-type KeeperMemoryDiffCounts {
-  totalFactsNow: Int!
-  added: Int!
-  updated: Int!
-  retracted: Int!
-  invalidated: Int!
-  journalFailuresInWindow: Int!
-  journalQuarantinesInWindow: Int!
-  undecodableJournalLines: Int!
-}
-
-type KeeperMemoryDiffCoverage {
-  status: KeeperMemoryDiffCoverageStatus!
-  foldedDetail: KeeperMemoryFoldedHistory
-  retentionApplies: Boolean!
-  inputLimited: Boolean!
-  outputLimited: Boolean!
-  limitCauses: [KeeperMemoryDiffLimitCause!]!
-  rowLimit: Int!
-  byteLimit: Int!
-  conflictingSequences: Int!
-  unsequencedInWindow: Int!
-  unplacedInRevisionRange: Int!
-  missingSequences: [KeeperMemorySequenceGap!]!
-  snapshotAhead: Boolean!
-  snapshotBehind: Boolean!
-  unreadableLines: Int!
-  unresolvedSuccessors: Int!
-}
-
-enum KeeperMemoryDiffCoverageStatus {
-  COMPLETE
-  PARTIAL
-}
-
-type KeeperMemoryDiffFact {
-  memoryId: String!
-  category: String!
-  origin: String!
-  text: String!
-  firstSeenUnix: Float!
-  lastSeenUnix: Float!
-  retrievalCount: Int
-  lastRetrievedAtUnix: Float
-  heat: MemoryRetrievalHeatTier
-}
-
-type KeeperMemoryDiffInvalidatedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  memoryId: String!
-  text: String!
-  atRev: Int
-  missingPremiseIds: [String!]!
-}
-
-enum KeeperMemoryDiffLimitCause {
-  LIVE_ROWS
-  LIVE_BYTES
-  ARCHIVE_ROWS
-  ARCHIVE_BYTES
-  RESULT_ROWS
-  RESULT_BYTES
-}
-
-enum KeeperMemoryDiffRelation {
-  REVISION
-  PROGRAM_REVISION
-  PROGRAM_ABSORPTION
-}
-
-type KeeperMemoryDiffRetractedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  memoryId: String!
-  category: String!
-  text: String!
-  removedAtRev: Int
-  removedBy: String
-  dropReason: String
-}
-
-type KeeperMemoryDiffRevision {
-  seq: Int!
-  rev: Int!
-  atUnix: Float!
-  source: String!
-  added: Int!
-  removed: Int!
-  invalidated: Int!
-}
-
-type KeeperMemoryDiffUnresolvedLink {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  beforeId: String!
-  afterId: String!
-  relation: KeeperMemoryDiffRelation!
-  atRev: Int
-}
-
-type KeeperMemoryDiffUpdatedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  relation: KeeperMemoryDiffRelation!
-  atRev: Int
-  before: KeeperMemoryDiffFact!
-  after: KeeperMemoryDiffFact!
-  afterSource: KeeperMemoryDiffBodySource!
-}
-
-type KeeperMemoryFoldedHistory {
-  throughSeq: Int!
-  minRevision: Int!
-  maxRevision: Int!
-  minAt: Float!
-  maxAt: Float!
-}
-
-type KeeperMemorySequenceGap {
-  first: Int!
-  last: Int!
-}
-
-type KeeperMemorySnapshotFile {
-  kind: KeeperMemorySnapshotKind!
-  sha: String
-  bytes: Int
-}
-
-enum KeeperMemorySnapshotKind {
-  PRESENT
-  ABSENT
-  NOT_A_SNAPSHOT_FILE
-  NOT_READ
 }
 
 enum KeeperMemoryWriterAct {

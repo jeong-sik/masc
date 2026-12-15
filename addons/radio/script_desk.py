@@ -363,16 +363,16 @@ class ScriptDesk:
         """Only the last guest turn can be the source for a follow-up in this thread."""
         if not copy.get("thread_id") or not copy.get("ask_guest"):
             return None
-        # Do not look past a newer refusal, withdrawal or unshared answer.
+        # Select the latest turn before checking its presenter, guest and consent.
         latest = self.db.execute(
-            """SELECT a.id, a.guest, a.state, a.share_for_review, a.reply_segment_id
-               FROM panel_asks a JOIN radio_scripts s ON s.channel=a.channel AND s.author=a.host
+            """SELECT a.id, a.host, s.author, a.guest, a.state, a.share_for_review, a.reply_segment_id
+               FROM panel_asks a JOIN radio_scripts s ON s.channel=a.channel
                WHERE s.script_id=? AND a.thread_id=?
                ORDER BY a.turn_index DESC, a.rowid DESC LIMIT 1""",
             (script_id, copy["thread_id"]),
         ).fetchone()
-        if (not latest or latest["guest"] != copy["ask_guest"] or latest["state"] != "answered"
-                or latest["share_for_review"] != 1):
+        if (not latest or latest["host"] != latest["author"] or latest["guest"] != copy["ask_guest"]
+                or latest["state"] != "answered" or latest["share_for_review"] != 1):
             return None
         return latest
 

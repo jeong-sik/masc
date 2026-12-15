@@ -2260,6 +2260,28 @@ frequency = "FM 98.7"
         for withheld in (earlier, later):
             self.assertNotIn(withheld, str(view))
 
+    async def test_followup_review_stops_at_a_newer_turn_from_the_station(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0].replace('default_host = "host-a"', ''))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
+        args = dict(channel="main", consent=True, delivery="ad_lib", ask_guest="guest-c")
+        first = (await self.call("host-a", "radio_speak", text="어디에서요?", **args))["panel_ask"]
+        await self.call("guest-c", "radio_panel_reply", ask_id=first["ask_id"], decision="accept",
+                        text="공원에서요.", consent=True, share_for_review=True)
+        ref = await self.draft(text="몇 시예요?", track_id=None, ask_guest="guest-c", thread_id=first["thread_id"])
+        receipt = self.event(ref)
+        initial = await self.call(EDITOR, "radio_scripts", grant=receipt)
+        self.assertEqual(initial["prepared_answer"]["text"], "공원에서요.")
+
+        # On an on-demand channel the station can take the next turn in the same thread.
+        next_line = await self.call(None, "radio_speak", text="누구랑요?", thread_id=first["thread_id"], **args)
+        await self.call("guest-c", "radio_panel_reply", ask_id=next_line["panel_ask"]["ask_id"],
+                        decision="accept", text="친구랑요.", consent=True)
+        detail = await self.call(EDITOR, "radio_scripts", grant=receipt)
+        self.assertNotIn("prepared_answer", detail)
+
     async def test_old_panel_replies_remain_private_after_migration(self):
         _, answer, ref = await self.prepared_followup()
         grant = self.event(ref)

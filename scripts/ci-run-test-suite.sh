@@ -31,6 +31,16 @@ process_table() {
   ps -axo pid=,ppid=,pgid=,etime=,args=
 }
 
+# Every process on the runner, longest-lived first, with the elapsed time as
+# seconds so rows can be compared. The tree under dune follows parent links,
+# so a process whose parent between it and dune has already exited is not in
+# it, and the trace counts only processes that finished: in runs 49397562027
+# and 49402938740 (2026-12-14) neither named what outlived the shard. `--sort`
+# is procps; the deadline path runs on the Linux runner.
+full_process_table() {
+  ps -eo pid=,ppid=,etimes=,args= --sort=-etimes
+}
+
 # The rows of process $1 and its descendants, from process_table lines on
 # stdin, followed through parent links. Not through the process group: dune
 # 3.24.1 (masc.opam.locked) starts every action in a group of its own --
@@ -174,6 +184,7 @@ summarise_trace() {
   rm -f "$trace"
 }
 tree_at_deadline="$tmp/test-suite-tree-at-deadline.txt"
+table_at_deadline="$tmp/test-suite-process-table-at-deadline.txt"
 running_at_deadline="$tmp/test-suite-running-at-deadline.txt"
 alcotest_outputs_at_deadline_file="$tmp/test-suite-alcotest-outputs-at-deadline.txt"
 sandbox_root="_build/.sandbox"
@@ -256,6 +267,9 @@ watch_disk() {
 # while the sandboxes exist, and the whole tree gets TERM, then KILL after a
 # grace period; rc is 124 as before.
 run_suite_under_deadline() {
+  # Empty until this call starts dune: a shard the run-wide budget skips never
+  # sets it, and run_targets must not time that shard from the previous one.
+  started=""
   # Same-runner baseline for the "after the suite" lines below: read before dune
   # starts, held until the seam check has run so it is not mistaken for a
   # previous invocation's bytes in the evidence log.
@@ -324,12 +338,14 @@ run_suite_under_deadline() {
   while kill -0 "$dune_pid" 2>/dev/null; do
     now=$(date +%s)
     if [ $(( now - started )) -ge "$deadline" ]; then
+      full_process_table > "$table_at_deadline"
       process_table | process_tree_of "$dune_pid" > "$tree_at_deadline"
       name_suite_processes < "$tree_at_deadline" > "$running_at_deadline"
       newest_alcotest_outputs "$sandbox_root" \
         | print_alcotest_outputs "$now" > "$alcotest_outputs_at_deadline_file"
       terminate_rows "$tree_at_deadline" 30
       rc=124
+      deadline_seen=true
       break
     fi
     sleep 5
@@ -575,15 +591,58 @@ shard_aliases() {
     | awk -v c="$count" -v i="$index" 'NR % c == i'
 }
 
+# What was alive when a shard hit its deadline. The files hold one
+# observation, the last deadline's, so this reads correctly only right after
+# the shard it describes; run_targets calls it there.
+print_deadline_evidence() {
+  echo "[test-suite] FAIL - ${shard_tag} did not finish inside ${deadline}s"
+  if [ -s "$running_at_deadline" ]; then
+    echo "[test-suite] running at deadline (name, elapsed):"
+    sed 's/^/  - /' "$running_at_deadline"
+  else
+    echo "[test-suite] running at deadline: no executable under dune;" \
+         "dune was still building or linking, or the hang is not a suite process"
+  fi
+  echo "[test-suite] process tree under dune at deadline:"
+  sed 's/^/  /' "$tree_at_deadline"
+  echo "[test-suite] every process at the deadline (pid, ppid, elapsed seconds, args; longest-lived first):"
+  sed 's/^/  /' "$table_at_deadline"
+  if [ -s "$alcotest_outputs_at_deadline_file" ]; then
+    echo "[test-suite] alcotest case output in the running suites' sandboxes at deadline, newest last:"
+    cat "$alcotest_outputs_at_deadline_file"
+  else
+    echo "[test-suite] alcotest case output at deadline: no .output file under $sandbox_root;" \
+         "no suite had started a case, or the suites run outside a sandbox"
+  fi
+}
+
 run_targets() {
   # $1 is one target, or a shard's targets separated by spaces; dune takes them
   # all in one process. Building one suite per process cost about three minutes
   # of workspace parsing per suite, which no shard count survives.
+  # Set by run_suite_under_deadline only for this invocation. A later shard
+  # can return 124 without timing out or even starting.
+  local deadline_seen=false
   alias_target="$1"
   label="$2"
   echo "[test-suite] dune build ${label} (deadline ${deadline}s)"
   printf '\n[test-suite] ===== %s =====\n' "$label" >> "$log"
   run_suite_under_deadline
+  if [ -n "$started" ]; then
+    shard_elapsed="$(( $(date +%s) - started ))s"
+  else
+    shard_elapsed="not started"
+  fi
+  shard_results="${shard_results}${label}: exit ${rc} (${shard_elapsed})
+"
+  echo "[test-suite] ${label}: exit ${rc} (${shard_elapsed})"
+  # Printed here, where the observation was taken. Waiting for the run's exit
+  # code to be 124 lost it whenever an earlier shard had already set that code
+  # to 1: runs 49397562027 and 49402938740 (2026-12-14), shard 0/8 failed,
+  # shard 2/8 hit the deadline, the run exited 1 and printed neither.
+  if [ "$deadline_seen" = true ]; then
+    print_deadline_evidence
+  fi
   if [ "$rc" != 0 ] && [ "$overall_rc" = 0 ]; then
     overall_rc="$rc"
   fi
@@ -595,6 +654,10 @@ shard_index="${SUITE_SHARD_INDEX:-}"
 shard_traces=""
 all_aliases=""
 overall_rc=0
+# One line per shard this invocation ran, printed again at the end: in run
+# 49402938740 (2026-12-14) only the timing artifact said that shard 2/8 took
+# 4669s of the 5400s run-wide budget and shards 3-7 never started.
+shard_results=""
 # run_suite_under_deadline restarts `started` for each build, so the total below
 # needs its own clock: a sharded run is several builds.
 run_started=$(date +%s)
@@ -679,29 +742,18 @@ else
 fi
 rc="$overall_rc"
 echo "[test-suite] finished in $(( $(date +%s) - run_started ))s with exit ${rc}"
+if [ -n "$shard_results" ]; then
+  echo "[test-suite] shards this invocation ran (exit, time from dune start):"
+  printf '%s' "$shard_results" | sed 's/^/  - /'
+fi
 df -h / | sed 's/^/[test-suite] disk after the suite: /' | tee -a "$disk_evidence_log"
 timeout 120 du -xsh "$repo_root/_build" 2>&1 | sed 's/^/[test-suite] _build after the suite: /' | tee -a "$disk_evidence_log" ||
   echo "[test-suite] _build after the suite: du did not finish inside 120s; the size is unknown, not zero" | tee -a "$disk_evidence_log"
 summarise_trace
 
 if [ "$rc" = 124 ]; then
-  echo "[test-suite] FAIL - the suite did not finish inside ${deadline}s"
-  if [ -s "$running_at_deadline" ]; then
-    echo "[test-suite] running at deadline (name, elapsed):"
-    sed 's/^/  - /' "$running_at_deadline"
-  else
-    echo "[test-suite] running at deadline: no executable under dune;" \
-         "dune was still building or linking, or the hang is not a suite process"
-  fi
-  echo "[test-suite] process tree under dune at deadline:"
-  sed 's/^/  /' "$tree_at_deadline"
-  if [ -s "$alcotest_outputs_at_deadline_file" ]; then
-    echo "[test-suite] alcotest case output in the running suites' sandboxes at deadline, newest last:"
-    cat "$alcotest_outputs_at_deadline_file"
-  else
-    echo "[test-suite] alcotest case output at deadline: no .output file under $sandbox_root;" \
-         "no suite had started a case, or the suites run outside a sandbox"
-  fi
+  # Each shard already reported whether it started and what it observed.
+  # The first failure code cannot identify the last shard or its deadline.
   full_log_evidence "$log"
   echo
   tail -60 "$log"

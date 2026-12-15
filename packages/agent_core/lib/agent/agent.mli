@@ -109,7 +109,9 @@ type lifecycle_status = Agent_lifecycle.lifecycle_status =
 
 type lifecycle_snapshot = Agent_lifecycle.lifecycle_snapshot
 
-(** Abstract agent type. *)
+(** A mutable continuation admits one active public run at a time, including
+    single-turn and streaming calls. An overlapping call returns
+    [Config (InvalidConfig _)] without replacing the owner's snapshot. *)
 type t
 
 (** {1 Accessors} *)
@@ -202,6 +204,9 @@ val create
   -> unit
   -> t
 
+(** Copy the conversation, including any pending input. The clone starts
+    without a lifecycle or worker trace. The caller coordinates any shared
+    checkpoint sink. *)
 val clone : ?copy_context:bool -> t -> t
 
 (** {1 Agent Card} *)

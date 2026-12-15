@@ -52,3 +52,10 @@ Print Assumptions Input.stale_keeps_replacement.
 Print Assumptions Input.no_owner_no_write.
 Print Assumptions Input.once_only.
 Print Assumptions Input.latest_survives_stale_prefix.
+Print Assumptions Slot.refused_preserves.
+Print Assumptions Slot.enter_iff.
+Print Assumptions Slot.no_reentry.
+Print Assumptions Slot.leave_iff.
+Print Assumptions Slot.exact_release.
+Print Assumptions Slot.held_until_release.
+Print Assumptions Slot.next_call_after_release.

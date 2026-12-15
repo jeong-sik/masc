@@ -478,16 +478,25 @@ let lifecycle_outcome_of_error error =
 ;;
 
 let with_classified_run_lifecycle_events agent ~classify_success f =
-  Agent_invocation.with_scope agent @@ fun current_run_id ->
-  Agent_lifecycle_events.with_run_lifecycle_events
-    ~event_bus:agent.options.event_bus
-    ~agent_name:agent.state.config.name
-    ~raw_trace:agent.options.raw_trace
-    ~current_run_id
-    ~classify:(function
-      | Ok success -> classify_success success
-      | Error detailed -> lifecycle_outcome_of_error detailed.Provider_failure_attribution.error)
-    f
+  let observe current_run_id run =
+    Agent_lifecycle_events.with_run_lifecycle_events
+      ~event_bus:agent.options.event_bus
+      ~agent_name:agent.state.config.name
+      ~raw_trace:agent.options.raw_trace
+      ~current_run_id
+      ~classify:(function
+        | Ok success -> classify_success success
+        | Error detailed ->
+          lifecycle_outcome_of_error detailed.Provider_failure_attribution.error)
+      run
+  in
+  Agent_invocation.with_scope agent
+    ~busy:(fun () ->
+      observe (fun () -> None) (fun () ->
+        Error (detailed_error_of_core_error
+          (Error.Config (Error.InvalidConfig
+            { field = "agent"; detail = "this agent already has an active execution" })))))
+    (fun current_run_id -> observe current_run_id f)
 ;;
 
 let with_run_lifecycle_events agent f =
@@ -858,6 +867,7 @@ let resume
    | Declared_endpoint_rotation | Rebound_without_replay_loss
    | Replay_disabled_by_caller -> ());
   Ok { mu = Eio.Mutex.create ()
+  ; invocation = Atomic.make None
   ; state
   ; lifecycle = None
   ; pending_input = checkpoint.pending_input

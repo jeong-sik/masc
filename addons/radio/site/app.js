@@ -92,7 +92,7 @@
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
-      refreshOnAir();
+      refreshOnAir({ segmentCue: ssePlaylistPending });
       if (ssePlaylistPending) {
         ssePlaylistPending = false;
         refreshPlaylist(null);
@@ -265,9 +265,13 @@
     syncSseUi("polling");
   }
 
-  function forgetPlayback() {
-    if (handoverTimer) window.clearTimeout(handoverTimer);
+  function cancelHandover() {
+    if (handoverTimer) window.clearTimeout(handoverTimer.handle);
     handoverTimer = null;
+  }
+
+  function forgetPlayback() {
+    cancelHandover();
     latestSnapshot = null;
     lastOnAir = null;
     lastOnAirReceivedAt = 0;
@@ -714,32 +718,44 @@
   }
 
   function scheduleHandover(data, handoffDrift) {
-    if (handoverTimer) {
-      window.clearTimeout(handoverTimer);
-      handoverTimer = null;
-    }
-    const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
+    const remSec = (data.state === "live" && data.playing && Number.isFinite(data.playing.remaining))
       ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
       : null;
     const tunedWaiting = data.state === "waiting"
       && window.RadioPlayer
       && typeof window.RadioPlayer.isTuned === "function"
       && window.RadioPlayer.isTuned();
-    const waitingForHandover = (remSec !== null && remSec <= 12.0)
+    // A push can go missing while the event stream still appears connected.
+    // Arm the actual cut on every live snapshot, even before a voice is queued.
+    const waitingForHandover = remSec !== null
       || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
       // The next station spot can begin between polls without a queued item.
       || (data.state === "waiting" && !data.playing && lastPlayingSegId !== null)
       || tunedWaiting;
-    if (waitingForHandover) {
-      const waitMs = (remSec !== null && remSec > 0)
-        ? Math.max(120, Math.ceil(remSec * 1000) + 180)
-        : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
-      const scheduledChannel = channelSeq;
-      handoverTimer = window.setTimeout(() => {
-        handoverTimer = null;
-        if (!pageSuspended && scheduledChannel === channelSeq) refreshOnAir();
-      }, waitMs);
-    }
+    if (!waitingForHandover) return cancelHandover();
+    const waitMs = (remSec !== null && remSec > 0)
+      ? Math.min(0x7fffffff, Math.ceil(remSec * 1000) + 180)
+      : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
+    const plan = {
+      channelSeq, channel: data.channel?.id, id: data.playing?.id, end: data.playing?.ends_at,
+      due: (window.performance?.now?.() ?? Date.now()) + waitMs,
+    };
+    // Remaining time was sampled on the server. A late response must not
+    // move the same cut back by another network round trip.
+    const old = handoverTimer;
+    if (old && plan.id && Number.isFinite(plan.end) && plan.channelSeq === old.channelSeq
+        && plan.channel === old.channel && plan.id === old.id && plan.end === old.end
+        && plan.due >= old.due) return;
+    cancelHandover();
+    handoverTimer = plan;
+    plan.handle = window.setTimeout(async () => {
+      // Let the cue read replace this plan. If it failed or returned the
+      // same old cut, the boundary check is still due.
+      while (handoverTimer === plan && plan.read) await plan.read;
+      if (handoverTimer !== plan) return;
+      handoverTimer = null;
+      if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir();
+    }, waitMs);
   }
 
   function renderOnAir(data, syncOptions, handoffDrift) {
@@ -987,7 +1003,21 @@
     }
   }
 
-  async function refreshOnAir() {
+  function refreshOnAir({ segmentCue = false } = {}) {
+    // Once a cue owns this cut, follow any read that replaces it. A queue
+    // update or a regular poll can also supersede the in-flight request.
+    const plan = handoverTimer;
+    const read = readOnAir();
+    if (plan && (segmentCue || plan.read)) {
+      plan.read = read;
+      read.finally(() => {
+        if (plan.read === read) plan.read = null;
+      });
+    }
+    return read;
+  }
+
+  async function readOnAir() {
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
     onAirSeq += 1;
@@ -1512,8 +1542,7 @@
       if (event?.discardSnapshot) {
         latestSnapshot = null;
         lastOnAir = null;
-        if (handoverTimer) window.clearTimeout(handoverTimer);
-        handoverTimer = null;
+        cancelHandover();
         $("np-title").textContent = "Tuning...";
         $("np-kind").textContent = "";
         $("np-speaker").textContent = "";

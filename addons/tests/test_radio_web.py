@@ -1203,7 +1203,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-async function run(tuned) {
+async function run(tuned, scenario = null) {
   const els = new Map();
   const makeEl = (id) => {
     const classes = new Set();
@@ -1310,7 +1310,7 @@ async function run(tuned) {
     Error,
     encodeURIComponent,
     setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
-    clearTimeout: () => {},
+    clearTimeout: id => { scheduledTimeouts[id - 1].cleared = true; },
     setInterval: () => 1,
     RadioPlayer: {
       setOnTrackEnded: (fn) => { onTrackEnded = fn; },
@@ -1347,6 +1347,11 @@ async function run(tuned) {
     },
   };
   ctx.window = ctx;
+  const stream = {};
+  if (scenario?.startsWith("push")) ctx.EventSource = class {
+    addEventListener(kind, callback) { stream[kind] = callback; }
+    close() {}
+  };
   vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
   await new Promise((r) => setTimeout(r, 20));
 
@@ -1361,12 +1366,86 @@ async function run(tuned) {
   assert.strictEqual(chBtn.children[3].textContent, "OFF HRS");
   assert.ok(chBtn.children[2].children[1].textContent.includes("Next 16:00-18:00"));
 
-  // Trigger onTrackEnded -> fetches Poll 2 (remaining=1.2s) -> schedules handoverTimer at 1380ms
+  // No push or periodic snapshot arrives during the entire short introduction.
+  const heard = [];
+  const extend = scenario === "extended";
+  if (scenario) {
+    let elapsed = 0;
+    ctx.performance = { now: () => elapsed };
+    Object.assign(onAirResponses[1].playing, { elapsed: 164, remaining: 16, ends_at: 180 });
+    onAirResponses[1].up_next = [];
+    onAirResponses.splice(2, 0, {
+      ...onAirResponses[1],
+      playing: { ...onAirResponses[1].playing, remaining: extend ? 90 : 4, ends_at: extend ? 266 : 180 },
+    });
+    onAirResponses[3].playing = {
+      id: "brief", kind: "voice", title: "DJ", speaker: "DJ", duration: 3.9, elapsed: 0.2, remaining: 3.7,
+    };
+    ctx.RadioPlayer.sync = data => { heard.push(data.playing?.id); elapsed = 15000; };
+  }
+  // Simulate a provider yielding control to the live clock.
   assert.strictEqual(typeof onTrackEnded, "function");
   onTrackEnded();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 2);
   const t1 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  if (scenario) {
+    assert.ok(t1, "a live track needs a boundary read even before the next voice is announced");
+    const cut = onAirResponses[1].playing.remaining;
+    assert.ok(t1.ms >= cut * 1000 && t1.ms < (cut + onAirResponses[3].playing.duration) * 1000);
+    onTrackEnded();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(onAirCalls, 3);
+    const next = scheduledTimeouts.filter(t => !t.cleared);
+    assert.strictEqual(next.length, 1);
+    if (extend) {
+      assert.notStrictEqual(next[0], t1);
+      t1.fn(); // Already dispatched when the old timer was cancelled.
+      assert.strictEqual(onAirCalls, 3);
+    } else {
+      assert.strictEqual(next[0], t1);
+    }
+    if (scenario.startsWith("push")) {
+      const fetch = ctx.fetch;
+      let release;
+      const reads = [];
+      ctx.fetch = (url, opts) => {
+        if (!url.startsWith("/on-air")) return fetch(url, opts);
+        reads.push(opts.signal);
+        return new Promise(resolve => {
+          release = () => {
+            ctx.fetch = fetch;
+            if (["push-failure", "push-again", "push-queue"].includes(scenario)) resolve({ ok: false, status: 503 });
+            else if (scenario === "push-late") resolve({ ok: true, json: async () => onAirResponses[2] });
+            else resolve(fetch(url, opts));
+          };
+        });
+      };
+      stream.cue({data: JSON.stringify({reason: "segment_start"})});
+      scheduledTimeouts.at(-1).fn();
+      next[0].fn();
+      assert.strictEqual(reads.length, 1);
+      assert.ok(!reads[0].aborted, "the predicted handover must leave the actual cue read alive");
+      if (scenario === "push-again" || scenario === "push-queue") {
+        const previous = release;
+        const reason = scenario === "push-queue" ? "station_buffer" : "segment_start";
+        stream.cue({data: JSON.stringify({reason})});
+        scheduledTimeouts.at(-1).fn();
+        assert.strictEqual(reads.length, 2);
+        previous();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(!reads[1].aborted, "a superseded cue must not interrupt the new one");
+      }
+      release();
+    } else {
+      next[0].fn();
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(heard, scenario === "push-late"
+      ? ["seg-t1", "seg-t1", "seg-t1", "brief"]
+      : ["seg-t1", "seg-t1", "brief"]);
+    return;
+  }
   assert.strictEqual(t1.ms, 1380, `expected 1380ms handoverTimer, got ${t1.ms}`);
 
   // Fire handoverTimer -> fetches Poll 3 (remaining=0.0s) -> schedules 220ms retry timer
@@ -1393,7 +1472,11 @@ async function run(tuned) {
   }
 }
 
-run(true).then(() => run(false)).then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
+run(true).then(() => run(false)).then(() => run(true, "missed"))
+  .then(() => run(true, "extended")).then(() => run(true, "push"))
+  .then(() => run(true, "push-queue"))
+  .then(() => run(true, "push-late")).then(() => run(true, "push-failure")).then(() => run(true, "push-again"))
+  .then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_a = subprocess.run(
             [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],

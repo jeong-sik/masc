@@ -164,6 +164,27 @@ describe('StructuredPayloadView', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps large integer IDs exact when copying JSON with masked fields', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    try {
+      const value = '{"ticket":-9223372036854775808,"api_key":9223372036854775807,"note":"9223372036854775807"}'
+      const view = render(html`<${StructuredPayloadView} value=${value} defaultCollapsed=${false} defaultMode="tree" />`)
+      expect(view.container.querySelector('.spv-num')?.textContent).toBe('-9223372036854775808')
+      const root = view.container.querySelector('[data-testid="spv-copy-value"][data-json-path="$"]') as HTMLButtonElement
+      fireEvent.click(root)
+      fireEvent.click(view.getByTestId('spv-copy-btn'))
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+      for (const [text] of writeText.mock.calls) {
+        expect(text).toContain('"ticket": -9223372036854775808')
+        expect(text).toContain('"api_key": "[REDACTED]"')
+        expect(text).toContain('"note": "9223372036854775807"')
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps secrets redacted across container value copy, top-bar copy, and Raw mode until explicitly unmasked', async () => {
     const writeText = vi.fn(async (_text: string) => undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

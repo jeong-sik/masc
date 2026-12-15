@@ -10,6 +10,7 @@
  *   (`> 8` lines or `> 600` chars), showing a compact 1-line preview.
  */
 
+import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
@@ -176,7 +177,7 @@ function serializeCopyValue(
   }
   const safeValue = redactSecrets ? redactJsonValue(value, redacted) : value
   try {
-    return JSON.stringify(safeValue, null, 2) ?? String(safeValue)
+    return formatDisplayJson(safeValue) ?? String(safeValue)
   } catch {
     return String(safeValue)
   }
@@ -223,8 +224,8 @@ export function parseStructuredPayload(value: unknown): ParsedStructuredPayload 
       || (trimmed.startsWith('[') && trimmed.endsWith(']'))
     ) {
       try {
-        const parsed: unknown = JSON.parse(trimmed)
-        const formatted = JSON.stringify(parsed, null, 2)
+        const parsed = parseDisplayJson(trimmed)
+        const formatted = formatDisplayJson(parsed)
         return {
           isJson: true,
           parsed,
@@ -495,7 +496,7 @@ function JsonTreeNode({
         </div>
       `
     }
-    if (typeof value === 'number') {
+    if (typeof value === 'number' || typeof value === 'bigint') {
       return html`
         <div className="spv-leaf" data-json-path=${path}>
           ${keyPrefix}<span className="spv-num">${String(value)}</span>
@@ -757,7 +758,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     if (!redactSecrets) return parsedPayload.formatted
     if (parsedPayload.isJson) {
       try {
-        return JSON.stringify(redactJsonValue(parsedPayload.parsed), null, 2) ?? parsedPayload.formatted
+        return formatDisplayJson(redactJsonValue(parsedPayload.parsed)) ?? parsedPayload.formatted
       } catch {
         return parsedPayload.formatted
       }

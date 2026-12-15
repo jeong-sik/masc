@@ -13,6 +13,7 @@
 import { Marked } from 'marked'
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
+import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import type { ChatToolBlock, ChatTranscriptEntry } from './types'
@@ -147,7 +148,7 @@ export function prettyFormatPayload(value: unknown): string {
     const trimmed = value.trim()
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
       try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2)
+        return formatDisplayJson(parseDisplayJson(trimmed))
       } catch {
         return value
       }

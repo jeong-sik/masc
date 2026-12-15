@@ -516,6 +516,44 @@ describe('Private native images in the original tool result', () => {
     expect(calls).toEqual(['original', 'original'])
   })
 
+  it.each(['inspector', 'chat', 'inline'])('preserves a recorded 64-bit number in the original in %s', async surface => {
+    const writeText = vi.fn(async (_text: string) => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const body = '{"items":[{"ticket":9223372036854775807,"note":"9223372036854775807","api_key":"[REDACTED]"}]}'
+    const total = new TextEncoder().encode(body).length
+    const calls = server({ ...page, mcp_images: undefined, recorded_bytes: total,
+      mcp_view: { version: 1, schema_check: 'validated', content_digest: page.body_sha256, parts: [['structured', 0, total]] },
+      page: { ...page.page, total_bytes: total, next_offset: total, content: body } },
+    fetchImage, surface === 'inline' ? 'inline' : undefined)
+    const view = surface === 'inspector' ? inspector()
+      : render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    if (surface !== 'inspector') {
+      const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+      card.open = true
+      fireEvent(card, new Event('toggle'))
+    }
+    expect(await view.findByText('출력 스키마 일치')).toBeTruthy()
+    const original = view.container.querySelector('.connector-original') as HTMLDetailsElement
+    original.open = true
+    fireEvent(original, new Event('toggle'))
+    expect(original.textContent).toContain('"ticket": 9223372036854775807')
+    expect(original.textContent).toContain('"note": "9223372036854775807"')
+    expect(original.textContent).toContain('"api_key": "[REDACTED]"')
+    expect(original.textContent).not.toContain('9223372036854776000')
+    const btn = surface === 'inspector'
+      ? original.querySelector('[data-testid="tool-call-inspector-output-view"] [data-testid="spv-copy-btn"]')
+      : [...original.querySelectorAll('[data-testid="tool-section-bar"]')].filter(b => b.textContent.includes('Result'))
+        .flatMap(b => [...b.querySelectorAll('button')]).find(btn => btn.textContent.trim() === '복사')
+    expect(btn).toBeTruthy()
+    fireEvent.click(btn!)
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const copied = writeText.mock.calls[0]![0]
+    expect(copied).toContain('"ticket": 9223372036854775807')
+    expect(copied).toContain('"note": "9223372036854775807"')
+    expect(copied).toContain('"api_key": "[REDACTED]"')
+    expect(calls).toEqual(['original'])
+  })
+
   it.each(['inspector', 'chat', 'inline'])('renders a schema-bound table without opening its MCP app in %s', async surface => {
     const body = JSON.stringify({ items: [{ project: '여름', items: 3 }] })
     const total = new TextEncoder().encode(body).length

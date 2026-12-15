@@ -48,6 +48,11 @@ val http_post :
 (** The production transport: one request bounded by [timeout_sec] on
     [clock]. The only way to register outside a test. *)
 
+val client_metadata :
+  client_name:string -> redirect_uris:string list -> (string * Yojson.Safe.t) list
+(** Shared client metadata for the authorization code flow and refresh.
+    The caller supplies the authentication method for this kind of client. *)
+
 type application_type = Native | Web
 
 val register :

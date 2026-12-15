@@ -503,6 +503,52 @@ let test_a_save_that_leaves_something_out_keeps_an_unreadable_app_as_it_is () =
    names the base URL (or the admitted request authority when present). A
    server bound where a browser cannot reach it as 127.0.0.1 gets an error
    rather than a callback that lands nowhere. *)
+let test_client_document_uses_the_configured_origin_and_callbacks () =
+  let module Settings = Env_config_runtime.Keeper_oauth in
+  let module Boot = Config_boot_overrides in
+  let configured (type a) (field : a Settings.setting) value run =
+    let previous = Boot.get_typed_opt field.store_name in
+    Boot.set_typed field.store_name value;
+    Fun.protect run ~finally:(fun () ->
+      match previous with
+      | None -> Boot.clear field.store_name
+      | Some old -> Boot.set_typed field.store_name old)
+  in
+  let document () =
+    match Oauth.client_metadata_json () with
+    | Some json -> json
+    | None -> Alcotest.fail "public HTTPS origin did not publish the client document"
+  in
+  let check_unpublished () =
+    check Alcotest.bool "no document" true (Oauth.client_metadata_json () = None)
+  in
+  without_env "MASC_HTTP_BASE_URL" check_unpublished;
+  List.iter (fun origin -> with_env "MASC_HTTP_BASE_URL" origin check_unpublished)
+    [ "http://masc.example.org"; "https://localhost"; "https://127.0.0.1"
+    ; "https://[::1]"; "https://masc.example.org:0"; "https://user@masc.example.org"
+    ; "https://masc.example.org/path"; "https://masc.example.org?query"
+    ];
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org:443/" @@ fun () ->
+  with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
+  with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
+  configured Settings.cimd_enabled (Boot.Bool false) check_unpublished;
+  configured Settings.cimd_path (Boot.String "/oauth/public.json") @@ fun () ->
+  configured Settings.cimd_name (Boot.String "MASC Desktop") @@ fun () ->
+  configured Settings.callback_path (Boot.String "/oauth/return") @@ fun () ->
+  let open Yojson.Safe.Util in
+  let json = document () in
+  check Alcotest.string "canonical public ID" "https://masc.example.org/oauth/public.json"
+    (member "client_id" json |> to_string);
+  check Alcotest.string "configured client name" "MASC Desktop" (member "client_name" json |> to_string);
+  let redirects json = member "redirect_uris" json |> to_list |> List.map to_string in
+  let public = [ "https://masc.example.org/oauth/return"; "https://masc.example.org:443/oauth/return" ] in
+  check (Alcotest.list Alcotest.string) "callback addresses follow the listener"
+    (public @ [ "http://127.0.0.1:55137/oauth/return"; "http://localhost:55137/oauth/return" ])
+    (redirects json);
+  configured Settings.cimd_loopback (Boot.Bool false) @@ fun () ->
+  check (Alcotest.list Alcotest.string) "loopback omitted by policy" public (redirects (document ()))
+;;
+
 let test_each_provider_names_the_callback_it_accepts () =
   let canva = provider_or_fail "canva"
   and linear = provider_or_fail "linear"
@@ -896,6 +942,8 @@ let () =
             test_a_new_client_id_starts_from_what_the_save_gives;
           Alcotest.test_case "a partial save keeps an unreadable app as it is" `Quick
             test_a_save_that_leaves_something_out_keeps_an_unreadable_app_as_it_is;
+          Alcotest.test_case "the public client document follows workspace settings" `Quick
+            test_client_document_uses_the_configured_origin_and_callbacks;
           Alcotest.test_case "each provider names the callback it accepts" `Quick
             test_each_provider_names_the_callback_it_accepts;
           Alcotest.test_case "zero-config local loopback fallback for server_callback providers"

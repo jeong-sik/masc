@@ -11,10 +11,15 @@
     module knows both, because it is the part of masc that owns the
     workspace. *)
 
-val callback_path : string
+val callback_path : unit -> string
 (** The path every provider sends the browser back to. One path for all of
     them: which login a callback belongs to is the state it echoes, and a
     state is unguessable and redeemable once. *)
+
+val client_metadata_path : unit -> string
+val client_metadata_json : unit -> Yojson.Safe.t option
+(** Public MASC Client ID Metadata Document, derived only from configuration.
+    [None] means publication is disabled or there is no public HTTPS base URL. *)
 
 val callback_json :
   ?request_authority:Server_request_authority.authority -> unit -> Yojson.Safe.t
@@ -41,8 +46,8 @@ val declarations_json :
     [problem]. It also carries [apps: [{account, app_state}]], the default
     account first and then every account name with an app filed for this
     provider's group. An account not listed logs in with the default
-    account's app, and with no default app either it registers a client
-    for its login where the provider allows that. When the apps directory
+    account's app, then tries CIMD and dynamic registration where available.
+    When the apps directory
     cannot be listed, [apps] holds the default account alone and
     [apps_problem] says why. [mcp_url] is present for public endpoints that
     external clients can configure independently. A provider declaring [client_setup] carries it as
@@ -105,19 +110,17 @@ val start :
       (** Which of the Keeper's accounts at this provider. Each account keeps its
           own tokens, client record and catalog; {!Keeper_oauth_account.default}
           is the one there was before a Keeper could hold several. *)
-  now:float ->
+  now:(unit -> float) ->
   unit ->
   (Yojson.Safe.t, string) result
 (** Begin a login. Finds the declaration, asks the provider's server where
-    its authorization lives, uses the operator's app or registers a fresh client
-    for this login's callback, and returns the URL to open along with a
+    its authorization lives, uses the operator's app, the MASC metadata
+    document or a fresh registration, and returns the URL to open along with a
     non-secret [attempt_id] for authenticated completion observation. Callback
     state is kept inside the browser URL only. The consent window is given as
     [expires_in], its length in seconds, so a reader on another clock waits
-    it out without comparing clocks. The window starts before the provider
-    discovery and registration this answer waits for, so the time actually
-    left is shorter by that wait: a reader that waits out [expires_in] reads
-    at or after the expiry, never before.
+    it out without comparing clocks. The window starts when discovery and
+    any registration are complete.
 
     Nothing is written here yet -- an operator who closes the browser leaves no
     trace on this side. A client registered for that login stays registered at

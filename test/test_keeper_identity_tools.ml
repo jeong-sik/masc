@@ -1396,6 +1396,7 @@ let test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login () =
       ; registration_url = None
       ; revocation_endpoint = None
       ; scopes_supported = []
+      ; supports_public_cimd = false
       ; supports_pkce_s256 = true
       }
   in
@@ -1484,6 +1485,7 @@ let test_an_expiring_token_is_exchanged_and_stored () =
         registration_url = None;
         revocation_endpoint = None;
         scopes_supported = [];
+        supports_public_cimd = false;
         supports_pkce_s256 = true;
       }
   in
@@ -1550,6 +1552,7 @@ let test_concurrent_eio_renewals_coalesce_to_single_flight () =
       ; registration_url = None
       ; revocation_endpoint = None
       ; scopes_supported = []
+      ; supports_public_cimd = false
       ; supports_pkce_s256 = true
       }
   in
@@ -1724,6 +1727,7 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
         registration_url = None;
         revocation_endpoint = None;
         scopes_supported = [];
+        supports_public_cimd = false;
         supports_pkce_s256 = true;
       }
   in
@@ -1801,7 +1805,7 @@ let test_renewal_cannot_restore_detached_credentials () =
     Keeper_oauth_discovery.resource="https://mcp.example.com";
     issuer="https://auth.example.com";authorize_url="https://auth.example.com/authorize";
     token_url="https://auth.example.com/token";registration_url=None;revocation_endpoint=None;
-    scopes_supported=[];supports_pkce_s256=true} in
+    scopes_supported=[];supports_public_cimd=false;supports_pkce_s256=true} in
   let token_post ~url:_ ~headers:_ ~body:_ =
     ignore (Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider |> require);
     Ok (200, {|{"access_token":"late-access","refresh_token":"late-refresh","expires_in":3600}|}) in

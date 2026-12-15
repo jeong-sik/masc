@@ -233,6 +233,16 @@ let web_search_address_setting provider =
        (Web_search_provider.label provider))
 ;;
 
+module Keeper_oauth = Env_config_runtime.Keeper_oauth
+
+let oauth_setting ?range ?meaning (field : 'a Keeper_oauth.setting) value_kind display description =
+  shipped_file_setting ?range ?meaning
+    ~effective:(Reader (fun () -> display (field.read ())))
+    ~env_name:field.store_name ~toml_key:field.toml_key ~value_kind
+    ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http" ]
+    ~category:Transport description
+;;
+
 (* Keep rows grouped by operator-facing category and TOML namespace. A row
    leaves with the contract it described; a key that names a removed row is
    then an unknown key to boot/save validation, like any other. *)
@@ -937,6 +947,22 @@ let all =
       ~consumers:[ "Keeper peer artifact export" ]
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"
+  ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.registration_name String Fun.id
+      "Default name for dynamic OAuth registration when a service declares none"
+  ; oauth_setting ~meaning:Keeper_oauth.validate_callback_path Keeper_oauth.callback_path String Fun.id
+      "Path where Keeper OAuth receives the browser redirect after consent"
+  ; (* The browser schedules the status read with a signed 32-bit millisecond delay. *)
+    oauth_setting ~range:(int_range ~min:1 ~max:(Int32.to_int Int32.max_int / 1000) ())
+      Keeper_oauth.login_window_sec Integer display_int
+      "Seconds a Keeper OAuth login can wait for consent"
+  ; oauth_setting Keeper_oauth.cimd_enabled Boolean display_bool
+      "Publish and use the OAuth client metadata document on public HTTPS installations"
+  ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.cimd_name String Fun.id
+      "Client name in the public OAuth metadata document"
+  ; oauth_setting ~meaning:Keeper_oauth.validate_cimd_path Keeper_oauth.cimd_path String Fun.id
+      "Path of the public OAuth client metadata document"
+  ; oauth_setting Keeper_oauth.cimd_loopback Boolean display_bool
+      "Include the local HTTP listener's loopback callbacks in the public document"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))

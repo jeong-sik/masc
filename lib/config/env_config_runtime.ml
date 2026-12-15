@@ -1,5 +1,68 @@
 open Env_config_core
 
+module Keeper_oauth = struct
+  type 'a setting =
+    { store_name : string
+    ; toml_key : string
+    ; read : unit -> 'a
+    }
+
+  (* Registered as Toml_only. These names identify slots in the boot store. *)
+  let setting get shipped field =
+    let toml_key = "keeper_oauth." ^ field in
+    let store_name = "MASC_KEEPER_OAUTH_" ^ String.uppercase_ascii field in
+    { store_name; toml_key; read = (fun () -> get ~default:(shipped toml_key) store_name) }
+  ;;
+
+  let text = setting get_string Shipped_runtime_toml.string
+  let flag = setting get_bool Shipped_runtime_toml.bool
+  let registration_name = text "registration_name"
+  let callback_path = text "callback_path"
+  let login_window_sec = setting get_int Shipped_runtime_toml.int "login_window_sec"
+  let cimd_enabled = flag "cimd_enabled"
+  let cimd_name = text "cimd_name"
+  let cimd_path = text "cimd_path"
+  let cimd_loopback = flag "cimd_loopback"
+
+  let validate_name value =
+    if String.equal value "" || not (String.equal value (String.trim value))
+       || String.exists Char.Ascii.is_control value
+    then Error "expected a non-empty client name without surrounding whitespace or control characters"
+    else Ok ()
+  ;;
+
+  (* These routes have no dashboard token. Keep them out of other route
+     families and disjoint from each other before the router is built. *)
+  let validate_route ~document value =
+    let segment = function
+      | "" | "." | ".." -> false
+      | part ->
+        String.for_all
+          (function
+            | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '~' -> true
+            | _ -> false)
+          part
+    in
+    match String.split_on_char '/' value with
+    | "" :: parts when parts <> [] && List.for_all segment parts ->
+      let namespace = Filename.dirname (Shipped_runtime_toml.string cimd_path.toml_key) in
+      if not (String.equal (Filename.dirname value) namespace)
+      then Error (Printf.sprintf "choose a path in %s/" namespace)
+      else if Bool.equal (Filename.check_suffix value ".json") document
+      then Ok ()
+      else Error "use a .json path for the document and a separate non-JSON callback path"
+    | _ -> Error "expected an absolute URL path with non-empty unreserved segments and no dot segments"
+  ;;
+
+  let validate_cimd_path = validate_route ~document:true
+
+  let validate_callback_path value =
+    if String.equal value (Shipped_runtime_toml.string callback_path.toml_key)
+    then Ok ()
+    else validate_route ~document:false value
+  ;;
+end
+
 (** {1 Session Configuration} *)
 
 module Session = struct

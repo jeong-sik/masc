@@ -95,6 +95,13 @@ let file_owned_keys =
   ; "vision.max_dimension"
   ; "generated_media.max_bytes"
   ; "peer_artifact.max_bytes"
+  ; "keeper_oauth.registration_name"
+  ; "keeper_oauth.callback_path"
+  ; "keeper_oauth.login_window_sec"
+  ; "keeper_oauth.cimd_enabled"
+  ; "keeper_oauth.cimd_name"
+  ; "keeper_oauth.cimd_path"
+  ; "keeper_oauth.cimd_loopback"
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"
   ; "transport.h2_initial_window_size"
@@ -352,6 +359,13 @@ let test_a_rejected_load_restores_what_the_store_held () =
    stop the next boot. *)
 let refused_meanings =
   [ "autonomous.wake_prompt", "[autonomous]\nwake_prompt = \"\"\n"
+  ; "keeper_oauth.registration_name", "[keeper_oauth]\nregistration_name = \" \"\n"
+  ; "keeper_oauth.cimd_name", "[keeper_oauth]\ncimd_name = \"a\\nb\"\n"
+  ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/oauth/../client.json\"\n"
+  ; "keeper_oauth.callback_path", "[keeper_oauth]\ncallback_path = \"//example.org/redirect\"\n"
+  ; "keeper_oauth.callback_path", "[keeper_oauth]\ncallback_path = \"/oauth/masc-client.json\"\n"
+  ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/api/v1/keepers/oauth/providers\"\n"
+  ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/oauth/app.json?user=name\"\n"
   ; ( "autonomous.wake_prompt"
     , Printf.sprintf
         "[autonomous]\nwake_prompt = \"%s\"\n"
@@ -410,6 +424,33 @@ let test_the_text_check_accepts_what_the_rows_accept () =
     ; "[web_search]\nsearxng_url = \"https://search.example:8443/\"\n"
     ; "[web_search]\nsearxng_url = \"\"\n"
     ]
+;;
+
+let test_keeper_oauth_uses_workspace_toml () =
+  let module Oauth = Env_config_runtime.Keeper_oauth in
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
+    with_runtime_toml
+      {|[keeper_oauth]
+registration_name = "MASC Workspace"
+callback_path = "/oauth/return"
+login_window_sec = 420
+cimd_enabled = false
+cimd_name = "MASC Desktop"
+cimd_path = "/oauth/desktop.json"
+cimd_loopback = false
+|}
+      (fun base_path ->
+        (match Keeper_runtime_config.load_and_apply ~base_path with
+         | Ok _ -> ()
+         | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+        check string "dynamic client" "MASC Workspace" (Oauth.registration_name.read ());
+        check string "callback" "/oauth/return" (Oauth.callback_path.read ());
+        check int "consent window" 420 (Oauth.login_window_sec.read ());
+        check bool "publication" false (Oauth.cimd_enabled.read ());
+        check string "document name" "MASC Desktop" (Oauth.cimd_name.read ());
+        check string "document path" "/oauth/desktop.json" (Oauth.cimd_path.read ());
+        check bool "external callbacks only" false (Oauth.cimd_loopback.read ())))
 ;;
 
 let test_a_value_its_reader_accepts_stays_applied () =
@@ -850,6 +891,8 @@ let tests () =
             test_the_text_check_refuses_a_value_its_row_rejects
         ; test_case "the text check accepts what the rows accept" `Quick
             test_the_text_check_accepts_what_the_rows_accept
+        ; test_case "Keeper OAuth reads names, paths and policy from the workspace" `Quick
+            test_keeper_oauth_uses_workspace_toml
         ; test_case "a value its reader accepts stays applied" `Quick
             test_a_value_its_reader_accepts_stays_applied
         ; test_case "the turn admission bound comes from the file" `Quick

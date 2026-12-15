@@ -2,7 +2,7 @@
     back.
 
     Two halves with a browser in the middle. {!start} asks the server where
-    its authorization lives, registers a client when no operator app is selected,
+    its authorization lives, selects or registers a client,
     builds the URL the operator opens, and holds what the second half will
     need. {!finish} is what the callback calls.
 
@@ -21,8 +21,7 @@ type start_error =
           back on. Carries the issuer, because that is what an operator
           would go look at. *)
   | No_registration of string
-      (** No operator app is on file and the server offers no registration
-          endpoint. Carries the issuer for the same reason. *)
+      (** No usable client or registration endpoint. Carries the issuer. *)
   | Superseded_by_newer_start
       (** A later start for the same Keeper and provider was admitted while
           this one was still discovering or registering, and is already
@@ -45,6 +44,10 @@ type started = {
 }
 
 val start :
+  ?metadata_client_id:string ->
+      (** The URL of the public MASC document listing this exact callback.
+          Omit when it is unavailable or the operator requested a new
+          registration. Used only if discovery supports public CIMD. *)
   discover:(mcp_url:string -> (Keeper_oauth_discovery.t, Keeper_oauth_discovery.error) result) ->
       (** How the provider's metadata is read. Production passes
           {!Keeper_oauth_discovery.discover} over its clock-bound transports;
@@ -60,9 +63,8 @@ val start :
       (** The app selected for this login, normally the result of
           {!Keeper_oauth_client_store.app_for_login}. Used as it
           is, and the login records which account's app it was. Without one,
-          the login registers a fresh client naming [redirect_uri]; a client
-          registered by an earlier login is never reused, because it names
-          the redirect URI of the moment it was made. *)
+          the login prefers CIMD, then fresh dynamic registration for
+          [redirect_uri]. *)
   client_name:string ->
   redirect_uri:string ->
   keeper:string ->
@@ -70,7 +72,8 @@ val start :
       (** Which of the Keeper's accounts at this provider the login is for. A
           newer start supersedes an older one only for the same account. *)
   pending:Keeper_oauth_pending.t ->
-  now:float ->
+  now:(unit -> float) ->
+      (** Read when the consent link is ready, after discovery and registration. *)
   ttl_sec:float ->
   unit ->
   (started, start_error) result

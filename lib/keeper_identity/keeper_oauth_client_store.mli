@@ -1,7 +1,8 @@
 (** Which OAuth client redeems a Keeper's codes and refresh tokens.
 
-    Two kinds of client reach a provider, and they live in different places
-    because they belong to different things.
+    A public client identified by a Client ID Metadata Document uses that
+    document's HTTPS URL as its client id. Renewal uses the exact URL that
+    received the grant, even if the current deployment URL changes.
 
     An app an operator made at the provider belongs to the install. One per
     {!Keeper_oauth_provider.client_group} and account name: providers behind
@@ -15,7 +16,7 @@
     use the same [work] app.
 
     A client this install registered (RFC 7591) belongs to the login that
-    registered it. Every login that has no app to use registers a fresh one,
+    registered it. Each dynamic registration creates a fresh client,
     naming the callback this server answers at right now. A registered client
     is never reused by a later login: its redirect URI is the one in force
     when it was made. Measured on 2026-11-02, after the server moved from
@@ -72,6 +73,7 @@ type filed_app = {
 (** The client a login is using. *)
 type login_client =
   | Operator_app of filed_app
+  | Metadata_document of { client_id : string }
   | Registered of Registered.t
 
 val login_client_id : login_client -> string
@@ -113,8 +115,8 @@ val app_for_login :
   account:Keeper_oauth_account.t ->
   (filed_app option, string) result
 (** The app a login as [account] starts with: its own, or the default
-    account's when it has none on file. [Ok None] is neither, and the login
-    registers a client of its own. An [Error] from the account's own file
+    account's when it has none on file. [Ok None] leaves identification to
+    discovery. An [Error] from the account's own file
     stops here rather than falling through to the default app. *)
 
 val save_app :
@@ -133,6 +135,8 @@ type binding =
           rotates the secret of the same app does not strand the Keepers that
           logged in with it. The record of the default account's app has no
           [app_account]; a record naming ["default"] is refused. *)
+  | Bound_to_metadata_document of { client_id : string }
+      (** The original public document URL. There is no client secret. *)
   | Bound_to_registered of Registered.t
       (** The login registered this client for itself. *)
 
@@ -172,9 +176,8 @@ val redeeming_client :
   binding:binding ->
   now:float ->
   (string * string option, redeem_error) result
-(** The client id and secret that redeem a token this binding's login was
-    issued: the app filed under the binding's [app_account], never the one a
-    new login would pick. *)
+(** The original login's id and optional secret. Only a binding to an
+    operator app consults the app filed under the recorded account. *)
 
 val write_whole : string -> string -> (unit, string) result
 (** Atomically write [contents] to [path] via a unique 0600 temporary file in

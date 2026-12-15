@@ -286,9 +286,9 @@ let public_mcp_url (provider : t) =
     then Some url
     else None
 
-let registration_name (provider : t) ~requested =
+let registration_name (provider : t) ~default ~requested =
   match requested with
-  | None -> Ok (Option.value provider.oauth.client_name ~default:"masc")
+  | None -> Ok (Option.value provider.oauth.client_name ~default)
   | Some name when List.mem name (registration_names provider) -> Ok name
   | Some _ -> Error "Choose a registration client name declared by this provider."
 

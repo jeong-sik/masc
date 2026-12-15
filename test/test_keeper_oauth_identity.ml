@@ -61,7 +61,7 @@ let test_a_declaration_may_name_the_registered_client () =
   let module Provider = Keeper_oauth_provider in
   let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
   check (Alcotest.list str) "Figma direct login identifies this installation"
-    [ "masc system" ] (Provider.registration_names named);
+    [ "MASC" ] (Provider.registration_names named);
   check (Alcotest.option str) "public server URL" (Some "https://mcp.figma.com/mcp")
     (Provider.public_mcp_url named);
   List.iter
@@ -82,7 +82,7 @@ let test_a_declaration_may_name_the_registered_client () =
   check (Alcotest.list str) "declared choices, default first"
     [ "MASC"; "MASC Work" ] (Provider.registration_names choices);
   check (Alcotest.result str str) "choose an admitted profile" (Ok "MASC Work")
-    (Provider.registration_name choices ~requested:(Some "MASC Work"));
+    (Provider.registration_name choices ~default:"default" ~requested:(Some "MASC Work"));
   List.iter
     (fun keys ->
       let provider = from_keys keys in
@@ -1376,9 +1376,8 @@ let test_discovery_reads_both_hops () =
         found.Keeper_oauth_discovery.token_url;
       Alcotest.(check Alcotest.bool)
         "S256 is offered" true found.Keeper_oauth_discovery.supports_pkce_s256;
-      (* What makes an operator-registered app unnecessary. Whether the
-         client may be public is deliberately not read here: the metadata
-         says one thing and registration answers another. *)
+      check Alcotest.bool "the issuer supports public client metadata" true
+        found.Keeper_oauth_discovery.supports_public_cimd;
       Alcotest.(check Alcotest.bool)
         "dynamic registration is offered" true
         (found.Keeper_oauth_discovery.registration_url <> None);
@@ -1975,7 +1974,7 @@ let test_figma_confidential_registration () =
   let pending = Keeper_oauth_pending.create ~base_path:"figma-fixture" () in
   let login requested body =
     let client_name =
-      match Keeper_oauth_provider.registration_name provider ~requested with
+      match Keeper_oauth_provider.registration_name provider ~default:"default" ~requested with
       | Ok name -> name
       | Error message -> Alcotest.fail message
     in
@@ -1983,7 +1982,7 @@ let test_figma_confidential_registration () =
       let open Yojson.Safe.Util in
       let json = Yojson.Safe.from_string payload in
       let field key = member key json |> to_string in
-      check str "registered name" (Option.value requested ~default:"masc system") (field "client_name");
+      check str "registered name" (Option.value requested ~default:"MASC") (field "client_name");
       check str "registered scope" "mcp:connect" (field "scope");
       check str "confidential registration" "client_secret_post" (field "token_endpoint_auth_method");
       Ok (201, body)
@@ -1993,7 +1992,7 @@ let test_figma_confidential_registration () =
         ~registration_url ~client_name ~redirect_uri ()
     in
     Session.start ~provider ~discover:(stub_discover ()) ~register ~app:None ~client_name
-      ~redirect_uri ~keeper:"fixture" ~account:Keeper_oauth_account.default ~pending ~now:0. ~ttl_sec:600. ()
+      ~redirect_uri ~keeper:"fixture" ~account:Keeper_oauth_account.default ~pending ~now:(fun () -> 0.) ~ttl_sec:600. ()
   in
   (match login None {|{"client_id":"missing-secret"}|} with
    | Error (Session.Registration_failed (Registration.Malformed _)) -> ()
@@ -2020,21 +2019,21 @@ let test_figma_confidential_registration () =
     match Session.finish ~post ~pending ~state:started.state ~code:"fixture" ~now:1. () with
     | Ok _ -> ()
     | Error err -> Alcotest.fail (Session.finish_error_to_string err))
-    [ None; Some "masc system" ]
+    [ None; Some "MASC" ]
 
 let operator_app ?secret ?(scopes = []) client_id =
   { Keeper_oauth_client_store.App.client_id; client_secret = secret; scopes }
 
-let start_login ?(app = None) ?(now = 0.0) ?(redirect_uri = redirect_uri)
+let start_login ?metadata_client_id ?(app = None) ?(now = 0.0) ?(redirect_uri = redirect_uri)
     ?(account = Keeper_oauth_account.default) ~discover ~register provider table =
   let app =
     Option.map
       (fun app -> { Keeper_oauth_client_store.account = Keeper_oauth_account.default; app })
       app
   in
-  Keeper_oauth_session.start ~account ~discover ~register ~provider ~app
+  Keeper_oauth_session.start ?metadata_client_id ~account ~discover ~register ~provider ~app
     ~client_name:"masc" ~redirect_uri ~keeper:"oauth-fixture" ~pending:table
-    ~now ~ttl_sec:600.0 ()
+    ~now:(fun () -> now) ~ttl_sec:600.0 ()
 
 let started_client_id = function
   | Ok (started : Keeper_oauth_session.started) ->
@@ -2094,6 +2093,7 @@ let test_start_uses_a_configured_client_rather_than_registering () =
          | Keeper_oauth_client_store.Operator_app filed ->
            String.equal filed.Keeper_oauth_client_store.app.Keeper_oauth_client_store.App.client_id
              "operators-own-app"
+         | Keeper_oauth_client_store.Metadata_document _
          | Keeper_oauth_client_store.Registered _ -> false);
       Alcotest.(check int) "the login is waiting" 1
         (Keeper_oauth_pending.waiting table ~now:1.0)
@@ -2123,6 +2123,7 @@ let test_start_registers_when_nobody_configured_one () =
          | Keeper_oauth_client_store.Registered registered ->
            String.equal registered.Keeper_oauth_client_store.Registered.client_id
              "freshly-registered"
+         | Keeper_oauth_client_store.Metadata_document _
          | Keeper_oauth_client_store.Operator_app _ -> false)
 
 let test_start_refuses_a_server_without_pkce () =
@@ -2460,6 +2461,112 @@ let temp_dir () =
 
 module Store = Keeper_oauth_client_store
 
+let metadata_client_id = "https://masc.example.com/oauth/masc-client.json"
+
+let test_client_identification_order () =
+  let provider = load_or_fail atlassian_toml in
+  let table = Keeper_oauth_pending.create ~base_path:"cimd-order" () in
+  let start ?app ?metadata_client_id ~discover register =
+    start_login ?metadata_client_id ?app ~discover ~register provider table
+  in
+  let discover = stub_discover () in
+  check str "a filed app wins even when both automatic options exist" "saved"
+    (started_client_id
+       (start ~app:(Some (operator_app "saved")) ~metadata_client_id ~discover never_register));
+  check str "metadata is preferred over creating a client" metadata_client_id
+    (started_client_id (start ~metadata_client_id ~discover never_register));
+  check str "a metadata-only issuer needs no registration endpoint" metadata_client_id
+    (started_client_id
+       (start ~metadata_client_id ~discover:(stub_discover ~registration:None ()) never_register));
+  (match start ~metadata_client_id ~discover:(stub_discover ~supports_pkce:false ()) never_register with
+   | Error (Keeper_oauth_session.No_pkce_s256 _) -> ()
+   | Error e -> Alcotest.fail (Keeper_oauth_session.start_error_to_string e)
+   | Ok _ -> Alcotest.fail "a public client needs PKCE");
+  let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
+    Ok { Keeper_oauth_registration.client_id = "dynamic"; client_secret = None
+       ; secret_expires_at = None; issued_at = 0. }
+  in
+  check str "no hosted document still permits registration" "dynamic"
+    (started_client_id (start ~discover register));
+  (* A resource cannot declare this capability on behalf of the issuer. *)
+  List.iter
+    (fun optional_fields ->
+       let get ~url =
+         if String.equal url protected_resource_url
+         then Ok (200, {|{"authorization_servers":["https://as.example.com"],"client_id_metadata_document_supported":true}|})
+         else Ok (200, {|{"authorization_endpoint":"https://as.example.com/authorize",
+                         "token_endpoint":"https://as.example.com/token",
+                         "registration_endpoint":"https://as.example.com/register",
+                         "code_challenge_methods_supported":["S256"]|} ^ optional_fields ^ "}")
+       in
+       let discover ~mcp_url = Keeper_oauth_discovery.discover ~get ~ask:no_header ~mcp_url () in
+       check str ("registration fallback " ^ optional_fields) "dynamic"
+         (started_client_id (start ~metadata_client_id ~discover register)))
+    [ ""
+    ; {|,"client_id_metadata_document_supported":false|}
+    ; {|,"client_id_metadata_document_supported":"true"|}
+    ; {|,"client_id_metadata_document_supported":true,"token_endpoint_auth_methods_supported":["client_secret_post"]|}
+    ; {|,"client_id_metadata_document_supported":true,"token_endpoint_auth_methods_supported":"none"|}
+    ]
+
+let test_cimd_grant_keeps_its_original_client () =
+  let module Session = Keeper_oauth_session in
+  let module Flow = Keeper_oauth_flow in
+  let provider = load_or_fail atlassian_toml in
+  let pending = Keeper_oauth_pending.create ~base_path:"cimd-grant" () in
+  let started =
+    match start_login ~metadata_client_id ~discover:(stub_discover ()) ~register:never_register provider pending with
+    | Ok started -> started
+    | Error err -> Alcotest.fail (Session.start_error_to_string err)
+  in
+  let query = query_of started.authorize_url in
+  check str "document is the public client id" metadata_client_id (param query "client_id");
+  check str "redirect is unchanged" redirect_uri (param query "redirect_uri");
+  check str "PKCE" "S256" (param query "code_challenge_method");
+  let post grant ~url:_ ~headers:_ ~body =
+    let form = query_of ("?" ^ body) in
+    check str "grant" grant (param form "grant_type");
+    check str "issued to the original document" metadata_client_id (param form "client_id");
+    check Alcotest.bool "public client sends no secret" false (List.mem_assoc "client_secret" form);
+    if String.equal grant "authorization_code" then (
+      check str "redirect matches" redirect_uri (param form "redirect_uri");
+      check str "PKCE verifier" (param query "code_challenge") (Pkce.s256 (param form "code_verifier")))
+    else check str "renews the issued token" "rt-1" (param form "refresh_token");
+    ok_answer
+  in
+  let finished =
+    match Session.finish ~post:(post "authorization_code") ~pending ~state:started.state ~code:"code" ~now:1. () with
+    | Ok finished -> finished
+    | Error err -> Alcotest.fail (Session.finish_error_to_string err)
+  in
+  let refresh_token =
+    match finished.expiry with
+    | Session.Renewable { refresh_token; _ } -> refresh_token
+    | Session.Never | Session.Expiring_without_renewal _ -> Alcotest.fail "missing refresh token"
+  in
+  let identity_dir = temp_dir () in
+  let path = Filename.concat identity_dir "binding.json" in
+  let saved = Store.binding_of_login_client finished.client in
+  check Alcotest.bool "a metadata binding" true (saved = Store.Bound_to_metadata_document { client_id = metadata_client_id });
+  let write = function Ok () -> () | Error problem -> Alcotest.fail problem in
+  write (Store.save_binding ~path saved);
+  write (Store.save_app ~identity_dir ~provider ~account:finished.account (operator_app ~secret:"later" "different"));
+  let binding =
+    match Store.load_binding ~path with
+    | Ok (Some binding) -> binding
+    | Ok None -> Alcotest.fail "binding missing"
+    | Error problem -> Alcotest.fail problem
+  in
+  let client_id, client_secret =
+    match Store.redeeming_client ~identity_dir ~provider ~binding ~now:3600. with
+    | Ok client -> client
+    | Error err -> Alcotest.fail (Store.redeem_error_to_string err)
+  in
+  match Flow.refresh ~post:(post "refresh_token") ~discovered:(discovered_atlassian ())
+          ~client_id ?client_secret ~refresh_token ~now:3600. () with
+  | Ok _ -> ()
+  | Error err -> Alcotest.fail (Flow.exchange_error_to_string err)
+
 let test_no_app_until_one_is_entered () =
   let identity_dir = temp_dir () in
   let provider = load_or_fail atlassian_toml in
@@ -2538,6 +2645,7 @@ let test_a_binding_that_says_something_else_is_refused () =
       check Alcotest.bool (contents ^ " is refused") true
         (match Store.load_binding ~path with Error _ -> true | Ok _ -> false))
     [ {|{"kind":"shared","client_id":"x"}|}
+    ; {|{"kind":"client_id_metadata_document","client_id":"https://masc.example.org/client.json","client_secret":"s"}|}
     ; {|{"kind":"registered","client_id":"x","client_secret":null}|}
     ; {|{"kind":"registered","client_id":"x","clientSecret":"s"}|}
     ; {|{"kind":"registered","client_id":"  "}|}
@@ -2930,7 +3038,11 @@ let () =
             test_registration_keeps_the_servers_reason;
         ] );
       ( "login",
-        [ Alcotest.test_case "uses the operator's app rather than registering"
+        [ Alcotest.test_case "client identification follows discovery and saved apps" `Quick
+            test_client_identification_order;
+          Alcotest.test_case "CIMD login and renewal use the original public URL" `Quick
+            test_cimd_grant_keeps_its_original_client;
+          Alcotest.test_case "uses the operator's app rather than registering"
             `Quick test_start_uses_a_configured_client_rather_than_registering;
           Alcotest.test_case "registers when no app is on file" `Quick
             test_start_registers_when_nobody_configured_one;

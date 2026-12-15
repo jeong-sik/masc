@@ -9,6 +9,29 @@
     that operators may flip at runtime (boolean env flags,
     optional env-vars). *)
 
+(** Keeper OAuth configuration. Each reader consults the file-owned boot
+    value and then the default shipped in [config/runtime.toml]. *)
+module Keeper_oauth : sig
+  type 'a setting = private
+    { store_name : string
+    ; toml_key : string
+    ; read : unit -> 'a
+    }
+
+  val registration_name : string setting
+  val callback_path : string setting
+  val login_window_sec : int setting
+  val cimd_enabled : bool setting
+  val cimd_name : string setting
+  val cimd_path : string setting
+  val cimd_loopback : bool setting
+  val validate_name : string -> (unit, string) result
+  val validate_callback_path : string -> (unit, string) result
+  val validate_cimd_path : string -> (unit, string) result
+  (** Custom paths share the reserved OAuth directory. JSON files belong
+      to client documents. The built-in callback also remains available. *)
+end
+
 (** {1 Session} *)
 
 module Session : sig

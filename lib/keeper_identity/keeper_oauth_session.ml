@@ -30,7 +30,7 @@ let start_error_to_string = function
       issuer
   | No_registration issuer ->
     Printf.sprintf
-      "no client is configured and %s offers no registration endpoint. Set your Client ID and Secret in the dashboard Keeper Identity panel ('앱 설정') or POST /api/v1/keepers/oauth/client"
+      "no usable client is configured and %s offers no registration endpoint. For CIMD, check the public HTTPS base URL and callback. Otherwise save your app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client"
       issuer
   | Superseded_by_newer_start ->
     "a newer login for this Keeper and service started while this one was \
@@ -46,6 +46,7 @@ type started = {
 open Result.Syntax
 
 let start
+      ?metadata_client_id
       ~discover
       ~register
       ~(provider : Provider.t)
@@ -74,14 +75,12 @@ let start
   then Error (No_pkce_s256 discovered.Discovery.issuer)
   else
     let* client =
-      match app with
-      (* An operator who made their own app keeps using it. *)
-      | Some filed -> Ok (Store.Operator_app filed)
-      (* Otherwise a client for this login alone, naming the callback this
-         server answers at now. A client an earlier login registered names
-         the callback of its own moment, and the provider checks the
-         redirect URI against the one it registered. *)
-      | None ->
+      match app, metadata_client_id with
+      | Some filed, _ -> Ok (Store.Operator_app filed)
+      | None, Some client_id when discovered.Discovery.supports_public_cimd ->
+        Ok (Store.Metadata_document { client_id })
+      (* Dynamic registration binds the new client to this login's callback. *)
+      | None, (None | Some _) ->
         (match discovered.Discovery.registration_url with
          | None -> Error (No_registration discovered.Discovery.issuer)
          | Some registration_url ->
@@ -99,7 +98,7 @@ let start
     let scopes =
       match client with
       | Store.Operator_app filed -> filed.Store.app.Store.App.scopes
-      | Store.Registered _ -> provider.Provider.oauth.scopes
+      | Store.Metadata_document _ | Store.Registered _ -> provider.Provider.oauth.scopes
     in
     let flow_pending =
       Flow.begin_authorization ~provider ~discovered
@@ -108,7 +107,7 @@ let start
     let* attempt_id =
       Result.map_error
         (fun Pending.Newer_start_admitted -> Superseded_by_newer_start)
-        (Pending.remember pending admission ~now ~ttl_sec
+        (Pending.remember pending admission ~now:(now ()) ~ttl_sec
            { Pending.pending = flow_pending; discovered; client })
     in
     Ok

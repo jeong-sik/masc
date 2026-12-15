@@ -170,7 +170,12 @@ function ConnectedTimeline(props: ConnectedProps) {
   const personal = props.personal === true
   const summaries = personal && !canAccessAdmin(authSession.value)
   const requested = connectorTimelineTarget(currentRoute.value.query)
-  const target = !personal || requested?.kind === 'task' || requested?.kind === 'goal' ? requested : undefined
+  // Settings links only narrow the personal feed. Never use a URL to
+  // expand the owned roster or choose a tool, patch, or operator reader.
+  const target = !personal || requested?.kind === 'task' || requested?.kind === 'goal'
+    || requested?.kind === 'webhook'
+    || (requested?.kind === 'service' && (!requested.keeper || props.readers.includes(requested.keeper)))
+    ? requested : undefined
   const [readers] = useState(() => new Set(props.readers))
   const preferences = useTimelinePreferences(props.preferenceKey)
   const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')

@@ -27,6 +27,7 @@ const DISCORD_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = 
   connection: 'CONNECTED',
   connected: true,
   enabled: true,
+  configState: { state: 'ENABLED', reason: null },
   error: null,
   botTokenPresent: null,
   credentialSource: 'FILE',
@@ -54,7 +55,6 @@ const DISCORD_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = 
     state: 'CONNECTED',
     botTokenPresent: true,
     appTokenPresent: null,
-    configState: { state: 'ENABLED', reason: null },
     triggerPolicy: 'mention_or_thread',
     lastReadyAt: '2026-12-13T10:00:00Z',
     directory: {
@@ -78,6 +78,7 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
   connection: 'CONNECTED_UNAVAILABLE',
   connected: true,
   enabled: true,
+  configState: { state: 'INVALID', reason: 'socket mode rejected' },
   error: 'dm file unreadable',
   botTokenPresent: null,
   credentialSource: 'ENV',
@@ -101,7 +102,6 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
     state: 'RECONNECT_PENDING',
     botTokenPresent: true,
     appTokenPresent: true,
-    configState: { state: 'INVALID', reason: 'socket mode rejected' },
     triggerPolicy: 'mention_only',
     lastReadyAt: null,
     directory: null,
@@ -147,6 +147,7 @@ const IMESSAGE_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] =
   connection: 'STALE',
   connected: true,
   enabled: true,
+  configState: { state: 'INVALID', reason: 'invalid poll setting' },
   error: null,
   botTokenPresent: null,
   credentialSource: 'NONE',
@@ -203,6 +204,7 @@ describe('api/gate-connectors-read', () => {
       connection: 'DISCONNECTED',
       connected: false,
       enabled: false,
+      configState: { state: 'DISABLED', reason: null },
       error: null,
       botTokenPresent: true,
       credentialSource: 'FILE',
@@ -288,6 +290,8 @@ describe('api/gate-connectors-read', () => {
       targets: null,
     })
 
+    expect(tg?.config_state).toEqual({ state: 'disabled' })
+    expect(imsg?.config_state).toEqual({ state: 'invalid', reason: 'invalid poll setting' })
     expect(imsg).toMatchObject({
       connector_id: 'imessage',
       status: 'stale',
@@ -358,7 +362,7 @@ describe('api/gate-connectors-read', () => {
       decodeRelayGateConnectors([
         {
           ...SLACK_GQL_ROW,
-          gateway: { ...SLACK_GQL_ROW.gateway!, configState: { state: 'INVALID', reason: '   ' } },
+          configState: { state: 'INVALID', reason: '   ' },
         },
       ]).ok,
     ).toBe(false)

@@ -8,7 +8,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
 } from 'react'
+import { Plus } from 'lucide-react'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
+import { IdentityMark } from '../../components/common/identity-mark'
 import { ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import {
@@ -23,249 +25,27 @@ import {
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
-import { connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
+import { connectorSetupPath, connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
-import { DiscordConnectorSection, discordConfigInvalidReason, isDiscordDisabled } from './connector-discord-section'
+import { channels, isChannel } from '../keepers/external-activity'
+import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-status'
+import { ConnectorActivity, WebhookActivity, useLatestActivity } from './connector-activity'
+import { ConnectorCheck } from './connector-check'
+import { DiscordConnectorSection } from './connector-discord-section'
 import { ConnectorOAuthSummary } from './connector-oauth-summary'
-import { isSimpleConnectorDisabled, SimpleConnectorSection } from './connector-simple-section'
-import { isSlackDisabled, slackConfigInvalidReason, SlackConnectorSection } from './connector-slack-section'
+import { SimpleConnectorSection } from './connector-simple-section'
+import { SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
   fetchKeeperRosterNamesApi,
   type ConnectorSectionProps,
 } from './connectors-shared'
 import './connectors-panel.css'
-
-const CANONICAL_CONNECTOR_ORDER = ['slack', 'discord', 'telegram', 'imessage'] as const
-
-const CANONICAL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  slack: 'Slack',
-  discord: 'Discord',
-  telegram: 'Telegram',
-  imessage: 'iMessage',
-}
+import './connector-health.css'
 
 const CONNECTOR_SSE_TOPICS: ReadonlySet<string> = new Set([
   'gate_connector_changed',
 ])
-
-type ConnectorDotTone = 'ok' | 'warn' | 'idle'
-
-interface ConnectorTileMeta {
-  readonly id: string
-  readonly displayName: string
-  readonly tone: ConnectorDotTone
-  readonly meta: string
-  readonly row: GateConnectorRow | null
-}
-
-function summarizeConnectorTile(
-  id: string,
-  row: GateConnectorRow | null,
-  loadFailedWithoutRows: boolean,
-): ConnectorTileMeta {
-  const displayName = row?.display_name ?? CANONICAL_DISPLAY_NAMES[id] ?? id
-  if (row === null) {
-    if (loadFailedWithoutRows) {
-      return {
-        id,
-        displayName,
-        tone: 'warn',
-        meta: '상태 확인 불가',
-        row: null,
-      }
-    }
-    return {
-      id,
-      displayName,
-      tone: 'idle',
-      meta: id === 'imessage' ? 'macOS 전용 · 미등록' : '미등록',
-      row: null,
-    }
-  }
-
-  if (row.connector_id === 'slack') {
-    if (isSlackDisabled(row)) {
-      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
-    }
-    if (slackConfigInvalidReason(row) !== null) {
-      return { id, displayName, tone: 'warn', meta: '설정 오류', row }
-    }
-    const keeperApps = row.gateway?.slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
-    const connectedKeeperApps = keeperApps.filter((app) => app.phase === 'open' && app.connected)
-    const bindingsUnreadable =
-      row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
-    const channelCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const dmCount = row.directMessages?.rows.kind === 'read' ? row.directMessages.rows.rows.length : 0
-    const sharedCount = channelCount + dmCount
-    const sharedHealthy = row.status === 'connected' && !bindingsUnreadable
-    const isConnected = sharedHealthy || connectedKeeperApps.length > 0
-    const hasWarn = !isConnected
-      && (keeperApps.length > 0
-        || row.connected
-        || bindingsUnreadable
-        || row.status === 'stale'
-        || row.status === 'disconnected'
-        || Boolean(row.gateway?.bot_token_present)
-        || Boolean(row.error.trim()))
-    const tone: ConnectorDotTone = isConnected ? 'ok' : hasWarn ? 'warn' : 'idle'
-
-    let meta: string
-    if (!isConnected && bindingsUnreadable) {
-      meta = '연결 목록 확인 필요'
-    } else if (!isConnected && row.status === 'stale') {
-      meta = '응답 지연'
-    } else if (!isConnected && row.connected) {
-      meta = '연결 확인 필요'
-    } else if (keeperApps.length > 0 && sharedCount > 0) {
-      meta = `전용 봇 ${keeperApps.length} · 공용 연결 ${sharedCount}`
-    } else if (keeperApps.length > 0) {
-      meta = `전용 봇 ${keeperApps.length}개`
-    } else if (sharedCount > 0) {
-      meta = `공용 연결 ${sharedCount}개`
-    } else if (isConnected) {
-      meta = '연결됨 · 바인딩 없음'
-    } else if (row.gateway && !row.gateway.bot_token_present && row.gateway.app_token_present === false) {
-      meta = '앱 토큰 미설정'
-    } else {
-      meta = '미설정'
-    }
-    return { id, displayName, tone, meta, row }
-  }
-
-  if (row.connector_id === 'discord') {
-    if (isDiscordDisabled(row)) {
-      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
-    }
-    if (discordConfigInvalidReason(row) !== null) {
-      return { id, displayName, tone: 'warn', meta: '설정 오류', row }
-    }
-    // Gateway connectivity does not imply that the connector can read its targets.
-    if (row.bindings.kind === 'unreadable') {
-      return { id, displayName, tone: 'warn', meta: '연결 목록 확인 필요', row }
-    }
-    if (row.status === 'stale' || (row.status === 'offline' && row.connected)) {
-      const meta = row.status === 'stale' ? '응답 지연' : '연결 확인 필요'
-      return { id, displayName, tone: 'warn', meta, row }
-    }
-    const guildCount = row.gateway?.directory?.guild_count ?? 0
-    const targetCount = row.targets?.length ?? row.bindings.rows.length
-    const isConnected = row.status === 'connected'
-    const hasToken = row.credential_source === 'file' || row.credential_source === 'env'
-      ? true
-      : row.credential_source === 'none'
-        ? false
-        : Boolean(row.gateway?.bot_token_present ?? row.bot_token_present)
-    const tone: ConnectorDotTone = isConnected
-      ? 'ok'
-      : hasToken || row.error.trim()
-        ? 'warn'
-        : 'idle'
-
-    let meta: string
-    if (isConnected && guildCount > 0) {
-      meta = `서버 ${guildCount}곳 · 연결 ${targetCount}개`
-    } else if (isConnected) {
-      meta = `연결됨 · 연결 ${targetCount}개`
-    } else if (!hasToken) {
-      meta = '봇 토큰 미설정'
-    } else if (targetCount > 0) {
-      meta = `끊김 · 연결 ${targetCount}개`
-    } else {
-      meta = '끊김'
-    }
-    return { id, displayName, tone, meta, row }
-  }
-
-  if (row.connector_id === 'telegram') {
-    if (isSimpleConnectorDisabled(row)) {
-      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
-    }
-    const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const healthyConnected = row.status === 'connected'
-    const hasToken = row.credential_source === 'file' || row.credential_source === 'env'
-      ? true
-      : row.credential_source === 'none'
-        ? false
-        : Boolean(row.bot_token_present)
-    const trimmedError = row.error.trim()
-    const isMissingTelegramToken =
-      row.binding_store_read_ok
-      && !hasToken
-      && (trimmedError === '' || /TELEGRAM_BOT_TOKEN.*not configured/i.test(trimmedError))
-    const hasOperationalError = !row.binding_store_read_ok || (trimmedError !== '' && !isMissingTelegramToken)
-    const tone: ConnectorDotTone = healthyConnected
-      ? 'ok'
-      : hasOperationalError || hasToken || row.connected || row.status === 'disconnected' || row.status === 'stale'
-        ? 'warn'
-        : 'idle'
-    const meta = healthyConnected
-      ? bindCount > 0
-        ? `연결됨 · 대화방 ${bindCount}개`
-        : '연결됨 · 대화방 없음'
-      : row.status === 'stale'
-        ? '응답 지연'
-        : row.status === 'disconnected'
-          ? '끊김'
-          : row.connected
-            ? '응답 불가 · 확인 필요'
-            : hasOperationalError
-              ? '확인 필요'
-              : hasToken
-                ? '끊김'
-                : '봇 토큰 미설정'
-    return { id, displayName, tone, meta, row }
-  }
-
-  if (row.connector_id === 'imessage') {
-    if (isSimpleConnectorDisabled(row)) {
-      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
-    }
-    const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const healthyConnected = row.status === 'connected'
-    const hasWarn = !healthyConnected
-      && (row.connected
-        || row.status === 'stale'
-        || row.status === 'disconnected'
-        || row.error.trim() !== ''
-        || !row.binding_store_read_ok)
-    const tone: ConnectorDotTone = healthyConnected ? 'ok' : hasWarn ? 'warn' : 'idle'
-    const meta = healthyConnected
-      ? bindCount > 0
-        ? `연결됨 · 대화방 ${bindCount}개`
-        : '연결됨'
-      : row.status === 'stale'
-        ? '응답 지연'
-        : row.status === 'disconnected'
-          ? '끊김'
-          : row.connected
-            ? '응답 불가 · 확인 필요'
-            : !row.binding_store_read_ok || row.error.trim() !== ''
-              ? '권한·설정 확인 필요'
-              : 'macOS 전용 · 꺼짐'
-    return { id, displayName, tone, meta, row }
-  }
-
-  if (row.enabled === false) {
-    return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
-  }
-
-  const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-  const isConnected = row.status === 'connected'
-  const needsAttention = !isConnected
-    && (row.connected
-      || row.bindings.kind === 'unreadable'
-      || Boolean(row.error.trim())
-      || row.status === 'disconnected'
-      || row.status === 'stale')
-  const tone: ConnectorDotTone = isConnected ? 'ok' : needsAttention ? 'warn' : 'idle'
-  const meta = isConnected
-    ? `연결됨 · 연결 ${bindCount}개`
-    : needsAttention
-      ? '확인 필요'
-      : row.status
-  return { id, displayName, tone, meta, row }
-}
 
 function renderConnectorDetail(sectionProps: ConnectorSectionProps): ReactElement {
   let body: ReactElement
@@ -298,7 +78,16 @@ export interface ConnectorsPanelProps {
   readonly onNavigate?: (path: string) => void
 }
 
-export function ConnectorsPanel({
+export function ConnectorsPanel(props: ConnectorsPanelProps): ReactElement {
+  const epoch = sessionEpoch.value
+  const session = authSession.value
+  // Drop all private reads, diagnostics and open forms synchronously on a
+  // caller or workspace change, including before the next effect can run.
+  const scope = [epoch, canAccessMemberWorkspace(session), canAccessAdmin(session)].join('-')
+  return html`<${ScopedConnectorPanel} key=${scope} ...${props} />`
+}
+
+function ScopedConnectorPanel({
   connector,
   keeper,
   onNavigate,
@@ -314,11 +103,13 @@ export function ConnectorsPanel({
   const preselectedKeeper = (keeper ?? '').trim() || undefined
 
   const [selectedId, setSelectedId] = useState<string>(
-    normalizedQueryConnector || CANONICAL_CONNECTOR_ORDER[0],
+    normalizedQueryConnector || channels[0]!,
   )
   const [loadState, setLoadState] = useState<ConnectorsLoadState>({ kind: 'loading', rows: null })
   const [keeperNames, setKeeperNames] = useState<readonly string[]>([])
   const [refreshNonce, setRefreshNonce] = useState<number>(0)
+  const [activityRevision, refreshActivity] = useState(0)
+  const activity = useLatestActivity(canReadMember, !canAdmin, epoch, activityRevision)
 
   const mountedRef = useRef(true)
   const connectorsReqRef = useRef<AbortController | null>(null)
@@ -336,11 +127,14 @@ export function ConnectorsPanel({
   }, [])
 
   useEffect(() => {
-    setSelectedId(normalizedQueryConnector || CANONICAL_CONNECTOR_ORDER[0])
+    setSelectedId(normalizedQueryConnector || channels[0]!)
   }, [normalizedQueryConnector])
 
   const loadConnectors = useCallback(async (opts?: { readonly bumpNonce?: boolean }) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
+    // These are independent readers. A gate failure must not strand the
+    // activity panel or leave a previous receipt visible after a refresh.
+    if (opts?.bumpNonce) refreshActivity(n => n + 1)
     connectorsReqRef.current?.abort()
     const controller = new AbortController()
     connectorsReqRef.current = controller
@@ -414,18 +208,19 @@ export function ConnectorsPanel({
     return map
   }, [loadState.rows])
 
+  const loadingWithoutRows = loadState.kind === 'loading' && loadState.rows === null
   const loadFailedWithoutRows = loadState.kind === 'error' && loadState.rows === null
 
   const tiles = useMemo<readonly ConnectorTileMeta[]>(() => {
-    const orderedIds: string[] = [...CANONICAL_CONNECTOR_ORDER]
+    const orderedIds: string[] = [...channels]
     for (const row of loadState.rows ?? []) {
       const lower = row.connector_id.toLowerCase()
       if (!orderedIds.includes(lower)) orderedIds.push(lower)
     }
     return orderedIds.map((id) =>
-      summarizeConnectorTile(id, rowsById.get(id) ?? null, loadFailedWithoutRows),
+      summarizeConnectorTile(id, rowsById.get(id) ?? null, loadingWithoutRows, loadFailedWithoutRows),
     )
-  }, [loadFailedWithoutRows, loadState.rows, rowsById])
+  }, [loadingWithoutRows, loadFailedWithoutRows, loadState.rows, rowsById])
 
   const activeTile = tiles.find((tile) => tile.id === selectedId) ?? tiles[0]!
 
@@ -450,7 +245,10 @@ export function ConnectorsPanel({
     >
       <div className="wka-h">
         <div className="kp-pill-row">
-          ${loadFailedWithoutRows
+          <h2 className="conn-heading">메신저</h2>
+          ${loadingWithoutRows
+            ? html`<span className="kp-pill">확인 중…</span>`
+            : loadFailedWithoutRows
             ? html`<span className="kp-pill" data-tone="warn" data-testid="connectors-summary-pill">조회 실패</span>`
             : html`
                 <span
@@ -458,18 +256,24 @@ export function ConnectorsPanel({
                   data-tone=${connectedCount > 0 ? 'ok' : 'default'}
                   data-testid="connectors-summary-pill"
                 >
-                  연결됨 ${connectedCount}/${tiles.length}
+                  ${loadState.kind === 'error' ? '이전 조회 · ' : ''}연결됨 ${connectedCount}/${tiles.length}
                 </span>
               `}
           ${preselectedKeeper && html`
             <span className="kp-pill" data-tone="brass">대상 Keeper · ${preselectedKeeper}</span>
           `}
         </div>
-        <${RefreshButton}
-          label="새로고침"
-          reading=${loadState.kind === 'loading'}
-          onRefresh=${() => loadConnectors({ bumpNonce: true })}
-        />
+        <div className="kp-pill-row">
+          ${canManageWorkspaceContent(session) && html`
+            <a className="conn-add" href=${'#' + connectorSetupPath({ kind: 'service', service: activeTile.id, keeper: preselectedKeeper })}>
+              <${Plus} size=${15} aria-hidden="true" />연결 추가
+            </a>`}
+          <${RefreshButton}
+            label="새로고침"
+            reading=${loadState.kind === 'loading'}
+            onRefresh=${() => loadConnectors({ bumpNonce: true })}
+          />
+        </div>
       </div>
 
       ${!canAdmin && html`
@@ -479,23 +283,22 @@ export function ConnectorsPanel({
       `}
 
       <nav className="conn-shortcuts" aria-label="연결 바로가기">
-        <span>대화방에서 Keeper와 메시지를 주고받습니다.</span>
-        ${canAdmin && html`
+        ${canAdmin && preselectedKeeper && html`
           <a href=${'#' + connectorTimelinePath({ kind: 'service', service: activeTile.id, keeper: preselectedKeeper })}>
             ${activeTile.displayName} 활동
           </a>
-          <a href=${'#' + connectorTimelinePath()}>
-            커넥터 타임라인
-          </a>
+        `}
+        ${canAdmin && html`
+          <a href=${'#' + connectorTimelinePath()}>전체 타임라인</a>
         `}
         ${canManageWorkspaceContent(session) && html`
-          <a href=${'#' + sharedStoragePath()}>Google Workspace · 스토리지</a>
+          <a href=${'#' + sharedStoragePath()}>공유 스토리지</a>
           <a href=${'#' + patchbayTriggersPath()}>Webhook·기기 연결</a>
         `}
         ${keeperNames.length > 0 && html`
           <button
             type="button"
-            className="btn-ghost"
+            className="conn-shortcut"
             onClick=${() => {
               const target = oauthSummaryRef.current
               if (!target) return
@@ -506,7 +309,7 @@ export function ConnectorsPanel({
               target.focus?.({ preventScroll: true })
             }}
           >
-            외부 OAuth · Google Workspace ↓
+            MCP 서비스 ↓
           </button>
         `}
         <a href=${'#' + (preselectedKeeper && keeperNames.includes(preselectedKeeper)
@@ -535,14 +338,20 @@ export function ConnectorsPanel({
               onClick=${() => handleSelectConnector(tile.id)}
             >
               <span className="conn-tile-top">
+                <${IdentityMark} providerId=${tile.id} providerLabel=${tile.displayName} />
                 <span>${tile.displayName}</span>
-                <span className=${`conn-dot ${tile.tone}`} aria-hidden="true" />
               </span>
-              <span className="conn-tile-meta">${tile.meta}</span>
+              <span className="conn-tile-state" data-tone=${tile.tone}>
+                <span className=${`conn-dot ${tile.tone}`} aria-hidden="true" />${tile.label}
+              </span>
+              ${tile.meta && html`<span className="conn-tile-meta">${tile.meta}</span>`}
             </button>
           `
         })}
       </div>
+
+      ${canReadMember && html`<${WebhookActivity} activity=${activity} personal=${!canAdmin}
+        canManage=${canManageWorkspaceContent(session)} />`}
 
       ${loadState.kind === 'error' && html`
         <${ErrorState} message=${`커넥터 상태를 불러오지 못했습니다: ${loadState.error}`} />
@@ -555,7 +364,16 @@ export function ConnectorsPanel({
         data-testid="connector-active-panel"
         data-connector-id=${activeTile.id}
       >
-        ${loadState.kind === 'loading' && loadState.rows === null
+        ${canReadMember && isChannel(activeTile.id) && html`
+          <div className="conn-health">
+            <${ConnectorActivity} id=${activeTile.id} activity=${activity} personal=${!canAdmin} />
+            ${canManageWorkspaceContent(session) && activeTile.row && html`
+              <${ConnectorCheck} id=${activeTile.id} row=${activeTile.row} keeper=${preselectedKeeper}
+                key=${JSON.stringify([activeTile.id, preselectedKeeper])} ready=${loadState.kind === 'ready'} revision=${refreshNonce} />
+            `}
+          </div>
+        `}
+        ${loadingWithoutRows
           ? html`<${LoadingState}>커넥터 상태를 불러오는 중…<//>`
           : loadFailedWithoutRows
             ? html`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeActivity } from './external-activity'
+import { decodeActivity, decodeLatest } from './external-activity'
 import { receiptRow, timelineOptions } from './connector-timeline-model'
 
 const incoming = {
@@ -14,6 +14,18 @@ const decode = (entries: unknown[], next: unknown = null) =>
   decodeActivity({ schema: 'masc.external_activity.v1', entries, next })
 
 describe('External activity contract', () => {
+  it('does not mistake a truncated page or conflicting outcomes for a complete summary', () => {
+    const latest = { schema: 'masc.external_activity.latest.v1', entries: [incoming, webhook], next: null }
+    expect(decodeLatest(latest).map(row => row.id)).toEqual([incoming.id, webhook.id])
+    expect(() => decodeLatest({ ...latest, next: webhook.id })).toThrow()
+    expect(() => decodeLatest({ ...latest, schema: 'masc.external_activity.v1' })).toThrow()
+    expect(() => decodeActivity(latest)).toThrow()
+    expect(() => decodeLatest({ ...latest, entries: [incoming, { ...incoming, id: webhook.id }] })).toThrow()
+    expect(() => decodeLatest({ ...latest, entries: [webhook, incoming] })).toThrow()
+    expect(() => decodeLatest({ ...latest, entries: [{ ...incoming, state: 'confirmed' }] })).toThrow()
+  })
+
+
   it('keeps only the projected fields and separates channel, direction, operation and status', () => {
     const rows = decode([
       { ...incoming, label: '\u001b[31mrelease\u202e', body: 'not part of this projection' },

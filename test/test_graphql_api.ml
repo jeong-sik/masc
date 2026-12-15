@@ -10366,7 +10366,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
       { available = true
       ; connected = true
       ; stale = false
-      ; enabled = true
       ; error = ""
       ; binding_read = Ok []
       ; target_rows =
@@ -10383,8 +10382,8 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
       ; workspace_id = Some "T123"
       ; imessage = None
       ; imessage_config = None
-      ; gateway =
-          Some
+      ; runtime =
+          Channel_gate_connector.Gateway
             { Channel_gate_connector.state = Channel_gate_connector.Gateway_connected
             ; bot_token_present = true
             ; app_token_present = Some true
@@ -10420,7 +10419,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
       { available = false
       ; connected = false
       ; stale = false
-      ; enabled = false
       ; error = "disabled"
       ; binding_read = Ok []
       ; target_rows = Channel_gate_connector.Channel_rows
@@ -10449,7 +10447,7 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             ; self_chat_guid_configured = true
             ; cursor_path = "/tmp/cursor"
             }
-      ; gateway = None
+      ; runtime = Channel_gate_connector.Polling (Config_invalid "invalid polling settings")
       ; details = []
       ; descriptor_details = []
       }
@@ -10477,6 +10475,7 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             channel
             connected
             enabled
+            configState { state reason }
             botTokenPresent
             credentialSource
             bindingShape
@@ -10523,6 +10522,10 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     (imsg |> member "imessage" |> member "chatDbReadable" |> to_bool);
   Alcotest.(check int) "imessage cursorRowid" 42
     (imsg |> member "imessage" |> member "cursorRowid" |> to_int);
+  Alcotest.(check string) "polling configuration failure is distinguishable from off" "INVALID"
+    (imsg |> member "configState" |> member "state" |> to_string);
+  Alcotest.(check string) "polling configuration reason" "invalid polling settings"
+    (imsg |> member "configState" |> member "reason" |> to_string);
   Alcotest.(check bool) "imessageConfig selfChatGuidConfigured" true
     (imsg |> member "imessageConfig" |> member "selfChatGuidConfigured" |> to_bool);
   (* Cursor pagination on gateConnectorNames *)

@@ -1,6 +1,8 @@
 /* Messenger Connectors Workspace Panel — 100% MASC OKLCH Tokens (Dark & Light) */
 
 .conn-panel {
+  container: connector-panel / inline-size;
+  min-width: 0;
   align-self: start;
   overflow-wrap: anywhere;
 }
@@ -77,14 +79,21 @@
   font-size: var(--fs-13);
   line-height: 1.5;
 }
-.conn-shortcuts span { margin-inline-end: auto; }
-.conn-shortcuts a {
+.conn-heading { font-size: var(--fs-15); margin: 0 var(--sp-1) 0 0; }
+.conn-shortcuts :is(a, .conn-shortcut) {
   color: var(--info-fg);
   font-weight: 550;
   padding-block: var(--sp-1);
   text-decoration: none;
 }
-.conn-shortcuts a:is(:hover, :focus-visible) { text-decoration: underline; }
+.conn-shortcut {
+  border: 0;
+  background: none;
+  font: inherit;
+  padding-inline: 0;
+  cursor: pointer;
+}
+.conn-shortcuts :is(a, .conn-shortcut):is(:hover, :focus-visible) { text-decoration: underline; }
 
 /* ── Connector Selector Strip ── */
 .conn-strip {
@@ -96,8 +105,8 @@
 .conn-tile {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-0);
-  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-1);
+  padding: var(--sp-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
@@ -116,21 +125,39 @@
 .conn-tile[aria-selected="true"] {
   background: var(--selection-bg);
   border-color: var(--selection-border);
+  box-shadow: inset 0 -2px 0 var(--info);
 }
 
 .conn-tile-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  --identity-mark-size: 19px;
   gap: var(--sp-2);
-  font-size: var(--fs-13);
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-14);
   font-weight: 600;
   color: var(--fg-1);
 }
 
+[data-connector-tab="slack"] .identity-mark { color: var(--brass-1); }
+[data-connector-tab="discord"] .identity-mark { color: var(--info-fg); }
+[data-connector-tab="telegram"] .identity-mark { color: var(--info-fg); }
+[data-connector-tab="imessage"] .identity-mark { color: var(--ok-fg); }
+
+.conn-tile-state {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 550;
+}
+.conn-tile-state[data-tone="ok"], .conn-check-note [data-tone="ok"] { color: var(--ok-fg); }
+.conn-tile-state[data-tone="warn"] { color: var(--warn-fg); }
+
 .conn-tile-meta {
-  font-size: var(--fs-11);
-  color: var(--fg-3);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
 }
 
 .conn-dot,
@@ -716,7 +743,7 @@
 }
 
 @media (max-width: 900px) {
-  .conn-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
   .conn-form-grid,
   .conn-kv-grid {
     grid-template-columns: minmax(0, 1fr);

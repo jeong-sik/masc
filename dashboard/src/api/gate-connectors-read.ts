@@ -68,6 +68,10 @@ export const gateConnectorsReadQuery = graphql`
       connection
       connected
       enabled
+      configState {
+        state
+        reason
+      }
       error
       botTokenPresent
       credentialSource
@@ -109,10 +113,6 @@ export const gateConnectorsReadQuery = graphql`
         state
         botTokenPresent
         appTokenPresent
-        configState {
-          state
-          reason
-        }
         triggerPolicy
         lastReadyAt
         directory {
@@ -497,12 +497,11 @@ function decodeDirectMessages(
 
 function decodeGateway(
   gateway: NonNullable<RelayConnectorPayload['gateway']>,
+  configState: ConnectorConfigState,
   connectorId: string,
 ): Result<GateConnectorGateway, ApiError> {
   const state = mapGatewayState(gateway.state, connectorId)
   if (!state.ok) return state
-  const configState = mapConfigState(gateway.configState, connectorId)
-  if (!configState.ok) return configState
   const triggerPolicy = asNonBlank(gateway.triggerPolicy)
   if (triggerPolicy === null) {
     return err(decodeError(`${connectorId}: gateway.triggerPolicy must be non-blank`))
@@ -578,7 +577,7 @@ function decodeGateway(
 
   return ok({
     enabled: gateway.enabled,
-    config_state: configState.value,
+    config_state: configState,
     gateway_state: state.value,
     bot_token_present: gateway.botTokenPresent,
     ...(gateway.appTokenPresent != null ? { app_token_present: gateway.appTokenPresent } : {}),
@@ -626,6 +625,9 @@ export function decodeRelayGateConnectors(
     const status = mapConnectionStatus(raw.connection, connector_id)
     if (!status.ok) return status
 
+    if (!raw.configState) return err(decodeError(`${connector_id}: missing GateConnectorConfigState`))
+    const configState = mapConfigState(raw.configState, connector_id)
+    if (!configState.ok) return configState
     const shape = decodeBindingShape(raw.bindingShape, connector_id)
     if (!shape.ok) return shape
 
@@ -723,7 +725,7 @@ export function decodeRelayGateConnectors(
 
     let gateway: GateConnectorGateway | null = null
     if (raw.gateway != null) {
-      const mappedGateway = decodeGateway(raw.gateway, connector_id)
+      const mappedGateway = decodeGateway(raw.gateway, configState.value, connector_id)
       if (!mappedGateway.ok) return mappedGateway
       gateway = mappedGateway.value
     }
@@ -771,6 +773,7 @@ export function decodeRelayGateConnectors(
       error: raw.error ?? '',
       binding_store_read_ok,
       enabled: raw.enabled,
+      config_state: configState.value,
       ...(bot_token_present !== undefined ? { bot_token_present } : {}),
       ...(credential_source !== undefined ? { credential_source } : {}),
       ...(imessage_config !== undefined ? { imessage_config } : {}),

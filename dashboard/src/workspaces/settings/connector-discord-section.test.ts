@@ -994,6 +994,19 @@ describe('SimpleConnectorSection', () => {
     expect(useConnectorAuditSpy).toHaveBeenCalledWith('telegram', 1)
   })
 
+  it('offers neither power action while the polling connector has invalid configuration', () => {
+    for (const make of [sampleTelegramRow, sampleIMessageRow]) {
+      const row = make({ enabled: false, error: '', config_state: { state: 'invalid', reason: 'invalid enabled' } })
+      const view = render(html`<${SimpleConnectorSection} row=${row} canAdmin=${true} keeperNames=${['luna']}
+        refreshNonce=${0} onMutated=${vi.fn()} />`)
+      expect(view.getByTestId('simple-status-error').textContent).toContain('invalid enabled')
+      expect(view.queryByTestId('simple-disabled-callout')).toBeNull()
+      expect(view.queryByTestId('simple-enable-btn')).toBeNull()
+      expect(view.queryByTestId('simple-disable-btn')).toBeNull()
+      view.unmount()
+    }
+  })
+
   it('renders iMessage macOS setup guide (전체 디스크 접근 권한) and respects read-only mode for non-admin', () => {
     const view = render(
       html`
@@ -1007,7 +1020,7 @@ describe('SimpleConnectorSection', () => {
       `,
     )
 
-    expect(view.getByTestId('simple-status-pill').textContent).toBe('꺼짐 (macOS 전용)')
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('macOS 전용 · 오프라인')
     const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''
     expect(guideText).toContain('전체 디스크 접근 권한')
     expect(guideText).toContain('메시지')

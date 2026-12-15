@@ -178,6 +178,7 @@ let reply_target_error ~self_chat_guid reply_mode =
 type status =
   { available : bool
   ; enabled : bool
+  ; config_state : Channel_gate_connector.config_state
   ; error : string
   ; poll_state : poll_state
   ; reply_mode : reply_mode
@@ -232,8 +233,13 @@ let imessage_reply_mode_of : reply_mode -> Channel_gate_connector.imessage_reply
 ;;
 
 let read_status ~audit_limit =
-  let enabled = Env_config_imessage.is_enabled () in
-  let unavailable_reason = Env_config_imessage.unavailable_reason () in
+  let setting = Env_config_imessage.connector_state () in
+  let config_state : Channel_gate_connector.config_state = match setting with
+    | Enabled -> Config_enabled
+    | Disabled -> Config_disabled
+    | Invalid_configuration reason -> Config_invalid reason in
+  let enabled = setting = Env_config_imessage.Enabled in
+  let unavailable_reason = Env_config_imessage.unavailable_reason_of_state setting in
   let startup_error = Atomic.get startup_error in
   let startup_ok = Option.is_none startup_error in
   let poll_state = Atomic.get poll_state_ref in
@@ -289,6 +295,7 @@ let read_status ~audit_limit =
   in
   { available
   ; enabled
+  ; config_state
   ; error
   ; poll_state
   ; reply_mode
@@ -308,7 +315,6 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status.enabled && poll_state_connected status.poll_state
   ; stale = false
-  ; enabled = status.enabled
   ; error = status.error
   ; binding_read = status.binding_read
   ; target_rows = Channel_gate_connector.Channel_rows
@@ -328,7 +334,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         ; chat_db_readable = status.chat_db_readable
         }
   ; imessage_config = Some (imessage_config_value ())
-  ; gateway = None
+  ; runtime = Channel_gate_connector.Polling status.config_state
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"

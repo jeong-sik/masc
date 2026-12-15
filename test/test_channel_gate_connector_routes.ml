@@ -1617,6 +1617,14 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                            Eio.Switch.run (fun sw ->
                              Env_config_slack.configure_connector Env_config_slack.Disabled;
                              Env_config_discord.configure_connector Env_config_discord.Disabled;
+                             Env_config_telegram.configure_connector (Invalid_configuration "invalid Telegram");
+                             Env_config_imessage.configure_connector (Invalid_configuration "invalid Messages");
+                             List.iter (fun descriptor ->
+                               check bool "invalid switch is inactive" false U.(member "enabled" descriptor |> to_bool);
+                               check string "invalid switch is distinct from an explicit disable" "invalid"
+                                 U.(member "config_state" descriptor |> member "state" |> to_string))
+                               [Channel_gate_telegram_state.connector_json ();
+                                Channel_gate_imessage_state.connector_json ()];
                              Env_config_telegram.configure_connector Env_config_telegram.Disabled;
                              Env_config_imessage.configure_connector Env_config_imessage.Disabled;
                              Server_slack_in_process_gateway.start ~sw ~env ~state;

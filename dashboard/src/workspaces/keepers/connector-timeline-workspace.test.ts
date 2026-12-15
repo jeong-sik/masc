@@ -565,6 +565,33 @@ describe('Keeper workspace connector timeline', () => {
     expect(currentRoute.value.query).toEqual({ view: 'connectors', task: 'team:42' })
   })
 
+  it('follows a personal settings link within owned receipts without entering an operator feed', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
+    const paths: string[] = []
+    network({ extra: url => {
+      paths.push(url.pathname)
+      if (url.searchParams.get('operationName') === 'PersonalKeepersWireListQuery') {
+        return Response.json({ data: { personalKeepers: [
+          { engineName: 'engine-01', keeperId: 'mine', runtimeId: null, readers: 'OWNER_ONLY' },
+        ] } })
+      }
+      if (url.searchParams.get('operationName') === 'KeeperIdentityConnectionsQuery') {
+        return Response.json({ data: { keeperIdentityConnections: [{ keeper: 'engine-01', connections: [] }] } })
+      }
+      if (url.pathname === '/api/v1/external-activity/mine') return activityPage([
+        { ...incoming, keeper: 'engine-01' },
+        { ...incoming, service: 'discord', keeper: 'engine-01', id: 'd'.repeat(64), label: 'other-channel' },
+      ])
+      return undefined
+    } })
+    resetRouterForTests(connectorTimelinePath({ kind: 'service', service: 'slack', keeper: 'engine-01' }, true))
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    expect(view.queryByText(/other-channel/)).toBeNull()
+    expect(paths).toContain('/api/v1/external-activity/mine')
+    expect(paths).not.toContain('/api/v1/external-activity')
+  })
+
   it('uses personal engine names for private summaries and decisions, never reading the admin logs', async () => {
     authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
     const paths: string[] = []

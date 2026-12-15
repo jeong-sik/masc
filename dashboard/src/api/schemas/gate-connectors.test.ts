@@ -48,6 +48,18 @@ const slackRow = {
 const telegramRow = { ...baseRow, connector_id: 'telegram', display_name: 'Telegram', channel: 'telegram' }
 
 describe('parseGateConnectorsResponse', () => {
+  it('keeps a polling connector configuration error separate from an explicit disable', () => {
+    const state = { state: 'invalid', reason: 'invalid enabled' }
+    const { connectors } = parseGateConnectorsResponse({
+      connectors: [{ ...telegramRow, enabled: false, config_state: state }],
+    })
+    expect(connectors[0]?.gateway).toBeNull()
+    expect(connectors[0]?.config_state).toEqual(state)
+    expect(() => parseGateConnectorsResponse({
+      connectors: [{ ...telegramRow, config_state: { state: 'invalid' } }],
+    })).toThrow()
+  })
+
   it('reads the gateway and directory blocks each connector sends', () => {
     const { connectors } = parseGateConnectorsResponse({ connectors: [discordRow, slackRow, telegramRow] })
     expect(connectors[0]?.gateway?.gateway_state).toBe('resuming')

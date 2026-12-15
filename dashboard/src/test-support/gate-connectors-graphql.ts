@@ -159,9 +159,9 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
     }
   }
 
+  const cs = isRecord(raw.config_state) ? raw.config_state : { state: raw.enabled === false ? 'disabled' : 'enabled' }
   let gateway: Record<string, unknown> | null = null
   if (typeof raw.gateway_state === 'string') {
-    const cs = isRecord(raw.config_state) ? raw.config_state : { state: 'enabled' }
     const directory = typeof raw.directory_state === 'string'
       ? {
           phase: mapEnumUpper(raw.directory_state, 'NOT_STARTED'),
@@ -204,10 +204,6 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
       state: mapEnumUpper(raw.gateway_state, 'DISCONNECTED'),
       botTokenPresent: raw.bot_token_present === true,
       appTokenPresent: typeof raw.app_token_present === 'boolean' ? raw.app_token_present : null,
-      configState: {
-        state: mapEnumUpper(cs.state, 'ENABLED'),
-        reason: nonBlankOrNull(cs.reason),
-      },
       triggerPolicy: typeof raw.trigger_policy === 'string' ? raw.trigger_policy : 'mention_or_thread',
       lastReadyAt: nonBlankOrNull(raw.last_ready_at),
       directory,
@@ -244,6 +240,10 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
     connection: mapConnection(status, connected),
     connected,
     enabled: raw.enabled !== false,
+    configState: {
+      state: mapEnumUpper(cs.state, 'ENABLED'),
+      reason: nonBlankOrNull(cs.reason),
+    },
     error: nonBlankOrNull(raw.error),
     botTokenPresent: gateway === null && typeof raw.bot_token_present === 'boolean'
       ? raw.bot_token_present

@@ -5,6 +5,9 @@
 //         shared bot channel/DM bindings (with channel name directory picker), and audit log.
 
 import {
+  configInvalidReason as slackConfigInvalidReason, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
+} from './connector-status'
+import {
   useEffect,
   useId,
   useMemo,
@@ -127,14 +130,7 @@ function slackAppPhaseView(app: SlackAppRow): PhaseView {
   return SLACK_APP_PHASE_VIEW[app.phase]
 }
 
-export function isSlackDisabled(row: GateConnectorRow): boolean {
-  return row.gateway?.config_state.state === 'disabled'
-}
-
-export function slackConfigInvalidReason(row: GateConnectorRow): string | null {
-  const cs = row.gateway?.config_state
-  return cs?.state === 'invalid' ? cs.reason : null
-}
+export { isSlackDisabled, slackConfigInvalidReason }
 
 function isPartialEnvSharedToken(row: GateConnectorRow): boolean {
   if (
@@ -178,38 +174,6 @@ function isSharedTokenConfigured(row: GateConnectorRow): boolean {
   if (row.credential_source === 'env') return !isPartialEnvSharedToken(row)
   if (row.credential_source === 'none') return false
   return Boolean(row.gateway?.app_token_present && row.gateway?.bot_token_present)
-}
-
-function slackConnectionSummary(
-  row: GateConnectorRow,
-  keeperApps: readonly SlackAppRow[],
-): { readonly label: string; readonly tone: PillTone } {
-  if (isSlackDisabled(row)) {
-    return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
-  }
-  if (slackConfigInvalidReason(row) !== null) {
-    return { label: '설정 오류', tone: 'warn' }
-  }
-  const connectedDedicated = keeperApps.some((app) => app.phase === 'open' && app.connected)
-  const bindingsUnreadable =
-    row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
-  const sharedHealthy = row.status === 'connected' && !bindingsUnreadable
-  if (connectedDedicated || sharedHealthy) {
-    return { label: '연결됨', tone: 'ok' }
-  }
-  if (row.status === 'stale') {
-    return { label: '응답 지연', tone: 'warn' }
-  }
-  if (row.connected || row.gateway?.gateway_state === 'connected' || bindingsUnreadable) {
-    return { label: '확인 필요', tone: 'warn' }
-  }
-  const sharedConfigured = Boolean(
-    row.gateway && (row.gateway.bot_token_present || row.gateway.app_token_present),
-  )
-  if (!sharedConfigured && keeperApps.length === 0) {
-    return { label: '미설정', tone: null }
-  }
-  return { label: '끊김', tone: 'warn' }
 }
 
 function formatChannelHash(name: string): string {

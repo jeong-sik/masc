@@ -34,6 +34,9 @@ import {
   triggerPolicyLabelKo,
   useConnectorNameDirectory,
 } from './connectors-shared'
+import { bumpSessionEpoch } from '../../core/auth'
+import { decodeCheck } from './connector-check'
+import { ConnectorsPanel } from './connectors-panel'
 import { SettingsWorkspace } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -173,6 +176,165 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
+  })
+
+  const checkReply = { schema: 'masc.connector_check.v1', name: 'slack', keeper: 'sangsu',
+    checked_at: '2026-12-15T02:53:10Z', status: 'verified' }
+
+  it('refuses another account, a malformed time and a service-incompatible check', () => {
+    const target = { name: 'slack', keeper: 'sangsu' } as const
+    expect(decodeCheck(checkReply, target).verdict).toBe('verified')
+    for (const change of [{ keeper: null }, { name: 'telegram' }, { status: 'unexpected' },
+      { status: 'schema_ready' }, { checked_at: 'unknown' }, { schema: 'masc.connector_check.v2' }]) {
+      expect(() => decodeCheck({ ...checkReply, ...change }, target)).toThrow()
+    }
+    const local = { name: 'imessage', keeper: null } as const
+    expect(() => decodeCheck({ ...checkReply, ...local }, local)).toThrow()
+  })
+
+  function wireChecks(
+    check: (body: unknown) => Promise<Response>,
+    records: (path: string) => Response,
+    connectors = () => jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS)),
+  ) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      if (isGateConnectorsRead(url.pathname + url.search)) return connectors()
+      if (url.pathname === '/api/v1/gate/connector/check') {
+        expect(init?.method).toBe('POST')
+        return check(JSON.parse(String(init?.body)))
+      }
+      if (url.pathname.startsWith('/api/v1/external-activity')) return records(url.pathname)
+      if (isKeepersRosterGqlUrl(url.pathname + url.search)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+      if (url.pathname.endsWith('/status')) return jsonResponse({ recent_audit: [] })
+      if (isGateConnectorNamesRead(url.pathname + url.search)) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        return jsonResponse(gqlGateConnectorNamesEnvelope({
+          connectorId: String(req?.vars.connector ?? 'slack'),
+          scope: String(req?.vars.scope ?? 'CHANNEL'),
+          mappings: [],
+        }))
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+  }
+
+  const latest = (entries: unknown[]) => jsonResponse({ schema: 'masc.external_activity.latest.v1', entries, next: null })
+  const record = { id: 'a'.repeat(64), ts: 500, keeper: 'sangsu', service: 'discord', kind: 'ambient',
+    state: 'received', label: 'room', installation: null, http_status: null, tenant_id: '341' }
+
+  it('shows confirmed traffic separately from observations and attempts, even when a newer Webhook failed', async () => {
+    authSession.value = makeSignedInSession()
+    const records = vi.fn(() => latest([
+      { id: 'f'.repeat(64), ts: 501, keeper: null, service: 'webhook', kind: 'webhook_rejected',
+        state: 'rejected', label: 'build', installation: 'studio', http_status: 401, detail: 'signature_invalid' },
+      record,
+      { ...record, id: 'b'.repeat(64), ts: 400, kind: 'reply', state: 'unconfirmed' },
+      { ...record, id: 'c'.repeat(64), ts: 300, kind: 'post', state: 'confirmed' },
+    ]))
+    const check = vi.fn(async () => jsonResponse({}, 404))
+    wireChecks(check, records)
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(3))
+    expect(panel.querySelector('[data-slot="inbound"] time')).toBeNull()
+    for (const [slot, ts] of [['outbound', 300], ['issue', 400], ['ambient', 500]] as const) {
+      expect(panel.querySelector(`[data-slot="${slot}"] time`)?.getAttribute('datetime')).toBe(new Date(ts * 1000).toISOString())
+    }
+    expect(panel.querySelector('[data-slot="issue"] a')?.getAttribute('href')).toBe('#/keepers?view=connectors&service=discord&keeper=sangsu')
+    expect(view.container.querySelector('.conn-webhook summary')?.textContent).toContain('서명 불일치')
+    expect(records).toHaveBeenCalledWith('/api/v1/external-activity/latest')
+    expect(view.getByRole('link', { name: '연결 추가' }).getAttribute('href')).toContain('setup=add')
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it('retries activity on refresh even when connector status remains unavailable', async () => {
+    authSession.value = makeSignedInSession()
+    const records = vi.fn(() => latest([record])).mockImplementationOnce(() => jsonResponse({}, 503))
+    const failed = vi.fn(() => jsonResponse({}, 503))
+    wireChecks(async () => jsonResponse({}, 404), records, failed)
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    await view.findByTestId('connector-load-error-panel')
+    await waitFor(() => expect(view.container.querySelector('[role=tabpanel] .conn-activity-pending')?.textContent)
+      .toContain('불러오지 못했습니다'))
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await view.findByRole('link', { name: /채널 관찰 · sangsu/ })
+    expect(records).toHaveBeenCalledTimes(2)
+    expect(failed).toHaveBeenCalledTimes(2)
+    expect(view.queryByTestId('connector-check')).toBeNull()
+  })
+
+  it('keeps the chosen Slack app on refresh and never substitutes a deleted app with the shared one', async () => {
+    authSession.value = makeSignedInSession()
+    const slack = SAMPLE_CONNECTORS[0]!
+    let removed = false
+    const connectors = () => jsonResponse(gqlGateConnectorsEnvelope(removed
+      ? [{ ...slack, slack_apps: { ...slack.slack_apps, apps: [] } }]
+      : SAMPLE_CONNECTORS))
+    const check = vi.fn(async () => jsonResponse({ ...checkReply, keeper: null }))
+    wireChecks(check, () => latest([]), connectors)
+    const view = render(html`<${ConnectorsPanel} keeper="sangsu" />`)
+    const select = () => view.getByRole('combobox', { name: '점검할 Slack 앱' }) as HTMLSelectElement
+    const refresh = () => fireEvent.click(view.getByRole('button', { name: /^새로고침/ }))
+    await view.findByRole('button', { name: 'Slack 봇 계정 점검' })
+    fireEvent.change(select(), { target: { value: '' } })
+    refresh()
+    const start = await view.findByRole('button', { name: 'Slack 봇 계정 점검' })
+    expect(select().value).toBe('')
+    fireEvent.click(start)
+    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack' }))
+    fireEvent.change(select(), { target: { value: 'sangsu' } })
+    removed = true
+    refresh()
+    await view.findByRole('option', { name: '앱을 다시 선택하세요' })
+    expect(view.queryByRole('button', { name: 'Slack 봇 계정 점검' })).toBeNull()
+    fireEvent.change(select(), { target: { value: '' } })
+    expect(view.getByRole('button', { name: 'Slack 봇 계정 점검' })).toBeTruthy()
+    expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks only the chosen Slack app on demand and discards a late answer after a selection change', async () => {
+    authSession.value = makeSignedInSession()
+    let finish!: (response: Response) => void
+    const check = vi.fn(async (body: unknown) => {
+      if ((body as { keeper?: string }).keeper) return new Promise<Response>(resolve => { finish = resolve })
+      return jsonResponse({ ...checkReply, keeper: null, status: 'unauthorized', error: 'private upstream detail' })
+    })
+    wireChecks(check, () => latest([]))
+    const view = render(html`<${ConnectorsPanel} keeper="sangsu" />`)
+    const select = await view.findByRole('combobox', { name: '점검할 Slack 앱' })
+    const start = () => fireEvent.click(view.getByRole('button', { name: 'Slack 봇 계정 점검' }))
+    start()
+    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack', keeper: 'sangsu' }))
+    fireEvent.change(select, { target: { value: '' } })
+    start()
+    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack' }))
+    await view.findByText(/서비스에서 인증을 거부했습니다/)
+    await act(async () => { finish(jsonResponse(checkReply)) })
+    expect(view.queryByText(/봇 계정을 확인했습니다/)).toBeNull()
+    expect(view.container.textContent).not.toContain('private upstream detail')
+    expect(check).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops operator receipts on a role change, keeps a failed read distinct from no traffic, and never probes as a worker', async () => {
+    authSession.value = makeSignedInSession()
+    const records = vi.fn((path: string) => path.endsWith('/mine/latest') ? jsonResponse({}, 503) : latest([record]))
+    const check = vi.fn(async () => jsonResponse(checkReply))
+    wireChecks(check, records)
+    const renderPanel = () => html`<${ConnectorsPanel} connector="discord" />`
+    const view = render(renderPanel())
+    await view.findByRole('link', { name: /채널 관찰 · sangsu/ })
+    act(() => {
+      authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
+      bumpSessionEpoch()
+    })
+    view.rerender(renderPanel())
+    await waitFor(() => expect(records).toHaveBeenCalledWith('/api/v1/external-activity/mine/latest'))
+    await waitFor(() => expect(view.container.querySelector('[role=tabpanel] .conn-activity-pending')?.textContent).toContain('불러오지 못했습니다'))
+    expect(view.queryByRole('link', { name: /채널 관찰 · sangsu/ })).toBeNull()
+    expect(view.queryByTestId('connector-check')).toBeNull()
+    expect(view.queryByRole('link', { name: '연결 추가' })).toBeNull()
+    expect(check).not.toHaveBeenCalled()
   })
 
   it('resolves /settings/connectors and /connectors for members while keeping /settings and /settings/storage admin-only', () => {
@@ -384,7 +546,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(slackTab.textContent).toContain('전용 봇 2 · 공용 연결 1')
     expect(discordTab.textContent).toContain('서버 2곳 · 연결 2개')
     expect(telegramTab.textContent).toContain('봇 토큰 미설정')
-    expect(imessageTab.textContent).toContain('macOS 전용 · 꺼짐')
+    expect(imessageTab.textContent).toContain('macOS 전용 · 오프라인')
 
     const links = within(view.getByRole('navigation', { name: '연결 바로가기' }))
     expect(links.getByRole('link', { name: 'Slack 활동' }).getAttribute('href'))

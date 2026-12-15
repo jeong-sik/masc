@@ -8,7 +8,7 @@ import { html } from '../../lib/html'
 import { keeperToolsPath, patchbayTriggerSetupPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import { filterWizardTriggers, type WizardTriggerChoice } from '../lanes/patchbay-trigger-wizard'
-import { providerAliases, providers } from './external-activity'
+import { channels as messengers, providerAliases, providers } from './external-activity'
 import { fetchKeeperOAuthAttachedToolsApi } from './keepers-api'
 import type { KeeperAttachedProvider } from './types'
 import './connector-setup.css'
@@ -17,9 +17,6 @@ const groups = [
   ['all', '전체'], ['webhook', 'Webhook'], ['signal', '기기·시스템'], ['chat', '메신저'], ['tools', '외부 도구'],
 ] as const
 type Group = typeof groups[number][0]
-type Messenger = Exclude<keyof typeof providers, 'webhook'>
-const messengers = (Object.keys(providers) as (keyof typeof providers)[])
-  .filter((id): id is Messenger => id !== 'webhook')
 
 interface SetupProps {
   readonly operators: readonly string[]

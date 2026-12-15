@@ -349,6 +349,32 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.audio / question).read_bytes(), MP3)
         self.assertEqual((self.audio / reply).read_bytes(), MP3)
 
+    async def test_presenter_keeps_frame_time_if_probe_times_out_or_is_missing(self):
+        synth = self.renderer()
+        synth.ffprobe = "ffprobe"
+        frames = MP3 * 48
+        with patch("voice.urllib.request.urlopen", return_value=response(frames)) as post, \
+                patch("voice.subprocess.run", side_effect=subprocess.TimeoutExpired("ffprobe", 6)):
+            name, duration = await synth.synthesize("host", LINE)
+            self.assertAlmostEqual(duration, 144 * 1152 / 44100)
+            synth.ffprobe = None
+            cached, seconds = await synth.synthesize("host", LINE)
+        self.assertEqual(name, cached)
+        self.assertAlmostEqual(seconds, duration)
+        post.assert_called_once()
+
+    def test_variable_rate_presenter_and_unreadable_audio_use_separate_fallbacks(self):
+        path = self.audio / "hostline.mp3"
+        # Two complete 24 kHz frames, respectively 64 and 80 kbps.
+        pair = b"\xff\xf3\x84\xc0" + bytes(188) + b"\xff\xf3\x96\xc0" + bytes(237)
+        path.write_bytes(pair * 160)
+        measured = voice._probe_mp3_duration(None, path)
+        self.assertAlmostEqual(measured, 320 * 576 / 24000)
+        path.write_bytes(b"ID3")
+        fallback = voice._probe_mp3_duration(None, path)
+        self.assertGreater(fallback, 0)
+        self.assertNotEqual(fallback, measured)
+
     async def test_short_reply_duration_uses_samples_on_render_and_cache_hit_without_ffprobe(self):
         synth = self.renderer(DialogueModel.FLASH)
         frames = MP3 * 18

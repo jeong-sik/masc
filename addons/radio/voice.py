@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.request
 
-from audio_files import AudioStamp, stat_voice_safe
+from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
 from local_voice import synthesize_local
 from models import DialogueModel, LiveConfig, SpeechProfile, VoiceRoute, identity, read_private_file
 from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
@@ -200,7 +200,7 @@ def _say_voice(listing: str, language: str) -> str | None:
     return alternative
 
 
-def _probe_mp3_duration(ffprobe: str | None, path: Path, *, dialogue: bool = False) -> float:
+def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
     if ffprobe:
         try:
             proc = subprocess.run(
@@ -217,14 +217,15 @@ def _probe_mp3_duration(ffprobe: str | None, path: Path, *, dialogue: bool = Fal
         except (OSError, subprocess.SubprocessError, ValueError):
             pass
     try:
-        size = path.stat().st_size
-        if dialogue and size <= MAX_MP3_BYTES:
+        # A presenter and a panelist share the same playout clock. Count
+        # their frames even if the recording used the default voice route.
+        if recorded := read_voice_safe(path.parent, path.name, max_bytes=MAX_MP3_BYTES):
             try:
-                return _mp3_frame_duration(path.read_bytes(), fixed=False)
+                return _mp3_frame_duration(recorded[1], fixed=False)
             except ValueError:
                 pass
-        # Fallback estimate assuming ~96kbps (~12 KB/s)
-        return max(2.0, min(180.0, size / 12000.0))
+        # Last resort for an unrecognized stream, assuming about 96 kbps.
+        return max(2.0, min(180.0, path.stat().st_size / 12000.0))
     except OSError:
         return 6.0
 
@@ -865,7 +866,7 @@ class VoiceSynthesizer:
                 os.utime(dest, None)
             except OSError:
                 pass
-            yield filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
+            yield filename, _probe_mp3_duration(self.ffprobe, dest)
             return
         options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
 
@@ -894,7 +895,7 @@ class VoiceSynthesizer:
             backends = (elevenlabs, runtime, supertonic, system)
         for backend in backends:
             if backend():
-                yield filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
+                yield filename, _probe_mp3_duration(self.ffprobe, dest)
                 return
             yield None
         yield None, max(3.0, min(60.0, len(words) / 8.5))

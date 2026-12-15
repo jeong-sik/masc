@@ -2522,11 +2522,15 @@ class RadioStore:
 
     # ---- Listener Requests & Reactions ----
 
-    def has_pending_listener_request(self, channel: str) -> bool:
-        """Even a request with a queued reply keeps a timed break from starting."""
+    def has_pending_listener_request(self, channel: str, *, since: float | None = None) -> bool:
+        """A queued answer keeps its place even for an earlier request."""
         return self.db.execute(
-            "SELECT 1 FROM listener_requests WHERE channel=? AND status=? LIMIT 1",
-            (channel, RequestStatus.PENDING.value),
+            """SELECT 1 FROM listener_requests r WHERE r.channel=? AND r.status=?
+                 AND (? IS NULL OR r.created_at>=? OR EXISTS (
+                     SELECT 1 FROM segments s WHERE s.id=r.reply_segment_id
+                       AND s.channel=r.channel AND s.status='queued'))
+                 LIMIT 1""",
+            (channel, RequestStatus.PENDING.value, since, since),
         ).fetchone() is not None
 
     def count_pending_requests(self, channel: str | None = None, *, since: float | None = None) -> int:

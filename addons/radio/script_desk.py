@@ -740,6 +740,9 @@ class ScriptDesk:
         )
         return {row["request_id"] for row in rows if self._current(row, now)}
 
+    def has_reserved_request(self, channel: str, now: float) -> bool:
+        return any(self._request_pending(rid) for rid in self.reserved_requests(channel, now))
+
     def check_request_available(self, channel: str, request_id: str, now: float):
         if self.reserved_requests(channel, now, only=request_id):
             raise ValueError("A script is already handling that request")

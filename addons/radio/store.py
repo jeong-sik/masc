@@ -1517,6 +1517,18 @@ class RadioStore:
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
         ).fetchone()[0]
 
+    def break_music_in_gap(self, channel: str, programme_key: str) -> bool:
+        """A voice, song or change of programme ends the run of station spots."""
+        row = self.db.execute(
+            """SELECT s.programme_key, i.music_at < s.ends_at AS heard
+               FROM segments s LEFT JOIN interludes i ON i.segment_id=s.id
+               WHERE s.channel=? AND s.started_at IS NOT NULL
+                 AND (s.programme_key IS NOT ? OR s.kind!='spot' OR i.music_at<s.ends_at)
+               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
+            (channel, programme_key),
+        ).fetchone()
+        return bool(row and row["programme_key"] == programme_key and row["heard"])
+
     def reserved_seconds(self, channel: str) -> float:
         return self.db.execute(
             "SELECT coalesce(sum(duration), 0) FROM segments WHERE channel=? AND status=?",

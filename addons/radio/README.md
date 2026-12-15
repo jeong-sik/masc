@@ -446,8 +446,8 @@ and the existing song reminder.
 For a station with its own continuity library, prepare a private JSON array.
 Each item needs a title and the actual spoken notice. Put the disclosure at
 the beginning of each ad. An original requires an approved master named
-`intervals/<sha256>.mp3` in the external station directory. Its notice
-identifies the station and the piece before the first note.
+`intervals/<sha256>.mp3` in the external station directory. Keep the title
+and provenance in the plan. A short theme can open with the station ID alone.
 
 ```json
 [
@@ -471,6 +471,16 @@ When there is a gap the clock starts a short notice,
 then an announced excerpt only if the presenter still has no queued item.
 An available host takes the next boundary. The original enters the playlist
 when its music starts. A channel outside its schedule remains off air.
+
+Set `repeat_break_music = false` in `[station]` to prefer announcements once
+the first theme has started in a gap. A scheduled ad or campaign keeps its
+slot. The clock can repeat music if no notice is playable. Only a voice,
+regular track or new programme opens a new gap on that channel. Restarting
+the clock, previewing a clip or cutting it before the first note does not
+count as playing another theme. The default is `true` for alternating rotation.
+Set `station_music = false` separately to turn off listener substitutions
+during scheduled songs. The standalone receiver has its own emergency reel
+when the clock is unreachable.
 
 With voice buffering enabled, the clock also selects an eligible station
 recording during the last 20 seconds of a segment. This preview leaves the

@@ -2217,25 +2217,27 @@ class AirEngine:
         # rotation history cannot advance while the same recording plays.
         # Recheck the chosen file without scanning the entire library per tick.
         if (same_slot and plan.pending_request == pending and plan.timezone == st.timezone
+                and plan.repeat_break_music == st.repeat_break_music
                 and reel.available(plan.clip.filename)):
             return
-        after_notice = (self._spot_streak[ch.id] > 0 if ch.id in self._spot_streak else
-                        self.store.follows_station_notice(ch.id, key, playing_id=current["id"]))
         clip = self._select_station_break(
-            reel, ch, st, boundary, slot_end, queued=None, programme=key, after_notice=after_notice,
+            reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
             pending_request=pending, preferred=plan.clip if same_slot else None,
         )
         if clip is None:
             reel.upcoming.pop(ch.id, None)
             return
         if same_slot and clip == plan.clip:
-            reel.upcoming[ch.id] = replace(plan, pending_request=pending, timezone=st.timezone)
+            reel.upcoming[ch.id] = replace(plan, pending_request=pending, timezone=st.timezone,
+                                           repeat_break_music=st.repeat_break_music)
             return
-        reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending)
+        reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending,
+                                             st.repeat_break_music)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
-                              programme: str, after_notice: bool, pending_request: bool, timed_only: bool = False,
+                              programme: str, pending_request: bool, timed_only: bool = False,
+                              playing_id: str | None = None,
                               preferred: StationClip | None = None) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
@@ -2252,6 +2254,18 @@ class AirEngine:
             if timed:
                 return timed
         if not timed_only:
+            # Check actual starts, including after restart or an interrupted
+            # announcement. Keep music as a last resort if no notice can air.
+            try:
+                if st.repeat_break_music and ch.id in self._spot_streak:
+                    after_notice = self._spot_streak[ch.id] > 0
+                else:
+                    after_notice = self.store.follows_station_notice(ch.id, programme, playing_id=playing_id)
+                if after_notice and not st.repeat_break_music:
+                    after_notice = not self.store.break_music_in_gap(ch.id, programme)
+            except sqlite3.Error:
+                LOG.warning("No station history available on %s", ch.id)
+                after_notice = False
             for music in (after_notice, not after_notice):
                 played = (used_today(self.store, st, reel, ch.id, now).originals
                           if music and st.one_play_per_day else None)
@@ -2280,11 +2294,6 @@ class AirEngine:
                     reel.recent[ch.id, True] = self.store.recent_station_starts(ch.id, music=True)
             except sqlite3.Error:
                 LOG.warning("Could not refresh interrupted rotation on %s", ch.id)
-        if ch.id not in self._spot_streak:
-            try:
-                self._spot_streak[ch.id] = int(self.store.follows_station_notice(ch.id, key))
-            except sqlite3.Error:
-                LOG.warning("No station history available on %s", ch.id)
         tz = st.tz()
         queued = self.store.next_queued(ch.id)
         if timed_only and (not queued or queued["kind"] != SegmentKind.VOICE or queued["is_panel"]
@@ -2294,7 +2303,6 @@ class AirEngine:
         # Recheck the actual time, programme and rotation rules at the boundary.
         clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                           pending_request=self.store.has_pending_listener_request(ch.id),
-                                          after_notice=self._spot_streak.get(ch.id, 0) > 0,
                                           preferred=plan.clip if plan else None)
         if clip is None:
             return None

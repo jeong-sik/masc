@@ -4360,6 +4360,75 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.current_segment("cinema")["ends_at"], cutoff)
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "played")
 
+    def _single_theme(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("[station]", "[station]\nrepeat_break_music = false"))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def _next_break(self):
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        return self.store.current_segment("main")
+
+    async def test_single_theme_survives_restart_and_resets_only_on_its_own_channel(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now,
+                             local_playback=LocalPlayback(enabled=False))
+        self.air.reconcile_on_boot(self.now)
+        self._add_breaks()
+        for _ in range(3):
+            self.assertEqual((await self._next_break())["title"], "Station notice")
+        await self.air.speak(actor="host-a", text="Back in the room", consent=True)
+        self.assertEqual((await self._next_break())["speaker"], "host-a")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual(self.store.current_segment("cinema")["title"], "Station notice")
+
+    async def test_single_theme_counts_music_only_after_the_first_note(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        interrupted = await self._next_break()
+        self.assertEqual(interrupted["title"], "Our instrumental")
+        self.now += 2
+        self.store.finish_segment(interrupted["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.now += 7
+        self.store.finish_segment(self.store.current_segment("main")["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_still_covers_a_missing_announcement(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        (self.store.audio_dir / "station-notice.mp3").unlink()
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
+    async def test_single_theme_does_not_block_a_scheduled_ad_or_reset_after_it(self):
+        self._single_theme()
+        ad = StationClip("Ad", "Sponsor", "station-ad.mp3", 9, None,
+                         Rotation("ad", start=self.now, end=self.now + 120, minute=16))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, ad])
+        await self.air.tick(self.now)
+        self.assertEqual([(await self._next_break())["title"] for _ in range(5)],
+                         ["Our instrumental", "Station notice", "Station notice", "Ad", "Station notice"])
+
+    async def test_single_theme_belongs_to_one_occurrence_even_with_the_same_title(self):
+        self._single_theme()
+        self.now = _kst_ts(23, 59)
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.now = _kst_ts(0, 0) + 86400
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
     async def test_empty_opening_survives_automatic_recordings_until_one_dj_submission(self):
         self._add_breaks()
         await self.air.tick(self.now)

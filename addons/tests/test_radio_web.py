@@ -1651,6 +1651,31 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
         return StationBreaks(self.store.audio_dir, clips)
 
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_single_theme_policy_retires_a_buffered_repeat_without_interrupting_the_current_clip(self):
+        self.air.breaks = self._station_reel()
+        await self.air.tick()
+        for _ in range(2):
+            self.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+        current = self.store.current_segment("main")
+        planned = self.air.breaks.upcoming["main"]
+        self.assertEqual(planned.clip.filename, "station-music.mp3")
+        uri = f"/voice-buffer/{planned.segment_id}?ch=main"
+        self.assertEqual((await self.client.get(uri)).status, 200)
+        (self.data_dir / "station.toml").write_text(
+            SAMPLE_STATION_TOML.replace("[station]", "[station]\nrepeat_break_music = false"))
+        self.config.reload_strict()
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], current["id"])
+        self.assertEqual((await self.client.get(uri)).status, 404)
+        notice = self.air.breaks.upcoming["main"]
+        self.assertEqual(notice.clip.filename, "station-id.mp3")
+        self.now = current["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], notice.segment_id)
+
     async def test_listeners_crossing_a_natural_boundary_see_the_same_next_recording(self):
         self.air.breaks = self._station_reel()
         await self.air.tick()

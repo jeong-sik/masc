@@ -781,6 +781,7 @@ class StationConfig:
     script_delivery: Delivery = Delivery.AD_LIB
     station_music: bool = True
     one_play_per_day: bool = False
+    repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
     pre_break_seconds: int = 180
     max_pre_break_seconds: int = 240
@@ -1156,6 +1157,7 @@ class StationConfig:
             "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
             "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
+            "repeat_break_music",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1215,6 +1217,9 @@ class StationConfig:
         one_play_per_day = st.get("one_play_per_day", False)
         if type(one_play_per_day) is not bool:
             raise ValueError("one_play_per_day must be a boolean")
+        repeat_break_music = st.get("repeat_break_music", True)
+        if type(repeat_break_music) is not bool:
+            raise ValueError("repeat_break_music must be a boolean")
         recordings = _recordings(raw.get("recordings", []))
         default_host = handle(st["default_host"]) if st.get("default_host") else None
 
@@ -1295,7 +1300,8 @@ class StationConfig:
         cfg = cls(
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
-            station_music=station_music, one_play_per_day=one_play_per_day, recordings=recordings,
+            station_music=station_music, one_play_per_day=one_play_per_day,
+            repeat_break_music=repeat_break_music, recordings=recordings,
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,

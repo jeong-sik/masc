@@ -3925,10 +3925,48 @@ frequency = "FM 98.7"
         return self.store.upsert_track(track_id="KJIHGFEDCBA", source=TrackSource.YOUTUBE,
                                        artist="구름", title="아침", seconds=125)["id"]
 
+    async def test_one_song_ahead_separates_a_presenter_pick_from_an_old_unmatched_request(self):
+        self.next_song_policy()
+        self.cfg.write_text(self.cfg.read_text().replace('[participants]', '[participants]\nnewsroom = ["copy-editor"]'))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+        ch = self.cfg_live.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.cfg_live.station.tz())
+        request = self.store.add_listener_request(
+            channel="main", listener_name="Private name", query_text="Unmatched text", now=start - 1,
+        )
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        ref["revision"] += 1
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertTrue(review["next_for_review"])
+        self.assertEqual(review["revision"], 2)
+        self.assertEqual(review["song_reservation"], "presenter_pick")
+        history = await self.call("host-a", "radio_scripts", script_id=ref["script_id"], before_revision=2)
+        self.assertNotIn("song_reservation", history)
+        for who in ("host-a", EDITOR):
+            channel = (await self.call(who, "radio_status", channel="main", discussion=True))["channel"]
+            self.assertEqual(channel["pending_request_count"], 1)
+            self.assertEqual(channel["next_break"]["state"], "at_mic")
+            self.assertTrue(channel["next_break"]["song_reserved"])
+            self.assertFalse(channel["next_break"]["request_holds_fill"])
+            for private in (request["id"], request["listener_name"], request["query_text"]):
+                self.assertNotIn(private, json.dumps([channel, review]))
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], item["track_segment_id"])
+        self.assertEqual(self.store.get_listener_request(request["id"]), request)
+        archived = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertNotIn("song_reservation", archived)
+
     async def test_one_song_ahead_holds_the_request_through_rewrite_and_releases_on_air(self):
         second = self.next_song_policy(daily=True)
         rid = self.request()
         ref = await self.draft(request_id=rid)
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(review["song_reservation"], "listener_request")
         await self.call("host-a", "radio_play", channel="main", track_id=second, rejected=True)
         await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
         await self.call("host-a", "radio_speak", **{**self.speech, "track_id": second}, rejected=True)
@@ -5759,16 +5797,20 @@ frequency = "FM 98.7"
     async def test_request_hold_protects_late_review_and_revisions_until_cancelled(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nrequest_hold_seconds = 60"))
         self.cfg_live.reload_strict()
+        await self.air.tick()
         ch = self.cfg_live.station.channel("main")
         request = self.store.add_listener_request(channel="main", listener_name="L", query_text="Earlier",
                                                   now=self.now - 90)
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         ref = await self.draft(request_id=request["id"])
         self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
         await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
         self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertTrue(self.air.next_break(ch, self.now)["request_holds_fill"])
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
 
     async def test_carryover_has_priority_again_during_review_and_revision(self):

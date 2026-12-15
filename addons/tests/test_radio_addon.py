@@ -1764,6 +1764,7 @@ id = "cinema" """))
         self.assertEqual(sig["binding"], "mic-host-b")
         state = self.air.next_break(ch, self.now)
         self.assertEqual(state["state"], "listener_request")
+        self.assertTrue(state["request_holds_fill"])
         self.assertTrue(state["script_ready"])
         self.assertIsNone(state["next_cue_at"])
 
@@ -1980,7 +1981,10 @@ id = "cinema" """))
         self.assertIs(cue.get("check_requests"), True)
         self.assertNotIn(old["id"], json.dumps(cue))
         self.assertIn("radio_requests", cue["tools"])
-        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
+        snapshot = self.air.next_break(ch, self.now)
+        self.assertEqual(snapshot["state"], "uncovered")
+        self.assertFalse(snapshot["request_holds_fill"])
+        self.assertEqual(self.store.get_listener_request(old["id"]), old)
 
         # A request received exactly at the handover belongs to this programme.
         self.store.add_listener_request(
@@ -5591,7 +5595,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         campaign = await self.finish_current()
         self.assertEqual(campaign["title"], "Campaign")
         self.assertEqual(self.store.get_listener_request(request["id"]), request)
-        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")
+        self.assertFalse(self.air.next_break(ch, self.now)["request_holds_fill"])
         self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
                          {"check_requests": True, "prepare_panel": True})
 
@@ -5614,25 +5619,35 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_request_hold_keeps_a_queued_reply_until_it_airs(self):
         self._request_wait(90)
         ch = self.config.station.channel("main")
+        stale = self.store.add_listener_request(channel=ch.id, listener_name="L2",
+                                                query_text="Another old note", now=self.now - 200)
         request = self.store.add_listener_request(channel=ch.id, listener_name="L",
                                                   query_text="Earlier", now=self.now - 91)
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
-        await self.air.speak(actor="host-a", consent=True, text="Checking that version.",
-                             request_id=request["id"])
+        reply = await self.air.speak(actor="host-a", consent=True, text="Checking that version.",
+                                     request_id=request["id"])
         self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        snapshot = self.air.next_break(ch, self.now)
+        self.assertEqual(reply["next_break"], snapshot)
+        self.assertTrue(snapshot["request_holds_fill"])
+        self.assertEqual(snapshot["state"], "ready")
+        self.assertEqual(self.store.get_listener_request(stale["id"]), stale)
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
         self.assertEqual((await self.finish_current())["text"], "Checking that version.")
 
     async def test_request_hold_expires_at_the_cut_and_keeps_the_check_request_cue(self):
         self.now = _kst_ts(16, 30)
         self._request_wait(90)
+        await self.air.tick(self.now - 1)
         self._with_campaign()
         self.air.prepare_panel = True
         ch = self.config.station.channel("main")
         self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 90)
         self.assertTrue(self.air.listener_has_priority(ch, self.now - .01, for_fill=True))
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.air.next_break(ch, self.now - .01)["state"], "listener_request")
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")
         self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
                          {"check_requests": True, "prepare_panel": True})
         await self.air.tick()
@@ -5747,7 +5762,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.current_segment(ch.id)["id"], planned.segment_id)
         self.assertEqual(self.store.get_listener_request(old["id"]), old)
         self.assertEqual(self.store.count_pending_requests(ch.id), 1)
-        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
+        cue = self.air.next_break(ch, self.now)
+        self.assertFalse(cue["request_holds_fill"])
+        self.assertEqual(cue["state"], "at_mic")
 
     async def test_carryover_does_not_hide_a_new_request_at_the_handover(self):
         self.now = _kst_ts(16, 30) - 8

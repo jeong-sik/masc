@@ -1358,9 +1358,15 @@ class AirEngine:
         request = self.store.get_listener_request(request_id)
         return bool(request and request["channel"] == ch.id and request["status"] == RequestStatus.PENDING)
 
-    def listener_has_priority(self, ch: ChannelConfig, now: float, *, for_fill: bool = False) -> bool:
+    def listener_has_priority(self, ch: ChannelConfig, now: float, *, for_fill: bool = False,
+                              needs_reply: bool = False) -> bool:
         """Keep the whole inbox visible. Only active work can hold this show's airtime."""
-        pending = self.store.has_pending_listener_request(ch.id)
+        def pending_since(since=None):
+            if needs_reply:
+                return self.store.count_pending_requests(ch.id, since=since) > 0
+            return self.store.has_pending_listener_request(ch.id, since=since)
+
+        pending = pending_since()
         if not pending or not ch.shows:
             return pending
         show, start, _ = ch.current_show(now, self.config.station.tz())
@@ -1374,11 +1380,11 @@ class AirEngine:
             return True
         if for_fill and (hold := self.config.station.request_hold_seconds):
             start = self._request_start(start, now, hold)
-        if not show or self.store.has_pending_listener_request(ch.id, since=start):
+        if not show or pending_since(start):
             return True
         # The host may take an earlier request into review before any
         # reply segment exists. The reservation ends with its programme.
-        return self.scripts.has_reserved_request(ch.id, now)
+        return self.scripts.has_reserved_request(ch.id, now, include_queued=not needs_reply)
 
     def _covered_handover(self, ch, row, current, now):
         """A host who has spoken in the closing window can leave the remaining cut to the station."""
@@ -2077,12 +2083,16 @@ class AirEngine:
             ready = False
         if ready and (news := self.store.segment_news(first["id"])):
             ready = self._news_fits(news, earliest, first["duration"], end if ch.shows else None)
+        # An older inbox item can still be answered. It must not tell an
+        # editor that this break is waiting for a listener. A queued reply
+        # protects its place but no longer needs the presenter's attention.
+        holds_fill = self.listener_has_priority(ch, now, for_fill=True)
         next_cue_at = None
         if not active:
             state = BreakState.OFF_DUTY
         elif awaiting_review or self._has_live_question(ch.id, now):
             state = BreakState.AWAITING_PANEL
-        elif self.store.count_pending_requests(ch.id):
+        elif holds_fill and self.listener_has_priority(ch, now, for_fill=True, needs_reply=True):
             state = BreakState.LISTENER_REQUEST
         elif ch.shows and (end - now <= HANDOVER_SECONDS or earliest >= end):
             state = BreakState.HANDOVER
@@ -2095,6 +2105,7 @@ class AirEngine:
             next_cue_at = min(cur["ends_at"], end - HANDOVER_SECONDS) if ch.shows else cur["ends_at"]
         return {
             "state": state,
+            "request_holds_fill": holds_fill,
             "script_ready": ready,
             "voice_segment_id": first["id"] if ready else None,
             "next_cue_at": next_cue_at,
@@ -4366,6 +4377,9 @@ class AirEngine:
                 _safe_unlink(self.store.audio_dir / audio_file)
             raise
 
+        # The committed reply now holds its place in the queue. Clear the
+        # synthesis marker before any observer reads the next microphone cue.
+        turn.preparing_request = None
         if mark_effect is not None:
             mark_effect()
         self.record_host_response(ch_post.id, speaker, post_ts, slot_start=ch_post.current_show(post_ts, st_post.tz())[1])

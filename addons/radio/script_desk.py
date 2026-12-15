@@ -559,6 +559,10 @@ class ScriptDesk:
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 if before_revision is None and row["state"] in (State.REVIEW, State.CHANGES):
+                    # The draft under review can itself account for song_reserved.
+                    # An unrelated inbox entry does not reserve this song.
+                    if station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE:
+                        detail["song_reservation"] = "listener_request" if copy.get("request_id") else "presenter_pick"
                     if station.station_music == "on_failure" and not copy.get("request_id"):
                         detail["allow_station_music"] = copy.get("allow_station_music") is True
                     detail["airplay"] = airplay.selections(
@@ -1024,7 +1028,8 @@ class ScriptDesk:
                 raise ValueError("This song is reserved or has aired today on this channel. Choose a different song.")
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
 
-    def reserved_requests(self, channel: str, now: float, *, only: str | None = None) -> set[str]:
+    def reserved_requests(self, channel: str, now: float, *, only: str | None = None,
+                          include_queued: bool = True) -> set[str]:
         # Start with live work, not the channel's full manuscript archive.
         # A rewrite has no segment yet. For approved pairs the song owns
         # the request, falling back to the voice only on speech-only copy.
@@ -1046,13 +1051,15 @@ class ScriptDesk:
                FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
                CROSS JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=?1 AND json_type(v.copy_json, '$.request_id')='text'
-                 AND (?5 IS NULL OR json_extract(v.copy_json, '$.request_id')=?5)""",
-            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only),
+                 AND (?5 IS NULL OR json_extract(v.copy_json, '$.request_id')=?5)
+                 AND (?6 OR s.state IN (?2,?3))""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only, include_queued),
         )
         return {row["request_id"] for row in rows if self._current(row, now)}
 
-    def has_reserved_request(self, channel: str, now: float) -> bool:
-        return any(self._request_pending(rid) for rid in self.reserved_requests(channel, now))
+    def has_reserved_request(self, channel: str, now: float, *, include_queued: bool = True) -> bool:
+        ids = self.reserved_requests(channel, now, include_queued=include_queued)
+        return any(self._request_pending(rid) for rid in ids)
 
     def check_request_available(self, channel: str, request_id: str, now: float):
         if self.reserved_requests(channel, now, only=request_id):

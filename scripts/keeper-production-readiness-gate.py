@@ -664,7 +664,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--base-path",
         default=None,
-        help="MASC base path containing .masc (default: MASC_BASE_PATH).",
+        help="MASC base path containing .masc.",
     )
     parser.add_argument(
         "--keeper", action="append", default=[], help="Keeper name to scan. Repeatable."

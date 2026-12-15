@@ -1282,7 +1282,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--base-path",
         default=None,
-        help="MASC base path containing .masc (default: MASC_BASE_PATH)",
+        help="MASC base path containing .masc",
     )
     parser.add_argument(
         "--expected-keepers",

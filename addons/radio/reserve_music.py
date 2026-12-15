@@ -1,4 +1,4 @@
-"""Opt-in music for a long run of short station notices.
+"""Opt-in music for a long run of station announcements.
 
 The desk prepares one fresh station announcement. Only the broadcast clock
 can take it, and only paired with an already approved and aired recording.
@@ -23,6 +23,15 @@ from station_breaks import Rotation, StationClip
 from voice import voice_stamp
 
 LOG = logging.getLogger("radio.reserve")
+
+# Station announcements that fill a presenter's absence. Each one airs while
+# the presenter is being called back, so its time counts toward the wait.
+FILL_ANNOUNCEMENTS = frozenset({"bumper", "promo", "traffic", "weather"})
+# A booked advert airs at its minute whether or not the presenter is away.
+# It neither calls the presenter nor brings them back, so the run passes over
+# it without counting its time. Music (a station original or a reserve song)
+# and every presenter, guest or newsroom line end the run.
+BOOKED_SPOTS = frozenset({"ad", "campaign"})
 
 
 @dataclass(frozen=True)
@@ -138,7 +147,7 @@ def _approved(store, channel, before, script=None):
 
 
 def _long_enough(store, channel, programme, now, seconds):
-    # Count actual notice audio. A stopped clock or a slow tick contributes
+    # Count actual announcement audio. A stopped clock or a slow tick contributes
     # no extra time. The run can include the current announcement.
     rows = store.db.execute("""
         SELECT s.programme_key,s.started_at,s.ends_at,s.status,p.category
@@ -146,8 +155,12 @@ def _long_enough(store, channel, programme, now, seconds):
         WHERE s.channel=? AND s.started_at IS NOT NULL
         ORDER BY s.started_at DESC,s.rowid DESC""", (channel,))
     for key, start, end, state, category in rows:
-        if (key != programme or category not in ("bumper", "promo") or state not in ("playing", "finished")
+        if (key != programme or state not in ("playing", "finished")
                 or end is None or not start <= now or end <= start):
+            return False
+        if category in BOOKED_SPOTS:
+            continue
+        if category not in FILL_ANNOUNCEMENTS:
             return False
         seconds -= min(end, now) - start
         if seconds <= 0:

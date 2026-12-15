@@ -20,14 +20,19 @@ type result = Recorded | Invalid | Unavailable
 let lock = Stdlib.Mutex.create ()
 let live : (string, pending) Hashtbl.t = Hashtbl.create 8
 let locked f = Stdlib.Mutex.protect lock f
+let changed p =
+  Dashboard_observation_commit.written ~base_path:p.base_path ~scope:(`Keeper p.keeper) `Connector_inputs
+
 let present p = match Hashtbl.find_opt live p.id with Some item -> item == p | None -> false
 
 (* Keep filesystem reads, validation and Eio callbacks outside the lock.
    The live entry is the only right to resolve a round. Cancellation also
    removes it under this lock, so two tabs cannot both record an answer. *)
 let take p =
-  locked (fun () ->
-    if present p then (Hashtbl.remove live p.id; true) else false)
+  let taken = locked (fun () ->
+    if present p then (Hashtbl.remove live p.id; true) else false) in
+  if taken then changed p;
+  taken
 
 let settle p result =
   if not (take p) then false
@@ -80,6 +85,7 @@ let wait ~clock ~promise p =
       else (Hashtbl.add live p.id p; true)) in
   if not registered then Error Input.Unanswered else
   Fun.protect ~finally:(fun () -> ignore (take p)) (fun () ->
+    changed p;
     let remaining = Monotonic_deadline.remaining_seconds p.deadline in
     if remaining <= 0. then Error Input.Expired
     else match Eio.Time.with_timeout clock remaining (fun () -> Ok (Eio.Promise.await promise)) with

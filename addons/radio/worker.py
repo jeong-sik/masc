@@ -156,7 +156,8 @@ TOOL_SPECS = {
     ),
     "radio_studio_cue": (
         "Read a private rehearsal from the radio_studio_cue Patchbay wake with its webhook_event_id. "
-        "Read the topic, your direction, your own speech preferences and the actual conversation. "
+        "Read the topic, station language, your direction, your own speech preferences and the conversation. "
+        "Use the cue's language for the audience. Preserve intentional quotes and personal dialect. "
         "Use before for older turns and next_after_role as after_role for more roles. "
         "For task=review, call radio_studio_review. For contribute, revise or redirect, call radio_studio_turn. "
         "Never send rehearsal material to air.",
@@ -165,6 +166,7 @@ TOOL_SPECS = {
     "radio_studio_review": (
         "Only for a review cue. Compare the named speakers in listening_order. What would be lost "
         "if the proposed line were removed? Consider the brief, accepted turns and previous feedback. "
+        "Check the station language in the cue and consider intentional quotations in context. "
         "An invite is mid-conversation. The named role can only answer after approval. "
         "For finish, check whether the brief is resolved. Approve the whole proposal, revise with feedback "
         "to the author, redirect an unanswered question to a different offered role, or hold for the operator. "

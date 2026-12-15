@@ -526,3 +526,54 @@ Qed.
 
 End Before.
 End Witness.
+
+(** Support loss is reported for every missing premise, including
+    alternatives that were already unavailable before the last edit.
+    The set provided by the adapter deduplicates shared premises. *)
+Module Missing.
+Section Mark.
+Context {K S rule : Type}.
+Variable put : K -> S -> S.
+Variable held : K -> bool.
+Variable premises : rule -> list K.
+
+Definition mark (s : S) (p : K) := if held p then s else put p s.
+Definition collect empty (rules : list rule) :=
+  fold_left (fun s d => fold_left mark (premises d) s) rules empty.
+
+Variable has : K -> S -> bool.
+Hypothesis inserts : forall k x s,
+  has k (put x s) = true <-> k = x \/ has k s = true.
+
+Lemma one k ps s :
+  has k (fold_left mark ps s) = true <->
+  has k s = true \/ (In k ps /\ held k = false).
+Proof.
+  revert s. induction ps as [|p ps IH]; intro s; simpl; [tauto|].
+  rewrite IH. unfold mark at 1. destruct (held p) eqn:P.
+  - split; [tauto|]. intros [A|[[E|I] M]]; [auto|congruence|auto].
+  - rewrite inserts. intuition congruence.
+Qed.
+
+Theorem collected k rules s :
+  has k (collect s rules) = true <->
+  has k s = true \/ (In k (concat (map premises rules)) /\ held k = false).
+Proof.
+  unfold collect. revert s. induction rules as [|d rules IH]; intro s; simpl; [tauto|].
+  rewrite IH, one, in_app_iff. tauto.
+Qed.
+
+Variable empty : S.
+Variable elements : S -> list K.
+Hypothesis empty_spec : forall k, has k empty = false.
+Hypothesis elements_spec : forall k s, In k (elements s) <-> has k s = true.
+
+Theorem reported k rules :
+  In k (elements (collect empty rules)) <->
+  (exists ps, In ps (map premises rules) /\ In k ps) /\ held k = false.
+Proof.
+  rewrite elements_spec, collected, empty_spec, in_concat.
+  intuition discriminate.
+Qed.
+End Mark.
+End Missing.

@@ -15,4 +15,5 @@ Extraction "memory_support_laws.ml"
   Opening.candidate
   Frontier.external_root
   Seen.accepts Seen.touch Seen.rewind
-  Witness.restore.
+  Witness.restore
+  Missing.collect.

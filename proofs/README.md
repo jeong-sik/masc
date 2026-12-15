@@ -81,7 +81,7 @@ module paths are excluded from the run.
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml` | 76 |
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 72 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
-| `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
+| `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` | 51 |
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
@@ -966,6 +966,32 @@ contents of a file behind an unchanged path can escape this comparison.
 The proofs do not run clients, establish provider honesty or verify the
 filesystem. The ask, memory-lane and account tests cover those adapters
 with local fixtures and an injected CLI runner.
+
+### Support loss in a reconstructed inventory
+
+`Keeper_memory_os_support_core` uses the extracted `Support.available`
+on the same alternatives that `Librarian_history_inventory.reports` checks.
+`Missing.collect` gathers the absent premises from every alternative,
+including premises that were already absent. StringSet supplies membership,
+deduplication and the canonical order used by the snapshot and journal.
+
+[Inventory.loss_witness](memory_support/Composition.v) relates a successful
+forward or backward stock update to that exact report. At least one
+reported premise and the conclusion itself were withdrawn in the edit.
+`Inventory.restored_loss` requires a reverse replay certificate whose
+initial set excludes every rechecked target. `Inventory.rooted_loss`
+uses `Frontier.extend` to follow a withdrawn premise all the way to an
+observation. This requires the dependent closure, retained rules outside
+that region, nonempty premise lists and observation roots without rules.
+In `Cycle.nominal_cycle` the counts, IDs and report agree but the circular
+derivation fails certification. Seeding even the other target would
+admit it. An independent observation in `Cycle.grounded_alternative`
+permits restoration.
+
+The proof assumes ordinary fact IDs, parsed derivations, matching original
+rules, the finite-set laws and exact list equality. The journal reader
+checks the stored bytes, the snapshot boundary and the membership of
+individual rows. A hypothetical opening can establish consistency only.
 
 ### Keeper working context
 

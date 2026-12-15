@@ -1272,8 +1272,8 @@ class AirEngine:
         cue = self.dialogue_chime
         if cue is None:
             return self.store.count_open_panel_asks(channel) > 0
-        # A finished ID releases only its own turn. The invitation remains
-        # open for a late reply, including across a worker restart.
+        # After its ID a late guest can wait over a spoken station notice.
+        # The invitation stays open and still excludes automatic music.
         for question_id in self.store.pending_question_ids(channel):
             segment = self.store.get_segment(cue.segment_id(question_id)) if question_id else None
             if (not segment or segment["channel"] != channel or segment["kind"] != SegmentKind.SPOT
@@ -1864,8 +1864,8 @@ class AirEngine:
             buffer.at_boundary = True
             return local_action
         # Report the timeout above, but don't count another guest's turn as host silence.
-        has_open_panel = self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id)
-        if has_open_panel:
+        has_open_panel = self._has_live_question(ch.id, now)
+        if has_open_panel and self._panel_blocks_programming(ch.id):
             self._reset_host_wait(ch.id)
             buffer.clear()
             buffer.at_boundary = True
@@ -1901,12 +1901,9 @@ class AirEngine:
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
         if not has_queued and not self.uses_station_breaks:
-            automatic = st.auto_dj_enabled and active_host is not None
-            # A finished chime releases the station, but the guest may still
-            # answer. Only start a complete song during that handoff.
-            remaining = (slot_end - now if ch.shows and self.dialogue_chime
-                         and self.store.count_open_panel_asks(ch.id) else None)
-            buffer.prepare(cur, st, now, automatic=automatic, remaining=remaining)
+            automatic = (st.auto_dj_enabled and active_host is not None and not has_open_panel
+                         and not self.store.panel_pickup_pending(ch.id, key))
+            buffer.prepare(cur, st, now, automatic=automatic)
             if cur is None:
                 # Only this presenter's wait contributes to missed breaks.
                 # A prior STOP controls playout independently across handoffs.
@@ -1916,7 +1913,7 @@ class AirEngine:
                 if fill_due:
                     cur = buffer.take(
                         st, now, automatic=automatic, until=slot_end if ch.shows else None,
-                        panel_blocks=self._panel_blocks_programming, remaining=remaining, programme_key=key,
+                        panel_blocks=self._panel_blocks_programming, programme_key=key,
                     )
                     if cur:
                         started_fill = True
@@ -1926,7 +1923,7 @@ class AirEngine:
                             if turn is not None and turn.lock.locked():
                                 turn.fill_id = cur["id"]
                         self.notify_change(ch.id, "segment_start")
-                        buffer.prepare(cur, st, now, automatic=automatic, remaining=remaining)
+                        buffer.prepare(cur, st, now, automatic=automatic)
                         if ch.id == self.local_channel:
                             local_action = ("play", cur)
 
@@ -2133,7 +2130,7 @@ class AirEngine:
         after_notice = (self._spot_streak[ch.id] > 0 if ch.id in self._spot_streak else
                         self.store.follows_station_notice(ch.id, key, playing_id=current["id"]))
         clip = self._select_station_break(
-            reel, ch, st, boundary, slot_end, queued=None, after_notice=after_notice,
+            reel, ch, st, boundary, slot_end, queued=None, programme=key, after_notice=after_notice,
             pending_request=pending, preferred=plan.clip if same_slot else None,
         )
         if clip is None:
@@ -2146,12 +2143,16 @@ class AirEngine:
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
-                              after_notice: bool, pending_request: bool, timed_only: bool = False,
+                              programme: str, after_notice: bool, pending_request: bool, timed_only: bool = False,
                               preferred: StationClip | None = None) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
-        if (not pending_request and not self.store.count_open_panel_asks(ch.id)
-                and not (queued and self.store.has_queued_news(ch.id))):
+        if (self.store.count_open_panel_asks(ch.id)
+                or self.store.panel_pickup_pending(ch.id, programme)):
+            if timed_only:
+                return None
+            return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred)
+        if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
                                 last_slot=self.store.last_station_slot(ch.id), preferred=preferred,
@@ -2196,7 +2197,7 @@ class AirEngine:
                            or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
-        clip = self._select_station_break(reel, ch, st, now, slot_end, queued, timed_only=timed_only,
+        clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                           pending_request=self.store.has_pending_listener_request(ch.id),
                                           after_notice=self._spot_streak.get(ch.id, 0) > 0,
                                           preferred=plan.clip if plan else None)
@@ -2227,6 +2228,18 @@ class AirEngine:
         return started
 
     # ---- Broadcast Mutations ----
+
+    def _check_music_turn(self, ch: ChannelConfig, programme: str, now: float) -> None:
+        cutoff = now - self.config.station.panel_ask_timeout_seconds
+        # A reviewed question without a private preparation wire only creates
+        # its invitation when the recorded voice actually starts.
+        if self.store.awaiting_panel_answer(ch.id, programme, cutoff) or any(
+            line["channel"] == ch.id and not self.store.question_for_segment(line["id"])
+            and not self.store.has_queued_song_after(ch.id, line["id"])
+            and self._matches_programme(line, ch, programme, now) and self._question_can_air(ch, line, now)
+            for _, line in self.scripts.queued_questions()
+        ):
+            raise ValueError("A guest has the next turn. Wait for their decision before introducing music.")
 
     def _preceding_track(self, channel: str, now: float) -> dict:
         # Only a track already on air with nothing queued can immediately
@@ -2512,6 +2525,8 @@ class AirEngine:
             if delivery is None:
                 delivery = st.script_delivery if actor else Delivery.AD_LIB
             if delivery == Delivery.SCRIPTED:
+                if track:
+                    self._check_music_turn(ch, issued, ts)
                 result = self.scripts.submit(actor, ch.id, {
                     "text": words, "track_id": track_id, "listen_for": clean_listen_for,
                     "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
@@ -2524,6 +2539,8 @@ class AirEngine:
 
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
+            if track:
+                self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)
             if req_row:
                 self.store.check_listener_request(req_row["id"], ch.id, track_id)
@@ -2785,6 +2802,7 @@ class AirEngine:
         issued = self._programme_key(ch, ts)
         if issued is None:
             raise ValueError(f"Channel '{ch.id}' has no active programme")
+        self._check_music_turn(ch, issued, ts)
         self.scripts.check_unreserved(ch.id, track_id, ts)
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"

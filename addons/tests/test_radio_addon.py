@@ -3839,7 +3839,6 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now = _kst_ts(12)
         first = await self._question_during_music()
         await self.answer_panel(first)
-        other = await self.air.speak(actor="host-a", consent=True, text="다른 이야기입니다.", ask_guest="guest-c")
         thread = first["panel_ask"]["thread_id"]
         second = await self.air.speak(actor="host-a", consent=True, text="그 소리가 어디서 들려요?",
                                       thread_id=thread, ask_guest="host-b")
@@ -3848,6 +3847,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             consent=True, text="두 번째 소절이에요."))["segment"]
         closing = await self.air.speak(actor="host-a", consent=True, text="그럼 {song} 듣죠.",
                                        thread_id=thread, track_id=self.track["id"])
+        other = await self.air.speak(actor="host-a", consent=True, text="다른 이야기입니다.", ask_guest="guest-c")
         await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
         self.assertEqual(await self._prepared_decisions("host-a"), [])
         self.assertEqual([s["id"] for s in self.air.public_on_air("main")["up_next"]],
@@ -5692,7 +5692,80 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.air.dialogue_voice.timings[-1], SpeechTiming.REPLY)
         self.assertEqual(self.store.current_segment("main")["id"], cue["id"])
         self.assertEqual((await self.finish_current())["id"], answer["id"])
+        self.assertIsNone(await self.finish_current())
+        await self.air.speak(actor="host-a", text="Thanks. Now listen for that bass.", consent=True,
+                             thread_id=turn["panel_ask"]["thread_id"], track_id=self.track["id"])
         self.assertEqual((await self.finish_current())["kind"], SegmentKind.TRACK)
+
+    async def test_reel_holds_music_for_the_guest_and_the_presenter_across_station_ids(self):
+        self._add_breaks()
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        turn = await self.ask_without_track()
+        await self.finish_current()
+        for _ in range(2):
+            self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        key = self.store.current_segment("main")["programme_key"]
+        for _ in range(2):
+            self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        reopened = RadioStore(self.store.state_dir)
+        try:
+            self.assertTrue(reopened.panel_pickup_pending("main", key))
+            self.assertFalse(reopened.panel_pickup_pending("main", "different-programme"))
+        finally:
+            reopened.close()
+        second = await self._prepared_followup(turn)
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        answer = await self.answer_panel(second)
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        audio, duration = await self.voice.synthesize("station", "A bulletin.")
+        notice = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=duration,
+                                            speaker="station", audio_file=audio,
+                                            text="A bulletin.", programme_key=key, now=self.now)
+        self.assertEqual((await self.finish_current())["id"], notice["id"])
+        self.assertTrue(self.store.panel_pickup_pending("main", key))
+        closing = await self.air.speak(actor="host-a", channel="main", consent=True, text="Now I hear it.",
+                                      thread_id=turn["panel_ask"]["thread_id"])
+        self.assertEqual((await self.finish_current())["id"], closing["voice_segment"]["id"])
+        self.assertFalse(self.store.panel_pickup_pending("main", key))
+        self.assertEqual((await self.finish_current())["audio_file"], "station-original.mp3")
+
+    async def test_channel_stop_releases_the_return_to_the_host(self):
+        turn = await self.ask_without_track()
+        await self.answer_panel(turn)
+        reply = await self.finish_current()
+        self.assertTrue(self.store.panel_pickup_pending("main", reply["programme_key"]))
+        await self.air.control(actor="host-a", channel="main", command=ControlCommand.STOP)
+        self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
+
+    async def test_a_different_conversation_cannot_schedule_music_over_the_guest(self):
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        other = await self.air.speak(actor="host-a", consent=True, text="What did you hear?", ask_guest="guest-c")
+        with self.assertRaises(ValueError):
+            await self.air.speak(actor="host-a", text="Closing.", consent=True, track_id=self.track["id"],
+                                 thread_id=first["panel_ask"]["thread_id"])
+        self.assertEqual(self.store.queued_segments("main")[-1]["id"], other["voice_segment"]["id"])
+
+    async def test_unanswered_standalone_question_reserves_the_guest_turn_before_music(self):
+        turn = await self.ask_without_track()
+        before = len(self.voice.calls)
+        song = {"channel": "main", "track_id": self.track["id"]}
+        for delivery in ("ad_lib", "scripted"):
+            result = await self._call_keeper("host-a", "radio_speak", {
+                **song, "text": "Next song.", "consent": True, "delivery": delivery,
+            })
+            self.assertTrue(result["isError"], result)
+        with self.assertRaises(ValueError):
+            await self.air.play_track(actor="host-a", **song)
+        self.assertEqual(len(self.voice.calls), before)
+        self.assertFalse(self.store.queued_segments("main"))
+        reply = await self.answer_panel(turn)
+        closing = await self.air.speak(actor="host-a", **song, text="Thanks. Let's listen.", consent=True)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["id"], closing["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], closing["track_segment"]["id"])
 
     async def test_chime_does_not_loop_or_cover_unrelated_speech(self):
         self.disable_auto_dj()
@@ -5704,16 +5777,17 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNone(await self.finish_current())
         self.assertEqual(self.store.count_open_panel_asks(), 1)
 
-    async def test_unanswered_chime_releases_auto_dj_without_closing_the_invitation(self):
+    async def test_unanswered_chime_keeps_automatic_music_out_of_the_exchange(self):
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         turn = await self.ask_without_track()
         self.assertEqual((await self.finish_current())["kind"], SegmentKind.SPOT)
-        track = await self.finish_current()
-        self.assertEqual(track["kind"], SegmentKind.TRACK)
+        self.assertIsNone(await self.finish_current())
         self.assertEqual(self.store.count_open_panel_asks("main"), 1)
         reply = await self.answer_panel(turn)
-        self.assertEqual(self.store.current_segment("main")["id"], track["id"])
-        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual(self.store.current_segment("main")["id"], reply["id"])
+        self.assertIsNone(await self.finish_current())
+        await self.air.speak(actor="host-a", text="Thanks for coming.", consent=True)
+        self.assertEqual((await self.finish_current())["kind"], SegmentKind.TRACK)
 
     def install_notice(self):
         spots = self.data_dir / "spots.json"
@@ -5804,7 +5878,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNone(self.store.current_segment("cinema"))
         self.assertEqual(self.store.get_segment(queued["id"])["status"], SegmentStatus.CANCELLED)
 
-    async def test_auto_dj_after_chime_only_uses_the_time_left_in_the_show(self):
+    async def test_a_short_song_that_fits_still_waits_for_the_guest(self):
         self.install_notice()
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         self.now = _kst_ts(17, 59) + 36
@@ -5819,13 +5893,12 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now += 0.5
         await self.air.tick()
         self.assertIsNone(self.store.current_segment("cinema"))
-        short = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE,
-                                         artist="Test", title="Outro", seconds=4, added_by="host-b")
+        self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE,
+                                artist="Test", title="Outro", seconds=4, added_by="host-b")
         self.now += 0.5
         await self.air.tick()
-        playing = self.store.current_segment("cinema")
-        self.assertEqual(playing["track_id"], short["id"])
-        self.assertEqual(playing["ends_at"], _kst_ts(18, 0))
+        self.assertIsNone(self.store.current_segment("cinema"))
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 1)
 
     async def test_continuous_channel_keeps_a_notice_rendered_across_the_hour(self):
         self.install_notice()

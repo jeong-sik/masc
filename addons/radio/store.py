@@ -1302,7 +1302,7 @@ class RadioStore:
                       fill: FillSource | None = None) -> dict | None:
         with self.transaction():
             row = self.db.execute(
-                "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
+                "SELECT channel, duration, status, kind, speaker, is_panel FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
@@ -1326,6 +1326,20 @@ class RadioStore:
                 return None
             if cur.rowcount != 1:
                 return None
+            # The next presenter line returns the floor to the programme. Station IDs
+            # may play meanwhile, including across a restart or a wall-clock change.
+            if row["kind"] != SegmentKind.SPOT:
+                pickup = f"panel_pickup:{row['channel']}"
+                if row["is_panel"]:
+                    self.set_meta(pickup, seg_id)
+                elif row["kind"] == SegmentKind.TRACK:
+                    self.db.execute("DELETE FROM meta WHERE key=?", (pickup,))
+                else:
+                    self.db.execute(
+                        """DELETE FROM meta WHERE key=? AND EXISTS (
+                               SELECT 1 FROM panel_asks WHERE reply_segment_id=meta.value AND host=?
+                           )""", (pickup, row["speaker"]),
+                    )
             # Advance once per aired track, even with no listeners. A rolled-back
             # start, a station break and a receiver poll must not consume a turn.
             if row["kind"] == SegmentKind.TRACK:
@@ -1787,6 +1801,27 @@ class RadioStore:
         )
         return [row["ask_segment_id"] for row in rows]
 
+    def panel_pickup_pending(self, channel: str, programme: str) -> bool:
+        """An aired guest has handed the microphone back, with no presenter line yet."""
+        return self.db.execute(
+            """SELECT 1 FROM meta m JOIN segments r ON r.id=m.value
+               JOIN panel_asks a ON a.reply_segment_id=r.id AND a.state='answered'
+                 AND a.channel=r.channel AND a.thread_id=r.thread_id AND a.guest=r.speaker
+               WHERE m.key=? AND r.channel=? AND r.programme_key=?
+                 AND r.is_panel=1 AND r.status IN ('playing','finished')""",
+            (f"panel_pickup:{channel}", channel, programme),
+        ).fetchone() is not None
+
+    def awaiting_panel_answer(self, channel: str, programme: str, cutoff: float) -> bool:
+        """A standalone question reserves its guest's turn. A paired song was already announced."""
+        return self.db.execute(
+            "SELECT 1 " + self._OPEN_PANEL_SQL + """
+              AND a.channel=:channel AND q.programme_key=:programme
+              AND NOT EXISTS (SELECT 1 FROM track_intros WHERE intro_segment_id=q.id)
+              LIMIT 1""",
+            {"channel": channel, "programme": programme, "cutoff": cutoff},
+        ).fetchone() is not None
+
     # A queued question has no deadline yet. Reads and writes can arrive
     # between ticks, before the clock records expiry and notifies the host.
     # Unfiltered maintenance reads must still see broken links so the clock
@@ -1878,6 +1913,7 @@ class RadioStore:
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now
         with self.transaction():
+            self.db.execute("DELETE FROM meta WHERE key=?", (f"panel_pickup:{cid}",))
             # The idle-playback stop marker is cleared by the next song. Keep
             # the private decisions closed across playback, even on a tied clock.
             last = self.db.execute("SELECT MAX(rowid) FROM segments WHERE channel=?", (cid,)).fetchone()[0]

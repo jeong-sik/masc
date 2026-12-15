@@ -1911,10 +1911,12 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self._queue_cinema_question(delivery="ad_lib", preceding_song=self._second_cinema_song())
         await self._assert_main_can_call_guest()
 
-    async def test_song_after_a_reviewed_question_does_not_release_its_guest(self):
+    async def test_song_waits_for_reviewed_question_even_before_public_invitation(self):
         self.now = _kst_ts(17, 55)
         line = await self._queue_cinema_question()
-        await self.call("host-b", "radio_play", channel="cinema", track_id=self._second_cinema_song())
+        song = self._second_cinema_song()
+        await self.call("host-b", "radio_play", channel="cinema", track_id=song, rejected=True)
+        self.assertEqual([s["id"] for s in self.store.queued_segments("cinema")], [line["id"]])
         self.now += 95
         await self.air.tick()
         self.assertFalse(self.air.standby_offers(self.now, channel="main", relief_host="guest-c"))
@@ -1923,6 +1925,24 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         ask, = self.store.open_panel_asks(channel="cinema")
         self.assertEqual(ask["ask_segment_id"], line["id"])
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["id"], decision="decline")
+        await self.call("host-b", "radio_play", channel="cinema", track_id=song)
+
+    async def test_late_song_approval_waits_for_the_guest_without_consuming_the_review(self):
+        await self.call("host-a", "radio_play", track_id=self._second_cinema_song())
+        question = await self.draft(text="What stood out?", track_id=None, ask_guest="guest-c")
+        music = await self.draft()
+        await self.review(EDITOR, **question, decision="approve")
+        await self.review(EDITOR, **music, decision="approve", rejected=True)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        ask, = self.store.open_panel_asks(channel="main")
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["id"], decision="accept",
+                        consent=True, text="It was the piano.")
+        await self.review(EDITOR, **music, decision="approve")
+        reply, intro, song = self.store.queued_segments("main")
+        self.assertTrue(reply["is_panel"])
+        self.assertEqual((intro["kind"], song["track_id"]), ("voice", self.track["id"]))
 
     async def test_unplayable_first_question_does_not_release_a_second_invitation(self):
         first = await self._queue_cinema_question()

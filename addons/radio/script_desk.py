@@ -71,6 +71,15 @@ def _submitted_copy(version: dict) -> dict:
     return submitted
 
 
+def _without_track(copy: dict) -> dict:
+    # Recording rights, screen cues and music-break reasoning stay on the
+    # previous version. The thread and any invitation still belong to the host.
+    story = {**copy, "track_id": None, "recording": None, "listen_for": None}
+    story.pop("break_note", None)
+    story.pop("allow_station_music", None)
+    return story
+
+
 class ScriptDesk:
     """Use the air store for drafts, decisions, segment references and Patchbay outbox."""
 
@@ -136,7 +145,7 @@ class ScriptDesk:
     def _host_copies(self, channel: str, *, programme: str | None = None, host: str | None = None):
         """Read outstanding host drafts in order, including requested rewrites."""
         return self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.decision FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
                  AND json_type(v.copy_json, '$.panel_reply') IS NULL
@@ -807,6 +816,35 @@ class ScriptDesk:
                           "Set allow_station_music=true to permit an announced alternative if playback fails, "
                           "or false to keep this recording. Use false for comparisons.")
 
+    def _matching_submission(self, channel: str, programme: str, author: str, version: dict,
+                             now: float, *, revising: str | None = None) -> dict | None:
+        """Compare outstanding copies, never earlier broadcasts or different callers."""
+        story = (not version["track_id"] and not version["request_id"]
+                 and "newsroom" not in version and "panel_reply" not in version)
+        if not story and (revising is not None or "repeat_of_ask_id" not in version):
+            return None
+        submission = _submitted_copy(version)
+        awaiting_song_rewrite = False
+        for pending in self._host_copies(channel, programme=programme, host=author):
+            if pending["script_id"] == revising:
+                continue
+            saved = json.loads(pending["copy_json"])
+            # The first answer may still have been playing at submission.
+            if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
+                return dict(pending)
+            # A new copy cannot reach its editor while the author waits
+            # behind their own earlier song rewrite.
+            if (story and revising is None and pending["state"] == State.CHANGES
+                    and pending["decision"] == Verdict.REVISE and saved["track_id"] and not saved["request_id"]
+                    and _submitted_copy(_without_track(saved)) == submission
+                    and not self._stale_reason(pending, saved, now)):
+                # A later draft can already hold this exact speech receipt.
+                awaiting_song_rewrite = True
+        if awaiting_song_rewrite:
+            raise ValueError("This story already awaits revision with a song. Read radio_scripts "
+                             "and send radio_script_revise with drop_track=true and fresh consent.")
+        return None
+
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
                *, delivery: Delivery = Delivery.SCRIPTED) -> dict:
         if author is None:
@@ -815,13 +853,8 @@ class ScriptDesk:
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
-            if "repeat_of_ask_id" in copy:
-                submission = _submitted_copy(version)
-                for pending in self._host_copies(channel, programme=programme, host=author):
-                    saved = json.loads(pending["copy_json"])
-                    # The first answer may still have been playing at submission.
-                    if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
-                        return self._summary(dict(pending))
+            if pending := self._matching_submission(channel, programme, author, version, now):
+                return self._summary(pending)
             station = self.air.config.station
             if track:
                 # A retry above returns the existing receipt. Only a new
@@ -891,7 +924,7 @@ class ScriptDesk:
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
-               drop_listen_for: bool = False, replacement_track_id: str | None = None,
+               drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
                allow_station_music: bool | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
@@ -921,7 +954,14 @@ class ScriptDesk:
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             replacing = Verdict(row["decision"]) == Verdict.RESELECT
-            if replacing:
+            if drop_track:
+                if replacing or not copy["track_id"] or copy["request_id"]:
+                    raise ValueError("Only a regular rewrite of a presenter pick may drop its song")
+                if replacement_track_id is not None or listen_for is not None or break_note is not None or allow_station_music:
+                    raise ValueError("Omit song options when setting drop_track=true")
+                copy = _without_track(copy)
+                cue = None
+            elif replacing:
                 if words == copy["text"]:
                     raise ValueError("Write a new spoken introduction for the replacement song")
                 if not replacement_track_id or not break_note:
@@ -959,7 +999,9 @@ class ScriptDesk:
                 # The previous revision keeps its full proposal. A new review
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
-            elif (words, cue, note, fallback) == (copy["text"], copy["listen_for"], copy.get("break_note"), prior):
+            elif not drop_track and (words, cue, note, fallback) == (
+                copy["text"], copy["listen_for"], copy.get("break_note"), prior,
+            ):
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note
@@ -969,6 +1011,11 @@ class ScriptDesk:
             updated_copy.pop("repeat_of_ask_id", None)
             if previous := self.previous_exchange(actor, row["channel"], updated_copy, now):
                 updated_copy["repeat_of_ask_id"] = previous["ask_id"]
+            if self._matching_submission(
+                row["channel"], row["programme"], row["author"], updated_copy, now, revising=script_id,
+            ):
+                raise ValueError("This story already has another draft. Read radio_scripts and use "
+                                 "radio_script_cancel on the redundant draft, or change the wording.")
             self._version(script_id, revision + 1, updated_copy, now)
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))

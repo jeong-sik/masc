@@ -239,7 +239,8 @@ TOOL_SPECS = {
     ),
     "radio_script_review": (
         "An independent Patchbay recipient can approve the exact revision and recording or request changes "
-        "with feedback. If a host's song does not serve this moment, use reselect with a reason to return "
+        "with feedback. For speech alone, use revise and ask the author to set drop_track=true "
+        "on the same presenter draft. For a different song use reselect with a reason to return "
         "the pick itself. Never substitute a listener's request. A reprise can fit a new angle or a real "
         "chart event. Give the editorial reason either way. If the last answer would also settle this "
         "question, identify one missing detail "
@@ -258,13 +259,16 @@ TOOL_SPECS = {
         "Original author only. For changes_requested, renew consent and write the full spoken wording "
         "without {song} or {previous_song}. "
         "Set drop_invitation=true to remove this draft's guest and private question while keeping the thread. "
-        "For revise keep the song. Omit listen_for to keep the cue or supply a replacement. "
+        "For revise the song stays unless you set drop_track=true for a presenter pick. "
+        "To continue with speech alone, revise this same script with drop_track=true, omit music options "
+        "and renew consent even for unchanged words. Keep listener requests. "
+        "Omit listen_for to keep the cue or supply a replacement. "
         "To remove an existing cue, set drop_listen_for=true and omit listen_for. "
         "You can also revise the private break_note. For reselect submit replacement_track_id, fresh "
         "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
-                "break_note": BREAK_NOTE, "drop_invitation": BOOL, "replacement_track_id": STR,
+                "break_note": BREAK_NOTE, "drop_invitation": BOOL, "drop_track": BOOL, "replacement_track_id": STR,
                 "allow_station_music": ALLOW_STATION_MUSIC},
                ("script_id", "revision", "text", "consent")),
     ),
@@ -2252,6 +2256,7 @@ class RadioWorker:
                     break_note=break_note,
                     allow_station_music=allow_station_music,
                     drop_invitation=require_bool(args.get("drop_invitation", False), "drop_invitation"),
+                    drop_track=require_bool(args.get("drop_track", False), "drop_track"),
                     drop_listen_for=require_bool(args.get("drop_listen_for", False), "drop_listen_for"),
                     replacement_track_id=require_str(args["replacement_track_id"], "replacement_track_id")
                     if "replacement_track_id" in args else None,

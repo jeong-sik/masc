@@ -2286,6 +2286,18 @@ authorize a review. No editor name or group membership belongs in station data.
    send `drop_listen_for=true` and omit `listen_for`. Even a cue-only edit
    requires the full spoken text, fresh consent and approval of the new
    revision. The recording stays the same and history retains the old cue.
+   To keep talking without a presenter pick, the editor requests `revise`.
+   The author sends `radio_script_revise` for the same ID and revision with
+   `drop_track=true`, the full text and fresh consent. Omit music options.
+   Even if the words already fit, renew consent. The new revision keeps
+   its place in review and releases the song reservation. The recording,
+   listening cue, break note and permission for a station substitute stay
+   on the previous version. Only fresh approval can queue the speech.
+   Listener requests and `reselect` decisions keep their original rules.
+   An identical pending speech submission returns its existing receipt.
+   If a separate draft already contains the proposed story, check both IDs.
+   The author can withdraw the redundant draft with `radio_script_cancel`
+   before revising the original, or give the two turns distinct wording.
 5. Approval commits the exact wording, track and playout references in one
    transaction. The air engine rechecks programme, recording and request at
    the front of the queue, including after a restart. The panel invitation

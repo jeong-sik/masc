@@ -1551,6 +1551,165 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         hit = await self.call("host-a", "radio_search", channel="main", query=self.track["id"])
         self.assertEqual(hit["tracks"][0]["airplay"]["starts"], 1)
 
+    async def test_drop_track_keeps_the_place_and_revision_of_a_reviewed_story(self):
+        self.next_song_policy(daily=True)
+        text = "문을 등지고 있으면 발소리에 매번 일어날 것 같아요."
+        ref = await self.draft(text=text, listen_for="첫 피아노 소리", break_note="다음 곡을 제안합니다.",
+                               allow_station_music=True)
+        old = self.event(ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback="곡을 빼고 이 대목을 더 듣고 싶어요.")
+        # An identical second submission would be stuck behind this rewrite.
+        duplicate = await self.call("host-a", "radio_speak", channel="main", text=text,
+                                    consent=True, rejected=True)
+        self.assertIn("drop_track", str(duplicate))
+        other = await self.draft(track_id=None, text="셔터가 올라가는 소리는 어떤가요?")
+        self.assertIsNone(self.event(other))
+        change = await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True, drop_track=True)
+        self.assertEqual((change["script_id"], change["revision"], change["state"]), (ref["script_id"], 2, "in_review"))
+        self.assertIsNone(change["track_id"])
+        self.assertTrue(change["next_for_review"])
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNone(self.store.next_queued())
+        current = {**ref, "revision": 2}
+        await self.call(EDITOR, "radio_script_review", grant=old, **current, decision="approve", rejected=True)
+        seen = await self.call(EDITOR, "radio_scripts", grant=self.event(current))
+        revised, prior = seen["history"]
+        self.assertEqual(prior["decision"], "revise")
+        self.assertEqual(prior["copy"]["recording"]["id"], self.track["id"])
+        self.assertTrue(prior["copy"]["allow_station_music"])
+        self.assertEqual(prior["copy"]["listen_for"], "첫 피아노 소리")
+        self.assertEqual(revised["copy"]["text"], text)
+        for field in ("track_id", "recording", "listen_for"):
+            self.assertIsNone(revised["copy"][field])
+        for field in ("break_note", "allow_station_music"):
+            self.assertIn(field, prior["copy"])
+            self.assertNotIn(field, revised["copy"])
+        for field in ("song_reservation", "auto_sources", "airplay", "allow_station_music"):
+            self.assertNotIn(field, seen)
+        self.assertIsNone(self.event(other))
+        queued = await self.review(EDITOR, **current, decision="approve")
+        self.assertIsNotNone(queued["voice_segment_id"])
+        self.assertIsNone(queued["track_segment_id"])
+        self.assertIsNotNone(self.event(other))
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["text"], text)
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_drop_track_requires_the_author_consent_a_song_and_a_regular_rewrite(self):
+        text = "문이 열리기 전 잠깐 앉아 봅니다."
+        ref = await self.draft()
+        args = {**ref, "text": text, "consent": True, "drop_track": True}
+        await self.call("host-a", "radio_script_revise", **args, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        for actor in (EDITOR, "host-b", None):
+            await self.call(actor, "radio_script_revise", **args, rejected=True)
+        for extra in ({"consent": False}, {"revision": 2}, {"drop_track": "true"}, {"drop_track": 1},
+                      {"replacement_track_id": self.track["id"]}, {"allow_station_music": True},
+                      {"listen_for": "첫 소리"}, {"break_note": "잘 어울려요."}, {"drop_invitation": True}):
+            with self.subTest(extra=extra):
+                await self.call("host-a", "radio_script_revise", **{**args, **extra}, rejected=True)
+        self.assertTrue(self.air.scripts.next_song_reserved("main"))
+        await self.call("host-a", "radio_script_revise", **args)
+        await self.call("host-a", "radio_script_revise", **args, rejected=True)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **{**args, "revision": 2}, rejected=True)
+
+    async def test_drop_track_preserves_a_request_and_a_reselect_decision(self):
+        self.next_song_policy(daily=True)
+        request = self.request()
+        for who, verdict in ((request, "revise"), (None, "reselect")):
+            extra = {"request_id": who} if who else {}
+            ref = await self.draft(**extra)
+            await self.review(EDITOR, **ref, decision=verdict, feedback=NOTE)
+            await self.call("host-a", "radio_script_revise", **ref, text="이번에는 이야기만 할까요?",
+                            drop_track=True, consent=True, rejected=True)
+            info = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+            self.assertEqual(info["track_id"], self.track["id"])
+            self.assertEqual(info["revision"], 1)
+            self.assertEqual(info["history"][0]["decision"], verdict)
+            self.assertEqual(info["history"][0]["copy"]["request_id"], who)
+            await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertEqual(self.store.get_listener_request(request)["status"], RequestStatus.PENDING)
+
+    async def test_drop_track_keeps_the_panel_invitation_and_the_latest_words(self):
+        ref = await self.draft(text="복도에서 들리는 건 어떤 소리예요?", ask_guest="guest-c",
+                               question="복도에서 들은 소리", listen_for="도입부")
+        await self.review(EDITOR, **ref, decision="revise", feedback="대답을 기다려 봐요.")
+        text = "복도에서 그 소리가 멎었을 때 기분이 어땠나요?"
+        await self.call("host-a", "radio_script_revise", **ref, drop_track=True, text=text, consent=True)
+        updated = {**ref, "revision": 2}
+        seen = await self.call(EDITOR, "radio_scripts", grant=self.event(updated))
+        new, old = [item["copy"] for item in seen["history"]]
+        for key in ("ask_guest", "question", "thread_id"):
+            self.assertEqual(new[key], old[key])
+        self.assertEqual(new["ask_guest"], "guest-c")
+        self.assertIsNone(new["track_id"])
+        item = await self.review(EDITOR, **updated, decision="approve", feedback="복도 소리가 멎은 장면입니다.")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["text"], text)
+        self.assertIsNone(item["track_segment_id"])
+        self.assertEqual(self.store.question_for_segment(item["voice_segment_id"])["guest"], "guest-c")
+
+    async def test_drop_track_default_rewrite_keeps_song_cue_and_permission(self):
+        ref = await self.draft(listen_for="마지막 화음", allow_station_music=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True, drop_track=False)
+        revised = {**ref, "revision": 2}
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(revised))
+        new, old = [item["copy"] for item in detail["history"]]
+        self.assertEqual(new, {**old, "text": REVISION})
+
+    async def test_story_retry_keeps_its_receipt_behind_a_song_rewrite(self):
+        text = "The streets were quiet when I opened the window."
+        pick = await self.draft(text=text)
+        story = await self.draft(text=text, track_id=None)
+        self.assertNotEqual(pick["script_id"], story["script_id"])
+        await self.review(EDITOR, **pick, decision="revise", feedback=NOTE)
+        self.assertEqual(await self.draft(text=text, track_id=None), story)
+        self.assertIsNone(self.event(story))
+        await self.call("host-a", "radio_script_cancel", **pick)
+        self.assertIsNotNone(self.event(story))
+
+    async def test_drop_track_reuses_a_live_story_receipt_and_does_not_cancel_its_sibling(self):
+        original = await self.draft()
+        await self.review(EDITOR, **original, decision="revise", feedback="지금은 노래 없이 조금 더 해봐요.")
+        story = "문을 열기 전에 제가 고른 의자를 살짝 돌려 봤어요."
+        sibling = await self.draft(text=story, track_id=None)
+        args = {**original, "text": story, "consent": True, "drop_track": True}
+        error = await self.call("host-a", "radio_script_revise", **args, rejected=True)
+        self.assertIn("radio_script_cancel", str(error))
+        draft = await self.call("host-a", "radio_scripts", script_id=sibling["script_id"])
+        self.assertEqual(draft["state"], "in_review")
+        self.assertIsNone(self.event(sibling))
+        self.assertEqual(self.air.scripts.pending_host_script("main", "host-a", self.now)["revision"], 1)
+        await self.call("host-a", "radio_script_cancel", **sibling)
+        changed = await self.call("host-a", "radio_script_revise", **args)
+        retry = await self.draft(text=story, track_id=None)
+        self.assertEqual(retry, {"script_id": original["script_id"], "revision": 2})
+        self.assertEqual(retry["script_id"], changed["script_id"])
+        another = await self.draft(text=story, track_id=None, ask_guest="guest-c")
+        self.assertNotEqual(another["script_id"], retry["script_id"])
+        self.assertIsNone(self.event(another))
+        await self.review(EDITOR, **retry, decision="approve")
+        self.assertIsNotNone(self.event(another))
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_drop_track_cannot_duplicate_another_draft_on_a_later_rewrite(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback="문을 여는 이야기만 해주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, text="문이 열렸어요.", consent=True, drop_track=True)
+        text = "문틈으로 들어오는 빛을 보세요."
+        other = await self.draft(track_id=None, text=text)
+        next_ref = {**ref, "revision": 2}
+        await self.review(EDITOR, **next_ref, decision="revise", feedback="열리던 순간을 덧붙여 주세요.")
+        await self.call("host-a", "radio_script_revise", **next_ref, text=text, consent=True, rejected=True)
+        self.assertIsNone(self.event(other))
+        await self.call("host-a", "radio_script_revise", **next_ref,
+                        text="바닥에 길쭉한 빛이 닿았어요.", consent=True)
+        self.assertIsNotNone(self.event({**ref, "revision": 3}))
+
     async def test_requested_song_cannot_be_reselected(self):
         other = self.next_song_policy(daily=True)
         rid = self.request()

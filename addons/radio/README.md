@@ -752,6 +752,14 @@ During music with a ready line, `next_cue_at` is the earlier of track end
 and the handover cue, in Unix seconds. Otherwise it is null. A listener
 request, guest question or change of programme can change this snapshot.
 
+While the presenter is speaking alone, an empty queue can trigger one
+`radio_break_due` with reason `prepare_script`. Read `channel.now_playing`
+to distinguish it from a music cue. A new draft, a change of presenter or
+the end of that line retires the unsent cue. It skips track introductions,
+listener replies, panel turns, newsroom and relief segments, and handover.
+It neither starts a relief timer nor changes song reservations, consent or
+script review. Only the station keeps the source segment ID.
+
 `channel.pending_request_count` includes older requests that still need attention.
 `next_break.request_holds_fill` follows the station's actual wait window, including
 replies in progress or queued. The `listener_request` cue is for an outstanding

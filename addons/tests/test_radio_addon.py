@@ -1815,6 +1815,7 @@ id = "cinema" """))
              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=FakeCurl()):
             for context, expected in [
                 ({}, {}),
+                ({"voice_segment_id": "private", "text": "private", "speaker": "private"}, {}),
                 ({"prepare_panel": "private", "check_requests": 1}, {}),
                 ({"prepare_panel": True}, {"prepare_panel": True}),
                 ({"check_requests": True, "request_id": "private"}, {"check_requests": True}),

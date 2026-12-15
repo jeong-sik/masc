@@ -700,7 +700,10 @@ class AirEngine:
             if (payload.get("host") != host or payload.get("slot_start", start) != start
                     or payload.get("slot_end", end) != end):
                 return False
-            if kind == SignalKind.BREAK_REMINDER and payload.get("reason") == "station_fill":
+            if kind == SignalKind.BREAK_DUE and "voice_segment_id" in payload:
+                if not self.signal_current(sig, payload, now, include_paused=True):
+                    return False
+            elif kind == SignalKind.BREAK_REMINDER and payload.get("reason") == "station_fill":
                 current = self.signal_current(sig, payload, now)
                 if current is not True:
                     return current
@@ -880,6 +883,12 @@ class AirEngine:
             return False
         if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
             return True
+        if "voice_segment_id" in payload:
+            cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
+            return bool(kind == SignalKind.BREAK_DUE and payload.get("reason") == "prepare_script"
+                        and cur and cur["id"] == payload["voice_segment_id"] and cur["started_at"] <= sig["created_at"]
+                        and payload.get("programme_key") == cur["programme_key"]
+                        and self._solo_followup_due(ch, host, row, cur, now, end))
         if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
             cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
@@ -2049,6 +2058,20 @@ class AirEngine:
     def uses_station_breaks(self) -> bool:
         return self.breaks is not None or self.breaks_error
 
+    def _solo_followup_due(self, ch: ChannelConfig, host: str, shift: dict | None,
+                           line: dict, now: float, end: int) -> bool:
+        """The presenter can prepare another live line while this one is still audible."""
+        if (not shift or shift["host"] != host or shift["status"] != ShiftStatus.ON_AIR
+                or line["kind"] != SegmentKind.VOICE or line["speaker"] != host
+                or line["is_panel"] or line["is_fill"] or line["thread_id"] or not playing_at(line, now)
+                or (ch.shows and line["ends_at"] >= end - HANDOVER_SECONDS)):
+            return False
+        if (self.store.next_queued(ch.id) or self.scripts.pending_host_script(ch.id, host, now)
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+                or self._has_live_question(ch.id, now) or self.listener_has_priority(ch, now, for_fill=True)):
+            return False
+        return self.store.standalone_voice(line["id"])
+
     def next_break(self, ch: ChannelConfig, now: float, *, include_paused: bool = False) -> dict:
         """The next host line belongs to this occurrence and must already be playable.
 
@@ -2936,6 +2959,20 @@ class AirEngine:
         # Resolve coverage first. A track that starts on this tick has the
         # same cue and delivery ID as one already playing on the next tick.
         lead = self.adaptive_pre_break_seconds(active_host, st)
+
+        # The presenter is already speaking. A preparation cue must not
+        # start a missed-break timer, count as a reply or summon relief.
+        if (cur and cur["kind"] == SegmentKind.VOICE and active_host
+                and not (has_queued or has_open_panel or panel_just_closed)):
+            bkey = f"prepare-voice:{ch.id}:{key}:{cur['id']}"
+            if (self._last_break_key.get(ch.id) != bkey
+                    and self._solo_followup_due(ch, active_host, shift_row, cur, now, slot_end)):
+                self.store.prepare_during_voice(
+                    binding=self._host_binding(active_host), key=bkey, now=now,
+                    payload={**break_context, "reason": "prepare_script", "voice_segment_id": cur["id"],
+                             "tools": ["radio_status", "radio_speak"]},
+                )
+                self._last_break_key[ch.id] = bkey
 
         if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
                 and (not ch.shows or cur["ends_at"] < slot_end)

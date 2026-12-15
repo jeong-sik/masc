@@ -141,6 +141,29 @@ class NewsCorrectionTests(NewsDeskCase):
         self.assertEqual(self.store.get_newsroom_item(self.item), before)
         self.assertEqual(self.store.current_segment("main")["id"], queued["id"])
 
+    async def test_corrected_aircheck_leaves_the_daily_notes_without_rewriting_history(self):
+        self.cross_post()
+        await self.queue_behind_presenter()
+        self.clock.advance(8)
+        await self.air.tick()
+        self.clock.advance(8)
+        await self.air.tick()
+        before = self.store.get_newsroom_item(self.item)
+
+        async def notes():
+            result = await self.call("host-a", "radio_status", {"channel": "main", "discussion": True})
+            return result["structuredContent"]["channel"]["today"]
+
+        await self.refresh("New edition 1", culture="New   edition 1")
+        self.assertEqual((await notes())["bulletin"]["url"], before["source"]["url"])
+        update = await self.refresh("New edition 1", culture="Concert postponed")
+        self.assertNotIn("bulletin", await notes())
+        self.assertFalse(update["leads"])
+        self.assertEqual(self.store.get_newsroom_item(self.item), before)
+        # A late copy of the old headline cannot restore its reuse.
+        await self.refresh("New edition 1")
+        self.assertNotIn("bulletin", await notes())
+
     async def test_spacing_change_is_not_a_new_edition(self):
         self.assertFalse((await self.call())["isError"])
         repeated = await self.refresh("New  edition 1")

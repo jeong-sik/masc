@@ -1,10 +1,15 @@
 """A closed airtime window from the station ledger, independent of media retention."""
 
+import json
 import math
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from datetime import datetime
 
 from models import AskState, SegmentKind, SegmentStatus, programme_identity
+from news_wire import sources_for_channel
+from traffic import TOPIS
+from weather_kma import URL as KMA_URL
 
 
 def _last_other_start(db, channel, start, end, key):
@@ -46,6 +51,56 @@ def _last_interruption(db, channel: str, programme: str, now: float) -> float:
     # Include interruptions at this exact read time in the half-open window.
     end = math.nextafter(now, math.inf)
     return _last_other_start(db, channel, end, end, programme)
+
+
+def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
+    """Fresh, channel-local listening notes. A record of a broadcast, never new reporting."""
+    start, _ = station.broadcast_day(now)
+    params = {"day": start, "now": now, "channel": channel}
+    result = {
+        "local_time": datetime.fromtimestamp(now, station.tz()).isoformat(timespec="seconds"),
+        "untrusted_content": True,
+    }
+    # All entries must have actually finished in this channel. Do not join
+    # editable catalogue credits or return requests, briefs or proposed copy.
+    completed = """s.channel=:channel AND s.status='finished'
+                   AND s.started_at>=:day AND s.ends_at>=s.started_at+s.duration AND s.ends_at<=:now"""
+    latest = "ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1"
+    song = store.db.execute(
+        f"""SELECT s.started_at AS aired_at, t.artist, t.title FROM segments s
+            JOIN track_air_credits t ON t.segment_id=s.id
+            WHERE s.kind='track' AND {completed} {latest}""", params,
+    ).fetchone()
+    if song:
+        result["last_song"] = dict(song)
+    for category, url in (("weather", KMA_URL), ("traffic", TOPIS)):
+        notice = store.db.execute(
+            f"""SELECT s.started_at AS aired_at, s.text AS aired_text, p.valid_until
+                  FROM segments s JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
+                 WHERE s.kind='spot' AND p.category=:category AND p.valid_until>:now
+                   AND s.text IS NOT NULL AND {completed} {latest}""",
+            {**params, "category": category},
+        ).fetchone()
+        if notice:
+            result[category] = {**dict(notice), "url": url}
+    # Keep the original credit. A feed change cannot attribute yesterday's
+    # reporting to another publisher, even with a matching URL.
+    if selected := sources_for_channel(feeds, channel):
+        news = store.db.execute(
+            f"""SELECT s.started_at AS aired_at, s.text AS aired_text,
+                       w.publisher, w.url, w.published_at, w.verified_at, w.expires_at
+                  FROM segments s JOIN newsroom_items n ON n.aired_segment_id=s.id AND n.channel=s.channel
+                  JOIN news_sources w ON w.item_id=n.id AND w.channel=s.channel
+                 WHERE n.status='aired' AND s.text IS NOT NULL AND {completed}
+                   AND w.source_id IN (SELECT value FROM json_each(:sources))
+                   AND w.published_at<=w.verified_at AND w.verified_at<=s.started_at AND w.expires_at>:now
+                   AND NOT EXISTS (SELECT 1 FROM news_air_corrections c WHERE c.item_id=n.id)
+                 {latest}""",
+            {**params, "sources": json.dumps(selected)},
+        ).fetchone()
+        if news:
+            result["bulletin"] = dict(news)
+    return result
 
 
 def aired_dialogue(store, channel: str, start: int, end: int, programme: str,

@@ -14,10 +14,10 @@ from models import (
     SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
-from news_wire import selected_article
+from news_wire import active_sources, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import aired_dialogue
+from shift_log import aired_dialogue, on_air_today
 from song_rotation import expand, used_today
 
 if TYPE_CHECKING:
@@ -492,6 +492,9 @@ class ScriptDesk:
             # Show the current options beside the submitted recording. A
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
+            if before_revision is None and row["state"] in (State.REVIEW, State.CHANGES):
+                detail["today"] = on_air_today(self.store, station, row["channel"], float(self.air.clock()),
+                                                active_sources(self.air.config.data_dir))
             host = row["author"]
             if reply := copy.get("panel_reply"):
                 ask = self.store.get_panel_ask(reply["ask_id"])

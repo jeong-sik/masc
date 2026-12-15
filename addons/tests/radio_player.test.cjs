@@ -8316,8 +8316,15 @@ test("a new speech-only offer preserves audible Auto playback on the same origin
     await flush();
     assert.deepEqual(events, before, provider);
     assert.equal(r.audio.plays.length, 0, provider);
+    // The relay carries the original and the clock without offering any files.
+    r.advance(1);
+    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: 4 } });
+    await flush();
+    assert.deepEqual(events, before, provider);
+    assert.equal(r.audio.plays.length, 0, provider);
     const other = provider === "spotify" ? spotify("B") : soundCloud("second");
-    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 4, track: other.playing.track, ...offer } });
+    r.advance(1);
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 5, track: other.playing.track, ...offer } });
     await flush();
     assert.ok(events.some(([event]) => event === "pause"), provider);
     assert.equal(r.audio.plays.length, 1, provider);

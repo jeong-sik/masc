@@ -403,10 +403,10 @@
       // before the substitution. Never fall through to a login card in Auto.
       const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
         .filter(item => !unavailable.has(item.key));
-      // A speech offer can appear mid-song. An official embed already
-      // playing this recording needs no login probe or new player.
-      if (preferred === "auto" && !pendingSelection && ready.playingRoute && !ready.continuity
-          && seg.station_fallback === null && Array.isArray(seg.station_promos)) {
+      // A speech offer can appear mid-song and disappear on the relay.
+      // Preserve only the exact original the player is already hearing.
+      const speechOnly = seg.station_fallback === null && Array.isArray(seg.station_promos);
+      if (preferred === "auto" && !pendingSelection && ready.playingRoute && (speechOnly || ready.continuity)) {
         const playing = originals.find(item => !item.connected && item.key === ready.playingRoute);
         if (playing && !unavailable.has(playing.key)) available.unshift(playing);
       }

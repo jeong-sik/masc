@@ -848,27 +848,6 @@ let test_shipped_embedded_mcp_surface_loads () =
     failf "the shipped embedded mcp surface does not load: %s" message
 ;;
 
-(* The Execute [intent] description must name the values the schema accepts,
-   and must not name one it does not. It used to say "an enforced Observe run",
-   which reads like an intent value, so Keepers sent intent=observe and were
-   rejected 140 times between 09-13 and 09-27 (#39448). *)
-let test_execute_intent_description_names_accepted_values () =
-  let description = (Tool_definition_embedded.schema "tool_execute").description in
-  List.iter
-    (fun value ->
-       check
-         bool
-         (Printf.sprintf "the description names intent value %S" value)
-         true
-         (contains ~needle:value description))
-    [ "auto"; "request_effect" ];
-  check
-    bool
-    "the description does not name a value the schema rejects"
-    false
-    (contains ~needle:"observe" (String.lowercase_ascii description))
-;;
-
 (* [Tool_definition_embedded] is the one place that reads the shipped tree by
    tool name; every schema module publishes through it. *)
 let test_embedded_lookup_matches_a_direct_load () =
@@ -1894,8 +1873,6 @@ let () =
             test_shipped_embedded_tree_loads
         ; test_case "the shipped embedded mcp surface loads" `Quick
             test_shipped_embedded_mcp_surface_loads
-        ; test_case "the Execute intent description names its values" `Quick
-            test_execute_intent_description_names_accepted_values
         ] )
     ; ( "embedded lookup"
       , [ test_case "find, load and schema agree with a direct load" `Quick

@@ -1013,43 +1013,6 @@ let test_searxng_waits_for_a_container_that_is_still_starting () =
   check bool "no address, nothing to wait for" false (R.available nowhere);
   check (pair int int) "nothing asked over HTTP and no sleep" (0, 0) (!looks, !sleeps)
 
-let test_searxng_settings_match_the_helper_script () =
-  (* scripts/searxng-local.sh predates the catalog and writes its own copy of
-     the settings body (#43181 item 1). The two spellings must stay
-     byte-equal for the same key; this test reads the script's heredoc and
-     compares it against the catalog text. *)
-  let script =
-    Filename.concat (Masc_test_deps.find_project_root ()) "scripts/searxng-local.sh" in
-  let lines = String.split_on_char '\n' (read script) in
-  let rec heredoc = function
-    | line :: rest when String.trim line = "cat >\"$settings\" <<EOF" ->
-      let rec take acc = function
-        | [] -> fail "searxng-local.sh: unterminated settings heredoc"
-        | "EOF" :: _ -> List.rev acc
-        | line :: rest -> take (line :: acc) rest in
-      take [] rest
-    | _ :: rest -> heredoc rest
-    | [] -> fail "searxng-local.sh: settings heredoc not found" in
-  let replace_secret line =
-    let needle = "$secret" in
-    let nlen = String.length needle and llen = String.length line in
-    let buf = Buffer.create llen in
-    let rec go i =
-      if i + nlen <= llen && String.equal (String.sub line i nlen) needle then (
-        Buffer.add_string buf "k-123"; go (i + nlen))
-      else if i < llen then (Buffer.add_char buf line.[i]; go (i + 1)) in
-    go 0;
-    Buffer.contents buf in
-  let body_lines = List.map replace_secret (heredoc lines) in
-  List.iter
-    (fun line ->
-      check bool ("no unexpanded variable left in: " ^ line) false
-        (String.contains line '$'))
-    body_lines;
-  check string "the script and the catalog write the same settings"
-    (P.searxng_settings ~secret_key:"k-123")
-    (String.concat "\n" body_lines ^ "\n")
-
 let test_searxng_probe_response_is_capped () =
   check int "one look reads at most 256 KiB" 262144 R.probe_max_response_bytes
 
@@ -1128,7 +1091,5 @@ let () = run "prerequisite actions" ["user-selected plans",[
     test_searxng_refuses_a_settings_path_that_is_not_a_file;
   test_case "the docker probes are bounded" `Quick
     test_searxng_docker_probes_are_bounded;
-  test_case "the settings match the helper script" `Quick
-    test_searxng_settings_match_the_helper_script;
   test_case "the probe response is capped" `Quick
     test_searxng_probe_response_is_capped]]

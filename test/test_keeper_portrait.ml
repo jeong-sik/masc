@@ -121,9 +121,8 @@ let test_pinned_name () =
   Alcotest.(check bool) "body" true (body_of_name name = expected);
   Alcotest.(check bool) "equipment" true (equipment_of_name name = { bare with hand = Mug; base = Dish Gilt })
 
-(* A roster the size of the live one. Two names are stand-ins: the live
-   Keepers they replace are listed in test/fixtures/concrete-keeper-identities.txt,
-   which OCaml source may not name (test_keeper_toml). *)
+(* A roster the size of the live one. Two names are stand-ins for live
+   Keepers. *)
 let live_keepers =
   [
     "code-reviewer"; "context-reviewer"; "e-masc-the-leader"; "geek-scout"; "glossary-maniac"; "goo-yang-bong";

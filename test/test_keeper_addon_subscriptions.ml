@@ -5,8 +5,7 @@
     run the GraphQL operation, so the caller's Keeper read right and the
     answer's shape are the ones a dashboard gets. *)
 
-(* Not words, so they cannot be a live Keeper's name
-   (test/fixtures/concrete-keeper-identities.txt). *)
+(* Not words, so they cannot be a live Keeper's name. *)
 let first_keeper = "acme-daycare"
 let second_keeper = "acme-nursery"
 

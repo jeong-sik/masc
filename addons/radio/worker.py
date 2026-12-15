@@ -171,7 +171,8 @@ TOOL_SPECS = {
     ),
     "radio_speak": (
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. Optionally invite a panel guest (ask_guest + question, continuing "
-        "a multi-turn dialogue via thread_id without forcing a song) and/or queue a verified track "
+        "a multi-turn dialogue via thread_id). Leave out track_id while asking follow-ups. "
+        "After the guest answers, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "For scripted introductions track_id binds the recording independently of the spoken text. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "

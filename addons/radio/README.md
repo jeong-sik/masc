@@ -1140,11 +1140,18 @@ For a station that plays general notices during empty slots, add
 short handoff. When the host finishes asking a question and there is no
 queued item, active stage cue or programme change, the station can play
 its three-note ID once for about three seconds. A reply that arrives
-during the ID goes through the usual queue at its end. If the guest is
-still unavailable, the station can play a prepared notice or song immediately.
-While the invitation stays open, the station only chooses automatic tracks
-that fit before the next scheduled show. A ready answer or a cued track
-always goes first.
+during the ID goes through the usual queue at its end. A spoken station
+notice can cover a gap. Automatic songs and station originals wait while
+the invitation is live and after the guest speaks, until the presenter
+takes the microphone again. A withdrawal, programme change or channel
+stop releases that turn. A declined or expired invitation returns the
+microphone to the host.
+
+For a conversation, ask without a track. Wait for the guest's decision
+before submitting music. A host who explicitly pairs a track with a
+question is introducing a song and a timely answer plays before it.
+To keep talking, use the same `thread_id` and introduce music in a
+separate closing turn after the final answer.
 
 The chime is off by default and independent of the voice model. FFmpeg
 renders it once on worker startup. There are no additional API calls.

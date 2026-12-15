@@ -2380,7 +2380,7 @@ let test_base_path_hash_relative_input_anchors_to_cwd_not_env_base () =
   Unix.mkdir cwd 0o755;
   Unix.mkdir env_base 0o755;
   let saved_cwd = Sys.getcwd () in
-  with_env "MASC_BASE_PATH" env_base @@ fun () ->
+  Masc_test_deps.with_workspace env_base @@ fun () ->
   Fun.protect
     ~finally:(fun () -> Sys.chdir saved_cwd)
     (fun () ->

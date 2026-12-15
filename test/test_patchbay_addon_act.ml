@@ -300,7 +300,7 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
     write (Filename.concat root ".masc/package.toml") manifest;
     write (Filename.concat directory "composer.toml") (declaration ~enabled:true);
     write (Filename.concat config_root "patches/act-chain.toml") initial_patch;
-    with_env "MASC_BASE_PATH" root (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
     with_env "MASC_CONFIG_DIR" config_root (fun () ->
     with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
       Eio_main.run (fun env ->

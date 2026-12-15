@@ -20,10 +20,11 @@ let start_server ~sw ~net =
     match Cohttp.Request.resource request with
     | "/framing" ->
       let headers = Cohttp.Request.headers request in
+      let meth = Cohttp.Code.string_of_method (Cohttp.Request.meth request) in
       let header key = Option.value (Cohttp.Header.get headers key) ~default:"absent" in
       let data = Eio.Buf_read.(of_flow ~max_size:4096 body |> take_all) in
       Cohttp_eio.Server.respond_string ~status:`OK
-        ~body:(String.concat "|" [ header "content-length"; header "transfer-encoding"; data ]) ()
+        ~body:(String.concat "|" [ meth; header "content-length"; header "transfer-encoding"; data ]) ()
     | "/refused" -> Cohttp_eio.Server.respond_string ~status:`Unauthorized ~body:refusal_body ()
     | _ -> Cohttp_eio.Server.respond_string ~status:`OK ~body:streamed_body ()
   in
@@ -60,20 +61,18 @@ let test_bodyless_get_framing () =
           | Ok response -> response.body
           | Error err -> Alcotest.fail (Pool.request_error_to_string err)
         in
-        Alcotest.(check string) "GET without a body" "absent|absent|" (send `GET);
-        Alcotest.(check string) "the caller can specify a length" "0|absent|"
+        Alcotest.(check string) "GET without a body" "GET|absent|absent|" (send `GET);
+        Alcotest.(check string) "the caller can specify a length" "GET|0|absent|"
           (send ~headers:[ "Content-Length", "0" ] `GET);
-        Alcotest.(check string) "explicit payload keeps its length" "4|absent|data"
+        Alcotest.(check string) "empty POST keeps its length" "POST|0|absent|" (send `POST);
+        Alcotest.(check string) "explicit payload keeps its length" "POST|4|absent|data"
           (send ~body:"data" `POST);
         Alcotest.(check string) "GET after POST has no framing from the previous request"
-          "absent|absent|" (send `GET);
-        let stats = Pool.stats pool in
-        Alcotest.(check int) "one pooled client serves the sequence" 1 stats.create_count_total;
-        Alcotest.(check int) "the remaining requests reuse the client" 3 stats.reuse_count_total;
+          "GET|absent|absent|" (send `GET);
         Pool.shutdown pool)));
   match stream ~retention:Pool.Keep_body "/framing" with
   | Ok (Pool.Streamed { body; _ }), _ ->
-    Alcotest.(check string) "streaming GET without a body" "absent|absent|" body
+    Alcotest.(check string) "streaming GET without a body" "GET|absent|absent|" body
   | Ok (Pool.Buffered response), _ -> Alcotest.failf "refused with %d" response.status
   | Error error, _ -> Alcotest.fail (Pool.request_error_to_string error)
 

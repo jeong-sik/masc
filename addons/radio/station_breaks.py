@@ -17,7 +17,7 @@ import re
 import secrets
 import shutil
 
-from models import TIMED_WINDOW_SECONDS, plain, read_private_file, slug, spoken
+from models import AIR_TICK_SECONDS, TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
@@ -268,30 +268,51 @@ class StationBreaks:
         return preferred if preferred in choices else secrets.choice(choices)
 
     def protect_timed(self, report: StationClip, *, channel: str, now: float, tz, remaining: float | None,
-                      last_slot: float | None, recent_timed: set[str], recent_notices: set[str] | None,
-                      preferred: StationClip | None) -> StationClip:
-        """Keep a short route to a booked spot if the new report would miss its window."""
-        notices = [c for c in self.short if c.rotation.minute is None and c.duration < report.duration
-                   and c.filename not in (recent_notices or ()) and c.rotation.eligible(channel, now, tz, c.duration)]
-        notices.sort(key=lambda c: (c != preferred, c.duration))
-        after = now + report.duration
+                      last_slot: float | None, recent_timed: dict[str, float], recent_notices: set[str] | None,
+                      preferred: StationClip | None) -> StationClip | None:
+        """Preserve an opening for the next booked spot without reserving any clip."""
+        after = now + report.duration + AIR_TICK_SECONDS
+        end = now + remaining if remaining is not None else math.inf
+        # Inspect each spot once per crossed minute, not once per potential
+        # bridge. A rest can also end inside an already open slot.
+        edges = [now, *range((math.floor(now / 60) + 1) * 60, math.floor(after) + 1, 60)]
+        target = None
         for spot in self.short:
             rule = spot.rotation
-            if rule.minute is None or spot.filename in recent_timed:
+            if rule.minute is None:
                 continue
-            late = rule.due_at(after, tz)
-            if (late is not None and rule.eligible(channel, after, tz, spot.duration)
-                    and (remaining is None or report.duration + spot.duration <= remaining)):
+            rested = recent_timed.get(spot.filename, -math.inf) + TIMED_REST_SECONDS
+            for edge in edges:
+                first = max(edge, rested)
+                if first > after:
+                    break
+                slot = rule.due_at(first, tz)
+                if (slot is None or (last_slot is not None and slot <= last_slot)
+                        or first + spot.duration > end or not rule.eligible(channel, first, tz, spot.duration)):
+                    continue
+                if (rule.due_at(after, tz) == slot and after + spot.duration <= end
+                        and rule.eligible(channel, after, tz, spot.duration)):
+                    break
+                if (target is None or first < target[0]) and self.can_supply(spot.filename):
+                    target = first, slot, spot
+                break
+        if target is None:
+            return report
+        first, slot, spot = target
+        # Prefer a single short handoff into the window. If it takes more
+        # than one, take one step and reconsider at the actual next cut.
+        choices = []
+        for notice in self.short:
+            if (notice.rotation.minute is not None or notice.duration >= report.duration
+                    or (recent_notices and notice.filename in recent_notices)
+                    or not notice.rotation.eligible(channel, now, tz, notice.duration)):
                 continue
-            for notice in notices:
-                early = now + notice.duration
-                slot = rule.due_at(early, tz)
-                if (slot is not None and (last_slot is None or slot > last_slot)
-                        and rule.eligible(channel, early, tz, spot.duration)
-                        and (remaining is None or notice.duration + spot.duration <= remaining)
-                        and self.can_supply(spot.filename) and self.available(notice.filename)):
-                    return notice
-        return report
+            at = now + notice.duration
+            if at < first or (spot.rotation.due_at(at, tz) == slot and at + spot.duration <= end
+                              and spot.rotation.eligible(channel, at, tz, spot.duration)):
+                choices.append(notice)
+        choices.sort(key=lambda c: (now + c.duration < first, c != preferred, c.duration))
+        return next((c for c in choices if self.available(c.filename)), None)
 
     def started(self, channel: str, clip: StationClip):
         history = self.recent.setdefault((channel, clip.music_after is not None), [])

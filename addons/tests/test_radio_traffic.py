@@ -172,6 +172,9 @@ name = "Other"
         ready = self.air.breaks.upcoming["main"]
         self.assertNotEqual(plan.segment_id, ready.segment_id)
         self.assertEqual(ready.clip.rotation.kind, "traffic")
+        with patch.object(self.air, "_select_station_break", wraps=self.air._select_station_break) as select:
+            await self.air.tick()
+            self.assertFalse(any(call.args[1].id == "main" for call in select.call_args_list))
         if buffer.available:
             self.assertIsNone(await buffer.read("main", plan.segment_id))
             self.assertTrue(await buffer.read("main", ready.segment_id))
@@ -201,12 +204,12 @@ name = "Other"
         await self.air.tick()
         self.assertNotEqual(self.store.current_segment("main")["id"], plan.segment_id)
 
-    def add_ad(self, window):
-        self.now += 37  # 15:47:50, ten seconds until a spot with a twenty-second window
+    def add_ad(self, window, *, lead=10, hours=0):
+        self.now += 47 - lead  # The next booked minute is 15:48.
         name = "station-scheduled.mp3"
         self.write_audio(name)
         ad = StationClip("ad", "copy", name, 10, None,
-                         Rotation("ad", start=self.now + 10, end=self.now + 10 + window, minute=48))
+                         Rotation("ad", start=self.now + lead - 3600 * hours, end=self.now + lead + window, minute=48))
         self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, ad, *self.air.breaks.music])
 
     async def test_a_long_ad_window_allows_both_the_report_and_the_ad(self):
@@ -231,6 +234,62 @@ name = "Other"
         self.now += 10
         await self.air.tick()
         self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+
+    async def check_two_cuts(self, window, delay):
+        self.add_ad(window, lead=15)
+        await self.prepare()
+        await self.air.tick()
+        for _ in range(2):
+            self.now += 10 + delay
+            await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    async def test_two_cuts_can_still_reach_a_short_window(self):
+        await self.check_two_cuts(17, 0)
+
+    async def test_leave_one_playout_tick_for_the_next_start(self):
+        await self.check_two_cuts(18, 0.1)
+
+    async def test_ad_rest_ends_at_the_upcoming_slot(self):
+        self.add_ad(20, hours=4)
+        now = self.now
+        self.now = now + 10 - 4 * 3600
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+        self.now = now
+        await self.prepare()
+        await self.air.tick()
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), self.now)
+
+    async def test_ad_rest_can_end_inside_a_window_but_never_extend_it(self):
+        self.add_ad(17, lead=15, hours=4)
+        await self.prepare()
+        ad = self.air.breaks.short[-1]
+        for offset, expected in [(3, "bumper"), (20, "traffic")]:
+            prior = self.now + 15 + offset - 4 * 3600
+            with patch.object(self.store, "recent_timed_starts", return_value={ad.filename: prior}):
+                ch = self.air.config.station.channel("main")
+                chosen = self.air._select_station_break(self.air.breaks, ch, self.air.config.station,
+                                                        self.now, self.now + 300, None,
+                                                        programme="test", pending_request=False)
+                self.assertEqual(chosen.rotation.kind, expected)
+
+    async def test_midnight_campaign_uses_the_new_month(self):
+        self.now = datetime(2026, 11, 30, 23, 59, 50, tzinfo=KST).timestamp()
+        await self.prepare()
+        name = "station-midnight.mp3"
+        self.write_audio(name)
+        reel = self.air.breaks
+        for month, expected in [(11, "traffic"), (12, "bumper")]:
+            rule = Rotation("campaign", months=(month,), start=self.now + 10, end=self.now + 30, minute=0)
+            ad = StationClip("midnight", "copy", name, 10, None, rule)
+            with_ad = StationBreaks(self.store.audio_dir, [*reel.short, ad, *reel.music])
+            ch = self.air.config.station.channel("main")
+            chosen = self.air._select_station_break(with_ad, ch, self.air.config.station, self.now,
+                                                    self.now + 300, None, programme="test", pending_request=False)
+            self.assertEqual(chosen.rotation.kind, expected)
 
     async def test_stage_or_panel_pickup_after_demand_avoids_unnecessary_calls(self):
         await self.refresh()

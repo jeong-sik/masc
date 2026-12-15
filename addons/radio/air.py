@@ -2467,6 +2467,13 @@ class AirEngine:
         self._updated_reports.add(channel)
         self.notify_change(channel, reason)
 
+    def _report_current(self, channel: str, plan: PreparedBreak) -> bool:
+        # Desk editions are not part of the static reel. Reading the hint
+        # must not request more reporting or synthesize another edition.
+        if plan.clip.rotation.kind == "weather":
+            return self.weather.fill(self.store, channel, plan.boundary, None) == plan.clip
+        return self.traffic.fill(self.store, channel, plan.boundary, None, request=False) == plan.clip
+
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
@@ -2490,7 +2497,8 @@ class AirEngine:
                 and plan.pending_request == pending and plan.timezone == st.timezone
                 and plan.repeat_break_music == st.repeat_break_music
                 and plan.notice_repeat_seconds == st.notice_repeat_seconds
-                and reel.available(plan.clip.filename)):
+                and (self._report_current(ch.id, plan) if plan.clip.rotation.kind in {"weather", "traffic"}
+                     else reel.available(plan.clip.filename))):
             return
         clip = self._select_station_break(
             reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
@@ -2553,9 +2561,9 @@ class AirEngine:
         if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
-            recent = self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS)
+            recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
             timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
-                                last_slot=last_slot, preferred=preferred, recent_timed=recent)
+                                last_slot=last_slot, preferred=preferred, recent_timed=set(recent))
             if timed:
                 return timed
             # Only offer reports in unclaimed airtime.
@@ -2563,10 +2571,12 @@ class AirEngine:
                 report = (self.weather.fill(self.store, ch.id, now, left)
                           or self.traffic.fill(self.store, ch.id, now, left))
                 if report:
-                    return reel.protect_timed(
+                    protected = reel.protect_timed(
                         report, channel=ch.id, now=now, tz=tz, remaining=left, preferred=preferred,
                         last_slot=last_slot, recent_timed=recent, recent_notices=self._recent_notices(ch, st, now),
                     )
+                    if protected:
+                        return protected
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -4114,12 +4124,7 @@ class AirEngine:
             if ((rotation.minute is not None or rotation.kind in {"weather", "traffic"})
                     and self.listener_has_priority(ch, now)):
                 return None
-            # A listener can ask for an old hint between ticks. Reading a
-            # buffer must never place new demand on a desk.
-            if rotation.kind == "weather" and self.weather.fill(self.store, ch.id, boundary, None) != plan.clip:
-                return None
-            if (rotation.kind == "traffic"
-                    and self.traffic.fill(self.store, ch.id, boundary, None, request=False) != plan.clip):
+            if rotation.kind in {"weather", "traffic"} and not self._report_current(ch.id, plan):
                 return None
             return plan.segment_id, plan.clip.filename
         buffer = self._standby.get(ch.id)

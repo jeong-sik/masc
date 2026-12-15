@@ -1709,10 +1709,14 @@ class RadioStore:
         )}
 
     def recent_timed_clips(self, channel: str, since: float) -> set[str]:
-        return {r[0] for r in self.db.execute(
-            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
-                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>?""", (channel, since),
-        )}
+        return set(self.recent_timed_starts(channel, since))
+
+    def recent_timed_starts(self, channel: str, since: float) -> dict[str, float]:
+        return dict(self.db.execute(
+            """SELECT s.audio_file, max(s.started_at) FROM station_plays p JOIN segments s ON s.id=p.segment_id
+                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>? GROUP BY s.audio_file""",
+            (channel, since),
+        ))
 
     def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
         rows = self.db.execute(

@@ -6,9 +6,9 @@ The list holds two kinds of alert.
 
 - `account_needs_person`: the provider refused the account's credential,
   refused even the smallest request, or the account's configured key cannot
-  be read. It clears when the key can be read and no refusal holds. A
-  refusal holds until a call on the account that started after it is
-  answered.
+  be read. It clears when the key can be read and no refusal holds, or when
+  no runtime uses the account any more. A refusal holds until a call on the
+  account gets an answer after it.
 - `no_callable_candidate`: every candidate that an operator Keeper's walk on
   an assignment may call, spare candidates included, rests until a time its
   provider stated. It clears when a candidate can be called again or when the
@@ -59,8 +59,9 @@ server sees them again. The list does not report them as cleared.
 - `instance_id` names the server process and workspace that answered. A new
   value means the server restarted or the workspace changed. Treat that list
   as new and report what it holds once.
-- The server answers `503` when it cannot tell which running Keepers belong
-  to the operator. Keep the last list you read.
+- The server answers `503` when its authorization records have stopped. It
+  then cannot tell which running Keepers belong to the operator, and that
+  lasts until a restart reads the records again. Keep the last list you read.
 
 ## Watching an unattended install
 
@@ -70,9 +71,9 @@ operator's session ([Sign in](sign-in.md)) and prints what appeared or cleared
 since its last run. Send its output to whatever pages the person on call.
 
 The watcher exits with an error when it cannot read the list, so your
-scheduler reports a failed run. That covers an expired session and a server
-that does not answer. Only a `503` exits quietly: the server cannot tell yet
-which Keepers are the operator's, and the last list stands.
+scheduler reports a failed run, and the last list stands. That covers an
+expired session, a server that does not answer within 30 seconds and a
+`503`. The watcher prints the server's reason with the status.
 
 ```sh
 #!/bin/sh
@@ -85,14 +86,16 @@ SEEN=${SEEN:-${XDG_STATE_HOME:-$HOME/.local/state}/masc-runtime-alerts.json}
 session=$(cat "$BASE/.masc/auth/local-operator.session")
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
-code=$(curl -sS -o "$body" -w '%{http_code}' \
-  -H "Cookie: __Host-masc_session=$session" \
-  "$MASC/api/v1/runtime/alerts")
-case $code in
-  200) ;;
-  503) exit 0 ;; # The last list stands.
-  *) echo "runtime alerts: the server answered $code" >&2; exit 1 ;;
-esac
+# curl reads the session from its standard input: on its command line any
+# user of the host could read it with ps.
+code=$(printf 'header = "Cookie: __Host-masc_session=%s"\n' "$session" |
+  curl -sS --max-time 30 -K - -o "$body" -w '%{http_code}' \
+    "$MASC/api/v1/runtime/alerts")
+if [ "$code" != 200 ]; then
+  reason=$(jq -r '.error // empty' "$body" 2>/dev/null || true)
+  echo "runtime alerts: the server answered $code${reason:+: $reason}" >&2
+  exit 1
+fi
 
 mkdir -p "$(dirname "$SEEN")"
 [ -f "$SEEN" ] || echo '{"instance_id": null, "alerts": []}' > "$SEEN"

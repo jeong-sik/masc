@@ -2124,6 +2124,29 @@ async function bufferingVideo({ starting = false, seek = false, extra = {}, befo
   return { ...r, clip, expire: () => expire(first), expireNext: () => expire() };
 }
 
+test("an automatic reload measures progress from the new request on the same iframe", async () => {
+  const timers = new Set();
+  const r = videoReceiver({ timers: {
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  } });
+  const song = track("live", { video: "A".repeat(11) });
+  r.radio.sync(song);
+  await flush();
+  r.playing(2);
+  r.loaded(1);
+  r.failed();
+  r.radio.sync(song);
+  await flush();
+  assert.deepEqual(r.loads, [2, 2]);
+  r.buffer();
+  r.loaded(0.25);
+  for (const fire of [...timers]) fire();
+  assert.equal(r.radio.youtubePlayback(), "waiting");
+  assert.equal(r.elements.hear.hidden, true);
+  r.radio.stop();
+});
+
 test("buffer progress keeps the selected recording through startup, a seek and mid-song", async () => {
   for (const phase of [{ starting: true }, { seek: true }, {}]) {
     const r = await bufferingVideo(phase);

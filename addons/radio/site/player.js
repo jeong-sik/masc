@@ -1038,7 +1038,9 @@
       try { at = player.getCurrentTime(); } catch (_) { return; }
       if (!Number.isFinite(at)) return;
     }
-    const watch = { player, mySeq, phase, at, loaded: youtubeLoadedFraction(player) };
+    // Before loadVideoById the same iframe can still report the previous attempt.
+    const loaded = phase === "starting" ? 0 : youtubeLoadedFraction(player);
+    const watch = { player, mySeq, phase, at, loaded };
     ytBufferWatch = watch;
     watch.timer = window.setTimeout(() => {
       if (ytBufferWatch !== watch) return;

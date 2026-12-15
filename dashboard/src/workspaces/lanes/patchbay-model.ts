@@ -171,6 +171,7 @@ export type PatchbayModuleKind =
   | 'ADDON'
   | 'TOOL'
   | 'UTILITY'
+  | 'WALK'
 
 /** How the server routes a cable between two cards: on to a later stage,
  *  between two cards of one stage, or back to an earlier stage. */
@@ -207,6 +208,16 @@ export interface PatchbayRackLayout {
   readonly cables: readonly PatchbayRoutedCable[]
 }
 
+/** A walk the patch declares: one `[[walks]]` table. No walk runs yet. */
+export interface PatchbayWalk {
+  readonly id: string
+  /** The Operator Keeper whose persona and runtime the walk borrows. */
+  readonly keeper: string
+  /** Tool names, in the order declared. */
+  readonly tools: readonly string[]
+  readonly instructions: string
+}
+
 export interface PatchbayPatch {
   readonly id: string
   readonly name: string
@@ -233,6 +244,8 @@ export interface PatchbayPatch {
   readonly selfRunningLoop?: readonly PatchbayLoopStep[] | null
   readonly toml: string
   readonly utilities: readonly PatchbayUtility[]
+  /** `[[walks]]` as stored, in the order declared. */
+  readonly walks: readonly PatchbayWalk[]
   readonly cables: readonly PatchbayCable[]
 }
 
@@ -1373,6 +1386,17 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     }
   }
 
+  // The editor does not edit walks, so it writes back what it read: a save
+  // that left them out would drop them from the file.
+  for (const walk of patch.walks) {
+    lines.push('')
+    lines.push('[[walks]]')
+    lines.push(`id = ${quoteTomlString(walk.id)}`)
+    lines.push(`keeper = ${quoteTomlString(walk.keeper)}`)
+    lines.push(`tools = ${renderTomlStringArray(walk.tools)}`)
+    lines.push(`instructions = ${quoteTomlString(walk.instructions)}`)
+  }
+
   for (const cable of patch.cables) {
     lines.push('')
     lines.push('[[cables]]')
@@ -1951,6 +1975,7 @@ export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
     archetype: null,
     cover: null,
     toml: '',
+    walks: [],
     utilities: [],
     cables: [],
   }

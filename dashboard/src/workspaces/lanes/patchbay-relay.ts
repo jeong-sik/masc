@@ -264,6 +264,12 @@ const patchbayRelayPatchFragment = graphql`
         whenFilter
       }
     }
+    walks {
+      id
+      keeper
+      tools
+      instructions
+    }
     cables {
       id
       fromJack
@@ -628,6 +634,7 @@ function mapModuleKind(raw: string): PatchbayModuleKind {
     case 'ADDON':
     case 'TOOL':
     case 'UTILITY':
+    case 'WALK':
       return raw
     default:
       throw new Error(`Unknown PatchbayModuleKind: ${raw}`)
@@ -807,6 +814,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
           })),
     toml: p.toml,
     utilities,
+    walks: p.walks.map((w) => ({ id: w.id, keeper: w.keeper, tools: [...w.tools], instructions: w.instructions })),
     cables,
   }
 }

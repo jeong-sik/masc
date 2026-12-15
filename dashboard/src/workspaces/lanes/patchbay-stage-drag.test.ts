@@ -95,6 +95,7 @@ const PATCH: PatchbayPatch = (() => {
     archetype: null,
     cover: null,
     toml: '',
+    walks: [],
     utilities: [],
     cables: CABLES,
     layout: LAYOUT,

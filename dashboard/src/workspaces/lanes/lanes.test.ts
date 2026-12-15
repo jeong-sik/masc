@@ -269,6 +269,7 @@ function patchOf(id: string, over: Partial<PatchbayPatch> = {}): PatchbayPatch {
     operatorAuthority: false,
     archetype: null,
     toml: '',
+    walks: [],
     utilities: [],
     cables: [],
     ...over,
@@ -759,6 +760,7 @@ function relayPatch(
     },
     toml: `[patch]\nname = "${name}"\n`,
     utilities: [],
+    walks: [],
     cables: (over.cables ?? []).map((cable, i) => ({
       id: `c-${i}`,
       fromJack: cable.from,

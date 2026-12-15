@@ -35,6 +35,7 @@ const HANDOFF: PatchbayPatch = {
   operatorAuthority: false,
   archetype: null,
   toml: '',
+  walks: [],
   utilities: [],
   cables: [
     cable('ab', 'keeper:k-0.out.task_submitted', 'group:crew.in.dispatch_one'),

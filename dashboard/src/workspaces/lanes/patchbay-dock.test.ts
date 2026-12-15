@@ -132,7 +132,7 @@ describe('decodeDockOutcome', () => {
       value: { kind: 'invalid_draft', reason: 'missing [patch]' },
     })
     const readPatch = vi.fn(() => ({
-      id: 'draft', name: 'draft', description: '', enabled: true, operatorAuthority: false, toml: '', utilities: [], cables: [],
+      id: 'draft', name: 'draft', description: '', enabled: true, operatorAuthority: false, toml: '', utilities: [], walks: [], cables: [],
     }))
     const patchRef = { ' $fragmentSpreads': {} } as Extract<DockPayload, { readonly __typename: 'PatchbayDocked' }>['patch']
     const docked = decodeDockOutcome({ __typename: 'PatchbayDocked', patch: patchRef, focusModule: null }, readPatch)
@@ -250,6 +250,7 @@ describe('defaultPatchbayTransport dock queries', () => {
           },
           toml: '[patch]\nname = "Draft"\n',
           utilities: [],
+          walks: [],
           cables: [
             {
               id: 'c-1',

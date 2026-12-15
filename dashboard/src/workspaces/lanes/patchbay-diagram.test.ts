@@ -220,7 +220,7 @@ describe('patchDiagram', () => {
       ['domain:verifier', 'VERIFIER', '[('], ['domain:board', 'BOARD', '[('], ['goal:x', 'GOAL', '[('],
       ['schedule:s', 'SCHEDULE', '[('], ['tool:t', 'TOOL', '["'], ['addon:r/i', 'ADDON', '["'],
       ['fusion:f', 'FUSION', '{{'], ['utility:gate', 'UTILITY', '{"'], ['utility:switch', 'UTILITY', '{"'],
-      ['utility:seat', 'UTILITY', '{{'],
+      ['utility:seat', 'UTILITY', '{{'], ['walk:w', 'WALK', '[/'],
     ]
     const kindUtilities: readonly PatchbayUtility[] = [
       { id: 'gate', kind: 'GATE', gate: 'approval_clear', branches: [] },

@@ -23,6 +23,7 @@ function patchOf(id: string, cables: readonly PatchbayCable[], layout: PatchbayR
     archetype: null,
     cover: null,
     toml: '',
+    walks: [],
     utilities: [],
     cables,
     layout,

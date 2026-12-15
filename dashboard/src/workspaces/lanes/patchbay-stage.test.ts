@@ -71,6 +71,7 @@ function patchOf(id: string, cables: readonly PatchbayCable[], layout?: Patchbay
     archetype: null,
     cover: null,
     toml: '',
+    walks: [],
     utilities: [],
     cables,
     ...(layout === undefined ? {} : { layout }),
@@ -139,6 +140,7 @@ describe('stageCardName', () => {
     expect(stageCardName({ address: 'domain:tasks', kind: 'TASKS' }, groups, utilities)).toEqual({ title: '작업 전체', sub: null })
     expect(stageCardName({ address: 'domain:goals', kind: 'GOAL' }, groups, utilities)).toEqual({ title: '목표 전체', sub: null })
     expect(stageCardName({ address: 'goal:g-1', kind: 'GOAL' }, groups, utilities)).toEqual({ title: 'g-1', sub: null })
+    expect(stageCardName({ address: 'walk:imp-guest', kind: 'WALK' }, groups, utilities)).toEqual({ title: 'imp-guest', sub: null })
   })
 
   it('keeps the id beside a name that is not the id', () => {

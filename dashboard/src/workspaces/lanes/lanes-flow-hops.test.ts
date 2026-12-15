@@ -311,6 +311,7 @@ function patchOf(over: Partial<PatchbayPatch>): PatchbayPatch {
     operatorAuthority: false,
     archetype: null,
     toml: '',
+    walks: [],
     utilities: [],
     cables: [],
     ...over,

@@ -86,6 +86,7 @@ const snapshotWithWebhook: PatchbaySnapshot = {
     operatorAuthority: true,
     toml: '[patch]\nname = "Webhook Flow"\nenabled = true\noperator_authority = true\n',
     cables: [],
+    walks: [],
     utilities: [],
   }],
   groups: [],

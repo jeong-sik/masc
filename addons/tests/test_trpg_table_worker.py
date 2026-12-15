@@ -268,10 +268,11 @@ class OverStdio(unittest.TestCase):
         seen = self.seen("trpg-kiri", "trpg_table", {})
         self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"], seen["scene"]["prompt"]),
                          (True, False, 1, "무엇을 합니까"))
-        turned = self.seen("trpg-kiri", "trpg_turn", {"intent": "자물쇠를 뜯어본다", "ability": "dex"})
+        turned = self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
         you, (declaration,) = turned["you"], turned["declarations"]
         self.assertEqual((turned["at_the_table"], you["seat"], you["declared"], turned["your_turn"]),
                          (True, "trpg-kiri", True, False))
+        self.assertEqual(turned["party"], [you])
         modifier = (you["abilities"]["dex"] - 10) // 2
         self.assertEqual((declaration["die"] is not None, declaration["total"], declaration["success"]),
                          (True, declaration["die"] + modifier, declaration["die"] + modifier >= 12))
@@ -282,29 +283,48 @@ class OverStdio(unittest.TestCase):
         self.assertEqual([row["subject_id"].rsplit("/", 1)[-1] for row in
                           self.worker.lanes(observed)["trpg/characters"]], ["trpg-kiri"])
         self.assertEqual([member["seat"] for member in self.seen("trpg-kiri", "trpg_table", {})["party"]], ["trpg-kiri"])
-        again = self.worker.keeper("trpg-kiri", "trpg_turn", {"intent": "다시 찬다", "ability": "dex"})
+        again = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "다시 찬다", "ability": "dex"})
         self.assertEqual((again["isError"], again["structuredContent"], again["_meta"]),
                          (True, {"code": "refused", "message": "trpg-kiri already declared this round"}, REFUSED))
         # The game master closes the round, and the table that was dealt is dealt again after a restart.
-        resolved = self.seen("trpg-gm", "trpg_resolve", {})
+        resolved = self.seen("trpg-gm", "trpg_resolve", {"round": 1})
         self.assertEqual((resolved["round_closed"], resolved["narration_pending"]), (True, True))
         self.worker.close()
         again = Worker(self.state)
         self.addCleanup(again.close)
         self.assertTrue(again.requests()[0]["request_id"].endswith("-2-1"))
         self.assertEqual(again.keeper("trpg-kiri", "trpg_table", {})["structuredContent"]["you"], you)
-        closed = again.keeper("brin", "trpg_turn", {"intent": "문을 찬다", "ability": "str"})
+        closed = again.keeper("brin", "trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "str"})
         self.assertEqual((closed["isError"], closed["structuredContent"]["message"]),
                          (True, "round 1 is closed: declare in the next scene"))
+
+    def test_a_late_keeper_cannot_declare_or_close_the_next_scene(self):
+        self.opened_by_a_keeper()
+        viewed = self.seen("kiri", "trpg_table", {})["round"]
+        self.worker.act("next", {"kind": "resolve", "round": viewed})
+        pending, = self.worker.requests()
+        self.assertTrue(self.worker.deliver(pending["request_id"], {"status": "answered", "output": SCENE}))
+        for caller, tool, args in (
+                ("kiri", "trpg_turn", {"round": viewed, "intent": "문을 찬다", "ability": "str"}),
+                ("gm", "trpg_resolve", {"round": viewed})):
+            stale = self.worker.keeper(caller, tool, args)
+            self.assertEqual(stale["structuredContent"]["message"], "the table is at round 2, not 1")
+        current = self.seen("kiri", "trpg_table", {})
+        self.assertEqual((current["party"], current["round_closed"], self.worker.requests()), ([], False, []))
+        self.seen("kiri", "trpg_turn", {"round": current["round"], "intent": "살핀다", "ability": "wis"})
+        self.assertTrue(self.seen("gm", "trpg_resolve", {"round": current["round"]})["narration_pending"])
 
     def test_what_a_keeper_is_refused(self):
         self.opened_by_a_keeper()
         for tool, arguments, message in (
                 ("trpg_table", {"seat": "kiri"}, "trpg_table arguments fields must be exactly []"),
-                ("trpg_turn", {"intent": "문을 찬다"}, "trpg_turn arguments fields must be exactly ['ability', 'intent']"),
-                ("trpg_turn", {"intent": "문을 찬다", "ability": "luck"}, "ability must be one of str, dex, con, int, wis, cha"),
+                ("trpg_turn", {"round": 1, "intent": "문을 찬다"},
+                 "trpg_turn arguments fields must be exactly ['ability', 'intent', 'round']"),
+                ("trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "luck"},
+                 "ability must be one of str, dex, con, int, wis, cha"),
                 ("trpg_open", {"premise": "또 하나의 캠페인", "language": "ko"}, "a campaign is already open at this table"),
-                ("trpg_resolve", {"round": 1}, "trpg_resolve arguments fields must be exactly []"),
+                ("trpg_resolve", {}, "trpg_resolve arguments fields must be exactly ['round']"),
+                ("trpg_resolve", {"round": True}, "round must be an integer"),
                 ("trpg_retire", {}, "'trpg_retire' is not a tool of this table")):
             with self.subTest(tool=tool, arguments=arguments):
                 reply = self.worker.keeper("kiri", tool, arguments)
@@ -355,7 +375,7 @@ class OverStdio(unittest.TestCase):
 
     def test_a_cable_into_the_table_closes_the_round_and_does_nothing_else(self):
         self.opened_by_a_keeper()
-        self.seen("trpg-kiri", "trpg_turn", {"intent": "자물쇠를 뜯어본다", "ability": "dex"})
+        self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
         # The body of in.act:<action_id> is the host's: an id and pointers, never words.
         closed = self.worker.act("patchbay:0123456789abcdef", CABLED)
         self.assertEqual(closed["result"], {"round": 1, "closed": True})

@@ -17,6 +17,7 @@ In a turn:
    character sets out to do and the ability it does it with. At a table that
    takes seats as they declare, this first call seats you. The reply is the
    table again: your declaration carries the die, the total and `success`.
+   Pass the `round` from `trpg_table` to `trpg_turn`.
 3. Stop there. The next scene wakes you.
 
 Rules of the table:
@@ -38,5 +39,6 @@ Running the table:
 - `trpg_open` opens a campaign with a premise and the language of its scenes.
   One table holds one campaign.
 - `trpg_resolve` closes the round and asks for the next scene. Call it once
-  every character that will act has declared. The scene waits for the
+  every character that will act has declared. Pass the `round` from `trpg_table`.
+  The scene waits for the
   operator's character when it has not declared.

@@ -48,6 +48,8 @@ class Pending:
 
     request_id: str
     round_no: int
+    # An operator can sit while the host is still narrating this party.
+    party: tuple[Character, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +138,7 @@ def step(table: Table, event: Event) -> Table:
         case NarrationRequested():
             # The refusal stands until a scene is narrated: the model is told
             # what was wrong with its last answer.
-            return replace(table, pending=Pending(event.request_id, event.round_no), at=event.at)
+            return replace(table, pending=Pending(event.request_id, event.round_no, table.characters), at=event.at)
         case SceneNarrated():
             characters = table.characters
             for effect in event.effects:

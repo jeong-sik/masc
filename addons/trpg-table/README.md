@@ -66,6 +66,9 @@ between asking again, with the reason told to the model, and ending.
 | `trpg_resolve` | the game master | Closes the round |
 | `trpg_open` | the game master | Opens a campaign with a premise and a language |
 
+Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
+If the scene changed, read the new scene before deciding what to do.
+
 The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `export`.
 A row action, **Next scene**, on the table's row sends `resolve` for the round
 the row shows.

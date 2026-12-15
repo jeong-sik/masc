@@ -6,7 +6,7 @@ waits for a request that was never made, and a write a crash cuts short
 leaves nothing of itself behind."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ from asks import ABILITY, INTENT, Choice, decision_ask, operator, operator_ask
 from answers import Chose, Response, Skipped, Wrote, answer_of, answered_at
 from records import InvalidResult
 from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
-from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
+from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Table, fold, step
 import events as e
 
 SKIPPED = "holds back and does nothing this round"
@@ -31,8 +31,8 @@ def dealt(seed: int, seat: str) -> Abilities:
     ability, four dice with the lowest left out. The same campaign and seat
     are always dealt the same scores."""
     def score(ability: Ability) -> int:
-        dice = sorted(random.Random(f"{seed}:scores:{seat}:{ability.value}").randrange(1, ABILITY_DIE + 1)
-                      for _ in range(ABILITY_DICE))
+        rng = random.Random(f"{seed}:scores:{seat}:{ability.value}")
+        dice = sorted(rng.randrange(1, ABILITY_DIE + 1) for _ in range(ABILITY_DICE))
         return sum(dice[1:])
 
     return Abilities(**{ability.value: score(ability) for ability in Ability})
@@ -131,7 +131,7 @@ class Flow:
                                   characters, now)
         return (opened, *self.advance((opened,), 1, now))
 
-    def declare(self, seat: str, intent: str, ability: Ability, now: float) -> Outcome:
+    def declare(self, seat: str, intent: str, ability: Ability, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round. At a table opened with no
         party, a seat that is not at the table sits down as it declares."""
         table = self.table()
@@ -141,6 +141,8 @@ class Flow:
             return Refused(f"the campaign ended: {table.ended}")
         if table.scene is None:
             return Refused("no scene has been narrated yet")
+        if round_no is not None and round_no != table.round_no:
+            return Refused(f"the table is at round {table.round_no}, not {round_no}")
         if table.resolving:
             return Refused(f"round {table.round_no} is closed: declare in the next scene")
         member = table.member(seat)
@@ -366,7 +368,7 @@ class Flow:
         if table is None:
             raise InvalidResult("the log cannot be read")
         request_id = f"narrate-{table.campaign_id}-{target}-{table.refusals + 1}"
-        candidate = replace(table, pending=Pending(request_id, target))
-        if self.fits(n.request(candidate, self.prompts.narrate, self.fits)):
-            return (e.NarrationRequested(request_id, target, now),)
+        requested = e.NarrationRequested(request_id, target, now)
+        if self.fits(n.request(step(table, requested), self.prompts.narrate, self.fits)):
+            return (requested,)
         return (e.Ended("the narration request does not fit the frame", now),)

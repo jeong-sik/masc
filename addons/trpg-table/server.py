@@ -273,6 +273,9 @@ class Worker:
             except LogError as error:
                 raise Refusal(str(error)) from error
 
+        def round_of(value: object) -> int:
+            return integer(value, "round")
+
         match typed["tool"]:
             case exports.OPEN:
                 fields = exact(arguments, {"premise", "language"}, "trpg_open arguments")
@@ -284,12 +287,12 @@ class Worker:
                 exact(arguments, set(), "trpg_table arguments")
                 return exports.view(self.flow.table(), seat)
             case exports.TURN:
-                fields = exact(arguments, {"intent", "ability"}, "trpg_turn arguments")
+                fields = exact(arguments, {"round", "intent", "ability"}, "trpg_turn arguments")
                 outcome = self.flow.declare(seat, string(fields["intent"], "intent"),
-                                            argued(ability_of, fields["ability"]), now)
+                                            argued(ability_of, fields["ability"]), now, argued(round_of, fields["round"]))
             case exports.RESOLVE:
-                exact(arguments, set(), "trpg_resolve arguments")
-                outcome = self.flow.resolve(now)
+                fields = exact(arguments, {"round"}, "trpg_resolve arguments")
+                outcome = self.flow.resolve(now, argued(round_of, fields["round"]))
             case other:
                 raise Refusal(f"{other!r} is not a tool of this table")
         if isinstance(outcome, Refused):

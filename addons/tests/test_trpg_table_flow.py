@@ -110,7 +110,9 @@ class Open(unittest.TestCase):
         self.assertEqual((payload["round"], payload["declarations"], payload["last_scene"], payload["refused"]),
                          (1, [], None, None))
         self.assertEqual([c["seat"] for c in payload["party"]], ["brin", "kiri", "me"])
-        self.assertEqual(table.table().pending.round_no, 1)
+        pending = table.table().pending
+        assert pending is not None
+        self.assertEqual(pending.round_no, 1)
         self.assertTrue(request["request_id"].endswith("-1-1"))
 
     def test_what_cannot_open_writes_nothing(self):
@@ -160,6 +162,7 @@ class TakingSeats(unittest.TestCase):
 
     def test_the_first_declaration_seats_the_keeper_with_the_scores_it_was_dealt(self):
         outcome = self.table.flow.declare("brin", "문을 찬다", Ability.STR, 4.0)
+        assert not isinstance(outcome, Refused), outcome
         # One line holds the seat and the declaration, each once: two rows of one identity
         # would make the host refuse every later observation of the table.
         self.assertEqual([type(line).__name__ for line in outcome], ["SeatJoined", "Declared"])
@@ -180,11 +183,26 @@ class TakingSeats(unittest.TestCase):
     def test_every_seat_of_every_campaign_is_dealt_scores_it_could_have_brought_to_the_open(self):
         dealt_scores = [score for seed in range(300) for seat in ("brin", "kiri", "trpg-kiri", "me.2")
                         for score in dealt(seed, seat).to_json().values()]
-        # Six ability dice: the least four of them make 3 and the most 18.
+        # The three highest d6 rolls sum to at least 3 and at most 18.
         self.assertEqual((min(dealt_scores), max(dealt_scores)), (3, 18))
         for seed in range(300):
             for seat in ("brin", "kiri", "trpg-kiri"):
                 self.assertIsNone(abilities_problem(dealt(seed, seat)), (seed, seat))
+
+    def test_the_first_turn_joins_once_in_the_log_and_the_next_scene(self):
+        self.table.declare("brin")
+        self.table.declare("kiri")
+        again = Harness(self.table.state, ())
+        self.assertEqual([line.seat for line in again.flow.read_events() if isinstance(line, e.SeatJoined)],
+                         ["brin", "kiri"])
+        again.resolve()
+        party = payload_of(again.listed("exact_output"))["party"]
+        self.assertEqual([character["seat"] for character in party], ["brin", "kiri"])
+
+    def test_each_score_drops_the_lowest_of_four_six_sided_rolls(self):
+        # Brin's strength rolls for campaign seed 0 are 1, 1, 6, 5.
+        # Drop just one 1. Restarting the generator on every roll gives 3.
+        self.assertEqual(dealt(0, "brin").str, 12)
 
     def test_a_table_opened_with_its_party_seats_nobody_else(self):
         with tempfile.TemporaryDirectory() as state:
@@ -208,11 +226,30 @@ class TakingSeats(unittest.TestCase):
         self.table.narrate({**OPENING, "ended": True})
         self.assertEqual(self.table.resolve(), Refused("the campaign ended: story_concluded"))
 
+    def test_sitting_during_narration_keeps_the_request_stable_across_restart(self):
+        for opening in (True, False):
+            with self.subTest(opening=opening), tempfile.TemporaryDirectory() as state:
+                game = Harness(Path(state), ())
+                game.open()
+                if not opening:
+                    game.narrate(OPENING)
+                    game.declare("brin")
+                    game.resolve()
+                request = game.listed("exact_output")
+                lines = game.flow.sit("me", "나", SCORES, 5.5)
+                assert not isinstance(lines, Refused)
+                game.flow.log.append(list(lines))
+                again = Harness(Path(state), ())
+                self.assertEqual(again.listed("exact_output"), request)
+                again.narrate(OPENING)
+                self.assertEqual(again.listed("ask")["questions"][0]["header"], "나")
+
     def test_the_operator_takes_a_seat_at_a_table_opened_with_nobody(self):
         campaign = self.table.table().campaign_id
         lines = self.table.flow.sit("me", " 나 ", SCORES, 3.0)
         self.assertEqual(lines, (e.SeatJoined(1, "me", "나", True, SCORES, 3.0),
                                  e.OperatorAsked(f"ask-{campaign}-1", 1, 3.0)))
+        assert not isinstance(lines, Refused), lines
         self.table.flow.log.append(list(lines))
         mine = self.table.table().member("me")
         assert mine is not None
@@ -224,6 +261,7 @@ class TakingSeats(unittest.TestCase):
 
     def test_a_round_a_keeper_closed_waits_for_the_operator_and_then_goes_on(self):
         lines = self.table.flow.sit("me", "나", SCORES, 3.0)
+        assert not isinstance(lines, Refused), lines
         self.table.flow.log.append(list(lines))
         self.table.declare("brin")
         # The operator's seat owes a declaration, so the round closes and the scene waits.
@@ -250,7 +288,9 @@ class Round(unittest.TestCase):
         self.table.narrate(OPENING)
 
     def test_a_scene_is_followed_by_the_operator_question(self):
-        self.assertEqual(self.table.table().scene.round_no, 1)
+        scene = self.table.table().scene
+        assert scene is not None
+        self.assertEqual(scene.round_no, 1)
         self.assertIsNone(self.table.table().pending)
         ask = self.table.listed("ask")
         self.assertEqual(ask["request_id"], f"ask-{self.table.table().campaign_id}-1")

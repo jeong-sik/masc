@@ -23,6 +23,9 @@ def _tool(name: str, description: str, schema: dict[str, object], readonly: bool
             "annotations": {"readOnlyHint": readonly}}
 
 
+ROUND = {"type": "integer", "minimum": 1, "description": "The round you just read from trpg_table"}
+
+
 TOOLS = [
     _tool(TABLE, "Read the TRPG table as your character sees it: the scene being played, your character, the party "
                   "and what each declared this round. `your_turn` says whether the table waits for your trpg_turn.",
@@ -30,13 +33,14 @@ TOOLS = [
     _tool(TURN, "Declare what your character sets out to do this round, and the ability it does it with. The table "
                 "rolls the die and the reply carries it: do not describe an outcome the reply does not show. Once a "
                 "round. At a table that takes seats as they declare, your first call seats you.",
-          _closed({"intent": {**TEXT, "description": "What the character sets out to do, in words"},
+          _closed({"round": ROUND,
+                   "intent": {**TEXT, "description": "What the character sets out to do, in words"},
                    "ability": {"type": "string", "enum": [ability.value for ability in Ability],
-                               "description": "The ability the character does it with"}}, ("intent", "ability")),
+                               "description": "The ability the character does it with"}}, ("round", "intent", "ability")),
           False),
     _tool(RESOLVE, "Close the round and ask for the next scene. The game master calls it once every character that "
-                   "will act has declared. Nothing comes back until the operator's seat has declared too.",
-          _closed({}), False),
+                   "will act has declared. If the operator has a seat, the scene waits for their turn.",
+          _closed({"round": ROUND}, ("round",)), False),
     _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
                 "declaring; the operator takes a seat from the Add-ons screen.",
           _closed({"premise": {**TEXT, "description": "The campaign in a paragraph"},

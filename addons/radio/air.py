@@ -1967,14 +1967,26 @@ class AirEngine:
         st = self.config.station
         if not (queue and self.prepare_panel and st.panel_buffer_seconds and st.panel_idle_seconds):
             return
-        head = queue[0]
-        if not head["thread_id"] or head["is_panel"] or self._opening_wait(st, queue, now) > 0:
+        threads: dict[tuple[str, str], list[dict]] = {}
+        for line in queue:
+            if line["kind"] == SegmentKind.VOICE and line["thread_id"]:
+                threads.setdefault((line["programme_key"], line["thread_id"]), []).append(line)
+        if not threads:
             return
         marker = f"panel_idle_expired:{channel}"
-        if self.store.get_meta(marker) != head["id"]:
-            opening = self.store.question_for_segment(head["id"])
-            if opening and opening["turn_index"] == 1:
-                self.store.set_meta(marker, head["id"])
+        expired = set((self.store.get_meta(marker) or "").split())
+        current = set()
+        for lines in threads.values():
+            head = lines[0]
+            if head["id"] in expired:
+                current.add(head["id"])
+            elif not head["is_panel"] and self._opening_wait(st, lines, now) <= 0:
+                opening = self.store.question_for_segment(head["id"])
+                if opening and opening["turn_index"] == 1:
+                    current.add(head["id"])
+        # One bounded entry per channel. Only a new expiry needs a write.
+        if current - expired:
+            self.store.set_meta(marker, " ".join(sorted(current)))
 
     def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
         """Retire invalid work during playback and report whether anything playable remains."""
@@ -1990,9 +2002,10 @@ class AirEngine:
                 for seg in stale:
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
-        else:
-            self._observe_opening_wait(ch.id, queued, now)
-        return len(queued) > len(stale)
+                # Withdrawing a question can also retire related answers.
+                queued = self.store.queued_ownership(ch.id)
+        self._observe_opening_wait(ch.id, queued, now)
+        return bool(queued)
 
     def _voice_ready(self, segment: dict) -> bool:
         return segment["kind"] == SegmentKind.VOICE and self._audio_ready(segment)
@@ -2168,8 +2181,8 @@ class AirEngine:
         queue = self.store.queued_ownership(ch.id)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
-            if (not queue or queue[0]["id"] != first["id"]
-                    or self.store.get_meta(f"panel_idle_expired:{ch.id}") == first["id"]):
+            expired = (self.store.get_meta(f"panel_idle_expired:{ch.id}") or "").split()
+            if not queue or queue[0]["id"] != first["id"] or first["id"] in expired:
                 ordinary = 0
             else:
                 ordinary = self._opening_wait(st, queue, now)

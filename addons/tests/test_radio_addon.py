@@ -7277,6 +7277,40 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.ask_without_track()
         self.assertIsNotNone(await self._discussion_wait())
 
+    async def _two_openings_with_clock_change(self, *, decline_first):
+        self.now = _kst_ts(13, 0)  # both guests are available on this channel
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        start = self.now
+        first = await self.ask_without_track()
+        self.now += 19
+        other = await self.air.speak(actor="host-a", channel="main", consent=True,
+                                     text="What about a different subject?", ask_guest="host-b")
+        self.assertNotEqual(first["panel_ask"]["thread_id"], other["panel_ask"]["thread_id"])
+        if not decline_first:
+            self.now = start + 111
+            await self.air.tick()
+        self.now = start + (109 if decline_first else 100)
+        result = await self._call_keeper("host-b", "radio_panel_reply",
+                                         {"ask_id": other["panel_ask"]["ask_id"], "decision": "decline"})
+        self.assertFalse(result["isError"], result)
+        if decline_first:
+            self.now = start + 111
+        await self.air.tick()
+        self.now = start + 100
+        await self.answer_panel(first)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_discussion_idle_clock_other_thread_cannot_renew_a_wait(self):
+        await self._two_openings_with_clock_change(decline_first=False)
+
+    async def test_discussion_idle_clock_observes_survivors_of_a_decline_on_the_expiry_tick(self):
+        await self._two_openings_with_clock_change(decline_first=True)
+
     async def test_discussion_idle_clock_cannot_enable_an_unbuffered_discussion(self):
         self._buffer_discussion(0, idle=80)
         turn = await self.ask_without_track()

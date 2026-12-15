@@ -297,11 +297,33 @@ let test_mixed_redaction () =
   check string "mixed result preceding a failure warning"
     "summary\nstructuredContent: {\"password\":\"[REDACTED]\"}\nwarning" failure;
   check bool "untyped failures stay untyped" true (Option.is_none layout);
-  let body, metadata = V.compose ~schema_check:V.Undeclared ~contract:Mcp_output_contract.empty
-      (List.init 4096 (fun _ -> V.Text, "private")) in
-  check string "if the index cannot fit, do not expose unclassified content"
-    "[REDACTED]" (fst (V.redact ~recorded:body (Some metadata)));
+  let public = List.init 1100 (fun _ -> V.Text, "x") in
+  let compose ?(contract=Mcp_output_contract.empty) pieces =
+    let body, metadata = V.compose ~schema_check:V.Undeclared ~contract pieces in
+    fst (V.redact ~recorded:body (Some metadata)) in
+  check string "a large index does not delete public text"
+    (String.concat "\n" (List.map snd public)) (compose public);
+  check string "large index never falls back to assistant-only content"
+    "[REDACTED]" (compose ((V.Omitted,"private")::public));
+  let uri = "ui://studio/" ^ String.make 16384 'x' in
+  let contract = Mcp_output_contract.of_tool
+    (`Assoc ["_meta",`Assoc ["ui",`Assoc ["resourceUri", `String uri]]]) |> Option.get in
+  check string "drop oversized UI declaration before losing the result"
+    "OK" (compose ~contract [V.Text, "OK"]);
+  List.iter (fun text ->
+    check string "permissive JSON comments cannot escape redaction" {|{"ok":true}|}
+      (fst (V.redact ~recorded:text None)))
+    [{|{"ok":true /* sk-demo123 */}|}; {|/* sk-demo123 */{"ok":true}|}; {|{"ok":true}// sk-demo123|}];
+  let harmless = {|{ "url": "https://example.org/\"//" }|} in
+  check string "slashes inside quoted strings keep original offsets" harmless
+    (fst (V.redact ~recorded:harmless None));
   let data = `Assoc ["password",`String "private-secret"; "rows", `Int 3] in
+  let failed =
+    project { (result ~structured:data [text "summary"; annotated (audience ["assistant"]) (text "hidden");
+                                         text (Yojson.Safe.pretty_to_string data)]) with is_error=true } in
+  check string "error text masks private prose and copied structured fields"
+    "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}"
+    (fst (V.redact ~recorded:failed.content (Some failed.shared_view)));
   let check_mixed copied =
     let content = [text "summary"] @ if copied then [text (Yojson.Safe.pretty_to_string data)] else [] in
     let projected = project (result ~structured:data content) in

@@ -31,20 +31,6 @@ let to_json t =
    if a large number of small content blocks would crowd out the text. *)
 let fits t = String.length (Yojson.Safe.to_string (to_json t)) < Common.max_tool_result_wire_bytes
 
-let compose ~schema_check ~(contract : Mcp_output_contract.t) pieces =
-  let content = String.concat "\n" (List.map snd pieces) in
-  let _, spans = List.fold_left (fun (start,acc) (kind,text) ->
-      let bytes = String.length text in
-      let kept = if kind = Omitted then acc else {kind;start;bytes}::acc in
-      start + bytes + 1, kept) (0,[]) pieces in
-  let has_omissions = List.exists (fun (kind,_) -> kind = Omitted) pieces in
-  let t = {schema_check; app_resource=contract.app_resource; has_omissions;
-           digest=digest content; spans=List.rev spans} in
-  (* Once the byte boundaries are discarded the viewer cannot safely
-     distinguish embedded JSON values or private blocks from prose. *)
-  let t = if fits t then t else {t with spans=[]; has_omissions=true} in
-  content, (if fits t then t else {t with app_resource=None})
-
 let of_json json =
   let ( let* ) = Option.bind in
   let rec parse stop acc = function
@@ -87,12 +73,41 @@ let for_result ~recorded ~redacted t =
       | _ -> [] in
     Some {t with digest=digest redacted; spans}
 
+(* How deeply the brackets of a text nest outside its strings, read as JSON
+   reads them. [None] when a [/] stands outside a string: JSON has none
+   there, and Yojson would take it for a comment, whose words are no part of
+   a value. One pass, no stack. *)
+let text_nesting text =
+  let length = String.length text in
+  let rec outside index depth deepest =
+    if index >= length
+    then Some deepest
+    else (
+      match text.[index] with
+      | '[' | '{' -> outside (index + 1) (depth + 1) (max deepest (depth + 1))
+      | ']' | '}' -> outside (index + 1) (depth - 1) deepest
+      | '"' -> inside (index + 1) depth deepest
+      | '/' -> None
+      | _ -> outside (index + 1) depth deepest)
+  and inside index depth deepest =
+    if index >= length
+    then Some deepest
+    else (
+      match text.[index] with
+      | '"' -> outside (index + 1) depth deepest
+      | '\\' -> inside (index + 2) depth deepest
+      | _ -> inside (index + 1) depth deepest)
+  in
+  outside 0 0 0
+
 let redact_value ?(plain=Observability_redact.redact_text) text =
   match Yojson.Safe.from_string text with
   | json ->
       let safe = Observability_redact.redact_json_value json in
-      if Yojson.Safe.equal safe json then text else Yojson.Safe.to_string safe
+      if Yojson.Safe.equal safe json && Option.is_some (text_nesting text)
+      then text else Yojson.Safe.to_string safe
   | exception Yojson.Json_error _ -> plain text
+  | exception Stack_overflow -> "[REDACTED]"
 
 let redact ~recorded view =
   let after prefix text =
@@ -145,3 +160,22 @@ let redact ~recorded view =
       let redacted = whole combined in
       let layout = {t with digest=digest combined; spans=List.rev spans} in
       redacted, for_result ~recorded:combined ~redacted layout
+
+let compose ~schema_check ~(contract : Mcp_output_contract.t) pieces =
+  let content = String.concat "\n" (List.map snd pieces) in
+  let _, spans = List.fold_left (fun (start,acc) (kind,text) ->
+      let bytes = String.length text in
+      let kept = if kind = Omitted then acc else {kind;start;bytes}::acc in
+      start + bytes + 1, kept) (0,[]) pieces in
+  let has_omissions = List.exists (fun (kind,_) -> kind = Omitted) pieces in
+  let t = {schema_check; app_resource=contract.app_resource; has_omissions;
+           digest=digest content; spans=List.rev spans} in
+  let t = if fits t then t else {t with app_resource=None} in
+  if fits t then content, t
+  else
+    (* The wire budget bounds the index, not public text. Keep a plain
+       result whenever redacting it without offsets is equivalent. *)
+    let plain = {t with spans=[]; has_omissions=false} in
+    let safe, _ = redact ~recorded:content (Some t) in
+    let unindexed, _ = redact ~recorded:content (Some plain) in
+    content, {plain with has_omissions=not (String.equal safe unindexed)}

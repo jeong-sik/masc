@@ -23,6 +23,9 @@ val redact :
 (** Apply the same redaction to each typed JSON value and to the combined
     result. Recompute byte ranges only from the resulting shared text. *)
 
+val text_nesting : string -> int option
+(** JSON bracket depth, or [None] for a slash outside strings. *)
+
 val structured_prefix : string
 val reference_prefix : string
 val has_declaration : t -> bool

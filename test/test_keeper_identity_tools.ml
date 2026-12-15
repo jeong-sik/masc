@@ -1895,6 +1895,18 @@ let test_images_survive_only_successful_projection () =
     [ true; false ]
 
 let test_tool_error_does_not_authorize_retry () =
+  let private_text = `Assoc ["type",`String "text"; "text",`String "private detail";
+                             "annotations",`Assoc ["audience",`List [`String "assistant"]]] in
+  let structured = `Assoc ["password",`String "private-secret"] in
+  let reply : Mcp_client.tool_result =
+    { is_error=true; text=""; contract=Mcp_output_contract.empty; structured_content=Some structured;
+      content=`List [`Assoc ["type",`String "text";"text",`String "summary"]; private_text] } in
+  (match small_answer_view (Ok reply) with
+   | Error error ->
+     check Alcotest.bool "mask before writing failure previews" true
+       (String.starts_with ~prefix:"summary\n[REDACTED]\nstructuredContent: {\"password\":\"[REDACTED]\"}\n"
+          error.Agent_core.Types.message)
+   | Ok _ -> Alcotest.fail "a mixed tool error became success");
   let result : Mcp_client.tool_result =
     { is_error = true; text = "provider failed"; content = `List []; contract = Mcp_output_contract.empty; structured_content = None }
   in

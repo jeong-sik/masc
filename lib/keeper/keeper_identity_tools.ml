@@ -845,7 +845,14 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
            (match project_blocks [] [] blocks with
             | Error detail -> received_failure detail
             | Ok (blocks, references) ->
-              let full_content = String.concat "\n" (projection.content :: List.map fst references) in
+              (* Failure text also becomes the error preview and log row.
+                 Apply the audience and JSON rules before the warning is
+                 appended. Successful projections keep the original body. *)
+              let display =
+                if result.is_error then
+                  fst (Keeper_mcp_view.redact ~recorded:projection.content (Some projection.shared_view))
+                else projection.content in
+              let full_content = String.concat "\n" (display :: List.map fst references) in
               let warning = "The service may have applied an effect; check its state before retrying." in
               let compose text = if result.is_error then text ^ "\n" ^ warning else text in
               let rendered = match references with

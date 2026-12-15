@@ -205,33 +205,6 @@ let rec nesting : Yojson.Safe.t -> int = function
     1 + List.fold_left (fun deepest (_, value) -> max deepest (nesting value)) 0 fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> 0
 
-(* How deeply the brackets of a text nest outside its strings, read as JSON
-   reads them. [None] when a [/] stands outside a string: JSON has none
-   there, and Yojson would take it for a comment, whose words are no part of
-   a value. One pass, no stack. *)
-let text_nesting text =
-  let length = String.length text in
-  let rec outside index depth deepest =
-    if index >= length
-    then Some deepest
-    else (
-      match text.[index] with
-      | '[' | '{' -> outside (index + 1) (depth + 1) (max deepest (depth + 1))
-      | ']' | '}' -> outside (index + 1) (depth - 1) deepest
-      | '"' -> inside (index + 1) depth deepest
-      | '/' -> None
-      | _ -> outside (index + 1) depth deepest)
-  and inside index depth deepest =
-    if index >= length
-    then Some deepest
-    else (
-      match text.[index] with
-      | '"' -> outside (index + 1) depth deepest
-      | '\\' -> inside (index + 2) depth deepest
-      | _ -> inside (index + 1) depth deepest)
-  in
-  outside 0 0 0
-
 (* MCP asks a server that returns structuredContent to return the same value
    once more, serialized, in a text item, for clients that read only
    [content] ("Structured Content",
@@ -246,7 +219,7 @@ let text_nesting text =
    nests no deeper than the value it would have to equal, which the response
    was already parsed to. *)
 let restates_structured ~structured text =
-  match text_nesting text with
+  match Keeper_mcp_view.text_nesting text with
   | None -> false
   | Some deepest ->
     (match
@@ -331,8 +304,8 @@ let project (result : Mcp_client.tool_result) =
         let* nested = nested_annotations raw in
         if assistant_visible audience && assistant_visible nested then
           let* text, projected = project_item item in
-          let shared = not result.is_error && user_visible audience && user_visible nested in
-          let images = if shared then List.fold_left collect_image images projected else images in
+          let shared = user_visible audience && user_visible nested in
+          let images = if shared && not result.is_error then List.fold_left collect_image images projected else images in
           let kind = if shared then shared_kind item else Keeper_mcp_view.Omitted in
           Ok (Some ((kind,text), projected, images))
         else Ok None

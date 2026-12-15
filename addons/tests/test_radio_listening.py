@@ -302,6 +302,123 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.store.finish_segment(intro["id"], now=self.now)
         return self.store.start_segment(song["id"], self.now)
 
+    def listener_promos(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+        clips = []
+        hashes = []
+        for title, kind, channels in (("Listening", "promo", ("main",)), ("Cinema", "promo", ("cinema",)),
+                                      ("Booked", "campaign", ()), ("Music", "original", ())):
+            data = (title + " recorded").encode() * 100
+            digest = hashlib.sha256(data).hexdigest()
+            hashes.append(digest)
+            name = "station-" + digest + ".mp3"
+            (self.store.audio_dir / name).write_bytes(data)
+            clip = StationClip(title, title, name, 23.5, 2 if kind == "original" else None,
+                               Rotation(kind, channels=channels, minute=30 if kind == "campaign" else None))
+            clips.append(clip)
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        self.config_file.write_text(self.config_file.read_text().replace(
+            "[station]", "[station]\nlistener_promos = " + json.dumps(hashes), 1))
+        self.live.reload_strict()
+        return clips[0]
+
+    async def test_listener_promos_match_channel_and_song_without_claiming_music(self):
+        self.selective()
+        original_config = self.config_file.read_text()
+        clip = self.listener_promos()
+        started = self.reserve()
+        current = await self.on_air()
+        feature, = current["station_promos"]
+        self.assertEqual(feature["title"], "Listening")
+        self.assertEqual(feature["seconds"], clip.duration)
+        self.assertNotIn(clip.filename, json.dumps(current))
+        url = feature["audio_url"]
+        self.assertNotEqual(url, current["station_fallback"]["audio_url"])
+        self.assertEqual((await self.client.get("/voice/" + clip.filename)).status, 404)
+        resp = await self.client.get(url, headers={"Range": "bytes=0-8"})
+        self.assertEqual(resp.status, 206)
+        self.assertEqual(await resp.read(), b"Listening")
+        self.assertIsNone(self.store.listener_interval(started["id"]))
+        self.assertEqual(self.store.current_segment("main"), started)
+        self.config_file.write_text(original_config)
+        self.live.reload_strict()
+        self.assertNotIn("station_promos", await self.on_air())
+        self.assertEqual((await self.client.get(url)).status, 404)
+
+    async def test_listener_promos_never_grant_an_unapproved_song_or_the_next_slot(self):
+        self.selective()
+        self.listener_promos()
+        await self.air.tick()
+        self.assertNotIn("station_promos", await self.on_air())
+        self.store.finish_segment(self.seg["id"], now=self.now)
+        self.catalog.write_text("[]")
+        other = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id="ZYXWVUTSRQP", duration=190, now=self.now)
+        self.reserve(other)
+        active = await self.on_air()
+        self.assertIsNone(active["station_fallback"])
+        feature, = active["station_promos"]
+        self.assertEqual((await self.client.get(feature["audio_url"])).status, 200)
+        self.now += 195
+        self.store.finish_segment(other["id"], now=self.now)
+        self.reserve(self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190, now=self.now))
+        self.assertNotEqual((await self.on_air())["station_promos"][0], feature)
+        self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+
+    async def test_listener_promos_stop_on_reel_suspension_and_reject_a_replaced_file(self):
+        self.selective()
+        clip = self.listener_promos()
+        self.reserve()
+        feature, = (await self.on_air())["station_promos"]
+        url = feature["audio_url"]
+        self.air.breaks.suspended = True
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.air.breaks.suspended = False
+        (self.store.audio_dir / clip.filename).write_bytes(b"unexpected")
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+
+    async def test_listener_promos_recheck_the_live_slot_after_loading_an_approved_clip(self):
+        self.selective()
+        self.listener_promos()
+        self.reserve()
+        feature, = (await self.on_air())["station_promos"]
+        read = radio_web._read_voice_safe
+
+        def expire(*args, **kwargs):
+            result = read(*args, **kwargs)
+            self.now += 191
+            return result
+
+        with patch.object(radio_web, "_read_voice_safe", side_effect=expire):
+            self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+
+    async def test_listener_promos_recheck_policy_and_rotation_when_the_old_file_is_still_present(self):
+        self.selective()
+        clip = self.listener_promos()
+        self.reserve()
+        feature, = (await self.on_air())["station_promos"]
+        url = feature["audio_url"]
+        with patch.object(self.store, "recent_notices", return_value={clip.filename}):
+            self.assertNotIn("station_promos", await self.on_air())
+            self.assertEqual((await self.client.get(url)).status, 404)
+        self.config_file.write_text(self.config_file.read_text().replace('"on_failure"', 'false'))
+        self.live.reload_strict()
+        self.assertNotIn("station_promos", await self.on_air())
+        self.assertEqual((await self.client.get(url)).status, 404)
+
+    async def test_listener_promos_reject_titles_filenames_and_untyped_pins(self):
+        old = self.config_file.read_text()
+        revision = self.live.station.revision
+        for value in (True, ["Old title"], [self.digest + ".mp3"], [23]):
+            self.config_file.write_text(old.replace(
+                "[station]", "[station]\nlistener_promos = " + json.dumps(value), 1))
+            with self.assertRaisesRegex(ValueError, "listener_promos"):
+                self.live.reload_strict()
+        self.config_file.write_text(old.replace("[station]", "[station]\nlistener_promos = []", 1))
+        self.live.reload_strict()
+        self.assertEqual(self.live.station.revision, revision)
+
     async def test_listener_fallback_claims_only_on_selected_get_and_never_reschedules_the_host(self):
         self.selective()
         started = self.reserve()
@@ -729,8 +846,7 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
             self.catalog.write_text("[]")
             self.assertIsNone((await self.on_air()).get("station_fallback"))
 
-    async def test_listener_fallback_cannot_reissue_over_a_new_day_booking(self):
-        self.selective()
+    async def rebook_issued_master_after_midnight(self):
         config = self.config_file.read_text()
         a = config.index("  [[channels.shows]]")
         b = config.index("[[channels]]", a + 3)
@@ -739,17 +855,44 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         _, midnight = self.live.station.broadcast_day(self.now)
         self.now = midnight - 60
         self.reserve()
-        url = (await self.on_air())["station_fallback"]["audio_url"]
+        current = await self.on_air()
+        url = current["station_fallback"]["audio_url"]
         self.assertEqual(await (await self.client.get(url)).read(), self.body)
         self.now = midnight + 4
         tid = f"vault:{self.source}"
         self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="하늘", title="첫눈", seconds=20)
         request = self.store.add_listener_request(listener_name="손님", query_text="첫눈", track_id=tid, now=self.now)
-        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
-        self.store.attach_listener_request(request["id"], song)
+
+        def book():
+            song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
+            self.store.attach_listener_request(request["id"], song)
+
+        self.assertEqual((await self.change_during_range(url, book)).status, 404)
         self.assertEqual((await self.client.get(url)).status, 404)
         self.assertNotIn(self.source, used_in_rotation(self.store, self.live.station, None, "main", self.now).originals)
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        return current
+
+    async def test_listener_fallback_cannot_reissue_over_a_new_day_booking(self):
+        self.selective()
+        await self.rebook_issued_master_after_midnight()
+        current = await self.on_air()
+        self.assertNotIn("station_fallback", current)
+        self.assertNotIn("station_promos", current)
+
+    async def test_listener_promos_survive_a_booking_but_not_withdrawal(self):
+        self.selective()
+        self.listener_promos()
+        before = await self.rebook_issued_master_after_midnight()
+        promo, = before["station_promos"]
+        after = await self.on_air()
+        self.assertEqual(after["id"], before["id"])
+        self.assertIsNone(after["station_fallback"])
+        self.assertEqual(after["station_promos"], [promo])
+        self.assertEqual((await self.client.get(promo["audio_url"])).status, 200)
+        self.air.breaks.suspended = True
+        self.assertNotIn("station_promos", await self.on_air())
+        self.assertEqual((await self.client.get(promo["audio_url"])).status, 404)
 
     async def test_listener_fallback_revoke_returns_before_a_cold_rescan(self):
         import threading

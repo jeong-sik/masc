@@ -12,6 +12,7 @@ import asyncio
 import base64
 from collections import OrderedDict
 from dataclasses import replace
+import hashlib
 import json
 import logging
 import math
@@ -41,6 +42,7 @@ from models import (
     SlotFormat,
     TrackSource,
     apple_song_id,
+    identity,
     plain,
     public_track,
     read_private_file,
@@ -622,6 +624,9 @@ def build_app(
                 # made since the first GET takes precedence over a later one.
                 booked = reserved | store.scheduled_tracks(channel)
                 if issued[0] in expand(store, st, booked, set()).originals:
+                    # Booking this master does not withdraw independently approved speech.
+                    if st.listener_promos:
+                        return replace(slot, fallback=ListenerFallback(promos_only=True))
                     return slot
                 return replace(slot, fallback=ListenerFallback(issued=issued))
             fallback = ListenerFallback.for_song(store, st, air.breaks, channel, now, reserved)
@@ -655,8 +660,25 @@ def build_app(
         return bool(not config.last_error and config.data_dir and
                     (policy is True if slot.fallback is None else policy == "on_failure"))
 
+    def listener_promos(slot: MusicSlot):
+        """Only explicitly cleared speech for this approved, currently playing song."""
+        st, reel = config.station, air.breaks
+        if (not st.listener_promos or slot.fallback is None or not permits_interval(slot)
+                or not reel or reel.suspended or air.breaks_error):
+            return
+        recent = store.recent_notices(slot.channel, slot.start - st.notice_repeat_seconds)
+        for digest in st.listener_promos:
+            name = f"station-{digest}.mp3"
+            clip = reel.by_filename.get(name)
+            if (not clip or clip.rotation.kind != "promo" or clip.music_after is not None or name in recent
+                    or clip.duration > slot.end - slot.start
+                    or not clip.rotation.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start)):
+                continue
+            resource = identity("listener-promo", slot.channel, slot.id, digest)
+            yield resource, digest, clip
+
     async def selected_interval(slot: MusicSlot, *, snapshot=False):
-        if not permits_interval(slot):
+        if not permits_interval(slot) or (slot.fallback and slot.fallback.promos_only):
             return None
 
         def is_slot_current(expected=slot):
@@ -740,6 +762,13 @@ def build_app(
                             current["station_fallback_pending"] = True
                         else:
                             current["station_fallback"] = interval.public() if interval else None
+                            # A stable draw within one song and a different order on the next.
+                            promos = sorted(listener_promos(live_slot))
+                            if promos:
+                                current["station_promos"] = [
+                                    dict(audio_url=f"/interval/{resource}.mp3", title=clip.title, seconds=clip.duration)
+                                    for resource, _, clip in promos
+                                ]
                     elif interval and live_slot == window:
                         # Older receivers seek into station_music at the live song offset.
                         key = "announced_interval" if interval.music_after is not None else "station_music"
@@ -1009,6 +1038,17 @@ def build_app(
         # A different channel's cold catalog must not block an advertised
         # recording. Revalidate the chosen file and slot in either order.
         windows = [window for window, _ in active_music()]
+        for window in windows:
+            for resource, pin, clip in listener_promos(window):
+                if resource != digest:
+                    continue
+                # Recheck the active song, reel and station permission after the read.
+                # A feature is never a second song or a listener music debit.
+                loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, clip.filename)
+                if (loaded is None or hashlib.sha256(loaded[1]).hexdigest() != pin
+                        or not any((resource, pin, clip) in listener_promos(now) for now, _ in active_music())):
+                    raise web.HTTPNotFound()
+                return voice_response(request, loaded[1])
         windows.sort(key=lambda slot: not checks.matches(config.data_dir, slot, digest))
         for window in windows:
             # Another channel may have rolled over or pinned a file while

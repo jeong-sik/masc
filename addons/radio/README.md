@@ -321,6 +321,17 @@ alone. With browser storage disabled the setting lasts for the page visit.
 If **Unmute Audio** appears below the listening controls, tap it to retry
 playback.
 
+The YouTube player sits below the listening controls. It can start automatically
+when the tab is visible and more than half the player is in view. In the
+background, **Automatic** can go straight to another connected copy or a
+station feature authorized for this song. A request restricted to the original
+recording keeps that restriction. If you picked YouTube, bring the player into
+view. After a tab switch the receiver checks the current broadcast position,
+lets an authorized feature finish, and can join the song if it is still on air.
+Speech continues on the station clock.
+See the [YouTube player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)
+and [background playback policy](https://developers.google.com/youtube/terms/developer-policies).
+
 If a playing YouTube video buffers at the same position for eight seconds,
 the receiver tries the next available source. Pausing the video cancels
 this switch. If no backup is available, use **Retry at live position**.

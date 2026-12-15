@@ -2300,6 +2300,176 @@ function videoReceiver(options = {}) {
   };
 }
 
+function viewReceiver(t, opts = {}) {
+  let top = 0;
+  const handlers = new Set();
+  const stage = { ...mount(), getBoundingClientRect: () => ({
+    width: 360, height: 200, left: 10, right: 370, top, bottom: top + 200,
+  }) };
+  const r = videoReceiver({
+    display: { "yt-stage": stage, "listening-status": {}, "np-title": {}, "np-kind": {}, "np-text": {} },
+    document: {
+      addEventListener(name, fn) { if (name === "visibilitychange") handlers.add(fn); },
+      removeEventListener(name, fn) { if (name === "visibilitychange") handlers.delete(fn); },
+    },
+    timers: { innerWidth: 390, innerHeight: 700 },
+    visibility: "visible", ...opts,
+  });
+  t.after(() => r.radio.stop());
+  return { ...r, move(y) { top = y; }, hide() {
+    r.browser.document.visibilityState = "hidden";
+    for (const fn of [...handlers]) fn();
+  }, show() {
+    r.browser.document.visibilityState = "visible";
+    for (const fn of [...handlers]) fn();
+    r.radio.onVisible();
+  } };
+}
+
+const onScreenSong = () => ({ source: "youtube", video: "X".repeat(11), title: "Wake Up" });
+
+test("video visibility uses a permitted feature immediately and returns after it at live time", async t => {
+  const r = viewReceiver(t);
+  r.hide();
+  const item = { track: onScreenSong(), station_fallback: null };
+  r.radio.sync(withPromos(78, item));
+  await flush();
+  assert.deepEqual(r.loads, []);
+  assert.match(r.audio.src, /b{64}/);
+  assert.deepEqual(r.audio.plays, [0]);
+  r.audio.duration = 24;
+  r.audio.readyState = 4;
+  r.advance(5);
+  r.audio.currentTime = 5;
+  r.show();
+  r.radio.sync(withPromos(73, item));
+  await flush();
+  assert.deepEqual(r.loads, [], "a real line must finish");
+  assert.deepEqual(r.audio.plays, [0]);
+  r.advance(19);
+  r.audio.currentTime = 24;
+  r.audio.onended();
+  r.radio.sync(withPromos(54, item));
+  await flush();
+  assert.deepEqual(r.loads, [66]);
+});
+
+test("video visibility holds a chosen video and original-only request until a fresh visible slot", async t => {
+  for (const mode of ["chosen", "request", "withdrawn", "stage"]) {
+    const r = viewReceiver(t);
+    if (mode === "chosen") r.listening.select("youtube");
+    const segment = mode === "chosen" ? withPromos(78, { track: onScreenSong() })
+      : mode === "stage" ? { state: "live", stage: { ...onScreenSong(), id: "v1", elapsed: 2, duration: 120, show_video: true } }
+      : track("request", onScreenSong());
+    r.hide();
+    r.radio.sync(segment);
+    await flush();
+    assert.deepEqual(r.loads, [], mode);
+    assert.deepEqual(r.audio.plays, [], mode);
+    assert.equal(r.signals.length, 0);
+    r.show();
+    r.radio.sync(segment);
+    await flush();
+    assert.deepEqual(r.loads, [], "no cached restart");
+    if (mode === "withdrawn") r.radio.sync({ state: "live", playing: voice(19, 1) });
+    else r.radio.sync({ ...segment }, 9);
+    await flush();
+    assert.deepEqual(r.loads, mode === "withdrawn" ? [] : [mode === "chosen" ? 51 : 11], mode);
+  }
+});
+
+test("video visibility rechecks after frame initialization and stops active automatic video on hide", async t => {
+  for (const mode of ["delayed", "started", "playing"]) {
+    const r = viewReceiver(t, { delayReady: mode === "delayed" });
+    const state = withPromos(78, { track: onScreenSong(), station_fallback: null });
+    r.radio.sync(state);
+    await flush();
+    if (mode === "playing") r.playing(42);
+    r.advance(3);
+    r.hide();
+    if (mode === "delayed") r.ready();
+    await flush();
+    assert.deepEqual(r.loads, mode === "delayed" ? [] : [42], mode);
+    if (mode !== "delayed") assert.ok(r.stops.length, mode);
+    assert.deepEqual(r.audio.plays, [0], mode);
+    r.radio.sync({ ...state }, 4);
+    await flush();
+    assert.deepEqual(r.audio.plays, [0], mode);
+  }
+});
+
+test("video visibility requires more than half the stage for automatic start, including late ready", async t => {
+  for (const late of [false, true]) {
+    const r = viewReceiver(t, { delayReady: late });
+    const song = track("request", onScreenSong());
+    if (!late) r.move(600);
+    r.radio.sync(song);
+    await flush();
+    if (late) {
+      r.move(601);
+      r.ready();
+      await flush();
+    }
+    assert.deepEqual(r.loads, []);
+    assert.match(r.elements["listening-status"].textContent, /view|visible|화면/);
+    r.move(599);
+    r.radio.sync({ ...song }, 12);
+    await flush();
+    assert.deepEqual(r.loads, [14]);
+  }
+});
+
+test("video visibility honors a pause, keeps connected copies and never adopts a manual-only file", async t => {
+  const song = onScreenSong();
+  const paused = viewReceiver(t);
+  const item = withPromos(78, { track: song });
+  paused.radio.sync(item);
+  await flush();
+  paused.playing(42);
+  paused.pause();
+  paused.hide();
+  paused.radio.sync({ ...item }, 4);
+  paused.show();
+  paused.radio.sync({ ...item }, 7);
+  await flush();
+  assert.deepEqual(paused.loads, [42]);
+  assert.deepEqual(paused.audio.plays, []);
+  const other = viewReceiver(t);
+  other.hide();
+  const audio_url = "/track/local:abcdefgh";
+  other.radio.sync(withPromos(78, { track: { ...song, alternatives: [{ audio_url }] } }));
+  await flush();
+  assert.deepEqual(other.loads, []);
+  assert.equal(other.audio.src, audio_url);
+  assert.deepEqual(other.audio.plays, [42]);
+  const manual = viewReceiver(t);
+  manual.hide();
+  const restricted = ordinary(78, { track: song });
+  restricted.playing.station_fallback.manual_only = true;
+  manual.radio.sync(restricted);
+  await flush();
+  assert.deepEqual(manual.loads, []);
+  assert.deepEqual(manual.audio.plays, []);
+});
+
+test("video visibility stops even if the page hides again during a foreground refresh", async t => {
+  const r = viewReceiver(t);
+  const song = track("authorized", onScreenSong());
+  r.radio.sync(song);
+  await flush();
+  r.playing(2);
+  r.radio.onVisible();
+  r.hide();
+  await flush();
+  assert.ok(r.stops.length);
+  assert.deepEqual(r.audio.plays, []);
+  r.radio.sync(song, 8);
+  r.show();
+  r.radio.sync({ ...song }, 11);
+  await flush();
+  assert.deepEqual(r.loads, [2, 13]);
+});
+
 async function initialVideoLoad() {
   const timers = new Map();
   const r = videoReceiver({ timers: {
@@ -3258,10 +3428,11 @@ test("progress restarts the observation and a pause can cancel deferred recovery
 });
 
 test("a delayed hidden frame never starts a seek", async () => {
-  const r = videoReceiver({ visibility: "hidden" });
+  const r = videoReceiver();
   r.radio.sync(track("jazz", { video: "A".repeat(11) }));
   await flush();
   r.advance(15);
+  r.browser.document.visibilityState = "hidden";
   r.playing(0);
   assert.deepEqual(r.seeks, []);
   r.radio.stop();
@@ -8816,7 +8987,7 @@ test("a YouTube startup error still tries an available copy of the scheduled rec
 
 test("a YouTube startup error keeps its retry for a chosen service or an unusable substitute", async t => {
   for (const mode of ["chosen", "pending", "absent", "late", "manual", "hidden", "returning"]) {
-    const r = videoReceiver({ visibility: mode === "hidden" ? "hidden" : "visible" });
+    const r = videoReceiver({ visibility: "visible" });
     t.after(() => r.radio.stop());
     if (mode === "chosen") r.listening.select("youtube");
     const state = ordinary(12, { track: { source: "youtube", video: "X".repeat(11) } });
@@ -8831,9 +9002,14 @@ test("a YouTube startup error keeps its retry for a chosen service or an unusabl
     r.buffer();
     const drift = mode === "late" ? 6 : 1;
     r.advance(drift);
+    if (mode === "hidden") r.browser.document.visibilityState = "hidden";
     if (mode === "returning") r.radio.onVisible();
     r.failed(5);
     assert.deepEqual(r.audio.plays, [], mode);
+    if (mode === "hidden") {
+      r.browser.document.visibilityState = "visible";
+      r.radio.onVisible();
+    }
     r.radio.sync({ ...state }, drift);
     await flush();
     assert.deepEqual(r.loads, [108, 108 + drift], mode);
@@ -9240,7 +9416,7 @@ test("a changed recording can recover in the same YouTube slot after an old erro
 
 test("YouTube recovery asks for the current position immediately and follows a new cut", async t => {
   for (const outcome of ["retry", "cut", "stop", "hidden", "switch"]) {
-    const r = videoReceiver({ visibility: outcome === "hidden" ? "hidden" : "visible" });
+    const r = videoReceiver({ visibility: "visible" });
     t.after(() => r.radio.stop());
     const track = { source: "youtube", video: "X".repeat(11) };
     const state = ordinary(118, { track });
@@ -9250,6 +9426,7 @@ test("YouTube recovery asks for the current position immediately and follows a n
     await flush();
     if (outcome !== "switch") r.playing(2);
     r.advance(3);
+    if (outcome === "hidden") r.browser.document.visibilityState = "hidden";
     r.buffer();
     r.failed(5);
     r.failed(5);

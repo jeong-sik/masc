@@ -441,6 +441,14 @@
       if (!current || preferred === "auto") pendingSelection = null;
     }
     let choices = options(seg, ready);
+    // Visibility is temporary. Do not spend a provider retry or authorize
+    // an interval the station did not offer for this particular song.
+    if (preferred === "auto" && !ready.pausedRoute && choices[0]?.provider === "youtube"
+        && ready.videoVisible?.() === false) {
+      const audio = choices.filter(c => c.provider !== "youtube" &&
+        (c.connected || c.substitute || c.signal || c.checking || c.waiting));
+      if (audio.some(c => !c.waiting)) choices = audio;
+    }
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
       unavailable.add(awaitingBackup);
@@ -581,6 +589,9 @@
     if (route.provider === "spotify" && window.RadioPlayer?.manualSpotify?.(seg.id)) {
       note = language ? "Spotify에서 재생 버튼을 눌러 주세요. 로그인이 필요할 수 있어요. 다음 멘트는 자동으로 이어집니다."
         : "Press Play in Spotify. You may need to sign in. Speech will resume automatically.";
+    } else if (youtube === "offscreen") {
+      note = language ? "YouTube 영상이 화면에 보이면 현재 방송 시점부터 재생합니다."
+        : "Bring the YouTube player into view to join the song at its live position.";
     } else if (youtube === "waiting") {
       note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
     } else if (youtube === "retry") {

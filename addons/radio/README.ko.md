@@ -149,6 +149,14 @@ fallback_excerpt_cooldown_hours = 12
 
 ## 소리가 안 나거나 중간부터 들릴 때
 
+- YouTube를 직접 골랐다면 듣기 버튼 아래 영상이 절반 넘게 보이도록 해 주세요.
+  창을 최소화하거나 다른 탭으로 옮기면 영상이 멈춥니다. **자동**에서는 같은 녹음의
+  다른 재생 경로나 그 곡에 허용된 방송국 코너를 바로 시도합니다. 원곡만 허용한 신청곡은
+  다른 곡으로 바꾸지 않습니다. 탭에 돌아오면 현재 방송 시각을 다시 확인합니다.
+  이미 재생 중인 코너를 마치고 곡이 아직 방송 중이면 지금 나가는 부분부터 듣습니다.
+  다음 멘트는 원래 시간에 이어집니다.
+  [YouTube 재생 요건](https://developers.google.com/youtube/terms/required-minimum-functionality)과
+  [백그라운드 재생 정책](https://developers.google.com/youtube/terms/developer-policies)을 따릅니다.
 - 재생되던 YouTube 영상이 같은 위치에서 8초 동안 버퍼링하면 다음 음원을 시도합니다.
   직접 일시정지하면 이 전환을 취소합니다. 대체 음원이 없으면 **현재 시점에서 다시 재생**을 눌러 보세요.
 - **자동 선택**에서 YouTube가 재생을 시작하기 전에 HTML5 오류를 알리면 바로 쓸 수 있는

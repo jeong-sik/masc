@@ -261,6 +261,15 @@ or incompatible entries in both. Follow the first refusal's path.
   a Board stimulus without `audience` (#47996) reports
   `first_reason=invalid_transition_receipt`.
 
+The same owner path governs regular reaction rows. If a nested
+`reaction-ledger/<generation>` directory exists, reads for that Keeper
+cannot establish delivery or absence. The reader reports the misplaced
+directory. Keep the old ledger and compare it with the canonical ledger
+and the owner's queue before recovery. A nested file that blocks lookup
+of a known Keeper also fails preflight. The resolver rejects inputs
+whose owner changes on a second resolution. A queue or WAL left under
+such an input needs separate inspection before restarting its writer.
+
 The ledger records which once-only wakes were delivered. While a refused
 ledger row is on disk, a wake the ledger does not show delivered is not
 queued. Connector attention and owned job completions read the whole

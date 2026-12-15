@@ -18,7 +18,8 @@ val resolve_error_to_string : resolve_error -> string
 val canonical_base_path : string -> (string, resolve_error) result
 (** Resolve through the shared {!Config_dir_resolver.canonical_base_path}
     identity used by Keeper registry keys. The returned path is absolute and
-    lexically canonical. *)
+    lexically canonical. A path that would change on a second resolution
+    is refused before choosing the lock. *)
 
 val resolve :
   base_path:string -> keeper_name:string -> (t, resolve_error) result

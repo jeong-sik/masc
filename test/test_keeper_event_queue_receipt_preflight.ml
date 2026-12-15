@@ -88,7 +88,23 @@ let schedule_aliases base_path =
   List.iter (fun root ->
     counted root store 0 0;
     check bool "no copies" true (read root = Ok None)) bases;
-  check bool "no store created by a lookup" false (Sys.file_exists runtime);
+  let ambiguous = Common.masc_dir_from_base_path ~base_path:nested in
+  let module P = Keeper_event_queue_persistence in
+  let owner root = P.resolve_owner_identity ~base_path:root ~keeper_name in
+  let expected = owner base_path |> Result.map_error P.owner_identity_error_to_string |> ok in
+  List.iter (fun root ->
+    match owner root with
+    | Error e -> fail (P.owner_identity_error_to_string e)
+    | Ok actual -> check bool "one queue owner" true (P.owner_identity_equal expected actual))
+    bases;
+  check bool "re-resolving cannot change the queue owner" true (Result.is_error (owner ambiguous));
+  check bool "ambiguous root has no receipt authority" true (Result.is_error (read ambiguous));
+  check bool "no preflight on a different owner" true (Result.is_error (audit ambiguous store));
+  check bool "the writer cannot create an unprojectable entry" true
+    (Result.is_error (P.enqueue_stimulus_if_absent_result
+       ~base_path:ambiguous ~keeper_name
+       { Q.post_id = "cannot-project"; urgency = Normal; arrived_at = 1.; payload = Bootstrap }));
+  check bool "no store created by a lookup or refused insert" false (Sys.file_exists runtime);
   let observe_conflict rows =
     List.iter (fun root ->
       counted root store rows 1;
@@ -203,6 +219,36 @@ let linked_file path bytes store base_path =
   counted base_path store 1 1;
   check string "link left in place" file (Unix.readlink link)
 
+let misplaced_ledger base_path =
+  let runtime = Common.masc_dir_from_base_path ~base_path in
+  let generation = Filename.basename (L.store_dir ~base_path ~keeper_name) in
+  let path = Dated_jsonl.Store.reaction_ledger
+      (Dated_jsonl.Store.root_of_base_path ~base_path:runtime) ~keeper:keeper_name ~generation
+      |> Dated_jsonl.Store.dir in
+  Fs_compat.mkdir_p path;
+  List.iter (fun alias ->
+    check bool "an unregistered misplaced ledger is visible to preflight" true
+      (Result.is_error (audit alias D.Id.Keeper_reaction_ledger)))
+    [base_path; runtime]
+
+let alias_blocker base_path =
+  let runtime = Common.masc_dir_from_base_path ~base_path in
+  let nested = Common.masc_dir_from_base_path ~base_path:runtime in
+  let roots = [base_path; runtime; nested] in
+  let store = D.Id.Keeper_reaction_ledger in
+  List.iter (fun registered ->
+    register registered;
+    List.iter (fun blocked ->
+      let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:blocked) keeper_name in
+      write dir "blocked";
+      check bool "receipt cannot be read" true
+        (Result.is_error (L.schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id));
+      check bool "preflight cannot pass a blocked owner" true
+        (Result.is_error (audit base_path store));
+      Sys.remove dir) roots;
+    Sys.remove (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:registered)
+                  (keeper_name ^ ".json"))) roots
+
 let registered_keeper base_path =
   let store = D.Id.Keeper_reaction_ledger in
   let root = Common.keepers_runtime_dir_of_base ~base_path in
@@ -236,6 +282,8 @@ let () =
       ; test_case "paused source clocks" `Quick (workspace paused_source_clocks) ]
     ; "discovery",
       [ test_case "known owner beside ordinary files" `Quick (workspace registered_keeper)
+      ; test_case "misplaced reaction ledger" `Quick (workspace misplaced_ledger)
+      ; test_case "registered owner blocked through an alias" `Quick (workspace alias_blocker)
       ; test_case "a directory is not a metadata file" `Quick (workspace metadata_directory)
       ; test_case "scheduled occurrence directory" `Quick
           (workspace (unsafe_directory (fun base -> schedule_path base occurrence_id)

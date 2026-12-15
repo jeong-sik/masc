@@ -13,14 +13,11 @@ let paused_path ~directory ~operator_operation_id =
    already included it. The resolver strips a final .masc both before
    and after making a path absolute. Both old locations are evidence
    to investigate, never alternative stores to write or trust. *)
-let schedule_roots ~base_path =
+let owner_roots ~base_path =
   let module Owner = Keeper_event_queue_owner_lock in
   let* root = Owner.canonical_base_path base_path |> Result.map_error Owner.resolve_error_to_string in
-  if String.equal (Filename.basename root) Common.masc_dirname then
-    Error ("ambiguous schedule receipt root: " ^ root)
-  else
-    let once = Common.masc_dir_from_base_path ~base_path:root in
-    Ok (root, [once; Common.masc_dir_from_base_path ~base_path:once])
+  let once = Common.masc_dir_from_base_path ~base_path:root in
+  Ok (root, [once; Common.masc_dir_from_base_path ~base_path:once])
 
 let schedule_directory ~base_path ~keeper_name =
   let keepers = Common.keepers_runtime_dir_of_base ~base_path in
@@ -58,7 +55,7 @@ let read_schedule ~base_path ~keeper_name ~path ~matches =
 (* A point lookup checks the actual ID as well as using its hash to
    select the file. The inventory has only the path to compare. *)
 let schedule ~base_path ~keeper_name ~occurrence_id =
-  let* base_path, aliases = schedule_roots ~base_path in
+  let* base_path, aliases = owner_roots ~base_path in
   let read root =
     let path = schedule_path ~base_path:root ~keeper_name ~occurrence_id in
     read_schedule ~base_path ~keeper_name ~path ~matches:(String.equal occurrence_id)

@@ -91,11 +91,40 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
          ])
 ;;
 
-let location ~base_path ~keeper_name =
+let location_at ~base_path ~keeper_name =
   Dated_jsonl.Store.reaction_ledger
     (Dated_jsonl.Store.root_of_base_path ~base_path)
     ~keeper:keeper_name
     ~generation:storage_generation
+;;
+
+let location ~base_path ~keeper_name =
+  match Keeper_queue_receipt_store.owner_roots ~base_path with
+  | Ok (base_path, _) -> location_at ~base_path ~keeper_name
+  | Error detail -> invalid_arg detail
+;;
+
+(* A previous writer may have stored the only terminal for a one-shot
+   delivery in a nested ledger. Absence from the canonical ledger then
+   proves nothing. Do not merge histories by timestamp or adopt a second
+   writer's path. The owner and all other Keepers retain their files. *)
+let checked_store ~base_path ~keeper_name =
+  let open Result.Syntax in
+  let error path detail = Dated_jsonl.Io_error {operation = Inspect; path; detail} in
+  let* base_path, aliases = Keeper_queue_receipt_store.owner_roots ~base_path
+      |> Result.map_error (error base_path) in
+  let ownership_root = Common.masc_dir_from_base_path ~base_path in
+  let rec check = function
+    | [] -> Ok (Dated_jsonl.open_store (location_at ~base_path ~keeper_name))
+    | alias :: rest ->
+      let path = Dated_jsonl.Store.dir (location_at ~base_path:alias ~keeper_name) in
+      match Fs_compat.inspect_owned_directory_chain ~ownership_root path with
+      | Ok Fs_compat.Owned_directory_missing -> check rest
+      | Ok (Fs_compat.Owned_directory _) -> Error (error path "misplaced reaction ledger")
+      | Error reason -> Error (error path (Fs_compat.owned_directory_chain_rejection_to_string reason))
+      | exception Unix.Unix_error (code, _, _) -> Error (error path (Unix.error_message code))
+  in
+  check aliases
 ;;
 
 let store_dir ~base_path ~keeper_name =
@@ -803,7 +832,9 @@ let event_queue_reaction_evidence_batch_result
     match stimulus_ids with
     | [] -> Ok []
     | _ ->
-      let store = store_for_base_path ~base_path ~keeper_name in
+      let open Result.Syntax in
+      let* store = checked_store ~base_path ~keeper_name |> Result.map_error
+          (fun error -> Evidence_read_error error) in
       let base_dir = Dated_jsonl.base_dir store in
       let until = Jsonl_writer.day_key ~ts:(Time_compat.now ()) in
       (* The incremental reader uses native channels/stat. Keep that I/O and
@@ -1004,8 +1035,9 @@ let event_queue_turn_attempts_result
        by a time the caller guesses is how #33798 showed "no evidence" for a
        reaction that happened. *)
     let scan () =
-      Dated_jsonl.iter_all_entries_result
-        (store_for_base_path ~base_path ~keeper_name)
+      let open Result.Syntax in
+      let* store = checked_store ~base_path ~keeper_name in
+      Dated_jsonl.iter_all_entries_result store
         (function
           | Dated_jsonl.Parsed row -> note_parsed_row row
           | Dated_jsonl.Malformed_json _ -> ())
@@ -1065,7 +1097,9 @@ let event_queue_reaction_seen_for_source_result
              ~expected_stimulus_kind row then reaction_seen := true
       | Error _ -> ()
     in
-    let store = store_for_base_path ~base_path ~keeper_name in
+    let open Result.Syntax in
+    let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error (fun error -> Evidence_read_error error) in
     match
       Dated_jsonl.iter_all_entries_result store (function
         | Dated_jsonl.Parsed row -> note_parsed_row row
@@ -1367,8 +1401,8 @@ let read_delivery_evidence ~keeper_name store ~not_before =
 type strict_source_delivery_snapshot = delivery_evidence
 
 let strict_source_delivery_snapshot_result ~base_path ~keeper_name ~since =
-  let store = store_for_base_path ~base_path ~keeper_name in
-  read_delivery_evidence ~keeper_name store ~not_before:since
+  Result.bind (checked_store ~base_path ~keeper_name) (fun store ->
+    read_delivery_evidence ~keeper_name store ~not_before:since)
   |> Result.map_error (fun error -> Delivery_evidence_unavailable (Evidence_read_error error))
 ;;
 
@@ -1403,7 +1437,9 @@ let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
    queue lock, and a worker of the shared pool can be waiting on that lock,
    so the read runs on its own thread, as the verdict history's does. *)
 let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.stimulus) =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
   match
     Eio_guard.run_in_systhread ~label:"keeper-transfer-finished" (fun () ->
       read_delivery_evidence_uncached ~keeper_name store ~not_before:0.)
@@ -1423,12 +1459,16 @@ let encode_one ~keeper_name receipt stimulus =
     ~transition_source:(transition_source_of_stimulus stimulus) receipt stimulus
 
 let retained_board_result ~base_path ~keeper_name source =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
   Keeper_verdict_history.retained_board_result ~store ~keeper_name
     ~encode:(encode_one ~keeper_name) source
 
 let retained_verdict_result ~base_path ~keeper_name source =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
   Keeper_verdict_history.retained_result ~store ~keeper_name
     ~encode:(encode_one ~keeper_name) source
 ;;
@@ -1994,7 +2034,8 @@ let equal_reaction_tail_stamp a b =
        b.rts_files
 
 let read_recent_cached ~base_path ~keeper_name ~limit =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name in
   let base_dir = Dated_jsonl.base_dir store in
   let now = Time_compat.now () in
   let stamp_opt = reaction_tail_stamp_of_dir ~now base_dir in

@@ -19,7 +19,8 @@ import { asRecord } from '../../lib/json-coerce'
 import { isWorkspaceMediaSha256 } from '../../lib/keeper-media'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { prettyFormatPayload } from './chat-blocks'
-import { fetchKeeperToolResultApi } from './keepers-api'
+import type { Result } from '../../lib/result'
+import { fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keepers-api'
 import type { KeeperToolResultResponse } from './types'
 import { continuedPresentation, type ToolPresentationPage } from './tool-result-presentation'
 
@@ -80,30 +81,44 @@ export function storedResultLabel(value: unknown): string | undefined {
     ? '저장 참조 · ' + formatByteSize(bytes) : undefined
 }
 
-const STORED_ORIGINAL_UNAVAILABLE = '저장된 원본이 이미 정리되어 읽을 수 없습니다.'
+/** One first-page read. The timeline's reader and the plain fetch both fit. */
+export type ToolResultRead = (
+  keeper: string, execution: string, bytes: number, signal: AbortSignal, opts?: FetchKeeperToolResultOptions,
+) => Promise<Result<KeeperToolResultResponse, ApiError>>
 
 /** A recorded original that is exactly one stored-result reference stands for
- *  the artifact it names. Ask the operator route for it. The request names
- *  the execution only: a digest inside a result grants no read. Any other
- *  recorded page, and any failure, leaves the recorded page in place, with the
- *  reason when the artifact could not be read. */
+ *  the artifact it names. Ask the operator route for it through `read`, so a
+ *  timeline's limiter and cache apply. The request names the execution only:
+ *  a digest inside a result grants no read. Any other recorded page, and any
+ *  failure, leaves the recorded page in place, with the reason when the
+ *  artifact could not be read. */
 export async function readStoredOriginal(params: {
+  readonly read: ToolResultRead
   readonly keeperName: string
   readonly executionId: string
   readonly recorded: ToolResultState
   readonly signal: AbortSignal
 }): Promise<ToolResultState> {
-  const { keeperName, executionId, recorded, signal } = params
+  const { read, keeperName, executionId, recorded, signal } = params
   if (recorded.status !== 'loaded' || recorded.eof !== true || recorded.original !== undefined
     || storedResultLabel(recorded.rawContent) === undefined) return recorded
-  const res = await fetchKeeperToolResultApi(
-    keeperName, executionId, TOOL_RESULT_PAGE_BYTES, signal, { original: 'artifact' })
+  const res = await read(keeperName, executionId, TOOL_RESULT_PAGE_BYTES, signal, { original: 'artifact' })
   if (!res.ok) {
     if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return recorded
     return { ...recorded, storedError: `저장된 원본을 불러오지 못했습니다 (${res.error.message})` }
   }
-  if (res.value.state !== 'page') return { ...recorded, storedError: STORED_ORIGINAL_UNAVAILABLE }
-  return applyToolResultPage(undefined, res.value, { original: 'artifact' })
+  const next = applyToolResultPage(undefined, res.value, { original: 'artifact' })
+  if (next.status === 'pending') {
+    return { ...recorded, storedError: '이 호출이 속한 턴이 끝나면 저장된 원본을 읽을 수 있습니다.' }
+  }
+  if (next.status !== 'loaded') {
+    return { ...recorded, storedError: `저장된 원본을 읽을 수 없습니다 (${next.detail ?? next.status})` }
+  }
+  // A page that is still a reference means the server did not resolve it.
+  if (storedResultLabel(next.rawContent) !== undefined) {
+    return { ...recorded, storedError: '서버가 저장 참조를 풀지 못했습니다.' }
+  }
+  return next
 }
 
 export function formatToolResultProgress(state: ToolResultState | undefined): string | null {

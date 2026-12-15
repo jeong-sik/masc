@@ -156,6 +156,43 @@ describe('Timeline output provenance', () => {
     expect(urls.join('\n')).not.toContain(digest)
   })
 
+  it('keeps the stored reference and says so when the artifact read fails', async () => {
+    const marker = `[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`
+    const read = vi.fn()
+      .mockResolvedValueOnce(page(marker))
+      .mockImplementation(() => Promise.resolve(new Response('unreadable', { status: 500 })))
+    vi.stubGlobal('fetch', read)
+    const view = openRow(null)
+    fireEvent.click(await view.findByText(/저장 참조.*80\.0 KB/))
+    expect((await view.findByTestId('tool-call-inspector-output')).textContent).toContain('masc:blob')
+    expect((await view.findByRole('alert')).textContent).toContain('저장된 원본을 불러오지 못했습니다')
+  })
+
+  it('reports a reference the server returned unresolved instead of treating it as followed', async () => {
+    const upper = `[masc:blob sha256=${'C'.repeat(64)} bytes=81920 mime=text/plain preview=""]`
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(page(upper))))
+    const view = openRow(null)
+    fireEvent.click(await view.findByText(/저장 참조.*80\.0 KB/))
+    expect((await view.findByRole('alert')).textContent).toContain('서버가 저장 참조를 풀지 못했습니다')
+  })
+
+  it('does not ask the operator route for an owner who is not an administrator', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner' })
+    const read = vi.fn((_input: RequestInfo | URL) =>
+      Promise.resolve(page(`[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`)))
+    vi.stubGlobal('fetch', read)
+    const entry = {
+      record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', ts: 1, duration_ms: 1,
+      wire_outcome: 'ok', input: null, output: null, execution_id: 'first',
+    }
+    const view = render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
+      ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} />`)
+    fireEvent.click(await view.findByText(/저장 참조.*80\.0 KB/))
+    expect((await view.findByTestId('tool-call-inspector-output')).textContent).toContain('masc:blob')
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(String(read.mock.calls[0]?.[0])).toContain('/api/v1/keepers/demo/tool-result')
+  })
+
   it('keeps the stored reference and reports an artifact it cannot read', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(page(`[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`))

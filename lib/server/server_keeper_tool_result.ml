@@ -127,7 +127,9 @@ let respond ~original ~config ~keeper req =
             let with_images ?mcp_view () = match images with
               | [] -> render ?mcp_view []
               | _ -> (match render ?mcp_view images with
-                | Ok _ as page -> page | Error _ -> render ?mcp_view []) in
+                | Ok _ as page -> page
+                | Error (`Service_unavailable, _) as unreadable -> unreadable
+                | Error _ -> render ?mcp_view []) in
             match stored with
             | Some _ ->
                 (* The display view is bound to the recorded text, not to the

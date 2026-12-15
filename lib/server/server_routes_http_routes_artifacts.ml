@@ -166,8 +166,15 @@ let add_routes router =
            respond_json_value_with_cors ~status:`Bad_request request reqd
              (`Assoc [ "error", `String "keeper path parameter required" ])
          | Some keeper ->
-           let status, json =
-             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-               Server_keeper_tool_result.artifact_response ~config ~keeper request)
-           in
-           respond_json_value_with_cors ~status:(status :> Httpun.Status.t) request reqd json)
+           (* The operator permission opens the artifact routes. The body here
+              is a Keeper's private record, so the caller must also be allowed
+              to read that Keeper's private records, as on the redacted view. *)
+           Server_auth_gate_wrappers.with_keeper_access reqd
+             ~scope:Server_auth_context.Private_read ~keeper (fun () ->
+               let status, json =
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   Server_keeper_tool_result.artifact_response ~config ~keeper request)
+               in
+               respond_no_store_json_value
+                 ~cors:(admitted_cors_headers request)
+                 ~status:(status :> Httpun.Status.t) request reqd json))

@@ -134,6 +134,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       // The operator route holds the artifact a stored reference names.
       const next = canAccessAdmin(cur)
         ? await readStoredOriginal({
+          read: timelineRead ?? fetchKeeperToolResultApi,
           keeperName: targetKeeper, executionId: targetExec, recorded, signal: ctrl.signal,
         })
         : recorded

@@ -122,6 +122,23 @@ describe('Progressive connector reads', () => {
     expect((await page('art', 'one', 16384, ctrl.signal)).ok).toBe(false)
   })
 
+  it('shares the artifact read under the same cache and limit, apart from the recorded first page', async () => {
+    const read = vi.fn(async (
+      _keeper: string, executionId: string, _bytes?: number, _signal?: AbortSignal, _opts?: { readonly original?: 'artifact' },
+    ) => ok<KeeperToolResultResponse>({
+      state: 'page', executionId, content: 'x', totalBytes: 1, recordedBytes: 1,
+      offset: 0, nextOffset: 1, eof: true, encoding: 'utf-8', isError: false,
+    }))
+    const ctrl = new AbortController()
+    const page = timelinePageReader(ctrl.signal, read).read
+    await page('art', 'one', 16384, ctrl.signal, { original: 'artifact' })
+    await page('art', 'one', 16384, ctrl.signal, { original: 'artifact' })
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls[0]?.[4]).toEqual({ original: 'artifact' })
+    await page('art', 'one', 16384, ctrl.signal)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects an original for a different execution and does not remember a pending result', async () => {
     const read = vi.fn(async (_keeper: string, executionId: string) =>
       ok<KeeperToolResultResponse>({ state: 'pending', executionId: executionId === 'a' ? 'other' : executionId }))

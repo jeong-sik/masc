@@ -156,10 +156,8 @@ export function usePresetOutputs(
           `)}
           <p className="pb-sheet-sub">출력을 하나 이상 연결하세요. 일반 패치로 꺼진 채 저장합니다.
             개인 Keeper는 초대를 받지 못합니다. 기획을 읽을 수 있는 운영자 Keeper와 기존 배선을 확인한 뒤 켜세요.</p>
-          ${payload.instances.filter(radioStudioCandidate).length > 1 && html`
-            <p role="status" className="pb-alert">여러 방송국이 실행 중입니다. 같은 Keeper에게 두 방송국의 청음실 도구가
-              보이면 이름이 겹쳐 응답할 수 없습니다. 수신자별로 한 곳만 보이게 설정하세요.</p>
-          `}
+          <p className="pb-sheet-sub">같은 Keeper에게 서로 다른 방송국의 청음실 도구가 보이면 이름이 겹쳐 응답할 수 없습니다.
+            수신자별로 사용할 방송국의 도구만 보이게 설정하세요.</p>
         `}
       ${stale && html`<p role="status">방송국 상태를 다시 확인해야 적용할 수 있습니다.</p>`}
       ${!loading && (stale || !payload) && html`<button className="pb-btn" type="button" disabled=${saving}

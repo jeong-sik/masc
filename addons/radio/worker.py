@@ -77,7 +77,9 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
-from studio_desk import Decision as StudioDecision, MAX_WIRE_INT, Operation as StudioOperation
+from studio_desk import (
+    MAX_WIRE_INT, Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
+)
 from shift_log import previous_relief, report as shift_report
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
@@ -150,22 +152,24 @@ TOOL_SPECS = {
     ),
     "radio_studio_turn": (
         "Answer the private cue once. Choose speak (up to 80 characters and consent=true), note "
-        "(a silent production contribution up to 600 characters), or pass without text. If handoff is "
-        "enabled and you have a concrete reason to invite a role, choose next_role from the cue. "
-        "Otherwise omit next_role to finish, including on pass. Only include backchannel when "
+        "(a silent production contribution up to 600 characters), or pass without text. Separately "
+        "choose continuation. To ask a role for an answer, invite it by ID. Finish when there is "
+        "nothing left for another role. Only include backchannel when "
         "can_backchannel is true and you have a genuine reaction during the "
-        "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS.",
+        "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS. "
+        "When invitation_closed is true your work is done. Do not call more tools.",
         closed({"webhook_event_id": STR, "decision": {"type": "string", "enum": list(StudioDecision)},
+                "continuation": {**STR, "enum": list(StudioContinuation), "description": (
+                    "Invite the role whose perspective you want to hear, or finish. If handoff=false, finish.")},
                 "consent": BOOL,
                 "text": {**STR, "maxLength": 600, "description": (
                     "Your own response to the topic or previous turn. Never read private directions aloud. "
                     "Finish a spoken thought within 80 characters. Omit on pass.")},
                 "next_role": {**STR, "description": (
-                    "To invite a reply when handoff is enabled, send the exact role from next_roles. "
-                    "A question without next_role ends the exchange.")},
+                    "Required for invite. Use the exact role ID from next_roles. Omit on finish.")},
                 "backchannel": closed({
                     "text": STUDIO_WORDS, "at_ms": {"type": "integer", "minimum": 0, "maximum": MAX_WIRE_INT},
-                }, ("text", "at_ms"))}, ("webhook_event_id", "decision")),
+                }, ("text", "at_ms"))}, ("webhook_event_id", "decision", "continuation")),
     ),
     "radio_scripts": (
         "Read your booth copy. Authors pass webhook_event_id from radio_script_changes or radio_script_queued. "

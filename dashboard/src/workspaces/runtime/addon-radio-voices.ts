@@ -191,7 +191,7 @@ function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: 
             '미리듣기는 방송에 나가지 않습니다.'].join(' · ')}</p>
           <div className="rv-fields">
             <label>말투 · 사투리
-              <input type="text" maxLength=${80} placeholder="예시 · 부산, 표준어" value=${draft.dialect ?? ''}
+              <input type="text" maxLength=${80} placeholder="예시 · 부산, 표준어, 천천히" value=${draft.dialect ?? ''}
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => change({ ...draft, dialect: e.currentTarget.value })} />
             </label>
             <label>Keeper에게 줄 진행 지시
@@ -200,6 +200,8 @@ function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: 
                 onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => change({ ...draft, direction: e.currentTarget.value })} />
             </label>
           </div>
+          <p className="rv-hint">대사에도 나올 수 있는 표현은 ‘말투 · 사투리’에 적으세요.
+            청음실에서는 진행 지시 전체가 그대로 들어간 발언과 메모를 받지 않습니다.</p>
           <div className="rv-switch" role="group" aria-label="발화 종류">
             ${(['models', 'backchannel_models'] as const).map(key => html`
               <button key=${key} type="button" aria-pressed=${key === section}

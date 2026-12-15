@@ -1219,12 +1219,16 @@ writes to the programme queue.
    once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
    Only the recipient can read the brief for that invitation. They can consent to a line,
    share a silent production note or pass. A verbatim copy of the current role or speaker
-   direction in a line, reaction or note is refused. A single-word direction only matches
-   the entire response. The recipient can retry or pass on the same invitation. After editing
-   or removing a speaker direction, stop any pending invitation and invite again. Voice route
-   changes alone leave the invitation intact.
-   With handoff enabled they can choose a `next_role`
-   from the offered roles, including their own. Omitting it ends the exchange.
+   direction anywhere in a line, reaction or note is refused. Matching uses the whole private
+   value after whitespace normalization. Move general style cues that may occur in dialogue
+   from `direction` to the **말투 · 사투리** (`dialect`) field. The recipient can retry
+   or pass on the same invitation. After changing a speaker direction, stop the pending invitation
+   and invite again. Voice route changes alone leave the invitation intact.
+   Each response, even a pass, requires an explicit `continuation`. With handoff enabled, choose
+   `invite` and a `next_role` from the offered roles, including your own. To end the exchange or
+   when handoff is disabled, send `finish` and omit `next_role`. A missing or inconsistent choice
+   leaves the invitation open without recording anything. Neither the wording nor the number of
+   turns determines who is invited.
 6. After invitations settle, load earlier entries and assign any missing voice profiles for
    this audition. **대화 합성** renders the consented lines. It uses the first available route
    in each saved plan, asks before using potentially paid routes and stops on failure.

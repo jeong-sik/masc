@@ -194,22 +194,26 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         for text in (cue["direction"], cue["my_speech"]["direction"]):
             for decision, attrs in (("speak", {"consent": True}), ("note", {})):
                 rejected = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
-                                               decision=decision, text=text, next_role="fact-check",
-                                               reject=True, **attrs)
+                                               continuation="invite", decision=decision, text=text,
+                                               next_role="fact-check", reject=True, **attrs)
                 self.assertEqual(rejected["code"], "studio_direction")
                 self.assertNotIn(text, str(rejected))
-            await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="note",
+            await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                continuation="finish", decision="note",
                                 text=f"받은 역할은 {text}입니다.", reject=True)
         self.assertEqual(self.event("window"), event)
         self.assertEqual((await self.status())["turns"], [])
-        await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
+        await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                            continuation="invite", decision="speak",
                             text="기타 소리, 뒤쪽에서도 또렷했어요?", consent=True, next_role="window")
         following = self.event("window")
-        await self.run_tool("scribe", tool="radio_studio_turn", grant=following, decision="speak",
+        await self.run_tool("scribe", tool="radio_studio_turn", grant=following,
+                            continuation="finish", decision="speak",
                             text="첫 음은 잘 들렸어요.", consent=True, reject=True,
                             backchannel={"text": cue["direction"], "at_ms": 20})
         self.assertEqual(self.event("window"), following)
-        await self.run_tool("scribe", tool="radio_studio_turn", grant=following, decision="pass")
+        await self.run_tool("scribe", tool="radio_studio_turn", grant=following,
+                            continuation="finish", decision="pass")
         self.assertEqual([t["decision"] for t in (await self.status())["turns"]], ["speak", "pass"])
 
     async def test_direction_and_reply_share_unicode_whitespace_normalization(self):
@@ -221,22 +225,63 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         for text in ("한마디로\u3000짧게", "지시는 한마디로\u00a0짧게입니다.",
                      "객석에서\u00a0들어보기", "객석에서 들어보기라는 주문입니다."):
             rejected = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
-                                           decision="speak", consent=True, text=text, reject=True)
+                                           continuation="finish", decision="speak", consent=True, text=text, reject=True)
             self.assertEqual(rejected["code"], "studio_direction")
         self.assertEqual((await self.status())["turns"], [])
         self.assertEqual(self.event("window"), event)
 
-    async def test_one_word_direction_can_appear_naturally_in_a_reply(self):
-        self.path.write_text(STATION.replace("just for this guest", "천천히"))
+    async def test_style_words_can_be_spoken_while_private_instructions_stay_private(self):
+        self.path.write_text(STATION.replace('direction = "just for this guest"',
+                                             'dialect = "천천히"\ndirection = "다른사람에게보이지마세요"'))
         self.config.reload_strict()
-        await self.start()
+        await self.start(handoff=True)
         event = self.event("window")
-        await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
-                            text="천천히", consent=True, reject=True)
+        cue = await self.run_tool("guest", tool="radio_studio_cue", grant=event)
+        self.assertEqual(cue["my_speech"]["dialect"], "천천히")
+        refusal = await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="note",
+                                      text="내 지시는 다른사람에게보이지마세요입니다.",
+                                      continuation="invite", next_role="fact-check", reject=True)
+        self.assertEqual(refusal["code"], "studio_direction")
+        self.assertEqual(self.event("window"), event)
         reply = "기타 소리가 천천히 멀어지던데요."
-        await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
-                            text=reply, consent=True)
+        receipt = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                      decision="speak", text=reply, consent=True,
+                                      continuation="invite", next_role="old-records")
+        self.assertEqual(receipt, {"decision": "speak", "continuation": "invite",
+                                   "next_role": "old-records", "invitation_closed": True})
         self.assertEqual([t["text"] for t in (await self.status())["turns"]], [reply])
+        self.event("old-records")
+
+    async def test_an_ambiguous_choice_neither_finishes_nor_transfers_the_invitation(self):
+        initial = await self.start(handoff=True)
+        event = self.event("window")
+        for choice in ({}, {"next_role": "fact-check"}, {"continuation": "auto"},
+                       {"continuation": "invite"}, {"continuation": "invite", "next_role": None},
+                       {"continuation": "finish", "next_role": "fact-check"}):
+            with self.subTest(choice=choice):
+                await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                    decision="pass", reject=True, **choice)
+                self.assertEqual(await self.status(), initial)
+                self.assertEqual(self.event("window"), event)
+        receipt = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                      decision="pass", continuation="finish")
+        self.assertEqual(receipt, {"decision": "pass", "continuation": "finish",
+                                   "next_role": None, "invitation_closed": True})
+        self.assertIsNone((await self.status())["pending"])
+
+    async def test_only_explicit_continuation_routes_identical_lines(self):
+        await self.start(handoff=True)
+        line = "정말 그랬을까요???"
+        await self.run_tool("a", tool="radio_studio_turn", grant=self.event("window"),
+                            decision="speak", consent=True, text=line,
+                            continuation="invite", next_role="old-records")
+        await self.run_tool("b", tool="radio_studio_turn", grant=self.event("old-records"),
+                            decision="speak", consent=True, text=line, continuation="finish")
+        state = await self.status()
+        self.assertIsNone(state["pending"])
+        self.assertEqual([(t["text"], t["next_role"], t["backchannel"]) for t in state["turns"]],
+                         [(line, "old-records", None), (line, None, None)])
+        self.assertFalse(self.store.due_signals(self.air.clock()))
 
     async def test_pending_invitation_tracks_direction_edits_but_not_voice_routes(self):
         state = await self.start()
@@ -252,7 +297,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             self.path.write_text(routed.replace('direction = "just for this guest"', replacement))
             self.config.reload_strict()
             self.assertEqual((await self.status())["pending"]["state"], "changed")
-            await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
+            await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                continuation="finish", decision="speak",
                                 consent=True, text=original, reject=True)
             self.assertEqual((await self.status())["turns"], [])
         stopped = await self.run_tool(action="stop", studio_id=state["studio_id"])
@@ -269,7 +315,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cue["direction"], "보고 들은 차이를 좁혀 보기")
         self.assertNotIn("just for this guest", str(cue))
         self.assertEqual(cue["turns"], [])
-        await self.run_tool("scribe", tool="radio_studio_turn", grant=first, decision="speak",
+        await self.run_tool("scribe", tool="radio_studio_turn", grant=first,
+                            continuation="invite", decision="speak",
                             text="기타를 못 들었어. 다들 같이 부르지 않았나?", consent=True, next_role="fact-check")
         second = self.event("fact-check")
         await self.shutdown()
@@ -284,9 +331,11 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cue["my_speech"], {"direction": "just for this guest"})
         self.assertNotIn("보고 들은 차이를 좁혀 보기", str(cue))
         self.assertEqual(cue["turns"][0]["actor"], "scribe")
-        await self.run_tool("guest", tool="radio_studio_turn", grant=second, decision="pass", next_role="old-records")
+        await self.run_tool("guest", tool="radio_studio_turn", grant=second,
+                            continuation="invite", decision="pass", next_role="old-records")
         third = self.event("old-records")
-        await self.run_tool("alternate", tool="radio_studio_turn", grant=third, decision="speak",
+        await self.run_tool("alternate", tool="radio_studio_turn", grant=third,
+                            continuation="finish", decision="speak",
                             consent=True, text="난 앰프 옆에 있었거든.")
         take = await self.status()
         self.assertIsNone(take["pending"])
@@ -306,22 +355,26 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.run_tool("guest", tool="radio_studio_cue", grant="webhook:" + "0"*64, reject=True)
         await self.run_tool("guest", tool="radio_studio_cue", grant=current, webhook_event_id="wrong", reject=True)
         await self.run_tool("guest", tool="radio_scripts", grant=current, reject=True)
-        await self.run_tool(tool="radio_studio_turn", webhook_event_id=current, decision="pass", reject=True)
-        for args in ({"decision": "speak", "text": "말할게."},
-                     {"decision": "pass", "text": "전달해 줘."},
-                     {"decision": "pass", "next_role": "old-records"},
-                     {"decision": "speak", "consent": True, "text": "먼저요.",
+        await self.run_tool(tool="radio_studio_turn", webhook_event_id=current,
+                            continuation="finish", decision="pass", reject=True)
+        for args in ({"decision": "speak", "continuation": "finish", "text": "말할게."},
+                     {"decision": "pass", "continuation": "finish", "text": "전달해 줘."},
+                     {"decision": "pass", "continuation": "invite", "next_role": "old-records"},
+                     {"decision": "speak", "continuation": "finish", "consent": True, "text": "먼저요.",
                       "backchannel": {"text": "어?", "at_ms": 0}}):
             await self.run_tool("guest", tool="radio_studio_turn", grant=current, reject=True, **args)
-        await self.run_tool("guest", tool="radio_studio_turn", grant=current, decision="pass")
-        await self.run_tool("alternate", tool="radio_studio_turn", grant=current, decision="pass", reject=True)
+        await self.run_tool("guest", tool="radio_studio_turn", grant=current,
+                            continuation="finish", decision="pass")
+        await self.run_tool("alternate", tool="radio_studio_turn", grant=current,
+                            continuation="finish", decision="pass", reject=True)
         self.assertEqual(len((await self.status())["turns"]), 1)
 
     async def test_cancel_then_rewire_retains_copy_and_revokes_the_old_invitation(self):
         empty = await self.status()
         await self.start(handoff=True)
         first = self.event("window")
-        await self.run_tool("a", tool="radio_studio_turn", grant=first, decision="speak", text="어떻게 생각해?",
+        await self.run_tool("a", tool="radio_studio_turn", grant=first,
+                            continuation="invite", decision="speak", text="어떻게 생각해?",
                             consent=True, next_role="old-records")
         outdated = self.event("old-records")
         waiting = await self.status()
@@ -332,12 +385,14 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.run_tool(action="invite", role="old-records", revision=state["revision"])
         new = self.event("old-records")
         self.assertNotEqual(new, outdated)
-        await self.run_tool("old", tool="radio_studio_turn", grant=outdated, decision="pass", reject=True)
+        await self.run_tool("old", tool="radio_studio_turn", grant=outdated,
+                            continuation="finish", decision="pass", reject=True)
         cue = await self.run_tool("new", tool="radio_studio_cue", grant=new)
         self.assertFalse(cue["handoff"])
         self.assertEqual(len(cue["turns"]), 1)
         cue_in = {"text": "뒷자리!", "at_ms": 1120}
-        await self.run_tool("new", tool="radio_studio_turn", grant=new, decision="speak", consent=True,
+        await self.run_tool("new", tool="radio_studio_turn", grant=new,
+                            continuation="finish", decision="speak", consent=True,
                             text="뒤가 더 잘 들려요.", backchannel=cue_in)
         state = await self.status()
         self.assertEqual(state["turns"][-1]["backchannel"], cue_in)
@@ -369,7 +424,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.air.wired_outputs.add("studio-window")
         await self.start(handoff=True)
         grant = self.event("window")
-        await self.run_tool("guest", tool="radio_studio_turn", grant=grant, decision="pass",
+        await self.run_tool("guest", tool="radio_studio_turn", grant=grant, continuation="invite", decision="pass",
                             next_role="unknown-role", reject=True)
         self.assertFalse((await self.status())["turns"])
         self.path.write_text(STATION.replace("[studio.window]", "[studio.lobby]"))
@@ -385,7 +440,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.start(handoff=True)
         current = self.event("window")
         for index in range(THREAD_HISTORY_TURNS + 1):
-            await self.run_tool("desk", tool="radio_studio_turn", grant=current, decision="note",
+            await self.run_tool("desk", tool="radio_studio_turn", grant=current,
+                                continuation="invite", decision="note",
                                 text=f"취재 참고 {index}", next_role="fact-check")
             current = self.event("fact-check")
         recent = await self.run_tool("reader", tool="radio_studio_cue", grant=current)
@@ -394,11 +450,14 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["text"] for t in earlier["turns"] + recent["turns"]],
                          [f"취재 참고 {i}" for i in range(THREAD_HISTORY_TURNS + 1)])
         self.assertFalse(earlier["can_backchannel"])
-        await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="note",
+        await self.run_tool("reader", tool="radio_studio_turn", grant=current,
+                            continuation="finish", decision="note",
                             text="조용한 검토", consent=True, reject=True)
-        await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="speak",
+        await self.run_tool("reader", tool="radio_studio_turn", grant=current,
+                            continuation="finish", decision="speak",
                             text="이제 내 얘기.", consent=True, backchannel={"at_ms": 0, "text": "오!"}, reject=True)
-        await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="pass")
+        await self.run_tool("reader", tool="radio_studio_turn", grant=current,
+                            continuation="finish", decision="pass")
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.due_signals(self.air.clock()))
 
@@ -416,20 +475,21 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.start(handoff=True)
         first = self.event("window")
         await self.run_tool("_editor", tool="radio_studio_cue", grant=first)
-        await self.run_tool("_editor", tool="radio_studio_turn", grant=first, decision="note",
+        await self.run_tool("_editor", tool="radio_studio_turn", grant=first,
+                            continuation="invite", decision="note",
                             text="해당 부분을 다시 확인해 주세요.", next_role="fact-check")
         second = self.event("fact-check")
         who = "k"*64
         cue = await self.run_tool(who, tool="radio_studio_cue", grant=second)
         self.assertEqual(cue["turns"][0]["actor"], "_editor")
-        await self.run_tool(who, tool="radio_studio_turn", grant=second, decision="pass")
+        await self.run_tool(who, tool="radio_studio_turn", grant=second, continuation="finish", decision="pass")
         self.assertEqual((await self.status())["turns"][-1]["actor"], who)
         await self.run_tool(who, tool="radio_status", reject=True)
 
     async def test_stop_follows_automatic_handoff_but_not_the_next_manual_invitation(self):
         start = await self.start(handoff=True)
         await self.run_tool("one", tool="radio_studio_turn", grant=self.event("window"),
-                            decision="pass", next_role="old-records")
+                            continuation="invite", decision="pass", next_role="old-records")
         self.event("old-records")
         stopped = await self.run_tool(action="stop", studio_id=start["studio_id"])
         await self.run_tool(action="invite", role="window", revision=stopped["revision"])
@@ -441,12 +501,15 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
                                                  voices_path=self.config.voices_path)
         revision = (await self.run_tool(tool="radio_voices", action="status"))["revision"]
         await self.start(handoff=True)
-        await self.run_tool("a", tool="radio_studio_turn", grant=self.event("window"), decision="note",
+        await self.run_tool("a", tool="radio_studio_turn", grant=self.event("window"),
+                            continuation="invite", decision="note",
                             text="편집 참고", next_role="old-records")
-        await self.run_tool("b", tool="radio_studio_turn", grant=self.event("old-records"), decision="speak",
+        await self.run_tool("b", tool="radio_studio_turn", grant=self.event("old-records"),
+                            continuation="invite", decision="speak",
                             text="어디서 들었어요?", consent=True, next_role="window")
         waiting = await self.status()
-        await self.run_tool("c", tool="radio_studio_turn", grant=self.event("window"), decision="speak",
+        await self.run_tool("c", tool="radio_studio_turn", grant=self.event("window"),
+                            continuation="finish", decision="speak",
                             text="마지막 줄이요.", consent=True, backchannel={"at_ms": 20, "text": "아!"})
         take = await self.status()
         note, first, second = take["turns"]

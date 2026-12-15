@@ -1,4 +1,4 @@
 [group]
 name = "청음실 진행"
 description = "기획의 초점과 대화 흐름"
-instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽으세요. 기획과 방금 나온 말에서 더 듣고 싶은 지점을 하나 찾으세요. 발언한다면 한 호흡에 끝나는 짧은 문장으로 마무리하세요. 결론을 먼저 내릴 필요는 없습니다. 같은 webhook_event_id로 radio_studio_turn을 한 번 호출하세요. 비공개 청음에 동의한 발언(speak, consent=true), 제작 메모(note), 침묵(pass) 중 선택합니다. 이어갈 이유가 있을 때만 next_roles에서 next_role을 고르세요. 공개 송출하지 마세요."
+instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽으세요. 기획과 방금 나온 말을 바탕으로 아직 더 듣고 싶은 지점이 있는지 생각하세요. 발언한다면 한 호흡에 끝나는 짧은 문장으로 마무리하세요. 결론을 먼저 내릴 필요는 없습니다. 같은 webhook_event_id로 radio_studio_turn을 한 번 호출하세요. 비공개 청음에 동의한 발언(speak, consent=true), 제작 메모(note), 침묵(pass) 중 선택합니다. 진행 방식도 직접 정하세요. handoff가 열려 있고 다른 사람에게 답을 부탁할 때는 continuation=invite와 next_roles에서 고른 next_role을 함께 보내세요. 마칠 때나 handoff가 닫혔을 때는 continuation=finish만 지정하세요. 공개 송출하지 마세요."

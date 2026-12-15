@@ -21,17 +21,20 @@ MAX_WIRE_INT = 2**53 - 1
 
 
 def _copies_direction(text: str, directions: tuple[str | None, ...]) -> bool:
-    # An explanation can quote the whole instruction inside a longer note.
-    # A one-word style tag can also occur naturally in a sentence.
+    # The complete private value is reserved in every output, regardless of language or spacing.
     line = " ".join(text.split())
-    phrases = (" ".join(direction.split()) for direction in directions if direction)
-    return any(line == phrase or (" " in phrase and phrase in line) for phrase in phrases)
+    return any(" ".join(direction.split()) in line for direction in directions if direction)
 
 
 class Decision(StrEnum):
     SPEAK = "speak"
     NOTE = "note"
     PASS = "pass"
+
+
+class Continuation(StrEnum):
+    INVITE = "invite"
+    FINISH = "finish"
 
 
 class Dispatch(StrEnum):
@@ -251,23 +254,28 @@ class StudioDesk:
 
     def turn(self, actor, grant, args, mark_effect):
         decision = Decision(require_enum(args["decision"], "decision", set(Decision)))
-        required = ("webhook_event_id", "decision")
+        continuation = Continuation(require_enum(args.get("continuation"), "continuation", set(Continuation)))
+        required = ("webhook_event_id", "decision", "continuation")
         with self.store.transaction():
             row = self._authorize(grant)
-            following = args.get("next_role")
-            if "next_role" in args:
+            following = None
+            if continuation == Continuation.INVITE:
                 if not row["handoff"]:
-                    raise Refusal("studio_manual", "Only the operator can offer the next turn")
+                    raise Refusal("studio_manual", "Only the operator can offer the next turn. Use finish.")
+                if "next_role" not in args:
+                    raise Refusal("invalid_fields", "Invite requires next_role from the cue. To stop, use finish.")
+                following = args["next_role"]
                 self._port(following)
+                required += ("next_role",)
 
             text = cue = None
             if decision == Decision.PASS:
-                fields(args, required, ("next_role",))
+                fields(args, required)
             elif decision == Decision.NOTE:
-                fields(args, (*required, "text"), ("next_role",))
+                fields(args, (*required, "text"))
                 text = plain(args["text"], 600)
             else:
-                fields(args, (*required, "text", "consent"), ("next_role", "backchannel"))
+                fields(args, (*required, "text", "consent"), ("backchannel",))
                 if not require_bool(args["consent"], "consent"):
                     raise Refusal("studio_consent", "Speaking requires consent to private rehearsal")
                 text = spoken(args["text"], 80)
@@ -299,4 +307,4 @@ class StudioDesk:
             if following is not None:
                 self._invite(following)
             mark_effect()
-        return {"decision": decision, "next_role": following}
+        return {"invitation_closed": True, "decision": decision, "continuation": continuation, "next_role": following}

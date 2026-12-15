@@ -21,15 +21,18 @@ Patchbay에서 `radio_studio_cue`를 받으면 그 신호의 `webhook_event_id` 
 
 같은 이벤트로 `radio_studio_turn`에 한 번 응답합니다. 다음 중 지금 적절한 일을 선택하세요.
 
-- `speak`는 본인이 소리로 들어 보도록 동의한 말입니다. `text`를 80자 안에 쓰고 `consent=true`를 보냅니다. `can_backchannel=true`이고 직전 화자가 말하는 도중 구체적인 반응이 자연스럽게 나올 때만 `backchannel`에 그 짧은 반응과 시작 위치 `at_ms`를 보냅니다. 보통은 듣기만 합니다. 본답변을 맞장구로 반복하지 마세요.
+- `speak`는 본인이 소리로 들어 보도록 동의한 말입니다. `text`를 80자 안에 쓰고 `consent=true`를 보냅니다. `can_backchannel=true`이고 직전 화자가 말하는 도중 구체적인 반응이 자연스럽게 나올 때만 `backchannel`에 그 짧은 반응과 시작 위치 `at_ms`를 보냅니다. 본답변을 맞장구로 반복하지 마세요.
 - `note`는 600자 이내의 비공개 작업 메모입니다. 근거, 정정, 다른 해석이나 검수 의견을 남길 수 있습니다. 소리로 읽지 않습니다.
 - `pass`는 발언 없이 넘깁니다. 소개나 맞장구로 채울 필요가 없습니다.
 
-다른 역할에게 답을 부탁하려면 `handoff`가 열려 있는지 확인하세요. 말로 질문만 하면 초대 없이 끝납니다.
-인계할 때는 `radio_studio_turn`의 `next_role`에 `next_roles`에서 고른 항목의 `role` 값을 함께 보내세요.
+말할 내용과 대화를 이어 갈지를 각각 정합니다. `pass`를 포함해 항상 `continuation`을 지정하세요.
+기획에서 알고 싶었던 점이 실제 대화로 풀렸는지 스스로 판단하세요. 말할 거리가 있다는 이유만으로 다음 사람을 부를 필요는 없습니다.
+- `handoff=true`이고 의견을 듣거나 검토를 맡긴다면 `continuation=invite`와 `next_role`을 함께 보냅니다. `next_roles`에서 맞는 역할의 `role` 값을 복사하세요. 누가 받을지는 Patchbay가 정합니다.
+- 맡길 일이 없거나 `handoff=false`라면 `continuation=finish`로 마치고 `next_role`은 생략하세요.
+
 `studio_direction`으로 거절되면 초대는 그대로 열려 있습니다. 역할을 설명하는 메모로 바꾸지 마세요.
 같은 이벤트로 기획에 관해 자기 말로 다시 답하거나 패스하세요.
-누가 받을지는 Patchbay가 정합니다. 다음에 맡길 구체적인 일이 없다면 `next_role`을 생략하고 여기서 마칩니다. 패스도 마무리가 될 수 있습니다. 이미 닫힌 초대를 다른 경로로 다시 보내지 마세요.
+응답에 `invitation_closed=true`가 오면 내 작업은 끝났습니다. 다음 초대는 Patchbay가 전달합니다. 도구를 더 호출하지 마세요.
 
 ## 방송
 

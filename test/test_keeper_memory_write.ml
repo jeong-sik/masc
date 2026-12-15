@@ -2652,7 +2652,7 @@ let test_tools_isolate_workspace_base_path_from_ambient_decoy () =
     ~keepers_dir:decoy_keepers
     ~keeper_id:meta.name
     [ fact "ambient decoy workspace only" ];
-  with_env "MASC_BASE_PATH" decoy_base (fun () ->
+  Masc_test_deps.with_workspace decoy_base (fun () ->
     let write_response =
       write_tool
         ~config

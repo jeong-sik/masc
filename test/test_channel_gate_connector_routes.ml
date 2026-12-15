@@ -147,7 +147,7 @@ let test_telegram_status_surfaces_binding_store_failure () =
 let test_slack_default_paths_resolve_under_base_path () =
   with_temp_dir (fun base_dir ->
     with_temp_dir (fun cwd_dir ->
-      with_env "MASC_BASE_PATH" (Some base_dir) (fun () ->
+      Masc_test_deps.with_workspace base_dir (fun () ->
           with_envs
             [
               "SLACK_BINDING_STORE_PATH"; "MASC_SLACK_BINDING_STORE_PATH"
@@ -570,7 +570,7 @@ let write_bindable_keeper (config : Workspace.config) name =
 let test_slack_direct_messages_bind_over_the_route () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
-    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         Channel_gate_connector.register (module Channel_gate_slack_state);
         write_bindable_keeper (Mcp_server.workspace_config state) "sol";
@@ -629,7 +629,7 @@ let test_slack_direct_messages_bind_over_the_route () =
 let test_slack_bind_refused_409_for_own_app_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
-    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         Channel_gate_connector.register (module Channel_gate_slack_state);
         write_bindable_keeper (Mcp_server.workspace_config state) "sol";
@@ -718,7 +718,7 @@ let slack_answers : Server_slack_app_token_check.slack =
 let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
-    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
           with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
@@ -999,7 +999,7 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
 let test_slack_unbind_reconciles_rows_remain_keeper_app () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
-    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
           with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
@@ -1399,7 +1399,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
   let previous_slack_policy = Runtime_params.get Connector_trigger_params.slack in
   let previous_discord_policy = Runtime_params.get Connector_trigger_params.discord in
   with_temp_base_path (fun env dir state fx ->
-    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         with_env "SLACK_APP_TOKEN" None (fun () ->
           with_env "SLACK_BOT_TOKEN" None (fun () ->
@@ -1599,7 +1599,7 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
   let prev_imessage = Env_config_imessage.connector_state () in
   let prev_imessage_cfg = Env_config_imessage.runtime_config () in
   with_temp_base_path (fun env dir state fx ->
-    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         with_sidecar_paths "discord" dir (fun () ->
           with_sidecar_paths "telegram" dir (fun () ->

@@ -22,17 +22,6 @@ let rec cleanup_dir path =
   else Sys.remove path
 ;;
 
-let with_env key value f =
-  let previous = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () ->
-      match previous with
-      | Some value -> Unix.putenv key value
-      | None -> Unix.putenv key "")
-    f
-;;
-
 let json = testable Yojson.Safe.pp Yojson.Safe.equal
 
 (* The tests below that are not about who reads which Keeper read them all. *)
@@ -78,7 +67,7 @@ let with_board f =
       Board.reset_global_for_test ();
       cleanup_dir base_path)
     (fun () ->
-       with_env "MASC_BASE_PATH" base_path (fun () ->
+       Masc_test_deps.with_workspace base_path (fun () ->
          Eio_main.run @@ fun env ->
          Fs_compat.set_fs (Eio.Stdenv.fs env);
          Board.reset_global_for_test ();

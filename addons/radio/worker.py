@@ -226,7 +226,10 @@ TOOL_SPECS = {
         "Answer host_text, the presenter's spoken line. The private question prompt may differ. "
         "With include_history, follow the actual words in thread_history and revisit panel_opening. "
         "An entry without started_at is still private preparation.",
-        closed({"channel": STR, "include_history": BOOL}),
+        closed({"channel": STR, "include_history": BOOL, "question_offset": {
+            "type": "integer", "minimum": 0,
+            "description": "Continue with next_question_offset. Restart after a reply or a change of channel.",
+        }}),
     ),
     "radio_panel_reply": (
         "Panel guest tool: answer an open question once, including a preparation cue. For accept, supply consent=true "
@@ -1043,19 +1046,28 @@ class RadioWorker:
         history = self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
         return [keeper_segment(s) for s in history]
 
-    def _inbox_payload(self, actor: str | None, channel_id: str | None, include_history: bool) -> dict:
+    def _inbox_payload(self, actor: str | None, channel_id: str | None, include_history: bool,
+                       *, question_offset: int = 0) -> dict:
         st = self.config.station
         tz = st.tz()
         now = float(self.air.clock())
         cid = slug(channel_id, "channel") if channel_id else None
-        asks = self.store.open_panel_asks(
-            channel=cid, guest=actor, limit=25, cutoff_ts=now - st.panel_ask_timeout_seconds,
+        asks = self.store.inbox_panel_asks(
+            channel=cid, guest=actor, cutoff_ts=now - st.panel_ask_timeout_seconds,
         )
+        skip = question_offset
+        next_offset = None
         items = []
         for ask in asks:
             preparing = actor == ask["guest"] and self.air.question_preparing(ask, now)
             if not preparing and not self.air.question_live(ask, now):
                 continue
+            if skip:
+                skip -= 1
+                continue
+            if len(items) == 25:
+                next_offset = question_offset + len(items)
+                break
             try:
                 ch = st.channel(ask["channel"])
                 show, s_ts, e_ts = ch.current_show(now, tz)
@@ -1131,6 +1143,7 @@ class RadioWorker:
                 "voice and retained in transcript history. You may accept, decline, or withdraw."
             ),
             "questions": items,
+            "next_question_offset": next_offset,
             "standby_offers": standby_list,
         }
 
@@ -1966,7 +1979,8 @@ class RadioWorker:
             case "radio_inbox":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
                 inc_hist = require_bool(args.get("include_history", True), "include_history")
-                return self._inbox_payload(actor, ch_id, inc_hist)
+                offset = require_int(args.get("question_offset", 0), "question_offset", minimum=0)
+                return self._inbox_payload(actor, ch_id, inc_hist, question_offset=offset)
 
             case "radio_panel_reply":
                 ask_id = token(require_str(args["ask_id"], "ask_id", max_len=64))

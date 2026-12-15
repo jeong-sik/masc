@@ -238,6 +238,9 @@ Patchbay가 알림을 받은 뒤에도 진행이 비어 있으면 `break_reminde
 `can_prepare=false`면 전용 연결이 돌아오거나
 질문이 방송될 때까지 기다립니다. 연결 없이 검수를 마친 질문은 방송할 때 초대가 생기므로 `queued`도 확인합니다.
 실제 방송에 앞서 준비 중인 질문은 진행자와 운영자만 이 목록에서 볼 수 있습니다. 패널은 자기 수신함에서 확인합니다.
+패널의 `radio_inbox`는 방송 중인 질문부터 최대 25건을 보여 줍니다.
+`next_question_offset`에 숫자가 있으면 같은 채널 조건으로 그 값을 `question_offset`에 넣어 이어서 읽습니다.
+답변하거나 새 알림을 받으면 첫 페이지부터 다시 확인합니다.
 신청, 교대, 원고 검수와 패널 사정이 달라질 수 있으므로 알림만으로 출연을 확정하지 않습니다.
 
 진행자는 `radio_status`의 `channel.panel_opening`에서, 패널은 `radio_inbox(include_history=true)`로 받은 질문의

@@ -2107,6 +2107,40 @@ id = "cinema" """))
         self.assertFalse(reply["isError"], reply)
         return reply["structuredContent"]
 
+    async def test_inbox_keeps_live_questions_ahead_of_other_channels_preparations(self):
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        pending = []
+        for i in range(26):
+            self.now += 0.1
+            turn = await self.air.speak(actor="host-a", text=f"Line {i}", consent=True,
+                                        ask_guest="guest-c", question=f"Note {i}")
+            pending.append(turn["panel_ask"]["ask_id"])
+        live = await self.air.speak(actor="host-b", channel="cinema", text="On air", consent=True,
+                                    ask_guest="guest-c", question="Note")
+
+        async def inbox(**opts):
+            result = await self._call_keeper("guest-c", "radio_inbox", {"include_history": False, **opts})
+            self.assertFalse(result["isError"], result)
+            return result["structuredContent"]
+
+        self.air.wired_outputs.remove("panel-guest-c")
+        page = await inbox()
+        self.assertEqual([q["ask_id"] for q in page["questions"]], [live["panel_ask"]["ask_id"]])
+        self.assertIsNone(page["next_question_offset"])
+
+        self.air.wired_outputs.add("panel-guest-c")
+        page = await inbox()
+        self.assertEqual(page["questions"][0]["phase"], "live")
+        self.assertEqual(page["next_question_offset"], 25)
+        tail = await inbox(question_offset=page["next_question_offset"])
+        self.assertIsNone(tail["next_question_offset"])
+        self.assertEqual([q["ask_id"] for q in page["questions"][1:] + tail["questions"]], pending)
+        last, = (await inbox(channel="main", question_offset=25))["questions"]
+        self.assertEqual((last["ask_id"], last["question"]), (pending[-1], "Note 25"))
+        self.assertEqual((await inbox(channel="cinema", question_offset=1))["questions"], [])
+        self.assertIsNone((await inbox(channel="main", question_offset=1))["next_question_offset"])
+
     async def _panel_inbox_entry(self, turn, guest="guest-c", *, history=True):
         response = await self._call_keeper(guest, "radio_inbox", {"channel": "main", "include_history": history})
         self.assertFalse(response["isError"], response)

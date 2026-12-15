@@ -150,6 +150,9 @@ participating Keepers through Patchbay cables.
   question without a private route may create its invitation only on air.
   Wait for a decision and check the same thread's actual queued answer
   before preparing a follow-up. Guests use their own inbox.
+  `radio_inbox` returns up to 25 questions with live questions first.
+  Pass a non-null `next_question_offset` as `question_offset` with the same
+  channel filter. Read from the start again after a reply or a new cue.
   Both the channel and each inbox question with history requested carry
   `panel_opening` for that thread. The first question and answer remain
   available alongside recent turns, even after the opening scrolls out.

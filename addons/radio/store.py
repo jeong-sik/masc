@@ -2065,6 +2065,20 @@ class RadioStore:
                OR (q.status IN ('playing','finished') AND q.started_at > :cutoff))
     """
 
+    def inbox_panel_asks(
+        self, *, channel: str | None, guest: str | None, cutoff_ts: float,
+    ) -> Iterator[dict]:
+        """Offer live questions first. The guest can only page through eligible rows."""
+        rows = self.db.execute(
+            "SELECT a.* " + self._OPEN_PANEL_SQL + """
+               AND (:channel IS NULL OR a.channel=:channel)
+               AND (:guest IS NULL OR a.guest=:guest)
+               ORDER BY q.status='queued', a.created_at, a.rowid""",
+            {"channel": channel, "guest": guest, "cutoff": cutoff_ts},
+        )
+        for row in rows:
+            yield dict(row)
+
     def open_panel_asks(
         self,
         *,

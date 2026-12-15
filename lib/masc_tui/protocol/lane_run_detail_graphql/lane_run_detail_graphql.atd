@@ -49,8 +49,21 @@ type lane_run_skill_evidence_state = [
   | No_keeper_skills <json name="NO_KEEPER_SKILLS">
 ] <ocaml repr="classic">
 
+type lane_run_payload_error_code = [
+  | Source_unavailable <json name="SOURCE_UNAVAILABLE">
+  | Missing_registration <json name="MISSING_REGISTRATION">
+  | Missing_completion <json name="MISSING_COMPLETION">
+  | Invalid_payload <json name="INVALID_PAYLOAD">
+  | Snapshot_changed <json name="SNAPSHOT_CHANGED">
+] <ocaml repr="classic">
+
+type lane_run_payload_error = {
+  code : lane_run_payload_error_code;
+}
+
 type lane_run_payload_availability = {
   avail_state <json name="state"> : lane_run_payload_availability_state;
+  error : lane_run_payload_error nullable;
 }
 
 type lane_run_row = {

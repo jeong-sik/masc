@@ -2092,11 +2092,12 @@ type exact_lane_run_detail_read =
   | Lane_run_detail_found of exact_lane_run_detail
   | Lane_run_detail_not_found of { run_id : string }
   | Lane_run_detail_ambiguous of { run_id : string; reason : string }
+  | Lane_run_detail_changed of { run_id : string }
 
 val decode_exact_lane_run_detail_read :
   Yojson.Safe.t -> (exact_lane_run_detail_read, string) result
-(** Decode [Query.laneRun] GraphQL union result, preserving [NotFound] vs
-    [Ambiguous] semantics. *)
+(** A snapshot changed while reading the payload needs a new read.
+    Missing and ambiguous run IDs retain their separate outcomes. *)
 
 val decode_exact_lane_run_detail :
   Yojson.Safe.t -> (exact_lane_run_detail, string) result

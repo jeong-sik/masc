@@ -1027,6 +1027,14 @@ let preset_detail_read_result = function
 let lane_run_detail_read_result = function
   | Error err -> Error err
   | Ok (Wire_runtime.Lane_run_detail_found detail) -> Ok detail
+  | Ok (Wire_runtime.Lane_run_detail_changed { run_id }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 503;
+             body = Printf.sprintf "lane run %S changed during payload read" run_id;
+             api_error = None;
+           })
   | Ok (Wire_runtime.Lane_run_detail_not_found { run_id }) ->
       Error
         (Msg.Http_error

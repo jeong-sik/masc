@@ -212,7 +212,12 @@ let test_lane_run_detail_live_roundtrip () =
   Alcotest.(check (option string)) "skill_evidence_state"
     (Some "no_keeper_skills") detail.skill_evidence_state;
   Alcotest.(check bool) "input_json decoded" true
-    (detail.input_json = Some (`Assoc [ ("prompt", `String "summarize") ]));
+    (detail.input_json =
+       Some
+         (`Assoc
+            [ ("kind", `String "exact")
+            ; ("payload", `Assoc [ ("prompt", `String "summarize") ])
+            ]));
   Alcotest.(check bool) "output_json decoded" true
     (detail.output_json = Some (`Assoc [ ("summary", `String "ok") ]));
   (* 2. Missing run -> Lane_run_detail_not_found *)
@@ -226,7 +231,8 @@ let test_lane_run_detail_live_roundtrip () =
    with
    | Wire_runtime.Lane_run_detail_not_found { run_id = missing } ->
        Alcotest.(check string) "missing run_id" "no-such-run-id" missing
-   | Wire_runtime.Lane_run_detail_found _ | Wire_runtime.Lane_run_detail_ambiguous _ ->
+   | Wire_runtime.Lane_run_detail_found _ | Wire_runtime.Lane_run_detail_changed _
+   | Wire_runtime.Lane_run_detail_ambiguous _ ->
        Alcotest.fail "expected Lane_run_detail_not_found");
   (* 3. Worker denied CanAdmin -> GraphQL error *)
   let denied_json =

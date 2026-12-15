@@ -5,10 +5,10 @@
 let operation_name = "TuiLaneRunDetailQuery"
 
 let query =
-  "query TuiLaneRunDetailQuery($runId: String!) {\n  laneRun(runId: $runId) {\n    __typename\n    ... on LaneRunDetailFound {\n      generatedAt\n      run {\n        runId\n        runKind\n        lane\n        subjectId\n        status\n        startedAt\n        actor\n        elapsedSeconds\n        selectedSlot\n      }\n      inputJson\n      outputJson\n      inputAvailability {\n        state\n      }\n      outputAvailability {\n        state\n      }\n      skillEvidenceState\n    }\n    ... on LaneRunDetailNotFound {\n      runId\n    }\n    ... on LaneRunDetailAmbiguous {\n      runId\n      reason\n    }\n  }\n}\n"
+  "query TuiLaneRunDetailQuery($runId: String!) {\n  laneRun(runId: $runId) {\n    __typename\n    ... on LaneRunDetailFound {\n      generatedAt\n      run {\n        runId\n        runKind\n        lane\n        subjectId\n        status\n        startedAt\n        actor\n        elapsedSeconds\n        selectedSlot\n      }\n      inputJson\n      outputJson\n      inputAvailability {\n        state\n        error {\n          code\n        }\n      }\n      outputAvailability {\n        state\n        error {\n          code\n        }\n      }\n      skillEvidenceState\n    }\n    ... on LaneRunDetailNotFound {\n      runId\n    }\n    ... on LaneRunDetailAmbiguous {\n      runId\n      reason\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiLaneRunDetailQuery($runId:String!){laneRun(runId:$runId){__typename ... on LaneRunDetailFound{generatedAt run{runId runKind lane subjectId status startedAt actor elapsedSeconds selectedSlot}inputJson outputJson inputAvailability{state}outputAvailability{state}skillEvidenceState}... on LaneRunDetailNotFound{runId}... on LaneRunDetailAmbiguous{runId reason}}}"
+  "query TuiLaneRunDetailQuery($runId:String!){laneRun(runId:$runId){__typename ... on LaneRunDetailFound{generatedAt run{runId runKind lane subjectId status startedAt actor elapsedSeconds selectedSlot}inputJson outputJson inputAvailability{state error{code}}outputAvailability{state error{code}}skillEvidenceState}... on LaneRunDetailNotFound{runId}... on LaneRunDetailAmbiguous{runId reason}}}"
 
 let get_path ~run_id =
   let variables =
@@ -18,4 +18,4 @@ let get_path ~run_id =
           ("runId", `String run_id);
          ])
   in
-  "/graphql?query=query%20TuiLaneRunDetailQuery%28%24runId%3AString%21%29%7BlaneRun%28runId%3A%24runId%29%7B__typename%20...%20on%20LaneRunDetailFound%7BgeneratedAt%20run%7BrunId%20runKind%20lane%20subjectId%20status%20startedAt%20actor%20elapsedSeconds%20selectedSlot%7DinputJson%20outputJson%20inputAvailability%7Bstate%7DoutputAvailability%7Bstate%7DskillEvidenceState%7D...%20on%20LaneRunDetailNotFound%7BrunId%7D...%20on%20LaneRunDetailAmbiguous%7BrunId%20reason%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables
+  "/graphql?query=query%20TuiLaneRunDetailQuery%28%24runId%3AString%21%29%7BlaneRun%28runId%3A%24runId%29%7B__typename%20...%20on%20LaneRunDetailFound%7BgeneratedAt%20run%7BrunId%20runKind%20lane%20subjectId%20status%20startedAt%20actor%20elapsedSeconds%20selectedSlot%7DinputJson%20outputJson%20inputAvailability%7Bstate%20error%7Bcode%7D%7DoutputAvailability%7Bstate%20error%7Bcode%7D%7DskillEvidenceState%7D...%20on%20LaneRunDetailNotFound%7BrunId%7D...%20on%20LaneRunDetailAmbiguous%7BrunId%20reason%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables

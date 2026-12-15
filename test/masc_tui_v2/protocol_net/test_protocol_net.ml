@@ -10145,8 +10145,8 @@ let test_wave4_layer4_wire_codecs () =
                   },
                   "inputJson": "{\"q\":\"hi\"}",
                   "outputJson": "{\"ok\":true}",
-                  "inputAvailability": { "state": "AVAILABLE" },
-                  "outputAvailability": { "state": "AVAILABLE" },
+                  "inputAvailability": { "state": "AVAILABLE", "error": null },
+                  "outputAvailability": { "state": "AVAILABLE", "error": null },
                   "skillEvidenceState": "NO_KEEPER_SKILLS"
                 }
               }
@@ -10155,6 +10155,27 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check string) "exact run detail run_id" "run-99" rd.run_id;
   Alcotest.(check (option string)) "exact run skill evidence"
     (Some "no_keeper_skills") rd.skill_evidence_state;
+  let with_error field code =
+    let unavailable =
+      `Assoc [ "state", `String "UNAVAILABLE"; "error", `Assoc ["code", `String code] ]
+    in
+    let fields = Yojson.Safe.Util.to_assoc rd.raw_json in
+    let run = `Assoc ((field, unavailable) :: List.remove_assoc field fields) in
+    expect_ok "lane payload availability"
+      (Wire_runtime.decode_exact_lane_run_detail_read
+         (`Assoc ["data", `Assoc ["laneRun", run]]))
+  in
+  List.iter (fun field ->
+    Alcotest.(check bool) "changed row requires a fresh read" true
+      (with_error field "SNAPSHOT_CHANGED"
+       = Wire_runtime.Lane_run_detail_changed { run_id = rd.run_id }))
+    ["inputAvailability"; "outputAvailability"];
+  Alcotest.(check bool) "one missing payload keeps the usable side" true
+    (with_error "outputAvailability" "MISSING_COMPLETION"
+     |> function
+     | Wire_runtime.Lane_run_detail_found d -> d.input_json = rd.input_json && d.output_json = None
+     | Wire_runtime.Lane_run_detail_changed _ | Wire_runtime.Lane_run_detail_ambiguous _
+     | Wire_runtime.Lane_run_detail_not_found _ -> false);
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let vr =
     expect_ok "decode_verification_runs"

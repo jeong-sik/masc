@@ -8110,6 +8110,7 @@ type exact_lane_run_detail_read =
   | Lane_run_detail_found of exact_lane_run_detail
   | Lane_run_detail_not_found of { run_id : string }
   | Lane_run_detail_ambiguous of { run_id : string; reason : string }
+  | Lane_run_detail_changed of { run_id : string }
 
 let lane_run_detail_status_name :
     Lane_run_detail_graphql_t.lane_run_status -> string = function
@@ -8141,6 +8142,13 @@ let parse_lane_run_payload_json ~field raw =
   | exception Yojson.Json_error msg ->
       Error (Printf.sprintf "laneRun.%s invalid JSON: %s" field msg)
 
+let lane_payload_changed (p : Lane_run_detail_graphql_t.lane_run_payload_availability) =
+  match p.avail_state, p.error with
+  | Avail_unavailable, Some { code = Snapshot_changed } -> true
+  | (Avail_available | Avail_not_loaded), _
+  | Avail_unavailable, (None | Some { code =
+      Source_unavailable | Missing_registration | Missing_completion | Invalid_payload }) -> false
+
 let decode_exact_lane_run_detail_read json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Lane_run_detail_graphql_t.query_root) =
@@ -8158,6 +8166,11 @@ let decode_exact_lane_run_detail_read json =
     let t = String.trim raw in
     if String.equal t "" then None else Some t
   in
+  let required_run_id raw =
+    match nonblank_opt raw with
+    | Some s -> Ok s
+    | None -> Error "laneRun.run.runId must not be blank"
+  in
   match root.lane_run with
   | Lane_run_detail_graphql_t.LaneRunDetailNotFound { not_found_run_id } ->
       Ok (Lane_run_detail_not_found { run_id = not_found_run_id })
@@ -8166,13 +8179,14 @@ let decode_exact_lane_run_detail_read json =
       Ok
         (Lane_run_detail_ambiguous
            { run_id = ambiguous_run_id; reason = ambiguous_reason })
+  | Lane_run_detail_graphql_t.LaneRunDetailFound found
+    when lane_payload_changed found.input_availability
+         || Option.fold ~none:false ~some:lane_payload_changed found.output_availability ->
+      let* run_id = required_run_id found.run.row_run_id in
+      Ok (Lane_run_detail_changed { run_id })
   | Lane_run_detail_graphql_t.LaneRunDetailFound found ->
       let r = found.run in
-      let* run_id =
-        match nonblank_opt r.row_run_id with
-        | Some s -> Ok s
-        | None -> Error "laneRun.run.runId must not be blank"
-      in
+      let* run_id = required_run_id r.row_run_id in
       let run_kind =
         match r.run_kind with
         | Lane_run_detail_graphql_t.Exact_output -> "exact_output"
@@ -8243,6 +8257,8 @@ let decode_exact_lane_run_detail json =
   let* read = decode_exact_lane_run_detail_read json in
   match read with
   | Lane_run_detail_found detail -> Ok detail
+  | Lane_run_detail_changed { run_id } ->
+      Error (Printf.sprintf "lane run %S changed during payload read" run_id)
   | Lane_run_detail_not_found { run_id } ->
       Error (Printf.sprintf "lane run %S not found" run_id)
   | Lane_run_detail_ambiguous { run_id; reason } ->

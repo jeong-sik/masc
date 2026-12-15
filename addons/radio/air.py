@@ -4542,11 +4542,17 @@ class AirEngine:
                 )
                 if not ok:
                     raise ValueError("Panel ask is no longer open")
-                # Retire a declined private question before the next cut chooses
-                # a different thread. Reviewed questions keep their fallback cue.
-                if preparing and not ask["reply_review_id"]:
-                    self.store.finish_segment(ask["ask_segment_id"], SegmentStatus.CANCELLED, ts)
-                    self.scripts.cancel_unplayed(ask["ask_segment_id"], "programme_changed", ts)
+                # A decline may arrive on the final beat before the clock
+                # checks another guest's review. Retire the whole unheard pair
+                # now, preserving the same fallback as _reconcile_queue.
+                if preparing:
+                    if ask["reply_review_id"] and (current := self.store.current_segment(ch_id)):
+                        self.store.set_meta(f"missed_answer:{ch_id}", current["id"])
+                    intro = ask["ask_segment_id"]
+                    self.store.finish_segment(intro, SegmentStatus.CANCELLED, ts)
+                    self.scripts.cancel_unplayed(intro, "programme_changed", ts)
+                    if song := self.store.queued_song_after(ch_id, intro):
+                        self.store.finish_segment(song, SegmentStatus.CANCELLED, ts)
                 self.store.enqueue_signal(
                     binding=self._host_binding(ask["host"]),
                     kind=SignalKind.PANEL_REPLY,

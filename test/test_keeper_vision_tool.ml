@@ -114,12 +114,9 @@ let with_temp_base f =
   let path = Filename.temp_file "masc-vision-tool-test-" "" in
   Unix.unlink path;
   Unix.mkdir path 0o755;
-  Unix.putenv "MASC_BASE_PATH" path;
-  Config_dir_resolver.reset ();
+  Masc_test_deps.with_workspace path @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
-      unsetenv "MASC_BASE_PATH";
-      Config_dir_resolver.reset ();
       let rec rm p =
         match Unix.lstat p with
         | { Unix.st_kind = Unix.S_DIR; _ } ->

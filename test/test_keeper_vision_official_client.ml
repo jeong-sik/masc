@@ -4,7 +4,6 @@
 open Alcotest
 open Masc
 module V = Keeper_vision_tool
-external unsetenv : string -> unit = "masc_test_unsetenv"
 
 let write path body = Out_channel.with_open_bin path (fun out -> output_string out body)
 let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
@@ -110,14 +109,10 @@ let with_fixture mode test =
   let saved = Runtime.For_testing.snapshot () in
   let root = Filename.temp_file "vision-official-" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
-  let previous_base = Sys.getenv_opt "MASC_BASE_PATH" in
-  Unix.putenv "MASC_BASE_PATH" root;
-  Config_dir_resolver.reset ();
   Eio.Switch.on_release sw (fun () ->
-    (match previous_base with Some path -> Unix.putenv "MASC_BASE_PATH" path | None -> unsetenv "MASC_BASE_PATH");
-    Config_dir_resolver.reset ();
     Runtime.For_testing.restore saved;
     Fs_compat.remove_tree root);
+  Masc_test_deps.with_workspace root @@ fun () ->
   let command, capture = fixture root ~mode in
   let fallback, fallback_capture = fixture root ~mode:"valid" in
   let load ?(reasoning_effort = "") ?(include_fallback = true) ?(vision_input = true)

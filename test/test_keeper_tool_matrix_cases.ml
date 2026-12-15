@@ -822,7 +822,6 @@ let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
   let saved_home = Sys.getenv_opt "HOME" in
 	  let saved_env =
 	    [
-	      ("MASC_BASE_PATH", Sys.getenv_opt "MASC_BASE_PATH");
 	      ("PATH", Sys.getenv_opt "PATH");
 	      ("DEEPSEEK_API_KEY", Sys.getenv_opt "DEEPSEEK_API_KEY");
 	    ]
@@ -832,8 +831,8 @@ let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
      (Fs_compat_base_io.test_exec_home_guard) refuses every write under
      HOME. HOME is an empty folder next to the base path, not the base path. *)
   let case_home = Generic.temp_dir "keeper-tool-matrix-home-" in
-  Unix.putenv "MASC_BASE_PATH" base_path;
   let result =
+    Masc_test_deps.with_workspace base_path @@ fun () ->
     Fun.protect
       ~finally:(fun () ->
         List.iter

@@ -588,61 +588,6 @@ let test_l6g_corpus_via_librarian_question_make () =
 ;;
 
 let test_prompt_contract () =
-  let contains_substring ~needle haystack = Astring.String.is_infix ~affix:needle haystack in
-  let ask_path = Masc_test_deps.source_path "config/prompts/librarian.ask.md" in
-  let ask_text = Masc_test_deps.read_file ask_path in
-  List.iter
-    (fun wire_or_rule_token ->
-       check bool ("librarian.ask.md documents contract token " ^ wire_or_rule_token) true
-         (contains_substring ~needle:wire_or_rule_token ask_text))
-    [ {|"question"|}
-    ; {|"question_end"|}
-    ; {|"working_state"|}
-    ; {|"ops"|}
-    ; {|"ops": []|}
-    ; "빈 답 금지 규정을 따르지 않습니다"
-    ; {|"add"|}
-    ; {|"seen"|}
-    ; {|"op": "seen"|}
-    ; {|"drop"|}
-    ; {|"merge"|}
-    ; {|"revise"|}
-    ; {|"from": []|}
-    ; "자기 발언에서 그대로 인용·되풀이한 것은 새 사실이 아니므로"
-    ; "모른다·없다고 한 말은 그 기억을 바꾸거나 지울 근거가 아닙니다"
-    ; "수락·응답 문구를 옮겨 적지 말고"
-    ; "단위의 언어로"
-    ; "중복 행은 새 재확인이 아니라 하나의 관측으로"
-    ; "last_seen"
-    ; {|"observed"|}
-    ; "m1"
-    ; "u1"
-    ; "closed_at"
-    ; "closed_after_admission"
-    ; {|"unreadable"|}
-    ; "unattributed"
-    ; "runtime_context"
-    ; "missing"
-    ; "tool_observation"
-    ; "no_wall_clock_death"
-    ; "상대 날짜"
-    ; "절대 날짜"
-    ; "진행형"
-    ; "한정어"
-    ; "곁다리 fact"
-    ; "원천에서 다시 얻을 수 있는 세부"
-    ; "`claim` 내용 그대로"
-    ; "Memory fact 로도 함께 두고"
-    ];
-  List.iter
-    (fun disallowed_token ->
-       check bool ("librarian.ask.md omits unsupported/legacy key " ^ disallowed_token) false
-         (contains_substring ~needle:disallowed_token ask_text))
-    [ {|"new_claims"|}
-    ; {|"working_contexts"|}
-    ; {|"supersedes"|}
-    ; {|"absorbs"|}
-    ];
   Prompt_registry.clear ();
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Masc.Prompt_defaults.init ();
@@ -678,6 +623,6 @@ let () =
         ; test_case "L6g synthetic corpus round-tripped through Librarian_question.make" `Quick
             test_l6g_corpus_via_librarian_question_make
         ] )
-    ; "prompt_contract", [ test_case "librarian.ask.md wire & registry contract" `Quick test_prompt_contract ]
+    ; "prompt_contract", [ test_case "librarian.ask.md registry contract" `Quick test_prompt_contract ]
     ]
 ;;

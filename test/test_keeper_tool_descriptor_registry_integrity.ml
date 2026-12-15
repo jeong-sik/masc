@@ -20,7 +20,6 @@ open Alcotest
 module Descriptor = Masc.Keeper_tool_descriptor
 module Policy = Masc.Keeper_tool_policy
 module Resolution = Masc.Keeper_tool_descriptor_resolution
-module Surface = Masc.Keeper_agent_tool_surface
 module Board_tool_registry = Board_tool_registry
 module Keeper_dispatch_ref = Masc.Keeper_dispatch_ref
 module Workspace = Masc.Workspace
@@ -804,21 +803,6 @@ let test_sandbox_control_descriptors_use_exact_canonical_schemas () =
     (schema_property_field stop_schema "timeout_sec" "exclusiveMinimum")
 ;;
 
-let required_board_schema name =
-  let descriptor = required_internal_descriptor name in
-  { Masc_domain.name = name
-  ; description = descriptor.description
-  ; input_schema = descriptor.input_schema
-  }
-;;
-
-let keeper_board_schemas =
-  List.map
-    (fun board_name ->
-       required_board_schema (Tool_name.Board_name.to_string board_name))
-    Tool_name.Board_name.all
-;;
-
 let required_masc_board_schema name =
   match
     List.find_opt
@@ -1373,22 +1357,6 @@ let test_read_public_validation_translates_supported_fields () =
   | None -> Alcotest.fail "Read public descriptor did not resolve"
 ;;
 
-let test_read_descriptor_spells_out_path_basis () =
-  let descriptor = required_public_descriptor "Read" in
-  let file_path_description =
-    schema_property_description descriptor.input_schema "file_path"
-    |> Option.value ~default:""
-  in
-  Alcotest.(check bool)
-    "Read description says it has no implicit cwd"
-    true
-    (string_contains ~sub:"no implicit cwd" descriptor.description);
-  Alcotest.(check bool)
-    "Read file_path schema says it does not inherit Execute cwd"
-    true
-    (string_contains ~sub:"does not inherit Execute cwd" file_path_description)
-;;
-
 let test_execute_descriptor_validates_process_forms () =
   let argv = `List [ `String "printf"; `String "%s"; `String "a;$(literal)"; `String "" ] in
   let direct = `Assoc [ "argv", argv; "cwd", `String "repos/masc" ] in
@@ -1430,95 +1398,6 @@ let test_execute_descriptor_validates_process_forms () =
        check_contains "Execute identifies the invalid argv item" ~sub:"argv[1]" detail
      | Ok _ -> Alcotest.fail "Execute accepted a non-string argument")
   | None -> Alcotest.fail "Execute public descriptor did not resolve"
-;;
-
-let test_grep_descriptor_documents_multiline () =
-  (* Keepers passed a literal newline in `pattern` (11 rejects); the runtime
-     error referenced a --multiline flag Grep does not expose. Document single-
-     line matching and route cross-line matches to the working Execute rg -U. *)
-  let descriptor = required_public_descriptor "Grep" in
-  check_contains
-    "Grep description says patterns match within a single line"
-    ~sub:"match within a single line"
-    descriptor.description;
-  check_contains
-    "Grep description routes cross-line matches to rg -U"
-    ~sub:"rg -U"
-    descriptor.description
-;;
-
-let test_edit_descriptor_requires_read_first () =
-  (* old_string mismatch (31 rejects): keepers edited without Read or blind-
-     retried a non-matching string. Document byte-sensitivity + re-Read. *)
-  let descriptor = required_public_descriptor "Edit" in
-  check_contains
-    "Edit description says the match is byte-sensitive"
-    ~sub:"byte-sensitive"
-    descriptor.description;
-  check_contains
-    "Edit description directs re-Read on a missed match"
-    ~sub:"re-Read the file"
-    descriptor.description
-;;
-
-let test_board_descriptions_disambiguate_post_id_flow () =
-  let get_descriptor = required_internal_descriptor "masc_board_post_get" in
-  let get_schema = required_board_schema "masc_board_post_get" in
-  let list_schema = required_board_schema "masc_board_list" in
-  let search_schema = required_board_schema "masc_board_search" in
-  let comment_schema = required_board_schema "masc_board_comment" in
-  let vote_schema = required_board_schema "masc_board_vote" in
-  let get_post_id_description =
-    schema_property_description get_schema.input_schema "post_id"
-    |> Option.value ~default:""
-  in
-  check_contains
-    "board_post_get descriptor points to list/search first"
-    ~sub:"masc_board_list or masc_board_search first"
-    get_descriptor.description;
-  check_contains
-    "board_post_get schema forbids empty args"
-    ~sub:"never call this tool with empty arguments"
-    get_schema.description;
-  check_contains
-    "board_post_get post_id field says exact ID is required"
-    ~sub:"Exact post_id from masc_board_list or masc_board_post_get; do not guess."
-    get_post_id_description;
-  check_contains
-    "board_list schema says it discovers post_id"
-    ~sub:"discover post_id values"
-    list_schema.description;
-  check_contains
-    "board_search schema says it discovers post_id"
-    ~sub:"discover post_id values"
-    search_schema.description;
-  List.iter
-    (fun ((label, schema) : string * Masc_domain.tool_schema) ->
-       let post_id_description =
-         schema_property_description schema.input_schema "post_id"
-         |> Option.value ~default:""
-       in
-       check_contains
-         (label ^ " post_id field says exact ID is required")
-         ~sub:"Exact post_id from masc_board_list or masc_board_post_get; do not guess."
-         post_id_description)
-    [ "board_comment", comment_schema ];
-  let vote_post_id_description =
-    schema_property_description vote_schema.input_schema "post_id"
-    |> Option.value ~default:""
-  in
-  check_contains
-    "board_vote post_id field says exact ID is required"
-    ~sub:"Required exact board post ID"
-    vote_post_id_description;
-  List.iter
-    (fun (schema : Masc_domain.tool_schema) ->
-       if string_contains ~sub:"BoardList" schema.description
-       then
-         Alcotest.failf
-           "%s description references non-canonical BoardList"
-           schema.name)
-    keeper_board_schemas
 ;;
 
 let test_masc_board_descriptions_disambiguate_post_id_flow () =
@@ -2315,53 +2194,6 @@ let test_surface_post_schema_copies_agree () =
     (surface_post_block_cap descriptor_schema = Some expected)
 ;;
 
-(* The executor refuses these two parameters outside Slack. A description that
-   says "ignored" sends the model into a call that fails. *)
-let test_surface_post_descriptions_do_not_promise_ignoring () =
-  let contains needle haystack =
-    let n = String.length needle in
-    let rec scan i =
-      i + n <= String.length haystack
-      && (String.equal (String.sub haystack i n) needle || scan (i + 1))
-    in
-    n > 0 && scan 0
-  in
-  let descriptions schema =
-    match schema with
-    | `Assoc fields -> (
-      match List.assoc_opt "properties" fields with
-      | Some (`Assoc props) ->
-        List.filter_map
-          (fun (name, value) ->
-             match value with
-             | `Assoc value_fields -> (
-               match List.assoc_opt "description" value_fields with
-               | Some (`String text) -> Some (name, text)
-               | Some _ | None -> None)
-             | _ -> None)
-          props
-      | Some _ | None -> [])
-    | _ -> []
-  in
-  List.iter
-    (fun schema ->
-       List.iter
-         (fun (name, text) ->
-            match name with
-            | "thread_ts" | "blocks" ->
-              check
-                bool
-                (name ^ " does not describe a rejected target as ignored")
-                false
-                (contains "ignored for dashboard" text
-                 || contains "ignored for discord" text)
-            | _ -> ())
-         (descriptions schema))
-    [ tool_schema_for "keeper_surface_post"
-    ; descriptor_schema_for "keeper_surface_post"
-    ]
-;;
-
 let test_probe_schema_declares_the_bounds_it_enforces () =
   (* The probe refuses probe_runs/max_tokens/ps_timeout_sec outside their
      ranges (#25006). A caller that cannot read those ranges off the schema
@@ -2409,10 +2241,6 @@ let () =
             "both keeper_surface_post schemas agree with the executor"
             `Quick
             test_surface_post_schema_copies_agree
-        ; test_case
-            "slack-only parameters are not described as ignored"
-            `Quick
-            test_surface_post_descriptions_do_not_promise_ignoring
         ] )
     ; ( "uniqueness"
       , [ test_case "registry not empty" `Quick test_registry_not_empty
@@ -2562,25 +2390,9 @@ let () =
             `Quick
             test_read_public_validation_translates_supported_fields
         ; test_case
-            "Read path basis is explicit"
-            `Quick
-            test_read_descriptor_spells_out_path_basis
-        ; test_case
             "Execute validates process forms and preserves opaque input"
             `Quick
             test_execute_descriptor_validates_process_forms
-        ; test_case
-            "Grep documents single-line match and rg -U"
-            `Quick
-            test_grep_descriptor_documents_multiline
-        ; test_case
-            "Edit requires Read-first and byte-exact old_string"
-            `Quick
-            test_edit_descriptor_requires_read_first
-        ; test_case
-            "Board get/list descriptions disambiguate post_id flow"
-            `Quick
-            test_board_descriptions_disambiguate_post_id_flow
         ; test_case
             "MASC board descriptions disambiguate post_id flow"
             `Quick

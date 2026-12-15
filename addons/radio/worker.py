@@ -995,7 +995,7 @@ class RadioWorker:
             }
             if edit := self.air.scripts.last_script_edit(
                 my_shift["channel"], actor, self.air._programme_key(st.channel(my_shift["channel"]), now),
-                now, since=my_shift["slot_start"],
+                now, since=max(my_shift["slot_start"], my_shift["created_at"]),
             ):
                 my_active_shift["last_script_edit"] = edit
         next_show = None if self.config.last_error else ch.next_show(now, tz, st.credits, for_keeper=True)

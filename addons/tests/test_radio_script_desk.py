@@ -1227,6 +1227,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.next_daily_item()
         self.assertIsNone(await last_edit())
 
+    async def test_script_edit_stays_with_its_shift_when_the_original_show_returns(self):
+        await self.air.tick()
+        ref = await self.draft(track_id=None, text="오늘은 바람에 대한 이야기를 해 보겠습니다.")
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, text="첫바람이 불면 유리창을 열어요.", consent=True)
+        ref["revision"] += 1
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        await self.next_daily_item()
+
+        async def shift():
+            return (await self.call("host-a", "radio_status", channel="main"))["my_active_shift"]
+
+        original = await shift()
+        self.assertEqual(original["last_script_edit"]["feedback"], NOTE)
+        for station in (STATION.replace("All-Day Main", "Afternoon Talk"), STATION):
+            self.now += 5
+            self.cfg.write_text(station)
+            self.cfg_live.reload_strict()
+            await self.air.tick()
+            current = await shift()
+            self.assertNotEqual(current["id"], original["id"])
+            self.assertNotIn("last_script_edit", current)
+
     async def test_status_can_see_valid_copy_behind_a_stale_pick_without_promoting_it(self):
         await self.air.tick()
         stale = await self.draft()

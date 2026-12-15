@@ -17,7 +17,7 @@ let panel_claimed ~base_path ~keeper ~event =
   |> Result.map_error Keeper_fork_store.describe
 ;;
 
-let start ~sw ~base_path store hooks =
+let start ~sw ~base_path ~prepare hooks =
   Eio.Switch.check sw;
   let path = key base_path in
   let cell = Atomic.make None in
@@ -37,10 +37,14 @@ let start ~sw ~base_path store hooks =
   in
   Result.bind (reserve ()) (fun () ->
     try
-      Eio.Switch.on_release sw remove;
-      let runner = Keeper_fork_runner.start ~sw store hooks in
-      Atomic.set cell (Some runner);
-      Ok runner
+      match prepare () with
+      | Error detail -> remove (); Error detail
+      | Ok store ->
+        Eio.Switch.check sw;
+        Eio.Switch.on_release sw remove;
+        let runner = Keeper_fork_runner.start ~sw store hooks in
+        Atomic.set cell (Some runner);
+        Ok runner
     with exn ->
       let bt = Printexc.get_raw_backtrace () in
       remove ();

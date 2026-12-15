@@ -146,6 +146,11 @@ val restore_entry_if_absent_for_lifecycle :
 
 (** Look up a keeper by name. *)
 val get : base_path:string -> string -> registry_entry option
+
+val current_owner_entry : base_path:string -> string -> registry_entry option
+(** A healthy registration and its live, non-stopping Owner must agree on
+    Keeper name and trace before projecting the Owner metadata onto the lane. *)
+
 val get_for_base_path : base_path:Registry_base_path.t -> string -> registry_entry option
 
 (** The sizes owner of a registered keeper

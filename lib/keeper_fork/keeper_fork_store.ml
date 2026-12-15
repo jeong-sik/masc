@@ -480,7 +480,7 @@ let append db ~now ~expected r event =
     Ok next
 ;;
 
-let change t ~now observed update =
+let with_current t observed f =
   if observed.database.device <> t.device || observed.database.inode <> t.inode
      || not (String.equal observed.database.path t.path) then Error Stale_revision
   else write t (fun db ->
@@ -488,8 +488,23 @@ let change t ~now observed update =
     match current with
     | Some r when Int64.equal observed.ticket r.ticket
                   && Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input) ->
-      append db ~now ~expected:observed.revision r (Update update)
+      f db r
     | None | Some _ -> Error Stale_revision)
+;;
+
+let change t ~now observed update =
+  with_current t observed (fun db r ->
+    append db ~now ~expected:observed.revision r (Update update))
+;;
+
+let request_cancel t ~now observed =
+  with_current t observed (fun db r ->
+    match r.phase with
+    | Stopping | Ready Cancelled | Joined Cancelled -> Ok r
+    | Waiting | Running | Dispatching _
+    | Ready (Proposed _ | Applied _ | Failed _ | Uncertain _)
+    | Joined (Proposed _ | Applied _ | Failed _ | Uncertain _) ->
+      append db ~now ~expected:r.revision r (Update Cancel))
 ;;
 
 let claim t ~keeper ~trace ~slots ~now =

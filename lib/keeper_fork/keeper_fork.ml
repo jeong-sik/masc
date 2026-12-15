@@ -61,12 +61,16 @@ let digest json =
   Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
 ;;
 
+let thought_id ~keeper ~trace ~turn ~call =
+  digest (`List [`String keeper; `String trace; `String "turn"; `String turn; `String call])
+;;
+
 let panel_id ~keeper ~event = digest (`List [`String keeper; `String "panel"; `String event])
 
 let id i =
   match i.source with
   | Thought r ->
-    digest (`List [`String i.keeper; `String i.trace; `String "turn"; `String r.turn; `String r.call])
+    thought_id ~keeper:i.keeper ~trace:i.trace ~turn:r.turn ~call:r.call
   | Panel p -> panel_id ~keeper:i.keeper ~event:p.event
 ;;
 

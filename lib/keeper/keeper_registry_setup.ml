@@ -1189,6 +1189,22 @@ let project_owner_meta ~base_path ~name (entry : registry_entry) =
   | Owner_projection { meta = Some meta; _ } -> Some { entry with meta }
 ;;
 
+let current_owner_entry ~base_path name =
+  let base_path = Registry_base_path.of_input_exn base_path in
+  let key = registry_key_for_base_path ~base_path name in
+  match StringMap.find_opt key (Atomic.get registry) with
+  | None -> None
+  | Some entry ->
+    match Keeper_owner_projection.lookup_for_base_path ~base_path ~keeper_name:name with
+    | Owner_projection { meta = Some meta; stopping = false }
+      when String.equal meta.name name
+           && Keeper_id.Trace_id.equal entry.meta.runtime.trace_id meta.runtime.trace_id ->
+      let projected = {entry with meta} in
+      if Result.is_ok (validate_registry_entry ~base_path name projected)
+      then Some projected else None
+    | Owner_absent | Owner_projection _ -> None
+;;
+
 let get_with_health_for_base_path ~base_path:resolved_path name =
   let key = registry_key_for_base_path ~base_path:resolved_path name in
   match StringMap.find_opt key (Atomic.get registry) with

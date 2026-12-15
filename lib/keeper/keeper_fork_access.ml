@@ -11,26 +11,26 @@ type t =
 
 let ( let* ) = Result.bind
 
-let active ~base_path ~keeper =
+let current_entry ~base_path ~keeper =
   let* () =
     match Runtime_account_access.engine_keeper_admission keeper with
     | Registered_operator_keeper -> Ok ()
     | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain ->
       Error "fork requires an active operator Keeper"
   in
-  match Keeper_registry.get ~base_path keeper,
-        Keeper_owner_projection.lookup ~base_path ~keeper_name:keeper with
-  | Some {phase=Running; meta=entry; fiber_stop; _},
-    Owner_projection {meta=Some meta; stopping=false}
-    when not (Atomic.get fiber_stop)
-         && String.equal meta.name keeper && String.equal entry.name keeper
-         && Keeper_id.Trace_id.equal entry.runtime.trace_id meta.runtime.trace_id ->
+  match Keeper_registry.current_owner_entry ~base_path keeper with
+  | Some ({phase=Running; meta; fiber_stop; _} as entry) when not (Atomic.get fiber_stop) ->
     let state = Keeper_lifecycle_admission.state ~paused:meta.paused ~latched_reason:meta.latched_reason in
     (match Keeper_lifecycle_admission.admit_autonomous state with
-     | Autonomous_admitted -> Ok meta
+     | Autonomous_admitted -> Ok entry
      | Autonomous_denied why -> Error (Keeper_lifecycle_admission.autonomous_denial_to_wire why))
-  | (None | Some {phase=(Running | Offline | Draining | Paused | Stopped | Crashed | Restarting); _}),
-    (Owner_absent | Owner_projection _) -> Error "Keeper owner absent, inactive or changing"
+  | None | Some {phase=(Running | Offline | Draining | Paused | Stopped | Crashed | Restarting); _} ->
+    Error "Keeper owner absent, inactive or changing"
+;;
+
+let active ~base_path ~keeper =
+  let* entry = current_entry ~base_path ~keeper in
+  Ok entry.meta
 ;;
 
 let trace (meta : Meta.keeper_meta) = Keeper_id.Trace_id.to_string meta.runtime.trace_id

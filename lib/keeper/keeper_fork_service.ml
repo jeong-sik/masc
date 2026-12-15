@@ -1,0 +1,86 @@
+module Access = Keeper_fork_access
+module Runner = Keeper_fork_runner
+module Store = Keeper_fork_store
+module Queue = Keeper_registry_event_queue
+module Policy = Keeper_fork_policy
+
+type panel =
+  { prepare : Store.row -> compute:(unit -> (Keeper_fork.draft, string) result) -> Runner.plan
+  ; observe : Store.row -> string option
+  }
+
+let ( let* ) = Result.bind
+
+let wake keeper expected =
+  match Keeper_registry.wakeup_running_exact ~intent:Keeper_registry.Reactive_signal expected with
+  | Exact_wake_signaled -> ()
+  | Exact_wake_missing | Exact_wake_replaced | Exact_wake_not_running _
+  | Exact_wake_lifecycle_denied _ | Exact_wake_lifecycle_reserved _ ->
+    Log.Keeper.routine ~keeper_name:keeper "fork accepted, wake deferred"
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Log.Keeper.warn ~keeper_name:keeper "fork wake hint failed: %s" (Printexc.to_string exn)
+;;
+
+type no_claim = |
+
+let deliver ~base_path (row : Store.row) ~receipt =
+  let keeper = row.input.keeper in
+  let* stimulus = Keeper_fork_join.stimulus row ~receipt in
+  let check_owner () =
+    let* entry = Access.current_entry ~base_path ~keeper in
+    let trace = Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id in
+    if String.equal trace row.input.trace then Ok entry
+    else Error "fork delivery belongs to another Keeper lifetime"
+  in
+  let* expected = check_owner () in
+  (* A restart may have replaced the owner between discovery and intake.
+     Check again under both intake and queue locks before a fresh insert. *)
+  let claim () =
+    let* _ = check_owner () in
+    Ok (None : no_claim option)
+  in
+  match Queue.enqueue_or_claim_once_durable_result ~base_path ~not_before:row.created
+          keeper ~claim stimulus with
+  | Ordinary (Stimulus_enqueued | Stimulus_already_present) ->
+    wake keeper expected;
+    Ok receipt
+  | Ordinary (Stimulus_shutdown_reserved op) -> Error (Queue.shutdown_reserved_detail op)
+  | Ordinary (Stimulus_storage_error why) -> Error why
+  | Claimed _ -> .
+;;
+
+let prepare ~base_path ~(panel : panel) (row : Store.row) =
+  let recheck () = Access.recheck ~base_path row.input |> Result.map ignore in
+  let compute () = Keeper_fork_walk.run ~base_path ~recheck row.input in
+  match recheck () with
+  | Error why -> Runner.Failed why
+  | Ok () ->
+    match row.input.source with
+    | Thought _ ->
+      (match compute () with Ok draft -> Runner.Proposal draft | Error why -> Runner.Failed why)
+    | Panel _ -> panel.prepare row ~compute
+;;
+
+let start ~sw ~base_path ~(panel : panel) =
+  let error ~keeper detail =
+    Log.Keeper.warn ?keeper_name:keeper "keeper fork: %s" detail in
+  let io : Runner.io = {run = (fun f -> Systhread_host.run ~label:"keeper-fork-journal" f)} in
+  let slots ~keeper =
+    match Policy.load ~base_path with
+    | Ok p -> Policy.slots p ~keeper
+    | Error why -> error ~keeper:(Some keeper) why; 0
+  in
+  let active_trace ~keeper =
+    Access.current_trace ~base_path ~keeper |> Result.to_option in
+  let hooks : Runner.hooks =
+    { now=Time_compat.now; io; slots; active_trace; prepare=prepare ~base_path ~panel
+    ; deliver=deliver ~base_path; observe=panel.observe; error } in
+  let prepare () =
+    let* store = io.run (fun () ->
+      Store.open_store ~directory:(Common.masc_dir_from_base_path ~base_path))
+      |> Result.map_error Store.describe in
+    let* () = Keeper_fork_walk.sweep ~base_path in
+    Ok store in
+  Keeper_fork_workspace.start ~sw ~base_path ~prepare hooks
+;;

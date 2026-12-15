@@ -50,7 +50,8 @@ let change t row c =
 ;;
 
 let cancel t row =
-  let result = change t row Cancel in
+  let now = t.hooks.now () in
+  let result = t.hooks.io.run (fun () -> Store.request_cancel t.store ~now row) in
   pulse t;
   result
 ;;
@@ -59,7 +60,7 @@ let cancel t row =
    fiber is an ancestor of an execution, including its ambient bindings. *)
 type live =
   { writers : (string, unit Eio.Promise.u) Hashtbl.t
-  ; delivering : (string, unit) Hashtbl.t
+  ; delivering : (string * string, unit) Hashtbl.t
   ; observing : (string, unit) Hashtbl.t
   }
 
@@ -99,17 +100,19 @@ let current t (r : Store.row) =
 
 let compute t (r : Store.row) stopped =
   let prepare () =
-    if not (current t r) then Some (Failed "Keeper lifetime no longer active")
-    else match t.hooks.prepare r with
+    match t.hooks.prepare r with
     | plan -> Some plan
     | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
     | exception exn -> Some (Failed (Printexc.to_string exn))
   in
   let interrupted () = Eio.Promise.await stopped; None in
-  match Eio.Fiber.first prepare interrupted with
+  if not (current t r) then finish t r (Writer_exited "owner paused or changed before model dispatch")
+  else match Eio.Fiber.first prepare interrupted with
   | None -> true
   | Some (Failed reason) -> finish t r (Refused reason)
   | Some (Proposal draft) -> finish t r (Propose draft)
+  | Some (Authorized_effect _) when not (current t r) ->
+    finish t r (Writer_exited "owner paused or changed before effect intent")
   | Some (Authorized_effect (draft, issue)) ->
     (match change t r (Begin_effect (draft, Authorized)) with
      | Error error -> write_error t r error
@@ -218,8 +221,9 @@ let discover_keeper t ~sw live keeper =
     (match Store.ready_in_order (List.filter visible rows) with
      | [] -> ()
      | r :: _ ->
-       if not (Hashtbl.mem live.delivering keeper) then
-         launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
+       let owner = keeper, r.input.trace in
+       if not (Hashtbl.mem live.delivering owner) then
+         launch t ~sw ~keeper live.delivering owner () (fun () -> deliver t r));
     if List.exists (fun (r : Store.row) -> visible r && r.phase = Waiting) rows then
       fill t ~sw live keeper
 ;;

@@ -48,6 +48,7 @@ type resource
 val same_resource : resource -> resource -> bool
 val resource : input -> resource
 val scope : input -> Laws.scope
+val thought_id : keeper:string -> trace:string -> turn:string -> call:string -> string
 val panel_id : keeper:string -> event:string -> string
 (** A webhook is already a unique occurrence. A restart or a new lifetime
     under the same name must not submit it a second time. The original

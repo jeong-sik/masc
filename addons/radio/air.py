@@ -710,6 +710,19 @@ class AirEngine:
             return not self.next_break(ch, now)["script_ready"]
         return True
 
+    def _continuous_presenter(self, ch: ChannelConfig, since: float, end: int, tz) -> str | None:
+        """Who is committed to this channel for the entire remaining break?"""
+        presenter = None
+        at = since
+        while at < end:
+            host, row, _, until = self.effective_host(ch, at, tz)
+            if not host or until <= at or (presenter and host != presenter):
+                return None
+            if row and not self.store.held_shift_at(row, host, at):
+                return None
+            presenter, at = host, until
+        return presenter
+
     def _standby_result_ready(self, channel: str, host: str, programme: str, reminder_id: str,
                               since: float, boundary: float) -> bool | None:
         st = self.config.station
@@ -725,8 +738,8 @@ class AirEngine:
             for other in st.channels:
                 if not other.enabled or other.id == channel:
                     continue
-                presenter, _, begin, until = self.effective_host(other, boundary, tz)
-                if presenter and begin <= since and until >= end:
+                presenter = self._continuous_presenter(other, since, end, tz)
+                if presenter:
                     unavailable.add(presenter)
         roster = st.standby_candidates(channel, boundary, exclude=unavailable, busy=set())
         return self.store.standby_result_ready(
@@ -742,7 +755,7 @@ class AirEngine:
         cur = self.store.current_segment(ch.id)
         if (not key or key != payload.get("programme_key")
                 or (cur and (not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)))
-                or self.store.next_queued(ch.id) or self._covered_handover(ch, shift, cur, now)
+                or self._covered_handover(ch, shift, cur, now)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                 or (self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id))):
             return False
@@ -752,6 +765,9 @@ class AirEngine:
         notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
         if not notice or notice["binding"] != sig["binding"]:
             return False
+        if self.store.next_queued(ch.id):
+            # Keep the original delivery until the desk has finished reading.
+            return None if self.store.only_queued_bulletins(ch.id, host) else False
         waiting = self._waiting_for_notice(ch, now) if not cur else False
         if not cur and waiting is False:
             return False
@@ -1953,8 +1969,7 @@ class AirEngine:
                 cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
-                self._idle_since.pop(ch.id, None)
-                self._last_idle_call.pop(ch.id, None)
+                self._queued_start(cur, active_host, slot_start, now)
                 buffer.on_start(cur, idle_notice=self._idle_notice(cur))
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
@@ -3135,10 +3150,24 @@ class AirEngine:
             raise ValueError("The new item cannot take over the live channel")
         return started
 
-    async def _play_takeover(self, started: dict):
+    def _queued_start(self, started: dict, host: str | None, start: int, now: float):
         channel = started["channel"]
         self._idle_since.pop(channel, None)
+        if host and self.store.segment_role(started["id"]) == "newsroom":
+            if started["speaker"] == host:
+                self.record_host_response(channel, host, now, slot_start=start)
+                self._reset_host_wait(channel)
+                self.store.retire_host_calls(channel, host, now)
+            # A newsroom colleague covers the gap without answering the host's call.
+            return
         self._last_idle_call.pop(channel, None)
+
+    async def _play_takeover(self, started: dict):
+        channel = started["channel"]
+        st = self.config.station
+        now = started["started_at"]
+        host, _, start, _ = self.effective_host(st.channel(channel), now, st.tz())
+        self._queued_start(started, host, start, now)
         self._buffer(channel).on_start(started, idle_notice=self._idle_notice(started))
         self.notify_change(channel, "segment_start")
         if channel == self.local_channel:

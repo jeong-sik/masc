@@ -2795,6 +2795,26 @@ class RadioStore:
             {"channel": channel, "now": now},
         )
 
+    def held_shift_at(self, row: dict, host: str, at: float) -> bool:
+        """The recurring roster can predate its first tick. A cover cannot."""
+        if row["status"] not in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR, ShiftStatus.COMPLETED):
+            return False
+        if row["host"] != host:
+            return False
+        if not row["programme_booking_id"]:
+            return True
+        if row["created_at"] > at:
+            return False
+        # A recorded invitation is not a commitment until its acceptance.
+        history = self.db.execute(
+            """SELECT status, updated_at FROM shift_history
+               WHERE channel=? AND slot_start=? AND id=?""",
+            (row["channel"], row["slot_start"], row["id"]),
+        ).fetchall()
+        return (not any(s["status"] == ShiftStatus.INVITED for s in history)
+                or any(s["status"] in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+                       and s["updated_at"] <= at for s in (*history, row)))
+
     def shift_programme(self, shift_id: str) -> str | None:
         row = self.db.execute(
             "SELECT programme_key FROM shift_airtime WHERE shift_id=? ORDER BY seq DESC LIMIT 1", (shift_id,),
@@ -3768,6 +3788,19 @@ class RadioStore:
         row = self.db.execute(self._NEWS_QUERY + " WHERE n.aired_segment_id=?", (seg_id,)).fetchone()
         return self._news_detail(row) if row else None
 
+    def only_queued_bulletins(self, channel: str, host: str) -> bool:
+        """Every queued item must be a colleague's bulletin, including private approved copy."""
+        return self.db.execute(
+            """SELECT 1 FROM segments line WHERE line.channel=? AND line.status='queued'
+               AND (line.speaker IS ? OR (
+                   NOT EXISTS (SELECT 1 FROM newsroom_items n
+                               WHERE n.aired_segment_id=line.id AND n.status='queued')
+                   AND NOT EXISTS (SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+                                   WHERE s.voice_segment_id=line.id AND s.state='queued'
+                                     AND json_type(v.copy_json, '$.newsroom') IS NOT NULL)
+               )) LIMIT 1""", (channel, host),
+        ).fetchone() is None
+
     def has_queued_news(self, channel: str) -> bool:
         return self.db.execute(
             """SELECT 1 FROM newsroom_items WHERE channel=?1 AND status='queued'
@@ -4244,22 +4277,32 @@ class RadioStore:
         # Walk actual starts backwards only through this break. Scheduled
         # notices and standby music can intervene without a presenter return.
         rows = self.db.execute(
-            """SELECT s.id, s.programme_key, s.status, s.station_fill, s.standby_fill, p.category, s.speaker
+            """SELECT s.id, s.programme_key, s.status, s.station_fill, s.standby_fill, p.category, s.speaker,
+                      s.started_at, s.ends_at
                FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
                WHERE s.channel=? AND s.started_at IS NOT NULL ORDER BY s.started_at DESC, s.rowid DESC""",
             (channel,),
         )
         mic = binding_id("mic", host)
         current = None
+        bulletin_start = None
         for row in rows:
-            if row["programme_key"] != programme or row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED):
+            if row["programme_key"] != programme:
                 break
+            # A reviewed bulletin may reclaim an automatic fill during synthesis.
+            # Other skips and operator stops must still end the break.
+            reclaimed = (row["standby_fill"] and row["status"] == SegmentStatus.SKIPPED
+                         and bulletin_start is not None and row["ends_at"] == bulletin_start)
+            if not reclaimed and row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED):
+                break
+            bulletin_start = None
             if not (row["station_fill"] or row["standby_fill"]):
                 if row["category"] is not None:
                     continue
                 # A bulletin from the newsroom can cover a gap. Only the
                 # presenter's own reading returns their microphone.
                 if row["speaker"] != host and self.segment_role(row["id"]) == "newsroom":
+                    bulletin_start = row["started_at"]
                     continue
                 break
             # A reinstall can remove the dedicated mic or add it in place

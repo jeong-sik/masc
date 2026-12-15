@@ -163,6 +163,64 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"), intro["text"])
         return intro
 
+    def enable_newsroom(self):
+        path = self.station.data_dir / "station.toml"
+        path.write_text(path.read_text().replace("[participants]\n", '[participants]\nnewsroom = ["news-ed"]\n'))
+        self.station.config.reload_strict()
+
+    async def bulletin(self, text: str = "The concert opens at six.") -> dict:
+        result = await self.station.keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "bulletin", "title": "Concert",
+            "body": text, "consent": True, "air_now": True,
+        })
+        self.assertFalse(result.get("isError"), result)
+        return result["structuredContent"]["segment"]
+
+    async def test_live_news_takes_the_reading_song_and_starts_a_fresh_quiet_period(self):
+        self.enable_newsroom()
+        await self.song()
+        song = await self.next()
+        now = song["started_at"] + 20
+        await self.at(now)
+        bulletin = await self.bulletin()
+        current = present(self.station.store.current_segment("main"))
+        self.assertEqual((current["id"], current["started_at"]), (bulletin["id"], now))
+        self.assertEqual(present(self.station.store.get_segment(song["id"]))["status"], SegmentStatus.SKIPPED)
+        self.assertIsNone(await self.at(current["ends_at"] + QUIET - 0.01))
+        self.assertEqual(self.text(await self.at(current["ends_at"] + QUIET)), "unsu resume")
+
+    async def test_live_news_does_not_cut_a_piece_or_a_presenter_song(self):
+        self.enable_newsroom()
+        self.presenter_song()
+        await self.at(OPEN + QUIET)
+        piece = await self.next()
+        await self.bulletin()
+        self.assertEqual(present(self.station.store.current_segment("main"))["id"], piece["id"])
+        self.assertEqual((await self.next())["speaker"], "news-ed")
+        await self.station.air.play_track(actor="host-a", channel="main", track_id="songaaaaaa1")
+        song = await self.next()
+        self.assertEqual(song["speaker"], "host-a")
+        await self.bulletin("The last train leaves at nine.")
+        self.assertEqual(present(self.station.store.current_segment("main"))["id"], song["id"])
+
+    async def test_a_reading_after_an_idle_call_has_one_live_fill_call(self):
+        await self.at(OPEN)
+        store = self.station.store
+        def calls(reason):
+            return [dict(row) for row in store.db.execute(
+                "SELECT * FROM signals WHERE binding='mic-host-a' AND kind='radio_break_due' "
+                "AND json_extract(payload_json, '$.reason')=?", (reason,))]
+        idle, = calls("idle")
+        # A reading must not race an outstanding call still being delivered.
+        intro = present(await self.at(OPEN + QUIET))
+        self.assertEqual(calls("station_fill"), [])
+        store.mark_signal_delivered(idle["id"], "heard", intro["started_at"])
+        body = await self.next()
+        await self.next()
+        fill, = calls("station_fill")
+        original = self.station.air._current_fill_call("main", "host-a", present(body["programme_key"]))
+        self.assertEqual(original, (body["id"], fill["id"], OPEN))
+
     async def test_the_song_sends_the_absent_presenter_no_script_or_break_cue(self):
         await self.song()
         song = await self.next()

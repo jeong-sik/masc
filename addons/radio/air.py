@@ -3156,6 +3156,11 @@ class AirEngine:
         # break may come after a booked spot or a newsroom colleague.
         # An existing station call keeps its original receipt through both.
         new_break = in_fill and not previous_call and ch.id in self._saved_mic_waits
+        # An idle cue cannot carry a station-fill reminder. Once it has
+        # settled, give the reading a call of its own, preserving the wait.
+        if (in_fill and started_fill and previous_call and previous_call[0].startswith("idle:")
+                and self.store.reading_play(cur["id"]) and not self.store.signal_pending(previous_call[1])):
+            new_break = True
         if previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
@@ -4525,7 +4530,7 @@ class AirEngine:
                                                  review_before_air=review_reply)
                 if req_row:
                     self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
-                takeover = None if review_reply else self._reclaim_fill(ch_post, turn, post_ts)
+                takeover = None if review_reply else self._reclaim_fill(ch_post, turn.fill_id, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -4559,16 +4564,16 @@ class AirEngine:
             } if created_ask else None,
         }
 
-    def _reclaim_fill(self, ch: ChannelConfig, turn: _Booth, now: float) -> dict | None:
+    def _reclaim_fill(self, ch: ChannelConfig, fill_id: str | None, now: float) -> dict | None:
         # Commit the cut, new item and presenter credit together. A failed
         # admission must leave the original fill playing with its old deadline.
-        if not turn.fill_id or self.store.mode() != PlaybackMode.LIVE:
+        if not fill_id or self.store.mode() != PlaybackMode.LIVE:
             return None
         current = self.store.current_segment(ch.id)
-        if not current or current["id"] != turn.fill_id:
+        if not current or current["id"] != fill_id:
             return None
         status = SegmentStatus.FINISHED if current["ends_at"] <= now else SegmentStatus.SKIPPED
-        self.store.finish_segment(turn.fill_id, status, now)
+        self.store.finish_segment(fill_id, status, now)
         host, _, start, end = self.effective_host(ch, now, self.config.station.tz())
         started, _ = self._next_air(ch, self._programme_key(ch, now), now, end, host, start)
         if not started:
@@ -5377,14 +5382,22 @@ class AirEngine:
                     raise ValueError("Publication is in the future")
                 if approval is None:
                     self.scripts.check_newsroom_available(item["id"])
+            reclaim = turn.fill_id if approval is not None else None
             if deadline is not None or channel.shows:
                 active = self.current_air(channel, at)
+                # Direct bulletins share the booth with the host. Recheck the
+                # actual song at admission without changing the host's turn.
+                if (actor and kind == NewsroomKind.BULLETIN and active and self._is_reading_song(active)
+                        and (slot := channel.current_show(at, station.tz())[0]) and slot.format is SlotFormat.HOSTED
+                        and not self.store.next_queued(channel.id)):
+                    reclaim = active["id"]
+                    active = None
                 earliest = self.music.next_handoff(active, at)
                 finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, duration or 0)
                 if ((deadline is not None and finish > deadline)
                         or (channel.shows and finish > channel.current_show(at, station.tz())[2])):
                     raise ValueError("Bulletin cannot finish before its deadline")
-            return channel, credit
+            return channel, credit, reclaim
 
         def eligible():
             at = float(self.clock()) if now is None else now
@@ -5418,7 +5431,7 @@ class AirEngine:
                     raise ValueError("The reviewed newsroom recording is unavailable")
                 raise ValueError("Missing newsroom audio or programme changed during synthesis")
             with self.store.transaction():
-                ch_post, source = check_bulletin(post_ts, duration=dur)
+                ch_post, source, reclaim = check_bulletin(post_ts, duration=dur)
                 seg = self.store.enqueue_segment(
                     channel=ch.id,
                     kind=seg_kind,
@@ -5433,7 +5446,6 @@ class AirEngine:
                 )
                 if approval is not None:
                     self.scripts.commit(approval, seg, None, post_ts)
-                    takeover = self._reclaim_fill(ch_post, turn, post_ts)
                     updated = item
                 elif create_spec is not None:
                     updated = self.store.create_newsroom_item(
@@ -5461,6 +5473,7 @@ class AirEngine:
                     if updated is None:
                         raise ValueError("Newsroom item was already queued, aired or dismissed")
                     self.store.record_news_script(item["id"], words, post_ts)
+                takeover = self._reclaim_fill(ch_post, reclaim, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -5469,7 +5482,7 @@ class AirEngine:
         if mark_effect is not None:
             mark_effect()
         self.notify_change(ch.id, "newsroom_air")
-        if approval is not None and takeover:
+        if takeover:
             await self._play_takeover(takeover)
         if self.store.mode() == PlaybackMode.LIVE and self._queue_needs_tick(ch_post, post_ts):
             await self.tick(now)

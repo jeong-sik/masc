@@ -289,6 +289,11 @@
     const introduced = once ? seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
+    // A copy can start while the station is still verifying a substitute.
+    // Keep the original as its last resort from the first load onward.
+    const retry = once && ready.deferredVideo && preferred === "auto" && !pendingSelection
+      && !completed && !ready.continuity && unavailable.has(ready.deferredVideo)
+      && pool.find(item => item.key === ready.deferredVideo);
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
@@ -308,8 +313,9 @@
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
       const available = choices.filter(item => !unavailable.has(item.key));
       if (!available.length && checkApple && !ready.announced) return [probe];
-      return [...available, { key: "station:checking", provider: "station", checking: true,
-        pendingFallback: pending, track: {} }];
+      const checking = { key: "station:checking", provider: "station", checking: true,
+        pendingFallback: pending, track: {} };
+      return retry ? [...available, retry, checking] : [...available, checking];
     }
     if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url) &&
         (!once || (station.manual_only === false && !completed))) {
@@ -349,11 +355,6 @@
         .filter(item => !unavailable.has(item.key));
       const permitted = fallback.filter(item => !unavailable.has(item.key));
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
-      // Until the replacement starts, the original is a last resort. Count
-      // it as a backup so a stalled media request also has a startup limit.
-      const retry = ready.deferredVideo && preferred === "auto" && !pendingSelection
-        && !completed && !ready.continuity && unavailable.has(ready.deferredVideo)
-        && pool.find(item => item.key === ready.deferredVideo);
       const tail = retry ? [retry, wait] : [wait];
       if (keep) return [...permitted, ...available, ...tail];
       if (!available.length && checkApple) return [probe];
@@ -435,11 +436,13 @@
     return Boolean(selected?.hasNext && remaining > selected.required);
   }
 
-  function failed(remaining = Infinity, appleSong = null, terminal = false) {
+  function failed(remaining = Infinity, appleSong = null, terminal = false, deferredVideo = null) {
     if (!selected) return false;
+    // A later poll can withdraw the video while the same file is loading.
+    const retry = deferredVideo && selected.startupVideo === deferredVideo;
     // A waiting message cannot play a song. Retain an actionable retry
     // until there is a real backup, a firm refusal or the end of the file.
-    if (!hasBackup(remaining) && !(selected.canWait && (terminal || selected.once))) {
+    if (!hasBackup(remaining) && !retry && !(selected.canWait && (terminal || selected.once))) {
       if (selected.pendingBackup) awaitingBackup = selected.key;
       return false;
     }

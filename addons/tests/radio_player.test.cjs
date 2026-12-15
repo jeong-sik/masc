@@ -7919,7 +7919,7 @@ test("hearing the substitute or losing the video cancels the unused YouTube retr
 });
 
 test("the last copy failing or stalling before playback can still return to the original video once", async t => {
-  for (const fault of ["error", "stalled copy", "stalled notice"]) {
+  for (const fault of ["error", "stalled copy", "stalled notice", "verification", "pending"]) {
     const timers = new Map();
     const r = videoReceiver({ timers: {
       setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
@@ -7933,12 +7933,20 @@ test("the last copy failing or stalling before playback can still return to the 
       track.alternatives = [copy];
       state.playing.station_fallback = null;
     }
+    if (fault === "verification" || fault === "pending") {
+      delete state.playing.station_fallback;
+      state.playing.station_fallback_pending = true;
+    }
     r.radio.sync(state);
     await flush();
     r.audio.readyState = 0;
     r.failed(5);
     await flush();
     assert.equal(r.audio.src, fault === "stalled notice" ? original.audio_url : copy.audio_url);
+    if (fault === "verification") {
+      r.radio.sync({ ...state, playing: { ...state.playing, station_fallback_pending: false, station_fallback: null } });
+      await flush();
+    }
     const delay = fault === "error" ? 2 : 8;
     r.advance(delay);
     if (fault === "error") r.audio.onerror();
@@ -7972,6 +7980,26 @@ test("a delayed poll cannot buy more announcement time after a YouTube startup e
     await flush();
     assert.deepEqual(r.audio.plays, available ? [0] : [], change);
   }
+});
+
+test("withdrawing a video while its copy loads leaves retry on that copy", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const copy = { audio_url: "/track/local:alternate" };
+  const track = { source: "youtube", video: "X".repeat(11), alternatives: [copy] };
+  r.radio.sync(ordinary(118, { track }));
+  await flush();
+  r.audio.readyState = 0;
+  r.failed(5);
+  await flush();
+  const latest = ordinary(114, { track: { source: "youtube", alternatives: [copy] } });
+  latest.playing.station_fallback = null;
+  r.radio.sync(latest);
+  await flush();
+  r.audio.onerror();
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  assert.equal(r.elements.hear.hidden, false);
 });
 
 test("a copy that started keeps manual retry when no other recording still fits", async t => {

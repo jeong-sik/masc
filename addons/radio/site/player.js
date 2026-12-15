@@ -486,7 +486,8 @@
     if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId) return false;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
-    if (drift >= remaining || !listening.failed(remaining - drift, appleSong, terminal)) return false;
+    if (drift >= remaining ||
+        !listening.failed(remaining - drift, appleSong, terminal, currentYouTubeRetry()?.deferred)) return false;
     changeAfterFailure(seg, activeFallbackMeta, drift);
     return true;
   }
@@ -2509,8 +2510,7 @@
       clearStartup();
       directAudioPlaying = false;
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
-      const retryVideo = Boolean(route?.startupVideo && route.startupVideo === currentYouTubeRetry()?.deferred);
-      if (error?.name === "NotAllowedError" || !retryPlayer(mySeq, null, retryVideo)) requestGesture();
+      if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
     if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
     directAudio.loop = repeat && !directAnnounced;

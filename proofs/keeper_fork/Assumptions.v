@@ -31,3 +31,9 @@ Print Assumptions unknown_keeps_key.
 Print Assumptions held_key_excluded.
 Print Assumptions no_head_of_line_blocking.
 Print Assumptions replay_requires_receipt.
+Print Assumptions seal_iff.
+Print Assumptions waiting_for_source_is_idle.
+Print Assumptions no_unsealing.
+Print Assumptions snapshot_at_most_once.
+Print Assumptions unsealed_cannot_run.
+Print Assumptions issue_allowed_iff.

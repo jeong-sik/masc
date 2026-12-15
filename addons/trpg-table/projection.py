@@ -3,7 +3,8 @@
 Every row is computed from the log. The scene rows hold only what a scene
 said, so they change once per round: a Patchbay cable from the `scene`
 output wakes the party when a scene is narrated, not each time a seat
-declares."""
+declares. What moves between scenes, such as whose turn it is and whether
+the campaign ended, is the table's one status row."""
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +16,7 @@ from table import Declaration, Table
 SCENES = "trpg/scene"
 CHARACTERS = "trpg/characters"
 DECLARATIONS = "trpg/declarations"
+TABLE = "trpg/table"
 
 
 def _row(lane: str, subject: str, title: str, observed_at: float, fields: dict[str, object],
@@ -38,7 +40,17 @@ def rows(table: Table | None) -> list[dict[str, object]]:
     if table is None:
         return []
     campaign = table.campaign_id
-    out: list[dict[str, object]] = []
+    # The table as it stands: whether the campaign ended, and whose turn it is.
+    # It is a row of the `table` output, not of `scene`, so a declaration or an
+    # end does not wake the party through the scene cable.
+    out: list[dict[str, object]] = [_row(TABLE, campaign, f"Table {campaign}", table.at,
+                                         {"campaign": campaign, "round": table.round_no, "ended": table.ended,
+                                          "narration_pending": table.pending is not None,
+                                          "stalled": table.decision is not None,
+                                          "operator_question_open": table.operator_ask is not None,
+                                          "waiting_for": [] if table.ended is not None or table.scene is None
+                                          else sorted(set(table.expected_seats()) - table.declared_seats()),
+                                          "scenes": len(table.scenes), "declarations": len(table.declarations)})]
     for scene in table.scenes:
         out.append(_row(SCENES, f"{campaign}/{scene.round_no}", f"Scene {scene.round_no}", scene.at,
                         {"campaign": campaign, "round": scene.round_no, "narration": scene.narration,

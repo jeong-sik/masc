@@ -14,9 +14,11 @@ In a turn:
 1. Read the latest `trpg/scene` row with `masc_lane_slice` on the lane
    `trpg/scene`. Its `round` is the round being played, its `prompt` is the
    question your character answers, and `situation` says what the party faces.
-2. Read your character in `trpg/characters` (hit points, items, abilities) and
-   the declarations of this round in `trpg/declarations`. A seat that already
-   has a declaration this round has had its turn.
+2. Read the `trpg/table` row: `ended` says whether the campaign is over and
+   `waiting_for` lists the seats that still owe a declaration. Then read your
+   character in `trpg/characters` (hit points, items, abilities) and the
+   declarations of this round in `trpg/declarations`. A seat that already has
+   a declaration this round has had its turn.
 3. Declare once with `masc_lane_act`. Take `instance_id` and
    `expected_incarnation` from `masc_lane_inspect`, choose a `request_id` you
    have not used, and send an action such as

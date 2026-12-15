@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import json
 from typing import Callable, cast
 
-from records import InvalidResult
+from records import InvalidResult, LogError
 
 from events import Effect, effect_of_json
 from rules import DC_MAX, DC_MIN, effects_problem
@@ -111,7 +111,7 @@ def draft_of(output: object, table: Table) -> Draft | str:
         return "effects is an array"
     try:
         applied = tuple(effect_of_json(effect) for effect in cast(list[object], effects))
-    except ValueError as error:
+    except (LogError, ValueError) as error:
         return str(error)
     problem = effects_problem(applied, table.characters, opening=target_of(table) == 1)
     if problem is not None:

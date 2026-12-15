@@ -248,3 +248,25 @@ def event_of_json(value: object) -> Event:
             return Ended(text(fields["reason"], "reason"), real(fields["at"], "at"))
         case other:
             raise LogError(f"an event has no kind {other!r}")
+
+
+# -- one line of the log -------------------------------------------------------
+
+Step = tuple[Event, ...]
+
+
+def step_to_json(step: Step) -> dict[str, object]:
+    """The events of one write, in the order they were written."""
+    return {"events": [event_to_json(event) for event in step]}
+
+
+def step_of_json(value: object) -> Step:
+    """The events of one write. A line that is not an object holding an array
+    of events is not a line of this log."""
+    fields = obj(value, "log line")
+    if set(fields) != {"events"}:
+        raise LogError("log line fields must be exactly ['events']")
+    step = tuple(event_of_json(event) for event in array(fields["events"], "log line.events"))
+    if not step:
+        raise LogError("a line of the log holds at least one event")
+    return step

@@ -1,9 +1,9 @@
 id = "trpg-table"
-revision = "0.1.0"
+revision = "0.2.0"
 title = "TRPG table"
 ui_category = "analysis"
 contributions = ["observe", "act"]
-image = "masc-lane-trpg-table:0.1.0"
+image = "masc-lane-trpg-table:0.2.0"
 command = ["python3", "server.py", "--state", "/state"]
 
 [world]
@@ -29,8 +29,10 @@ directory = "skills"
 [world.outputs.scene]
 lanes = ["trpg/scene"]
 
+# The status row moves between scenes: whose turn it is, whether the
+# campaign ended. This output is not the one to wake the party with.
 [world.outputs.table]
-lanes = ["trpg/characters", "trpg/declarations"]
+lanes = ["trpg/table", "trpg/characters", "trpg/declarations"]
 
 [resources]
 cpus = 0.5

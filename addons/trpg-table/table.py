@@ -12,7 +12,8 @@ from records import Log as AppendOnlyLog
 from records import LogError
 
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
-                    NarrationRequested, OperatorAnswered, OperatorAsked, SceneNarrated, event_of_json, event_to_json)
+                    NarrationRequested, OperatorAnswered, OperatorAsked, SceneNarrated, Step, step_of_json,
+                    step_to_json)
 from rules import Ability, Character, Check
 
 FOLDER = "trpg-table"
@@ -172,21 +173,26 @@ def fold(events: Sequence[Event]) -> Table | None:
 class EventSource(Protocol):
     """What the table needs of its log: the lines so far, and more lines."""
 
-    def read(self) -> list[Event]: ...
+    def read(self) -> list[Step]: ...
 
-    def append(self, events: list[Event]) -> None: ...
+    def append(self, steps: list[Step]) -> None: ...
 
 
 class Log:
-    """The append-only log at `<state>/trpg-table/log.jsonl`, as the shared
-    log base writes it: synced lines, an unfinished write cut off."""
+    """The log at `<state>/trpg-table/log.jsonl`, as the shared log base
+    writes it: synced lines, a line without its end cut off at the next write.
+
+    One line holds every event of one write. A write that a crash cuts short
+    leaves a line without its end, which is not read, so the events that
+    belong together are all there or none is."""
 
     def __init__(self, state: Path):
         self.path = state / FOLDER / "log.jsonl"
-        self._log = cast(EventSource, AppendOnlyLog(state / FOLDER, event_to_json, event_of_json))
+        self._log = cast(EventSource, AppendOnlyLog(state / FOLDER, step_to_json, step_of_json))
 
     def read(self) -> list[Event]:
-        return self._log.read()
+        return [event for step in self._log.read() for event in step]
 
-    def append(self, events: list[Event]) -> None:
-        self._log.append(events)
+    def append(self, events: Sequence[Event]) -> None:
+        if events:
+            self._log.append([tuple(events)])

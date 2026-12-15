@@ -1,48 +1,27 @@
 """What the table does between observations.
 
 An action returns the lines to append, or says why nothing may be written.
-Lines that belong together reach the log in one write, so a round never
-waits for a request that was never made."""
+The events that belong together are one line of the log, so a round never
+waits for a request that was never made, and a write a crash cuts short
+leaves nothing of itself behind."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import hashlib
+import json
 from pathlib import Path
 import random
-from types import MappingProxyType
-from typing import Mapping, cast
+from typing import cast
 
 import narrate as n
-from answers import CHOICES_ONLY, WRITTEN, Chose, Skipped, Wrote, answer_of, answered_at
+from asks import ABILITY, INTENT, Choice, decision_ask, operator, operator_ask
+from answers import Chose, Response, Skipped, Wrote, answer_of, answered_at
 from records import InvalidResult
 from rules import DIE, ABILITY_VALUES, Ability, Character, Check, Member, abilities_problem, character, check
-from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, OperatorAsk, Pending, Table, fold, step
+from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
 import events as e
 
 SKIPPED = "holds back and does nothing this round"
-INTENT, ABILITY = "intent", "ability"
-
-
-class Choice:
-    """The operator's answers to a refused narration. A pattern matches these
-    only through this class: a bare uppercase name in a pattern is a capture."""
-
-    RETRY = "retry"
-    END = "end"
-
-
-Words = Mapping[str, str]
-WORDS: Mapping[str, Words] = MappingProxyType({
-    "ko": MappingProxyType({"refused": "낭독이 거절됐습니다", "retry": "다시 낭독을 청합니다",
-                            "end": "캠페인을 끝냅니다", "ability": "어떤 능력으로 합니까"}),
-    "en": MappingProxyType({"refused": "The narration was refused", "retry": "Ask for the narration again",
-                            "end": "End the campaign", "ability": "Which ability do you act with?"}),
-})
-ABILITY_NAMES: Mapping[str, Words] = MappingProxyType({
-    "ko": MappingProxyType({"str": "힘", "dex": "민첩", "con": "체력", "int": "지능", "wis": "지혜", "cha": "매력"}),
-    "en": MappingProxyType({"str": "Strength", "dex": "Dexterity", "con": "Constitution", "int": "Intelligence",
-                            "wis": "Wisdom", "cha": "Charisma"}),
-})
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,18 +42,32 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
-def _words(table: Table, key: str) -> str:
-    return WORDS.get(table.language, WORDS["en"])[key]
+def _detail(result: dict[str, object]) -> str:
+    return next((str(result[k]) for k in ("detail", "reason", "cause", "kind") if isinstance(result.get(k), str)), "")
 
 
-def _label(table: Table, ability: Ability) -> str:
-    translation = ABILITY_NAMES.get(table.language, ABILITY_NAMES["en"])[ability.value]
-    return f"{translation} ({ability.value})"
+def _unkeepable(lines: Lines) -> str | None:
+    """Why the log cannot keep these lines, or None. The log writes a line as
+    UTF-8 and refuses one it cannot encode, so that is read here first and the
+    answer goes the way a refusal goes instead of failing on every delivery."""
+    for event in lines:
+        try:
+            json.dumps(e.event_to_json(event), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (UnicodeEncodeError, ValueError):
+            return f"{type(event).__name__} holds text UTF-8 cannot encode"
+    return None
 
 
-def _operator(table: Table) -> Character | None:
-    """The operator's seat while it can still act."""
-    return next((c for c in table.characters if c.operator and not c.down), None)
+def declaration(words: Response, choice: Response) -> tuple[str, Ability] | str:
+    """What the operator's seat declares from its two answers: the intent and
+    the ability, or why it holds back. A seat declares only with what to do in
+    words and one ability of the table."""
+    said = words.text.strip() if isinstance(words, Wrote) else ""
+    if not isinstance(choice, Chose) or len(choice.choice_ids) != 1 \
+            or choice.choice_ids[0] not in ABILITY_VALUES:
+        return f"{SKIPPED}: the answer named no ability of the table" if said else SKIPPED
+    return (said, Ability(choice.choice_ids[0])) if said \
+        else f"{SKIPPED}: the answer named an ability but not what to do"
 
 
 class Flow:
@@ -86,6 +79,10 @@ class Flow:
     def table(self) -> Table | None:
         """The table now. A log that cannot be read is an error, not an empty table."""
         return fold(self.log.read())
+
+    def read_events(self) -> list[e.Event]:
+        """The log's events as they were written, in order."""
+        return self.log.read()
 
     def log_path(self) -> Path:
         return self.log.path
@@ -158,9 +155,9 @@ class Flow:
         if table.pending is not None:
             out.append(n.request(table, self.prompts.narrate, self.fits))
         if table.stall is not None and table.decision is not None:
-            out.append(self.decision_ask(table))
+            out.append(decision_ask(table))
         if table.operator_ask is not None and table.scene is not None:
-            out.append(self.operator_ask(table, table.operator_ask))
+            out.append(operator_ask(table, table.operator_ask))
         return tuple(out)
 
     def deliver(self, request_id: str, result: object, now: float) -> bool:
@@ -183,8 +180,26 @@ class Flow:
             lines = self.decided(table, delivered, now)
         else:
             lines = self.operator_declared(table, delivered, now)
+        problem = _unkeepable(lines)
+        if problem is not None:
+            # Text the log cannot keep is never written. The table goes on by
+            # the same roads a refusal or a held-back seat take.
+            lines = self.without(table, listed["kind"], request_id, problem, now)
         self.log.append(list(lines))
         return True
+
+    def without(self, table: Table, kind: object, request_id: str, problem: str, now: float) -> Lines:
+        """The lines for an answer the log cannot keep."""
+        if kind == "exact_output":
+            if table.pending is None:
+                raise InvalidResult("the table waits for no narration")
+            return (e.NarrationRefused(request_id, table.pending.round_no,
+                                       f"the answer holds text the log cannot keep: {problem}", now),
+                    e.DecisionAsked(f"decision-{request_id}", request_id, now))
+        if table.decision is not None and request_id == table.decision.ask_id:
+            return (e.DecisionAnswered(request_id, False, {"status": "unkeepable"}, now),
+                    e.Ended(f"the operator's answer could not be kept: {problem}", now))
+        return self.operator_declared(table, {"status": "unkeepable", "detail": problem}, now)
 
     # -- the writes behind deliver ------------------------------------------
 
@@ -205,22 +220,25 @@ class Flow:
                 if all(c.down for c in after.characters):
                     return (scene, e.Ended(PARTY_DOWN, now))
                 ask = f"ask-{table.campaign_id}-{target}"
-                return (scene, e.OperatorAsked(ask, target, now)) if _operator(after) is not None else (scene,)
+                return (scene, e.OperatorAsked(ask, target, now)) if operator(after) is not None else (scene,)
             reason = draft
         else:
-            detail = next((str(result[k]) for k in ("detail", "reason", "kind") if isinstance(result.get(k), str)), "")
+            detail = _detail(result)
             reason = f"the host answered {result['status']}" + (f": {detail}" if detail else "")
         return (e.NarrationRefused(request_id, target, reason, now),
                 e.DecisionAsked(f"decision-{request_id}", request_id, now))
 
     def decided(self, table: Table, result: dict[str, object], now: float) -> Lines:
-        """The operator asks again, or ends the table where it stalled."""
+        """The operator asks again, or ends the table where it stalled. A
+        decision the host could not bring ends the table, and the log says how."""
         decision, stall = table.decision, table.stall
         if decision is None or stall is None:
             raise InvalidResult("no decision is asked")
         if result["status"] != "answered":
+            detail = _detail(result)
+            reason = f"the decision ended as {result['status']}" + (f": {detail}" if detail else "")
             return (e.DecisionAnswered(decision.ask_id, False, {"status": result["status"]}, now),
-                    e.Ended(OPERATOR_ENDED, now))
+                    e.Ended(reason, now))
         responder, at = answered_at(result)
         match answer_of(result, decision.ask_id + "-choice"):
             case Chose((Choice.RETRY,)):
@@ -232,48 +250,27 @@ class Flow:
                 raise InvalidResult(f"the decision is answered with {Choice.RETRY} or {Choice.END}, not {other!r}")
 
     def operator_declared(self, table: Table, result: dict[str, object], now: float) -> Lines:
-        """The operator's seat declares in words and an ability, or holds back."""
-        ask, member, scene = table.operator_ask, _operator(table), table.scene
+        """The operator's seat declares in words and an ability, or holds back.
+        A seat that holds back carries the reason in its declaration, so
+        nothing the operator answered is dropped without a word in the log."""
+        ask, member, scene = table.operator_ask, operator(table), table.scene
         if ask is None or member is None or scene is None:
             raise InvalidResult("the operator's seat is asked nothing")
         intent, ability, roll = SKIPPED, None, None
         if result["status"] != "answered":
             responder, at = {"status": result["status"]}, now
+            detail = _detail(result)
+            intent = f"{SKIPPED} ({result['status']}" + (f": {detail}" if detail else "") + ")"
         else:
             responder, at = answered_at(result)
-            words, choice = answer_of(result, ask.ask_id + INTENT), answer_of(result, ask.ask_id + ABILITY)
-            if isinstance(words, Wrote) and words.text.strip() and isinstance(choice, Chose) \
-                    and len(choice.choice_ids) == 1 and choice.choice_ids[0] in ABILITY_VALUES:
-                ability = Ability(choice.choice_ids[0])
-                intent, roll = words.text.strip(), self.roll(table, member, ability, scene.dc)
+            answered = declaration(answer_of(result, ask.ask_id + INTENT), answer_of(result, ask.ask_id + ABILITY))
+            if isinstance(answered, tuple):
+                intent, ability = answered
+                roll = self.roll(table, member, ability, scene.dc)
+            else:
+                intent = answered
         declared = e.Declared(table.round_no, member.seat, intent, ability, roll, at)
         return self.after((e.OperatorAnswered(ask.ask_id, roll is None, responder, at), declared), declared, now)
-
-    # -- requests to the operator -------------------------------------------
-
-    def decision_ask(self, table: Table) -> dict[str, object]:
-        decision, stall = table.decision, table.stall
-        if decision is None or stall is None:
-            raise InvalidResult("no decision is asked")
-        return {"kind": "ask", "request_id": decision.ask_id, "questions": [
-            {"question_id": decision.ask_id + "-choice", "header": _words(table, "refused"),
-             "prompt": stall.reason, "mode": "single", "free_text": CHOICES_ONLY,
-             "choices": [{"choice_id": Choice.RETRY, "label": _words(table, "retry"), "description": None},
-                         {"choice_id": Choice.END, "label": _words(table, "end"), "description": None}]}]}
-
-    def operator_ask(self, table: Table, ask: OperatorAsk) -> dict[str, object]:
-        """Two questions to the operator's seat: what the character sets out to
-        do, in words, and the ability it does it with."""
-        member, scene = _operator(table), table.scene
-        if member is None or scene is None:
-            raise InvalidResult("the operator's seat is asked nothing")
-        return {"kind": "ask", "request_id": ask.ask_id, "questions": [
-            {"question_id": ask.ask_id + INTENT, "header": member.name,
-             "prompt": f"{scene.prompt}\n\n{scene.situation}", "mode": "single", "free_text": WRITTEN, "choices": []},
-            {"question_id": ask.ask_id + ABILITY, "header": member.name, "prompt": _words(table, "ability"),
-             "mode": "single", "free_text": CHOICES_ONLY,
-             "choices": [{"choice_id": ability.value, "label": _label(table, ability), "description": None}
-                         for ability in Ability]}]}
 
     # -- the line after a declaration ---------------------------------------
 

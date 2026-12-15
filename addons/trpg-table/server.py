@@ -28,7 +28,7 @@ from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa:
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from strict import ability_of  # noqa: E402
-from table import Log  # noqa: E402
+from table import Log, fold  # noqa: E402
 from schemas import TOOLS  # noqa: E402
 
 # The largest JSON-RPC id the host can send, so a measured reply is an upper bound.
@@ -90,7 +90,18 @@ class Worker:
         self.context = context
 
     def observation(self) -> dict[str, object]:
-        return {"rows": rows(self.flow.table()), "coverage": []}
+        """The table's rows. A log that cannot be read is an error, so the host
+        shows it instead of an empty table."""
+        try:
+            return {"rows": rows(self.flow.table()), "coverage": []}
+        except LogError as error:
+            raise InvalidInput(f"the table's log cannot be read: {error}") from error
+
+    def listing(self) -> tuple[dict[str, object], ...]:
+        try:
+            return self.flow.listing()
+        except LogError as error:
+            raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
     def observe(self, args: object) -> dict[str, object]:
         typed = exact(args, {"context", "binding", "sources"}, "observe arguments")
@@ -102,7 +113,7 @@ class Worker:
     def refuse(self, request_id: str | None, reason: str) -> dict[str, object]:
         try:
             output: dict[str, object] = self.observation()
-        except LogError:
+        except InvalidInput:
             output = {"rows": [], "coverage": []}
         return {"status": "failed_before_effect", "result": {"reason": reason, "request_id": request_id},
                 "output": output}
@@ -134,30 +145,47 @@ class Worker:
                         else self.refuse(request_id, "export takes no other field")
                 case other:
                     return self.refuse(request_id, f"{other!r} is not an action of this table")
-        except (InvalidInput, LogError) as error:
-            # An action whose fields the table cannot take is refused before
-            # any effect, as one the rules refuse.
+            if isinstance(outcome, Refused):
+                return self.refuse(request_id, outcome.reason)
+            return self.written(request_id, outcome)
+        except (InvalidInput, LogError, OSError) as error:
             return self.refuse(request_id, str(error))
-        if isinstance(outcome, Refused):
-            return self.refuse(request_id, outcome.reason)
-        self.flow.log.append(list(outcome))
-        return {"status": "confirmed", "result": result_of(outcome), "output": self.observation()}
+
+    def written(self, request_id: str, lines: tuple[e.Event, ...]) -> dict[str, object]:
+        """Write an action's lines and answer with the table as they leave it.
+
+        The reply is measured before anything is written. The log checks every
+        event for text it can keep before it writes any, so a failed write
+        leaves nothing behind, and the action is refused before effect."""
+        after = fold((*self.flow.read_events(), *lines))
+        if after is None:
+            raise InvalidResult("the log cannot be read")
+        answer: dict[str, object] = {"status": "confirmed", "result": result_of(lines),
+                                     "output": {"rows": rows(after), "coverage": []}}
+        if len((reply(WIDEST_ID, tool_result(answer, "confirmed")) + "\n").encode("utf-8")) > self.max_reply_bytes:
+            return self.refuse(request_id, "the reply would exceed max_reply_bytes; nothing was written")
+        self.flow.log.append(list(lines))
+        return answer
 
     def exported(self, request_id: str) -> dict[str, object]:
         path = self.flow.log_path()
         data = path.read_bytes() if path.exists() else b""
-        self.flow.table()  # an unreadable log is not exported as if it were the record
+        output = self.observation()  # an unreadable log is not exported as if it were the record
         artifact = {"id": "log", "mime_type": "application/x-ndjson",
                     "data_base64": base64.b64encode(data).decode("ascii")}
         return {"status": "confirmed",
                 "result": {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "request_id": request_id},
-                "output": {**self.observation(), "artifacts": [artifact]}}
+                "output": {**output, "artifacts": [artifact]}}
 
     def host_requests(self, args: object) -> dict[str, object]:
         exact(args, set(), "lane_host_requests arguments")
         listed: list[dict[str, object]] = []
-        for request in self.flow.listing():
-            # A request that does not fit with those before it is listed in a later reply.
+        for request in self.listing():
+            # A request that does not fit with those before it is listed in the
+            # next reply. One that does not fit alone is an error: dropped, the
+            # table would wait for it for ever and show nothing.
+            if self.listing_bytes([request]) > self.max_reply_bytes:
+                raise InvalidInput(f"a host request does not fit the frame of {self.max_reply_bytes} bytes")
             if self.listing_bytes(listed + [request]) <= self.max_reply_bytes:
                 listed.append(request)
         return {"requests": listed}
@@ -228,8 +256,10 @@ def main() -> None:
 
 
 def call(worker: Worker, params: dict[str, object]) -> dict[str, object]:
-    """One tools/call. A request the worker cannot read is an error reply, so
-    the host shows it and keeps its result."""
+    """One tools/call. A request the worker cannot read or keep is an error
+    reply, so the host shows it, keeps its result, and the worker lives on.
+    The worker never ends on one request: the host would start it again with
+    the same request and nothing to show why."""
     name, arguments = params.get("name"), params.get("arguments")
     try:
         match name:
@@ -246,7 +276,7 @@ def call(worker: Worker, params: dict[str, object]) -> dict[str, object]:
                 return tool_result(worker.host_result(arguments), "consumed")
             case _:
                 raise InvalidInput("unknown tool")
-    except InvalidInput as error:
+    except (InvalidInput, LogError, OSError) as error:
         return {"content": [{"type": "text", "text": str(error)}], "isError": True}
 
 

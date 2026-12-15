@@ -27,7 +27,9 @@ between asking again, with the reason told to the model, and ending.
 
 One strict log at `<state>/trpg-table/log.jsonl` holds every fact: the party,
 each scene, each declaration with its roll, each question and answer. The
-worker lists the same request with the same body after a restart. The die of
+events that belong together are one line, so a write a crash cuts short
+leaves nothing of itself behind. The worker lists the same request with the
+same body after a restart. The die of
 a declaration is decided by the campaign, the round and the seat, so a
 restarted worker does not roll again.
 
@@ -74,8 +76,10 @@ exclude_actor = false
 ```
 
 `addon:<run_id>/<installation id>` names the installation. `table` is the
-other output: it selects the characters and the declarations, and rings when
-either changes.
+other output: it selects the table's status row, the characters and the
+declarations, and rings when any of them changes. The status row says whose
+turn it is and whether the campaign ended, so it is not the output to wake
+the party with.
 
 ## What a restart costs
 

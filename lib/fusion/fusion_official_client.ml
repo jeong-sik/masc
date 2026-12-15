@@ -382,6 +382,18 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
   (* Publish the provider result while its process is still owned.
      Cleanup can wait or be interrupted. A later timeout carries no
      new standing evidence. *)
+  (* Claude reports its total on the result frame, even on a provider
+     error. Buffer that observation until the typed result has updated
+     standing. A failed usage sink must not replace a provider refusal. *)
+  let claude_spend = ref None in
+  let report_failed_usage usage =
+    try on_usage usage with
+    | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Log.Runtime_agent.warn "Claude usage observer failed: %s" (Printexc.to_string exn)
+  in
   let claude_result = function
     | Ok (turn : Runtime_claude_code.turn_result) ->
       answered ();
@@ -398,7 +410,8 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        | Runtime_claude_code.Turn_failed_with_observation _
        | Runtime_claude_code.Startup_refused _ | Runtime_claude_code.Stopped_by_host _
        | Runtime_claude_code.Process_exited _ | Runtime_claude_code.Unhandled_exception _
-       | Runtime_claude_code.Timeout _ -> ())
+       | Runtime_claude_code.Timeout _ -> ());
+      Option.iter report_failed_usage !claude_spend
   in
   let claude_failed ~admission error =
     Error (if admission then Claude_admission_failure error else Claude_failure error)
@@ -503,7 +516,8 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
             ?reasoning_effort:(Option.map Runtime_claude_code.cli_admitted_reasoning_effort
               runtime.model.reasoning_effort)
             ~on_stream_event:(function
-              | Runtime_claude_code.Usage_reported {usage; _} -> on_usage (claude_usage usage)
+              | Runtime_claude_code.Usage_reported {usage; _} ->
+                claude_spend := Some (claude_usage usage)
               | Runtime_claude_code.Conversation_compacted | Runtime_claude_code.Turn_started _
               | Runtime_claude_code.Text_delta _ | Runtime_claude_code.Thinking_delta _
               | Runtime_claude_code.Child_content_observed _

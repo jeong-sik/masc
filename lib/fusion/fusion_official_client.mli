@@ -234,6 +234,9 @@ val run_with_images
     ({!Antigravity_input_frame}); a missing frame label asset is a
     [Setup_failure]. [caller] decides whether an ACP host may start
     ({!caller}); a refusal is a [Setup_failure] and starts no process.
+    Claude reports its terminal spend to [on_usage] once, after recording
+    the typed answer or refusal. An unsuccessful turn without a measured
+    model contributes no usage callback. Codex can stream interim counts.
     [on_usage] observes reported counts before terminal failure is projected;
     counts are snapshots, not additive deltas. [model] is the transport's
     response identity. [usage] carries reported token counts; absent counts are

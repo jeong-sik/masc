@@ -453,7 +453,12 @@ while IFS= read -r ignored; do :; done
 |} (shell_quote marker) body
 ;;
 
-let rejection ?resets_at () =
+let terminal_usage =
+  `Assoc [ "input_tokens", `Int 2; "output_tokens", `Int 1;
+           "cache_creation_input_tokens", `Int 3; "cache_read_input_tokens", `Int 4 ]
+;;
+
+let rejection ?resets_at ?(usage = false) () =
   let rate_limit_info =
     [ "status", `String "rejected"; "rateLimitType", `String "seven_day" ]
     @ (match resets_at with None -> [] | Some at -> [ "resetsAt", `Int at ])
@@ -462,11 +467,15 @@ let rejection ?resets_at () =
     (`Assoc [ "type", `String "rate_limit_event";
               "session_id", `String "__SESSION__";
               "rate_limit_info", `Assoc rate_limit_info ]))
-  ^ "\nemit " ^ shell_quote
-    {|{"type":"result","subtype":"success","is_error":true,"session_id":"__SESSION__","uuid":"quota-result","result":"quota diagnostic","api_error_status":429,"terminal_reason":"api_error"}|}
+  ^ "\nemit " ^ shell_quote (Yojson.Safe.to_string
+    (`Assoc ([ "type", `String "result"; "subtype", `String "success"; "is_error", `Bool true;
+               "session_id", `String "__SESSION__"; "uuid", `String "quota-result";
+               "result", `String "quota diagnostic"; "api_error_status", `Int 429;
+               "terminal_reason", `String "api_error" ]
+      @ (if usage then ["usage", terminal_usage] else []))))
 ;;
 
-let claude_answer answer =
+let claude_assistant answer =
   let emit frame = "emit " ^ shell_quote (Yojson.Safe.to_string frame) in
   (* The adapter requires a measured assistant model before a successful
      result can complete. The script fills it from the actual --model argv. *)
@@ -482,9 +491,13 @@ let claude_answer answer =
            ; "content", `List [`Assoc ["type", `String "text"; "text", `String answer]]
            ]
        ])
-  ^ "\n" ^ emit
+;;
+
+let claude_answer answer =
+  let emit frame = "emit " ^ shell_quote (Yojson.Safe.to_string frame) in
+  claude_assistant answer ^ "\n" ^ emit
     (`Assoc [ "type", `String "result"; "subtype", `String "success";
-              "is_error", `Bool false; "session_id", `String "__SESSION__";
+              "usage", terminal_usage; "is_error", `Bool false; "session_id", `String "__SESSION__";
               "uuid", `String "answer-result"; "result", `String answer ])
 ;;
 
@@ -1015,8 +1028,9 @@ let test_claude_answer_before_reap ~interrupt () =
     let observed = ref [] in
     write_file ~path:claude_cli ~perm:0o700
       (claude_script ~marker ~body:(claude_answer "done") |> mark_at_eof ~finished);
-    let on_usage _ =
-      observed := (Sys.file_exists finished, Option.is_none (candidate_state runtime))
+    let on_usage (usage : Fusion_types.usage) =
+      observed := (Sys.file_exists finished, Option.is_none (candidate_state runtime),
+                   (usage.input_tokens, usage.output_tokens))
                   :: !observed;
       if interrupt then raise Masc.Keeper_registry_types.Operator_interrupt in
     (match Masc.Fusion_official_client.run_with_images ~on_usage
@@ -1029,8 +1043,33 @@ let test_claude_answer_before_reap ~interrupt () =
          (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error));
     check bool "success survives cleanup" true (Option.is_none (candidate_state runtime));
     check bool "Claude reached EOF" true (Sys.file_exists finished);
-    check (list (pair bool bool)) "one answer before final usage and EOF"
-      [false, true] (List.rev !observed))
+    check (list (triple bool bool (pair int int))) "one answer before final usage and EOF"
+      [false, true, (9, 1)] (List.rev !observed))
+;;
+
+let test_claude_refusal_usage ~measured ~broken () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env:_ ->
+    let runtime = runtime_exn a1 in
+    let scope = Runtime_instance.quota_scope_of_runtime runtime in
+    let events = ref [] in
+    let body =
+      (if measured then claude_assistant "partial" ^ "\n" else "")
+      ^ rejection ~usage:true () in
+    write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body);
+    let on_usage (usage : Fusion_types.usage) =
+      let held = Runtime_quota_window.is_exhausted ~scope ~now:(Time_compat.now ()) in
+      events := (held, usage.input_tokens, usage.output_tokens) :: !events;
+      if broken then failwith "simulated usage observer failure" in
+    (match Masc.Fusion_official_client.run_with_images ~on_usage
+       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+       ~base_dir:dir ~runtime ~system_prompt:"" ~prompt:"Judge this." () with
+     | Error (Masc.Fusion_official_client.Claude_failure
+                (Runtime_claude_code.Quota_blocked _)) -> ()
+     | Error error -> failf "quota replaced by %s"
+         (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error)
+     | Ok _ -> fail "a refusal cannot be an answer");
+    check (list (triple bool int int)) "report only measured spend after the refusal"
+      (if measured then [true, 9, 1] else []) (List.rev !events))
 ;;
 
 let test_success_observation_precedes_usage_rebind () =
@@ -1321,6 +1360,12 @@ let () =
             (test_claude_answer_before_reap ~interrupt:false)
         ; test_case "Claude result survives a final-usage interrupt" `Quick
             (test_claude_answer_before_reap ~interrupt:true)
+        ; test_case "Claude quota preserves measured spend" `Quick
+            (test_claude_refusal_usage ~measured:true ~broken:false)
+        ; test_case "Claude quota survives a usage observer failure" `Quick
+            (test_claude_refusal_usage ~measured:true ~broken:true)
+        ; test_case "Claude quota without a measured model" `Quick
+            (test_claude_refusal_usage ~measured:false ~broken:false)
         ; test_case "success clears before usage rebind" `Quick test_success_observation_precedes_usage_rebind
         ; test_case "success clears before JSON rejection" `Quick test_success_observation_precedes_json
         ; test_case "catalog reload keeps in-flight scope" `Quick test_catalog_reload_does_not_move_inflight_quota ])

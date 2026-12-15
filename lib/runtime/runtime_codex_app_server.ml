@@ -3426,6 +3426,29 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     turn_accepted := true;
     on_turn_started ~thread_id ~turn_id
   in
+  (* Raw protocol errors cannot know whether the last complete write
+     was turn/start. Both observers must apply the same replay fence. *)
+  let with_dispatch = function
+    | Error (Timeout { seconds; turn_accepted = maybe_ambiguous; _ }) ->
+      (* Codex producers always set [Some]; [None] is unreachable and
+         maps to [false] to keep the match total. *)
+      Error
+        (Timeout
+           (Runtime_timeout_payload.of_codex
+              ~seconds
+              ~turn_accepted:(Option.value ~default:false maybe_ambiguous || !turn_accepted)))
+    (* A client that dies during initialize, account/read or thread/start
+       submitted no turn, so the next candidate may still be tried. Only
+       the entry point knows which of the two happened. *)
+    | Error (Process_exited { detail; turn_accepted = dispatch_ambiguous }) ->
+      Error
+        (Process_exited
+           { detail
+           ; turn_accepted = dispatch_ambiguous || !turn_accepted
+           })
+    | (Error (Turn_interrupted | (Runtime_shutting_down | (Invalid_config _ | (Spawn_refused _ | (Reasoning_effort_admission_failed _ | (Account_read_failed _ | (Turn_input_write_failed _ | (Protocol_error _ | (Rpc_error _ | (Subscription_required _ | (Unsupported_server_request _ | (Context_window_exceeded _ | (Turn_failed _ | Stopped_by_host _))))))))))))) | Ok _) as other -> other
+  in
+  let on_protocol_result result = on_protocol_result (with_dispatch result) in
   let result =
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
@@ -3450,7 +3473,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
         (match config.model with
          | Some model -> model
          | None -> "-");
-      (match
+      with_dispatch
          (try
             run_spawned
               ~on_protocol_result
@@ -3492,25 +3515,6 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
                [Spawn_refused]. This exception came from a running client,
                possibly after turn/start was accepted (#28072). *)
             Error (Protocol_error { stage = "runtime boundary"; detail = Printexc.to_string exn }))
-       with
-       | Error (Timeout { seconds; turn_accepted = maybe_ambiguous; _ }) ->
-         (* Codex producers always set [Some]; [None] is unreachable and
-            maps to [false] to keep the match total. *)
-         Error
-           (Timeout
-              (Runtime_timeout_payload.of_codex
-                 ~seconds
-                 ~turn_accepted:(Option.value ~default:false maybe_ambiguous || !turn_accepted)))
-       (* A client that dies during initialize, account/read or thread/start
-          submitted no turn, so the next candidate may still be tried. Only
-          the entry point knows which of the two happened. *)
-       | Error (Process_exited { detail; turn_accepted = dispatch_ambiguous }) ->
-         Error
-           (Process_exited
-              { detail
-              ; turn_accepted = dispatch_ambiguous || !turn_accepted
-              })
-       | (Error (Turn_interrupted | (Runtime_shutting_down | (Invalid_config _ | (Spawn_refused _ | (Reasoning_effort_admission_failed _ | (Account_read_failed _ | (Turn_input_write_failed _ | (Protocol_error _ | (Rpc_error _ | (Subscription_required _ | (Unsupported_server_request _ | (Context_window_exceeded _ | (Turn_failed _ | Stopped_by_host _))))))))))))) | Ok _) as other -> other)
   in
   (match result with
    | Ok turn ->

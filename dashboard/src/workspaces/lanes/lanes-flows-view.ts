@@ -13,7 +13,7 @@ import type { FlowArrival, FlowCableGroup, FlowSideKind } from './lanes-flow-hop
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
-import { FoldedDiagram } from './patchbay-diagram-view'
+import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
 import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
@@ -166,7 +166,8 @@ const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
  * The patch's name is the row's button. Its pane stretches over the whole row, so a click anywhere opens
  * the patch, while the stages stay a list outside the button: a screen reader reads them, not one long name.
  * The pane also covers the pills, so the button's title carries how many cables cannot ring and, on a patch that
- * is on, why signals were blocked. A Keeper's station is the one thing drawn over the pane: it opens the Keeper.
+ * is on, why signals were blocked. Two things are drawn over the pane: a Keeper's station, which opens the
+ * Keeper, and the folded flowchart, which opens, pans and zooms in place.
  */
 function FlowRowView(props: {
   readonly row: FlowRow
@@ -176,7 +177,7 @@ function FlowRowView(props: {
   readonly onOpen: (patchId: string) => void
   readonly onOpenKeeper: (name: string) => void
 }) {
-  const { row } = props
+  const { row, patch } = props
   const { status } = row
   // A switched-off patch handles no event, so its row names no signal passing, none held and no delivery it
   // did not make, as its arrows draw it off. A jack nothing rings is wiring, true whether the patch is on or
@@ -279,12 +280,12 @@ function FlowRowView(props: {
             data-testid=${`lanes-flow-queued-elsewhere-${row.id}`}
           >${queuedElsewhereText(row.queuedElsewhere.word)}</span>
         `}
-        ${props.patch !== undefined && html`
+        ${patch !== undefined && html`
           <${FoldedDiagram}
-            patch=${props.patch}
-            groupNameById=${props.groupNameById}
+            name=${row.name}
             className="ln-flow-diagram"
             testId=${`lanes-flow-diagram-${row.id}`}
+            draw=${() => html`<${PatchDiagram} patch=${patch} layout=${patch.layout} groupNameById=${props.groupNameById} />`}
           />
         `}
       </div>

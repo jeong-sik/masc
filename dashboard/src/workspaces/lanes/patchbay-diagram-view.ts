@@ -4,15 +4,16 @@
  *
  * `PatchDiagram` draws a patch with the layout the server made of that same document. `RackDiagram` gets that
  * layout the way the rack's stages do: a patch as the server sent it carries one, and an edited one is sent to
- * the server and drawn from the answer. `FoldedDiagram` draws a patch only once its fold is opened, so a list of
- * patches or a sheet asks Pele for nothing until someone looks.
+ * the server and drawn from the answer. `FoldedDiagram` draws only once its fold is opened, so a list of patches
+ * or a sheet asks Pele and the server for nothing until someone looks.
  */
 
 import './patchbay-diagram-view.css'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PeleCanvas } from '../../components/common/pele-canvas'
 import { html } from '../../lib/html'
 import { patchDiagram } from './patchbay-diagram'
+import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import type { PatchbayPatch, PatchbayRackLayout } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
 import { useStageReading } from './patchbay-stage-reading'
@@ -51,7 +52,7 @@ export function PatchDiagram(props: {
       />`
     case 'layout_mismatch':
       return html`<${DiagramNote}
-        text=${`단 배치가 케이블 ${diagram.cableId} 와 맞지 않아 그림을 그릴 수 없습니다. 새로 고친 뒤 다시 열어 주세요.`}
+        text=${`단 배치가 케이블 ${diagram.cableId} 와 맞지 않아 그림을 그릴 수 없습니다. 새로고침한 뒤 다시 보세요.`}
         alert=${true}
         testId="pb-diagram-mismatch"
       />`
@@ -85,18 +86,30 @@ export function RackDiagram(props: {
           alert=${false}
           testId="pb-diagram-unreadable"
         />`
-      case 'drawn':
-        return html`<${PatchDiagram} patch=${reading.patch} layout=${reading.layout} groupNameById=${props.groupNameById} />`
+      case 'drawn': {
+        // The patch drawn is the document the server answered for, an edited one included, so its loop is that
+        // document's, as on the stages.
+        const loop = loopOf(reading.patch)
+        return html`
+          ${reading.behind && html`<${DiagramNote} text="바뀐 초안의 단 배치를 읽는 중…" alert=${false} testId="pb-diagram-behind" />`}
+          ${loop !== null && html`<${LoopNotice} patch=${reading.patch} steps=${loop} groupNameById=${props.groupNameById} />`}
+          <${PatchDiagram} patch=${reading.patch} layout=${reading.layout} groupNameById=${props.groupNameById} />
+        `
+      }
     }
   })()
-  return html`<section className="pb-diagram" data-testid="pb-diagram" aria-label="흐름 그림">${body}</section>`
+  const busy = reading.kind === 'reading' || (reading.kind === 'drawn' && reading.behind)
+  return html`
+    <section className="pb-diagram" data-testid="pb-diagram" aria-label="흐름 그림" aria-busy=${busy}>${body}</section>
+  `
 }
 
 export function FoldedDiagram(props: {
-  readonly patch: PatchbayPatch
-  readonly groupNameById: ReadonlyMap<string, string>
+  /** Whose picture it is, read out after the fold's name so a list of folds is told apart. */
+  readonly name: string
   readonly className: string
   readonly testId: string
+  readonly draw: () => ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return html`
@@ -106,8 +119,8 @@ export function FoldedDiagram(props: {
       open=${open}
       onToggle=${(event: { readonly currentTarget: HTMLDetailsElement }) => setOpen(event.currentTarget.open)}
     >
-      <summary>흐름 그림</summary>
-      ${open && html`<${PatchDiagram} patch=${props.patch} layout=${props.patch.layout} groupNameById=${props.groupNameById} />`}
+      <summary>흐름 그림<span className="sr-only"> · ${props.name}</span></summary>
+      ${open && props.draw()}
     </details>
   `
 }

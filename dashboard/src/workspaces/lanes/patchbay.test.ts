@@ -2706,6 +2706,61 @@ describe('PatchbayRack DOM integration', () => {
     expect(starter.groups.map((g) => g.name)).toEqual(['구현 그룹', '리뷰 그룹'])
   })
 
+  it('draws in the preset sheet the edited preview that 적용 would save, laid out by the server', async () => {
+    const starter = shippedPresetTemplates.find((t) => t.templateId === 'preset-starter-handoff')!
+    const bays = [
+      { index: 0, bayId: 'auto-0', title: '1단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP' as const, slotIndex: 0 }] },
+      { index: 1, bayId: 'auto-1', title: '2단', pinned: false, modules: [{ address: 'group:reviewers', kind: 'GROUP' as const, slotIndex: 0 }] },
+    ]
+    const forward = { cableId: 'submit-to-review', geometry: 'FORWARD' as const, fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }
+    const laidOut: PatchbayTemplate = {
+      ...starter,
+      patch: {
+        ...starter.patch,
+        layout: {
+          bays,
+          cables: [forward, { cableId: 'reject-to-builder', geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0 }],
+        },
+      },
+    }
+    const asked: string[] = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      viewDraft: vi.fn(async (_id: string, toml: string) => {
+        asked.push(toml)
+        const kept = laidOut.patch.cables.filter((c) => c.id === 'submit-to-review')
+        return ok({ kind: 'viewed' as const, patch: { ...laidOut.patch, cables: kept, layout: { bays, cables: [forward] } } })
+      }),
+    }
+    await mountRack({
+      ...blankRackSnapshot(),
+      groups: [],
+      templates: shippedPresetTemplates.map((t) => (t.templateId === starter.templateId ? laidOut : t)),
+    }, { transport })
+    const click = async (selector: string) => {
+      const el = container.querySelector(selector)
+      expect(el).not.toBeNull()
+      await act(async () => { fireEvent.click(el!) })
+    }
+    await click('[data-testid="pb-preset-menu-btn"]')
+    await click('[data-testid="pb-preset-preset-starter-handoff"]')
+    // The preview is edited before it is applied: the rejection cable comes out.
+    await click('[data-testid="patchbay-cable-reject-to-builder"] .pb-cable-hit')
+    await click('[data-testid="pb-cable-unplug"]')
+    await click('[data-testid="pb-preset-apply"]')
+    const fold = container.querySelector<HTMLDetailsElement>('[data-testid="pb-preset-diagram"]')!
+    expect(asked).toEqual([])
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    await waitFor(() => expect(fold.querySelector('[data-testid="pele-canvas"] img')).not.toBeNull(), { timeout: 20_000 })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).not.toContain('reject-to-builder')
+    const source = fold.querySelector('.pc-src')?.textContent ?? ''
+    expect(source.split('\n').filter((line) => line.includes('@--'))).toHaveLength(1)
+  })
+
   it('takes the patch after a cable drawn on the stages as the edited patch, without laying it out twice', async () => {
     const base = blankRackSnapshot()
     const stages = (cabled: boolean) => ({

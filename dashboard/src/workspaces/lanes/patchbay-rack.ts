@@ -1516,6 +1516,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const presetIds = new Set(presets.map((preset) => preset.id))
   const otherTemplates = serverTemplates.filter((template) => !presetIds.has(template.templateId))
   const showPresetSheet = presetSheetOpen && activePreset !== null
+  // What 적용 saves: the preview the reader has edited when it is the preset's, or else the template as it came.
+  const presetPatch = activePreset === null
+    ? null
+    : draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch
   useEffect(() => {
     const dialog = presetDialog.current
     if (!showPresetSheet || !dialog) return
@@ -5914,9 +5918,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   aria-pressed=${rackView === 'diagram'}
                   title="같은 단을 상자와 화살표로 그린 흐름도로 봐요"
                   onClick=${() => {
+                    // The picture marks no cable, so a cable picked elsewhere is put down.
                     setArmedOutJack(null)
                     setHoveredInJack(null)
                     setPointer(null)
+                    setSelectedCableId(null)
                     setRackView('diagram')
                   }}
                 >
@@ -6104,13 +6110,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </header>
 
             <${FoldedDiagram}
-              patch=${activePreset.patch}
-              groupNameById=${new Map([
-                ...activePreset.groups.map((g): [string, string] => [g.id, g.name]),
-                ...groupNameById,
-              ])}
+              name=${activePreset.shortLabel}
               className="pb-sheet-diagram"
               testId="pb-preset-diagram"
+              draw=${() => html`
+                <${RackDiagram}
+                  patch=${presetPatch}
+                  edited=${presetPatch === draft && dirty && draft !== laidOutDraftRef.current}
+                  viewDraft=${transport.viewDraft}
+                  groupNameById=${new Map([
+                    ...activePreset.groups.map((g): [string, string] => [g.id, g.name]),
+                    ...groupNameById,
+                  ])}
+                />
+              `}
             />
 
             ${protectsDraftId && html`

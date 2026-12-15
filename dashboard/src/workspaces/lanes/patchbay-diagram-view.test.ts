@@ -98,6 +98,8 @@ describe('the patch flowchart on screen', () => {
     }))
     const fold = flows.getByTestId('lanes-flow-diagram-handoff') as HTMLDetailsElement
     expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
+    // Each row's fold is told apart by the patch it draws.
+    expect(fold.querySelector('summary')?.textContent).toContain(HANDOFF.name)
     fold.open = true
     fireEvent(fold, new Event('toggle'))
     const fromRow = await drawnSource(fold)

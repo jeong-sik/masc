@@ -1029,6 +1029,16 @@ let request_body body =
     chunk) in
   Piaf.Body.of_stream ~length:(`Fixed (Int64.of_int length)) stream
 
+(* RFC 9110 §8.6. Piaf's default Body.empty adds Content-Length: 0.
+   Figma's public OAuth metadata endpoint returns 400 for that GET. An
+   empty stream with unknown length adds neither a length nor chunking.
+   Caller-supplied headers and explicit bodies retain their own framing. *)
+let outgoing_body (method_ : http_method) body =
+  match method_, body with
+  | `GET, None -> Some (Piaf.Body.of_stream ~length:`Unknown (Piaf.Stream.empty ()))
+  | (`POST | `PUT | `DELETE | `HEAD | `PATCH), None -> None
+  | _, Some text -> Some (request_body text)
+
 (* Wrap a single request: acquire-or-create client, send, release.
    Errors return [Error request_error]; the connection is dropped (close)
    on error, parked on success. *)
@@ -1052,7 +1062,7 @@ let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encodi
       ~close:client.request_close
       (fun ~release:release_once ->
         let path = path_and_query ?path_encoding uri in
-        let body_piaf = Option.map request_body body in
+        let body_piaf = outgoing_body method_ body in
         t.counters.inflight <- t.counters.inflight + 1;
         let result =
           Fun.protect
@@ -1286,7 +1296,7 @@ let do_request_streaming
       ~close:client.request_close
       (fun ~release:release_once ->
         let path = path_and_query uri in
-        let body_piaf = Option.map request_body body in
+        let body_piaf = outgoing_body method_ body in
         let header_timeout =
           effective_stream_header_timeout ~idle_timeout_sec
             ?header_timeout_seconds ()

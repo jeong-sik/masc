@@ -17,7 +17,7 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { ShellIcon } from '../../shell/icons'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
-import { OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
+import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -761,9 +761,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               account: DEFAULT_ACCOUNT,
                               accountChoices: accountChoicesOf(prov),
                               accountsProblem: prov.apps_problem,
-                              clientId: '',
-                              clientSecret: '',
-                              scopes: '',
+                              ...emptyOAuthClientFields(prov.client_group),
                               callbackUrl: prov.callback_problem
                                 ? null
                                 : (prov.callback_url ?? oauthCallbackUrl),

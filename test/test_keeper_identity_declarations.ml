@@ -107,7 +107,7 @@ let test_every_declaration_names_places_the_projection_accepts () =
           message)
     (providers ())
 
-let test_migrated_endpoints_stay_current () =
+let test_shipped_endpoints_stay_current () =
   let all = providers () in
   let find id =
     match List.find_opt (fun (p : Provider.t) -> String.equal p.Provider.id id) all with
@@ -120,6 +120,7 @@ let test_migrated_endpoints_stay_current () =
     [ ("asana", "https://mcp.asana.com/v2/mcp")
     ; ("braze", "https://mcp.braze.com/mcp")
     ; ("circleci", "https://mcp.circleci.com/v1/mcp")
+    ; ("todoist", "https://ai.todoist.net/mcp")
     ]
 
 let () =
@@ -135,7 +136,7 @@ let () =
             test_no_two_providers_share_a_refresh_token_file;
           Alcotest.test_case "every declaration names storable places" `Quick
             test_every_declaration_names_places_the_projection_accepts;
-          Alcotest.test_case "migrated endpoints stay current" `Quick
-            test_migrated_endpoints_stay_current;
+          Alcotest.test_case "shipped endpoints stay current" `Quick
+            test_shipped_endpoints_stay_current;
         ] );
     ]

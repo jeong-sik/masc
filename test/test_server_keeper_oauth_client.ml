@@ -1,9 +1,7 @@
 (** Recording an app an operator made themselves.
 
-    Slack, GitHub and Figma publish no registration endpoint that answers a
-    stranger, so the only road in is a client the operator made. This is
-    that road, and what it must not do is as load-bearing as what it does:
-    the secret goes to disk and never back out. *)
+    Services including Slack and Asana require an operator-created app.
+    The secret goes to disk and never back out. *)
 
 module Store = Keeper_oauth_client_store
 module Oauth = Server_keeper_oauth
@@ -200,12 +198,47 @@ let test_one_google_app_answers_for_all_of_them () =
           (Alcotest.option Alcotest.string)
           (id ^ " reads the same app")
           (Some "one-cloud-project") (seen id))
-      [ "gmail"; "googledrive"; "googlecalendar"; "googlecontacts"; "googletasks" ];
+      [ "gmail"; "googledrive"; "googledocs"; "googlesheets"; "googleslides"
+      ; "googlecalendar"; "googlecontacts"; "googlechat"; "googletasks" ];
     (* And no further than the group: a provider behind another
        authorization server has nothing on file. *)
     check
       (Alcotest.option Alcotest.string)
       "slack is untouched" None (seen "slack")
+
+let test_google_import_keeps_existing_scopes () =
+  let base_path = base_path () and account = Keeper_oauth_account.default in
+  let file provider_id client_secret scopes =
+    match Oauth.set_client ~base_path ~account ~provider_id ~client_id:"google-web-app"
+            ~client_secret:(Some client_secret) ~scopes with
+    | Ok result -> result
+    | Error message -> Alcotest.fail message
+  in
+  let scope = "https://www.googleapis.com/auth/tasks.readonly" in
+  ignore (file "googletasks" "first" (Some scope));
+  let result = file "googledrive" "replacement" None in
+  check Alcotest.bool "a secret-only import keeps the group's scope restriction" true
+    (member result "scopes" = Some (`List [ `String scope ]));
+  let cleared = file "googledrive" "replacement" (Some "") in
+  check Alcotest.bool "explicitly clearing scopes restores service defaults" true
+    (member cleared "scopes" = Some (`List []))
+
+let test_intercom_apps_are_regional () =
+  let base_path = base_path () and account = Keeper_oauth_account.default in
+  let us = provider_or_fail "intercom" and eu = provider_or_fail "intercomeu" in
+  List.iter (fun (provider : Keeper_oauth_provider.t) ->
+    check (Alcotest.list Alcotest.string) "only request MCP access"
+      [ "mcp" ] provider.oauth.scopes) [ us; eu ];
+  check Alcotest.string "US endpoint" "https://mcp.intercom.com/mcp" us.mcp_url;
+  check Alcotest.string "EU endpoint" "https://mcp.eu.intercom.com/mcp" eu.mcp_url;
+  (match Oauth.set_client ~base_path ~account ~provider_id:us.id ~client_id:"us-app"
+           ~client_secret:None ~scopes:(Some "mcp") with
+   | Ok _ -> ()
+   | Error message -> Alcotest.fail message);
+  match Store.app_for_login ~identity_dir:(identity_dir base_path) ~provider:eu ~account with
+  | Ok None -> ()
+  | Ok (Some _) -> Alcotest.fail "an EU login picked the US workspace's app"
+  | Error message -> Alcotest.fail message
 
 (* A Google app made in personal mode signs in only the Google account that
    made it, so each further account files its own. Filing one must neither
@@ -557,7 +590,11 @@ let test_each_provider_names_the_callback_it_accepts () =
               | Some _ | None -> false)
            | Some _ | None -> false);
         check (Alcotest.option Alcotest.string) "linear's row names no app page" None
-          (setup_url "linear"))))
+          (setup_url "linear");
+        check (Alcotest.option Alcotest.string) "Slack app page" (Some "https://api.slack.com/apps")
+          (setup_url "slack");
+        check (Alcotest.option Alcotest.string) "Asana app page" (Some "https://app.asana.com/0/my-apps")
+          (setup_url "asana"))))
 
 let contains_sub ~sub text =
   let sub_len = String.length sub in
@@ -569,7 +606,8 @@ let contains_sub ~sub text =
   loop 0
 
 let test_server_callback_falls_back_to_loopback_zero_config () =
-  let linear = provider_or_fail "linear" and slack = provider_or_fail "slack" in
+  let linear = provider_or_fail "linear" and slack = provider_or_fail "slack"
+  and calendly = provider_or_fail "calendly" in
   let expected = "http://127.0.0.1:55138/api/v1/keepers/oauth/callback" in
   without_env "MASC_HTTP_BASE_URL" (fun () ->
     without_env "MASC_HOST" (fun () ->
@@ -579,7 +617,9 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
           (Ok expected)
           (Oauth.redirect_uri_for linear);
         check Alcotest.bool "https-only provider refuses missing https base URL" true
-          (Result.is_error (Oauth.redirect_uri_for slack));
+          (Result.is_error (Oauth.redirect_uri_for calendly));
+        check (Alcotest.result Alcotest.string Alcotest.pass) "local fallback for Slack"
+          (Ok expected) (Oauth.redirect_uri_for slack);
         check Alcotest.bool "callback_json reports loopback url without problem" true
           (Oauth.callback_json () = `Assoc [ "url", `String expected ]))));
   without_env "MASC_HTTP_BASE_URL" (fun () ->
@@ -670,7 +710,7 @@ let test_request_authority_keeps_local_callbacks_local () =
           (Oauth.callback_json ~request_authority:public_authority ()
            = `Assoc [ "url", `String public_cb ]);
         check (Alcotest.result Alcotest.string Alcotest.pass)
-          "public request uses public callback for Https_callback"
+          "public request uses public callback for Slack"
           (Ok public_cb)
           (Oauth.redirect_uri_for ~request_authority:public_authority slack);
         check (Alcotest.result Alcotest.string Alcotest.pass)
@@ -684,18 +724,37 @@ let test_request_authority_keeps_local_callbacks_local () =
           "local request succeeds for Server_callback without MASC_HTTP_BASE_URL"
           (Ok local_cb)
           (Oauth.redirect_uri_for ~request_authority:local_authority linear);
+        check (Alcotest.result Alcotest.string Alcotest.pass) "Slack accepts the local callback"
+          (Ok local_cb) (Oauth.redirect_uri_for ~request_authority:local_authority slack);
+        check Alcotest.bool "Slack shows the same local callback as the login" true
+          (row_callback ~request_authority:local_authority "slack"
+           = Some (`Assoc [ "kind", `String "loopback"; "url", `String local_cb ]));
+        (match Server_request_authority.of_host_port ~host:"localhost" ~port:55137 with
+         | Error `Malformed -> Alcotest.fail "invalid localhost fixture"
+         | Ok request_authority ->
+           check (Alcotest.result Alcotest.string Alcotest.pass) "preserve Slack's exact local hostname"
+             (Ok "http://localhost:55137/api/v1/keepers/oauth/callback")
+             (Oauth.redirect_uri_for ~request_authority slack));
+        List.iter
+          (fun host ->
+             match Server_request_authority.of_host_port ~host ~port:55137 with
+             | Error `Malformed -> Alcotest.failf "invalid fixture authority %s" host
+             | Ok request_authority ->
+               check Alcotest.bool "Slack rejects nonlocal HTTP callback" true
+                 (Result.is_error (Oauth.redirect_uri_for ~request_authority slack)))
+          [ "192.168.0.5"; "localhost.example.org"; "127.0.0.2" ];
         check Alcotest.bool "local http request fails for Https_callback without https base URL" true
-          (Result.is_error (Oauth.redirect_uri_for ~request_authority:local_authority slack));
-        (match row_callback ~request_authority:local_authority "slack" with
+          (Result.is_error (Oauth.redirect_uri_for ~request_authority:local_authority calendly));
+        (match row_callback ~request_authority:local_authority "calendly" with
          | Some (`Assoc fields) ->
-           check Alcotest.bool "slack row reports kind=https" true
+           check Alcotest.bool "calendly row reports kind=https" true
              (List.assoc_opt "kind" fields = Some (`String "https"));
-           check Alcotest.bool "slack row omits url when https is unavailable" true
+           check Alcotest.bool "calendly row omits url when https is unavailable" true
              (List.assoc_opt "url" fields = None);
            (match List.assoc_opt "problem" fields with
             | Some (`String text) when String.trim text <> "" -> ()
-            | Some _ | None -> Alcotest.fail "slack row missing problem description")
-         | Some _ | None -> Alcotest.fail "slack row missing callback object"))))
+            | Some _ | None -> Alcotest.fail "calendly row missing problem description")
+         | Some _ | None -> Alcotest.fail "calendly row missing callback object"))))
 
 let test_callback_completion_page_signals_opener_under_csp () =
   let headers, body =
@@ -815,6 +874,10 @@ let () =
             `Quick test_the_listing_says_whether_an_app_is_on_file;
           Alcotest.test_case "one Google app answers for all of them" `Quick
             test_one_google_app_answers_for_all_of_them;
+          Alcotest.test_case "Google JSON imports preserve restrictions on the same app" `Quick
+            test_google_import_keeps_existing_scopes;
+          Alcotest.test_case "Intercom regional login isolation" `Quick
+            test_intercom_apps_are_regional;
           Alcotest.test_case "an account files its own app beside the default" `Quick
             test_an_account_files_its_own_app_beside_the_default;
           Alcotest.test_case "the apps list keeps default and names a problem" `Quick

@@ -78,11 +78,17 @@ export interface OAuthClientDraft {
   readonly accountsProblem?: string
   readonly clientId: string
   readonly clientSecret: string
-  readonly scopes: string
+  /** Omit untouched Google scopes to keep the same app's restrictions.
+   * An explicit empty string asks for the published scopes. */
+  readonly scopes: string | undefined
   readonly callbackUrl: string | null
   readonly callbackProblem: string | null
   /** The provider's own instructions for making the app, when it declares them. */
   readonly setup: OAuthClientSetup | null
+}
+
+export function emptyOAuthClientFields(clientGroup?: string) {
+  return { clientId: '', clientSecret: '', scopes: clientGroup === 'google' ? undefined : '' }
 }
 
 // A reply can move a service between lists or remove the picker altogether.
@@ -246,11 +252,21 @@ interface ClientFormProps {
   readonly onClose: () => void
 }
 
+function googleScopeHint({ clientId, scopes }: OAuthClientDraft) {
+  if (!clientId.trim()) return '이 계정의 Google 서비스는 권한 설정을 공유합니다.'
+  if (scopes === undefined) return '계정과 Client ID가 같으면 기존 권한 제한을 유지합니다. 새 앱은 서비스별로 공개된 권한을 요청합니다.'
+  if (!scopes.trim()) return '빈칸으로 저장하면 기존 제한이 해제되고 각 서비스가 공개한 권한을 요청합니다.'
+  return '입력한 권한 범위를 이 계정의 모든 Google 서비스에 적용합니다.'
+}
+
 export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose }: ClientFormProps) {
   const scopeId = useId()
+  const googleScopeId = useId()
   const accountHintId = useId()
   const accountListId = useId()
   const [copyResult, setCopyResult] = useState('')
+  const google = draft.clientGroup === 'google'
+  const describedBy = google ? `${scopeId} ${googleScopeId}` : scopeId
   const close = () => {
     if (busy) return
     focus.restoreOnClose()
@@ -259,8 +275,8 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
   const edit = (key: 'account' | 'clientId' | 'clientSecret' | 'scopes') => (event: SyntheticEvent<HTMLInputElement>) => {
     if (busy) return
     const value = event.currentTarget.value
-    if (key === 'account' && draft.clientGroup === 'google' && value !== draft.account) {
-      onEdit({ ...draft, account: value, clientId: '', clientSecret: '', scopes: '' })
+    if (key === 'account' && google && value !== draft.account) {
+      onEdit({ ...draft, account: value, ...emptyOAuthClientFields(draft.clientGroup) })
       return
     }
     onEdit({ ...draft, [key]: value })
@@ -282,8 +298,8 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         <button type="button" className="btn-ghost" onClick=${close} disabled=${busy}>닫기</button>
       </div>
       <p id=${scopeId} className="ap-service-note">
-        ${draft.clientGroup === 'google'
-          ? '이 계정의 Google 앱을 모든 Keeper가 공유합니다. Scopes는 비워 두면 서비스별로 권한을 요청합니다.'
+        ${google
+          ? '이 계정의 Google 앱을 모든 Keeper가 공유합니다.'
           : '같은 클라이언트 그룹의 모든 서비스와 Keeper가 이 계정으로 로그인할 때 씁니다. Scopes를 비우면 서비스가 공개한 권한 전체를 요청할 수 있습니다.'}
         ${' '}Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.
       </p>
@@ -305,7 +321,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       `}
       ${draft.setup && html`
         <${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} callbackUrl=${draft.callbackUrl}
-          compact=${draft.clientGroup === 'google'} />
+          compact=${google} />
       `}
       <label className="ap-field">
         <span>계정</span>
@@ -317,16 +333,16 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         </datalist>
       </label>
       <p id=${accountHintId} className="ap-service-note">
-        ${draft.clientGroup === 'google'
+        ${google
           ? 'Google 개인용 앱은 계정마다 등록하세요. 계정을 바꾸면 입력한 앱 정보가 지워집니다.'
           : '계정마다 앱이 따로 있어야 할 때만 바꾸세요. 자기 앱이 없는 계정은 default 앱으로 로그인합니다.'}
       </p>
       ${draft.accountsProblem && html`
         <div className="ap-error" role="alert">다른 계정의 앱 목록을 읽지 못했습니다 · ${draft.accountsProblem}</div>
       `}
-      ${draft.clientGroup === 'google' && draft.callbackUrl && html`
+      ${google && draft.callbackUrl && html`
         <${GoogleOAuthImport} key=${draft.account} callbackUrl=${draft.callbackUrl} busy=${busy}
-          onImport=${(client: GoogleWebClient) => onEdit({ ...draft, ...client, scopes: '' })} />
+          onImport=${(client: GoogleWebClient) => onEdit({ ...draft, ...client, scopes: undefined })} />
       `}
       <label className="ap-field">
         <span>OAuth Client ID</span>
@@ -341,9 +357,12 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       <label className="ap-field">
         <span>OAuth Scopes</span>
         <input className="ap-input mono" placeholder="공백으로 구분" readOnly=${busy}
-          aria-describedby=${scopeId} value=${draft.scopes} onInput=${edit('scopes')} />
+          aria-describedby=${describedBy} value=${draft.scopes ?? ''} onInput=${edit('scopes')} />
       </label>
-      <button type="submit" className="btn-primary" aria-disabled=${busy} aria-describedby=${scopeId}>
+      ${google && html`
+        <p id=${googleScopeId} className="ap-service-note" role="status">${googleScopeHint(draft)}</p>
+      `}
+      <button type="submit" className="btn-primary" aria-disabled=${busy} aria-describedby=${describedBy}>
         ${busy ? '저장 중…' : '공용 앱 저장'}
       </button>
     </form>

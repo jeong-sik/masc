@@ -16,6 +16,7 @@
 
 id = "asana"
 label = "Asana"
+keywords = ["아사나", "작업", "프로젝트", "tasks"]
 mcp_url = "https://mcp.asana.com/v2/mcp"
 
 access_token_env = "ASANA_ACCESS_TOKEN"
@@ -25,3 +26,37 @@ refresh_token_file = "/home/keeper/.asana/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# https://developers.asana.com/docs/integrating-with-asanas-mcp-server
+[client_setup]
+url = "https://app.asana.com/0/my-apps"
+limits = [
+  "기존 v1 연결은 MCP app을 저장한 뒤 다시 연결하세요.",
+  "OAuth Scopes는 비워 두세요. Asana가 공개한 default 권한을 요청합니다.",
+]
+
+[[client_setup.steps]]
+look = "press"
+field = "Create new app"
+say = "새 앱을 만들고 이름을 정하세요."
+
+[[client_setup.steps]]
+look = "press"
+field = "MCP app"
+say = "앱 유형으로 MCP app을 선택하세요."
+
+[[client_setup.steps]]
+look = "type_in"
+field = "Redirect URL"
+value_from = "callback_url"
+say = "OAuth 탭에 이 주소를 등록하세요."
+
+[[client_setup.steps]]
+look = "press"
+field = "Manage distribution"
+say = "Specific workspaces를 선택하고 Keeper가 사용할 워크스페이스를 하나 이상 지정하세요."
+
+[[client_setup.steps]]
+look = "copy_back"
+fields = ["Client ID", "Client secret"]
+say = "앱에서 받은 두 값을 아래에 입력하고 저장하세요."

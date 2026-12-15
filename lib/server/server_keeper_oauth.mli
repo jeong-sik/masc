@@ -33,8 +33,8 @@ val declarations_json :
   unit ->
   Yojson.Safe.t
 (** Every provider declared under [config/identity/], as a screen could list
-    them. A provider declared [callback = "loopback"] or [callback = "https"]
-    also carries [callback: {kind: "loopback" | "https", url | problem}]. A
+    them. A provider with an explicit callback policy carries its resolved
+    [callback: {kind: "loopback" | "https", url | problem}]. A
     readable declaration carries a tagged [app_state] object whose
     [kind] says whether the default account's operator app is on file:
     ["on_file"], ["none"], or ["problem"]. The last also carries the store's
@@ -213,7 +213,10 @@ val redirect_uri_for :
       an [Https] [Explicit_trusted_host] request authority when present, else
       [MASC_HTTP_BASE_URL] when its parsed origin scheme is [Https], else an
       [Https] [Configured_bind] request authority, or an [Error] when none is
-      available. *)
+      available.
+    - {!Keeper_oauth_provider.Https_or_loopback_callback} prefers this same
+      HTTPS URL and falls back to a local HTTP origin on [localhost] or
+      [127.0.0.1] only. *)
 
 val finish :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

@@ -1,0 +1,10 @@
+# https://www.todoist.com/ai-tools
+id = "todoist"
+label = "Todoist"
+keywords = ["투두이스트", "할 일", "작업", "todo", "tasks"]
+mcp_url = "https://ai.todoist.net/mcp"
+
+access_token_env = "TODOIST_ACCESS_TOKEN"
+expires_at_env = "TODOIST_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.todoist/refresh_token"
+renew_before_sec = 600

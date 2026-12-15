@@ -33,6 +33,12 @@ Keeper 의 GitHub 요청을 그 기기에서 보냅니다. 그래서 그 기기�
 대시보드 Keeper 화면의 `업무 서비스 연결` 에서 `Keeper 연결` 을 누릅니다. 새 브라우저
 탭에 서비스의 동의 화면이 열립니다. 안 열리면 패널에 링크가 나옵니다.
 
+[Todoist](https://www.todoist.com/ai-tools)는 작업 읽기와 쓰기 권한을 요청합니다.
+[Intercom](https://developers.intercom.com/docs/guides/mcp)은 워크스페이스 주소를
+확인해 미국(`app.intercom.com`)은 **Intercom (US)**, 유럽(`app.eu.intercom.com`)은
+**Intercom (EU)**을 고르세요. 두 지역의 앱과 로그인은 따로 저장됩니다.
+MASC에서 새로 등록하면 `mcp` 권한만 요청합니다. 호주 리전은 지원되지 않습니다.
+
 ## Figma와 원격 MCP 클라이언트
 
 Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이언트 설정**을
@@ -51,6 +57,9 @@ Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이�
 이 연결과 인증 정보는 해당 클라이언트에 남습니다. Keeper에 직접 연결하려면
 Figma가 MASC를 허용해야 합니다. **Keeper 연결**은 MASC 이름으로 등록을 요청하며,
 승인된 공용 앱이 있다면 **앱 설정**에서 먼저 등록할 수 있습니다.
+
+연결 문제를 확인할 때는 공개 OAuth 메타데이터 조회, 앱 등록, 사용자 동의,
+도구 목록 조회를 구분합니다. 공개 문서가 열려도 앱 등록이 거절될 수 있습니다.
 
 ### 원격 서버에서 사용할 등록 이름
 
@@ -122,25 +131,23 @@ Keeper 하나가 계정 여럿을 가질 수 있습니다.
 `MASC_HTTP_BASE_URL` (없으면 바인딩 주소)을 씁니다. 대시보드의 `앱 설정`
 창이 해당 서비스가 실제로 쓸 콜백 주소를 그대로 보여줍니다.
 
-**Slack 과 Calendly 는 이 주소가 https 여야 합니다(`callback = "https"`).**
-Slack 문서가 "Redirect URL must also use HTTPS" 라고 못박고, Calendly 도
-프로덕션 등록에서 평문 `http://` loopback 을 거절하므로 `http://127.0.0.1:8935/...`
-로는 연결할 수 없습니다. `callback = "https"` 가 선언된 서비스는 로컬 HTTP 로
-로그인을 시작해도 `https://` 인 `MASC_HTTP_BASE_URL` (또는 `https://` 요청
-주소)을 씁니다. 이 서비스들을 쓸 거면 `MASC_HTTP_BASE_URL` 을 밖에서 닿는 https
-주소로 두고 masc 를 다시 켭니다. 그 값은 콜백 주소만 바꾸는 게 아니라 서버가
-자기 것으로 인정하는 Host 도 정합니다 — 안 맞으면 터널로 들어온 요청이
-`request_authority_untrusted` 로 거절됩니다.
+**Slack은 등록한 HTTPS를 먼저 사용합니다.** HTTPS가 없으면 이 컴퓨터에서
+`http://127.0.0.1` 또는 `http://localhost`로 연 대시보드의 콜백을 사용할 수 있습니다.
+Slack은 두 호스트를 별도로 취급합니다. 앱 설정에 표시된 포트와 경로까지 복사하세요.
+Calendly는 계속 HTTPS 콜백이 필요합니다. 원격으로 연결할 때는 MASC에 실제로
+도달하는 HTTPS 주소를 `MASC_HTTP_BASE_URL`로 설정하세요.
 
 **1. Slack**
 
-1. `api.slack.com/apps` 에서 앱을 만듭니다.
-2. OAuth & Permissions → Redirect URLs 에 위 콜백 주소를 넣습니다.
-3. 필요한 User Token Scopes 를 지정합니다.
-4. Basic Information 에서 Client ID 와 Client Secret 을 복사합니다.
-5. 대시보드 → 그 Keeper → `업무 서비스 연결` → Slack 줄의 `앱 설정` 에 넣고
-   저장합니다.
-6. Slack 을 눌러 연결합니다.
+1. [Slack 앱 관리](https://api.slack.com/apps)에서 워크스페이스에 사용할 앱을 고르거나 만듭니다.
+2. [Slack MCP 안내](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)에 따라
+   **Agents → Slack Model Context Protocol (MCP) Server**를 켭니다.
+3. **OAuth & Permissions**에서 필요한 **User Token Scopes**를 추가하고
+   **Redirect URLs**에 MASC 콜백을 정확히 붙여 넣습니다.
+4. **Basic Information**의 Client ID와 Client Secret을 Keeper의 **앱 설정**에 입력합니다.
+   범위를 지정할 때는 앱에 허용한 권한만 공백으로 구분하세요.
+5. **Keeper 연결**을 누른 뒤 권한을 확인하고 승인합니다. 도구 목록이 뜨지 않으면
+   Agents 설정과 워크스페이스의 앱 설치 정책을 확인하세요.
 
 **2. Google Workspace 개인용 빠른 설정**
 
@@ -153,9 +160,10 @@ Slack 문서가 "Redirect URL must also use HTTPS" 라고 못박고, Calendly �
 3. 생성한 웹 앱의 클라이언트 JSON을 내려받아 **Google OAuth JSON 불러오기**로 선택하세요.
    브라우저가 콜백 주소를 확인하고 ID와 Secret을 입력합니다. 원본 파일은 전송하지 않습니다.
    데스크톱 앱이나 서비스 계정 파일은 사용할 수 없습니다. JSON이 없으면 두 값을 직접 넣으세요.
-4. 권한(Scopes)은 같은 계정의 모든 Google 서비스에 적용됩니다. 비워 두면 각 서비스가 공개한
-   권한을 요청합니다. 파일에서 새 앱을 불러오면 이 칸도 초기화됩니다. **공용 앱 저장** 또는
-   **앱 저장**을 누른 뒤 각 서비스에 연결하고 동의 화면에서 계정과 권한을 확인하세요.
+4. **공용 앱 저장** 또는 **앱 저장**을 누르세요. JSON을 가져온 뒤 Scopes를 건드리지
+   않으면 같은 계정과 Client ID의 기존 제한을 유지합니다. 새 앱을 저장하거나 Scopes를
+   직접 비우면 다음 인증에서 각 서비스가 공개한 권한 전체를 요청합니다. 직접 입력한
+   범위는 같은 계정의 모든 Google 서비스에 적용됩니다. 각 서비스 연결 시 권한을 확인하세요.
 5. 기존 프로젝트에서 [Google Tasks](https://developers.google.com/workspace/tasks/guides/configure-mcp-server)를
    추가할 때는 `tasksmcp.googleapis.com`을 활성화하세요. 연결 후 `list_task_lists`로
    목록을 읽어 확인할 수 있습니다. Chat으로 메시지를 보내려면 Chat 앱 설정도 필요합니다.
@@ -633,7 +641,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `oauth.alternative_client_names` | 이번 로그인에 고를 수 있는 다른 이름의 목록입니다. 기본 이름을 함께 지정하세요. |
 | `oauth.scope` | 동적 등록과 동의에 쓸 권한을 공백으로 구분해 적습니다. 생략하면 동의 시 서비스가 공개한 권한을 요청합니다. 저장한 앱은 그 앱의 권한을 씁니다. |
 | `oauth.token_endpoint_auth_method` | 기본값은 `none`입니다. `client_secret_post`로 설정하면 등록 서버가 발급한 Secret을 토큰 교환과 갱신에 씁니다. TOML에는 비밀값을 적지 마세요. |
-| `callback` | RFC 8252 redirect(`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`)만 받는 서비스면 `"loopback"`, 평문 `http://` loopback 을 거절하고 `https://` 콜백(`MASC_HTTP_BASE_URL` 또는 `https://` 요청 주소)이 필요한 서비스면 `"https"`(예: Slack·Calendly). 없으면 요청이 들어온 주소(없으면 `MASC_HTTP_BASE_URL` 또는 바인딩 loopback)를 씁니다. 적기 전에 직접 재 보세요. |
+| `callback` | `"loopback"`은 로컬 RFC 8252 콜백, `"https"`는 HTTPS 전용, `"https_or_loopback"`은 HTTPS 우선으로 로컬 `127.0.0.1` 또는 `localhost`의 HTTP도 허용합니다. 생략하면 접속한 서버의 주소를 따릅니다. |
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
 | `client_setup = "group"` | 같은 `client_group`의 공용 안내를 `config/identity-client-setup/<client_group>.toml`에서 불러옵니다. 파일 최상위에 `url`, `limits`, `[[steps]]`를 적으세요. |
 | `[client_setup]` | 앱을 직접 만들어야 하는 서비스의 안내. `url` 은 앱을 만드는 https 페이지, `limits` 는 그렇게 만든 앱이 못 하는 일입니다. 그 페이지에서 할 일은 `[[client_setup.steps]]` 에 순서대로 적습니다. `look` 은 `type_in`(입력칸, `value` 나 `value_from = "callback_url"` 중 하나, 선택 `button`)·`tick`(체크박스)·`press`(버튼)·`copy_back`(`fields` 를 masc 로 가져옴) 중 하나이고, `field` 는 그 페이지에 적힌 이름, `say` 는 할 일입니다. 대시보드 `앱 설정` 창이 단계마다 그 칸 모양을 그려 보여 줍니다 |

@@ -669,9 +669,9 @@ export function saveKeeperOAuthClient(params: {
   /** Left out when blank. The stored secret is never shown again, so a blank
    *  field means "unchanged": the server keeps the secret this client id has. */
   readonly clientSecret?: string
-  /** Sent whenever the form has a scope field, blank included: blank asks for
-   *  what the service publishes. Absent for a form without one, and the server
-   *  then keeps the scopes this client id has on file. */
+  /** Send explicitly edited scopes, including blank to ask for all published
+   *  scopes. Omit for an untouched import or a form without a scope field so
+   *  the server keeps this client ID's existing restrictions. */
   readonly scopes?: string
 }): Promise<Result<Record<string, unknown>, ApiError>> {
   const body: Record<string, string> = {

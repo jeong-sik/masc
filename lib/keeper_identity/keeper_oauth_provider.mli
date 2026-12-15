@@ -53,6 +53,10 @@ type callback =
           [callback = "https"]; uses an [https://] request authority on the
           public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
           a local [Https] request authority as last resort). *)
+  | Https_or_loopback_callback
+      (** Prefer the same HTTPS callback as {!Https_callback}. Only when
+          none exists, allow the local HTTP server at [127.0.0.1] or
+          [localhost]. Declared as [callback = "https_or_loopback"]. *)
 
 (** What goes into a field of the provider's page. *)
 type entry =

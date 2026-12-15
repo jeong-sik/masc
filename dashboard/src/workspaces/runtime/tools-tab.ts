@@ -54,7 +54,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
-import { OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
+import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
@@ -2124,9 +2124,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                                 ...decodeProviderApps(p.apps).map(app => app.account),
                               ])],
                               accountsProblem: p.apps_problem,
-                              clientId: '',
-                              clientSecret: '',
-                              scopes: '',
+                              ...emptyOAuthClientFields(p.client_group),
                               callbackUrl: p.callback?.problem
                                 ? null
                                 : (p.callback?.url ?? oauthCallbackUrl),

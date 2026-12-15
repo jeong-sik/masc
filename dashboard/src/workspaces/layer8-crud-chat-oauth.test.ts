@@ -1891,6 +1891,98 @@ candidates = ["safe.model"]
     await checkGuides()
   })
 
+  it.each(['Keeper', 'Tools'])('%s keeps Google app scopes until explicitly edited on manual entry and JSON import', async screen => {
+    const callback = 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback'
+    const web = { client_id: 'web-app', client_secret: 'rotated-secret', redirect_uris: [callback] }
+    const saved: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
+      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
+        return jsonResponse({ keeper: 'sangsu', callback: { url: callback }, providers: [{
+          provider: 'gmail', provider_label: 'Gmail', client_group: 'google', attached: false,
+          apps: ['default', 'work', 'home'].map(account => ({ account, app_state: { kind: 'on_file' } })),
+        }] })
+      }
+      if (url === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
+        saved.push(JSON.parse(String(init.body)))
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const ui = within(container)
+    if (screen === 'Keeper') {
+      render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    } else {
+      render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      fireEvent.click(await ui.findByRole('tab', { name: 'Keeper OAuth' }))
+    }
+    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    // Re-entering the same ID with an untouched scope field must leave any
+    // limits on the saved app intact, even without a JSON file.
+    fireEvent.click(await ui.findByRole('button', { name: 'Gmail 앱 설정' }))
+    const manual = await ui.findByRole('form', { name: 'Gmail 앱 설정' })
+    fireEvent.input(within(manual).getByLabelText('OAuth Client ID'), { target: { value: 'manual-client' } })
+    await act(async () => { fireEvent.click(within(manual).getByRole('button', { name: '공용 앱 저장' })) })
+    await vi.waitFor(() => expect(manual.isConnected).toBe(false))
+    const saveImport = async (edit: 'preserve' | 'limit' | 'clear' | 'switch-account' | 'invalid-file') => {
+      fireEvent.click(await ui.findByRole('button', { name: 'Gmail 앱 설정' }))
+      const form = await ui.findByRole('form', { name: 'Gmail 앱 설정' })
+      const app = within(form)
+      const account = app.getByLabelText('계정')
+      const id = app.getByLabelText<HTMLInputElement>('OAuth Client ID')
+      const secret = app.getByLabelText<HTMLInputElement>('OAuth Client Secret')
+      const scopes = app.getByLabelText<HTMLInputElement>('OAuth Scopes')
+      fireEvent.input(account, { target: { value: 'work' } })
+      fireEvent.input(scopes, { target: { value: 'stale.scope' } })
+      await act(async () => {
+        fireEvent.change(app.getByLabelText('Google OAuth JSON 불러오기'), {
+          target: { files: [new File([JSON.stringify({ web })], 'web.json')] },
+        })
+      })
+      await vi.waitFor(() => expect([id.value, secret.value, scopes.value]).toEqual([web.client_id, web.client_secret, '']))
+      if (edit === 'limit' || edit === 'clear') fireEvent.input(scopes, { target: { value: 'mail.readonly' } })
+      if (edit === 'clear') fireEvent.input(scopes, { target: { value: '' } })
+      if (edit === 'invalid-file') {
+        await act(async () => {
+          fireEvent.change(app.getByLabelText('Google OAuth JSON 불러오기'), {
+            target: { files: [new File(['{}'], 'invalid.json')] },
+          })
+        })
+        await app.findByRole('alert')
+        expect([id.value, secret.value, scopes.value]).toEqual(['', '', ''])
+        const before = saved.length
+        fireEvent.submit(form)
+        expect(saved).toHaveLength(before)
+        fireEvent.input(id, { target: { value: web.client_id } })
+        fireEvent.input(secret, { target: { value: 'manual-secret' } })
+      }
+      if (edit === 'switch-account') {
+        fireEvent.input(account, { target: { value: 'home' } })
+        expect([id.value, secret.value, scopes.value]).toEqual(['', '', ''])
+        fireEvent.input(id, { target: { value: 'manual-client' } })
+      }
+      await act(async () => { fireEvent.click(app.getByRole('button', { name: '공용 앱 저장' })) })
+      await vi.waitFor(() => expect(form.isConnected).toBe(false))
+    }
+    await saveImport('preserve')
+    await saveImport('limit')
+    await saveImport('clear')
+    await saveImport('switch-account')
+    await saveImport('invalid-file')
+    const imported = { provider: 'gmail', account: 'work', client_id: web.client_id, client_secret: web.client_secret }
+    expect(saved).toStrictEqual([
+      { provider: 'gmail', client_id: 'manual-client' },
+      imported,
+      { ...imported, scopes: 'mail.readonly' },
+      { ...imported, scopes: '' },
+      { provider: 'gmail', account: 'home', client_id: 'manual-client' },
+      { ...imported, client_secret: 'manual-secret' },
+    ])
+  })
+
   it('retires a failed OAuth lookup on a successful retry for the same Keeper', async () => {
     let reads = 0
     let answer!: (reply: Response) => void

@@ -39,12 +39,12 @@
 
 id = "slack"
 label = "Slack"
+keywords = ["슬랙", "메시지", "채널", "messages"]
 mcp_url = "https://mcp.slack.com/mcp"
 
-# Slack's OAuth app settings refuse plain http:// redirect URLs ("Redirect URL
-# must also use HTTPS"), so a login here names the server's https callback
-# even when started from loopback HTTP.
-callback = "https"
+# Keep configured HTTPS redirects. Local MCP harnesses can also register
+# the exact localhost or 127.0.0.1 callback in Slack app settings.
+callback = "https_or_loopback"
 
 access_token_env = "SLACK_ACCESS_TOKEN"
 expires_at_env = "SLACK_ACCESS_TOKEN_EXPIRES_AT"
@@ -53,3 +53,38 @@ refresh_token_file = "/home/keeper/.slack/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/
+[client_setup]
+url = "https://api.slack.com/apps"
+limits = [
+  "Slack 워크스페이스의 앱 설치 정책이 적용됩니다. 관리자 승인이 필요할 수 있습니다.",
+  "토큰 회전은 필수가 아닙니다. MCP 설정을 켰는지 먼저 확인하세요.",
+]
+
+[[client_setup.steps]]
+look = "press"
+field = "Create New App"
+say = "사용할 워크스페이스에 앱을 만들거나 기존 앱을 선택하세요."
+
+[[client_setup.steps]]
+look = "tick"
+field = "Slack Model Context Protocol (MCP) Server"
+say = "Agents에서 MCP 서버를 켜세요. 이 설정이 꺼져 있으면 로그인 후에도 도구를 사용할 수 없습니다."
+
+[[client_setup.steps]]
+look = "press"
+field = "User Token Scopes"
+say = "OAuth & Permissions에서 사용할 도구에 필요한 사용자 권한만 추가하세요."
+
+[[client_setup.steps]]
+look = "type_in"
+field = "Redirect URLs"
+button = "Add New Redirect URL"
+value_from = "callback_url"
+say = "같은 페이지에 이 주소를 그대로 추가하고 저장하세요. localhost와 127.0.0.1은 서로 다른 주소입니다."
+
+[[client_setup.steps]]
+look = "copy_back"
+fields = ["Client ID", "Client Secret"]
+say = "Basic Information에서 두 값을 복사하세요. OAuth Scopes를 지정할 때는 앱에 허용한 권한만 공백으로 구분해 입력하세요."

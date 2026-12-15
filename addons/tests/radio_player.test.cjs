@@ -8149,3 +8149,151 @@ test("a single missed poll leaves other station audio alone", async t => {
   assert.equal(r.radio.keepStationAudio({ grace: true }), false);
   assert.equal(r.radio.keepStationAudio(), true);
 });
+
+test("ordinary fallback keeps its cut through a delayed relay and a restored origin", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  let ends = 0;
+  r.radio.setOnTrackEnded(() => { ends++; });
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(15, { ends_at: 120 }));
+  await flush();
+  r.advance(12);
+  r.audio.currentTime = 12;
+  // The relay sampled five seconds ago. Its copy has the same scheduled end.
+  r.radio.sync(relaySong(8, { ends_at: 120 }));
+  await flush();
+  assert.deepEqual([...r.timers.values()], [3000]);
+  const stale = [...r.timers.keys()][0];
+  r.advance(1);
+  r.radio.sync(ordinary(6, { ends_at: 120 }));
+  stale();
+  assert.deepEqual([...r.timers.values()], [2000]);
+  assert.equal(ends, 0);
+  r.advance(2);
+  r.fire(2000);
+  assert.equal(ends, 1);
+  assert.equal(r.audio.onended, null);
+});
+
+test("ordinary fallback resumes after a browser pause during a healthy relay", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(15, { ends_at: 120 }));
+  await flush();
+  r.advance(9);
+  r.audio.currentTime = 9;
+  r.radio.sync(relaySong(6, { ends_at: 120 }));
+  const ended = r.audio.onended;
+  r.audio.paused = true;
+  r.advance(2);
+  r.radio.sync(relaySong(4, { ends_at: 120 }));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.advance(1);
+  r.radio.sync(ordinary(4, { ends_at: 120 }));
+  r.audio.paused = false;
+  await flush();
+  ended();
+  assert.deepEqual(r.audio.plays, [0, 9]);
+  assert.deepEqual([...r.timers.values()], [3000]);
+  assert.equal(r.radio.keepStationAudio(), true);
+});
+
+test("a browser pause between failed polls does not lose a one-play cursor", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(90));
+  await flush();
+  r.advance(9);
+  r.audio.currentTime = 9;
+  assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+  r.advance(3);
+  r.audio.currentTime = 11;
+  r.audio.paused = true;
+  assert.equal(r.radio.keepStationAudio({ grace: false }), false);
+  r.radio.stop({ interrupted: true });
+  r.advance(3);
+  r.radio.sync(ordinary(75), 0, { force: true });
+  r.audio.paused = false;
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 11]);
+  assert.deepEqual([...r.timers.values()], [75000]);
+});
+
+test("the first origin poll can catch a relay file between its last samples and a stall", async t => {
+  for (const stalled of [true, false]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.audio.readyState = 4;
+    r.radio.sync(ordinary(35, { ends_at: 120 }));
+    await flush();
+    r.advance(8);
+    r.audio.currentTime = 8;
+    r.radio.sync(relaySong(27, { ends_at: 120 }));
+    await flush();
+    r.advance(3);
+    r.audio.currentTime = 9.5;
+    r.audio.readyState = 1;
+    r.radio.sync(ordinary(24, { ends_at: 120 }));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    r.advance(3);
+    if (!stalled) {
+      r.audio.currentTime = 12.5;
+      r.audio.readyState = 4;
+    }
+    r.radio.sync(ordinary(21, { ends_at: 120 }));
+    await flush();
+    assert.deepEqual(r.audio.plays, stalled ? [0, 9.5] : [0]);
+    assert.deepEqual([...r.timers.values()], [21000]);
+  }
+});
+
+test("a pause or pending media error before the first missed poll preserves the cursor", async t => {
+  for (const event of ["pause", "error"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.audio.readyState = 4;
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    if (event === "pause") r.audio.paused = true;
+    else r.audio.error = { code: 2 };
+    assert.equal(r.radio.keepStationAudio({ grace: true }), false);
+    if (event === "error") r.audio.onerror();
+    await flush();
+    r.advance(3);
+    r.audio.error = null;
+    r.radio.sync(ordinary(78), 0, { retryNetwork: true });
+    r.audio.paused = false;
+    await flush();
+    assert.deepEqual(r.audio.plays, [0, 9], event);
+  }
+});
+
+test("an interval advancing during a missed poll does not reopen at its buffer boundary", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(35, { ends_at: 120 }));
+  await flush();
+  r.advance(8);
+  r.audio.currentTime = 8;
+  r.audio.readyState = 1;
+  assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+  r.advance(3);
+  r.audio.currentTime = 11;
+  r.radio.sync(ordinary(24, { ends_at: 120 }));
+  await flush();
+  r.advance(2);
+  r.audio.currentTime = 13;
+  r.audio.readyState = 4;
+  r.radio.sync(ordinary(22, { ends_at: 120 }));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.deepEqual([...r.timers.values()], [22000]);
+});

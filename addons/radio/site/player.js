@@ -2453,6 +2453,7 @@
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
       directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
       directAnnounced.once = route.once;
+      directAnnounced.clock = () => clock;
       directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
     function clearStartup() {
@@ -3043,8 +3044,12 @@
     stop(options) {
       // Repeated failed polls can retire all media without losing the
       // cursor. A refusal, explicit stop or channel change still clears it.
-      const resume = options?.interrupted && pausedInterval?.once && pausedInterval.withinSlot()
-        ? pausedInterval : null;
+      let resume = null;
+      if (options?.interrupted) {
+        // The browser can pause a buffer without delivering an error event.
+        const cursor = pausedInterval || (directAudioPlaying && !directAudio.ended && intervalPosition());
+        if (cursor?.once && cursor.withinSlot()) resume = cursor;
+      }
       stopAll();
       pausedInterval = resume;
     },
@@ -3055,7 +3060,13 @@
       // Only the already-started, credited file has its own broadcast cut.
       // Forget the poll so a gesture cannot launch another source from it.
       if (!tuned || !directAnnounced?.withinSlot() || intervalTimer === null ||
-          !directAudioPlaying || directAudio.paused || directAudio.ended || directAudio.error) return false;
+          !directAudioPlaying || directAudio.ended) return false;
+      // The first failed poll can arrive after the browser stopped buffering.
+      // Detach the stale poll even then, so recovery can resume the same file.
+      const playing = !directAudio.paused && !directAudio.error;
+      if (!playing && !directAnnounced.once) return false;
+      // Compare the next origin sample with the position at the interruption.
+      if (directAnnounced.once) intervalPosition();
       // Keep only the song key for an explicit Connect, never the stale poll.
       if (lastSyncOnAir) directAnnounced.appleTarget = listening?.appleRetryTarget(lastSyncOnAir);
       lastSyncOnAir = null;
@@ -3063,7 +3074,7 @@
       discardNextVoice();
       stopVoice();
       stopVaultVideo();
-      return true;
+      return playing;
     },
     setVolume(pct) {
       const wasSilent = outputSilent();
@@ -3193,6 +3204,16 @@
       // that same object once the pre-return snapshot has been excluded.
       const offlineInterval = directAnnounced && !lastSyncOnAir;
       const fresh = awaitingFirstSnapshot || onAir !== lastSyncOnAir;
+      // The relay can keep answering polls after the media range stalls.
+      // A buffering deck that advanced since the last poll gets another look
+      // before we seek. Do not interrupt a file that keeps making progress.
+      let checkDirect = offlineInterval;
+      if (fresh && directAnnounced?.once && !onAir?.continuity && !directAudio.ended
+          && (offlineInterval || lastSyncOnAir?.continuity || directAnnounced.checkBuffer)) {
+        directAnnounced.checkBuffer = directAudio.readyState < 2 && !directAudio.paused
+          && !directAudio.error && directAudio.currentTime > directAnnounced.at;
+        checkDirect = !directAnnounced.checkBuffer;
+      }
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
       lastSyncExtraDrift = extraDrift;
@@ -3259,7 +3280,7 @@
       }
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
-      const restartDirect = (restoring || offlineInterval) && (directStalled() || Boolean(directAudio?.error));
+      const restartDirect = (restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error));
       const restartProvider = restoring && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
@@ -3467,7 +3488,9 @@
       // Reconnects can arrive in the trailing silence after natural completion.
       if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
           && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
-      if (expiredTrack(seg, lastSyncExtraDrift)) {
+      // Preserve the cut across delayed polls and a new start for the same slot.
+      const onceClock = announced?.once ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, announced.clock()) : null;
+      if (expiredTrack(seg, lastSyncExtraDrift) || (onceClock && onceClock.position() >= onceClock.end)) {
         // A forced resync may use a stale response while the next poll is pending.
         retireExpiredTrack(onAir);
         return;
@@ -3496,7 +3519,7 @@
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
         if (fresh && activeSource === "spotify") spotifyRequest?.observe(seg);
-        if (fresh && refreshInterval) refreshInterval(playbackClock(seg));
+        if (fresh && refreshInterval) refreshInterval(onceClock || playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;
       }
@@ -3511,7 +3534,7 @@
       activeStageYtId = stageYtKey;
       activeDeckKey = desiredDeckKey;
       activeFallbackMeta = null;
-      const clock = playbackClock(programmeSlot(seg));
+      const clock = onceClock || playbackClock(programmeSlot(seg));
       startMeterLoop();
 
       const clearOnError = () => {

@@ -1124,7 +1124,8 @@ external station TOML can set a private `dialect` and `direction` and an
 ordered `models` list of dialogue model IDs. The list is exhaustive for that
 speaker's own introductions, relief shifts, named news bulletins and dialogue.
 These explicit lists work even without a station-wide model. Each listed ElevenLabs model
-requires a direct speaker mapping in `voices.json`. For `supertonic_voice`,
+requires the speaker's mapping in `voices.json` or an explicit alias from that file
+such as `{ model = "eleven_flash_v2_5", voice = "studio" }`. For `supertonic_voice`,
 use the name of an installed `voice_styles/<name>.json` preset such as `F2`.
 Use up to 250 ASCII letters, digits, underscores or hyphens, with no leading
 hyphen. The workspace controls routing within
@@ -1135,6 +1136,31 @@ to a paid service can incur charges even when its audio is discarded.
 Only the speaker sees the wording guidance via `my_speech`. The renderer
 receives the actual line. Audition each voice for the intended accent.
 See the [Korean station example](README.ko.md#화자마다-말투와-음성-모델-고르기).
+
+A local model and its named presets belong to the station's private
+`station.toml`. The following replaces the DJ's speech table. Use
+`backchannel_models` for short overlapping reactions. Omitting that key
+uses the same ordered plan for every turn.
+
+```toml
+[local_voices.qwen]
+label = "Qwen3 CustomVoice"
+voices = { sohee = "소희", ryan = "라이언" }
+version = "v1"
+timeout_seconds = 30
+
+[participants.speech.radio-dj]
+models = [{ model = "qwen", voice = "sohee" }, { model = "supertonic", voice = "F2" }]
+backchannel_models = [{ model = "supertonic", voice = "F2" }]
+```
+
+Each local model requires a running companion on the same machine and
+FFmpeg for mastering. The worker sends the approved line, language and
+selected voice over an owner-only Unix socket. Choose a distinct lowercase
+model name and a registered voice key. Change `version` and restart the
+companion when replacing weights or changing how presets sound. A stale
+companion, unavailable model or timeout advances only to a listed fallback.
+The default timeout is 30 seconds, adjustable from 1 to 900 seconds.
 
 Add `--prepare-panel` to the installer or worker to send the named guest
 a single Patchbay cue when a live question has been rendered and queued,

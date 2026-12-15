@@ -50,6 +50,7 @@ PACKAGE_FILES = (
     "human_bridge.py",
     "inputs.py",
     "listening.py",
+    "local_voice.py",
     "media_vault.py",
     "models.py",
     "news_wire.py",

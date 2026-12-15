@@ -9,13 +9,10 @@ val validate_user_input_blocks
 
 val validate_user_input_metadata : Types.metadata -> (unit, Error.t) result
 
-val append_user_input
-  :  Agent_types.t
-  -> metadata:Types.metadata
-  -> Types.content_block list
-  -> Types.content_block list
+val prepare :
+  Agent_types.t -> metadata:Types.metadata ->
+  execution_store:Agent_execution_runner.store option -> Types.content_block list ->
+  (Types.content_block list * Agent_execution_runner.store option, Error.t) result
 
-val resume_user_input
-  :  Agent_types.t
-  -> Types.content_block list
-  -> (Types.content_block list, Error.t) result
+val verify_continuation :
+  Agent_types.t -> Agent_execution_runner.store option -> (unit, Error.t) result

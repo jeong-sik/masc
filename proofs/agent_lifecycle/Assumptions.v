@@ -81,3 +81,8 @@ Print Assumptions Authority.durable_iff.
 Print Assumptions Authority.public_use_iff.
 Print Assumptions Authority.reply_requires_owner.
 Print Assumptions Authority.foreign_or_expired.
+Print Assumptions Prompt.prompted_requires_binding.
+Print Assumptions Prompt.prompted_iff.
+Print Assumptions Prompt.bound_turn_iff.
+Print Assumptions Prompt.append_position.
+Print Assumptions Prompt.replay_at_append.

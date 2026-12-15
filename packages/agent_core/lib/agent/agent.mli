@@ -427,6 +427,13 @@ val retire_uncollected_turn
     API call. A cooperative [Yielded] return is a successful terminal boundary
     for that call.
 
+    A run appending a user message binds its exact history position and
+    fingerprint to the execution locator. Restore the matching checkpoint
+    before resume. A missing or different message, a scope-only locator
+    supplied to a prompted run, or a different prompt yields
+    [Config (InvalidConfig _)] before opening the journal. A turn driver
+    supplying no prompt still verifies any binding on the locator.
+
     [on_scope_ready], when supplied, must persist the opaque locator before
     provider or Tool effects begin. It is invoked for both fresh and resumed
     scopes, so the sink should be idempotent. Failure aborts the scope and the

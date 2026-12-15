@@ -24,6 +24,7 @@
   execution_journal
   execution_lane_writer
   execution_agent_scope
+  execution_prompt
   execution_tool_settlement
   execution_context
   agent_input

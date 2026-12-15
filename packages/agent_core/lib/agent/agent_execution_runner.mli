@@ -67,7 +67,8 @@ val with_store
       -> ('a, Provider_failure_attribution.detailed_error) result)
   -> ('a, Provider_failure_attribution.detailed_error) result
 
-val is_resume : store -> bool
+val resume_locator : store -> locator option
+val bind_input : store -> index:int -> Types.message -> store
 
 val with_scope
   :  ?on_terminal_disposition:(terminal_disposition -> (unit, string) result)

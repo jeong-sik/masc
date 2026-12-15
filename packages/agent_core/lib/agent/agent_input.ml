@@ -95,7 +95,7 @@ let validate_user_input_metadata metadata =
 (* The caller's metadata is stamped here, where the durable User message is
    born, and never added or removed afterwards: replay prefixes compare the
    whole message. *)
-let append_user_input agent ~metadata user_blocks =
+let append_user_input agent ~metadata ~execution_store user_blocks =
   let user_msg =
     { origin = Llm_provider.Types.Conversation;  role = User
     ; content = sanitize_user_input_blocks user_blocks
@@ -104,49 +104,33 @@ let append_user_input agent ~metadata user_blocks =
     ; metadata
     }
   in
-  update_state agent (fun state ->
-    { state with messages = Util.snoc (base_messages agent) user_msg });
-  user_msg.content
+  let prior =
+    Eio.Mutex.use_rw ~protect:true agent.mu (fun () ->
+      let prior = base_messages agent in
+      agent.state <- {agent.state with messages = Util.snoc prior user_msg};
+      prior)
+  in
+  let execution_store = Option.map (fun store ->
+      Agent_execution_runner.bind_input store ~index:(List.length prior) user_msg)
+      execution_store in
+  user_msg.content, execution_store
 ;;
 
-let resume_user_input agent user_blocks =
-  let exact_input = sanitize_user_input_blocks user_blocks in
-  (* Match the resume prompt against the run's ORIGINAL prompt, not the latest
-     User message. [append_user_input] snocs the original prompt immediately
-     after the seed messages ([config.initial_messages]), so it lives at index
-     [List.length config.initial_messages] in [state.messages]. Context
-     injection (Agent_turn.apply_context_injection) appends further User-role
-     messages during a turn, so a reverse scan for the last User message can
-     pick an injected message instead of the original prompt and falsely reject
-     a valid resume.
+let prepare agent ~metadata ~execution_store user_blocks =
+  match Option.bind execution_store Agent_execution_runner.resume_locator with
+  | None -> Ok (append_user_input agent ~metadata ~execution_store user_blocks)
+  | Some locator ->
+    let input = sanitize_user_input_blocks user_blocks in
+    let open Result_syntax in
+    let+ () = Execution_agent_scope.verify_input (Agent_execution_runner.locator_scope locator)
+        ~messages:agent.state.messages ~supplied:(Some input) in
+    input, execution_store
+;;
 
-     The positional anchor is [config.initial_messages], NOT [base_messages
-     agent]: [base_messages] returns the whole [state.messages] once it is
-     non-empty, which at resume is the full restored conversation — its length
-     is not the prompt's index. [config.initial_messages] is the seed/history
-     prefix the prompt was appended after, so its length is the prompt's index.
-
-     No recorded prompt identity exists to match against (neither
-     Checkpoint_types.t nor the durable execution journal stores the original
-     input), so positional matching is the bounded, deterministic option. *)
-  let base_len = List.length agent.state.config.initial_messages in
-  match List.nth_opt agent.state.messages base_len with
-  | Some { role = User; content; _ } when content = exact_input -> Ok exact_input
-  | Some { role = User; _ } ->
-    Error
-      (Error.Config
-         (Error.InvalidConfig
-            { field = "execution_store.resume"
-            ; detail =
-                "resume input differs from the original User prompt in the restored \
-                 Agent checkpoint"
-            }))
-  | Some { role = System | Assistant | Tool; _ } | None ->
-    Error
-      (Error.Config
-         (Error.InvalidConfig
-            { field = "execution_store.resume"
-            ; detail =
-                "restored Agent checkpoint contains no original User prompt to resume"
-            }))
+let verify_continuation (agent : Agent_types.t) execution_store =
+  match Option.bind execution_store Agent_execution_runner.resume_locator with
+  | None -> Ok ()
+  | Some locator ->
+    Execution_agent_scope.verify_input (Agent_execution_runner.locator_scope locator)
+      ~messages:agent.state.messages ~supplied:None
 ;;

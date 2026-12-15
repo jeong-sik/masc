@@ -338,3 +338,34 @@ module Authority =
          else Memory
        | None -> Memory)
  end
+
+module Prompt =
+ struct
+  type decision =
+  | Valid
+  | Unbound
+  | Missing
+  | Changed
+  | Different
+
+  (** val verify :
+      ('a1 -> 'a2 option) -> ('a1 -> 'a2 -> 'a3) -> ('a3 -> 'a3 -> bool) ->
+      ('a2 -> 'a4 -> bool) -> ('a1 * 'a3) option -> 'a4 option -> decision **)
+
+  let verify lookup fingerprint same matches binding supplied =
+    match binding with
+    | Some p ->
+      let (i, expected) = p in
+      (match lookup i with
+       | Some stored ->
+         if same expected (fingerprint i stored)
+         then (match supplied with
+               | Some prompt ->
+                 if matches stored prompt then Valid else Different
+               | None -> Valid)
+         else Changed
+       | None -> Missing)
+    | None -> (match supplied with
+               | Some _ -> Unbound
+               | None -> Valid)
+ end

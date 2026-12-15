@@ -51,6 +51,24 @@ let test_later_reset_extends_earlier_is_ignored () =
     (Some 900.0)
     (Q.active_until ~scope ~now:100.0)
 
+let test_delayed_observation_after_reset () =
+  reset ();
+  let scope = provider_scope "shared" in
+  let sibling = provider_scope "shared" in
+  let observe now =
+    Q.note_observed_exhausted_at ~source:Q.Provider_quota_refused ~scope:sibling ~now
+  in
+  Q.note_read_spent_until ~scope ~resets_at:12.;
+  Alcotest.(check bool) "the reset expires on read" false
+    (Q.is_exhausted ~scope ~now:12.);
+  observe 10.;
+  Alcotest.(check bool) "the late refusal belongs to the expired window" false
+    (Q.is_exhausted ~scope ~now:12.);
+  observe 12.;
+  Alcotest.(check bool) "a refusal at the reset starts a fresh observation" true
+    (Q.is_exhausted ~scope ~now:12.)
+;;
+
 let candidates =
   [ "claude_code.sonnet"; "ollama.qwen"; "claude_code.opus"; "codex.spark" ]
 
@@ -433,6 +451,8 @@ let () =
             "later reset extends, earlier ignored"
             `Quick
             test_later_reset_extends_earlier_is_ignored
+        ; Alcotest.test_case "a delayed observation after a reset" `Quick
+            test_delayed_observation_after_reset
         ] )
     ; ( "demote"
       , [ Alcotest.test_case

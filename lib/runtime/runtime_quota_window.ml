@@ -97,6 +97,10 @@ let note_until ~scope ~cause ~resets_at =
     | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
     (* A stated reset is more than an observation, so it replaces one. *)
     | Some (Until _) | Some (Observed _) | None ->
+      (* A reader may prune this window before an earlier refusal is
+         published. Keep rejecting undated observations from before the
+         reset. The answer boundary is inclusive, the reset is exclusive. *)
+      if Float.is_finite resets_at then Answers.remember scope (Float.pred resets_at);
       Hashtbl.replace windows scope (Until { resets_at; cause }));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 

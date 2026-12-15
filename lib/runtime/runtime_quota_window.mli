@@ -87,7 +87,9 @@ val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> u
     The wall clock is the default moment, not the only one: it dates the
     rest and tells whether a held entry has passed, so a caller that already
     holds the moment (a test, a replay of a captured answer) should not be
-    forced to re-read it. A delayed refusal cannot replace a newer observation. *)
+    forced to re-read it. A delayed refusal cannot replace a newer observation.
+    A stated reset covers observations strictly before it even after a read
+    has pruned the window. *)
 
 val note_succeeded : scope:scope -> unit
 (** A call on [scope] got through, so an observation recorded by

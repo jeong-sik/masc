@@ -2490,7 +2490,7 @@ test("unstarted video requires an audible destination at handoff", async t => {
 
 test("unstarted video can recover once if its unheard alternative stalls or disappears", async t => {
   for (const type of ["feature", "copy"]) {
-    for (const fault of ["stall", "failed", "withdrawn"]) {
+    for (const fault of ["stall", "failed", "withdrawn", "unoffered"]) {
       const r = timedVideoView(t);
       const live = withPromos(78, { track: onScreenSong(), station_fallback: null });
       live.playing.station_promos.length = type === "feature" ? 1 : 0;
@@ -2502,10 +2502,11 @@ test("unstarted video can recover once if its unheard alternative stalls or disa
       await r.until(3000)();
       assert.match(r.audio.src, type === "copy" ? /abcdefgh/ : /b{64}/);
       const stale = r.audio.onerror;
-      if (fault === "withdrawn") r.radio.sync(withPromos(75, {
-        track: onScreenSong(), station_promos: [], station_fallback: null,
-      }));
-      else if (fault === "failed") r.audio.onerror();
+      if (fault === "withdrawn" || fault === "unoffered") {
+        const next = withPromos(75, { track: onScreenSong(), station_promos: [], station_fallback: null });
+        if (fault === "unoffered") delete next.playing.station_fallback;
+        r.radio.sync(next);
+      } else if (fault === "failed") r.audio.onerror();
       else await r.until(8000)();
       await flush();
       assert.deepEqual(r.loads, [42, fault === "stall" ? 53 : 45], type + " " + fault);
@@ -2515,6 +2516,75 @@ test("unstarted video can recover once if its unheard alternative stalls or disa
       assert.equal(r.loads.length, 2);
       assert.deepEqual(r.audio.plays, []);
     }
+  }
+});
+
+test("unstarted video retry needs the matching original on a fresh origin snapshot", async t => {
+  for (const mode of ["relay", "revoked", "new-video"]) {
+    const r = timedVideoView(t);
+    const item = withPromos(78, { track: onScreenSong(), station_fallback: null });
+    r.radio.sync(item);
+    await flush();
+    r.audio.readyState = 0;
+    r.unstarted();
+    await r.until(3000)();
+    const failed = r.audio.onerror;
+    const next = withPromos(75, { track: onScreenSong(), station_promos: [] });
+    delete next.playing.station_fallback;
+    if (mode === "relay") next.continuity = true;
+    if (mode === "revoked") delete next.playing.track.video;
+    if (mode === "new-video") next.playing.track.video = "Y".repeat(11);
+    r.radio.sync(next);
+    await flush();
+    failed();
+    await flush();
+    if (mode === "new-video") assert.deepEqual(r.loads, [42, 45]);
+    else assert.deepEqual(r.loads, [42], mode);
+    assert.deepEqual(r.audio.plays, []);
+  }
+});
+
+test("unstarted video can retry behind an unheard feature even after a previous station recording ended", async t => {
+  for (const fault of ["stall", "withdrawn", "error"]) {
+    const r = timedVideoView(t);
+    function slot(remaining) {
+      const state = withPromos(remaining, { track: onScreenSong() });
+      state.playing.station_fallback.seconds = 20;
+      state.playing.station_promos.length = 1;
+      return state;
+    }
+    r.hide();
+    r.audio.readyState = 4;
+    r.audio.duration = 20;
+    r.radio.sync(slot(110));
+    await flush();
+    assert.equal(r.audio.src, original.audio_url);
+    r.advance(5);
+    r.audio.currentTime = 5;
+    r.show();
+    r.radio.sync(slot(105));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    r.advance(15);
+    r.audio.currentTime = 20;
+    r.audio.readyState = 0;
+    r.audio.onended();
+    r.radio.sync(slot(90));
+    await flush();
+    assert.deepEqual(r.loads, [30]);
+    r.unstarted();
+    await r.until(3000)();
+    assert.match(r.audio.src, /b{64}/);
+    if (fault === "stall") await r.until(8000)();
+    else if (fault === "error") r.audio.onerror();
+    else {
+      const later = slot(87);
+      later.playing.station_promos = [];
+      r.radio.sync(later);
+    }
+    await flush();
+    assert.deepEqual(r.loads, [30, fault === "stall" ? 41 : 33], fault);
+    assert.deepEqual(r.audio.plays, [0], "a completed file must not restart");
   }
 });
 

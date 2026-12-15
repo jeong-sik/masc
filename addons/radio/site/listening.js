@@ -336,10 +336,10 @@
     const introduced = once ? !ready.continuity && seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
-    // A copy can start while the station is still verifying a substitute.
-    // Keep the original as its last resort from the first load onward.
-    const retry = once && ready.deferredVideo && preferred === "auto" && !pendingSelection
-      && !completed && !ready.continuity && unavailable.has(ready.deferredVideo)
+    // A finished station master cannot be replayed. A later idle video
+    // can still have a different, unheard feature or original copy to try.
+    const retry = ready.deferredVideo && preferred === "auto" && !pendingSelection
+      && (ready.idleBackup || (once && !completed)) && !ready.continuity && unavailable.has(ready.deferredVideo)
       && pool.find(item => item.key === ready.deferredVideo);
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
@@ -418,9 +418,13 @@
     }
     // An original-only request may declare the same recording on Apple.
     // Restore that grant without converting the request into a station slot.
-    if (canCheckApple && !ready.announced && checkApple(pool.filter(item => !unavailable.has(item.key)))) {
+    const available = pool.filter(item => !unavailable.has(item.key));
+    if (canCheckApple && !ready.announced && checkApple(available)) {
       return [probe];
     }
+    // The origin can withdraw the entire station offer while the replacement
+    // loads. Only recordings still declared on this fresh slot are eligible.
+    if (retry) return [...available, retry];
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];

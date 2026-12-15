@@ -18,7 +18,6 @@ import {
   type PatchbayPatch,
   type PatchbayToolPort,
 } from './patchbay-model'
-import type { PresetGroupSpec } from './patchbay-presets'
 import { wiredGroupIds } from './patchbay-rack-scope'
 
 export type WalkthroughTrackId =
@@ -30,6 +29,15 @@ export interface WalkthroughStep {
   readonly title: string
   readonly instruction: string
   readonly rationale: string
+}
+
+/** A group a walkthrough draws on its sandbox rack. Nothing saves it. */
+export interface WalkthroughGroupSpec {
+  readonly id: string
+  readonly name: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
 }
 
 export interface WalkthroughTrack {
@@ -44,7 +52,7 @@ export interface WalkthroughTrack {
   readonly patchId: string
   readonly patchName: string
   readonly patchDescription: string
-  readonly groups: readonly PresetGroupSpec[]
+  readonly groups: readonly WalkthroughGroupSpec[]
   readonly sandboxTools: readonly PatchbayToolPort[]
   readonly steps: readonly WalkthroughStep[]
 }

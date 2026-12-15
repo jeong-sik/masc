@@ -274,9 +274,21 @@ export interface PatchbayGoalThroughput {
 /** A patch the server ships as a starting point. It is not a stored patch:
  *  opening one makes an unsaved patch under a free id. Its module names are
  *  role seats, and it ships switched off. */
+/** A group a folder template carries, as saving it would store it. */
+export interface PatchbayTemplateGroup {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly instructions: string
+  readonly goals: readonly string[]
+  readonly requiredIdentities: readonly string[]
+}
+
 export interface PatchbayTemplate {
   readonly templateId: string
   readonly patch: PatchbayPatch
+  /** Empty for a template that is a patch alone. */
+  readonly groups: readonly PatchbayTemplateGroup[]
 }
 
 export interface PatchbaySnapshot {

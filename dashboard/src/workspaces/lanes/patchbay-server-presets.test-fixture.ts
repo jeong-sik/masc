@@ -27,7 +27,15 @@ for template_id, path in sorted(files):
         enabled=header.get('enabled',True), operatorAuthority=header.get('operator_authority',False),
         archetype=header.get('archetype'), cover=header.get('cover'), toml=path.read_text(),
         utilities=utilities,cables=cables)
-    result.append(dict(templateId=template_id,patch=patch))
+    groups = []
+    if path.name == 'patch.toml':
+        for group_path in sorted((path.parent / 'groups').glob('*.toml')):
+            group = tomllib.loads(group_path.read_text())
+            header = group['group']
+            groups.append(dict(id=group_path.stem, name=header['name'],
+                description=header.get('description', ''), instructions=header.get('instructions', ''),
+                goals=header.get('goals', []), requiredIdentities=group.get('requires', {}).get('identity', [])))
+    result.append(dict(templateId=template_id,patch=patch,groups=groups))
 print(json.dumps(result))
 `, directory], { encoding: 'utf8' }))
 

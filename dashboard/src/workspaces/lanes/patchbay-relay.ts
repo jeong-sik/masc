@@ -149,6 +149,9 @@ export interface SaveGroupInput {
   readonly description: string
   readonly instructions: string
   readonly goals: readonly string[]
+  /** Left out, the server keeps the list the file holds. A new group from a
+   *  template sends the template's list. */
+  readonly requiredIdentities?: readonly string[]
 }
 
 export interface PatchbayTransport {
@@ -379,6 +382,14 @@ const patchbayRelayQuery = graphql`
         patch {
           ...PatchbayRelayPatch_patch
         }
+        groups {
+          id
+          name
+          description
+          instructions
+          goals
+          requiredIdentities
+        }
       }
       refusedTemplates {
         idOrFile
@@ -479,6 +490,7 @@ const patchbaySaveKeeperGroupMutation = graphql`
     $description: String!
     $instructions: String!
     $goals: [String!]!
+    $requiredIdentities: [String!]
   ) {
     saveKeeperGroup(
       id: $id
@@ -487,6 +499,7 @@ const patchbaySaveKeeperGroupMutation = graphql`
       description: $description
       instructions: $instructions
       goals: $goals
+      requiredIdentities: $requiredIdentities
     ) {
       __typename
       ... on SaveKeeperGroupSuccess {
@@ -842,6 +855,14 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     templates: data.templates.map((template) => ({
       templateId: template.templateId,
       patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, template.patch)),
+      groups: template.groups.map((group) => ({
+        id: group.id,
+        name: group.name,
+        description: group.description,
+        instructions: group.instructions,
+        goals: [...group.goals],
+        requiredIdentities: [...group.requiredIdentities],
+      })),
     })),
     refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,
@@ -989,6 +1010,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
       description: input.description,
       instructions: input.instructions,
       goals: [...input.goals],
+      ...(input.requiredIdentities === undefined ? {} : { requiredIdentities: [...input.requiredIdentities] }),
     })
     if (!res.ok) return res
     const payload = res.value.saveKeeperGroup

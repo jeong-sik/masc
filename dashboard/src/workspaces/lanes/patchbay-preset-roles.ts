@@ -1,15 +1,14 @@
 import { useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
-import type { PatchbayGroup, PatchbayRefusedFile } from './patchbay-model'
-import type { PresetGroupSpec } from './patchbay-presets'
+import type { PatchbayGroup, PatchbayRefusedFile, PatchbayTemplateGroup } from './patchbay-model'
 
 // The server moves one Keeper to one group. Only explicit changes may become
 // writes. Existing members, including assignments from a partial save, stay put.
 export function presetRoster(
   live: readonly PatchbayGroup[],
   refused: readonly PatchbayRefusedFile[],
-  groups: readonly PresetGroupSpec[],
+  groups: readonly PatchbayTemplateGroup[],
   names: readonly string[],
   canJoin: (name: string) => boolean,
   choices: ReadonlyMap<string, string>,
@@ -34,7 +33,11 @@ export function presetRoster(
   const unread = missing.filter(group =>
     refused.some(file => file.reason === 'dir_error' || file.idOrFile === group.id))
   const creating = unread.length ? [] : missing
-  return { current, groups, names, canJoin, moves, invalid, creating, unread, label }
+  // Applying uses a group the workspace has as it is, whatever the template says,
+  // so its row shows the stored description.
+  const reused = groups.filter(group => existing.has(group.id))
+  const duty = (group: PatchbayTemplateGroup) => existing.get(group.id)?.description ?? group.description
+  return { current, groups, names, canJoin, moves, invalid, creating, reused, unread, label, duty }
 }
 
 interface PresetRolesProps {
@@ -84,7 +87,8 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
         <li key=${group.id}>
           <strong>${roster.label(group)}</strong>
           ${mixed && roster.creating.includes(group) && html`<span className="pb-tpl-note">신규</span>`}
-          <span className="pb-sheet-role-desc">${group.role}</span>
+          ${roster.reused.includes(group) && html`<span className="pb-tpl-note">기존 그룹 사용</span>`}
+          <span className="pb-sheet-role-desc">${roster.duty(group)}</span>
         </li>
       `)}
     </ul>

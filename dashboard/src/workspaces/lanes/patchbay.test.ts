@@ -96,7 +96,6 @@ import {
 } from './patchbay-rack'
 import {
   PATCHBAY_PRESET_CATEGORIES,
-  PATCHBAY_PRESET_CATALOG,
   resolvePatchbayPresets,
   buildPresetPreviewGroups,
 } from './patchbay-presets'
@@ -1640,6 +1639,13 @@ describe('PatchbayRack DOM integration', () => {
     expect(existing.textContent).toContain('App Builders Live')
     expect(existing.textContent).toContain('app-builders')
     expect(container.querySelector('.pb-sheet-groups')!.textContent).toContain('App Builders Live')
+    // The group the workspace has is used as it is, and the sheet says so.
+    const notes = [...container.querySelectorAll('.pb-sheet-groups li')].map((row) =>
+      [...row.querySelectorAll('.pb-tpl-note')].map((note) => note.textContent).join(' '))
+    expect(notes).toEqual(['기존 그룹 사용', '신규', '신규'])
+    const duties = [...container.querySelectorAll('.pb-sheet-groups .pb-sheet-role-desc')].map((duty) => duty.textContent)
+    const carried = findPatchbayPreset('preset-it-studio')!.groups
+    expect(duties).toEqual(['BUILD', carried[1]!.description, carried[2]!.description])
     const member = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-real-dev-1"]')!
     expect(member.selectedOptions[0]?.textContent).toContain('App Builders Live')
 
@@ -1656,8 +1662,20 @@ describe('PatchbayRack DOM integration', () => {
       expect(adminSaved).toHaveLength(1)
     })
     expect(adminTransport.saveGroup).toHaveBeenCalledTimes(2)
-    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'code-review', createOnly: true, goals: [] }))
-    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'sre-release', createOnly: true, goals: [] }))
+    // A new group is written with what the template's group file holds.
+    for (const id of ['code-review', 'sre-release']) {
+      const carried = findPatchbayPreset('preset-it-studio')!.groups.find((group) => group.id === id)!
+      expect(carried.instructions).not.toBe('')
+      expect(adminTransport.saveGroup).toHaveBeenCalledWith({
+        id,
+        createOnly: true,
+        name: carried.name,
+        description: carried.description,
+        instructions: carried.instructions,
+        goals: carried.goals,
+        requiredIdentities: carried.requiredIdentities,
+      })
+    }
     expect(assignedCalls).toEqual([
       { keeperName: 'k-jiwon', groupId: 'code-review' },
       { keeperName: 'k-taeho', groupId: 'sre-release' },
@@ -2855,7 +2873,7 @@ describe('PatchbayRack DOM integration', () => {
       }],
       layout: { bays: [], cables: [] },
     }
-    return { templateId: 'make-and-review', patch }
+    return { templateId: 'make-and-review', patch, groups: [] }
   }
   const openPresetMenu = async () => {
     await act(async () => {
@@ -2913,7 +2931,7 @@ describe('PatchbayRack DOM integration', () => {
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
       ],
     }
-    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch }],
+    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [] }],
       outJacks: [{ jack: 'fusion:workshop.out.settled', produced: true }, { jack: 'fusion:workshop.out.degraded', produced: true }],
     }, { savedCalls })
     const click = async (selector: string) => {
@@ -3799,7 +3817,7 @@ describe('PatchbayRack DOM integration', () => {
     const templateId = 'preset-it-studio'
     const snapshot = (toJack: string) => ({
       ...base,
-      templates: [{ templateId, patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] } }],
+      templates: [{ templateId, patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] }, groups: [] }],
     })
     const before = 'group:triage.in.dispatch_one'
     const after = 'group:escalation.in.dispatch_one'
@@ -4411,6 +4429,26 @@ describe('PatchbayRack DOM integration', () => {
     if (order === 'save first') await act(async () => { releaseRead() })
     expect(sheet.contains(q('pb-preset-sheet-error'))).toBe(true)
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['', 'stored role'])('keeps the reused group role %j across preview and apply', async (description) => {
+    const base = makeFixtureSnapshot()
+    const stored = { ...base.groups[0]!, id: 'app-builders', name: 'Local builders', description, instructions: '' }
+    const transport = makeMockTransport([])
+    await mountRack({ ...base, groups: [...base.groups, stored] }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const role = q('pb-mod-group-app-builders')!.querySelector('.pb-role-sub')
+    expect.soft(role?.textContent ?? '').toBe(description)
+    expect.soft(role?.getAttribute('title') ?? '').toBe(description)
+    await act(async () => { fireEvent.click(q('pb-preset-apply')!) })
+    const row = within(q('pb-preset-sheet')!).getByText('기존 그룹 사용').closest('li')!
+    expect.soft(row.querySelector('.pb-sheet-role-desc')!.textContent).toBe(description)
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    expect(transport.saveGroup).not.toHaveBeenCalledWith(expect.objectContaining({ id: stored.id }))
+    expect(transport.saveGroup).toHaveBeenCalledTimes(2)
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
   })
 
   it('does not repeat an accepted move on retry after an external group change', async () => {
@@ -5172,6 +5210,7 @@ describe('PatchbayRack DOM integration', () => {
       const template: PatchbayTemplate = {
         templateId: 'handoff-template',
         patch: { ...handoff, id: 'handoff-template', name: 'WKBL 넘겨주기 틀' },
+        groups: [],
       }
       await mountRack({ ...snap, templates: [template, ...shippedPresetTemplates] })
       // Every step starts in 보기, so each 편집 below comes from the patch shown, not from the last mode.
@@ -6187,7 +6226,7 @@ describe('patchbay-presets cartridge invariants', () => {
     const template = shippedPresetTemplates[0]!
     const [resolved] = resolvePatchbayPresets([template])
     expect(resolved?.patch).toBe(template.patch)
-    expect(resolved?.groups).toBe(PATCHBAY_PRESET_CATALOG.find((item) => item.id === template.templateId)?.groups)
+    expect(resolved?.groups).toBe(template.groups)
     expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
   })
 
@@ -6496,6 +6535,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       },
                     ],
                   },
+                  groups: [],
                 },
               ],
               refusedTemplates: [{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: '' }],

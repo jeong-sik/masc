@@ -2161,7 +2161,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           name: spec.name,
           description: spec.description,
           instructions: spec.instructions,
-          goals: [],
+          goals: spec.goals,
+          requiredIdentities: spec.requiredIdentities,
         })
         if (!mountedRef.current) return
         if (!gRes.ok) {

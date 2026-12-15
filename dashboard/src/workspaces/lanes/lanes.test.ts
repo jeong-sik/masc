@@ -783,7 +783,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         unresolvedKeepers: [],
         patches,
         refusedPatches: [],
-        templates: over.templates ?? [],
+        templates: (over.templates ?? []).map((template) => ({ groups: [], ...template })),
         refusedTemplates: [],
         availableTools: [],
         availableAddons: [],

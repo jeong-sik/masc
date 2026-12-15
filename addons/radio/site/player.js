@@ -86,8 +86,8 @@
   let lastSyncOnAir = null;
   let lastSyncAt = 0;
   let lastSyncExtraDrift = 0;
-  let videoCut = null;
-  const expiredVideoCards = new WeakSet();
+  let songCut = null;
+  const expiredSongCards = new WeakSet();
 
   let ytApiPromise = null;
   let ytInitPromise = null;
@@ -472,18 +472,23 @@
 
   // The app can offer the same card again after the deck has retired.
   // Keep just the station cut, never the discarded playback snapshot.
-  function videoDrift(onAir, at, drift) {
+  function songDrift(onAir, at, drift) {
     const part = onAir?.playing;
     const video = part?.track?.video;
-    if (!video || part.kind !== "track" || !part.id || !Number.isFinite(part.ends_at)) {
-      videoCut = null;
+    if (part?.kind !== "track" || !part.id || !Number.isFinite(part.ends_at)) {
+      songCut = null;
       return drift;
     }
     const channel = onAir.channel?.id ?? activeChannelId;
-    const same = !awaitingFirstSnapshot && videoCut && videoCut.channel === channel
-      && videoCut.id === part.id && videoCut.video === video;
-    const clock = playbackClock(part, at, drift, same ? videoCut : null);
-    videoCut = { channel, id: part.id, video, cut: clock.cut, end: clock.end, deadline: clock.deadline };
+    const same = !awaitingFirstSnapshot && songCut && songCut.channel === channel
+      && songCut.id === part.id && songCut.video === video;
+    // The relay omits promo offers. It cannot reset an observed song deadline.
+    if (!same && !video && !Array.isArray(part.station_promos)) {
+      songCut = null;
+      return drift;
+    }
+    const clock = playbackClock(part, at, drift, same ? songCut : null);
+    songCut = { channel, id: part.id, video, cut: clock.cut, end: clock.end, deadline: clock.deadline };
     return clock.drift;
   }
 
@@ -907,8 +912,8 @@
     activeStageYtId = null;
     // The poll, a failed frame and a late onReady can all notice the cut.
     // A cached Tune In card can survive the deck even across a tab return.
-    if (lastSyncOnAir && videoCut && performance.now() >= videoCut.deadline) {
-      expiredVideoCards.add(lastSyncOnAir);
+    if (lastSyncOnAir && songCut && performance.now() >= songCut.deadline) {
+      expiredSongCards.add(lastSyncOnAir);
     }
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
@@ -2480,6 +2485,7 @@
     }
     scheduleCut(clock, () => {
       if (!current()) return;
+      if (once && lastSyncOnAir) expiredSongCards.add(lastSyncOnAir);
       stopDirectAudio();
       clearGesture();
       activeDeckKey = null;
@@ -3043,7 +3049,7 @@
     },
     rememberListening,
     onVisible() {
-      videoCut = null;
+      songCut = null;
       if (!tuned) return;
       expireOfflineInterval();
       mixer?.stopCue();
@@ -3108,7 +3114,7 @@
       return tuned;
     },
     stop(options) {
-      videoCut = null;
+      songCut = null;
       // Repeated failed polls can retire all media without losing the
       // cursor. A refusal, explicit stop or channel change still clears it.
       let resume = null;
@@ -3233,7 +3239,7 @@
       if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
-      if (expiredVideoCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
+      if (expiredSongCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
       observeProgramme(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       // Finishing the previous voice ages the playback clock, but the listener
@@ -3281,7 +3287,7 @@
           && !directAudio.error && directAudio.currentTime > directAnnounced.at;
         checkDirect = !directAnnounced.checkBuffer;
       }
-      lastSyncExtraDrift = videoDrift(onAir, receivedAt, extraDrift);
+      lastSyncExtraDrift = songDrift(onAir, receivedAt, extraDrift);
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
       const previousChannel = activeChannelId;
@@ -3398,6 +3404,8 @@
       const relayFallback = relay && announced?.once && announced.withinSlot();
       const joining = sameSong && joinClock && signalTones.length
         ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, joinClock) : null;
+      // A manual player change can reuse this snapshot after the cut has cleared the tones.
+      if (joining) lastSyncExtraDrift = joining.drift;
       const keepStation = joining || ((seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
         && (signalTones.length || continuing));
       const route = listening?.choose(seg, {
@@ -3406,7 +3414,7 @@
         continuity: onAir.continuity === true,
         relayFallback,
         relaySignal: relay && joining !== null,
-        drift: joining?.drift ?? lastSyncExtraDrift,
+        drift: lastSyncExtraDrift,
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,

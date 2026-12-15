@@ -7819,6 +7819,50 @@ test("listener promos keep the last signal across a delayed relay without extend
   }
 });
 
+test("listener promos cannot restart the closing signal from a delayed poll after its timer fires", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  const data = left => withPromos(left, { station_fallback: null, ends_at: 120 });
+  r.radio.sync(data(8));
+  await flush();
+  r.advance(4);
+  r.radio.sync(data(6));
+  await flush();
+  r.advance(4);
+  r.fire(4000);
+  assert.ok(r.signals.every(tone => tone.disconnected));
+  r.advance(0.25);
+  r.listening.select("station");
+  await flush();
+  assert.equal(r.signals.length, 3);
+  assert.ok(r.signals.every(tone => tone.disconnected));
+});
+
+test("listener promos respect the closing cut when Tune In offers a cached song again", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  const data = (left, ends_at = 120) => withPromos(left, {
+    station_fallback: null, ends_at, duration: ends_at, elapsed: ends_at - left,
+  });
+  r.radio.sync(data(8));
+  r.advance(4);
+  const cached = data(6);
+  r.radio.sync(cached);
+  r.advance(4);
+  r.fire(4000);
+  r.radio.toggleTune();
+  r.advance(0.25);
+  r.radio.toggleTune();
+  r.radio.sync(cached, 4.25);
+  await flush();
+  assert.equal(r.signals.length, 3);
+  assert.ok(r.signals.every(tone => tone.disconnected));
+  r.radio.sync(data(1));
+  assert.equal(r.signals.length, 3);
+  r.radio.sync(data(4.75, 125));
+  assert.equal(r.signals.length, 6, "an actual extension can play to the later cut");
+});
+
 test("listener promos honor automatic selection on a relay even after the only feature failed", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());

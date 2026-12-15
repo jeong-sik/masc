@@ -212,11 +212,12 @@
     const anchor = prior?.beforeBreak || prior;
     const played = prior?.beforeBreak?.played ?? Boolean(prior && (completedVoiceSeq === seq
       || (voiceSource && (!voiceClock || audioCtx.currentTime > voiceClock.first))));
+    const joinedInLead = voiceSource && voiceClock?.joinedInLead && activeSegId === anchor?.id;
     return {
       now: awaitingFirstSnapshot ? now : anchor?.now ?? now,
       id: anchor?.id,
       played,
-      witnessed: !awaitingFirstSnapshot && anchor?.witnessed && !played,
+      witnessed: !awaitingFirstSnapshot && !played && (anchor?.witnessed || joinedInLead),
     };
   }
 
@@ -2191,7 +2192,11 @@
     };
     // Starting a padded recording does not mean the first word has played.
     const first = Number.isFinite(firstSample) ? timeAt(firstSample / decoded.sampleRate) : at;
-    voiceClock = hasCtxClock ? { at, first, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
+    // A first poll can land in the silence before speech. A late join that
+    // merely rewound to the opening for catch-up does not count.
+    const joinedInLead = !restoring && current?.kind === "voice"
+      && Number.isFinite(firstSample) && liveOffset * decoded.sampleRate <= firstSample;
+    voiceClock = hasCtxClock ? { at, first, joinedInLead, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
     syncCue(lastSyncOnAir);
     refreshVisibleMeter();
   }

@@ -693,6 +693,23 @@ test("a short station break cannot trigger catch-up over an already spoken first
   }
 });
 
+test("a tune-in during the silent lead still hears the first word after an emergency break", async () => {
+  for (const [join, played, expected] of [[0, 0.2, 0.92], [0.25, 0.2, 0.92], [0.25, 1, 12], [3, 0.02, 12]]) {
+    const r = receiver();
+    r.radio.sync(station(100 + join, voice(30, join)));
+    await flush();
+    r.decodes.shift()(speech(30));
+    await flush();
+    r.advance(played);
+    r.radio.sync(bridge(100 + join + played));
+    r.radio.sync({ ...station(110, null), continuity: true });
+    r.radio.sync(station(112, voice(30, 12)));
+    await flush();
+    assert.equal(r.starts.at(-1).offset, expected, "joined at " + join + ", played " + played);
+    r.radio.stop();
+  }
+});
+
 test("a suspended station break remembers the spoken voice but retires its old clock", async () => {
   const r = receiver();
   r.radio.sync(station(95, song(20)));

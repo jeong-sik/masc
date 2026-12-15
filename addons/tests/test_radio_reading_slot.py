@@ -507,7 +507,8 @@ async function main() {
   ["request-form", "request-submit", "req-feedback", "req-query", "req-listener", "req-note",
    "req-track-id", "req-video", "discover-results", "discover-status"].forEach(makeEl);
   const polls = [];
-  let reading = false;
+  let reading = false, deferred = false;
+  let holdAir = null;
   let answer = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
   const ctx = {
     window: null,
@@ -522,14 +523,15 @@ async function main() {
     encodeURIComponent,
     setTimeout: () => 1, clearTimeout: () => {},
     setInterval: (fn, ms) => { if (ms === 3000) polls.push(fn); return 1; },
-    RadioPlayer: { sync() {}, stop() {} },
-    fetch: (path) => {
+    RadioPlayer: { sync() { if (deferred) return "deferred"; }, stop() {} },
+    fetch: async (path) => {
       if (path === "/request") return answer();
       if (path.startsWith("/station")) {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({
           station: { name: "FM", motto: "", language: "ko" }, selected_channel: "main", channels: [], schedule: [] }) });
       }
       if (path.startsWith("/on-air")) {
+        if (holdAir) await holdAir;
         return Promise.resolve({ ok: true, status: 200, json: async () => ({
           channel: { id: "main", name: "Main", frequency: "FM" }, state: "live",
           show: reading ? { title: "Books", start: 100, format: "reading" } : { title: "Talk", start: 100 },
@@ -577,6 +579,41 @@ async function main() {
   release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
   await sending;
   assert.strictEqual(button.disabled, false, "Send returns after the answer");
+  // A voice handoff can defer rendering, but requests use the current programme.
+  deferred = true;
+  reading = true; await poll();
+  assert.deepStrictEqual([button.disabled, notice.textContent], [true, closed], "still hearing previous host");
+  reading = false; await poll();
+  assert.strictEqual(button.disabled, false, "still hearing the reading");
+  deferred = false;
+
+  const refused = { ok: false, status: 409, json: async () => ({ reason: "reading_programme" }) };
+  query.value = "Piano";
+  const edited = submit();
+  let resumeAir;
+  holdAir = new Promise((r) => { resumeAir = r; });
+  await poll();
+  query.value = "Cello";
+  query.listeners.input[0]({});
+  release(refused); await edited;
+  assert.deepStrictEqual([button.disabled, notice.textContent, query.value], [true, closed, "Cello"]);
+  holdAir = null;
+  resumeAir(); await settle();
+  assert.strictEqual(button.disabled, true, "a poll started before the refusal cannot reopen the form");
+  await poll();
+  assert.strictEqual(button.disabled, false, "a fresh hosted observation lets the listener submit again");
+
+  const old = submit();
+  reading = true; await poll();
+  reading = false; await poll();
+  release(refused); await old;
+  assert.strictEqual(button.disabled, false, "late refusal cannot close the next programme");
+
+  const accepted = submit();
+  reading = true; await poll();
+  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  await accepted; await poll();
+  assert(button.disabled && notice.textContent.includes(closed) && notice.textContent.includes("보냈습니다"));
   console.log("READING_FORM_OK");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

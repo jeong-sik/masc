@@ -513,6 +513,61 @@ let test_gateway_spend_reaches_stream_telemetry () =
   | Error _ -> Alcotest.fail "expected the stream to finalize"
 ;;
 
+let empty_delta_usage : delta_usage =
+  { input_tokens = None
+  ; output_tokens = None
+  ; cache_creation_input_tokens = None
+  ; cache_read_input_tokens = None
+  ; cost_usd = None
+  ; reasoning_tokens = None
+  ; cache_write_lifetime = None
+  ; cache_write_breakdown = None
+  ; gateway_spend = None
+  }
+
+(* A delta that carries only the gateway spend must not be dropped as empty,
+   and a later delta without it must not erase it: the wire repeats counters
+   cumulatively but sends the gateway object once. *)
+let test_gateway_only_delta_is_kept_across_later_deltas () =
+  let _, state, events = idless_openai_tool_start () in
+  let acc = Acc.create_stream_acc () in
+  List.iter (Acc.accumulate_event acc) events;
+  let terminal, _ =
+    S.openai_chunk_to_events
+      state
+      { chunk_id = "gateway-only"
+      ; chunk_model = "model"
+      ; delta_content = None
+      ; delta_refusal = false
+      ; delta_reasoning = None
+      ; delta_reasoning_details = None
+      ; delta_tool_calls = []
+      ; delta_images = []
+      ; finish_reason = Some "tool_calls"
+      ; chunk_usage = None
+      ; chunk_timings = None
+      ; chunk_upstream_provider = None
+      }
+  in
+  List.iter (Acc.accumulate_event acc) terminal;
+  let delta usage = MessageDelta { stop_reason = None; usage = Some usage } in
+  List.iter
+    (Acc.accumulate_event acc)
+    [ delta { empty_delta_usage with input_tokens = Some 7; output_tokens = Some 3 }
+    ; delta { empty_delta_usage with gateway_spend = Some expected_gateway_spend }
+    ; delta { empty_delta_usage with output_tokens = Some 4 }
+    ];
+  match Acc.finalize_stream_acc acc with
+  | Ok { telemetry = Some tel; usage = Some usage; _ } ->
+    Alcotest.(check (option gateway_spend_testable))
+      "the gateway-only delta survives the token deltas around it"
+      (Some expected_gateway_spend) tel.reported_gateway_spend;
+    Alcotest.(check int) "earlier input count is kept" 7 usage.input_tokens;
+    Alcotest.(check int) "the later output count replaces the earlier one" 4 usage.output_tokens
+  | Ok _ -> Alcotest.fail "expected telemetry and usage on the stream response"
+  | Error _ -> Alcotest.fail "expected the stream to finalize"
+;;
+
 let test_events_idless_tool_ids_are_unique_across_streams () =
   let first, _, _ = idless_openai_tool_start () in
   let second, _, _ = idless_openai_tool_start () in
@@ -2751,6 +2806,8 @@ let () =
             test_parse_gateway_spend_in_both_chunk_shapes
         ; test_case "gateway spend reaches stream telemetry" `Quick
             test_gateway_spend_reaches_stream_telemetry
+        ; test_case "gateway-only delta is kept across later deltas" `Quick
+            test_gateway_only_delta_is_kept_across_later_deltas
         ; test_case "invalid JSON" `Quick test_parse_invalid_json
         ; test_case "empty choices" `Quick test_parse_empty_choices
         ; test_case "reasoning_content" `Quick test_parse_reasoning_chunk

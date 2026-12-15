@@ -560,13 +560,13 @@ let telemetry_of_openai_json json =
       then None
       else details |> member "reasoning_tokens" |> to_int_option)
   in
+  let delta_usage = delta_usage_of_openai_json json in
   let cache_write_breakdown =
-    Option.bind (delta_usage_of_openai_json json) (fun (usage : Types.delta_usage) ->
+    Option.bind delta_usage (fun (usage : Types.delta_usage) ->
       usage.cache_write_breakdown)
   in
   let reported_gateway_spend =
-    Option.bind (delta_usage_of_openai_json json) (fun (usage : Types.delta_usage) ->
-      usage.gateway_spend)
+    Option.bind delta_usage (fun (usage : Types.delta_usage) -> usage.gateway_spend)
   in
   let peak_memory_gb =
     first_some

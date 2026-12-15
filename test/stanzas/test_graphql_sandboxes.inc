@@ -1,0 +1,4 @@
+(test
+ (name test_graphql_sandboxes)
+ (modules test_graphql_sandboxes)
+ (libraries alcotest masc_test_deps))

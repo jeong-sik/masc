@@ -180,6 +180,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
+  ; ("Query", "sandboxes", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperSandbox", Holds Masc_domain.CanReadState)
   ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardTools", Holds Masc_domain.CanReadState)
@@ -876,6 +878,7 @@ type live_ctx = {
      from it then fails instead of reading no records. *)
   authz_state : Authz_state.t option;
   observer_instance_id : string;
+  sandbox_request : Graphql_sandboxes.fleet_request;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1553,6 +1556,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       board_reader;
       authz_state;
       observer_instance_id;
+      sandbox_request = Graphql_sandboxes.create_request ~base_path:config.base_path;
       criterion_review_lookup =
         lazy
           (project_criterion_review
@@ -15175,6 +15179,17 @@ let keepers_query_fields =
           ; observer_instance_id = live.observer_instance_id
           })
 
+let sandboxes_query_fields =
+  Graphql_sandboxes.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_sandboxes.fleet = live.sandbox_request
+          ; caller = live.caller
+          ; authz_state = live.authz_state
+          })
+
 let candle_query_fields =
   Graphql_candle.make_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
@@ -18722,6 +18737,7 @@ let schema : ctx Schema.schema =
     @ gate_query_fields
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
+    @ sandboxes_query_fields
     @ keepers_query_fields
     @ candle_query_fields
     @ runtime_tools_usage_query_fields)

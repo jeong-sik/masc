@@ -78,13 +78,17 @@ export interface OAuthClientDraft {
   readonly accountsProblem?: string
   readonly clientId: string
   readonly clientSecret: string
-  /** An import has no scopes. Omit them until edited to keep the same app's
-   * restrictions. An explicit empty string asks for the published scopes. */
+  /** Omit untouched Google scopes to keep the same app's restrictions.
+   * An explicit empty string asks for the published scopes. */
   readonly scopes: string | undefined
   readonly callbackUrl: string | null
   readonly callbackProblem: string | null
   /** The provider's own instructions for making the app, when it declares them. */
   readonly setup: OAuthClientSetup | null
+}
+
+export function emptyOAuthClientFields(clientGroup?: string) {
+  return { clientId: '', clientSecret: '', scopes: clientGroup === 'google' ? undefined : '' }
 }
 
 // A reply can move a service between lists or remove the picker altogether.
@@ -272,7 +276,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
     if (busy) return
     const value = event.currentTarget.value
     if (key === 'account' && google && value !== draft.account) {
-      onEdit({ ...draft, account: value, clientId: '', clientSecret: '', scopes: '' })
+      onEdit({ ...draft, account: value, ...emptyOAuthClientFields(draft.clientGroup) })
       return
     }
     onEdit({ ...draft, [key]: value })

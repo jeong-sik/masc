@@ -1891,7 +1891,7 @@ candidates = ["safe.model"]
     await checkGuides()
   })
 
-  it.each(['Keeper', 'Tools'])('%s preserves Google app scopes on JSON import until explicitly edited', async screen => {
+  it.each(['Keeper', 'Tools'])('%s keeps Google app scopes until explicitly edited on manual entry and JSON import', async screen => {
     const callback = 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback'
     const web = { client_id: 'web-app', client_secret: 'rotated-secret', redirect_uris: [callback] }
     const saved: unknown[] = []
@@ -1903,7 +1903,7 @@ candidates = ["safe.model"]
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', callback: { url: callback }, providers: [{
           provider: 'gmail', provider_label: 'Gmail', client_group: 'google', attached: false,
-          apps: [{ account: 'work', app_state: { kind: 'on_file' } }],
+          apps: ['default', 'work', 'home'].map(account => ({ account, app_state: { kind: 'on_file' } })),
         }] })
       }
       if (url === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
@@ -1920,6 +1920,13 @@ candidates = ["safe.model"]
       fireEvent.click(await ui.findByRole('tab', { name: 'Keeper OAuth' }))
     }
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    // Re-entering the same ID with an untouched scope field must leave any
+    // limits on the saved app intact, even without a JSON file.
+    fireEvent.click(await ui.findByRole('button', { name: 'Gmail 앱 설정' }))
+    const manual = await ui.findByRole('form', { name: 'Gmail 앱 설정' })
+    fireEvent.input(within(manual).getByLabelText('OAuth Client ID'), { target: { value: 'manual-client' } })
+    await act(async () => { fireEvent.click(within(manual).getByRole('button', { name: '공용 앱 저장' })) })
+    await vi.waitFor(() => expect(manual.isConnected).toBe(false))
     const saveImport = async (edit: 'preserve' | 'limit' | 'clear' | 'switch-account' | 'invalid-file') => {
       fireEvent.click(await ui.findByRole('button', { name: 'Gmail 앱 설정' }))
       const form = await ui.findByRole('form', { name: 'Gmail 앱 설정' })
@@ -1967,10 +1974,11 @@ candidates = ["safe.model"]
     await saveImport('invalid-file')
     const imported = { provider: 'gmail', account: 'work', client_id: web.client_id, client_secret: web.client_secret }
     expect(saved).toStrictEqual([
+      { provider: 'gmail', client_id: 'manual-client' },
       imported,
       { ...imported, scopes: 'mail.readonly' },
       { ...imported, scopes: '' },
-      { provider: 'gmail', account: 'home', client_id: 'manual-client', scopes: '' },
+      { provider: 'gmail', account: 'home', client_id: 'manual-client' },
       { ...imported, client_secret: 'manual-secret' },
     ])
   })

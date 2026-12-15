@@ -471,6 +471,31 @@ class InstallerAndCliTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.installer.install_radio(self._base_args(root, data_dir))
 
+    def test_radio_ctl_auditions_exactly_one_model_to_a_new_private_file(self):
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "sample.mp3"
+            args = self.ctl.build_parser().parse_args([
+                "--base-path", tmp, "--masc-port", "8935", "voice-preview", "--speaker", "radio.dj",
+                "--revision", "a" * 64, "--model", "qwen", "--voice", "night", "--output", str(dest),
+            ])
+            client = Mock()
+            client.invoke.side_effect = [
+                {"state": "pending", "preview_id": "b" * 64},
+                {"state": "pending"},
+                {"state": "ready", "audio_base64": base64.b64encode(b"fixture").decode(), "seconds": 1.0},
+            ]
+            with patch.object(self.ctl.sys, "stdin", io.StringIO("안녕하세요")), patch.object(self.ctl.time, "sleep"):
+                self.ctl._audition(client, args)
+                with self.assertRaises(self.ctl.RadioCtlError):
+                    self.ctl._audition(client, args)
+            self.assertEqual(dest.read_bytes(), b"fixture")
+            actions = [call.args[1] for call in client.invoke.call_args_list]
+            self.assertEqual([a["action"] for a in actions], ["preview", "preview_result", "preview_result"])
+            self.assertEqual(actions[0]["route"], {"model": "qwen", "voice": "night"})
+            self.assertFalse(actions[0]["allow_paid"])
+
     def test_radio_ctl_timeout_also_covers_the_workspace_probe(self):
         def probe(cmd, *, timeout, **kwargs):
             if timeout < 12:

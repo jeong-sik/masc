@@ -72,6 +72,8 @@ PACKAGE_FILES = (
     "store.py",
     "voice.py",
     "voice_buffer.py",
+    "voice_config.py",
+    "voice_desk.py",
     "voice_meari.py",
     "voice_server.py",
     "voice_voxtream.py",

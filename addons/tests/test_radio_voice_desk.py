@@ -1,0 +1,185 @@
+"""Authenticated Radio speaker controls. No live station, cloud APIs or device audio."""
+
+import asyncio
+import base64
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+from worker import RadioWorker
+from air import AirEngine, LocalPlayback
+from models import LiveConfig, SpeechProfile
+from radio_mcp import frame_bytes
+from search import TrackSearcher
+from store import RadioStore
+from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
+from voice_config import edit_profile, replace_station
+
+SOURCE = """# keep this note
+[station]
+name = "연습실"
+[participants]
+hosts = ["radio.dj"]
+panelists = ["collector"]
+standby_hosts = ["relief"]
+newsroom = ["reporter"]
+[participants.speech."radio.dj"]
+# keeper comment
+models = [
+  "supertonic"
+]
+supertonic_voice = "F1"
+
+[participants.speech.collector] # keep this too
+direction = "박자를 들어요"
+models = ["runtime"]
+
+[local_voices.qwen]
+label = "커스텀"
+voices = { sohee = "소희" }
+"""
+PROFILE = {"dialect": "부산", "direction": '가볍게 "안녕"으로 연다.',
+           "models": [{"model": "qwen", "voice": "sohee"}, {"model": "runtime"}],
+           "backchannel_models": [{"model": "supertonic", "voice": "F2"}]}
+
+
+class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / "station.toml"
+        self.path.write_text(SOURCE)
+        self.config = LiveConfig(self.root)
+        self.store = RadioStore(self.root / "state")
+        self.addCleanup(self.store.close)
+        self.voice = VoiceSynthesizer(self.store.audio_dir)
+        self.voices = DialogueVoices(self.config, "runtime", audio_dir=self.store.audio_dir,
+                                     voices_path=self.config.voices_path)
+        self.air = AirEngine(self.store, self.config, self.voice, local_playback=LocalPlayback(enabled=False),
+                             dialogue_voice=self.voices)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store, allow_youtube=False), self.air)
+        self.enterContext(patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fake-private-key"))
+
+    async def invoke(self, action, *, expected="confirmed", **kwargs):
+        result = await self.worker.call("lane_operator", {
+            "tool": "radio_voices", "arguments": {"action": action, **kwargs},
+        })
+        data = result["structuredContent"]
+        self.assertEqual(data["status"], expected, data.get("result", {}).get("message"))
+        return data["result"]
+
+    async def test_only_the_operator_gets_the_catalog_and_only_aliases_are_returned(self):
+        self.config.voices_path.write_text(json.dumps({"studio": "privateVoiceId1"}))
+        self.assertNotIn("radio_voices", {t["name"] for t in self.worker.tools})
+        refused = await self.worker.call("lane_call", {
+            "caller": {"kind": "keeper", "name": "radio.dj"}, "tool": "radio_voices",
+            "arguments": {"action": "status"},
+        })
+        self.assertEqual(refused["structuredContent"]["code"], "operator_only")
+        status = await self.invoke("status")
+        data = json.dumps(status)
+        for hidden in ("privateVoiceId1", "fake-private-key", str(self.root)):
+            self.assertNotIn(hidden, data)
+        self.assertIn("studio", data)
+        self.assertEqual({r["speaker"] for r in status["speakers"]}, {"radio.dj", "collector", "relief", "reporter"})
+        self.assertEqual(next(m["voices"] for m in status["models"] if m["model"] == "qwen"),
+                         [{"id": "sohee", "label": "소희"}])
+
+    async def test_save_round_trip_and_reset_do_not_change_other_speakers_or_schedule(self):
+        status = await self.invoke("status")
+        saved = await self.invoke("save", revision=status["revision"], speaker="radio.dj", profile=PROFILE)
+        self.assertNotEqual(saved["revision"], status["revision"])
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertIn("# keep this note", self.path.read_text())
+        self.assertIn("# keeper comment", self.path.read_text())
+        self.assertTrue(self.path.read_text().endswith(SOURCE[SOURCE.index("[participants.speech.collector]"):]))
+        self.assertEqual(self.config.station.speech["radio.dj"].document(), PROFILE)
+        self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
+        saved = await self.invoke("save", revision=saved["revision"], speaker="reporter", profile=PROFILE)
+        self.assertEqual(self.config.station.speech["reporter"].document(), PROFILE)
+        await self.invoke("save", revision=saved["revision"], speaker="radio.dj", profile={})
+        self.assertIsNone(self.air.speaker_voice("radio.dj"))
+        self.assertEqual(self.config.station.speech["reporter"].document(), PROFILE)
+
+    async def test_stale_invalid_and_unregistered_writes_never_edit_toml(self):
+        original = await self.invoke("status")
+        for speaker, profile in (("radio.dj", {"models": ["missing"]}), ("intruder", PROFILE),
+                                 ("radio.dj", {"models": [{"model": "qwen", "voice": "not-installed"}]})):
+            await self.invoke("save", revision=original["revision"], speaker=speaker, profile=profile,
+                              expected="failed_before_effect")
+        self.assertEqual(self.path.read_text(), SOURCE)
+        changed = SOURCE + "\n# operator saved this\n"
+        self.path.write_text(changed)
+        await self.invoke("save", revision=original["revision"], speaker="radio.dj", profile=PROFILE,
+                          expected="failed_before_effect")
+        effect = Mock()
+        with self.assertRaises(ValueError):
+            replace_station(self.path, SOURCE.encode(), b"other", effect)
+        effect.assert_not_called()
+        self.assertEqual(self.path.read_text(), changed)
+        self.assertFalse(list(self.root.glob(".voice-*.tmp")))
+
+    async def test_concurrent_writes_using_one_revision_only_apply_once(self):
+        revision = (await self.invoke("status"))["revision"]
+
+        async def change(name):
+            result = await self.worker.call("lane_operator", {"tool": "radio_voices", "arguments": {
+                "action": "save", "speaker": name, "profile": PROFILE, "revision": revision,
+            }})
+            return result["structuredContent"]["status"]
+
+        self.assertCountEqual(await asyncio.gather(change("reporter"), change("relief")),
+                              ["confirmed", "failed_before_effect"])
+        self.assertEqual(len({"reporter", "relief"} & self.config.station.speech.keys()), 1)
+
+    async def test_preview_is_single_route_and_never_queues_or_publishes_audio(self):
+        status = await self.invoke("status")
+        args = {"speaker": "radio.dj", "revision": status["revision"], "text": "안녕하세요",
+                "route": {"model": "qwen", "voice": "sohee"}, "backchannel": True}
+        cases = []
+
+        def synth(client, speaker, words, key, language, *, timing):
+            cases.append((client.route.document(), speaker, words, timing, client.exclusive, client.audio_dir))
+            (client.audio_dir / "sample.mp3").write_bytes(b"private" * 30000)
+            return "sample.mp3", 8.3
+
+        with patch.object(VoiceSynthesizer, "_synthesize_sync", synth):
+            pending = await self.invoke("preview", **args)
+            await self.invoke("preview", **args, expected="failed_before_effect")
+            self.assertEqual((await self.invoke("preview_result", preview_id=pending["preview_id"]))["state"], "pending")
+            await self.worker._voice_desk._preview
+            result = await self.worker.call("lane_operator", {"tool": "radio_voices", "arguments": {
+                "action": "preview_result", "preview_id": pending["preview_id"],
+            }})
+        self.assertLess(len(frame_bytes(result)), 524288)
+        data = result["structuredContent"]["result"]
+        self.assertEqual(base64.b64decode(data["audio_base64"]), b"private" * 30000)
+        self.assertEqual(cases[0][:-1], (args["route"], "radio.dj", "안녕하세요", SpeechTiming.BACKCHANNEL, True))
+        self.assertFalse(cases[0][-1].exists())
+        self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
+        self.assertEqual(self.path.read_text(), SOURCE)
+        self.worker._voice_desk.close()
+        await self.invoke("preview_result", preview_id=pending["preview_id"], expected="failed_before_effect")
+
+    async def test_paid_or_runtime_preview_needs_explicit_approval_and_does_not_fall_through(self):
+        args = {"speaker": "collector", "revision": (await self.invoke("status"))["revision"], "text": "한 마디"}
+        with patch.object(VoiceSynthesizer, "_synthesize_sync", return_value=(None, 0)) as synth:
+            for model in ("runtime", "eleven_flash_v2_5", "eleven_v4_turbo"):
+                await self.invoke("preview", **args, route={"model": model}, expected="failed_before_effect")
+                await self.invoke("preview", **args, route={"model": model}, allow_paid=1, expected="failed_before_effect")
+            synth.assert_not_called()
+            pending = await self.invoke("preview", **args, route={"model": "runtime"}, allow_paid=True)
+            await self.worker._voice_desk._preview
+            result = await self.invoke("preview_result", preview_id=pending["preview_id"])
+            self.assertEqual(result["state"], "failed")
+            synth.assert_called_once()
+
+    def test_unsupported_inline_table_shape_is_preserved(self):
+        raw = b'[participants]\nspeech = { dj = { models = ["runtime"] } }\n'
+        with self.assertRaises(ValueError):
+            edit_profile(raw, "dj", SpeechProfile.parse({"models": ["supertonic"]}))

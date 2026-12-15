@@ -5,12 +5,38 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from models import StationConfig
     from station_breaks import StationBreaks
     from store import RadioStore
+
+
+# Treat only complete packaging labels as metadata. Parenthesized words
+# often identify a performance or are part of the song's actual title.
+_LANGUAGE = r"(?:english|spanish|español|korean|japanese|한국어|한글|영어|일본어)"
+_LABEL = (
+    r"(?:official\s+video|(?:official\s+)?(?:audio|music\s+video|m/?v|visuali[sz]er)|"
+    r"(?:official\s+)?lyrics?(?:\s+video)?(?:\s+" + _LANGUAGE + r"(?:\s*/\s*" + _LANGUAGE + r")*)?|"
+    r"(?:한글\s*|한국어\s*)?(?:가사|자막))"
+)
+_TAG = rf"(?:\[\s*{_LABEL}\s*\]|\(\s*{_LABEL}\s*\))"
+_LEADING = re.compile(rf"^{_TAG}\s*", re.IGNORECASE)
+_TRAILING = re.compile(rf"{_TAG}(?:\s+subtitulado\s+{_LANGUAGE})?\s*$", re.IGNORECASE)
+
+
+def rotation_title(title: str | None) -> str | None:
+    """Only for song rotation and the presenter's airplay count. Keep the catalog label intact."""
+    if not title or ("(" not in title and "[" not in title):
+        return title
+    value = title
+    while True:
+        base = _LEADING.sub("", _TRAILING.sub("", value)).strip()
+        if not base or base == value:
+            return value
+        value = base
 
 
 @dataclass(frozen=True)

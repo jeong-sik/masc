@@ -90,13 +90,15 @@ def selections(store, station, channel, now, tracks, *, review=False):
               SELECT t.key AS candidate, i.value AS track_id
                 FROM json_each(:ids) t, json_each(t.value) i
             ), credits AS (
-              SELECT DISTINCT w.candidate,t.artist COLLATE NOCASE AS artist,t.title COLLATE NOCASE AS title
+              SELECT DISTINCT w.candidate,t.artist COLLATE NOCASE AS artist,
+                     radio_rotation_title(t.title) COLLATE NOCASE AS title
                 FROM wanted w JOIN tracks t ON t.id=w.track_id WHERE t.artist<>'' AND t.title<>''
             ), matched AS (
               SELECT w.candidate,s.seq,s.started_at FROM wanted w JOIN played s ON s.track_id=w.track_id
               UNION
               SELECT t.candidate,s.seq,s.started_at FROM credits t
-               JOIN track_air_credits c ON c.artist=t.artist COLLATE NOCASE AND c.title=t.title COLLATE NOCASE
+               JOIN track_air_credits c ON c.artist=t.artist COLLATE NOCASE
+                AND radio_rotation_title(c.title)=t.title COLLATE NOCASE
                JOIN played s ON s.id=c.segment_id
             )"""
     params["ids"] = json.dumps(linked)

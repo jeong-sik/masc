@@ -242,14 +242,9 @@ let test_existing_curation_is_not_creation base =
 let with_fixture test () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   let base = Filename.temp_dir "masc-post-policy-" "" in
-  Fun.protect ~finally:(fun () ->
-    Fs_compat.clear_fs ();
-    match previous with
-    | None -> Unix.unsetenv "MASC_BASE_PATH"
-    | Some value -> Unix.putenv "MASC_BASE_PATH" value)
-    (fun () -> Unix.putenv "MASC_BASE_PATH" base; test base)
+  Fun.protect ~finally:(fun () -> Fs_compat.clear_fs ())
+    (fun () -> Masc_test_deps.with_workspace base (fun () -> test base))
 
 let () = match Array.to_list Sys.argv with
   | [_; "--contend-post-policy"; path] -> contend path

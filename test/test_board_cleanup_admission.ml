@@ -284,16 +284,14 @@ let rec remove_tree path =
 
 let with_fixture run () = Eio_main.run @@ fun env ->
   let base = Filename.temp_dir "masc-board-cleanup-admission-" "" in
-  let before = Sys.getenv_opt "MASC_BASE_PATH" in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Fun.protect ~finally:(fun () ->
     Board_dispatch.set_board_sse_hook (fun _ -> ());
     Board_dispatch.reset_for_test (); Board.reset_global_for_test ();
     Fs_compat.clear_fs ();
-    (match before with None -> Unix.unsetenv "MASC_BASE_PATH" | Some value -> Unix.putenv "MASC_BASE_PATH" value);
     remove_tree base)
     (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base;
+      Masc_test_deps.with_workspace base @@ fun () ->
       Board.reset_global_for_test (); Board_dispatch.reset_for_test ();
       (match Board_dispatch.init_jsonl ~base_path:base ~recipient_lookup:Recipient_lookup.none_declared () with
        | Ok () -> ()

@@ -72,6 +72,18 @@ If `standby_unfilled` is true, the first round of relief offers ended without a 
 
 ## 혼자 진행할 때
 
+패널이 없는 회차에서 진행자나 제작진은 `radio_newsroom`의 `prepare`에
+`story_after_songs`를 함께 넣어 이야기 차례를 청할 수 있습니다. 최근 진행자 멘트 중
+몇 번 연속 실제로 곡 소개가 나갔을 때 알릴지 1~3으로 고르세요. 0은 끄기입니다.
+
+`prepare_story=true` 알림은 지금 이야기를 듣고 싶다는 제작 신호입니다.
+진행자는 `radio_status`의 `channel.next_break.prepare_story`가 여전히 참인지 확인합니다.
+최근에 한 말과 `channel.show.preparation`에서 소재만 얻고, 다른 의견이 나올 만한 대목까지
+본인 말투로 넉넉히 풀어 보세요. 곡 없이 `radio_speak`의 `delivery="scripted"`로
+동의한 내 원고를 검수에 올립니다. 검수자는 배정된 `radio_scripts` 상세의
+`prepare_story`를 보세요. 소개만 이어지면 살릴 논점을 짚고 작성자에게
+`drop_track=true`로 고치도록 제안할 수 있습니다.
+
 혼자 하는 이야기가 나가는 중에도 `prepare_script`가 올 수 있습니다. `radio_status`의
 `channel.now_playing`에서 지금 들리는 끝말을 읽고 내 차례인지 확인하세요. 대기열과 미결 원고,
 패널의 답변이나 먼저 처리할 신청이 없다면 말이 끝나기 전에 다음 대목 하나를 준비하세요.

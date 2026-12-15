@@ -12,6 +12,9 @@ from traffic import TOPIS
 from weather_kma import URL as KMA_URL
 
 
+HOST_LINE_WINDOW = 3
+
+
 def _last_other_start(db, channel, start, end, key):
     """Exclude starts from another programme or before an observed interruption."""
     # A channel can reopen with the same key, even within one clock hour.
@@ -108,6 +111,7 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
+              "line_window": HOST_LINE_WINDOW,
               "now": now, "floor": int(store.get_meta(f"host_lines_through:{channel}", "0"))}
     # Only the newest three lines can survive. A later interruption rules
     # out the line and everything older, so look no further back than those three.
@@ -120,7 +124,7 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)
-                ORDER BY start_seq DESC LIMIT 3
+                ORDER BY start_seq DESC LIMIT :line_window
            ), songs AS (
                SELECT i.intro_segment_id, MAX(t.start_seq) AS start_seq, c.artist, c.title
                  FROM segments t JOIN track_intros i ON i.track_segment_id=t.id

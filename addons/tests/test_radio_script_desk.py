@@ -174,6 +174,165 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         status = await self.call(actor, "radio_status", channel=channel, discussion=discussion)
         return status["channel"].get("recent_host_lines")
 
+    async def solo_brief(self, count=1, **options):
+        self.cfg.write_text(STATION.replace('  panelists = ["host-b", "guest-c"]', '').replace(
+            "[station]", "[station]\nauto_dj_enabled = false"))
+        self.cfg_live.reload_strict()
+        slot = {"channel": "main", "slot_start": int(_kst_ts(0, 0))}
+        before = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        ref = dict(slot, action="prepare", brief_revision=before["brief_revision"],
+                   body="왜 조용히 해 달라는 안내가 더 시끄러울까요?", story_after_songs=count)
+        await self.call("host-a", "radio_newsroom", **ref, **options)
+        return slot
+
+    async def intro_and_song(self, name="ABCDEFGHIJK"):
+        if name != self.track["id"]:
+            self.store.upsert_track(track_id=name, source=TrackSource.YOUTUBE,
+                                    artist="다음", title="새 길", seconds=181)
+        ref = await self.draft(track_id=name)
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        intro = self.store.current_segment()
+        self.assertEqual(intro["kind"], "voice")
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.now = intro["ends_at"]
+        await self.air.tick()
+        return self.store.current_segment()
+
+    async def story_break(self, actor="host-a", **options):
+        result = await self.call(actor, "radio_status", channel="main", **options)
+        return result["channel"]["next_break"]
+
+    async def test_story_cue_reaches_the_current_host_and_the_editor_after_a_song_really_starts(self):
+        slot = await self.solo_brief()
+        self.steer_presenter()
+        song = await self.intro_and_song()
+        self.assertTrue((await self.story_break())["prepare_story"])
+        self.assertTrue((await self.story_break(discussion=True))["prepare_story"])
+        for viewer in (None, "host-b", "guest-c"):
+            self.assertNotIn("prepare_story", await self.story_break(viewer))
+        wake, = [s for s in self.store.due_signals(self.now)
+                 if s["kind"] == SignalKind.BREAK_DUE and json.loads(s["payload_json"])["channel"] == "main"]
+        payload = json.loads(wake["payload_json"])
+        self.assertTrue(payload["prepare_story"])
+        self.assertEqual(payload["track_segment_id"], song["id"])
+        self.assertEqual(wake["return_binding"], "return-host-a")
+        self.assertNotIn("prepare_panel", payload)
+        self.assertNotIn("왜 조용히", str(payload))
+        self.assertNotIn("prepare_story", str(self.air.public_on_air("main")))
+        self.assertNotIn("story_after_songs", str(self.air.public_on_air("main")))
+        # A story cue is editorial advice. It never enqueues another voice.
+        self.assertFalse(self.store.queued_segments())
+        ref = await self.draft(track_id=None, text="안내가 조용하면 아무도 못 듣는다는 반론도 있죠.")
+        self.assertNotIn("prepare_story", await self.story_break())
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(ref), script_id=ref["script_id"])
+        self.assertTrue(review["prepare_story"])
+        self.assertNotIn("왜 조용히", str(review))
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.now = song["ends_at"]
+        await self.air.tick()
+        story = self.store.current_segment()
+        self.assertIn("반론", story["text"])
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.now = story["ends_at"]
+        await self.air.tick()
+        self.assertNotIn("prepare_story", await self.story_break())
+        note = (await self.call("host-a", "radio_newsroom", action="brief", **slot))["preparation"]
+        self.assertEqual(note["story_after_songs"], 1)
+
+    async def test_story_cue_obeys_the_private_brief_and_the_actual_introduction_sequence(self):
+        slot = await self.solo_brief(2)
+        first = await self.intro_and_song()
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.now = first["ends_at"]
+        await self.intro_and_song("ZYXWVUTSRQP")
+        self.assertTrue((await self.story_break())["prepare_story"])
+        prev = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        edit = await self.call("host-a", "radio_newsroom", action="prepare", **slot, body="다른 의견도 궁금해요.",
+                               brief_revision=prev["brief_revision"])
+        self.assertEqual(edit["preparation"]["story_after_songs"], 2)
+        await self.call("host-a", "radio_newsroom", action="prepare", **slot, body="오래된 편집",
+                        brief_revision=prev["brief_revision"], story_after_songs=0, rejected=True)
+        self.assertTrue((await self.story_break())["prepare_story"])
+        await self.call("host-a", "radio_newsroom", action="withdraw_brief", **slot,
+                        brief_revision=edit["brief_revision"])
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_story_cue_is_opt_in_and_yields_to_the_stage_or_a_listener(self):
+        await self.solo_brief(0)
+        await self.intro_and_song()
+        self.assertNotIn("prepare_story", await self.story_break())
+        await self.solo_brief()
+        self.assertTrue((await self.story_break())["prepare_story"])
+        self.air.stage_active_fn = lambda channel, now: True
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.air.stage_active_fn = None
+        self.store.add_listener_request(listener_name="listener", query_text="바다", note="",
+                                        channel="main", now=self.now)
+        self.assertNotIn("prepare_story", await self.story_break())
+
+    async def test_story_cue_gives_the_editor_context_without_taking_the_authors_song(self):
+        await self.solo_brief()
+        await self.intro_and_song()
+        track = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="다음", title="새 길", seconds=181)
+        draft = await self.draft(track_id=track["id"])
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertTrue(review["prepare_story"])
+        self.assertEqual(review["history"][0]["copy"]["track_id"], track["id"])
+        await self.review(EDITOR, **draft, decision="revise", feedback="아까 망설였던 대목을 더 듣고 싶어요.")
+        edit = await self.call("host-a", "radio_script_revise", **draft, drop_track=True, consent=True,
+                               text="생각이 달라졌어요. 큰 소리가 무서운 게 아니라 말이 끊기는 게 무서웠던 거예요.")
+        change = {**draft, "revision": edit["revision"]}
+        self.assertIsNone(edit["track_id"])
+        self.assertFalse(self.store.queued_segments())
+        await self.review(EDITOR, **change, decision="approve")
+        self.assertEqual([s["kind"] for s in self.store.queued_segments()], ["voice"])
+
+    async def test_story_cue_migrates_old_notes_off_and_rechecks_show_after_restart(self):
+        slot = await self.solo_brief()
+        before = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        self.store.db.execute("ALTER TABLE programme_briefs DROP COLUMN story_after_songs")
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        old = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        self.assertEqual(old["preparation"]["body"], before["preparation"]["body"])
+        self.assertNotIn("story_after_songs", old["preparation"])
+        await self.solo_brief()
+        await self.intro_and_song()
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertTrue((await self.story_break())["prepare_story"])
+        self.cfg.write_text(self.cfg.read_text().replace("All-Day Main", "Replacement"))
+        self.cfg_live.reload_strict()
+        self.assertNotIn("prepare_story", await self.story_break())
+        self.assertIsNone((await self.call("host-a", "radio_newsroom", action="brief", **slot))["preparation"])
+
+    async def test_story_cue_yields_to_the_upcoming_handover(self):
+        self.now = _kst_ts(23, 54)
+        await self.solo_brief()
+        await self.intro_and_song()
+        self.assertNotIn("prepare_story", await self.story_break())
+
+    async def test_story_cue_rejects_invalid_settings_and_panel_slots(self):
+        for value in (-1, 4, True, None, "2"):
+            await self.solo_brief(value, rejected=True)
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        slot = dict(channel="main", slot_start=int(_kst_ts(0, 0)))
+        prev = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        self.assertIsNone(prev["preparation"])
+        await self.call("host-a", "radio_newsroom", action="prepare", **slot, body="대담",
+                        brief_revision=prev["brief_revision"], story_after_songs=1, rejected=True)
+        await self.call("host-a", "radio_newsroom", action="brief", **slot, story_after_songs=0, rejected=True)
+        await self.call("host-a", "radio_newsroom", action="list", story_after_songs=0, rejected=True)
+
     async def test_recent_host_lines_match_the_approved_voice_and_the_recording_that_started(self):
         draft = await self.draft(break_note="제작진의 비공개 메모")
         await self.review(EDITOR, **draft, decision="revise", feedback=NOTE)

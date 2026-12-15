@@ -77,6 +77,7 @@ from reading_clock import (
     SongReady, block_closed, next_cue, plan_origin, song_words,
 )
 from readings import Book, Readings
+from programme_briefs import ProgrammeBriefs
 from programme_music import MusicKind, Opening, ProgrammeMusic
 from reserve_music import MusicReserve
 from standby import Standby
@@ -329,6 +330,7 @@ class AirEngine:
         self.vault = vault
         self._incarnation = ContextVar("radio_controller", default=secrets.token_hex())
         self.clock = clock or time.time
+        self.briefs = ProgrammeBriefs(self)
         self.scripts = ScriptDesk(self, installation)
         self.studio = StudioDesk(self, installation, THREAD_HISTORY_TURNS)
         self._tick_lock = asyncio.Lock()
@@ -1543,6 +1545,27 @@ class AirEngine:
         busy = self._unavailable_for_relief(st, now, ch.id, preparing=True)
         return [g for g in st.active_panelists(ch.id, now, exclude=host, busy=busy)
                 if self._preparation_wired(g["handle"])]
+
+    def story_due(self, ch: ChannelConfig, host: str, now: float, *, recent: dict | None = None,
+                  reviewing: bool = False) -> bool:
+        """Advise one solo presenter and their editor from the same on-air evidence."""
+        st = self.config.station
+        show, start, end = ch.current_show(now, st.tz())
+        if not show or show.panelists or self.config.last_error:
+            return False
+        count = self.briefs.story_after_songs(st, ch, start, host)
+        if not count:
+            return False
+        line = self.current_air(ch, now)
+        if (not line or line["kind"] != SegmentKind.TRACK or line["speaker"] != host or line["is_fill"]
+                or line["ends_at"] >= end - HANDOVER_SECONDS or self.store.next_queued(ch.id)
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+                or self._has_live_question(ch.id, now) or self.listener_has_priority(ch, now, for_fill=True)
+                or (not reviewing and self.scripts.pending_host_script(ch.id, host, now))):
+            return False
+        history = recent or self.scripts.recent_host_lines(ch, host, now)
+        lines = history["lines"][:count] if history else []
+        return len(lines) == count and all("song_started" in entry for entry in lines)
 
     def _panel_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
         """Suggest independent checks. A cue never invites a guest or closes a request."""
@@ -3013,10 +3036,14 @@ class AirEngine:
                                 since = self._host_silent_since[ch.id][2]
                                 self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, since))
                     cue = self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}
+                    if not has_queued and self.story_due(ch, active_host, now):
+                        cue["prepare_story"] = True
                     tools = ["radio_status"]
                     if cue.get("check_requests"):
                         tools.append("radio_requests")
-                    tools.extend(("radio_search", "radio_speak"))
+                    if not cue.get("prepare_story"):
+                        tools.append("radio_search")
+                    tools.append("radio_speak")
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,

@@ -602,6 +602,9 @@ class ScriptDesk:
                     ch = station.channel(row["channel"])
                     if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now)):
                         detail["recent_host_lines"] = recent
+                        if (not copy.get("request_id") and not copy.get("thread_id")
+                                and self.air.story_due(ch, host, now, recent=recent, reviewing=True)):
+                            detail["prepare_story"] = True
                 if dialogue := self._aired_dialogue(row, copy, host):
                     detail["aired_dialogue"] = dialogue
             return detail

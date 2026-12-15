@@ -310,7 +310,7 @@ let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_he
 let client_info =
   `Assoc [ "name", `String "masc"; "version", `String Build_version.current ]
 
-let rpc ?deadline ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
   let name =
     match method_ with
     | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
@@ -323,7 +323,7 @@ let rpc ?deadline ~extra_headers ~post t ~include_protocol_version ~id ~method_ 
       `Assoc
         (fields @ [ "_meta", `Assoc
           [ Mcp_transport_protocol.protocol_version_meta_key, `String t.protocol_version
-          ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc []
+          ; Mcp_transport_protocol.client_capabilities_meta_key, capabilities
           ; "io.modelcontextprotocol/clientInfo", client_info
           ] ])
     | (Legacy, _) | (Modern, _) -> params
@@ -743,6 +743,7 @@ let text_of_content content =
   | _ -> ""
 
 let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_state
+    ?input_responses ?(forms = false)
     ~refresh_catalog ~observe_tool t ~name ~arguments =
   let headers_result =
     let* () = check_deadline deadline in
@@ -796,9 +797,11 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
   let params =
     [ "name", `String name; "arguments", arguments ]
     @ (match request_state with Some state -> [ "requestState", `String state ] | None -> [])
+    @ (match input_responses with Some values -> [ "inputResponses", values ] | None -> [])
   in
+  let capabilities = if forms then Mcp_client_input.capabilities else `Assoc [] in
   let* _, result =
-    rpc ~deadline ~extra_headers ~post t ~include_protocol_version:true ~id ~method_:"tools/call"
+    rpc ~deadline ~capabilities ~extra_headers ~post t ~include_protocol_version:true ~id ~method_:"tools/call"
       ~params:(`Assoc params)
   in
   let* result_type = unique_member "resultType" result in
@@ -853,7 +856,8 @@ type state_only_continuation =
   ; name : string
   ; arguments : Yojson.Safe.t
   ; catalog_authority : catalog_authority
-  ; request_state : string
+  ; request_state : string option
+  ; input_requests : Yojson.Safe.t option
   ; consumed : bool Atomic.t
   ; deadline : Monotonic_deadline.t
   }
@@ -866,34 +870,35 @@ type continuation_error =
   | Continuation_consumed
   | Continuation_failed of error
 
-let state_only_step ~deadline ~client ~name ~arguments ~catalog_authority = function
+let next_step ~forms ~deadline ~client ~name ~arguments ~catalog_authority = function
   | Ok result -> Ok (Tool_completed result)
-  | Error (Input_required { input_requests = None; request_state = Some request_state } as error) ->
+  | Error (Input_required { input_requests; request_state } as error)
+    when forms || Option.is_none input_requests ->
     (match client.era, catalog_authority with
      | Modern, Bound (Some _) ->
        Ok (Tool_continuation
-             { client; name; arguments; catalog_authority; request_state
+             { client; name; arguments; catalog_authority; request_state; input_requests
              ; consumed = Atomic.make false; deadline })
      | Modern, (Unbound | Bound None) -> Error (Malformed "the original tool schema was not observed")
      | Legacy, (Unbound | Bound _) -> Error error)
   | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
           | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _ as error) -> Error error
 
-let start_tool_with_continuation ~post ?(catalog_authority = Unbound) client ~name ~arguments =
+let start ~forms ~post ~catalog_authority client ~name ~arguments =
   let deadline = operation_deadline post in
   let offered = ref None in
   let observe_tool (tool : tool) =
     offered := Some { input_schema = tool.input_schema; read_only = tool.read_only }
   in
-  let result = call_tool_internal ~post ~deadline ~catalog_authority ~claim_send:(fun () -> true)
+  let result = call_tool_internal ~post ~deadline ~catalog_authority ~forms ~claim_send:(fun () -> true)
       ~request_state:None ~refresh_catalog:false ~observe_tool client ~name ~arguments in
   let authority = match !offered with
     | Some binding -> Bound (Some binding)
     | None -> catalog_authority
   in
-  state_only_step ~deadline ~client ~name ~arguments ~catalog_authority:authority result
+  next_step ~forms ~deadline ~client ~name ~arguments ~catalog_authority:authority result
 
-let resume_tool_with_state ~post continuation =
+let resume ~post ~forms ~input_responses continuation =
   if Atomic.get continuation.consumed then Error Continuation_consumed
   else
     let claim_rejected = ref false in
@@ -904,14 +909,64 @@ let resume_tool_with_state ~post continuation =
     let result =
       call_tool_internal ~post ~deadline:continuation.deadline
         ~catalog_authority:continuation.catalog_authority
-        ~claim_send ~request_state:(Some continuation.request_state)
+        ~claim_send ~forms ?input_responses ~request_state:continuation.request_state
         ~refresh_catalog:true ~observe_tool:(fun _ -> ())
         continuation.client ~name:continuation.name ~arguments:continuation.arguments
     in
     if !claim_rejected then Error Continuation_consumed
     else
       result
-      |> state_only_step ~deadline:continuation.deadline
+      |> next_step ~forms ~deadline:continuation.deadline
            ~client:continuation.client ~name:continuation.name
            ~arguments:continuation.arguments ~catalog_authority:continuation.catalog_authority
       |> Result.map_error (fun error -> Continuation_failed error)
+
+let start_tool_with_continuation ~post ?(catalog_authority = Unbound) client ~name ~arguments =
+  start ~post ~forms:false ~catalog_authority client ~name ~arguments
+
+let resume_tool_with_state ~post continuation =
+  resume ~post ~forms:false ~input_responses:None continuation
+
+type interactive_error =
+  | Initial_failure of error
+  | Interrupted of Mcp_client_input.stop
+
+(* No post-input failure can prove that the original call never happened.
+   In particular a 401 while refreshing the catalog is not an invitation
+   to refresh the token and start over. *)
+let call_tool_interactive ~post ~catalog_authority ~(handler : Mcp_client_input.handler)
+    client ~name ~arguments =
+  let module Input = Mcp_client_input in
+  let available deadline =
+    if Monotonic_deadline.passed deadline then Error Input.Expired
+    else if not (handler.current ()) then Error Input.Superseded
+    else if Monotonic_deadline.passed deadline then Error Input.Expired
+    else Ok ()
+  in
+  let rec advance = function
+    | Tool_completed result -> Ok result
+    | Tool_continuation pending ->
+      let deadline = pending.deadline in
+      let* () = available deadline in
+      let* input = Input.prepare pending.input_requests in
+      let* reply = handler.ask ~deadline (Input.prompt input) in
+      let* input_responses = Input.responses input reply in
+      (* Every catalog page and the final send have their own last check.
+         [current] may itself yield while reading the host's authority. *)
+      let stopped = ref Input.Continuation_failed in
+      let send ~deadline ~url ~headers ~body =
+        match available deadline with
+        | Ok () -> post.send ~deadline ~url ~headers ~body
+        | Error reason ->
+          stopped := reason;
+          Error (Unsent "the original connection or deadline is no longer current" : send_error)
+      in
+      let* () = available deadline in
+      (match resume ~post:{ post with send } ~forms:true ~input_responses pending with
+       | Ok step -> advance step
+       | Error (Continuation_consumed | Continuation_failed _) ->
+         Error (if Monotonic_deadline.passed deadline then Input.Expired else !stopped))
+  in
+  match start ~post ~forms:true ~catalog_authority client ~name ~arguments with
+  | Error error -> Error (Initial_failure error)
+  | Ok step -> Result.map_error (fun reason -> Interrupted reason) (advance step)

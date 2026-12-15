@@ -2367,6 +2367,50 @@ let batch_wake ~schedule_id ~occurrence_id : Keeper_event_queue.stimulus =
   }
 ;;
 
+let test_cancel_disputed_wake () =
+  with_workspace @@ fun config ->
+  let module P = Keeper_event_queue_persistence in
+  let base_path = config.Workspace_utils.base_path in
+  let keeper_name = "schedule-keeper" and sibling = "another-keeper" in
+  let require = function Ok x -> x | Error detail -> fail detail in
+  let schedule_id = "mixed" in
+  ignore (create_named_keeper_wake_schedule ~recurrence:(Schedule_domain.Interval {interval_sec=60})
+      config ~schedule_id ~keeper_name : Schedule_domain.schedule_request);
+  let put owner schedule_id occurrence_id =
+    ignore (require (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:owner
+          (batch_wake ~schedule_id ~occurrence_id)))
+  in
+  put keeper_name schedule_id "held";
+  put keeper_name schedule_id "live";
+  put sibling schedule_id "forwarded";
+  put keeper_name "unrelated" "independent";
+  let receipt = Keeper_reaction_ledger.For_testing.schedule_occurrence_receipt_path
+      ~base_path ~keeper_name ~occurrence_id:"held" in
+  mkdir_p (Filename.dirname receipt);
+  write_file receipt "{";
+  let cancel schedule_ids = Keeper_registry_event_queue.cancel_scheduled_wakes_result
+      ~base_path keeper_name ~applied_at:204. ~schedule_ids ~reason:"withdraw" in
+  check int "an unrelated withdrawal can commit" 1 (require (cancel ["unrelated"]));
+  let snapshots () =
+    List.map (fun keeper_name -> P.load_state_result ~base_path ~keeper_name |> require)
+      [keeper_name; sibling] in
+  let before = snapshots () in
+  check bool "the damaged occurrence blocks the batch" true (Result.is_error (cancel [schedule_id]));
+  check bool "no other occurrence was cancelled first" true (before = snapshots ());
+  let public () = Schedule_service.cancel config ~authority:Schedule_store.Operator_authority
+      ~schedule_id ~cancelled_by:(human "operator") ~reason:"end schedule"
+      ~withdraw_queued_wakes:(Keeper_schedule_cancel_withdrawal.run config) in
+  check bool "the public cancellation cannot commit" true (Result.is_error (public ()));
+  check bool "every owner was checked before withdrawal" true (before = snapshots ());
+  Sys.remove receipt;
+  (match public () with
+   | Ok _ -> ()
+   | Error error -> fail (Schedule_service.service_error_to_string error));
+  List.iter (fun state ->
+    check int "every owner withdrew after repair" 0
+      (List.length (Keeper_event_queue_state.pending_selections state))) (snapshots ())
+;;
+
 (* The same two wakes can be withdrawn before or after the dispatch check. *)
 let with_two_schedule_wakes test =
   with_workspace
@@ -6318,6 +6362,8 @@ let () =
             test_a_receipt_of_another_producer_under_the_schedule_id_does_not_stop_the_write
         ; test_case "routed schedule carries occurrence destination to Keeper" `Quick
             test_routed_schedule_carries_occurrence_destination_to_keeper
+        ; test_case "a held firing prevents partial withdrawal before repair" `Quick
+            test_cancel_disputed_wake
         ; test_case "a retired duplicate does not hold the next interval" `Quick
             (test_retired_duplicate_at_the_schedule_boundary ~routed:false)
         ; test_case "a retired duplicate does not block supersession" `Quick

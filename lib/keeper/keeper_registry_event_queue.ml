@@ -938,7 +938,14 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
   match P.delivery_view_result ~base_path ~keeper_name:name ~order:`Queue with
   | Error _ as error -> error
   | Ok view ->
-    let selections = P.outstanding view in
+    (* A known dispute must stop this request before any of its other
+       occurrences are withdrawn. Each later write still checks the
+       selected revision under its own transaction lock. *)
+    let open Result.Syntax in
+    let* () = match List.find_opt (fun ((s : Keeper_event_queue_state.pending_selection), _) ->
+        matching s.source) view.held with
+      | Some (_, detail) -> Error detail
+      | None -> Ok () in
     let cancelled =
       List.filter_map
         (fun (selection : Keeper_event_queue_state.pending_selection) ->
@@ -964,7 +971,7 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
                ; reason
                }
            else None)
-        selections
+        view.deliverable
     in
     List.fold_left
       (fun acc cancellation ->

@@ -39,7 +39,11 @@ let inspect ~base_path ~schedule_id ~check keeper_name =
   in
   if transfer_pending
   then Error (Store.Keeper_transfer_pending { check; keeper_name })
-  else Ok (Persistence.outstanding view)
+  else
+    match List.find_opt (fun ((s : State.pending_selection), _) ->
+      matches schedule_id s.source) view.held with
+    | Some (_, detail) -> Error (Store.Keeper_queue_unreadable { check; keeper_name; detail })
+    | None -> Ok view.deliverable
 ;;
 
 let run config (request : Schedule_domain.schedule_request)

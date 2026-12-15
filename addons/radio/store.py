@@ -3307,9 +3307,9 @@ class RadioStore:
             params,
         )
 
-    def panel_recap(self, channel: str, start: int, end: int) -> dict | None:
+    def panel_recap(self, channel: str, start: int, end: int, *, airtime_key: str | None = None) -> dict | None:
         """Summarize the channel's aired exchanges, even after many intervening spots."""
-        rows = self.panel_turns(channel, start, end)
+        rows = self.panel_turns(channel, start, end, airtime_key=airtime_key)
         questions = queued = started = expired = declined = 0
         interrupted_questions = interrupted_answers = 0
         exchange = None

@@ -96,6 +96,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
             self.now += 5
 
+    async def test_relief_discussion_does_not_inherit_a_replaced_show_in_the_same_slot(self):
+        config = STATION.replace("[participants]", '[participants]\nstandby_hosts = ["relief-e"]')
+        self.cfg.write_text(config)
+        self.cfg_live.reload_strict()
+        speech, _, answer = await self.aired_panel_pair(implicit=True)
+        before = await self.call("relief-e", "radio_status", channel="main", discussion=True)
+        self.assertEqual(before["channel"]["panel_thread"][-1]["text"], answer)
+
+        self.cfg.write_text(config.replace("All-Day Main", "Replacement"))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+        ch = self.cfg_live.station.channel("main")
+        self.assertFalse(self.air.thread_current(speech["thread_id"], ch, self.now))
+        for speaker in ("relief-e", "host-a"):
+            current = await self.call(speaker, "radio_status", channel="main", discussion=True)
+            self.assertEqual(current["channel"]["show"]["title"], "Replacement")
+            self.assertEqual(current["channel"]["panel_thread"], [])
+            self.assertIsNone(current["channel"]["panel_opening"])
+            self.assertIsNone(current["channel"]["panel_recap"])
+
     async def aired_panel_pair(self, *, implicit=False, finish=True):
         words = "영화에서 어떤 소리가 더 오래 남았나요?"
         speech = dict(channel="main", consent=True, delivery="ad_lib", ask_guest="guest-c",

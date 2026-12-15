@@ -350,6 +350,13 @@ let before_request previous check =
   | Some why -> Some why
   | None -> check ()
 
+(** val question_guard :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option **)
+
+let question_guard same sealed = function
+| Some live -> if same sealed live then None else Some Stale
+| None -> Some Revoked
+
 (** val next_grace : int -> int -> int **)
 
 let next_grace prior elapsed =

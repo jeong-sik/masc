@@ -121,6 +121,9 @@ val model_admission : bool -> bool -> bool -> admission
 
 val before_request : 'a1 option -> (unit -> 'a1 option) -> 'a1 option
 
+val question_guard :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option
+
 val next_grace : int -> int -> int
 
 type journal_gate =

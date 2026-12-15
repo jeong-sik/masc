@@ -8353,7 +8353,7 @@ function withPromos(remaining = 78, extra = {}) {
   return data;
 }
 
-test("a new speech-only offer preserves audible Auto playback on the same original", async t => {
+test("new fallback offers preserve audible Auto playback on the same original", async t => {
   for (const provider of ["spotify", "soundcloud"]) {
     const r = provider === "spotify" ? deferredSpotify() : soundCloudSetup();
     t.after(() => r.radio.stop());
@@ -8375,20 +8375,26 @@ test("a new speech-only offer preserves audible Auto playback on the same origin
     const before = events.slice();
     assert.ok(before.some(([event]) => event === "play"));
     const offer = { station_fallback: null, station_promos: withPromos().playing.station_promos };
-    r.advance(1);
-    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 3, ...offer } });
-    await flush();
-    assert.deepEqual(events, before, provider);
-    assert.equal(r.audio.plays.length, 0, provider);
+    let elapsed = 2;
+    // A station can enable alternatives with an empty pool, later offer a
+    // recording and finally allow only speech. The original still works.
+    for (const change of [{ station_fallback: null }, { station_fallback: ordinary().playing.station_fallback }, offer]) {
+      r.advance(1);
+      elapsed += 1;
+      r.radio.sync({ ...song, playing: { ...song.playing, elapsed, ...change } });
+      await flush();
+      assert.deepEqual(events, before, provider);
+      assert.equal(r.audio.plays.length, 0, provider);
+    }
     // The relay carries the original and the clock without offering any files.
     r.advance(1);
-    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: 4 } });
+    r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: elapsed + 1 } });
     await flush();
     assert.deepEqual(events, before, provider);
     assert.equal(r.audio.plays.length, 0, provider);
     const other = provider === "spotify" ? spotify("B") : soundCloud("second");
     r.advance(1);
-    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 5, track: other.playing.track, ...offer } });
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: elapsed + 2, track: other.playing.track, ...offer } });
     await flush();
     assert.ok(events.some(([event]) => event === "pause"), provider);
     assert.equal(r.audio.plays.length, 1, provider);

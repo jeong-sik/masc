@@ -25,7 +25,7 @@ val outcome_kind_to_string : outcome_kind -> string
     [`Skipped] maps to ["receipt_skipped"] (OCaml refinement of [Ro_done]
     for [Act_phase_gate_skip]); [`Error] maps to ["receipt_failed"]
     ([Ro_failed]). *)
-val outcome_kind_to_tla_receipt : outcome_kind -> string
+val outcome_kind_to_receipt_tag : outcome_kind -> string
 
 type error_kind = private Error_kind of string
 

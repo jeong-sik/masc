@@ -51,7 +51,9 @@ type _ turn_state =
 
 val cancel_reason_label : cancel_reason -> string
 val failure_reason_label : failure_reason -> string
-val to_tla_symbol : _ turn_state -> string
+val state_symbol : _ turn_state -> string
+(** Stable phase name used in audits and metrics. *)
+
 val turn_state_label : _ turn_state -> string
 
 val pp_failure_reason : Format.formatter -> failure_reason -> unit
@@ -92,7 +94,7 @@ type transition_context = {
     [stop_signaled] state carried by [proofs/turn_fsm/TurnFsmLaws.v]. *)
 
 type any_state = Any : _ turn_state -> any_state
-val any_state_tla_symbol : any_state -> string
+val any_state_symbol : any_state -> string
 
 type transition_violation = {
   from_state : any_state;
@@ -119,11 +121,6 @@ val assert_transition_allowed :
   to_state:_ turn_state ->
   unit ->
   (transition_action, transition_violation) result
-
-val all_symbols : string list
-val active_symbols : string list
-val terminal_symbols : string list
-val idle_symbols : string list
 
 val is_active : _ turn_state -> bool
 val is_terminal : _ turn_state -> bool

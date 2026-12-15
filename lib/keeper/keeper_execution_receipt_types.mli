@@ -2,7 +2,7 @@ type outcome_kind =
     Keeper_execution_receipt_outcome_kind.outcome_kind
 val outcome_kind_to_string :
   Keeper_execution_receipt_outcome_kind.outcome_kind -> string
-val outcome_kind_to_tla_receipt :
+val outcome_kind_to_receipt_tag :
   Keeper_execution_receipt_outcome_kind.outcome_kind -> string
 type error_kind = Error_kind of string
 val error_kind_of_string : string -> error_kind

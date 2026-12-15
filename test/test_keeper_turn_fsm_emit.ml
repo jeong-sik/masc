@@ -70,7 +70,7 @@ let test_rejected_transition_preserves_phase_dwell () =
     let turn_id = 13457 in
     let emit ~prev state = F.emit_transition ~keeper_name ~turn_id ~prev state in
     let reject ~prev state =
-      let from_label = F.to_tla_symbol prev and to_label = F.to_tla_symbol state in
+      let from_label = F.state_symbol prev and to_label = F.state_symbol state in
       let stage = from_label ^ "->" ^ to_label in
       let before = read_fsm_guard_count ~stage in
       let detail =

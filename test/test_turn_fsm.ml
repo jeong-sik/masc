@@ -42,7 +42,7 @@ let check_action ?ctx expected ~from_state ~to_state =
       (F.turn_state_label to_state)
 ;;
 
-let test_transition_actions_cover_tla_next () =
+let test_transition_actions () =
   check_action F.StartTurn ~from_state:F.Idle ~to_state:F.Phase_gating;
   check_action F.PhaseGateSkip ~from_state:F.Phase_gating ~to_state:F.Done;
   check_action F.PhaseGateOk ~from_state:F.Phase_gating ~to_state:F.Runtime_routing;
@@ -115,11 +115,11 @@ let test_invalid_transition_rejected () =
     Alcotest.(check string)
       "invalid edge from state"
       "idle"
-      (F.any_state_tla_symbol violation.from_state);
+      (F.any_state_symbol violation.from_state);
     Alcotest.(check string)
       "invalid edge to state"
       "done"
-      (F.any_state_tla_symbol violation.to_state)
+      (F.any_state_symbol violation.to_state)
   | Ok action ->
     Alcotest.failf
       "Idle -> Done unexpectedly classified as %s"
@@ -472,12 +472,12 @@ let test_exhaustive_1445_matrix_and_laws_parity () =
                  | Error v, None ->
                    Alcotest.(check string)
                      "violation from_state"
-                     (F.to_tla_symbol from_state)
-                     (F.any_state_tla_symbol v.from_state);
+                     (F.state_symbol from_state)
+                     (F.any_state_symbol v.from_state);
                    Alcotest.(check string)
                      "violation to_state"
-                     (F.to_tla_symbol to_state)
-                     (F.any_state_tla_symbol v.to_state)
+                     (F.state_symbol to_state)
+                     (F.any_state_symbol v.to_state)
                  | Ok _, None | Error _, Some _ ->
                    Alcotest.fail "assert_transition_allowed disagreed with classify_transition")
               all_observable_states)
@@ -624,35 +624,16 @@ let test_failure_payload_invariance_on_terminal_stutter_and_failures () =
 ;;
 
 let test_state_predicates_partition_and_symbol_sets () =
-  Alcotest.(check (list string)) "idle_symbols" [ "idle" ] F.idle_symbols;
-  Alcotest.(check (list string))
-    "active_symbols"
-    [ "phase_gating"
-    ; "runtime_routing"
-    ; "awaiting_provider"
-    ; "streaming"
-    ; "awaiting_tool"
-    ; "completing"
-    ]
-    F.active_symbols;
-  Alcotest.(check (list string))
-    "terminal_symbols"
-    [ "done"; "failed"; "cancelled" ]
-    F.terminal_symbols;
-  Alcotest.(check (list string))
-    "all_symbols"
-    [ "idle"
-    ; "phase_gating"
-    ; "runtime_routing"
-    ; "awaiting_provider"
-    ; "streaming"
-    ; "awaiting_tool"
-    ; "completing"
-    ; "done"
-    ; "failed"
-    ; "cancelled"
-    ]
-    F.all_symbols;
+  let states : F.any_state list =
+    [ F.Any F.Idle; F.Any F.Phase_gating; F.Any F.Runtime_routing
+    ; F.Any F.Awaiting_provider; F.Any F.Streaming; F.Any F.Awaiting_tool_result
+    ; F.Any F.Completing; F.Any F.Done; F.Any (F.Failed (F.Failure_runtime_error "detail"))
+    ; F.Any (F.Cancelled F.Cancelled_supervisor_stop) ]
+  in
+  Alcotest.(check (list string)) "audit names omit failure details"
+    [ "idle"; "phase_gating"; "runtime_routing"; "awaiting_provider"; "streaming"
+    ; "awaiting_tool"; "completing"; "done"; "failed"; "cancelled" ]
+    (List.map F.any_state_symbol states);
   let expected_classes : (F.any_state * (bool * bool * bool)) list =
     [ F.Any F.Idle, (true, false, false)
     ; F.Any F.Phase_gating, (false, true, false)
@@ -689,7 +670,7 @@ let () =
   Alcotest.run "turn_fsm"
     [ "turn transitions",
       [ Alcotest.test_case "turn_state covers every variant" `Quick test_turn_state_labels_cover_every_variant
-      ; Alcotest.test_case "transition actions cover TLA Next" `Quick test_transition_actions_cover_tla_next
+      ; Alcotest.test_case "actions emitted by turn transitions" `Quick test_transition_actions
       ; Alcotest.test_case "invalid transition rejected" `Quick test_invalid_transition_rejected
       ; Alcotest.test_case "stop_signaled blocks forward transitions" `Quick test_stop_signaled_blocks_forward_transitions
       ; Alcotest.test_case "omitted stop context classifies same state as stop" `Quick test_omitted_stop_context_classifies_same_state_as_stop

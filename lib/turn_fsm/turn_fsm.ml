@@ -48,7 +48,7 @@ type _ turn_state =
   | Failed : failure_reason -> [`Failed] turn_state
   | Cancelled : cancel_reason -> [`Cancelled] turn_state
 
-let to_tla_symbol : type a. a turn_state -> string = function
+let state_symbol : type a. a turn_state -> string = function
   | Idle -> "idle"
   | Phase_gating -> "phase_gating"
   | Runtime_routing -> "runtime_routing"
@@ -62,7 +62,7 @@ let to_tla_symbol : type a. a turn_state -> string = function
 
 type any_state = Any : _ turn_state -> any_state
 
-let any_state_tla_symbol (Any s) = to_tla_symbol s
+let any_state_symbol (Any s) = state_symbol s
 
 module Laws = Turn_fsm_laws
 
@@ -95,57 +95,6 @@ let is_active state = Laws.is_active (state_to_laws state)
 let is_terminal state = Laws.is_terminal (state_to_laws state)
 let is_idle state = Laws.is_idle (state_to_laws state)
 
-let canonical_state_shapes : any_state list =
-  [ Any Idle
-  ; Any Phase_gating
-  ; Any Runtime_routing
-  ; Any Awaiting_provider
-  ; Any Streaming
-  ; Any Awaiting_tool_result
-  ; Any Completing
-  ; Any Done
-  ; Any (Failed (Failure_runtime_error ""))
-  ; Any (Cancelled Cancelled_supervisor_stop)
-  ]
-
-let all_symbols = List.map any_state_tla_symbol canonical_state_shapes
-
-let active_symbols =
-  List.filter_map
-    (fun (Any s) -> if is_active s then Some (to_tla_symbol s) else None)
-    canonical_state_shapes
-
-let terminal_symbols =
-  List.filter_map
-    (fun (Any s) -> if is_terminal s then Some (to_tla_symbol s) else None)
-    canonical_state_shapes
-
-let idle_symbols =
-  List.filter_map
-    (fun (Any s) -> if is_idle s then Some (to_tla_symbol s) else None)
-    canonical_state_shapes
-
-(* Verify once at module load that [canonical_state_shapes] produces 10 distinct
-   symbols cleanly partitioned by [Turn_fsm_laws] into idle / active / terminal
-   with zero overlap and zero unclassified shapes. *)
-let () =
-  assert (List.length all_symbols = 10);
-  assert (List.length (List.sort_uniq String.compare all_symbols) = 10);
-  assert (
-    List.length idle_symbols
-    + List.length active_symbols
-    + List.length terminal_symbols
-    = List.length all_symbols);
-  List.iter
-    (fun (Any s) ->
-      let count =
-        (if is_idle s then 1 else 0)
-        + (if is_active s then 1 else 0)
-        + (if is_terminal s then 1 else 0)
-      in
-      assert (count = 1))
-    canonical_state_shapes
-
 let cancel_reason_label = function
   | Cancelled_supervisor_stop -> "supervisor_stop"
   | Cancelled_external -> "external_cancel"
@@ -161,17 +110,17 @@ let failure_reason_label = function
 
 let turn_state_label : type a. a turn_state -> string = function
   | Failed reason ->
-      to_tla_symbol (Failed reason) ^ ":" ^ failure_reason_label reason
+      state_symbol (Failed reason) ^ ":" ^ failure_reason_label reason
   | Cancelled reason ->
-      to_tla_symbol (Cancelled reason) ^ ":" ^ cancel_reason_label reason
-  | Idle -> to_tla_symbol Idle
-  | Phase_gating -> to_tla_symbol Phase_gating
-  | Runtime_routing -> to_tla_symbol Runtime_routing
-  | Awaiting_provider -> to_tla_symbol Awaiting_provider
-  | Streaming -> to_tla_symbol Streaming
-  | Awaiting_tool_result -> to_tla_symbol Awaiting_tool_result
-  | Completing -> to_tla_symbol Completing
-  | Done -> to_tla_symbol Done
+      state_symbol (Cancelled reason) ^ ":" ^ cancel_reason_label reason
+  | Idle -> state_symbol Idle
+  | Phase_gating -> state_symbol Phase_gating
+  | Runtime_routing -> state_symbol Runtime_routing
+  | Awaiting_provider -> state_symbol Awaiting_provider
+  | Streaming -> state_symbol Streaming
+  | Awaiting_tool_result -> state_symbol Awaiting_tool_result
+  | Completing -> state_symbol Completing
+  | Done -> state_symbol Done
 
 let pp_failure_reason fmt = function
   | Failure_runtime_unavailable { base; resolved } ->

@@ -24,14 +24,14 @@ let outcome_kind_to_string = function
   | `Cancelled -> "cancelled"
 ;;
 
-let outcome_kind_to_tla_receipt = function
+let outcome_kind_to_receipt_tag = function
   | `Ok -> "receipt_done"
   | `Skipped -> "receipt_skipped"
   | `Error -> "receipt_failed"
   | `Cancelled -> "receipt_cancelled"
 ;;
 
-let outcome_kind_of_tla_receipt = function
+let outcome_kind_of_receipt_tag = function
   | "receipt_done" -> Some `Ok
   | "receipt_skipped" -> Some `Skipped
   | "receipt_failed" -> Some `Error

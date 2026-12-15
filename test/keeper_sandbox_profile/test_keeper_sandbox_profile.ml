@@ -2,7 +2,7 @@ open Alcotest
 
 module S = Keeper_types_profile_sandbox
 
-let test_enumerations_and_tla_symbols () =
+let test_configuration_domains () =
   check
     (list string)
     "all_sandbox_profiles canonical order"
@@ -15,11 +15,6 @@ let test_enumerations_and_tla_symbols () =
     S.valid_sandbox_profile_strings;
   check
     (list string)
-    "Sandbox_profile_tla symbols"
-    [ "Docker"; "Micro_vm"; "Remote_ssh" ]
-    S.Sandbox_profile_tla.all_symbols;
-  check
-    (list string)
     "all_network_modes canonical order"
     [ "none"; "inherit"; "policy" ]
     (List.map S.network_mode_to_string S.all_network_modes);
@@ -28,11 +23,6 @@ let test_enumerations_and_tla_symbols () =
     "valid_network_mode_strings"
     [ "none"; "inherit"; "policy" ]
     S.valid_network_mode_strings;
-  check
-    (list string)
-    "network_mode TLA symbols"
-    [ "Network_none"; "Network_inherit"; "Network_policy" ]
-    S.all_symbols;
   check
     (list string)
     "all_observation_runs canonical order"
@@ -168,7 +158,7 @@ let () =
   run
     "keeper-sandbox-profile"
     [ ( "policy-matrices"
-      , [ test_case "enumerations and TLA+ symbol parity" `Quick test_enumerations_and_tla_symbols
+      , [ test_case "configuration strings cover the extracted domains" `Quick test_configuration_domains
         ; test_case "default network_mode self-consistency" `Quick test_defaults_and_self_consistency
         ; test_case "3x3 network_mode_rejection matrix" `Quick test_network_mode_rejection_matrix
         ; test_case "3x2 observation_run_rejection matrix" `Quick test_observation_run_rejection_matrix

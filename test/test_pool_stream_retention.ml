@@ -16,8 +16,14 @@ let refusal_body = {|{"error":"refused"}|}
 
 let start_server ~sw ~net =
   let listener = Eio.Net.listen ~sw ~backlog:8 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
-  let callback _ request _body =
+  let callback _ request body =
     match Cohttp.Request.resource request with
+    | "/framing" ->
+      let headers = Cohttp.Request.headers request in
+      let header key = Option.value (Cohttp.Header.get headers key) ~default:"absent" in
+      let data = Eio.Buf_read.(of_flow ~max_size:4096 body |> take_all) in
+      Cohttp_eio.Server.respond_string ~status:`OK
+        ~body:(String.concat "|" [ header "content-length"; header "transfer-encoding"; data ]) ()
     | "/refused" -> Cohttp_eio.Server.respond_string ~status:`Unauthorized ~body:refusal_body ()
     | _ -> Cohttp_eio.Server.respond_string ~status:`OK ~body:streamed_body ()
   in
@@ -42,6 +48,30 @@ let stream ~retention path =
         in
         Pool.shutdown pool;
         outcome, Buffer.contents chunks)))
+
+let test_bodyless_get_framing () =
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+      Eio.Switch.run (fun sw ->
+        let url = start_server ~sw ~net:env#net ^ "/framing" in
+        let pool = Pool.create ~sw ~env () in
+        let send ?headers ?body method_ =
+          match Pool.request pool ?headers ?body ~method_ ~url () with
+          | Ok response -> response.body
+          | Error err -> Alcotest.fail (Pool.request_error_to_string err)
+        in
+        Alcotest.(check string) "GET without a body" "absent|absent|" (send `GET);
+        Alcotest.(check string) "the caller can specify a length" "0|absent|"
+          (send ~headers:[ "Content-Length", "0" ] `GET);
+        Alcotest.(check string) "explicit payload keeps its length" "4|absent|data"
+          (send ~body:"data" `POST);
+        Alcotest.(check string) "a subsequent GET on the same connection" "absent|absent|" (send `GET);
+        Pool.shutdown pool)));
+  match stream ~retention:Pool.Keep_body "/framing" with
+  | Ok (Pool.Streamed { body; _ }), _ ->
+    Alcotest.(check string) "streaming GET without a body" "absent|absent|" body
+  | Ok (Pool.Buffered response), _ -> Alcotest.failf "refused with %d" response.status
+  | Error error, _ -> Alcotest.fail (Pool.request_error_to_string error)
 
 let test_keep_body_returns_the_whole_body () =
   match stream ~retention:Pool.Keep_body "/stream" with
@@ -143,7 +173,9 @@ let test_streaming_header_timeout_fires_and_closes_socket () =
 let () =
   Alcotest.run "Pool stream retention"
     [ "real HTTP/1",
-      [ Alcotest.test_case "Keep_body returns the whole body" `Quick
+      [ Alcotest.test_case "bodyless GET omits payload headers" `Quick
+          test_bodyless_get_framing
+      ; Alcotest.test_case "Keep_body returns the whole body" `Quick
           test_keep_body_returns_the_whole_body
       ; Alcotest.test_case "Discard_body hands every chunk on" `Quick
           test_discard_body_hands_every_chunk_on

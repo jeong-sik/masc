@@ -3447,6 +3447,99 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual(self.store.receipt_mismatches_pending(), 0)
         self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
 
+    async def test_receipt_mismatch_survives_the_gap_between_private_and_live_attempts(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
+        await self._question_during_music()
+
+        def invitation():
+            wake, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                     if s["kind"] == SignalKind.PANEL_ASK]
+            return wake
+
+        first = invitation()
+        with (patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
+              self.assertLogs("radio.store", level="WARNING") as logs):
+            for _ in range(MAX_SIGNAL_ATTEMPTS):
+                await deliver_signal(self.air, self.root, 8935, "radio", invitation())
+                self.now = self.store.db.execute(
+                    "SELECT next_attempt_at FROM signals WHERE id=?", (first["id"],)
+                ).fetchone()[0]
+            self.assertFalse(self.store.signal_pending(first["id"]))
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+            self.store.controller_attached()
+            await self.finish_current()
+            self.assertEqual(invitation()["id"], first["id"])
+            self.assertEqual(self.store.receipt_mismatches_pending(), 1)
+            await deliver_signal(self.air, self.root, 8935, "radio", invitation())
+        self.assertEqual(len(logs.records), 1)
+
+    def test_receipt_mismatch_keeps_paused_calls_when_another_wire_reports_a_problem(self):
+        def news(key):
+            return self.store.enqueue_signal(
+                binding="news", kind=SignalKind.NEWSROOM_BRIEF, payload={"channel": "main"},
+                dedup_key=key, coalesce_key="desk", restore_superseded=True, now=self.now,
+            )
+
+        def host_call():
+            return self.store.enqueue_signal(
+                binding="mic-host-a", kind=SignalKind.BREAK_DUE,
+                payload={"channel": "main", "host": "host-a", "reason": "station_fill"},
+                dedup_key="fill", now=self.now,
+            )
+
+        with self.assertLogs("radio.store", level="INFO") as logs:
+            host, earlier = host_call(), news("A")
+            self.store.note_receipt_mismatch(host)
+            self.store.note_receipt_mismatch(earlier)
+            self.store.retire_host_calls("main", "host-a", self.now)
+            latest = news("B")
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+            self.store.note_receipt_mismatch(latest)
+            self.assertEqual(self.store.receipt_mismatches_pending(), 1)
+            self.assertEqual((host_call(), news("A")), (host, earlier))
+            self.assertEqual(self.store.receipt_mismatches_pending(), 2)
+            for sig in (host, earlier):
+                self.store.note_receipt_mismatch(sig)
+                self.store.mark_signal_delivered(sig, "accepted", self.now)
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"] * 3 + ["INFO"] * 2)
+
+    async def _withdraw_while_waiting_for_receipt(self, *, matches):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        turn = await self._question_during_music()
+
+        def invitation():
+            wake, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                     if s["kind"] == SignalKind.PANEL_ASK]
+            return wake
+
+        async def delayed(_base, _port, station, wire, delivery, *_args, **_options):
+            await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+            if not matches:
+                raise patchbay_signal.ReceiptMismatch
+            return patchbay_signal.event_id(station, wire, delivery), False
+
+        with self.assertLogs("radio.store", level="INFO") as logs:
+            with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+                await deliver_signal(self.air, self.root, 8935, "radio", invitation())
+            self.assertEqual(self.store.receipt_mismatches_pending(), 1)
+            self.now += 3
+            with patch("worker.deliver", delayed):
+                await deliver_signal(self.air, self.root, 8935, "radio", invitation())
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+
+    async def test_late_correct_receipt_after_withdrawal_does_not_announce_recovery(self):
+        await self._withdraw_while_waiting_for_receipt(matches=True)
+
+    async def test_late_receipt_mismatch_after_withdrawal_is_not_pending(self):
+        await self._withdraw_while_waiting_for_receipt(matches=False)
+
     async def test_only_a_retained_foreign_id_is_a_receipt_mismatch(self):
         import patchbay_signal
 

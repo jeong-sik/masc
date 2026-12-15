@@ -598,6 +598,31 @@ its playback copy. It reuses the measured duration from the station database
 only for an identical recording. New audio needs a fresh measurement.
 A channel resumes its own recent rotation using actual play history.
 
+### Play a song once per station day
+
+Upgrade the worker, independent station process and public receiver together.
+After the upgrade set `one_play_per_day = true` in the external `[station]`
+table. Reload the configuration and check `radio_status.channel.one_play_per_day`.
+The default is false so existing stations can keep intentional repeats.
+
+The clock uses each channel's actual starts between local midnights in the
+station timezone. A queue entry or pending script also reserves its song.
+Cancellation before playback releases the reservation. A request cannot
+override the rule. Presenters can read `recently_played` in `radio_search`.
+Matching track IDs, declared recording groups and identical catalog artist
+and title credits (ASCII case insensitive) count together for scheduling.
+These exclusions confer no rights to substitute a different recording.
+Different spellings and translations need explicit links in `[[recordings]]`.
+
+When staging station originals, retain the source `original_sha256` in the
+version 2 approval document so different cuts of the same master share a turn.
+Existing approvals without that field can identify only the rendered file.
+The music portion must actually start. A cut during the spoken lead-in leaves
+the song eligible. If the music pool runs out, spoken notices remain available.
+During an outage the detached receiver uses spoken IDs because it has no
+access to live play history. Listener-selected services and live stage events
+are separate from channel scheduling.
+
 ### Plan the next season
 
 Optionally assign an existing newsroom member to each desk in the

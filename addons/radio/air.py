@@ -64,6 +64,7 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk
+from song_rotation import used_today
 from panel_mix import Backchannel, PanelMix
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
@@ -788,7 +789,8 @@ class AirEngine:
         reserved = self.scripts.reserved_tracks(channel, now)
         turn = self._host_turns.get(channel)
         if turn is not None and turn.preparing_track is not None:
-            reserved.update(self.scripts.recording_ids({turn.preparing_track}))
+            expand = self.scripts.song_ids if self.config.station.one_play_per_day else self.scripts.recording_ids
+            reserved.update(expand({turn.preparing_track}))
         return reserved
 
     def _buffer(self, channel: str) -> Standby:
@@ -2226,7 +2228,10 @@ class AirEngine:
                 return timed
         if not timed_only:
             for music in (after_notice, not after_notice):
-                clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred)
+                played = (used_today(self.store, st, reel, ch.id, now).originals
+                          if music and st.one_play_per_day else None)
+                clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
+                                   played=played)
                 if clip:
                     return clip
         return None
@@ -2283,7 +2288,7 @@ class AirEngine:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None
             self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(now, tz),
-                                           clip.rotation.end)
+                                           clip.rotation.end, original_sha256=clip.original_sha256)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
         if clip.music_after is not None:

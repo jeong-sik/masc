@@ -14,6 +14,7 @@ from models import (
 )
 from news_wire import selected_article
 from patchbay_signal import event_id
+from song_rotation import expand, used_today
 
 if TYPE_CHECKING:
     from sqlite3 import Row
@@ -379,7 +380,20 @@ class ScriptDesk:
             track = json.loads(row["copy_json"])["track_id"]
             if track and self._current(row, now):
                 result.add(track)
+        station = self.air.config.station
+        if station.one_play_per_day:
+            return set(used_today(self.store, station, self.air.breaks, channel, now, reserved=result).catalog)
         return self.recording_ids(result)
+
+    def song_ids(self, tracks: set[str]) -> set[str]:
+        # Distinct releases of the same song can have different durations.
+        # These exclusions cannot authorize swapping one recording for another.
+        return set(expand(self.store, self.air.config.station, tracks, set()).catalog)
+
+    def played_today(self, channel: str, track_id: str, now: float) -> bool:
+        station = self.air.config.station
+        return (station.one_play_per_day
+                and track_id in used_today(self.store, station, self.air.breaks, channel, now).catalog)
 
     def _news_reservation(self, item_id: str):
         return self.db.execute(
@@ -445,6 +459,8 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
+            if track and self.air.config.station.one_play_per_day:
+                self.check_unreserved(channel, track["id"], now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")
@@ -544,6 +560,8 @@ class ScriptDesk:
 
     def check_unreserved(self, channel: str, track_id: str, now: float):
         if track_id in self.reserved_tracks(channel, now):
+            if self.air.config.station.one_play_per_day:
+                raise ValueError("This song is reserved or has aired today on this channel. Choose a different song.")
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
 
     def check_request_available(self, channel: str, request_id: str, now: float):
@@ -610,6 +628,9 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
+        if (copy["track_id"] and row["state"] in (State.REVIEW, State.CHANGES)
+                and self.played_today(row["channel"], copy["track_id"], now)):
+            return "already_played_today"
         if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
             # Commit runs after inserting this voice inside the same transaction.
             current = self.store.current_segment(row["channel"])
@@ -760,6 +781,19 @@ class ScriptDesk:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
         row = self._queued(seg["id"])
+        # The operator may have enabled daily rotation while an introduction
+        # was waiting. Cancel the pair before announcing an unavailable song.
+        if self.air.config.station.one_play_per_day:
+            song = (self.store.song_for_intro(channel, seg["id"]) if seg["kind"] == SegmentKind.VOICE else None)
+            track_id = song[1] if song else seg["track_id"]
+            if track_id and self.played_today(channel, track_id, now):
+                if row:
+                    self._cancel_pair(row, "already_played_today", now)
+                else:
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    if song:
+                        self.store.finish_segment(song[0], SegmentStatus.CANCELLED, now)
+                return None
         if row is None:
             if (until is not None and seg["kind"] == SegmentKind.VOICE
                     and (song := self._late_live_song(seg, now, until))):

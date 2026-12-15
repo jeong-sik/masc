@@ -61,6 +61,7 @@ PACKAGE_FILES = (
     "search.py",
     "shift_log.py",
     "script_desk.py",
+    "song_rotation.py",
     "spot_mix.py",
     "spotify_bridge.py",
     "stage.py",

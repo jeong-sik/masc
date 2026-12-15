@@ -556,6 +556,8 @@ class Continuity:
         self.playing.pop(cid, None)
         candidates = [
             c for c in self.reserve.clips if c.filename not in unavailable
+            # The detached receiver cannot verify the station's live play log.
+            and (c.music_after is None or not self.station.get("one_play_per_day"))
             and c.rotation.eligible(cid, now, self.tz, c.duration)
             and (now + c.duration <= end or c.rotation.evergreen_notice)
         ]

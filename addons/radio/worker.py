@@ -814,12 +814,12 @@ class RadioWorker:
                 "queued_count": count if c.id == ch.id else self.air.queued_air_count(c, now),
             })
 
-        recently = self.store.recently_played_track_ids(ch.id, now=now)
+        recently = (self.air.scripts.reserved_tracks(ch.id, now) if st.one_play_per_day
+                    else self.store.recently_played_track_ids(ch.id, now=now))
         fresh = [
             keeper_track({**tr, "recently_played": False})
-            for tr in self.store.list_tracks(limit=24)
-            if tr["id"] not in recently
-        ][:8]
+            for tr in self.store.list_tracks(limit=8, exclude=recently)
+        ]
 
         extra_busy = self.air.busy_hosts(st, now, ch.id)
         if active_host:
@@ -889,6 +889,7 @@ class RadioWorker:
                 "active_host": active_host,
                 "adaptive_pre_break_seconds": ch_rt.get("adaptive_pre_break_seconds", float(st.pre_break_seconds)),
                 "script_delivery": st.script_delivery.value,
+                "one_play_per_day": st.one_play_per_day,
                 "active_shift": active_shift,
                 "next_break": self.air.next_break(ch, now),
                 "station_breaks_ready": calendar["ready"],
@@ -1826,9 +1827,14 @@ class RadioWorker:
                 st.channel(ch_id)  # Validate channel exists pre-effect
                 self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
                 mark_effect()
+
+                def rotation():
+                    return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()))
+
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
                     vault=self.hub.vault if src == "all" else None,
+                    rotation=rotation if st.one_play_per_day else None,
                 )
                 return {
                     "query": q,

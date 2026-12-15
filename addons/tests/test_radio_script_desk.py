@@ -97,6 +97,105 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         return [row["kind"] for row in self.store.due_signals(self.now, limit=50)
                 if row["kind"] in kinds and json.loads(row["payload_json"]).get("channel") == "main"]
 
+    def daily_rotation(self):
+        self.cfg.write_text(STATION.replace(
+            "[station]", "[station]\none_play_per_day = true\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+
+    async def test_daily_rotation_blocks_other_releases_until_local_midnight(self):
+        self.daily_rotation()
+        self.now = _kst_ts(1)
+        second = self.store.upsert_track(
+            track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+            artist=self.track["artist"], title=self.track["title"], seconds=183,
+        )
+        cover = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                         artist="바람", title=self.track["title"], seconds=181)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        await self.call("host-a", "radio_speak", **self.speech, rejected=True)
+        self.now = _kst_ts(16, 15)
+        await self.air.tick()
+        status = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+        self.assertEqual([t["id"] for t in status["suggested_tracks"]], [cover["id"]])
+        hit = await self.call("host-a", "radio_search", query=second["id"], channel="main")
+        self.assertTrue(hit["tracks"][0]["recently_played"])
+        await self.call("host-a", "radio_play", track_id=second["id"], rejected=True)
+        await self.call("host-a", "radio_speak", delivery="ad_lib", rejected=True, **self.speech)
+        await self.call("host-b", "radio_play", channel="cinema", track_id=second["id"])
+        self.assertEqual(self.store.current_segment("cinema")["track_id"], second["id"])
+        self.now = _kst_ts(23, 59) + 60
+        await self.air.tick()
+        await self.call("host-a", "radio_play", track_id=second["id"])
+        self.assertEqual(self.store.current_segment("main")["track_id"], second["id"])
+
+    async def test_daily_reservation_released_on_cancellation_not_approval(self):
+        self.daily_rotation()
+        ref = await self.draft()
+        await self.call("host-a", "radio_speak", **self.speech, rejected=True)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        new = await self.draft()
+        await self.review(EDITOR, **new, decision="approve")
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["track_id"], self.track["id"])
+
+    async def test_enabling_daily_rotation_retires_duplicate_intro_before_its_song(self):
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib")
+        intro, repeat = self.store.queued_segments("main")
+        self.daily_rotation()
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        for seg in (intro, repeat):
+            cancelled = self.store.get_segment(seg["id"])
+            self.assertEqual(cancelled["status"], "cancelled")
+            self.assertIsNone(cancelled["started_at"])
+
+    async def test_auto_dj_cannot_recycle_the_only_song_today(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\none_play_per_day = true", 1))
+        self.cfg_live.reload_strict()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(len(self.store.playlist("main", now=self.now)), 1)
+
+    async def test_daily_rotation_keeps_airtime_credits_across_catalog_and_clock_corrections(self):
+        self.daily_rotation()
+        played = self.track["id"]
+        alias = "JJJJJJJJJJJ"
+        translated = "apple:1440857781"
+        self.cfg.write_text(self.cfg.read_text() + f'\n[[recordings]]\ntracks = ["{alias}", "{translated}"]\n')
+        self.cfg_live.reload_strict()
+        await self.call("host-a", "radio_play", track_id=played)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.store.upsert_track(track_id=played, source=TrackSource.YOUTUBE,
+                                artist="새 표기", title="수정한 제목", seconds=181)
+        self.store.upsert_track(track_id=alias, source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=180)
+        self.store.upsert_track(track_id=translated, source=TrackSource.APPLE_MUSIC,
+                                artist="Sky", title="Distant sea", seconds=180)
+        self.now = _kst_ts(15, 55)
+        for tid in (played, alias, translated):
+            self.assertTrue(self.air.scripts.played_today("main", tid, self.now))
+        # Exclusion cannot grant permission to substitute this recording.
+        self.assertEqual(self.air.scripts.recording_ids({played}), {played})
+
+    async def test_daily_rotation_filters_before_the_catalog_page_and_search_limit(self):
+        self.daily_rotation()
+        fresh = self.store.upsert_track(track_id="KKKKKKKKKKK", source=TrackSource.YOUTUBE,
+                                         artist="바람", title="먼 바다", seconds=181, now=1)
+        for index in range(32):
+            self.store.upsert_track(track_id=f"release{index:04}", source=TrackSource.YOUTUBE,
+                                    artist="하늘", title="먼 바다", seconds=181, now=index + 2)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        result = await self.call("host-a", "radio_search", channel="main", query="먼 바다", source="catalog", limit=1)
+        self.assertEqual([t["id"] for t in result["tracks"]], [fresh["id"]])
+        status = await self.call("host-a", "radio_status", channel="main")
+        self.assertEqual([t["id"] for t in status["channel"]["suggested_tracks"]], [fresh["id"]])
+
     async def test_presenter_sees_the_pending_revision_separately_from_playable_audio(self):
         await self.air.tick()
         ref = await self.draft()

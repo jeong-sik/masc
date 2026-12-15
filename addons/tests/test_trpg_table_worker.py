@@ -31,7 +31,7 @@ DEADLINE_SECONDS = 20
 
 class Worker:
     def __init__(self, state: Path, server: Path = SERVER):
-        self.process = subprocess.Popen([sys.executable, str(server), "--state", str(state)],
+        self.process = subprocess.Popen([sys.executable, str(server), "--state-dir", str(state)],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         text=True, env={**os.environ, "PYTHONPATH": str(PACKAGE.parent)})
         self.watchdog = threading.Timer(DEADLINE_SECONDS, self.process.kill)

@@ -1,10 +1,12 @@
 """The TRPG table worker.
 
-The host runs this over stdio: MCP tools in, structured content out. The
+The host runs this as a host process over stdio: MCP tools in, structured
+content out, and the state directory the host names for this installation. The
 worker asks the host for each narration (`lane_host_requests`) and consumes
 each answer (`lane_host_result`). Every decision is in flow, every row in
 projection, and every fact in the log under the persistent state directory,
-so a restarted worker on the same volume carries on where the last stopped."""
+so a restarted worker on the same state directory carries on where the last
+stopped."""
 from __future__ import annotations
 
 import argparse
@@ -219,11 +221,11 @@ def result_of(lines: tuple[e.Event, ...]) -> dict[str, object]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
     options = parser.parse_args()
     manifest = tomllib.loads((HERE / "lane.toml").read_text(encoding="utf-8"))
     resources = cast(dict[str, object], manifest["resources"])
-    worker = Worker(options.state, Prompts((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
+    worker = Worker(options.state_dir, Prompts((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
                     cast(int, resources["max_reply_bytes"]))
     for line in sys.stdin.buffer:
         request_id = None

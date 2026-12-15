@@ -137,8 +137,8 @@ val restart_refusal_to_string : restart_refusal -> string
     names is refused: its rows would look like the new run's own work. *)
 val restart : t -> run_id:Line.Run_id.t -> (restart, restart_refusal) result
 
-(** A guest's [received] row named this thread (§3.1). A direct message
-    joins no thread. *)
+(** A guest's [received] row named this thread (§3.1). A DM joins no thread.
+    The Messages tab shares DM history but uses channel thread routing. *)
 val joined_thread : t -> team_id:string -> channel_id:string -> root_ts:string -> bool
 
 (** Every message, in received order. *)

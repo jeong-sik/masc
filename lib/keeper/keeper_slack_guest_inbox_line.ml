@@ -44,6 +44,10 @@ type sender =
   ; user_id : Authz_types.Slack_user_id.t
   }
 
+type dm_thread =
+  | Direct_reply of Ts.t
+  | Messages_tab of Ts.t
+
 type received =
   { event_id : Event_id.t
   ; app : Slack_app.t
@@ -52,6 +56,7 @@ type received =
   ; grant_id : Authz_types.Slack_guest_grant_id.t
   ; text : string
   ; ts : Ts.t
+  ; dm_thread : dm_thread option
   }
 
 module Before_answer_cause = struct

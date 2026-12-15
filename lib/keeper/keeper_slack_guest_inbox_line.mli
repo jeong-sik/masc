@@ -54,6 +54,10 @@ type sender =
   ; user_id : Authz_types.Slack_user_id.t
   }
 
+type dm_thread =
+  | Direct_reply of Ts.t
+  | Messages_tab of Ts.t
+
 (** A guest's message as the gateway admitted it. *)
 type received =
   { event_id : Event_id.t
@@ -65,6 +69,8 @@ type received =
             and does not trust it. *)
   ; text : string  (** [""] for a message that only carries a file. *)
   ; ts : Ts.t
+  ; dm_thread : dm_thread option
+        (** A reply in a direct message uses this root without splitting the DM history. *)
   }
 
 (** Why an executor stopped a claimed message before [answering]. The inbox

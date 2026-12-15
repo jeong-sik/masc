@@ -227,11 +227,14 @@ let add t (received : Line.received) state =
   let key = received.conversation in
   let entry = { received; state; order = t.next_order } in
   let waiting = Option.value (Key_map.find_opt key t.unfinished) ~default:[] in
+  let join root_ts =
+    Joined_set.add { team_id = key.team_id; channel_id = key.channel_id; root_ts } t.joined
+  in
   let joined =
-    match key.thread with
-    | Conversation.Thread root_ts ->
-      Joined_set.add { team_id = key.team_id; channel_id = key.channel_id; root_ts } t.joined
-    | Conversation.Direct_message -> t.joined
+    match key.thread, received.dm_thread with
+    | Conversation.Thread root_ts, _ -> join root_ts
+    | Conversation.Direct_message, Some (Line.Messages_tab root) -> join (Line.Ts.to_string root)
+    | Conversation.Direct_message, (None | Some (Line.Direct_reply _)) -> t.joined
   in
   { t with
     entries = Event_map.add received.event_id entry t.entries

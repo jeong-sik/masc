@@ -90,6 +90,10 @@ let received_to_yojson (r : received) =
   ; "text", `String r.text
   ; "ts", `String (Ts.to_string r.ts)
   ]
+  @ (match r.dm_thread with
+     | None -> []
+     | Some (Direct_reply root) -> [ "dm_thread_ts", `String (Ts.to_string root) ]
+     | Some (Messages_tab root) -> [ "messages_thread_ts", `String (Ts.to_string root) ])
 ;;
 
 let members line =
@@ -186,14 +190,14 @@ let decode_authz_id ~kind ~field of_string value =
 let decode_received members =
   let kind = Received_kind in
   match members with
-  | [ ("event_id", `String event_id)
-    ; ("app", app)
-    ; ("conversation", conversation)
-    ; ("sender", `Assoc [ ("team_id", `String team_id); ("user_id", `String user_id) ])
-    ; ("grant_id", `String grant_id)
-    ; ("text", `String text)
-    ; ("ts", `String ts)
-    ] ->
+  | ("event_id", `String event_id)
+    :: ("app", app)
+    :: ("conversation", conversation)
+    :: ("sender", `Assoc [ ("team_id", `String team_id); ("user_id", `String user_id) ])
+    :: ("grant_id", `String grant_id)
+    :: ("text", `String text)
+    :: ("ts", `String ts)
+    :: rest ->
     let* event_id = decode_field ~kind ~field:"event_id" Event_id.of_string event_id in
     let* app = decode_app ~kind app in
     let* conversation = decode_conversation ~kind conversation in
@@ -211,7 +215,18 @@ let decode_received members =
         grant_id
     in
     let* ts = decode_field ~kind ~field:"ts" Ts.of_string ts in
-    Ok (Received { event_id; app; conversation; sender = { team_id; user_id }; grant_id; text; ts })
+    let* dm_thread =
+      match conversation.thread, rest with
+      | _, [] -> Ok None
+      | Conversation.Direct_message, [ ("dm_thread_ts", `String root) ] ->
+        let* root = decode_field ~kind ~field:"dm_thread_ts" Ts.of_string root in
+        Ok (Some (Direct_reply root))
+      | Conversation.Direct_message, [ ("messages_thread_ts", `String root) ] ->
+        let* root = decode_field ~kind ~field:"messages_thread_ts" Ts.of_string root in
+        Ok (Some (Messages_tab root))
+      | (Conversation.Thread _ | Conversation.Direct_message), _ -> Error (Bad_shape kind)
+    in
+    Ok (Received { event_id; app; conversation; sender = { team_id; user_id }; grant_id; text; ts; dm_thread })
   | (_ : (string * Yojson.Safe.t) list) -> Error (Bad_shape kind)
 ;;
 

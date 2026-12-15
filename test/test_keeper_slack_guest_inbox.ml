@@ -47,7 +47,7 @@ let authz label of_string value =
 ;;
 
 (* Message [n] in [conversation]; its own [ts] is unique per [n]. *)
-let message ?(text = "hello") ?(app = Slack_app.Shared) conversation n : Line.received =
+let message ?dm_thread ?(text = "hello") ?(app = Slack_app.Shared) conversation n : Line.received =
   { event_id = event n
   ; app
   ; conversation
@@ -58,6 +58,7 @@ let message ?(text = "hello") ?(app = Slack_app.Shared) conversation n : Line.re
   ; grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-1"
   ; text
   ; ts = ts (Printf.sprintf "1700000000.%06d" n)
+  ; dm_thread
   }
 ;;
 
@@ -177,6 +178,8 @@ let every_kind_of_row =
   let id = event 1 in
   [ Line.Received (message (thread_key "1700000000.000001") 1)
   ; Line.Received (message ~app:(Slack_app.Keeper_app { keeper_name = engine_name }) (dm_key "D0001") 1)
+  ; Line.Received (message ~dm_thread:(Line.Direct_reply (ts "1700000000.000001")) (dm_key "D0001") 2)
+  ; Line.Received (message ~dm_thread:(Line.Messages_tab (ts "1700000000.000001")) (dm_key "D0001") 3)
   ; Line.Claimed { event_id = id; run_id = old_run }
   ; Line.Released { event_id = id; reason = Line.Before_answer_cause.Account_busy }
   ; Line.Acting { event_id = id }

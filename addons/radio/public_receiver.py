@@ -61,7 +61,20 @@ def _bridge_response(response):
     return _apply_security_headers(response)
 
 
-def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpeg: str | None = None):
+def _load_site() -> dict[str, bytes]:
+    """Keep a single complete receiver release through station reconnects."""
+    files = {}
+    for name, _ in STATIC_FILES.values():
+        if name not in files:
+            body = _read_static_safe(name)
+            if not body:
+                raise ValueError(f"Missing or empty receiver asset: {name}")
+            files[name] = body
+    return files
+
+
+def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpeg: str | None = None,
+                   serve_site: bool = False):
     public = urlsplit(origin)
     if (not public.hostname or public.username is not None or public.password is not None
             or public.scheme not in ("http", "https") or public.path not in ("", "/")
@@ -72,6 +85,14 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     if public.port is None:
         hosts.add(authority + (":443" if public.scheme == "https" else ":80"))
     upstream = f"http://127.0.0.1:{port}"
+    site = _load_site() if serve_site else {}
+
+    def site_response(asset, policies=()):
+        name, mime = asset
+        response = web.Response(body=site[name], headers={"Content-Type": mime, "X-Radio-Receiver": "site"})
+        for policy in policies:
+            response.headers.add("Content-Security-Policy", policy)
+        return response
 
     @web.middleware
     async def security_middleware(req: web.Request, handler):
@@ -282,15 +303,22 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                 exc.force_close()
                 raise exc
         snapshot = req.path in {"/station", "/on-air"} and req.method == "GET"
+        asset = STATIC_FILES.get(req.path) if site and req.method in {"GET", "HEAD"} else None
+        if asset and not asset[1].startswith("text/html"):
+            return site_response(asset)
         seq = next(observations)
         requested_at = clock() if snapshot and req.path == "/station" else None
-        timeout = ClientTimeout(total=2 if snapshot else None, sock_connect=1, sock_read=45)
+        timeout = ClientTimeout(total=2 if snapshot or asset else None, sock_connect=1, sock_read=45)
         response = None
         try:
             async with (snapshots if snapshot else relays).request(
                 req.method, URL(upstream + req.raw_path, encoded=True), data=body, headers=headers,
                 allow_redirects=False, timeout=timeout,
             ) as res:
+                # A live station sets the document policy for its music providers.
+                # Its content length, validators and encoding belong to a different page.
+                if asset and res.status == 200:
+                    return site_response(asset, res.headers.getall("Content-Security-Policy", []))
                 out = _response_headers(res.headers)
                 if (snapshot and req.path == "/station" and "ch" not in req.query
                         and 400 <= res.status < 500):
@@ -336,6 +364,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                 if req.transport:
                     req.transport.close()
                 return response
+            if asset:
+                return site_response(asset)
             return await when_disconnected(req, seq)
 
     app.router.add_route("*", "/{path:.*}", forward)
@@ -348,6 +378,8 @@ def main(argv=None):
     parser.add_argument("--public-port", type=int, required=True, help="Existing Radio public HTTP worker port")
     parser.add_argument("--listen-port", type=int, required=True, help="Separate loopback port for the public tunnel")
     parser.add_argument("--data-dir", type=Path, required=True, help="Owner-controlled station break library")
+    parser.add_argument("--serve-site", action="store_true",
+                        help="Serve this receiver's listener page and assets even while the station is online")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     args = parser.parse_args(argv)
     if args.listen_port == args.public_port or not 0 < args.listen_port < 65536:
@@ -355,7 +387,7 @@ def main(argv=None):
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     app = build_receiver(
-        origin=args.origin, port=args.public_port, data=args.data_dir, ffmpeg=args.ffmpeg,
+        origin=args.origin, port=args.public_port, data=args.data_dir, ffmpeg=args.ffmpeg, serve_site=args.serve_site,
     )
     web.run_app(app, host="127.0.0.1", port=args.listen_port, access_log=None, handler_cancellation=True)
 

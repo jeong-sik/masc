@@ -8418,11 +8418,13 @@ let test_patchbay_save_keeper_group_checks () =
       }|}
   in
   let harness = String.make 64 'b' in
-  let check ?(name = "page") ?(steps = [ "schema"; "render" ]) ?(harness = Some harness) () =
+  let check ?(name = "page") ?(steps = [ "schema"; "render" ]) ?(runner = Some "web-checker")
+      ?(harness = Some harness) () =
+    let optional = function Some v -> `String v | None -> `Null in
     `Assoc
       [ ("name", `String name)
-      ; ("image", `String "base")
-      ; ("harnessSha256", match harness with Some h -> `String h | None -> `Null)
+      ; ("runner", optional runner)
+      ; ("harnessSha256", optional harness)
       ; ("argv", `List [ `String "sh"; `String "harness/check.sh" ])
       ; ("steps", `List (List.map (fun s -> `String s) steps))
       ]
@@ -8441,19 +8443,18 @@ let test_patchbay_save_keeper_group_checks () =
       save_group_mut
     |> gql_member "data" |> gql_member "saveKeeperGroup"
   in
+  let optional_string = function `Null -> None | value -> Some (gql_string value) in
   let stored () =
     exec_ok ~config ~caller:admin
-      "{ patchbay { groups { id checks { name image harnessSha256 argv steps } } } }"
+      "{ patchbay { groups { id checks { name runner harnessSha256 argv steps } } } }"
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups"
     |> gql_list
     |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
     |> gql_member "checks" |> gql_list
     |> List.map (fun c ->
            ( gql_string (gql_member "name" c),
-             ( gql_string (gql_member "image" c),
-               ( (match gql_member "harnessSha256" c with
-                  | `Null -> None
-                  | digest -> Some (gql_string digest)),
+             ( optional_string (gql_member "runner" c),
+               ( optional_string (gql_member "harnessSha256" c),
                  ( List.map gql_string (gql_list (gql_member "argv" c)),
                    List.map gql_string (gql_list (gql_member "steps" c)) ) ) ) ))
   in
@@ -8461,19 +8462,22 @@ let test_patchbay_save_keeper_group_checks () =
     Alcotest.(
       list
         (pair string
-           (pair string (pair (option string) (pair (list string) (list string))))))
+           (pair (option string)
+              (pair (option string) (pair (list string) (list string))))))
   in
   let page =
-    ("page", ("base", (Some harness, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ]))))
+    ( "page",
+      ( Some "web-checker",
+        (Some harness, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ])) ) )
   in
-  let links = ("links", ("base", (None, ([ "sh"; "harness/check.sh" ], [ "links" ])))) in
+  let links = ("links", (None, (None, ([ "sh"; "harness/check.sh" ], [ "links" ])))) in
   let typename result = gql_string (gql_member "__typename" result) in
   Alcotest.(check string)
     "two definitions are accepted" "SaveKeeperGroupSuccess"
     (typename
-       (save (Some [ check (); check ~name:"links" ~steps:[ "links" ] ~harness:None () ])));
+       (save (Some [ check (); check ~name:"links" ~steps:[ "links" ] ~runner:None ~harness:None () ])));
   Alcotest.check definitions
-    "the group reads back both in order, the one with no harness as null" [ page; links ]
+    "the group reads back both in order, the one with no box or harness as null" [ page; links ]
     (stored ());
   let refused = save (Some [ check ~steps:[] () ]) in
   Alcotest.(check string)

@@ -1,7 +1,7 @@
 (** One named check a Keeper group defines, [[check.<name>]] in its group file
     (RFC a-production-template-brings-qualified-desks-and-typed-checks D3).
 
-    The four fields are the whole definition: which sandbox image runs it,
+    The four fields are the whole definition: which checker box runs it,
     which harness bundle from the blob store it unpacks, the command, and the
     failure steps it may report. A member picks a definition by name; it does
     not pick the command or the harness.
@@ -12,10 +12,12 @@
 type t = private {
   name : Patchbay_first_class.slug;
       (** The table key, with the group id's grammar. *)
-  image : string;
-      (** A name from [config/sandbox-images.toml], with the catalog's name
-          grammar. Whether this host has promoted a build of it is a question
-          for the run, not for the file. *)
+  runner : string option;
+      (** The checker box: a name from runtime.toml's
+          [[exec.ssh.endpoints.<name>]], not blank. [None] when the file names
+          none, as a template ships it: a template cannot know the operator's
+          boxes. Whether the name is declared, and whether a Keeper calls that
+          box its own, are questions for the run, not for the file. *)
   harness_sha256 : string option;
       (** The harness bundle's 64 lowercase hex SHA-256. [None] when the file
           names none, as a template ships it: the definition then cannot run,
@@ -30,7 +32,7 @@ type t = private {
 
 val make :
   name:string ->
-  image:string ->
+  runner:string option ->
   harness_sha256:string option ->
   argv:string list ->
   steps:string list ->

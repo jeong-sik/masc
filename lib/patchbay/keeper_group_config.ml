@@ -193,23 +193,22 @@ let parse_check_fields ~name entries =
     expect_id_list ~field:(table ^ "." ^ key) ~validate:Result.ok value
   in
   let duplicate key = Error (Invalid_schema (Printf.sprintf "duplicate key %s.%s" table key)) in
-  let rec walk image harness argv steps = function
+  let rec walk runner harness argv steps = function
     | [] -> (
-        match (image, argv, steps) with
-        | None, _, _ -> Error (Invalid_schema (Printf.sprintf "missing required key %s.image" table))
-        | _, None, _ -> Error (Invalid_schema (Printf.sprintf "missing required key %s.argv" table))
-        | _, _, None -> Error (Invalid_schema (Printf.sprintf "missing required key %s.steps" table))
-        | Some image, Some argv, Some steps -> (
-            match Keeper_group_check.make ~name ~image ~harness_sha256:harness ~argv ~steps with
+        match (argv, steps) with
+        | None, _ -> Error (Invalid_schema (Printf.sprintf "missing required key %s.argv" table))
+        | _, None -> Error (Invalid_schema (Printf.sprintf "missing required key %s.steps" table))
+        | Some argv, Some steps -> (
+            match Keeper_group_check.make ~name ~runner ~harness_sha256:harness ~argv ~steps with
             | Ok check -> Ok check
             | Error reason -> Error (Invalid_schema reason)))
     | (key, value) :: rest -> (
         match key with
-        | "image" -> (
-            match image with
+        | "runner" -> (
+            match runner with
             | Some _ -> duplicate key
             | None -> (
-                match expect_string ~field:(table ^ ".image") value with
+                match expect_string ~field:(table ^ ".runner") value with
                 | Ok v -> walk (Some v) harness argv steps rest
                 | Error _ as err -> err))
         | "harness_sha256" -> (
@@ -217,21 +216,21 @@ let parse_check_fields ~name entries =
             | Some _ -> duplicate key
             | None -> (
                 match expect_string ~field:(table ^ ".harness_sha256") value with
-                | Ok v -> walk image (Some v) argv steps rest
+                | Ok v -> walk runner (Some v) argv steps rest
                 | Error _ as err -> err))
         | "argv" -> (
             match argv with
             | Some _ -> duplicate key
             | None -> (
                 match strings ~key value with
-                | Ok v -> walk image harness (Some v) steps rest
+                | Ok v -> walk runner harness (Some v) steps rest
                 | Error _ as err -> err))
         | "steps" -> (
             match steps with
             | Some _ -> duplicate key
             | None -> (
                 match strings ~key value with
-                | Ok v -> walk image harness argv (Some v) rest
+                | Ok v -> walk runner harness argv (Some v) rest
                 | Error _ as err -> err))
         | unknown ->
             Error (Invalid_schema (Printf.sprintf "unknown key '%s' in %s" unknown table)))
@@ -421,20 +420,19 @@ let quote_toml_string s =
 
 let render_id_list ids = ids |> List.map quote_toml_string |> String.concat ", "
 
-(* A definition with no harness has no [harness_sha256] line, so it reads
-   back as one with no harness. The name is quoted: a name may be shaped like
+(* A definition with no runner or harness has no line for it, so it reads
+   back as one with none. The name is quoted: a name may be shaped like
    a date ([2024-12-15]), and the TOML reader takes a bare key of that shape
    for a date and refuses the header. *)
 let render_check (check : Keeper_group_check.t) =
-  let harness =
-    match check.harness_sha256 with
+  let optional key = function
     | None -> ""
-    | Some digest -> Printf.sprintf "harness_sha256 = %s\n" (quote_toml_string digest)
+    | Some value -> Printf.sprintf "%s = %s\n" key (quote_toml_string value)
   in
-  Printf.sprintf "\n[check.%s]\nimage = %s\n%sargv = [%s]\nsteps = [%s]\n"
+  Printf.sprintf "\n[check.%s]\n%s%sargv = [%s]\nsteps = [%s]\n"
     (quote_toml_string (FC.slug_to_string check.name))
-    (quote_toml_string check.image)
-    harness
+    (optional "runner" check.runner)
+    (optional "harness_sha256" check.harness_sha256)
     (render_id_list check.argv)
     (render_id_list check.steps)
 

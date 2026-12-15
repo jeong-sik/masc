@@ -849,7 +849,7 @@ let process_step root operation =
         let old = authority () in
         let ownership_root = match A.task_review_root old with
           | AR.Producer_namespace {root} -> root
-          | AR.Producer_tree _ | AR.Producer_root_absent _ -> fail "unexpected review namespace" in
+          | AR.Producer_tree _ | AR.Producer_root_absent _ | AR.Producer_evidence_only -> fail "unexpected review namespace" in
         let legacy_route = `Assoc ["kind", `String "keeper"; "name", `String keeper;
           "profile", `String "microvm"; "network", `String "none";
           "route", `Assoc ["kind", `String "microvm"; "agent_socket", agent_socket;

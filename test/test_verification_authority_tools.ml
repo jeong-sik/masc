@@ -232,7 +232,7 @@ let require_root = function
 
 let require_layout result =
   match require_root result with
-  | AR.Producer_namespace _ -> Alcotest.fail "inventory returned an unobserved namespace"
+  | AR.Producer_evidence_only | AR.Producer_namespace _ -> Alcotest.fail "inventory returned an unobserved namespace"
   | AR.Producer_tree layout -> layout
   | AR.Producer_root_absent { root } ->
     Alcotest.failf "expected a producer tree, got an absent root: %s" root
@@ -504,7 +504,7 @@ let test_keeper_surface_uses_the_effective_sandbox_root () =
       Alcotest.failf "Docker producer root was not inspected: %s" detail
     | Ok (AR.Producer_root_absent { root }) ->
       Alcotest.failf "Docker producer root was reported absent: %s" root
-    | Ok (AR.Producer_namespace _) -> Alcotest.fail "inventory returned an unobserved namespace"
+    | Ok (AR.Producer_evidence_only | AR.Producer_namespace _) -> Alcotest.fail "inventory returned an unobserved namespace"
     | Ok (AR.Producer_tree layout) ->
       Alcotest.(check bool)
         "inspects the Docker-scoped producer root"
@@ -695,7 +695,7 @@ let test_workspace_producer_without_a_playground_gets_a_stated_absence () =
   | Error reason -> Alcotest.failf "workspace surface creation failed: %s" reason
   | Ok surface ->
     (match VAT.root_layout surface |> require_root with
-     | AR.Producer_namespace _ -> Alcotest.fail "inventory returned an unobserved namespace"
+     | AR.Producer_evidence_only | AR.Producer_namespace _ -> Alcotest.fail "inventory returned an unobserved namespace"
      | AR.Producer_tree layout ->
        Alcotest.failf
          "a missing workspace root was listed as a tree: %s"
@@ -832,7 +832,7 @@ let test_endpoint_layout_fails_closed () =
 let test_root_layout_fails_closed_when_discovery_is_unavailable () =
   with_surface ~sandbox_profile:"docker" (fun _config surface ->
     match VAT.root_layout surface with
-    | Ok (AR.Producer_namespace _) -> Alcotest.fail "inventory returned an unobserved namespace"
+    | Ok (AR.Producer_evidence_only | AR.Producer_namespace _) -> Alcotest.fail "inventory returned an unobserved namespace"
     | Ok (AR.Producer_tree layout) ->
       Alcotest.failf
         "missing producer root was presented as a usable layout: %s"
@@ -854,7 +854,7 @@ let test_root_layout_fails_closed_when_checkout_discovery_is_partial () =
       make_checkout root (Printf.sprintf "checkout-%02d" index)
     done;
     match VAT.root_layout surface with
-    | Ok (AR.Producer_namespace _) -> Alcotest.fail "inventory returned an unobserved namespace"
+    | Ok (AR.Producer_evidence_only | AR.Producer_namespace _) -> Alcotest.fail "inventory returned an unobserved namespace"
     | Ok (AR.Producer_tree layout) ->
       Alcotest.failf
         "partial checkout discovery was presented as complete: %s"
@@ -880,7 +880,7 @@ let test_task_review_does_not_require_inventory () =
       (match VAT.task_review_root review with
        | AR.Producer_namespace {root} ->
          Alcotest.(check string) "captured namespace" expected_root root
-       | Producer_tree _ | Producer_root_absent _ ->
+       | Producer_tree _ | Producer_root_absent _ | Producer_evidence_only ->
          Alcotest.fail "Task admission asserted an inventory observation");
       (match VAT.validate_task_review review with
        | Ok () -> () | Error detail -> Alcotest.fail detail)

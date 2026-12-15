@@ -129,6 +129,16 @@ type preparation_error =
   | Invalid_input of string
   | Prompt_render of string
 
+let compatible_tools root names =
+  match root with
+  | AR.Producer_namespace _ | Producer_tree _ | Producer_root_absent _ -> true
+  | Producer_evidence_only ->
+    List.for_all (fun name ->
+      match Verification_authority_tools.of_tool_name name with
+      | Some (Web_fetch | Board_source | Fusion_source | Task_source | Artifact_source) -> true
+      | Some (Read_file | Search_files) | None -> false) names
+;;
+
 let prepare_checked ~generator_runtime ~verification_id ~attempt ~question ~lookup req =
   if Option.fold ~none:false ~some:(fun runtime -> String.trim runtime = "") generator_runtime
   then Error (Invalid_input "verifier review original generator_runtime must be non-blank when present")
@@ -140,6 +150,8 @@ let prepare_checked ~generator_runtime ~verification_id ~attempt ~question ~look
   then Error (Invalid_input "verifier review original requires a canonical question digest")
   else if not (String_util.is_lowercase_sha256_hex lookup.authority_digest)
   then Error (Invalid_input "verifier review original requires a canonical authority digest")
+  else if not (compatible_tools lookup.granted_root lookup.granted_tools)
+  then Error (Invalid_input "incompatible tools for evidence-only review")
   else if lookup.granted_tools = []
   then Error (Invalid_input "verifier review original requires the reviewer's lookup tool names")
   else (
@@ -364,6 +376,7 @@ let verdict_question_of_json (json : Yojson.Safe.t) : (AR.verdict_question, stri
 
 let lookup_root_to_json (root : AR.lookup_root) : Yojson.Safe.t =
   match root with
+  | AR.Producer_evidence_only -> `Assoc ["producer_evidence_only", `Bool true]
   | AR.Producer_namespace { root } -> `Assoc [ "producer_namespace", `String root ]
   | AR.Producer_tree paths -> `Assoc [ "producer_tree", `List (List.map (fun p -> `String p) paths) ]
   | AR.Producer_root_absent { root } -> `Assoc [ "producer_root_absent", `String root ]
@@ -385,6 +398,7 @@ let lookup_root_of_json (json : Yojson.Safe.t) : (AR.lookup_root, string) result
   match json with
   | `Assoc fields ->
     (match fields with
+    | [ "producer_evidence_only", `Bool true ] -> Ok AR.Producer_evidence_only
     | [ "producer_tree", _ ] ->
         let* paths = string_list "producer_tree" fields in
         Ok (AR.Producer_tree paths)
@@ -517,7 +531,9 @@ let of_json json =
       let* question = verdict_question_of_json question_json in
       let* lookup_root = lookup_root_of_json lookup_root_json in
       let* lookup_schemas = lookup_schemas_of_json lookup_schemas_json in
-      if lookup_schemas = []
+      if not (compatible_tools lookup_root lookup_schemas)
+      then Error "incompatible tools for evidence-only review"
+      else if lookup_schemas = []
       then Error "verifier review original lookup_schemas must not be empty"
       else
         Ok

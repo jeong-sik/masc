@@ -52,6 +52,8 @@ val lookup_result_projection : Tool_output.model_projection
     Each case renders its own [verification.lookup.*] slot, so the prose
     about a root describes that root's case and no other. *)
 type lookup_root =
+  | Producer_evidence_only
+      (** The submitted record can be reviewed without any live file authority. *)
   | Producer_namespace of { root : string }
       (** Declared namespace of the captured read authority. This makes no
           claim about existence, readability or inventory completeness.

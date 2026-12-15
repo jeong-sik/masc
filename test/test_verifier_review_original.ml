@@ -163,6 +163,25 @@ let test_empty_lookup_schemas_rejected () =
   | Error _ -> ()
 
 let test_namespace_round_trip_and_strict_decode () =
+  let recorded = { sample_lookup with V.granted_root = AR.Producer_evidence_only;
+    granted_tools = ["masc_web_fetch"; "keeper_artifact_read"] } in
+  let held = match V.prepare ~generator_runtime:None ~verification_id:"vrf-recorded"
+      ~attempt:0 ~question:sample_question ~lookup:recorded sample_request with
+    | Ok value -> value | Error detail -> failwith detail in
+  (match V.of_json (V.to_json held) with
+   | Ok value ->
+     assert (V.lookup_root value = AR.Producer_evidence_only);
+     assert (V.lookup_schemas value = recorded.granted_tools)
+   | Error detail -> failwith detail);
+  List.iter (fun tool ->
+    let grant = { recorded with granted_tools = tool :: recorded.granted_tools } in
+    assert (Result.is_error (V.prepare ~generator_runtime:None ~verification_id:"vrf-recorded"
+      ~attempt:0 ~question:sample_question ~lookup:grant sample_request));
+    let altered = match V.to_json held with
+      | `Assoc fields ->
+        `Assoc (("lookup_schemas", `List [`String tool]) :: List.remove_assoc "lookup_schemas" fields)
+      | _ -> assert false in
+    assert (Result.is_error (V.of_json altered))) ["tool_read_file"; "tool_search_files"];
   let original = match V.prepare ~generator_runtime:None
     ~verification_id:"vrf-namespace" ~attempt:0 ~question:sample_question
     ~lookup:{ sample_lookup with V.granted_root = AR.Producer_namespace {root="/owned/root"} }
@@ -179,7 +198,9 @@ let test_namespace_round_trip_and_strict_decode () =
       | _ -> assert false in
     match V.of_json bad with
     | Error _ -> () | Ok _ -> failwith "invalid namespace decoded")
-    [`Assoc ["producer_namespace", `String ""];
+    [`Assoc ["producer_evidence_only", `Bool false];
+     `Assoc ["producer_evidence_only", `Bool true; "producer_namespace", `String "old"];
+     `Assoc ["producer_namespace", `String ""];
      `Assoc ["producer_namespace", `String "/owned/root";"producer_tree", `List []];
      `Assoc ["producer_namespace", `String "/owned/root";"producer_namespace", `String "/other"]]
 

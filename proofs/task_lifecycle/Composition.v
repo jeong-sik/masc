@@ -583,3 +583,85 @@ Proof.
 Qed.
 End Submission.
 End Capture.
+
+(** Review is a second observation. A later attempt may see a different
+    tree, but the recorded question retains its producer and ticket. *)
+Module Review.
+Module E := Capture.E.
+Definition matches {A I V : Type} (actor_eq : A -> A -> bool)
+    (task_eq : I -> I -> bool) (ticket_eq : V -> V -> bool)
+    (a : A) (i : I) (v : V) (b : A) (j : I) (w : V) :=
+  actor_eq a b && task_eq i j && ticket_eq v w.
+
+Section Binding.
+Context {A I U V Text R Err : Type}.
+Variable read : A -> R + Err.
+Variable allocate : unit -> V.
+Variable same : A -> bool.
+Variable caller : A.
+Variable task : I.
+Variable submitted : U.
+Variable actor_eq : A -> A -> bool.
+Variable task_eq : I -> I -> bool.
+Variable ticket_eq : V -> V -> bool.
+
+Definition lookup (s : T.status A U V Text) b j w items :=
+  match Capture.candidate allocate same caller task submitted s with
+  | None => None
+  | Some (a,_,v) =>
+    if matches actor_eq task_eq ticket_eq a task v b j w
+    then Some (E.choose_review (read a) items)
+    else None
+  end.
+
+Theorem limited_exact s b j w items :
+  lookup s b j w items = Some E.Evidence_only <->
+  exists a t err,
+    Capture.held s = Some (a,t) /\ same a = true /\
+    actor_eq a b = true /\ task_eq task j = true /\ ticket_eq (allocate tt) w = true /\
+    read a = inr err /\ items <> [] /\
+    Forall (fun i => i = E.Note \/ i = E.Collaboration) items.
+Proof.
+  unfold lookup, matches. split.
+  - destruct (Capture.candidate allocate same caller task submitted s)
+      as [[[a t] v]|] eqn:Row; [|discriminate].
+    apply Capture.candidate_iff in Row. destruct Row as [Owner [Accepted ->]].
+    destruct (actor_eq a b && task_eq task j && ticket_eq (allocate tt) w)
+      eqn:Match; [|discriminate].
+    rewrite !andb_true_iff in Match.
+    destruct (read a) as [route|err] eqn:Read; [discriminate|].
+    intro Eq. inversion Eq as [Only]. apply E.recorded_only_iff in Only.
+    exists a, t, err. tauto.
+  - intros (a & t & err & Owner & Accepted & Actor & Row & Ticket & Read & Nonempty & Items).
+    rewrite (proj2 (Capture.candidate_iff allocate same caller task submitted s a t
+      (allocate tt)) (conj Owner (conj Accepted eq_refl))).
+    rewrite Actor, Row, Ticket, Read. cbn [andb].
+    now rewrite (proj2 (@E.recorded_only_iff R Err items err) (conj Nonempty Items)).
+Qed.
+
+Theorem live_requires_current_route s b j w items r :
+  lookup s b j w items = Some (E.Live r) ->
+  exists a t, Capture.held s = Some (a,t) /\ same a = true /\
+    matches actor_eq task_eq ticket_eq a task (allocate tt) b j w = true /\
+    read a = inl r.
+Proof.
+  unfold lookup.
+  destruct (Capture.candidate allocate same caller task submitted s)
+    as [[[a t] v]|] eqn:Row; [|discriminate].
+  apply Capture.candidate_iff in Row. destruct Row as [Owner [Accepted ->]].
+  destruct (matches actor_eq task_eq ticket_eq a task (allocate tt) b j w)
+    eqn:Valid; [|discriminate].
+  intro Eq. inversion Eq as [Live]. apply E.live_exact in Live.
+  exists a,t. auto.
+Qed.
+End Binding.
+
+Theorem no_mixed_file_fallback {R Err : Type} (e : Err) before after :
+  @E.choose_review R Err (inr e) (before ++ E.File_item :: after) = E.Unavailable e.
+Proof.
+  assert (Deny : forallb E.recorded (before ++ E.File_item :: after) = false).
+  { rewrite forallb_app. simpl. apply andb_false_r. }
+  destruct (before ++ E.File_item :: after) as [|i items]; [reflexivity|].
+  unfold E.choose_review. now rewrite Deny.
+Qed.
+End Review.

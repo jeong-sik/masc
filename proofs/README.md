@@ -48,8 +48,8 @@ module paths are excluded from the run.
 | Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
-| `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 21 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 81 |
+| `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 23 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 84 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 26 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 51 |
@@ -435,6 +435,27 @@ local HTTP. The linearization point for prompt and operator resets is the
 publication guard. Registry snapshots last until the next pass. OCaml map
 operations, provider behavior, physical identity, I/O, briefing content
 and Eio synchronization are outside the extracted kernel.
+
+### Reviewing a submission without live files
+
+A request can contain only notes and recorded collaboration references.
+A name that cannot identify one producer tree must not give the reviewer
+file access. It also need not prevent the reviewer from checking those
+references. After the header check, `Verification_authority_tools`
+uses `Evidence.choose_review`. A nonempty record of just these two kinds
+can be reviewed with no live tree if producer resolution failed.
+An invalid item, an artifact or an empty record prevents this fallback.
+A failure after the tree has been selected stays an error.
+
+[Review.limited_exact](task_lifecycle/Composition.v) binds this case
+to the accepted producer, Task and ticket comparisons.
+`Review.live_requires_current_route` requires a fresh route for live
+reads. A later recovery changes the authority digest while retaining
+the question. Previously captured attempts keep their original grant.
+`Producer_evidence_only` has no root and no file or search descriptor.
+The recorded JSON and the review prompt carry the same distinction.
+This permits review. It grants no verdict and makes no claim about
+the correctness of a submitted note.
 
 ### Selecting a producer's evidence tree
 

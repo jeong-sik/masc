@@ -25,3 +25,5 @@ Print Assumptions worktree_containment_invariants_unbounded.
 Print Assumptions bug_worktree_server_root_and_other_playground_refuted.
 Print Assumptions Evidence.host_exact.
 Print Assumptions Evidence.endpoint_exact.
+Print Assumptions Evidence.live_exact.
+Print Assumptions Evidence.recorded_only_iff.

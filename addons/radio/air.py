@@ -1239,11 +1239,12 @@ class AirEngine:
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
             )
 
-    def prepared_panel_decisions(self, ch: ChannelConfig, host: str, now: float) -> list[dict]:
+    def prepared_panel_decisions(self, ch: ChannelConfig, host: str, now: float,
+                                 *, ask_id: str | None = None) -> list[dict]:
         key = self._programme_key(ch, now)
         if not key or self.store.mode() != PlaybackMode.LIVE:
             return []
-        return self.store.prepared_panel_decisions(ch.id, host, key, now)
+        return self.store.prepared_panel_decisions(ch.id, host, key, now, ask_id=ask_id)
 
     def _preparation_wired(self, guest: str) -> bool:
         # An unpublished question belongs only to its named guest. The shared

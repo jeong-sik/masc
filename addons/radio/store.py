@@ -424,6 +424,7 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     copy_json TEXT NOT NULL,
     submitted_at REAL NOT NULL,
     review_event_id TEXT UNIQUE,
+    review_ask_id TEXT,
     reviewer TEXT,
     decision TEXT,
     feedback TEXT,
@@ -534,6 +535,9 @@ class RadioStore:
                 self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN sources_json TEXT")
             if "withdrawn_at" not in holds:
                 self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN withdrawn_at REAL")
+            versions = {r["name"] for r in self.db.execute("PRAGMA table_info(radio_script_versions)")}
+            if "review_ask_id" not in versions:
+                self.db.execute("ALTER TABLE radio_script_versions ADD COLUMN review_ask_id TEXT")
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")

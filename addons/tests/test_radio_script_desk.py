@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import (FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus,
-                    ShiftStatus, SignalKind, TrackSource)
+from models import (AskState, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
+                    SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -2264,6 +2264,7 @@ frequency = "FM 98.7"
         _, answer, ref = await self.prepared_followup()
         grant = self.event(ref)
         self.store.db.execute("ALTER TABLE panel_asks DROP COLUMN share_for_review")
+        self.store.db.execute("ALTER TABLE radio_script_versions DROP COLUMN review_ask_id")
         self.store.db.commit()
         await self.air.shutdown()
         self.store.close()
@@ -2273,6 +2274,38 @@ frequency = "FM 98.7"
         view = await self.call(EDITOR, "radio_scripts", grant=grant)
         self.assertNotIn(answer, str(view))
         self.assertNotIn("prepared_answer", view)
+
+    async def test_editor_can_read_the_right_shared_answer_beyond_the_presenter_page(self):
+        invitation, answer, ref = await self.prepared_followup(share=True)
+        ch = self.cfg_live.station.channel("main")
+        programme = self.air._programme_key(ch, self.now)
+        # Other threads can push this one off the host's list of recent decisions.
+        for i in range(21):
+            question = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-a",
+                                                  duration=3, thread_id=f"other-{i}",
+                                                  programme_key=programme, now=self.now)
+            ask = self.store.create_panel_ask(ask_segment_id=question["id"], guest="guest-c",
+                                              prompt="다른 이야기", now=self.now)
+            self.store.resolve_panel_ask(ask["id"], AskState.DECLINED, now=self.now)
+        current = self.air.prepared_panel_decisions(ch, "host-a", self.now)
+        self.assertNotIn(invitation["ask_id"], [q["ask_id"] for q in current])
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(detail["prepared_answer"]["text"], answer)
+
+    async def test_a_later_reply_cannot_enter_an_earlier_draft_at_the_same_clock_time(self):
+        self.music_review_show()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
+        opening = await self.call("host-a", "radio_speak", text="어느 자리가 편하세요?",
+                                  consent=True, delivery="ad_lib", ask_guest="guest-c")
+        invitation = opening["panel_ask"]
+        ref = await self.draft(text="비가 올 때는요?", track_id=None, ask_guest="guest-c",
+                               thread_id=invitation["thread_id"])
+        await self.call("guest-c", "radio_panel_reply", ask_id=invitation["ask_id"],
+                        decision="accept", text="바깥 자리요.", consent=True, share_for_review=True)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn("prepared_answer", detail)
 
     async def test_followup_editor_loses_the_private_answer_when_the_question_starts(self):
         _, answer, ref = await self.prepared_followup(share=True)

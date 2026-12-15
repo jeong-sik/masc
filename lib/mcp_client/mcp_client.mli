@@ -184,6 +184,10 @@ val negotiated_protocol_version : t -> string
 
 val session_id : t -> string option
 
+val discover_changes : post:post -> url:string -> access_token:string -> (t option, error) result
+(** The same stateless discovery probe as {!connect}. [Ok None] means the
+    peer would need legacy initialization. No session is opened for it. *)
+
 val listen :
   transport:Mcp_client_listen.transport ->
   max_frame_bytes:int ->

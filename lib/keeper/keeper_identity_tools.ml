@@ -1513,6 +1513,96 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
              Error "provider rejected the refreshed access token (401)")))
 ;;
 
+type catalog_watch_error =
+  | Watch_unavailable
+  | Watch_changed
+  | Watch_login_required
+  | Watch_delegated
+  | Watch_discovery_failed
+
+type catalog_watch = {
+  current : unit -> bool;
+  listen :
+    transport:Mcp_client_listen.transport ->
+    max_frame_bytes:int ->
+    resources:string list ->
+    on_event:(Mcp_client_listen.event -> bool) ->
+    Mcp_client_listen.ending;
+}
+
+(* Recheck both the publication token and the credential itself. A host
+   GitHub login can change outside the OAuth publication registry. *)
+let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
+  let digest value = Agent_core_sha256.(to_hex (digest_string value)) in
+  let expected = digest token in
+  fun () ->
+    Keeper_oauth_pending.attachment_current attachment
+    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
+        | Ok (Bearer token) -> Eqaf.equal expected (digest token)
+        | Ok (Endpoint _) | Error _ -> false)
+    && Keeper_oauth_pending.attachment_current attachment
+
+let prepare_catalog_watch ~transports ~(config : Workspace.config) ~keeper_name
+    ~(provider : Provider.t) ~account ~discovered_at ~authorized ~now =
+  let base_path = config.base_path and provider_id = provider.id in
+  let enabled () =
+    authorized () &&
+    Keeper_identity_switch.is_disabled ~base_path ~keeper_name ~provider_id = Ok false in
+  let* () = Result.map_error (fun _ -> Watch_unavailable) (Provider.accepts_account provider account) in
+  let* () = if enabled () then Ok () else Error Watch_unavailable in
+  let attachment =
+    Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
+      ~keeper:keeper_name ~provider_id ~account in
+  let* () = match load ~base_path ~keeper_name ~provider_id ~account with
+    | Ok (Some catalog) when String.equal catalog.provider_id provider_id
+        && Float.is_finite discovered_at && discovered_at > 0.
+        && Float.equal discovered_at catalog.discovered_at -> Ok ()
+    | Ok (Some _) | Ok None -> Error Watch_changed
+    | Error _ -> Error Watch_unavailable in
+  let* stored_token = match presented_for ~config ~keeper_name ~provider ~account with
+    | Ok (Bearer token) -> Ok token
+    | Ok (Endpoint _) -> Error Watch_delegated
+    | Error _ -> Error Watch_login_required in
+  let* () = if enabled () then Ok () else Error Watch_changed in
+  (* Only an explicit open may renew. The subscription never spends a
+     refresh token on a heartbeat, a remote event or a dropped connection. *)
+  let* credential =
+    renew_if_needed ~attachment ~token_post:transports.token_post ~discover:transports.discover
+      ~base_path ~keeper_name ~provider ~now:(now ()) ~access_token:stored_token ()
+    |> Result.map_error (function
+         | Renew_transient _ -> Watch_discovery_failed
+         | Renew_permanent _ -> Watch_login_required) in
+  let same_bearer = current_host_bearer ~config ~keeper_name ~provider
+      ~attachment:credential.attachment ~token:credential.access_token in
+  let expires_at = match provider.credential_source with
+    | Provider.Github_cli _ -> None
+    | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
+  let current () =
+    enabled () && same_bearer () && authorized ()
+    && Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at in
+  let post = transports.mcp_post in
+  let send ~deadline ~url ~headers ~body =
+    if current () then post.send ~deadline ~url ~headers ~body
+    else Error (Mcp_client.Unsent superseded_operation : Mcp_client.send_error) in
+  let* peer = match Mcp_client.discover_changes ~post:{post with send}
+      ~url:provider.mcp_url ~access_token:credential.access_token with
+    | _ when not (current ()) -> Error Watch_changed
+    | Error (Mcp_client.Unauthorized _) -> Error Watch_login_required
+    | Error (Mcp_client.Rpc {code = -32601; _}) -> Ok None
+    | Error (Mcp_client.Rpc _ | Transport _ | Unsent _ | Unsendable _ | Http _ | Input_required _
+             | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) ->
+        Error Watch_discovery_failed
+    | Ok peer -> Ok peer in
+  let listen ~transport ~max_frame_bytes ~resources ~on_event =
+    match peer with
+    | None -> Mcp_client_listen.Unsupported
+    | Some client ->
+      if not (current ()) then Mcp_client_listen.Stopped else
+      Mcp_client.listen ~transport ~max_frame_bytes ~resources client
+        ~on_event:(fun event -> current () && on_event event)
+  in
+  Ok { current; listen }
+
 let account_parameter = "account"
 
 let schema_takes_account = function

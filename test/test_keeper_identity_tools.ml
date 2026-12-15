@@ -2112,9 +2112,28 @@ let test_insufficient_scope_reports_reattach_and_preserves_effect_proof () =
       result.Agent_core.Types.recoverable
   | Ok _ -> Alcotest.fail "plain 403 became success"
 
+let catalog_watch_fixture () =
+  let base_path = temp_base () and keeper_name = "acme-daycare" in
+  let account = Keeper_oauth_account.default and provider = provider () in
+  let provider_id = provider.Provider.id and config = switch_config base_path in
+  write_catalog ~base_path ~keeper_name [tool "getJiraIssue"];
+  project_token ~base_path;
+  let prepare ~authorized ~discovered_at ~send =
+    Identity_tools.prepare_catalog_watch ~transports:(transports_of_post send)
+      ~config ~keeper_name ~provider ~account ~authorized ~discovered_at ~now:(fun () -> 1786000000.) in
+  let disable () = Switch.set config ~actor:"switch-test" ~keeper_name ~provider_id ~enabled:false |> Result.get_ok in
+  let retire () =
+    Keeper_oauth_pending.retire_scope (Keeper_oauth_pending.for_base_path base_path)
+      ~keeper:keeper_name ~provider_id ~account ~local_delete:(fun () -> Ok ()) |> Result.get_ok in
+  let rotate () =
+    Projection.set_env_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
+      ~name:provider.access_token_env ~value:"replacement" |> Result.get_ok in
+  { Keeper_catalog_watch_cases.prepare; disable; retire; rotate }
+
 let () =
   Alcotest.run "keeper_identity_tools"
-    [ ( "the on/off switch",
+    [ Keeper_catalog_watch_cases.cases catalog_watch_fixture;
+      ( "the on/off switch",
         [ Alcotest.test_case "no switch file means everything on" `Quick
             test_no_switch_file_means_everything_on;
           Alcotest.test_case "a thrown switch takes the tools out of the turn"

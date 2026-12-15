@@ -164,6 +164,22 @@ let frames () =
   check bool "do not flush incomplete last frame" true
     (ended = Listen.Disconnected && events = [Listen.Acknowledged full])
 
+let probe () =
+  let discover answer =
+    let send ~deadline:_ ~url:_ ~headers:_ ~body =
+      check string "never initialize for a subscription" "server/discover"
+        (Yojson.Safe.from_string body |> member "method" |> to_string);
+      Ok { Masc_http_client.status=200; headers=["content-type","application/json"];
+           body=Yojson.Safe.to_string answer }
+    in
+    Client.discover_changes ~post:{deadline_s=10.;send} ~url ~access_token:"fixture" in
+  check bool "legacy method error" true
+    (discover (Wire.make_error ~id:(`Int 1) (-32601) "method not found") = Ok None);
+  check bool "an operational failure is not proof of missing support" true
+    (Result.is_error (discover (Wire.make_error ~id:(`Int 1) (-32603) "busy")));
+  check bool "malformed discovery" true
+    (Result.is_error (discover (Wire.make_response ~id:(`Int 1) (`Assoc []))))
+
 let cache () =
   let client = discover () in
   let sent = ref [] in
@@ -207,6 +223,7 @@ let cache () =
   check (list string) "no automatic invocation" ["final"] !sent
 
 let cases = "subscriptions/listen", [
+  test_case "legacy and ambiguous discovery without a new session" `Quick probe;
   test_case "advertised changes, ordered frames and narrower acknowledgement" `Quick good;
   test_case "correlation, ordering, authorization and type checks" `Quick invalid;
   test_case "unsupported, inactive, refused and cancelled streams" `Quick admission;

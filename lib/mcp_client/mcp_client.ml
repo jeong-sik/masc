@@ -448,8 +448,9 @@ let connect_legacy ~post ~url ~authorization () =
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
-let connect_with ~post ~url ~authorization () =
-  let fallback () = connect_legacy ~post ~url ~authorization () in
+let probe ~post ~url ~authorization ~legacy_fallback =
+  let fallback () = Ok None in
+  let ambiguous error = if legacy_fallback then fallback () else Error error in
   let modern_version =
     List.find_opt Mcp_transport_protocol.is_stateless_protocol_version
       Mcp_transport_protocol.supported_protocol_versions
@@ -474,10 +475,10 @@ let connect_with ~post ~url ~authorization () =
                   (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok { opening with protocol_version; changes = Mcp_client_listen.offered result }
+          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result })
           | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
           | None -> Error (Malformed "the server offers no supported MCP version"))
-       | Some _ | None -> fallback ())
+       | Some _ | None -> ambiguous (Malformed "server/discover returned no supportedVersions"))
     | Error (Rpc { code = -32022; data; _ } as error) ->
       (match Option.bind data (member "supported") with
        | Some (`List versions) ->
@@ -494,14 +495,23 @@ let connect_with ~post ~url ~authorization () =
        | Some _ | None -> Error error)
     | Error (Rpc { code = (-32020 | -32021); _ } as error) -> Error error
     | Error (Rpc { code = -32601; http_status = Some 404; _ } as error) -> Error error
-    | Error (Http { status = (400 | 404); _ }) -> fallback ()
-    | Error (Rpc _ | Malformed _) -> fallback ()
+    | Error (Rpc { code = -32601; _ }) -> fallback ()
+    | Error ((Http { status = (400 | 404); _ } | Rpc _ | Malformed _) as error) -> ambiguous error
     (* An unsent probe is not a refusal of the probe: asking again in the
        older handshake would meet the same endpoint failure. *)
     | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
              | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _) as error) -> Error error
     in
     probe initial_version [ initial_version ]
+
+let discover_changes ~post ~url ~access_token =
+  probe ~post ~url ~authorization:(Bearer access_token) ~legacy_fallback:false
+
+let connect_with ~post ~url ~authorization () =
+  let* discovered = probe ~post ~url ~authorization ~legacy_fallback:true in
+  match discovered with
+  | Some client -> Ok client
+  | None -> connect_legacy ~post ~url ~authorization ()
 
 let connect ~post ~url ~access_token () =
   connect_with ~post ~url ~authorization:(Bearer access_token) ()

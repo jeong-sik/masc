@@ -1050,9 +1050,19 @@ Every entry names a channel in this station.
 {"version":1,"channels":{"main":["seoul","seoul-culture"],"cinema":["seoul-culture"]}}
 ```
 
-The newsroom checks the [City of Seoul feeds](https://mediahub.seoul.go.kr/staticpage/rss.do)
-at startup and every fifteen minutes. `seoul` has a 24-hour window.
-`seoul-culture` has a 72-hour window for dated cultural coverage. The publication
+The newsroom checks the selected feeds at startup and every fifteen minutes.
+
+| ID | Publisher | Window |
+|---|---|---|
+| `seoul` | [City of Seoul](https://mediahub.seoul.go.kr/staticpage/rss.do) | 24 hours |
+| `seoul-culture` | City of Seoul, culture | 72 hours, for dated cultural coverage |
+| `yonhap-politics` | [Yonhap News politics](https://www.yna.co.kr/rss/index) | 24 hours |
+
+Each feed accepts only its publisher's article links, and the desk reads
+only those pages. Feed text never airs. The presenter reads the source and
+writes the bulletin. Check each publisher's terms before you select a feed.
+Deploy the worker before you name a new feed ID. An unknown ID invalidates
+the whole file and stops news intake on every channel. The publication
 time sets the deadline. A retry or worker restart cannot refresh an old item.
 The same article in both feeds produces one lead with the longer deadline.
 If you remove that feed, the other feed's original deadline applies when

@@ -2733,7 +2733,7 @@ id = "lounge"''',
         from news_wire import article_summary
         page = self._article_head().replace(b"Piano &amp; strings on Saturday.", b"Concert update")
         with self.assertRaises(ValueError):
-            article_summary(page, "Concert  update", "https://mediahub.seoul.go.kr/archives/42")
+            article_summary(page, "Concert  update", "https://mediahub.seoul.go.kr/archives/42", "")
 
     async def test_source_preview_is_a_read_only_publisher_summary(self):
         item = await self._add_lead()
@@ -2816,7 +2816,7 @@ id = "lounge"''',
         for boundary in (b"<body>", b"<main>", b"</head><body><head>", b"<template>", b"body text"):
             page = head + boundary + b'<meta property="og:description"' + description
             with self.assertRaises(ValueError):
-                article_summary(page, "Concert update", "https://mediahub.seoul.go.kr/archives/42")
+                article_summary(page, "Concert update", "https://mediahub.seoul.go.kr/archives/42", "")
 
     def test_publisher_metadata_requires_direct_head_children(self):
         from news_wire import article_summary
@@ -2828,11 +2828,11 @@ id = "lounge"''',
         for prefix in (b"<template><template></template>", b"<template><noscript></template>",
                        b"<template><noscript><template></template>", b"<template/>", b"<noscript/>"):
             with self.subTest(prefix=prefix), self.assertRaises(ValueError):
-                article_summary(head + prefix + meta + b"</template></head>", "Concert update", url)
+                article_summary(head + prefix + meta + b"</template></head>", "Concert update", url, "")
         siblings = (b"<template><template></template>"
                     b'<meta property="og:description" content="Embedded teaser"></template>'
                     b"<title>Concert</title><script>var test = 1</script>")
-        self.assertEqual(article_summary(head + siblings + meta + b"</head>", "Concert update", url),
+        self.assertEqual(article_summary(head + siblings + meta + b"</head>", "Concert update", url, ""),
                          "Piano & strings on Saturday.")
 
     async def test_slow_publisher_cannot_stall_another_channels_panel_deadline(self):
@@ -2880,6 +2880,35 @@ id = "lounge"''',
         self.assertFalse(parse_feed("seoul", good.replace(b"GMT", b"").replace(b"-0000", b""), now))
         with self.assertRaises(ValueError):
             parse_feed("seoul", b"<!DOCTYPE rss>" + good, now)
+
+    async def test_each_publisher_takes_only_its_own_articles_and_page_title(self):
+        from news_wire import article_summary, parse_feed, read_summary
+        now = self.clock()
+        seoul = self._rss(now)
+        url = "https://www.yna.co.kr/view/AKR20261215178051001"
+        wire = seoul.replace(b"https://mediahub.seoul.go.kr/archives/42", url.encode())
+        [lead] = parse_feed("yonhap-politics", wire, now)
+        self.assertEqual((lead["publisher"], lead["url"]), ("연합뉴스", url))
+        self.assertFalse(parse_feed("yonhap-politics", seoul, now))
+        self.assertFalse(parse_feed("seoul", wire, now))
+        self.assertFalse(parse_feed("yonhap-politics", wire.replace(b"/view/AKR", b"/view/MYH"), now))
+        for other in (url[:-1], url + "1", url + "?input=1195m"):
+            self.assertFalse(parse_feed("yonhap-politics", wire.replace(url.encode(), other.encode()), now))
+        page = (self._article_head().replace(b"https://mediahub.seoul.go.kr/archives/42", url.encode())
+                .replace(b'content="Concert update"', 'content="Concert update | 연합뉴스"'.encode()))
+        self.assertEqual(article_summary(page, "Concert update", url, " | 연합뉴스"), "Piano & strings on Saturday.")
+        with self.assertRaises(ValueError):
+            article_summary(page, "Concert update", url, "")
+        with self.assertRaises(ValueError):
+            article_summary(page.replace(b"Piano &amp; strings on Saturday.", b"("), "Concert update", url, " | 연합뉴스")
+        lead = {"title": "Concert update", "source": {"source_id": "yonhap-politics", "url": url}}
+        with patch("news_wire._publisher_bytes", return_value=page):
+            self.assertEqual(await read_summary(lead), "Piano & strings on Saturday.")
+        crossed = {"title": "Concert update", "source": {"source_id": "yonhap-politics",
+                                                         "url": "https://mediahub.seoul.go.kr/archives/42"}}
+        with patch("news_wire._publisher_bytes") as fetch, self.assertRaises(ValueError):
+            await read_summary(crossed)
+        fetch.assert_not_awaited()
 
     async def test_combined_feed_uses_the_longer_window_without_duplicate_alerts(self):
         from news_wire import refresh_news

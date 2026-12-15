@@ -128,7 +128,7 @@ let inbox_sql config sql =
     let rc = Db.exec db sql in
     if not (Db.Rc.is_success rc) then fail (Db.errmsg db))
 
-let check_slack ~send ~url ~key ~now ~admin ~await ~queued =
+let check_slack ~config ~send ~url ~key ~now ~admin ~await ~queued =
   let open Yojson.Safe.Util in
   let call ?(timestamp=now) ?(headers=[]) ?signed body =
     let signature = wire Config.Slack_v1 ~key ~delivery_id:"unused"
@@ -138,12 +138,22 @@ let check_slack ~send ~url ~key ~now ~admin ~await ~queued =
   let status, reply = call {|{"type":"url_verification","challenge":"challenge-value"}|} in
   check int "Events API verification" 200 status;
   check string "challenge is still echoed" "challenge-value" (Yojson.Safe.from_string reply |> member "challenge" |> to_string);
+  let probe = "ssl_check=1&token=private" in
+  check int "SSL check requires a valid signature" 401 (fst (call ~headers:content ~signed:"ssl_check=1" probe));
+  check int "stale SSL check" 401 (fst (call ~timestamp:(now-600) ~headers:content probe));
+  check int "SSL check requires form media" 400 (fst (call probe));
+  List.iter (fun candidate ->
+    let status, reply = call ~headers:content candidate in
+    check int "signed SSL check" 200 status;
+    check string "empty SSL confirmation" "" reply)
+    [probe; "token=private&ssl_check=1"];
+  check bool "confirmation never creates a source" false (Sys.file_exists (Store.database_path config));
   let slash = "token=private&command=%2Fstatus&text=a%2Bb+%26+c%2Cd&team_id=T1&channel_id=C1&user_id=U1&trigger_id=temp&response_url=private" in
   check int "forms require the declared media type" 400 (fst (call slash));
   check int "MAC covers exact form encoding" 401 (fst (call ~headers:content ~signed:slash (slash ^ "&x=a")));
   List.iter (fun body ->
     check int "reject ambiguous form" 400 (fst (call ~headers:content body)))
-    [slash ^ "&%63ommand=%2Fother"; slash ^ "&payload=%7B%7D"; "command=%2Fx&text=%FF";
+    [probe ^ "&command=%2Fx"; probe ^ "&ssl_check=1"; "ssl_check=0"; slash ^ "&%63ommand=%2Fother"; slash ^ "&payload=%7B%7D"; "command=%2Fx&text=%FF";
      "command=%2Fx&text=%2"; "payload=%7B%22type%22%3A%22url_verification%22%7D"];
   let receive ?timestamp body =
     let status, reply = call ?timestamp ~headers:content body in
@@ -168,7 +178,7 @@ let check_slack ~send ~url ~key ~now ~admin ~await ~queued =
   let command = payload original in
   check string "decoded form text" "a+b & c,d" (member "text" command |> to_string);
   check string "explicit team" "T1" (member "team_id" command |> to_string);
-  let action = {|{"type":"block_actions","team":null,"user":{"id":"U1","team_id":"OTHER"},"channel":{"id":"C2"},"response_url":"private","bot_access_token":"private","message":{"text":"other"},"actions":[{"type":"button","action_id":"show","block_id":"buttons","action_ts":"1700000000.123","value":"details"}]}|} in
+  let action = {|{"type":"block_actions","team":null,"user":{"id":"U1","team_id":"OTHER"},"channel":{"id":"C2"},"response_url":"private","bot_access_token":"private","message":{"text":"other"},"actions":[{"type":"button","action_id":"show","block_id":"buttons","action_ts":"1700000000.123","value":"details"},{"action_id":"deselect","selected_option":null},{"action_id":"empty","selected_options":[]},{"action_id":"malformed","selected_options":[{}]}]}|} in
   receive ("payload=" ^ Uri.pct_encode action);
   await (fun () -> List.length (queued ()) >= 2);
   let ids = List.map (fun (id,_,_) -> id) (queued ()) in
@@ -176,7 +186,12 @@ let check_slack ~send ~url ~key ~now ~admin ~await ~queued =
   let click = payload (List.find (fun id -> id <> original) ids) in
   check bool "no workspace inferred from the user" true (member "team" click = `Null);
   check string "channel identity" "C2" (click |> member "channel" |> member "id" |> to_string);
-  check string "button identity" "show" (click |> member "actions" |> index 0 |> member "action_id" |> to_string)
+  let actions = member "actions" click in
+  check string "button identity" "show" (actions |> index 0 |> member "action_id" |> to_string);
+  let selection i key = List.assoc_opt key (actions |> index i |> to_assoc) in
+  check bool "explicit null is a deselection" true (selection 1 "selected_option" = Some `Null);
+  check bool "empty list is a deselection" true (selection 2 "selected_options" = Some (`List []));
+  check bool "invalid list is not a deselection" true (selection 3 "selected_options" = None)
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
@@ -263,7 +278,7 @@ sources=[]
     let body = body_for protocol id payload in
     let now = int_of_float (Time_compat.now ()) in
     if protocol = Config.Slack_v1 then
-      check_slack ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+      check_slack ~config ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else
     let post ?(key=key) ?(timestamp=now) ?(delivery=id) body =

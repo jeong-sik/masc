@@ -2,6 +2,8 @@ open Result.Syntax
 
 type form = { payload : Yojson.Safe.t; has_occurrence : bool }
 
+type input = Ssl_check | Submission of form
+
 module Fields = Map.Make (String)
 
 let is_form body =
@@ -71,26 +73,31 @@ let nested fields key =
 
 let action ~legacy = function
   | `Assoc a when present a (if legacy then "name" else "action_id") ->
-      let kept = strings a [
-        "type"; "action_id"; "block_id"; "action_ts"; "name"; "value"; "selected_user";
-        "selected_channel"; "selected_conversation"; "selected_date"; "selected_time"] in
-      let option_value = function
-        | `Assoc option -> Option.map (fun v -> `Assoc ["value", `String v]) (string option "value")
+      let kept = strings a ["type"; "action_id"; "block_id"; "action_ts"; "name"; "value"] in
+      let value = function
+        | `String s when not (String.contains s '\000') -> Some (`String s)
         | _ -> None in
-      let selected =
-        List.filter_map (fun key ->
-          let values = match List.assoc_opt key a with
-            | Some (`List items) -> List.filter_map (function
-                | `String _ as v when key <> "selected_options" -> Some v
-                | item when key = "selected_options" -> option_value item
-                | _ -> None) items
-            | Some _ | None -> [] in
-          if values = [] then None else Some (key, `List values))
-          ["selected_options"; "selected_users"; "selected_channels"; "selected_conversations"] in
-      let single = Option.bind (List.assoc_opt "selected_option" a) option_value in
-      let attrs = match single with
-        | Some value -> ("selected_option", value) :: selected
-        | None -> selected in
+      let option = function
+        | `Assoc fields -> Option.map (fun v -> `Assoc ["value", `String v]) (string fields "value")
+        | _ -> None in
+      let select project key =
+        match List.assoc_opt key a with
+        | Some `Null -> Some (key, `Null)
+        | Some raw -> Option.map (fun v -> key,v) (project raw)
+        | None -> None in
+      let many project = function
+        | `List items ->
+            let values = List.filter_map project items in
+            if List.length values = List.length items then Some (`List values) else None
+        | _ -> None in
+      (* A deselection is observable. A missing or malformed selector
+         must never become a request to clear a previous choice. *)
+      let attrs =
+        List.filter_map (select value) ["selected_user"; "selected_channel"; "selected_conversation";
+                                        "selected_date"; "selected_time"]
+        @ List.filter_map (select option) ["selected_option"]
+        @ List.filter_map (select (many value)) ["selected_users"; "selected_channels"; "selected_conversations"]
+        @ List.filter_map (select (many option)) ["selected_options"] in
       Ok (`Assoc (kept @ attrs), present a "action_ts")
   | _ -> Error "missing Slack action identity"
 
@@ -138,7 +145,15 @@ let decode_form body =
   if not (is_form body) then Error "expected Slack form"
   else
     let* values = fields body in
-    match Fields.find_opt "command" values, Fields.find_opt "payload" values with
-    | Some command, None -> slash values command
-    | None, Some json when Fields.cardinal values = 1 -> interaction json
-    | _ -> Error "expected a Slack command or interaction"
+    match Fields.find_opt "ssl_check" values with
+    | Some "1" when Fields.for_all (fun k _ -> k = "ssl_check" || k = "token") values ->
+        Ok Ssl_check
+    | Some _ -> Error "invalid Slack SSL check"
+    | None ->
+        let+ form =
+          match Fields.find_opt "command" values, Fields.find_opt "payload" values with
+          | Some command, None -> slash values command
+          | None, Some json when Fields.cardinal values = 1 -> interaction json
+          | _ -> Error "expected a Slack command or interaction"
+        in
+        Submission form

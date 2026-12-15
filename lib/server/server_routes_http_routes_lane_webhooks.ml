@@ -28,7 +28,7 @@ let receive request reqd =
           | Ok (Ingress.Event_retained {event_id;acceptance}) ->
               let status = match acceptance with Lane_webhook_ingress_store.Retained -> "retained" | Already_retained -> "already_retained" in
               reply request reqd `Accepted (`Assoc ["event_id",`String event_id;"state",`String status])
-          | Ok (Ingress.Slack_acknowledged _) ->
+          | Ok (Ingress.Slack_acknowledged _ | Ingress.Slack_ssl_check) ->
               H.Response.bytes ~status:`OK ~content_type:"text/plain; charset=utf-8"
                 ~headers:["cache-control","no-store"] "" reqd
           | Ok (Ingress.Challenge_response challenge_json) ->

@@ -30,17 +30,22 @@ function identity(name: unknown, id: unknown) {
 
 function actionValues(action: Row) {
   const values: string[] = []
+  let cleared = false
   const append = (value: unknown) => {
     const text = asString(value) ?? asString(asRecord(value)?.value)
     if (text) values.push(text)
   }
   for (const key of ['value', 'selected_option', 'selected_channel', 'selected_conversation',
-    'selected_user', 'selected_date', 'selected_time']) append(action[key])
+    'selected_user', 'selected_date', 'selected_time']) {
+    if (key !== 'value' && action[key] === null) cleared = true
+    append(action[key])
+  }
   for (const key of ['selected_options', 'selected_users', 'selected_channels', 'selected_conversations']) {
     const multi = action[key]
+    if (multi === null || (Array.isArray(multi) && !multi.length)) cleared = true
     if (Array.isArray(multi)) multi.forEach(append)
   }
-  return values.join(' · ')
+  return values.length ? values.join(' · ') : cleared ? '선택 해제' : undefined
 }
 
 function slackReceipt(data: Row): ConnectorResult | null {

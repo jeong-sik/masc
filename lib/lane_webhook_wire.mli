@@ -2,8 +2,14 @@
     and permitted protocol come from the installation. Only the signed event
     identity and application payload cross into the source journal. *)
 type accepted = { delivery_id : string; payload : Yojson.Safe.t }
+type request = Slack_ssl_check | Delivery of accepted
 type error = Invalid_authentication | Invalid_payload of string
 type message = { body : string; headers : (string * string) list }
+
+val authenticate_http :
+  inbound:Lane_webhook_binding.inbound -> now:float -> headers:(string * string) list ->
+  body:string -> (request, error) result
+(** A verified SSL check never carries an event or a delivery ID. *)
 
 val authenticate :
   inbound:Lane_webhook_binding.inbound -> now:float -> headers:(string * string) list ->

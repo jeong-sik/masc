@@ -3229,6 +3229,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-stripe')) })
     expect(view.getByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+    expect(view.queryByText('키 복사')).toBeNull()
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('발급된 키 등록 필요')
     await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'whsec_fixture' } }) })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })

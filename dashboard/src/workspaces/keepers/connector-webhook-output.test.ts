@@ -45,6 +45,15 @@ describe('verified webhook receipt presentations', () => {
     expect(webhookResult(slack({ type: 'block_actions', actions: [{}] }))).toBeNull()
   })
 
+  it('distinguishes deselection from a missing selector', () => {
+    const result = webhookResult(slack({ type: 'block_actions', actions: [
+      { action_id: 'sort', selected_option: null }, { action_id: 'tags', selected_options: [] },
+      { action_id: 'next' }, { action_id: 'options', selected_options: [{}] },
+    ] }))
+    expect(result?.kind === 'list' && result.items.map(item => item.excerpt))
+      .toEqual(['선택 해제', '선택 해제', undefined, undefined])
+  })
+
   it('uses the existing Slack message formatting and opt-in avatar loader for an event', () => {
     const src = 'https://avatars.slack-edge.com/fixtures/portrait.png'
     const view = show({ type: 'event_callback', team_id: 'T2', event: {

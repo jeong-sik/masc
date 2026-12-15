@@ -293,6 +293,7 @@ enabled in the Slack app.
 | --- | --- | --- |
 | Event Subscriptions | JSON URL verification | HTTP 200 with the challenge |
 | Event Subscriptions | JSON event callback | HTTP 202 with a receipt |
+| Public command URL check | Signed form with `ssl_check=1` | Empty HTTP 200 without an event |
 | [Slash Commands](https://docs.slack.dev/interactivity/implementing-slash-commands/) | Form with `command` and optional `text` | Empty HTTP 200 after retention |
 | [Interactivity & Shortcuts](https://docs.slack.dev/interactivity/handling-user-interaction/) | Form with a JSON `payload` for `block_actions`, `interactive_message`, `shortcut` or `message_action` | Empty HTTP 200 after retention |
 
@@ -301,7 +302,8 @@ Slack signs the exact form bytes with the request timestamp. Keep the
 duplicate field or mixed command and interaction is rejected. The journal
 keeps the authenticated bytes. The evidence endpoint and Keeper tools
 expose selected command, actor, team, channel and action fields. They omit
-one-use trigger IDs, callback URLs and service credentials. Access to
+one-use trigger IDs, callback URLs and service credentials. An explicit null
+selection or empty selection list records a deselection. Access to
 `/body` is disabled for Slack forms. Keep command text and action values
 free of secrets.
 

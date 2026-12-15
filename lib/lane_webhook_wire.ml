@@ -5,6 +5,7 @@ module Sha256 = Digestif.SHA256
 let ( let* ) = Result.bind
 
 type accepted = { delivery_id : string; payload : Yojson.Safe.t }
+type request = Slack_ssl_check | Delivery of accepted
 type error = Invalid_authentication | Invalid_payload of string
 type message = { body : string; headers : (string * string) list }
 
@@ -93,8 +94,10 @@ let payload ~protocol ~body =
   match protocol with
   | Config.Masc_v1 -> Result.map (fun event -> event.payload) (masc_envelope body)
   | Config.Slack_v1 when Lane_webhook_slack.is_form body ->
-      let* form = Lane_webhook_slack.decode_form body in
-      Ok form.payload
+      let* input = Lane_webhook_slack.decode_form body in
+      (match input with
+       | Ssl_check -> Error "Slack SSL checks have no payload"
+       | Submission form -> Ok form.payload)
   | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1 | Config.Slack_v1
   | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1 ->
       parse_body body
@@ -225,17 +228,20 @@ let media_type header =
 let slack_signed_body ~ts headers body =
   match header_values "content-type" headers with
   | [kind] when media_type kind = "application/x-www-form-urlencoded" ->
-      let* form = payload_result (Lane_webhook_slack.decode_form body) in
-      (* Retry headers and a freshly signed HTTP timestamp may change. An
-         action timestamp or trigger already distinguishes separate clicks. *)
-      let prefix = if form.has_occurrence then "slack-form:" else "slack-form:" ^ ts ^ ":" in
-      Ok {delivery_id=prefix ^ body_fingerprint body; payload=form.payload}
+      let* input = payload_result (Lane_webhook_slack.decode_form body) in
+      (match input with
+       | Ssl_check -> Ok Slack_ssl_check
+       | Submission form ->
+           (* A retry may carry a newly signed timestamp. An original
+              trigger or action time already distinguishes separate clicks. *)
+           let prefix = if form.has_occurrence then "slack-form:" else "slack-form:" ^ ts ^ ":" in
+           Ok (Delivery {delivery_id=prefix ^ body_fingerprint body; payload=form.payload}))
   | [] | [_] ->
       let* data = payload_result (parse_body body) in
       let delivery_id = match json_string_field data "event_id" with
         | Some id -> id
         | None -> "slack:" ^ ts ^ ":" ^ body_fingerprint body in
-      Ok {delivery_id; payload=data}
+      Ok (Delivery {delivery_id; payload=data})
   | _ -> Error (Invalid_payload "ambiguous Slack content type")
 
 let verify_slack inbound ~now ~tolerance headers body =
@@ -355,22 +361,29 @@ let verify_bearer inbound headers body =
     in
     Ok {delivery_id; payload=data}
 
-let authenticate ~inbound ~now ~headers ~body =
+let authenticate_http ~inbound ~now ~headers ~body =
+  let delivery result = Result.map (fun accepted -> Delivery accepted) result in
   let connection = Binding.inbound_connection inbound in
   match connection.protocol, connection.timestamp_tolerance_seconds with
-  | Config.Masc_v1, None -> verify_masc inbound headers body
-  | Config.Standard_v1, Some tolerance -> verify_standard inbound ~now ~tolerance headers body
-  | Config.Github_v1, None -> verify_github inbound headers body
-  | Config.Stripe_v1, Some tolerance -> verify_stripe inbound ~now ~tolerance headers body
+  | Config.Masc_v1, None -> delivery (verify_masc inbound headers body)
+  | Config.Standard_v1, Some tolerance -> delivery (verify_standard inbound ~now ~tolerance headers body)
+  | Config.Github_v1, None -> delivery (verify_github inbound headers body)
+  | Config.Stripe_v1, Some tolerance -> delivery (verify_stripe inbound ~now ~tolerance headers body)
   | Config.Slack_v1, Some tolerance -> verify_slack inbound ~now ~tolerance headers body
-  | Config.Linear_v1, tolerance -> verify_linear inbound ~now ~tolerance headers body
-  | Config.Vercel_v1, None -> verify_vercel inbound headers body
-  | Config.Hmac_sha256_v1, None -> verify_hmac_sha256 inbound headers body
-  | Config.Bearer_v1, None -> verify_bearer inbound headers body
+  | Config.Linear_v1, tolerance -> delivery (verify_linear inbound ~now ~tolerance headers body)
+  | Config.Vercel_v1, None -> delivery (verify_vercel inbound headers body)
+  | Config.Hmac_sha256_v1, None -> delivery (verify_hmac_sha256 inbound headers body)
+  | Config.Bearer_v1, None -> delivery (verify_bearer inbound headers body)
   | Config.Discord_v1, (None | Some _)
   | (Config.Masc_v1 | Config.Github_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1), Some _
   | (Config.Standard_v1 | Config.Stripe_v1 | Config.Slack_v1), None ->
       Error Invalid_authentication
+
+let authenticate ~inbound ~now ~headers ~body =
+  let* request = authenticate_http ~inbound ~now ~headers ~body in
+  match request with
+  | Delivery event -> Ok event
+  | Slack_ssl_check -> Error (Invalid_payload "Slack SSL checks have no event")
 
 let json_body value =
   let bytes = Yojson.Safe.to_string value in

@@ -9,6 +9,7 @@ type receipt = { event_id : string; acceptance : S.acceptance }
 type http_receipt =
   | Event_retained of receipt
   | Slack_acknowledged of receipt
+  | Slack_ssl_check
   | Challenge_response of Yojson.Safe.t
 
 let binding_error = function
@@ -54,7 +55,7 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
   let connection = B.inbound_connection selected in
   let base_path = config.Workspace.base_path in
   let* authenticated =
-    match Lane_webhook_wire.authenticate ~inbound:selected ~now ~headers ~body with
+    match Lane_webhook_wire.authenticate_http ~inbound:selected ~now ~headers ~body with
     | Ok value -> Ok value
     | Error Lane_webhook_wire.Invalid_authentication ->
         record_rejection ~base_path ~connection ~now ~http_status:401
@@ -74,39 +75,42 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
           External_activity.Authority_changed;
         Error (binding_error err)
   in
-  match
-    if allow_challenge then
-      Lane_webhook_wire.slack_challenge ~protocol:connection.protocol authenticated.payload
-    else None
-  with
-  | Some challenge ->
-      Ok (Challenge_response (`Assoc ["challenge", `String challenge]))
-  | None ->
-      let origin : S.origin = {run_id=connection.run_id;installation_id=connection.installation_id;
-        binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
-        protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
-        configuration_revision=connection.configuration_revision} in
-      let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id ~body
-        |> Result.map_error (function
-          | S.Conflicting_delivery ->
-              record_rejection ~base_path ~connection ~now ~http_status:409
-                External_activity.Delivery_conflict;
-              Delivery_conflict
-          | Storage_error detail ->
-              Log.Keeper.warn "webhook receipt storage failed: %s" detail;
-              Service_unavailable) in
-      External_activity_capture.webhook ~base_path ~connection
-        ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
-      after_commit row;
-      let receipt = {event_id=row.event_id;acceptance} in
-      if Lane_webhook_wire.slack_form ~protocol:connection.protocol ~body
-      then Ok (Slack_acknowledged receipt)
-      else Ok (Event_retained receipt)
+  match authenticated with
+  | Lane_webhook_wire.Slack_ssl_check when allow_challenge -> Ok Slack_ssl_check
+  | Slack_ssl_check -> Error (Invalid_payload "unexpected Slack SSL check")
+  | Delivery authenticated ->
+      let challenge =
+        if allow_challenge then
+          Lane_webhook_wire.slack_challenge ~protocol:connection.protocol authenticated.payload
+        else None in
+      match challenge with
+      | Some value -> Ok (Challenge_response (`Assoc ["challenge", `String value]))
+      | None ->
+          let origin : S.origin = {run_id=connection.run_id;installation_id=connection.installation_id;
+            binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
+            protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
+            configuration_revision=connection.configuration_revision} in
+          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id ~body
+            |> Result.map_error (function
+              | S.Conflicting_delivery ->
+                  record_rejection ~base_path ~connection ~now ~http_status:409
+                    External_activity.Delivery_conflict;
+                  Delivery_conflict
+              | Storage_error detail ->
+                  Log.Keeper.warn "webhook receipt storage failed: %s" detail;
+                  Service_unavailable) in
+          External_activity_capture.webhook ~base_path ~connection
+            ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
+          after_commit row;
+          let receipt = {event_id=row.event_id;acceptance} in
+          if Lane_webhook_wire.slack_form ~protocol:connection.protocol ~body
+          then Ok (Slack_acknowledged receipt)
+          else Ok (Event_retained receipt)
 
 let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
   match accept_resolved_http ~allow_challenge:false ~resolve ~after_commit ~config ~now ~headers ~body with
   | Ok (Event_retained receipt | Slack_acknowledged receipt) -> Ok receipt
-  | Ok (Challenge_response _) -> Error (Invalid_payload "unexpected challenge response")
+  | Ok (Challenge_response _ | Slack_ssl_check) -> Error (Invalid_payload "unexpected challenge response")
   | Error _ as err -> err
 
 let offer ~config _row = Patchbay_runtime.offer_webhook_sources ~config

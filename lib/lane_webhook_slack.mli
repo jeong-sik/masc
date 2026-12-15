@@ -10,6 +10,8 @@ type form = {
   has_occurrence : bool;
 }
 
-val decode_form : string -> (form, string) result
+type input = Ssl_check | Submission of form
+
+val decode_form : string -> (input, string) result
 (** Keep slash commands and user actions. Exclude callback credentials,
     response URLs, one-use triggers and the original message or view. *)

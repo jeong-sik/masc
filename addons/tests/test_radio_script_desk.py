@@ -5847,6 +5847,7 @@ frequency = "FM 98.7"
         await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
         self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertTrue(self.air.next_break(ch, self.now)["request_holds_fill"])
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")

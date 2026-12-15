@@ -21,6 +21,7 @@ import {
   stopObserverStream,
   viewProvenance,
 } from '../core/observer'
+import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { resourceCache } from '../core/resource-cache'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { schedulePagePath } from '../workspaces/work/schedule-observation'
@@ -2091,7 +2092,7 @@ describe('Proposal A+ Shell components', () => {
     expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-trailing'])
   })
 
-  it('does not bring a decided approval back when a read that started before the decision lands after it', async () => {
+  it.each([false, true])('does not bring a decided approval back after an older read (shared with Inbox: %s)', async shared => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const undecided = [{ approvalId: 'apr-1', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]
     let decided = false
@@ -2122,6 +2123,9 @@ describe('Proposal A+ Shell components', () => {
 
     const olderRead = refreshPendingHitl(mockFetch, { sources: ['approvals'] })
     await vi.waitFor(() => expect(approvalsCalls).toBe(2))
+    // Inbox or Pulse can keep Relay subscribed after the shell drops its read.
+    const inboxRead = shared ? readKeeperToolApprovals({ fetchImpl: mockFetch }) : undefined
+    expect(approvalsCalls).toBe(2)
     expect((await submitFastToolApproval(item, 'approve', mockFetch)).ok).toBe(true)
     expect(pendingApprovals.value).toEqual([])
 
@@ -2131,7 +2135,7 @@ describe('Proposal A+ Shell components', () => {
       // The decision's own observer frame asks for the same source while the older read is out.
       const frameRead = refreshPendingHitl(mockFetch, { sources: ['approvals'] })
       releaseOlderRead()
-      await Promise.all([olderRead, frameRead])
+      await Promise.all([olderRead, inboxRead, frameRead])
       await vi.waitFor(() => expect(hitlLoading.value).toBe(false))
     } finally {
       stop()

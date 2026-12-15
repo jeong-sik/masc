@@ -851,6 +851,34 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                          [("apple:112244", ["local"])])
         self.assertFalse(any(p.exists() for p in files))
 
+    async def test_automatic_file_rechecks_survivors_after_an_empty_refill(self):
+        self.search.music_dir = self.media_dir
+        self.search.allow_live_network = False
+        paths = []
+        for n in range(3):
+            path = self.media_dir / f"take-{n}.mp3"
+            path.write_bytes(b"recording")
+            path.chmod(0o600)
+            paths.append(path)
+            self.store.upsert_track(track_id=f"local:{n:064x}", source=TrackSource.LOCAL,
+                                    local_path=str(path), seconds=184, artist="North Quartet",
+                                    title="Last Train", now=self.now - n)
+        catalog = self.search._mixed_catalog
+
+        async def remove(*args, **kw):
+            result = await catalog(*args, **kw)
+            if result:
+                paths[1].unlink()
+                paths[2].unlink()
+            else:
+                paths[0].unlink()
+            return result
+
+        with patch.object(self.search, "_mixed_catalog", side_effect=remove):
+            result = await self._keeper("host-a", "radio_search", {"query": "North Quartet", "limit": 1})
+        self.assertFalse(any(path.exists() for path in paths))
+        self.assertEqual(result["structuredContent"]["tracks"], [])
+
     async def test_automatic_file_rechecks_deleted_direct_file_without_a_group(self):
         tid = await self._station_audio()
         path = await self.hub.vault.file_path_async(tid.removeprefix("vault:"))

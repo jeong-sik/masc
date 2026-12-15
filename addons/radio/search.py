@@ -1059,7 +1059,10 @@ class TrackSearcher:
                 excluded = recently if preferred is not None and used is None else used
                 more = await self._mixed_catalog(remaining, norm_q, shortlist, vault, excluded, preferred)
                 if not more:
-                    break
+                    # The last read yielded even if it found nothing. Verify
+                    # survivors once more without retrying the exhausted rows.
+                    seen.update(row["id"] for row in remaining)
+                    continue
                 by_id.update((row["id"], row) for row in more)
                 seen.update(by_id)
             # Another channel can reserve an upload during the last disk read.

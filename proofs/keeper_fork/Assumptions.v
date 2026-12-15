@@ -55,6 +55,9 @@ Print Assumptions before_request_iff.
 Print Assumptions refusal_persists.
 Print Assumptions all_checks_required.
 Print Assumptions request_after_wait.
+Print Assumptions intake_preserves.
+Print Assumptions duty_not_hidden.
+Print Assumptions no_intake_change.
 Print Assumptions question_release_iff.
 Print Assumptions withdrawal_blocks_retries.
 Print Assumptions observed_covered.

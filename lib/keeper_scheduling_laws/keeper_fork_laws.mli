@@ -11,8 +11,6 @@ module Nat :
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
-val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
-
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 val free : ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) -> bool
@@ -123,6 +121,8 @@ type admission =
 val model_admission : bool -> bool -> bool -> admission
 
 val before_request : 'a1 option -> (unit -> 'a1 option) -> 'a1 option
+
+val duty_first : ('a1 -> bool) -> bool -> 'a1 list -> 'a1 list
 
 val question_guard :
   ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option

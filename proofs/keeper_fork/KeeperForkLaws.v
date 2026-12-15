@@ -739,6 +739,45 @@ Proof.
   destruct (model_admission reserved owner station); simpl; intuition discriminate.
 Qed.
 
+(** A fork result takes a turn by itself. When neither reactions nor
+    spontaneous work can start that turn, it must not hide a carried
+    row or a schedule. Examine those duties first, without acknowledging
+    anything or changing either group's internal order. *)
+Section Intake.
+Context {event : Type}.
+Variable is_duty : event -> bool.
+
+Definition duty_first (urgent : bool) (rows : list event) :=
+  if urgent then
+    filter is_duty rows ++ filter (fun x => negb (is_duty x)) rows
+  else rows.
+
+Theorem intake_preserves x urgent rows :
+  In x (duty_first urgent rows) <-> In x rows.
+Proof.
+  destruct urgent; [|reflexivity].
+  unfold duty_first. rewrite in_app_iff, !filter_In.
+  destruct (is_duty x); simpl; intuition discriminate.
+Qed.
+
+Theorem duty_not_hidden rows x rest :
+  (exists y, In y rows /\ is_duty y = true) ->
+  duty_first true rows = x :: rest ->
+  is_duty x = true.
+Proof.
+  intros [y [Hy Yes]] H.
+  assert (In y (filter is_duty rows)) by (apply filter_In; auto).
+  unfold duty_first in H.
+  destruct (filter is_duty rows) as [|head tail] eqn:E; [contradiction|].
+  simpl in H. inversion H; subst.
+  assert (In x (filter is_duty rows)) by (rewrite E; simpl; auto).
+  apply filter_In in H1. tauto.
+Qed.
+
+Theorem no_intake_change rows : duty_first false rows = rows.
+Proof. reflexivity. Qed.
+End Intake.
+
 (** A panel question is sealed once. A worker read can become obsolete
     during admission. Only a fresh open question for the same invitation
     and revision can release the sealed material to a provider. *)

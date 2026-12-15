@@ -136,6 +136,11 @@ A replacement with the same name has a new identity. Automatic station
 responses also require the existing reactive gate. The adapter obtains
 the UID from the current Keeper and rechecks it after waits.
 
+`duty_first` brings a carry or schedule forward when a fork would take
+the whole input without authority to start a turn. It retains the ready
+inputs in their respective groups. Acknowledgement remains a separate
+operation on the actual selection.
+
 `question_release_iff` requires a fresh open invitation with the same
 station, recipient, event, question and revision at the release check.
 `withdrawal_blocks_retries` keeps a refusal for the rest of that walk.

@@ -348,6 +348,17 @@ CREATE INDEX IF NOT EXISTS idx_standby_channel_state ON standby_offers(channel, 
 CREATE INDEX IF NOT EXISTS idx_standby_relief ON standby_offers(relief_host, state, expires_at);
 CREATE INDEX IF NOT EXISTS idx_standby_seg ON standby_offers(accepted_segment_id);
 
+CREATE TABLE IF NOT EXISTS programme_briefs (
+    channel TEXT NOT NULL,
+    slot_start INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    programme TEXT NOT NULL,
+    author TEXT NOT NULL,
+    body TEXT,
+    created_at REAL NOT NULL,
+    PRIMARY KEY(channel, slot_start, version)
+);
+
 CREATE TABLE IF NOT EXISTS newsroom_items (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',

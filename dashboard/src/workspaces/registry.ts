@@ -7,8 +7,7 @@
  *   bounded to the shell + vendor runtime.
  */
 
-import { lazy } from '../lib/html'
-import { whenLoadFailureShown } from '../lib/lazy-component'
+import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { KEEPER_TIMELINE } from '../routes/router'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
 import { preloadWorkSubroute } from './work/subroutes'
@@ -99,8 +98,7 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   },
 })
 
-const lazyCache = new Map<WorkspaceId, WorkspaceComponent>()
-const pendingLoads = new Map<WorkspaceId, Promise<{ default: WorkspaceComponent }>>()
+const workspaceViews = new Map<WorkspaceId, PreloadableLazy<WorkspaceViewProps>>()
 const subroutePreloaders = new Map<WorkspaceId, (subroute: string) => void>()
 
 export function registerSubroutePreloader(
@@ -125,59 +123,36 @@ export class WorkspaceLoadError extends Error {
   }
 }
 
-function loadWorkspaceOnce(id: WorkspaceId): Promise<{ default: WorkspaceComponent }> {
-  let pending = pendingLoads.get(id)
-  if (!pending) {
-    const loadPromise = WORKSPACE_LOADERS[id].load().then(
-      (mod) => mod,
-      (error) => {
-        if (pendingLoads.get(id) === loadPromise) {
-          pendingLoads.delete(id)
-        }
-        throw error
-      },
-    )
-    pending = loadPromise
-    pendingLoads.set(id, pending)
+// One loader per workspace for its whole life. A view whose code has arrived
+// renders at once. A `React.lazy` view suspends on its first render even then,
+// and React holds a revealed boundary until 300ms after its fallback appeared,
+// so every effect in the view, and every read it starts, would wait as well.
+// A failed load is not kept: the next preload, or the next render after the
+// error boundary has shown the failure, loads again.
+function workspaceView(id: WorkspaceId): PreloadableLazy<WorkspaceViewProps> {
+  let view = workspaceViews.get(id)
+  if (!view) {
+    view = createPreloadableLazy(async () => {
+      try {
+        return (await WORKSPACE_LOADERS[id].load()).default
+      } catch (error) {
+        throw new WorkspaceLoadError(error)
+      }
+    })
+    workspaceViews.set(id, view)
   }
-  return pending
+  return view
 }
 
-/**
- * Starts loading a workspace chunk in parallel with auth probing without
- * mounting it. Shares the exact promise with `getWorkspaceComponent(id)` so
- * `WORKSPACE_LOADERS[id].load()` is invoked at most once. Transient rejections
- * clear `pendingLoads` automatically so a failed background preload never
- * poisons subsequent navigation to that workspace.
- */
+/** Starts loading a workspace's code without mounting it, for example while the session is probed. */
 export function preloadWorkspace(id: WorkspaceId): void {
-  void loadWorkspaceOnce(id).catch(() => {})
+  void workspaceView(id).preload().catch(() => {})
 }
 
 export function getWorkspaceComponent(id: WorkspaceId): WorkspaceComponent {
-  let cached = lazyCache.get(id)
-  if (!cached) {
-    const component = lazy(async () => {
-      try {
-        return await loadWorkspaceOnce(id)
-      } catch (error) {
-        const failure = new WorkspaceLoadError(error)
-        // The failed entry is dropped once an error boundary shows the failure,
-        // not here: React renders once more after an error, and that render
-        // would find no entry, make a new one and load again.
-        whenLoadFailureShown(failure, () => {
-          if (lazyCache.get(id) === component) lazyCache.delete(id)
-        })
-        throw failure
-      }
-    }) as unknown as WorkspaceComponent
-    cached = component
-    lazyCache.set(id, cached)
-  }
-  return cached
+  return workspaceView(id).Component
 }
 
 export function resetWorkspaceRegistryForTests(): void {
-  lazyCache.clear()
-  pendingLoads.clear()
+  workspaceViews.clear()
 }

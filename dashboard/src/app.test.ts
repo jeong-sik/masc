@@ -667,7 +667,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     vi.restoreAllMocks()
   })
 
-  it('clears a rejected preload from pendingLoads so subsequent navigation retries cleanly', async () => {
+  it('retries a load after a background preload failed', async () => {
     const DummyKnowledge = () => h('div', { 'data-testid': 'dummy-knowledge' }, 'Knowledge Ready')
     const load = vi.spyOn(WORKSPACE_LOADERS.knowledge, 'load')
       .mockRejectedValueOnce(new Error('transient preload failure'))
@@ -727,6 +727,34 @@ describe('workspaces/registry preloadWorkspace', () => {
     } finally {
       render(null, { container })
       container.remove()
+    }
+  })
+
+  it('renders a workspace whose code has arrived without showing the loading fallback', async () => {
+    const DummyWork = () => h('div', { 'data-testid': 'dummy-work' }, 'Work Ready')
+    vi.spyOn(WORKSPACE_LOADERS.work, 'load').mockResolvedValueOnce({ default: DummyWork })
+    preloadWorkspace('work')
+    // A task boundary runs every continuation of the already-settled load.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const { Suspense } = await import('react')
+    let fallbacks = 0
+    const Fallback = () => {
+      fallbacks += 1
+      return null
+    }
+    const container = document.createElement('div')
+    try {
+      act(() => {
+        render(h(Suspense, { fallback: h(Fallback) }, h(getWorkspaceComponent('work'), {
+          subroute: '',
+          onNavigate: () => {},
+          onInspect: () => {},
+        })), { container })
+      })
+      expect(container.querySelector('[data-testid="dummy-work"]')).not.toBeNull()
+      expect(fallbacks).toBe(0)
+    } finally {
+      render(null, { container })
     }
   })
 })

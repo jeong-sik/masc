@@ -18,7 +18,7 @@ const unshownFailures = new Set<{ readonly error: unknown; readonly forget: () =
  * more by itself: a render that found the failure already forgotten would start
  * a new load, and the error would never reach a boundary.
  */
-export function whenLoadFailureShown(error: unknown, forget: () => void): () => void {
+function whenLoadFailureShown(error: unknown, forget: () => void): () => void {
   const failure = { error, forget }
   unshownFailures.add(failure)
   return () => { unshownFailures.delete(failure) }

@@ -4,6 +4,8 @@ import { html } from '../../lib/html'
 import { copyToClipboard } from './copyable-code'
 import './remote-mcp-setup.css'
 
+const catalogs = new Map(Object.entries(setup.catalogs ?? {}))
+
 function copyValue(client: typeof setup.clients[number], provider: string, url: string): string {
   switch (client.format) {
     case 'command':
@@ -48,7 +50,7 @@ export function RemoteMcpSetup({ provider, label, url }: {
   const options = remoteMcpClients(provider, url)
   const selected = options.find(item => item.id === choice) ?? options[0]
   if (!selected) return null
-  const figma = provider === 'figma'
+  const catalog = catalogs.get(provider)
   const copySelected = async () => {
     const request = { value: selected.value, status: '' }
     setCopy(request)
@@ -60,14 +62,20 @@ export function RemoteMcpSetup({ provider, label, url }: {
   }
   return html`
     <div className="ap-remote-setup">
-      ${figma && html`<div className="ap-service-note">Keeper 직접 연결에는 Figma의 MASC 승인이 필요합니다.</div>`}
+      ${catalog && html`
+        <div className="ap-service-note">
+          ${catalog.notice}${' '}
+          <a href=${catalog.request_url} target="_blank" rel="noopener noreferrer"
+            aria-label=${`${label} 클라이언트 등록 신청`}>클라이언트 등록 신청</a>
+        </div>
+      `}
       <details onToggle=${(e: SyntheticEvent<HTMLDetailsElement>) => setExpanded(e.currentTarget.open)}>
-        <summary>${figma ? '지원 클라이언트 설정' : '다른 앱에서 MCP 설정'}</summary>
+        <summary>${catalog ? '지원 클라이언트 설정' : '다른 앱에서 MCP 설정'}</summary>
         ${expanded && html`
           <div className="ap-remote-body">
-            ${figma ? html`
-              <span>Figma는 <a href="https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/"
-                target="_blank" rel="noopener noreferrer">카탈로그에 등록된 클라이언트</a>만 허용합니다.</span>
+            ${catalog ? html`
+              <span><a href=${catalog.guide_url} target="_blank" rel="noopener noreferrer"
+                >${label} 지원 클라이언트 안내</a>에서 사용할 앱을 확인하세요.</span>
             ` : html`
               <span>이 설정에는 서버 주소만 포함됩니다. 서비스에 따라 선택한 앱의 OAuth 클라이언트와 콜백 URL을 별도로 등록해야 합니다.</span>
             `}

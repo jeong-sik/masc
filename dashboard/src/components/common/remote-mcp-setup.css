@@ -11,7 +11,7 @@
   padding-block: var(--sp-1);
 }
 
-.ap-remote-body a {
+.ap-remote-setup a {
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }

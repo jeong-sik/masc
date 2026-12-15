@@ -27,9 +27,20 @@ const client = Schema.Union(
   }),
   Schema.Struct({ ...common, format: Schema.Literal('url') }),
 )
+const publicLink = Schema.String.pipe(Schema.filter(value => {
+  // A bare "https:host" parses alone but resolves relative to an HTTPS page.
+  if (!/^https:\/\/[^/\\?#\s]/i.test(value) || !URL.canParse(value)) return 'Expected an absolute HTTPS URL'
+  const url = new URL(value)
+  return (!url.username && !url.password)
+    || 'Expected an HTTPS link without credentials'
+}))
 const decode = Schema.decodeUnknownSync(Schema.Struct({
   clients: Schema.NonEmptyArray(client).pipe(Schema.filter(rows =>
     new Set(rows.map(row => row.id)).size === rows.length || 'Duplicate MCP client id')),
+  catalogs: Schema.optional(Schema.Record({
+    key: id,
+    value: Schema.Struct({ notice: text, guide_url: publicLink, request_url: publicLink }),
+  })),
 }), { onExcessProperty: 'error', errors: 'all' })
 
 export function parseRemoteMcp(source: string) {

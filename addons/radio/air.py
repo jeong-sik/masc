@@ -69,10 +69,11 @@ from script_desk import Approval, ScriptDesk
 from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
 from standby import Standby
-from station_breaks import PreparedBreak, StationBreaks, StationClip
+from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
+from traffic import TrafficDesk
 from weather_desk import WeatherDesk
 
 LOG = logging.getLogger("radio.air")
@@ -309,6 +310,8 @@ class AirEngine:
         # Per-channel runtime clocks & spot guards
         self.breaks: StationBreaks | None = None
         self.weather = WeatherDesk()
+        self.traffic = TrafficDesk()
+        self._updated_reports: set[str] = set()
         self._spot_streak: dict[str, int] = {}
         # Remember an opted-in reel across restarts. A missing file is not
         # authorization to resume the generic catalogue or old commercials.
@@ -2458,6 +2461,19 @@ class AirEngine:
                     )
         return local_action
 
+    def report_ready(self, channel: str, reason: str) -> None:
+        # Reconsider the hint on the next tick. Keep the old plan so an
+        # unchanged ad or other winner retains its encrypted buffer and ID.
+        self._updated_reports.add(channel)
+        self.notify_change(channel, reason)
+
+    def _report_current(self, channel: str, plan: PreparedBreak) -> bool:
+        # Desk editions are not part of the static reel. Reading the hint
+        # must not request more reporting or synthesize another edition.
+        if plan.clip.rotation.kind == "weather":
+            return self.weather.fill(self.store, channel, plan.boundary, None) == plan.clip
+        return self.traffic.fill(self.store, channel, plan.boundary, None, request=False) == plan.clip
+
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
@@ -2477,15 +2493,18 @@ class AirEngine:
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
         # Recheck the chosen file without scanning the entire library per tick.
-        if (same_slot and plan.pending_request == pending and plan.timezone == st.timezone
+        if (same_slot and ch.id not in self._updated_reports
+                and plan.pending_request == pending and plan.timezone == st.timezone
                 and plan.repeat_break_music == st.repeat_break_music
                 and plan.notice_repeat_seconds == st.notice_repeat_seconds
-                and reel.available(plan.clip.filename)):
+                and (self._report_current(ch.id, plan) if plan.clip.rotation.kind in {"weather", "traffic"}
+                     else reel.available(plan.clip.filename))):
             return
         clip = self._select_station_break(
             reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
             pending_request=pending, preferred=plan.clip if same_slot else None,
         )
+        self._updated_reports.discard(ch.id)
         if clip is None:
             reel.upcoming.pop(ch.id, None)
             return
@@ -2502,12 +2521,13 @@ class AirEngine:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
 
-    def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int) -> bool:
+    def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int, *,
+                        opening: TimedOpening | None = None) -> bool:
         # A working reel taking a deliberate pause is not an emergency.
         # An unavailable reel must still be able to use the standby ID.
         reel = self.breaks
         return bool(st.notice_repeat_seconds and reel and not reel.suspended and reel.select(
-            ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(),
+            ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(), opening=opening,
         ))
 
     def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool | None:
@@ -2539,19 +2559,25 @@ class AirEngine:
                 return None
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now))
+        opening = None
         if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
+            last_slot = self.store.last_station_slot(ch.id)
+            recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
             timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
-                                last_slot=self.store.last_station_slot(ch.id), preferred=preferred,
-                                recent_timed=self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS))
+                                last_slot=last_slot, preferred=preferred, recent_timed=set(recent))
             if timed:
                 return timed
-        # Read the current edition once in unclaimed airtime. Never displace
-        # a booked intro, a guest answer or a timed campaign.
-        if not timed_only and queued is None and not pending_request and not reel.suspended:
-            report = self.weather.fill(self.store, ch.id, now, left)
-            if report:
-                return report
+            # Only offer reports in unclaimed airtime.
+            if not timed_only and queued is None and not reel.suspended:
+                report = (self.weather.fill(self.store, ch.id, now, left)
+                          or self.traffic.fill(self.store, ch.id, now, left))
+                if report:
+                    opening = reel.missed_opening(
+                        report, channel=ch.id, now=now, tz=tz, remaining=left, last_slot=last_slot, recent_timed=recent,
+                    )
+                    if opening is None:
+                        return report
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -2564,23 +2590,27 @@ class AirEngine:
             except sqlite3.Error:
                 LOG.warning("No station history available on %s", ch.id)
                 after_notice = False
-            for music in (after_notice, not after_notice):
-                played = held = None
-                if music and st.one_play_per_day:
-                    played = used_today(self.store, st, reel, ch.id, now).originals
-                    pending = self.scripts.pending_tracks(ch.id, now)
-                    turn = self._host_turns.get(ch.id)
-                    if turn and turn.preparing_track:
-                        pending.add(turn.preparing_track)
-                    held = expand(self.store, st, pending, set()).originals
-                clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
-                                   recent_notices=None if music else self._recent_notices(ch, st, now),
-                                   played=played, held=held)
-                if clip:
-                    return clip
-                if not music and self._notice_on_hold(ch, st, now, slot_end):
-                    # The interval alone cannot authorize a fallback song.
-                    return None
+            # If no lawful short route exists, preserve the station's normal
+            # rotation (including deliberate rests) rather than add dead air.
+            windows = (opening, None) if opening else (None,)
+            for window in windows:
+                for music in (after_notice, not after_notice):
+                    played = held = None
+                    if music and st.one_play_per_day:
+                        played = used_today(self.store, st, reel, ch.id, now).originals
+                        pending = self.scripts.pending_tracks(ch.id, now)
+                        turn = self._host_turns.get(ch.id)
+                        if turn and turn.preparing_track:
+                            pending.add(turn.preparing_track)
+                        held = expand(self.store, st, pending, set()).originals
+                    clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
+                                       recent_notices=None if music else self._recent_notices(ch, st, now),
+                                       played=played, held=held, opening=window)
+                    if clip:
+                        return clip
+                    if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):
+                        # The interval alone cannot authorize a fallback song.
+                        break
         return None
 
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
@@ -4093,9 +4123,13 @@ class AirEngine:
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
-                    or ((plan.clip.rotation.minute is not None or plan.clip.rotation.kind == "weather")
-                        and self.listener_has_priority(ch, now))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+                return None
+            rotation = plan.clip.rotation
+            if ((rotation.minute is not None or rotation.kind in {"weather", "traffic"})
+                    and self.listener_has_priority(ch, now)):
+                return None
+            if rotation.kind in {"weather", "traffic"} and not self._report_current(ch.id, plan):
                 return None
             return plan.segment_id, plan.clip.filename
         buffer = self._standby.get(ch.id)

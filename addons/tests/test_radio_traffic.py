@@ -1,0 +1,500 @@
+"""City road reports share a station, never a slot with a booked segment."""
+from datetime import datetime
+from email.utils import formatdate
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+ADDONS = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
+
+from air import AirEngine
+from models import LiveConfig, PlaybackMode
+from station_breaks import Rotation, StationBreaks, StationClip
+from store import RadioStore
+from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
+from voice_buffer import VoiceBuffer
+
+AT = datetime(2026, 12, 15, 15, 47, 13, tzinfo=KST).timestamp()
+ROAD = {"val1": "20.2", "val2": "14.2", "trfClsCd1": "2", "trfClsCd2": "3"}
+PLAN = {"version": 1, "source": "seoul_topis", "channels": ["main"], "interval_minutes": 15}
+
+
+def response(**overrides):
+    return json.dumps({"rows": [{**ROAD, **overrides}]}).encode()
+
+
+def current(at=AT):
+    return parse(response(), formatdate(at, usegmt=True), "0", at)
+
+
+class Source(unittest.TestCase):
+    def test_two_distinct_measures_and_time_of_lookup(self):
+        report = current()
+        self.assertEqual(report.city.tenths, 202)
+        self.assertEqual(report.centre.tenths, 142)
+        for words in ["오후 세 시 사십칠 분에", "확인", "서울 전체는 시속 이십 점 이 킬로미터로 서행",
+                      "도심 구간은 시속 십사 점 이 킬로미터로 정체"]:
+            self.assertIn(words, report.words())
+        self.assertNotIn("관측", report.words())
+
+    def test_traffic_check_distinguishes_exact_noon_and_midnight_from_later_minutes(self):
+        for hour, minute, spoken in (
+            (0, 0, "자정"), (0, 1, "밤 열두 시 일 분"),
+            (12, 0, "정오"), (12, 15, "낮 열두 시 십오 분"),
+        ):
+            with self.subTest(hour=hour, minute=minute):
+                checked = datetime(2026, 12, 15, hour, minute, tzinfo=KST).timestamp()
+                self.assertTrue(current(checked).words().startswith(spoken + "에 "))
+
+    def test_never_reads_upstream_text_or_a_placeholder(self):
+        stamp = formatdate(AT, usegmt=True)
+        good = parse(response(val1="23", val2="23.0", trfClsCd1="1", trfClsCd2="1",
+                              more="not for air"), stamp, "0", AT)
+        self.assertIn("두 곳 모두 원활", good.words())
+        self.assertNotIn("not for air", good.words())
+        self.assertNotIn("점 영", good.words())
+        for bad in [b"{}", b"[]", b'{"rows":[0]}', b'{"rows":[],"rows":[]}', b"broken",
+                    response(val1="0.0"), response(val2="5 km/h"), response(val1="88.99"),
+                    response(val2="-2"), response(trfClsCd1=0), response(trfClsCd2="alert")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse(bad, stamp, "0", AT)
+
+    def test_stale_and_undated_summaries(self):
+        for d, age in [(-61, "0"), (11, "0"), (0, "61"), (0, "-1"), (0, "bad")]:
+            with self.assertRaises(ValueError):
+                parse(response(), formatdate(AT+d, usegmt=True), age, AT)
+        for date in ["", "Tue, 15 Dec 2026 07:00:00"]:
+            with self.assertRaises(ValueError):
+                parse(response(), date, "0", AT)
+
+
+class Inserts(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.config = self.home / "traffic.json"
+        self.write_plan()
+        station = self.home / "station.toml"
+        station.write_text("""[station]
+name = "Studio"
+timezone = "Asia/Seoul"
+language = "ko"
+country = "KR"
+[participants]
+hosts = ["host-a"]
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "host-a"
+[[channels]]
+id = "cinema"
+name = "Other"
+""")
+        station.chmod(0o600)
+        self.store = RadioStore(self.home / "state")
+        self.addCleanup(self.store.close)
+        self.now = AT
+        self.voice = Mock(synthesize=AsyncMock(side_effect=self.render))
+        self.air = AirEngine(self.store, LiveConfig(self.home), self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        clips = []
+        for key, music_at in [("bumper", None), ("original", 2)]:
+            name = f"station-{key}.mp3"
+            self.write_audio(name)
+            clips.append(StationClip(key, "notice", name, 10, music_at, Rotation(key)))
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        self.desk = self.air.traffic
+        self.fetch = AsyncMock(side_effect=lambda clock: current(clock()))
+
+    def write_plan(self, **overrides):
+        self.config.write_text(json.dumps({**PLAN, **overrides}))
+        self.config.chmod(0o600)
+
+    def write_audio(self, name):
+        (self.store.audio_dir / name).write_bytes(b"ID3" + bytes(512))
+
+    def render(self, speaker, words, **kw):
+        self.assertTrue(kw["eligible"]())
+        self.assertEqual(speaker, "station")
+        self.assertIn("교통정보센터", words)
+        self.assertEqual(kw["language"], "ko")
+        self.write_audio("sample-traffic.mp3")
+        return "sample-traffic.mp3", 23
+
+    def pick(self, *, channel="main", remaining=60):
+        return self.desk.fill(self.store, channel, self.now, remaining)
+
+    async def refresh(self):
+        await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+
+    async def prepare(self):
+        await self.refresh()
+        self.assertIsNone(self.pick())
+        await self.refresh()
+        self.assertEqual(self.pick().rotation.kind, "traffic")
+
+    def start_show_with_old_request(self, *, reading=False):
+        station = self.home / "station.toml"
+        role = 'format = "reading"' if reading else 'host = "host-a"'
+        station.write_text(station.read_text().replace('default_host = "host-a"', f'''
+default_host = "host-a"
+[[channels.shows]]
+index = 0
+start_hour = 14
+end_hour = 16
+title = "Afternoon"
+{role}
+'''))
+        self.air.config.reload_strict()
+        self.store.add_listener_request(channel="main", listener_name="Min", query_text="A song",
+                                        now=self.now - 7200)
+
+    async def test_waiting_requests_do_not_suppress_the_reading_slot_report(self):
+        self.start_show_with_old_request(reading=True)
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
+        self.assertTrue(self.store.has_pending_listener_request("main"))
+
+    async def test_carryover_allows_the_hosted_report_but_current_requests_defer_it(self):
+        self.start_show_with_old_request()
+        await self.prepare()
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
+                                        now=self.now)
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
+        self.assertEqual(self.store.count_pending_requests("main"), 2)
+
+    async def test_new_listener_before_traffic_fetch_cancels_earlier_demand(self):
+        self.start_show_with_old_request()
+        await self.refresh()
+        self.assertIsNone(self.pick())
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
+                                        now=self.now)
+        await self.refresh()
+        self.fetch.assert_not_awaited()
+        self.voice.synthesize.assert_not_awaited()
+
+    async def test_no_fetch_without_config_demand_or_live_station(self):
+        self.config.unlink()
+        await self.refresh()
+        self.assertIsNone(self.pick())
+        self.write_plan()
+        await self.refresh()
+        self.assertIsNone(self.pick(channel="cinema"))
+        await self.refresh()
+        self.pick()
+        self.store.set_mode(PlaybackMode.REHEARSAL, now=self.now)
+        await self.refresh()
+        self.store.set_mode(PlaybackMode.LIVE, now=self.now)
+        self.air.breaks.suspended = True
+        await self.refresh()
+        self.fetch.assert_not_awaited()
+        self.voice.synthesize.assert_not_awaited()
+
+    async def test_opt_in_rejects_external_urls_and_ambiguous_settings(self):
+        for data in [dict(version=True), dict(source="custom"), dict(url="http://example.invalid"),
+                     dict(interval_minutes=True), dict(interval_minutes=0), dict(channels=["A"]),
+                     dict(channels=[None])]:
+            self.write_plan(**data)
+            with self.assertRaises(ValueError):
+                read_plan(self.home)
+        self.write_plan(channels=[])
+        self.assertIsNone(read_plan(self.home))
+        self.config.write_text('{"channels":[],' + json.dumps(PLAN)[1:])
+        with self.assertRaises(ValueError):
+            read_plan(self.home)
+
+    async def test_new_report_replaces_the_old_buffer_hint_before_start(self):
+        buffer = VoiceBuffer(self.air)
+        await self.refresh()
+        await self.air.tick()
+        plan = self.air.breaks.upcoming["main"]
+        self.assertEqual(plan.clip.rotation.kind, "original")
+        self.now += 1
+        await self.refresh()
+        self.now += 1
+        await self.air.tick()
+        ready = self.air.breaks.upcoming["main"]
+        self.assertNotEqual(plan.segment_id, ready.segment_id)
+        self.assertEqual(ready.clip.rotation.kind, "traffic")
+        with patch.object(self.air, "_select_station_break", wraps=self.air._select_station_break) as select:
+            await self.air.tick()
+            self.assertFalse(any(call.args[1].id == "main" for call in select.call_args_list))
+        if buffer.available:
+            self.assertIsNone(await buffer.read("main", plan.segment_id))
+            self.assertTrue(await buffer.read("main", ready.segment_id))
+            with patch.object(self.store, "has_pending_listener_request", return_value=True):
+                self.assertIsNone(await buffer.read("main", ready.segment_id))
+        self.now += 8
+        await self.air.tick()
+        current = self.air.public_on_air("main")
+        self.assertEqual(current["playing"]["id"], ready.segment_id)
+        if buffer.available:
+            buffer.describe("main", current)
+            self.assertTrue(current["playing"]["buffer_key"])
+
+    async def test_a_withdrawn_report_is_no_longer_advertised(self):
+        await self.refresh()
+        await self.air.tick()
+        self.now += 1
+        await self.refresh()
+        await self.air.tick()
+        ch = self.air.config.station.channel("main")
+        current = self.store.current_segment("main")
+        plan = self.air.breaks.upcoming["main"]
+        self.assertEqual(plan.clip.rotation.kind, "traffic")
+        self.config.unlink()
+        self.assertIsNone(self.air.next_station_voice(ch, self.air.config.station, self.now, current))
+        self.now += 9
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["id"], plan.segment_id)
+
+    def add_ad(self, window, *, lead=10, hours=0):
+        self.now += 47 - lead  # The next booked minute is 15:48.
+        name = "station-scheduled.mp3"
+        self.write_audio(name)
+        ad = StationClip("ad", "copy", name, 10, None,
+                         Rotation("ad", start=self.now + lead - 3600 * hours, end=self.now + lead + window, minute=48))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, ad, *self.air.breaks.music])
+
+    async def test_a_long_ad_window_allows_both_the_report_and_the_ad(self):
+        self.add_ad(50)
+        await self.prepare()
+        await self.air.tick()
+        self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+        self.now += 23
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    async def test_a_short_ad_window_is_not_lost_during_the_report(self):
+        self.add_ad(20)
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "bumper")
+        planned = self.air.breaks.upcoming["main"]
+        self.assertEqual(planned.clip.title, "ad")
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], planned.segment_id)
+        self.now += 10
+        await self.air.tick()
+        self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+
+    async def check_two_cuts(self, window, delay):
+        self.add_ad(window, lead=15)
+        await self.prepare()
+        await self.air.tick()
+        for _ in range(2):
+            self.now += 10 + delay
+            await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    async def test_two_cuts_can_still_reach_a_short_window(self):
+        await self.check_two_cuts(17, 0)
+
+    async def test_leave_one_playout_tick_for_the_next_start(self):
+        await self.check_two_cuts(18, 0.1)
+
+    async def test_the_regular_order_can_land_on_the_slot(self):
+        self.add_ad(15, lead=15)
+        self.variation(7, 8)
+        await self.prepare()
+        for elapsed, title in [(0, "bumper"), (7, "original"), (8, "ad")]:
+            self.now += elapsed
+            await self.air.tick()
+            self.assertEqual(self.store.current_segment("main")["title"], title)
+
+    def variation(self, bumper_seconds, music_seconds):
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            StationClip("bumper", "notice", reel.short[0].filename, bumper_seconds, None, Rotation("bumper")),
+            StationClip("original", "notice", reel.music[0].filename, music_seconds, 2, Rotation("original")),
+            reel.short[-1],
+        ])
+
+    async def test_a_long_original_cannot_use_the_last_opening(self):
+        self.add_ad(15, lead=15)
+        self.variation(5, 34)
+        await self.prepare()
+        for elapsed in (0, 5, 5, 5):
+            self.now += elapsed
+            await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    def hold_repeated_notices(self):
+        station = self.home / "station.toml"
+        station.write_text(station.read_text().replace("[station]", "[station]\nnotice_repeat_seconds = 120"))
+        self.air.config.reload_strict()
+
+    async def test_a_long_bumper_is_not_a_cooldown(self):
+        self.hold_repeated_notices()
+        self.add_ad(15, lead=7)
+        self.variation(34, 8)
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "original")
+        self.now += 8
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    async def test_no_short_route_keeps_the_existing_playable_rotation(self):
+        self.hold_repeated_notices()
+        self.add_ad(15, lead=15)
+        self.variation(5, 34)
+        await self.prepare()
+        await self.air.tick()
+        self.now += 5
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "original")
+
+    async def test_ad_rest_ends_at_the_upcoming_slot(self):
+        self.add_ad(20, hours=4)
+        now = self.now
+        self.now = now + 10 - 4 * 3600
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+        self.now = now
+        await self.prepare()
+        await self.air.tick()
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), self.now)
+
+    async def test_ad_rest_can_end_inside_a_window_but_never_extend_it(self):
+        self.add_ad(17, lead=15, hours=4)
+        await self.prepare()
+        ad = self.air.breaks.short[-1]
+        for offset, expected in [(3, "bumper"), (20, "traffic")]:
+            prior = self.now + 15 + offset - 4 * 3600
+            with patch.object(self.store, "recent_timed_starts", return_value={ad.filename: prior}):
+                ch = self.air.config.station.channel("main")
+                chosen = self.air._select_station_break(self.air.breaks, ch, self.air.config.station,
+                                                        self.now, self.now + 300, None,
+                                                        programme="test", pending_request=False)
+                self.assertEqual(chosen.rotation.kind, expected)
+
+    async def test_midnight_campaign_uses_the_new_month(self):
+        self.now = datetime(2026, 11, 30, 23, 59, 50, tzinfo=KST).timestamp()
+        await self.prepare()
+        name = "station-midnight.mp3"
+        self.write_audio(name)
+        reel = self.air.breaks
+        for month, expected in [(11, "traffic"), (12, "bumper")]:
+            rule = Rotation("campaign", months=(month,), start=self.now + 10, end=self.now + 30, minute=0)
+            ad = StationClip("midnight", "copy", name, 10, None, rule)
+            with_ad = StationBreaks(self.store.audio_dir, [*reel.short, ad, *reel.music])
+            ch = self.air.config.station.channel("main")
+            chosen = self.air._select_station_break(with_ad, ch, self.air.config.station, self.now,
+                                                    self.now + 300, None, programme="test", pending_request=False)
+            self.assertEqual(chosen.rotation.kind, expected)
+
+    async def test_stage_or_panel_pickup_after_demand_avoids_unnecessary_calls(self):
+        await self.refresh()
+        self.pick()
+        self.air.stage_active_fn = lambda *_: True
+        await self.refresh()
+        self.air.stage_active_fn = None
+        with patch.object(self.store, "panel_pickup_pending", return_value=True):
+            await self.refresh()
+        self.fetch.assert_not_awaited()
+
+    async def test_withdrawal_after_render_keeps_the_same_upcoming_id(self):
+        await self.refresh()
+        await self.air.tick()
+        old = self.air.breaks.upcoming["main"]
+        self.now += 1
+        await self.refresh()
+        self.config.unlink()
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.air.breaks.upcoming["main"].segment_id, old.segment_id)
+
+    async def test_demand_from_a_real_notice_does_not_block_playout(self):
+        await self.refresh()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "bumper")
+        self.fetch.assert_not_awaited()
+        await self.refresh()
+        self.now += 10
+        await self.air.tick()
+        spot = self.air.public_on_air("main")["playing"]
+        self.assertIn("15:47", spot["title"])
+        self.assertIn("교통정보센터", spot["text"])
+        self.assertFalse(self.store.weather_aired("main", self.now))
+        self.assertIsNone(self.store.last_station_slot("main"))
+        self.assertIsNone(self.pick(channel="cinema"))
+        self.assertIsNone(self.pick())
+        reopened = RadioStore(self.home / "state")
+        self.addCleanup(reopened.close)
+        self.assertIsNone(self.desk.fill(reopened, "main", self.now, 100))
+        self.assertTrue(reopened.traffic_since("main", AT))
+        self.now += 899
+        self.pick()
+        await self.refresh()
+        self.fetch.assert_awaited_once()
+        self.now += 1
+        self.pick()
+        await self.refresh()
+        self.assertEqual(self.fetch.await_count, 2)
+        self.assertIsNotNone(self.pick())
+
+    async def test_both_channels_can_use_the_same_render_and_have_their_own_history(self):
+        self.write_plan(channels=["main", "cinema"])
+        await self.prepare()
+        await self.air.tick()
+        for ch in ["main", "cinema"]:
+            self.assertIn("서울 교통", self.store.current_segment(ch)["title"])
+            self.assertTrue(self.store.traffic_since(ch, self.now - 1))
+        self.voice.synthesize.assert_awaited_once()
+
+    async def test_slot_end_expiration_file_loss_and_withdrawal(self):
+        await self.prepare()
+        self.assertIsNone(self.pick(remaining=22.99))
+        self.now = AT + LIFETIME - 23
+        self.assertIsNotNone(self.pick(remaining=23))
+        self.now += 0.1
+        self.assertIsNone(self.pick())
+        self.now = AT + 1
+        (self.store.audio_dir / self.pick().filename).unlink()
+        self.assertIsNone(self.pick())
+        self.config.unlink()
+        self.assertIsNone(self.pick())
+        self.assertIsNone(self.desk.latest)
+
+    async def test_late_source_and_withdrawal_during_render(self):
+        await self.refresh()
+        self.pick()
+        self.now += 61
+        await self.refresh()
+        self.fetch.assert_not_awaited()
+        self.pick()
+
+        def disable(*args, **kw):
+            made = self.render(*args, **kw)
+            self.config.unlink()
+            self.assertFalse(kw["eligible"]())
+            return made
+        self.voice.synthesize.side_effect = disable
+        await self.refresh()
+        self.assertIsNone(self.desk.latest)
+
+    async def test_weather_guest_intro_and_listener_take_priority(self):
+        await self.prepare()
+        ch = self.air.config.station.channels[0]
+        def select(*, queued=None, pending=False):
+            return self.air._select_station_break(
+                self.air.breaks, ch, self.air.config.station, self.now, int(self.now+90),
+                queued, programme="show", pending_request=pending)
+        self.assertEqual(select().rotation.kind, "traffic")
+        self.assertNotEqual(select(pending=True).rotation.kind, "traffic")
+        self.assertNotEqual(select(queued={"id": "reserved"}).rotation.kind, "traffic")
+        with patch.object(self.store, "count_open_panel_asks", return_value=1):
+            self.assertEqual(select().rotation.kind, "bumper")
+        with patch.object(self.air.weather, "fill", return_value=self.air.breaks.short[0]):
+            self.assertEqual(select().rotation.kind, "bumper")

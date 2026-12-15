@@ -1681,6 +1681,14 @@ class RadioStore:
             (channel, expires),
         ).fetchone() is not None
 
+    def traffic_since(self, channel: str, since: float) -> bool:
+        # Only a real start, even one followed by a restart, consumes the interval.
+        return self.db.execute(
+            """SELECT 1 FROM segments s JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.started_at>? AND p.category='traffic' LIMIT 1""",
+            (channel, since),
+        ).fetchone() is not None
+
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
@@ -1701,10 +1709,14 @@ class RadioStore:
         )}
 
     def recent_timed_clips(self, channel: str, since: float) -> set[str]:
-        return {r[0] for r in self.db.execute(
-            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
-                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>?""", (channel, since),
-        )}
+        return set(self.recent_timed_starts(channel, since))
+
+    def recent_timed_starts(self, channel: str, since: float) -> dict[str, float]:
+        return dict(self.db.execute(
+            """SELECT s.audio_file, max(s.started_at) FROM station_plays p JOIN segments s ON s.id=p.segment_id
+                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>? GROUP BY s.audio_file""",
+            (channel, since),
+        ))
 
     def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
         rows = self.db.execute(

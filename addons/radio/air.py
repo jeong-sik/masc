@@ -2340,6 +2340,13 @@ class AirEngine:
         # receipt, reminder budget and standby clock, including across restarts.
         previous_fill = (self.store.uncovered_fill_call(previous_call[1], ch.id, active_host, key)
                          if notice_wait and previous_call and active_host else None)
+        # A song's cue expires at the cut. A bulletin ends the previous
+        # break too. A booked spot may occupy that cut before the first
+        # fill. Keep an existing call and its original deadline for relief.
+        new_break = (in_fill and started_fill and not previous_call and ended is not None
+                     and not ended["is_fill"] and ended["programme_key"] == key
+                     and (ended_song or ended["kind"] == SegmentKind.SPOT
+                          or self.store.segment_news(ended["id"]) is not None))
         if previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
@@ -2350,7 +2357,7 @@ class AirEngine:
                 call = self.store.reconcile_fill_call(
                     previous_call[1], ch.id, active_host, key, now=now, reminder_seconds=st.break_reminder_seconds,
                 )
-        elif active_host and (cur is None or (in_fill and ch.id not in self._host_silent_since)):
+        elif active_host and (cur is None or new_break or (in_fill and ch.id not in self._host_silent_since)):
             call = SignalKind.BREAK_DUE, self._host_binding(active_host)
         elif in_fill and (started_fill or restored) and previous_call and active_host:
             call = self.store.reconcile_fill_call(
@@ -2376,7 +2383,7 @@ class AirEngine:
                     payload = {
                         **break_context,
                         "reason": reason,
-                        **({"segment_id": clip} if clip else {}),
+                        **({"segment_id": clip, "waiting_since": called_at} if clip else {}),
                         **({"fill_call_id": previous_call[1]} if reminder else {}),
                         "tools": ["radio_status", "radio_search", "radio_speak"],
                     }

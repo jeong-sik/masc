@@ -4338,7 +4338,10 @@ class RadioStore:
             # of the shared cue. The original wire still owns its receipts.
             key = call_key(row["id"])
             call = self.db.execute(
-                "SELECT id, created_at, terminal_error FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1",
+                """SELECT id, terminal_error, CASE WHEN json_extract(payload_json, '$.waiting_since')
+                       BETWEEN COALESCE(json_extract(payload_json, '$.slot_start'), 0) AND created_at
+                       THEN json_extract(payload_json, '$.waiting_since') ELSE created_at END AS waiting_since
+                   FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1""",
                 (self._signal_id(mic, SignalKind.BREAK_DUE, key),
                  self._signal_id("cue", SignalKind.BREAK_DUE, key)),
             ).fetchone()
@@ -4346,11 +4349,11 @@ class RadioStore:
                 # The clock can run through a clip before the outbox catches up.
                 continue
             if current is None:
-                current = row["id"], call["id"], call["created_at"]
+                current = row["id"], call["id"], call["waiting_since"]
             elif call["terminal_error"] == "superseded":
                 # A clip ended before dispatch. Keep the replacement's
                 # delivery ID but count silence from the first unanswered call.
-                current = current[0], current[1], call["created_at"]
+                current = current[0], current[1], min(current[2], call["waiting_since"])
             else:
                 break
         return current

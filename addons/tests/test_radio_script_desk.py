@@ -1056,6 +1056,77 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(SignalKind.BREAK_REMINDER, self.main_wakes())
             await self.next_station_clip()
 
+    async def test_uncovered_after_an_editor_bulletin_returns_to_the_host(self):
+        await self.sent_fill_reminder()
+        when = self.air._host_silent_since["main"][2]
+        desk = await self.call(None, "radio_newsroom", action="submit", channel="main", kind="bulletin",
+                               body="Fresh observations from the weather desk.", title="Weather", consent=True,
+                               air_now=True)
+        await self.next_station_clip()
+        self.assertEqual(self.store.current_segment("main")["id"], desk["segment"]["id"])
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        await self.next_station_clip()
+        follow = self.host_call()
+        data = json.loads(follow["payload_json"])
+        self.assertEqual(data["segment_id"], self.store.current_segment("main")["id"])
+        self.assertEqual(self.air._host_silent_since["main"][2], when)
+        await self.deliver_return_call(follow)
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        self.assertEqual(self.air._host_silent_since["main"][2], when)
+        self.assertEqual(self.air._pending_wake_at[("main", "host-a")][1], when)
+
+    async def deliver_return_call(self, signal):
+        with patch("worker.deliver", return_value=("webhook:back", False)) as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", signal)
+        send.assert_awaited_once()
+        self.assertEqual(send.call_args.args[3:6], ("mic-host-a", signal["id"], SignalKind.BREAK_DUE))
+        self.assertFalse(self.store.signal_pending(signal["id"]))
+
+    async def test_uncovered_after_song_still_reaches_the_primary_mic(self):
+        await self.uncovered_song_return(timed=False)
+
+    async def test_uncovered_after_song_waits_for_a_booked_spot_to_finish(self):
+        await self.uncovered_song_return(timed=True)
+
+    async def uncovered_song_return(self, *, timed):
+        self.air.wired_outputs.update({"mic-host-a", "return-host-a"})
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+        await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib")
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        track = self.store.current_segment("main")
+        self.assertEqual(track["kind"], SegmentKind.TRACK)
+        clips = [StationClip("Notice", "Station", "station-notice.mp3", 12, None),
+                 StationClip("Theme", "Short music", "station-theme.mp3", 10, 2, Rotation("original"))]
+        if timed:
+            clips.append(StationClip("Booked", "Ad", "station-ad.mp3", 10, None, Rotation("ad", minute=15)))
+        for c in clips:
+            (self.store.audio_dir / c.filename).write_bytes(b"ID3TEST")
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        for sig in self.store.due_signals(self.now, limit=50):
+            self.store.mark_signal_delivered(sig["id"], "webhook:prepare", self.now)
+        self.now = track["ends_at"] - 75
+        await self.air.tick()
+        for sig in self.store.due_signals(self.now, limit=50):
+            self.store.mark_signal_delivered(sig["id"], "webhook:early", self.now)
+        since = self.air._host_silent_since["main"][2]
+        self.now = track["ends_at"]
+        await self.air.tick()
+        if timed:
+            self.assertEqual(self.store.current_segment("main")["title"], "Booked")
+            self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+            await self.next_station_clip()
+        due = self.host_call()
+        self.assertEqual(due["binding"], "mic-host-a")
+        self.assertEqual(json.loads(due["payload_json"])["reason"], "station_fill")
+        self.assertEqual(self.air._host_silent_since["main"][2], since)
+        await self.deliver_return_call(due)
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertEqual(self.air._host_silent_since["main"][2], since)
+        await self.next_station_clip()
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+
     async def test_worker_restart_keeps_the_same_fill_call_and_reminder(self):
         await self.sent_fill_reminder()
         await self.restart_filling(self.air.wired_outputs)

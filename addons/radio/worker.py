@@ -2297,6 +2297,9 @@ async def _deliver_one_signal(
 ) -> None:
     if clock is None:
         clock = time.time
+    # A controller can attach between outbox selection and this task's
+    # first turn. Consume that wake before this connection can fail.
+    store.recheck_live_calls(clock())
     # An earlier delivery may have yielded to a cancellation or a revision.
     # Check the mode first: claiming a reservation without sending it
     # would keep an unsent invitation from moving to the shared cue.
@@ -2477,6 +2480,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
                 if store.get_meta(key) == sig["binding"]:
                     store.set_meta(key, "")
             if sig["kind"] == SignalKind.STANDBY_OFFER:
+                # Match the air tick if recovery won the race at expiry.
+                # A timed-out host yields the next invitation to a peer.
+                store.expire_stale_standby_offers(payload["channel"], now)
                 store.resolve_standby_offer(payload["offer_id"], StandbyState.CANCELLED,
                                             decline_reason="assignment_changed", now=now)
             store.fail_signal(sig["id"], now, terminal="superseded")

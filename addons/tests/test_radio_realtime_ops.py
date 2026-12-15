@@ -44,7 +44,7 @@ from models import (
     TrackSource,
 )
 from search import TrackSearcher
-from store import RadioStore
+from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from worker import SIGNAL_POLL_SECONDS, RadioWorker, pump_signals_once, signal_loop
 
 try:
@@ -379,6 +379,77 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+
+    async def test_controller_recovery_keeps_a_late_receipt_and_the_failure_limit(self):
+        self._arm_returns()
+        await self.air.tick()
+        cue = SignalKind.SHIFT_START
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == cue and r["binding"] == "mic-host-a"]
+        for _ in range(MAX_SIGNAL_ATTEMPTS - 1):
+            self.store.fail_signal(call["id"], self.clock())
+        self.air.controller_attached()
+
+        async def reconnect(_ws, _port, _inst, _binding, signal_id, _kind, **kw):
+            self.air.controller_attached()
+            if signal_id == call["id"]:
+                return None, False
+            return "late-" + signal_id, False
+
+        with patch("worker.deliver", reconnect):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.air.controller_attached()
+        self.assertFalse(await self._try_returns())
+        row = self.store.db.execute(
+            "SELECT attempts, terminal_error FROM signals WHERE id=?", (call["id"],),
+        ).fetchone()
+        self.assertEqual(tuple(row), (MAX_SIGNAL_ATTEMPTS, "max_attempts"))
+        self.assertTrue(self.store.db.execute(
+            "SELECT 1 FROM signals WHERE kind=? AND delivered_at IS NOT NULL AND receipt_id='late-'||id",
+            (cue,),
+        ).fetchone())
+
+    async def test_controller_recovery_rotates_a_timed_out_offer_before_the_next_tick(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        first, = self.store.open_standby_offers(channel="main")
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == SignalKind.STANDBY_OFFER
+                 and json.loads(r["payload_json"])["offer_id"] == first["id"]]
+        for _ in range(8):
+            self.store.fail_signal(call["id"], self.clock())
+        self.clock.advance(first["expires_at"] - self.clock())
+        self.air.controller_attached()
+        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertNotIn(call["id"], [c.args[4] for c in send.call_args_list])
+        await self.air.tick()
+        previous = self.store.get_standby_offer(first["id"])
+        self.assertEqual((previous["state"], previous["decline_reason"]), ("expired", "timeout"))
+        following, = self.store.open_standby_offers(channel="main")
+        self.assertNotEqual(following["relief_host"], first["relief_host"])
+
+    async def test_controller_recovery_between_selection_and_send_keeps_the_new_failure_delay(self):
+        from worker import NotSent, _SignalDeliveries
+        self._arm_returns()
+        await self.air.tick()
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == SignalKind.SHIFT_START and r["binding"] == "mic-host-a"]
+        for _ in range(MAX_SIGNAL_ATTEMPTS - 2):
+            self.store.fail_signal(call["id"], self.clock())
+        self.clock.advance(256)
+        deliveries = _SignalDeliveries(asyncio.Event())
+        self.addAsyncCleanup(deliveries.close)
+        with patch("worker.deliver", side_effect=NotSent()) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, deliveries=deliveries)
+            self.air.controller_attached()
+            await asyncio.gather(*deliveries.jobs.values())
+            deliveries.collect()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual([c.args[4] for c in send.call_args_list].count(call["id"]), 1)
+        self.assertTrue(self.store.signal_pending(call["id"]))
+        self.assertNotIn(call["id"], [r["id"] for r in self.store.due_signals(self.clock())])
 
     async def test_withdrawn_return_wire_holds_the_original_retry(self):
         self._arm_returns()

@@ -246,7 +246,7 @@ let warm_fresh_executable path =
 ;;
 
 let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(stall_before_turn = false) ?stall_read_bytes ?partial_capture_path ?(close_after_injection = false) ?(inject_items = false) ?(model_pages = []) ?(model_pages_before_thread = false) ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
-    ?(terminal_line_delay_start_index = 0) ?(line_delays = []) ?before_final_stdin_drain_s
+    ?(terminal_line_delay_start_index = 0) ?(line_delays = []) ?stall_after_final_line_s
     ?pipe_holder_s lines =
   (* [stall_read_bytes] and [partial_capture_path] come as a pair: the
      fixture reads exactly that many stdin bytes into the capture file, then
@@ -363,10 +363,12 @@ let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(
            output_string output "IFS= read -r tool_result || exit 98\n"
          | Some _ | None -> ())
     remaining_lines;
-  Option.iter
-    (fun seconds -> output_string output (Printf.sprintf "sleep %.3f\n" seconds))
-    before_final_stdin_drain_s;
-  output_string output "while IFS= read -r ignored; do :; done\n";
+  (match stall_after_final_line_s with
+   | None -> output_string output "while IFS= read -r ignored; do :; done\n"
+   | Some seconds ->
+     (* Keep stdin open and unread. Exit after a bounded wait if the client
+        fails to time out and terminate the fixture. *)
+     output_string output (Printf.sprintf "exec sleep %.3f\n" seconds));
   close_out output;
   Unix.chmod path 0o700;
   warm_fresh_executable path;
@@ -374,7 +376,7 @@ let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(
 ;;
 
 let with_fixture ?await_dynamic_tools ?close_before_turn ?stall_before_turn ?stall_read_bytes ?partial_capture_path ?close_after_injection ?inject_items ?model_pages ?model_pages_before_thread ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
-    ?terminal_line_delay_start_index ?line_delays ?before_final_stdin_drain_s ?pipe_holder_s lines f =
+    ?terminal_line_delay_start_index ?line_delays ?stall_after_final_line_s ?pipe_holder_s lines f =
   let path =
     fixture_script
       ?await_dynamic_tools
@@ -391,7 +393,7 @@ let with_fixture ?await_dynamic_tools ?close_before_turn ?stall_before_turn ?sta
       ?terminal_line_delay_s
       ?terminal_line_delay_start_index
       ?line_delays
-      ?before_final_stdin_drain_s
+      ?stall_after_final_line_s
       ?pipe_holder_s
       lines
   in
@@ -1935,16 +1937,13 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     | Ok _ -> fail "observation failure silently continued")
 ;;
 
-(* The stalled-write prompt must dwarf the pipe buffer (64KiB on Linux,
-   less elsewhere) and leave the writer blocked after the fixture's partial
-   read: [partial_read_bytes] went out, the rest did not. 1_100_000 bytes
-   satisfies both on every platform this suite runs on. [0.3s] is this
-   file's admission-timeout convention (see the admission cases below). *)
-let stalled_turn_prompt_bytes = 1_100_000
+(* Leave the writer blocked even after the fixture's partial read.
+   Linux can double the transport's requested 1 MiB SO_SNDBUF. *)
+let stalled_turn_prompt_bytes = 4 * 1024 * 1024
 
 let partial_read_bytes = 100_000
 
-(* A turn/start larger than the pipe buffer, written to an app-server that
+(* A turn/start larger than the socket buffer, written to an app-server that
    answered thread/start, drains only [partial_read_bytes] bytes, then
    neither reads nor exits: the client's admission-bounded write expires
    mid-payload. That is an input-write failure, never a pre-turn [Timeout],
@@ -3735,7 +3734,7 @@ let test_post_accept_writes_are_bounded_by_admission () =
   let retained = ref [] in
   let tool : Runtime_codex_app_server.dynamic_tool =
     { name = "masc_probe"
-    ; description = "Return enough data to fill an unread transport pipe"
+    ; description = "Return enough data to fill an unread transport socket"
     ; input_schema = `Assoc [ "type", `String "object" ]
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
@@ -3744,14 +3743,16 @@ let test_post_accept_writes_are_bounded_by_admission () =
     ; call =
         (fun ~call_id:_ _ ->
           { success = true
-          ; content = String.make (1024 * 1024) 'x'
+          (* The transport requests a 1 MiB SO_SNDBUF. Linux can double the
+             request and accept the former 1 MiB body in full. *)
+          ; content = String.make (4 * 1024 * 1024) 'x'
           ; content_blocks = None; abort_turn = None; on_response_sent = Some (fun () -> incr response_writes)
           })
     }
   in
   with_fixture
     ~await_dynamic_tools:false
-    ~before_final_stdin_drain_s:0.75
+    ~stall_after_final_line_s:5.0
     [ init_result; account_chatgpt; thread_result; turn_result; tool_call_request ]
     (fun path ->
        match

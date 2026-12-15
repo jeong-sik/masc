@@ -173,7 +173,10 @@ describe('Recorded workflow results', () => {
     }
     const view = render(card(['A', 'B']))
     fireEvent.click(view.getByRole('radio', { name: '차트' }))
-    fireEvent.click(view.getByRole('button', { name: /Studio · 개인 2.*1건/ }))
+    const owner = view.getByRole('button', { name: /Studio · 개인 2.*1건/ })
+    owner.focus()
+    fireEvent.click(owner)
+    expect(document.activeElement).toBe(view.getByRole('button', { name: '필터 해제' }))
     view.rerender(card(['A', 'B', '0']))
     const table = within(view.getByRole('table'))
     expect(table.getByText('B · Delay')).toBeTruthy()
@@ -185,11 +188,16 @@ describe('Recorded workflow results', () => {
     expect(view.queryByText(/· Delay/)).toBeNull()
     view.rerender(card([]))
     expect(view.getByText('검색 결과가 없습니다.')).toBeTruthy()
-    view.rerender(card(['C']))
+    const outside = document.body.appendChild(document.createElement('button'))
+    try {
+      outside.focus()
+      view.rerender(card(['C']))
+      expect(document.activeElement).toBe(outside)
+    } finally { outside.remove() }
     expect(view.queryByText('C · Delay')).toBeNull()
     expect(view.container.innerHTML).not.toContain('internal-')
     fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
-    expect(view.getByText('C · Delay')).toBeTruthy()
+    expect(document.activeElement).toBe(view.getByText('C · Delay').closest('section.connector-results'))
   })
 
   it('moves through Sentry samples without conflating a zero point with a lifetime or affected user count', () => {

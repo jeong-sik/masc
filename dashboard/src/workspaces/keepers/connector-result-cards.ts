@@ -176,7 +176,7 @@ function itemMark(item: ConnectorItem, index: number) {
     else if (mime === 'application/vnd.google-apps.spreadsheet') Icon = FileSpreadsheet
     else if (mime === 'application/vnd.google-apps.presentation') Icon = Presentation
   }
-  return html`<span className="connector-icon" data-state=${kind === 'pull_request' ? metadata.status : undefined}
+  return html`<span className="connector-icon" data-state=${kind === 'pull_request' || kind === 'issue' ? metadata.status : undefined}
     data-tone=${alertTone}><${Icon} size=${18} aria-hidden="true" /></span>`
 }
 
@@ -360,7 +360,8 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
   const view = html`
-    <section className="connector-results" data-in-timeline=${inTimeline || undefined} data-service=${service} data-view=${result.kind} aria-label=${label}>
+    <section className="connector-results" tabIndex=${result.kind === 'list' ? -1 : undefined}
+      data-in-timeline=${inTimeline || undefined} data-service=${service} data-view=${result.kind} aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
       ${result.truncated && html`<p className="cr-page-count" role="status">${serviceName[service]}에서 결과의 일부만 반환했습니다.</p>`}
       ${result.kind === 'images' && html`<${ConnectorGallery} images=${result.images} />`}
@@ -389,7 +390,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
           ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
-          <${ConnectorItemViews} items=${result.items} selection=${selection} inTimeline=${inTimeline}>
+          <${ConnectorItemViews} items=${result.items} service=${service} selection=${selection} inTimeline=${inTimeline}>
             <${Cards} items=${result.items} service=${service} />
           <//>
         `}

@@ -237,7 +237,9 @@ outside this view.
 When a result includes multiple states or log levels, the strip above the cards
 shows counts and proportions for the received page. Select a state such as
 Datadog **Warn** to open its rows in a table. Select **필터 해제** to restore
-the full page.
+the full page. Keyboard focus moves to **필터 해제** when you filter, then
+returns to **표** when you clear the filter. If only one item remains, focus
+returns to its result.
 
 #### When a connected tool asks for more input
 

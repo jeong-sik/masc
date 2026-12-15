@@ -1,14 +1,14 @@
-/* The time band already separates events. Keep results on that same surface. */
-.ct-content .connector-results ul:has(> :is(.connector-row, .ca-row)) {
+/* Keep the same rows and marks when results move into the wide reader. */
+.connector-results[data-in-timeline] ul:has(> :is(.connector-row, .ca-row)) {
   background: transparent;
   border: 0;
   border-radius: 0;
 }
-.ct-content .connector-results :is(.ca-row, .connector-row) {
+.connector-results[data-in-timeline] :is(.ca-row, .connector-row) {
   padding-inline: 0;
   border-color: var(--ct-rule);
 }
-.ct-content :is(.connector-local, .connector-enlarge) {
+:is(.ct-content, .connector-results[data-in-timeline]) :is(.connector-local, .connector-enlarge) {
   border: 0;
   background: transparent;
   border-radius: var(--radius-sm);
@@ -16,7 +16,7 @@
   color: var(--ct-muted);
   min-height: 30px;
 }
-.ct-content :is(.connector-local, .connector-enlarge):is(:hover, :focus-visible, [aria-expanded="true"]) {
+:is(.ct-content, .connector-results[data-in-timeline]) :is(.connector-local, .connector-enlarge):is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--ct-fill);
   color: var(--ct-ink);
 }
@@ -33,8 +33,7 @@
   font-size: 0;
   gap: 0;
 }
-.connector-results[data-in-timeline] .connector-row .connector-icon[data-tone] { color: var(--tone); }
-.ct-content .connector-results .connector-icon {
+.connector-results[data-in-timeline] .connector-row .connector-icon {
   background: transparent;
   border: 0;
   color: var(--tone, var(--source-color));
@@ -42,39 +41,41 @@
   height: 1.6rem;
   width: 1.4rem;
 }
-.ct-content .connector-results .connector-meta [data-tone] {
+.connector-results[data-in-timeline] .connector-meta [data-tone] {
   background: transparent; padding: 0; border: 0; font-weight: 640;
 }
-.ct-content .connector-results .connector-meta :is([data-field="channel"], [data-field="status"]) {
+.connector-results[data-in-timeline] .connector-meta :is([data-field="channel"], [data-field="status"]) {
   border: 0; border-radius: 0; background: transparent; padding: 0;
 }
-.ct-content .connector-results .connector-row[data-kind="alert"] .connector-meta [data-field="status"]::before {
+.connector-results[data-in-timeline] .connector-row[data-kind="alert"] .connector-meta [data-field="status"]::before {
   content: ''; display: inline-block; width: 6px; height: 6px; margin-inline-end: 2px;
   border-radius: 50%; background: currentColor;
 }
-.ct-content .connector-results :is(.connector-snippet, .cr-excluded, .ca-body aside, .connector-paper, .connector-row[data-kind="log"] > p) {
+.connector-results[data-in-timeline] :is(.connector-snippet, .cr-excluded, .ca-body aside, .connector-paper, .connector-row[data-kind="log"] > p) {
   border-inline-start: none; border-radius: 0;
 }
-.ct-content .connector-results :is(.ca-body, .csl-body) blockquote { border-color: var(--ct-rule); border-radius: 0; }
-.ct-content .connector-row .cr-labels > span {
+.connector-results[data-in-timeline] :is(.ca-body, .csl-body) blockquote { border-color: var(--ct-rule); border-radius: 0; }
+.connector-results[data-in-timeline] .connector-row .cr-labels > span {
   color: var(--source-color); background: transparent; border: 0; padding: 0;
 }
-.ct-content .cr-labels > span::before { content: '#'; opacity: .72; }
-.ct-content .connector-row .cr-labels { column-gap: 8px; }
-.ct-content .connector-results .connector-row[data-kind="pull_request"] .connector-meta {
+.connector-results[data-in-timeline] .cr-labels > span::before { content: '#'; opacity: .72; }
+.connector-results[data-in-timeline] .connector-row .cr-labels { column-gap: 8px; }
+.connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] .connector-meta {
   gap: 5px 10px;
 }
-.connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] :is([data-state="open"],[data-value="open"]) { color: var(--ok-fg); }
-.connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] :is([data-state="closed"],[data-value="closed"]) { color: var(--err-fg); }
-.connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] :is([data-state="draft"],[data-value="draft"]) { color: var(--ct-muted); }
-.ct-content .connector-results[data-service="github"] .connector-meta :is([data-field="head"], [data-field="base"]) {
+/* Closed issues and unmerged pull requests have distinct meanings. */
+.connector-results[data-in-timeline][data-service="github"] :is(.connector-icon[data-state="open"], [data-field="status"][data-value="open"]) { color: var(--ok-fg); }
+.connector-results[data-in-timeline][data-service="github"] .connector-row[data-kind="issue"] :is(.connector-icon[data-state="closed"], [data-field="status"][data-value="closed"]) { color: var(--fg-2); }
+.connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] :is(.connector-icon[data-state="closed"], [data-field="status"][data-value="closed"]) { color: var(--err-fg); }
+.connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] :is(.connector-icon[data-state="draft"], [data-field="status"][data-value="draft"]) { color: var(--fg-2); }
+.connector-results[data-in-timeline][data-service="github"] .connector-meta :is([data-field="head"], [data-field="base"]) {
   padding: 0; background: transparent; font-family: var(--font-mono);
 }
-.ct-content .connector-meta :is([data-field="added"], [data-field="deleted"]) {
+.connector-results[data-in-timeline] .connector-meta :is([data-field="added"], [data-field="deleted"]) {
   padding: 0; background: transparent; font-weight: 600;
 }
-.ct-content .connector-meta .cr-changes { position: relative; height: 6px; width: min(8rem, 45%); border-radius: 0; }
-.ct-content .connector-meta .cr-changes::after {
+.connector-results[data-in-timeline] .connector-meta .cr-changes { position: relative; height: 6px; width: min(8rem, 45%); border-radius: 0; }
+.connector-results[data-in-timeline] .connector-meta .cr-changes::after {
   content: ''; position: absolute; inset: 0;
   background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), var(--bg-1) calc(10% - 1px) 10%);
 }

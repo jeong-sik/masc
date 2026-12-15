@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
 import { ChartBar, LayoutList, Table2 } from 'lucide-react'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
@@ -6,7 +6,7 @@ import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { statusTone } from './connector-operation-views'
 import { bylines, CurrentPhotos, itemPortrait, useResultPhotos } from './connector-people'
-import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension } from './connector-model'
+import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension, type Service } from './connector-model'
 
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
 export const chartChoice = { value: 'chart', label: '차트', icon: html`<${ChartBar} size=${14} aria-hidden="true" />` }
@@ -16,8 +16,9 @@ const dimensions = Object.keys(columnNames) as Dimension[]
 type Group = { readonly field: Dimension; readonly value: string | undefined; readonly identity?: string }
 type View = { readonly kind: 'cards' | 'chart' } | { readonly kind: 'table'; readonly filter?: Group }
 
+const missingValue = '값 없음'
 function groupName(value: string | undefined): string {
-  return value === undefined ? '값 없음' : `“${value}”`
+  return value === undefined ? missingValue : `“${value}”`
 }
 
 function counts(items: readonly ConnectorItem[], field: Dimension) {
@@ -125,12 +126,14 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
   ]
 }
 
-function ResultTable({ items, fields, filter, clear }: {
+function ResultTable({ items, fields, filter, clear, clearRef }: {
   readonly items: readonly ConnectorItem[]
   readonly fields: readonly Dimension[]
   readonly filter?: Group
   readonly clear: () => void
+  readonly clearRef: Ref<HTMLButtonElement>
 }) {
+  const summary = useId()
   const data = filter ? items.filter(item => filter.identity !== undefined
     ? item[assigneeIdentity] === filter.identity
     : item.metadata[filter.field] === filter.value) : items
@@ -140,8 +143,8 @@ function ResultTable({ items, fields, filter, clear }: {
   return html`
     ${filter && html`
       <div className="connector-controls">
-        <span>${columnNames[filter.field]} · <bdi>${label}</bdi> · ${data.length}건</span>
-        <button type="button" className="btn-ghost" onClick=${clear}>필터 해제</button>
+        <span id=${summary}>${columnNames[filter.field]} · <bdi>${label}</bdi> · ${data.length}건</span>
+        <button type="button" className="btn-ghost" ref=${clearRef} aria-describedby=${summary} onClick=${clear}>필터 해제</button>
       </div>
     `}
     <${DataTable} data=${data} columns=${cols} caption="커넥터 조회 결과"
@@ -155,7 +158,8 @@ export function useConnectorItemView() {
 
 // This is a breakdown of the rows on the current page. Reuse the chart's
 // exact grouping and table filter, including the bucket for a missing value.
-function StatusBreakdown({ items, inspect }: {
+function StatusBreakdown({ items, service, inspect }: {
+  readonly service: Service
   readonly items: readonly ConnectorItem[]
   readonly inspect: (group: Group) => void
 }) {
@@ -165,13 +169,17 @@ function StatusBreakdown({ items, inspect }: {
   }, [items])
   if (groups.length < 2) return null
   const field = groups[0]!.group.field
-  const pulls = field === 'status' && items.every(item => item.kind === 'pull_request')
+  // GitHub issue search can include PRs. Open issues share the open mark.
+  // A closed issue alone does not imply a closed, unmerged pull request.
   const tone = (value?: string) => {
-    if (pulls) {
+    if (field === 'status' && service === 'github') {
       if (value === 'open') return 'ok'
       if (value === 'draft') return 'quiet'
       if (value === 'merged') return 'merged'
-      if (value === 'closed') return 'error'
+      if (value === 'closed') {
+        const onlyPulls = items.every(item => item.metadata.status !== value || item.kind === 'pull_request')
+        return onlyPulls ? 'error' : 'quiet'
+      }
     }
     return statusTone(value)
   }
@@ -185,14 +193,15 @@ function StatusBreakdown({ items, inspect }: {
       return html`<button key=${i} type="button" data-tone=${tone(group.value)}
         style=${{ '--ct-start': offset / items.length * 100 + '%', '--ct-width': count / items.length * 100 + '%' }}
         aria-label=${groupName(group.value) + ' ' + count + '건 표로 보기'} onClick=${() => inspect(group)}>
-        ${group.value === undefined ? html`<em>값 없음</em>` : html`<bdi>${group.value}</bdi>`}
+        ${group.value === undefined ? html`<em>${missingValue}</em>` : html`<bdi>${group.value === missingValue ? groupName(group.value) : group.value}</bdi>`}
         <strong className="tnum">${count}</strong>
       </button>`
     })}
   </div>`
 }
 
-export function ConnectorItemViews({ items, children, selection, inTimeline }: {
+export function ConnectorItemViews({ items, service, children, selection, inTimeline }: {
+  readonly service: Service
   readonly inTimeline?: boolean
   readonly selection: ReturnType<typeof useConnectorItemView>
   readonly items: readonly ConnectorItem[]
@@ -208,10 +217,32 @@ export function ConnectorItemViews({ items, children, selection, inTimeline }: {
   // filter visible and removable even when the view picker disappears.
   const table = view.kind === 'table' && (multiple || !!view.filter)
   const mode = !multiple || (view.kind === 'chart' && !field) ? 'cards' : view.kind
+  // The clicked group disappears when the table replaces it. Transfer focus
+  // only on that interaction, never on a refresh restoring a saved filter.
+  const toolbar = useRef<HTMLDivElement>(null)
+  const clearRef = useRef<HTMLButtonElement>(null)
+  const enteringTable = useRef(false)
+  const inspect = (filter: Group) => {
+    enteringTable.current = true
+    setView({ kind: 'table', filter })
+  }
+  useLayoutEffect(() => {
+    if (!enteringTable.current) return
+    enteringTable.current = false
+    clearRef.current?.focus()
+  }, [view])
+  const clear = () => {
+    // The picker disappears if a refresh leaves a single item. Its named
+    // result region stays mounted when returning to that item's card.
+    const target = toolbar.current?.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')
+      ?? clearRef.current?.closest<HTMLElement>('.connector-results')
+    target?.focus()
+    setView({ kind: 'table' })
+  }
   const controls = multiple || !!photos.button
   const hasStatus = fields.includes('status') || fields.includes('level')
   return html`<${CurrentPhotos.Provider} value=${photos.value}>
-    ${controls && html`<div className="connector-controls">
+    ${controls && html`<div className="connector-controls" ref=${toolbar}>
       ${multiple && html`<span className="tnum">받은 결과 ${items.length}건</span>`}
       ${photos.button}
       ${multiple && html`<${SegmentedControl} ariaLabel="결과 보기" value=${mode}
@@ -219,11 +250,11 @@ export function ConnectorItemViews({ items, children, selection, inTimeline }: {
         onChange=${(kind: View['kind']) => setView({ kind })} />`}
     </div>`}
     ${inTimeline && multiple && mode === 'cards' && hasStatus && html`
-      <${StatusBreakdown} items=${items} inspect=${(filter: Group) => setView({ kind: 'table', filter })} />
+      <${StatusBreakdown} items=${items} service=${service} inspect=${inspect} />
     `}
     ${!table && mode === 'cards' && children}
     ${table && html`
-      <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${() => setView({ kind: 'table' })} />
+      <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${clear} clearRef=${clearRef} />
     `}
     ${mode === 'chart' && field && html`
       <div className="connector-summary">
@@ -242,8 +273,8 @@ export function ConnectorItemViews({ items, children, selection, inTimeline }: {
           ${counts(items, field).map(({ group, count }, i) => html`
             <button key=${i} type="button" className="connector-bar"
               aria-label=${`${groupName(group.value)} ${count}건 표로 보기`}
-              onClick=${() => setView({ kind: 'table', filter: group })}>
-              <bdi>${group.value === undefined ? html`<em>값 없음</em>` : groupName(group.value)}</bdi>
+              onClick=${() => inspect(group)}>
+              <bdi>${group.value === undefined ? html`<em>${missingValue}</em>` : groupName(group.value)}</bdi>
               <span aria-hidden="true"><i style=${{ width: `${count / items.length * 100}%` }} /></span>
               <strong className="tnum">${count}건</strong>
             </button>

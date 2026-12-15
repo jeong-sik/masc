@@ -36,14 +36,38 @@ describe('Service activity in original results', () => {
       { id: 3, name: 'Server', status: 'OK' }, { id: 4, name: 'Queue', status: 'Warn' },
     ])
     const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}>원문<//>`)
-    fireEvent.click(view.getByRole('button', { name: '“Warn” 2건 표로 보기' }))
+    const warn = view.getByRole('button', { name: '“Warn” 2건 표로 보기' })
+    warn.focus()
+    fireEvent.click(warn)
+    const clear = view.getByRole('button', { name: '필터 해제' })
+    expect(document.activeElement).toBe(clear)
+    expect(document.getElementById(clear.getAttribute('aria-describedby')!)?.textContent).toContain('“Warn”')
     expect(view.getByRole('table').textContent).toContain('Queue')
     expect(view.getByRole('table').textContent).toContain('Mobile')
     expect(view.getByRole('table').textContent).not.toContain('Server')
-    fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
+    fireEvent.click(clear)
+    expect(document.activeElement).toBe(view.getByRole('radio', { name: '표' }))
     expect(view.getByRole('table').textContent).toContain('Server')
     fireEvent.click(view.getByRole('radio', { name: '카드' }))
     expect(view.getByRole('button', { name: '“OK” 2건 표로 보기' })).toBeTruthy()
+  })
+
+  it('distinguishes a real status named 값 없음 from missing status in the visible summary and table', () => {
+    const result = items('linear_list_issues', { issues: [
+      { identifier: 'A-1', title: 'Ready', state: { name: '값 없음' } },
+      { identifier: 'A-2', title: 'Unknown' },
+    ] })
+    const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true} />`)
+    const literal = view.getByRole('button', { name: '“값 없음” 1건 표로 보기' })
+    const missing = view.getByRole('button', { name: '값 없음 1건 표로 보기' })
+    expect(literal.textContent).not.toBe(missing.textContent)
+    fireEvent.click(literal)
+    expect(view.getByRole('table').textContent).toContain('A-1')
+    expect(view.getByRole('table').textContent).not.toContain('A-2')
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
+    fireEvent.click(view.getByRole('button', { name: '값 없음 1건 표로 보기' }))
+    expect(view.getByRole('table').textContent).toContain('A-2')
+    expect(view.getByRole('table').textContent).not.toContain('A-1')
   })
 
   it('uses incident urgency when the page has one state but multiple urgency levels', () => {

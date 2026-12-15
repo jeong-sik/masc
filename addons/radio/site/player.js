@@ -60,6 +60,7 @@
   let analyser = null;
   let voiceSource = null;
   let voiceClock = null;
+  let programmeDeck = null;
   let observation = null;
   let continuousVoice = null;
   let completedVoiceSeq = null;
@@ -561,6 +562,7 @@
     mixer?.stopCue();
     clearPendingAfterVoice();
     voiceClock = null;
+    programmeDeck = null;
     voiceSpeechEndsAt = null;
     voiceChannelId = null;
     if (continuousVoice?.next?.download) continuousVoice.next.download.controller.abort();
@@ -2044,18 +2046,76 @@
     }, bytes => decodeAudioCompat(audioCtx, bytes));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, musicIntro = null, bus = "music", national = null) {
+  // A theme is a live instrumental. Never scan it for words, stretch it
+  // or protect its tail over a presenter. The station may move its exit
+  // earlier while the recording is still downloading.
+  function programmePlayback(initial) {
+    let clock = initial;
+    let schedule;
+    return {
+      update(part) {
+        const earlier = playbackClock(part, lastSyncAt, lastSyncExtraDrift, clock);
+        if (earlier.end > clock.end) return;
+        clock = earlier;
+        schedule?.();
+      },
+      start(ctx, decoded, mySeq) {
+        const offset = Math.max(0, clock.position());
+        if (offset >= Math.min(clock.end, decoded.duration)) return;
+        const at = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        const level = ctx.createGain();
+        const timeAt = position => at + position - offset;
+        src.buffer = decoded;
+        src.connect(level);
+        level.connect(inputFor("music"));
+        src.onended = () => {
+          if (src !== voiceSource) return;
+          completedVoiceSeq = mySeq;
+          voiceSource = null;
+          programmeDeck = null;
+          voiceClock = null;
+          refreshVisibleMeter();
+          if (tuned && mySeq === seq) onTrackEndedCb?.();
+        };
+        voiceSource = src;
+        voiceClock = { at, first: at, wall: performance.now(), bus: "music", timeAt, end: Infinity };
+        schedule = () => {
+          const now = ctx.currentTime;
+          const end = Math.max(now, Math.min(timeAt(decoded.duration), timeAt(clock.end),
+            now + clock.end - clock.position()));
+          if (end >= voiceClock.end) return;
+          // Finish the fade *before* the downbeat so a new attack cannot
+          // mask the reply. Do not bring an existing fade back up.
+          const levelNow = Math.min(1, Math.max(0, (voiceClock.end - now) / 0.1));
+          level.gain.cancelScheduledValues(now);
+          level.gain.setValueAtTime(levelNow, Math.max(now, end - 0.1));
+          level.gain.linearRampToValueAtTime(0, end);
+          src.stop(end);
+          voiceClock.end = end;
+        };
+        src.start(at, offset);
+        schedule();
+        refreshVisibleMeter();
+      },
+    };
+  }
+
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null,
+    { panelHandoff = false, musicIntro = null, bus = "music", national = null, instrumental = false } = {}) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    const rejoin = !fromStart && observation?.recovered && observation.id === activeSegId
+    if (instrumental) programmeDeck = programmePlayback(clock);
+    const rejoin = !instrumental && !fromStart && observation?.recovered && observation.id === activeSegId
       && observation.channel === activeChannelId ? observation.joined : null;
     // Keep a confirmed successor while a possible silent lead is decoding.
     // A skip, withdrawal or change of channel still cancels this turn.
     const checkLead = Number.isFinite(rejoin) && rejoin >= 0 && rejoin < SPEECH_SCAN_SECONDS;
-    let turn = fromStart || checkLead ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
+    let turn = !instrumental && (fromStart || checkLead)
+      ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
     continuousVoice = turn;
     const currentTurn = () => mySeq === seq && tuned && (!turn || turn === continuousVoice);
     async function decode(source, pending, sealed) {
@@ -2115,6 +2175,11 @@
           }
         }, () => {});
       }
+      return;
+    }
+
+    if (instrumental) {
+      programmeDeck?.start(ctx, decoded, mySeq);
       return;
     }
 
@@ -3299,6 +3364,9 @@
         return;
       }
 
+      if (fresh && segHasVoice && sameSong && programmeDeck && seg.programme_music) {
+        programmeDeck.update(seg);
+      }
       // Reconnects can arrive in the trailing silence after natural completion.
       if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
           && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
@@ -3373,8 +3441,10 @@
           joined: previous && stamp && previous.channel === stamp.channel && previous.id !== seg.id
             && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position() - tuneWait,
         };
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download,
-          buffered, panelHandoff, musicIntro, bus, window.RadioWeather?.nationalFor(seg)).catch(() => {
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, {
+          panelHandoff, musicIntro, bus, national: window.RadioWeather?.nationalFor(seg),
+          instrumental: seg.kind === "spot" && Boolean(seg.programme_music),
+        }).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (route?.signal) {

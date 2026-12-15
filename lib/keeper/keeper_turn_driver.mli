@@ -268,6 +268,10 @@ type guest_host =
       }
   | Operator_host of { keeper_name : string }
 
+type fork_owner
+(** Constructed only inside [run_fork]. A caller cannot pass a fork owner
+    to [run_named] with an existing agent, checkpoint or continuation. *)
+
 (** [Guest_walk host]: a walk that answers a Slack guest of [host]. It is no
     turn of [host]: like [One_shot_walk] it records no failed-attempt mark,
     while its 429 and 402 evidence is recorded as any walk's. It asks for its
@@ -283,6 +287,10 @@ type guest_host =
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Fork_walk of fork_owner
+      (** A sessionless computation of a registered operator Keeper.
+          The assignment and account belong to this Keeper. The request
+          runs under its own name and base with all tools disabled. *)
   | Guest_walk of guest_host
   | One_shot_walk
 
@@ -758,6 +766,13 @@ type attempt_inference_policy =
   { attempt_enable_thinking : bool option
   ; attempt_preserve_thinking : bool option
   }
+
+val run_fork :
+  workspace:Keeper_isolated_walk.resolved_walk_base ->
+  owner:string -> runtime_id:string -> system_prompt:string -> goal:string ->
+  (named_run_result, Agent_core.Error.t) result
+(** A fresh session under the disposable name derived from [workspace].
+    The caller supplies no agent, tool surface, history or continuation. *)
 
 module For_testing : sig
   val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool

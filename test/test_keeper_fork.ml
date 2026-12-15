@@ -40,7 +40,7 @@ let create db i =
   | Existing _ -> Alcotest.fail "unexpected duplicate"
 ;;
 
-let claim ?(slots = 1) db = ok (S.claim db ~keeper ~slots ~now:101.)
+let claim ?(slots = 1) db = ok (S.claim db ~trace:"lifetime" ~keeper ~slots ~now:101.)
 let step db row change = ok (S.change db ~now:102. row change)
 let ack db r = step db r (S.Acknowledge (some (S.receipt r)))
 let find db id = some (ok (S.get db ~keeper ~id))
@@ -78,7 +78,7 @@ let concurrent db _ _ =
   Alcotest.(check int) "capacity under contention" 1 (List.length claims);
   check "earliest independent" (String.equal (List.hd claims).id one.id);
   check "separate owner capacity"
-    (Option.is_some (ok (S.claim db ~keeper:"other" ~now:102. ~slots:1)))
+    (Option.is_some (ok (S.claim db ~trace:"lifetime" ~keeper:"other" ~now:102. ~slots:1)))
 ;;
 
 let ordering db reopen _ =
@@ -170,7 +170,7 @@ let damage db reopen path =
   check "damaged handle closes" (Sqlite3.db_close handle);
   check "no recovery fallback" (match S.get (reopen ()) ~keeper ~id:r.id with
     | Error (Corrupt _) -> true | _ -> false);
-  check "no mutation after damage" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:50.));
+  check "no mutation after damage" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~slots:1 ~now:50.));
   Unix.rename path (path ^ ".old");
   check "no silent replacement" (Result.is_error (S.pending db))
 ;;
@@ -180,9 +180,76 @@ module Promise = Eio.Promise
 
 let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
-    slots = (fun ~keeper:_ -> slots); enabled = (fun ~keeper:_ -> true);
+    slots = (fun ~keeper:_ -> slots); active_trace = (fun ~keeper:_ -> Some "lifetime");
     prepare; deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
+;;
+
+let retired_waiter db _ _ =
+  let older = create db { (input "old") with trace="retired" } in
+  let live = create db (input "current") in
+  check "a new lifetime skips older waiters" ((some (claim db)).id = live.id);
+  check "an occupied slot spans lifetimes"
+    (ok (S.claim db ~keeper ~trace:"retired" ~slots:1 ~now:101.) = None);
+  check "old work is still durable" ((find db older.id).phase = Waiting)
+;;
+
+let retired_hold db _ _ =
+  ignore (create db (invitation "episode" "one"));
+  let r = some (claim db) in
+  let intent = step db r (Begin_effect (draft "private answer", Authorized)) in
+  let old = step db intent (Outcome_unknown "receipt lost") in
+  let new_input thread question = { (invitation thread question) with trace="next" } in
+  let next = create db (new_input "episode" "two") in
+  let independent = create db (new_input "another" "three") in
+  let free, release = Promise.create () and done_, finish = Promise.create () in
+  let started = ref [] and returned = ref [] in
+  let prepare (row : S.row) =
+    started := row.id :: !started;
+    if row.id = independent.id then Promise.resolve release ();
+    Runner.Proposal (draft row.id)
+  in
+  let observe (row : S.row) =
+    check "the original occurrence" (row.id = old.id);
+    Promise.await free;
+    Some "the exact invitation is now closed"
+  in
+  let deliver (row : S.row) ~receipt =
+    returned := row.id :: !returned;
+    if row.id = next.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db { (hooks ~slots:2 ~prepare ~deliver) with
+        active_trace=(fun ~keeper:_ -> Some "next"); observe });
+      Promise.await done_));
+  check "only new work was prepared" (List.rev !started = [independent.id; next.id]);
+  check "only current results delivered" (not (List.mem old.id !returned));
+  let settled = find db old.id in
+  check "evidence releases resource and preserves the uncertain outcome"
+    (settled.phase = old.phase && not (S.held settled))
+;;
+
+let retired_trace db _ _ =
+  let retired = create db { (input "earlier") with trace="retired" } in
+  let current = create db (input "current") in
+  ignore (step db retired Cancel);
+  ignore (step db current Cancel);
+  let confirmed, confirm = Promise.create () in
+  let delivered = ref [] in
+  let deliver (r : S.row) ~receipt =
+    delivered := r.id :: !delivered;
+    ignore (Promise.try_resolve confirm () : bool);
+    Ok receipt
+  in
+  let prepare _ = Alcotest.fail "zero slots cannot start work" in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db (hooks ~slots:0 ~prepare ~deliver));
+      Promise.await confirmed));
+  check "only current lifetime returned" (!delivered = [current.id]);
+  check "old outcome remains durable" ((find db retired.id).phase = Ready Cancelled)
 ;;
 
 let parallel db _ _ =
@@ -292,7 +359,7 @@ let damaged_partition db _ path =
   let r = some (claim db) in
   ignore (step db r (Begin_effect (draft "one", Authorized)));
   hide_record path head;
-  check "an index cannot release the slot" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:102.));
+  check "an index cannot release the slot" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~slots:1 ~now:102.));
   let bad, record = Promise.create () and delivered, finish = Promise.create () in
   let prepare _ = Runner.Proposal (draft "ok") in
   let deliver (r : S.row) ~receipt =
@@ -317,7 +384,7 @@ let damaged_observation db _ path =
   hide_record path unknown;
   check "hidden unresolved effect still discoverable" (ok (S.owners db) = [keeper]);
   let tail = create db (invitation "show" "b") in
-  check "held key cannot be released by a stale index" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:102.));
+  check "held key cannot be released by a stale index" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~slots:1 ~now:102.));
   check "same key stays queued" ((find db tail.id).phase = Waiting)
 ;;
 
@@ -367,7 +434,10 @@ let () =
                   case "unresolved retirement must match journal" damaged_observation;
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];
-    "supervisor", [case "parallel hold and serial dependency" parallel;
+    "supervisor", [case "retired unresolved conversation" retired_hold;
+                   case "retired waiting branch" retired_waiter;
+                   case "retired lifetime does not block the current owner" retired_trace;
+                   case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];
     "journal", [case "panel source across lifetimes" panel_replay;

@@ -53,8 +53,9 @@ val pending : t -> (row list, error) result
 val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result
 (** Newest tickets first. [before] is an exclusive ticket cursor. *)
 
-val claim : t -> keeper:string -> slots:int -> now:float -> (row option, error) result
-(** The sole path to [Running]. The pick, slot and key are one commit. *)
+val claim : t -> keeper:string -> trace:string -> slots:int -> now:float -> (row option, error) result
+(** The sole path to [Running]. Only the active lifetime supplies new
+    candidates. Occupied resources and unresolved effects span lifetimes. *)
 
 type change =
   | Cancel

@@ -73,7 +73,7 @@ type failure =
 (** What the ACP hosts started under the throwaway name may have left
     ({!Keeper_acp_runtime.evict_keeper}): every one of them, whether the
     eviction closed it or the walk's turn did. *)
-type eviction_failure =
+type eviction_failure = Keeper_isolated_walk.eviction_failure =
   | Close_raised of string  (** Closing the host raised this. *)
   | Child_not_reaped
       (** A host has not ended: its child was not reaped within the ACP
@@ -89,7 +89,7 @@ type eviction_failure =
 
 (** What the clean-up after a walk left. Each step runs only when the one
     before it finished, and whatever it left stays for {!sweep_leftovers}. *)
-type cleanup_failure =
+type cleanup_failure = Keeper_isolated_walk.cleanup_failure =
   | Walk_base_unresolved of Keeper_slack_guest_walk_parts.removal_error
       (** {!Keeper_slack_guest_walk_parts.resolve_walk_base} refused the walk
           base: it is gone, a link, or not a directory of the current user.

@@ -1,0 +1,84 @@
+type enrollment =
+  { slots : int
+  ; panels : (string * string list) list
+  }
+
+type t = (string * enrollment) list
+
+let ( let* ) = Result.bind
+let ( let+ ) result f = Result.map f result
+
+let exact_keys allowed fields =
+  match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
+  | None -> Ok ()
+  | Some (key, _) -> Error ("unknown keeper-forks key " ^ key)
+;;
+
+let rec map_entries read = function
+  | [] -> Ok []
+  | (key, value) :: rest ->
+    let* item = read key value |> Result.map_error (fun why -> key ^ ": " ^ why) in
+    let+ tail = map_entries read rest in
+    (key, item) :: tail
+;;
+
+let panel installation node =
+  let* outputs = Otoml.find_result node (Otoml.get_array Otoml.get_string) [] in
+  let valid name = String.trim name <> "" && String.trim name = name in
+  if not (valid installation && List.for_all valid outputs)
+  then Error "an installation and each output must be nonblank and exact"
+  else if List.length (List.sort_uniq String.compare outputs) <> List.length outputs
+  then Error "duplicate panel output"
+  else Ok outputs
+;;
+
+let enrollment keeper node =
+  let* _ = Keeper_id.Keeper_name.of_string keeper in
+  let* fields = Otoml.find_result node Otoml.get_table [] in
+  let* () = exact_keys ["slots"; "panels"] fields in
+  let* slots = Otoml.find_result node Otoml.get_integer ["slots"] in
+  if slots < 0 then Error "slots must be nonnegative"
+  else
+    let+ panels =
+      match List.assoc_opt "panels" fields with
+      | None -> Ok []
+      | Some bindings ->
+        let* rows = Otoml.find_result bindings Otoml.get_table [] in
+        map_entries panel rows
+    in
+    { slots; panels }
+;;
+
+let parse text =
+  let* root = Otoml.Parser.from_string_result text in
+  let* fields = Otoml.find_result root Otoml.get_table [] in
+  let* () = exact_keys ["keepers"] fields in
+  match fields with
+  | [] -> Ok []
+  | _ :: _ ->
+    let* keepers = Otoml.find_result root Otoml.get_table ["keepers"] in
+    map_entries enrollment keepers
+;;
+
+let load ~base_path =
+  let path =
+    Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path)
+      "keeper-forks.toml" in
+  match Fs_compat.load_file_opt path with
+  | None -> Ok []
+  | Some text -> parse text
+  | exception Sys_error detail -> Error detail
+  | exception Unix.Unix_error (error, operation, _) ->
+    Error (operation ^ ": " ^ Unix.error_message error)
+;;
+
+let slots policy ~keeper =
+  match List.assoc_opt keeper policy with None -> 0 | Some row -> row.slots
+;;
+
+let allows_panel policy ~keeper ~installation ~output =
+  match List.assoc_opt keeper policy with
+  | None -> false
+  | Some { slots; panels } ->
+    slots > 0 && Option.exists (List.mem output) (List.assoc_opt installation panels)
+;;

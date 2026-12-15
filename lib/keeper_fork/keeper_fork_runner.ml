@@ -16,7 +16,7 @@ type hooks =
   { now : unit -> float
   ; io : io
   ; slots : keeper:string -> int
-  ; enabled : keeper:string -> bool
+  ; active_trace : keeper:string -> string option
   ; prepare : Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
@@ -93,9 +93,14 @@ let finish t (r : Store.row) update =
   | Error error -> write_error t r error
 ;;
 
+let current t (r : Store.row) =
+  Option.equal String.equal (t.hooks.active_trace ~keeper:r.input.keeper) (Some r.input.trace)
+;;
+
 let compute t (r : Store.row) stopped =
   let prepare () =
-    match t.hooks.prepare r with
+    if not (current t r) then Some (Failed "Keeper lifetime no longer active")
+    else match t.hooks.prepare r with
     | plan -> Some plan
     | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
     | exception exn -> Some (Failed (Printexc.to_string exn))
@@ -110,7 +115,8 @@ let compute t (r : Store.row) stopped =
      | Error error -> write_error t r error
      | Ok sending ->
        let update =
-         match issue () with
+         if not (current t r) then Store.Refused "Keeper lifetime no longer active"
+         else match issue () with
          | Confirmed receipt -> Store.Applied receipt
          | Not_applied reason -> Refused reason
          | Unconfirmed reason -> Outcome_unknown reason
@@ -121,7 +127,8 @@ let compute t (r : Store.row) stopped =
 ;;
 
 let deliver t (r : Store.row) =
-  match Store.receipt r with
+  if not (current t r) then false
+  else match Store.receipt r with
   | None -> report t ~keeper:r.input.keeper "ready fork has no receipt"; false
   | Some receipt ->
     let result =
@@ -143,8 +150,9 @@ let deliver t (r : Store.row) =
        false)
 ;;
 
-let observe t r =
-  match t.hooks.observe r with
+let observe t (r : Store.row) =
+  if Option.is_none (t.hooks.active_trace ~keeper:r.input.keeper) then false
+  else match t.hooks.observe r with
   | None -> false
   | Some evidence -> finish t r (Destination_closed evidence)
 ;;
@@ -162,10 +170,13 @@ let launch t ~sw ~keeper table key value f =
 
 let rec fill t ~sw live keeper =
   Eio.Switch.check sw;
-  if t.hooks.enabled ~keeper then (
+  match t.hooks.active_trace ~keeper with
+  | None -> ()
+  | Some trace ->
     let slots = t.hooks.slots ~keeper in
+    if slots > 0 then (
     let now = t.hooks.now () in
-    match t.hooks.io.run (fun () -> Store.claim t.store ~keeper ~slots ~now) with
+    match t.hooks.io.run (fun () -> Store.claim t.store ~keeper ~trace ~slots ~now) with
     | Error error -> report t ~keeper (Store.describe error)
     | Ok None -> ()
     | Ok (Some r) ->
@@ -189,7 +200,8 @@ let reconcile t ~sw live (r : Store.row) =
      | None ->
        if finish t r (Writer_exited "writer exited before settlement") then pulse t)
   | Ready _ | Joined _ ->
-    if Store.held r && not (Hashtbl.mem live.observing r.id) && t.hooks.enabled ~keeper
+    if Store.held r && not (Hashtbl.mem live.observing r.id)
+       && Option.is_some (t.hooks.active_trace ~keeper)
     then launch t ~sw ~keeper live.observing r.id () (fun () -> observe t r)
   | Waiting -> ()
 ;;
@@ -199,14 +211,17 @@ let discover_keeper t ~sw live keeper =
   | Error error -> report t ~keeper (Store.describe error)
   | Ok rows ->
     List.iter (fun r -> protect t ~keeper (fun () -> reconcile t ~sw live r)) rows;
-    (* Earliest ready result per Keeper. An unconfirmed delivery cannot
-       be overtaken. Other Keepers remain independent. *)
-    (match Store.ready_in_order rows with
+    (* An old lifetime cannot enter the current Keeper's mailbox or hold
+       back its receipts. A delivery in the same lifetime remains ordered. *)
+    let current = t.hooks.active_trace ~keeper in
+    let visible (row : Store.row) = Option.equal String.equal current (Some row.input.trace) in
+    (match Store.ready_in_order (List.filter visible rows) with
      | [] -> ()
      | r :: _ ->
-       if not (Hashtbl.mem live.delivering keeper) && t.hooks.enabled ~keeper then
+       if not (Hashtbl.mem live.delivering keeper) then
          launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
-    if List.exists (fun (r : Store.row) -> r.phase = Waiting) rows then fill t ~sw live keeper
+    if List.exists (fun (r : Store.row) -> visible r && r.phase = Waiting) rows then
+      fill t ~sw live keeper
 ;;
 
 let discover t ~sw live =

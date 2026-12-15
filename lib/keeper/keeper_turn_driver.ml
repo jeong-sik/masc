@@ -265,9 +265,12 @@ type guest_host =
       }
   | Operator_host of { keeper_name : string }
 
+type fork_owner = fleet_turn
+
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Fork_walk of fork_owner
   | Guest_walk of guest_host
   | One_shot_walk
 
@@ -292,7 +295,7 @@ let fresh_walk_of = function
     Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name)
   (* A guest walk is no cycle of its host Keeper: it records no failed
      attempt, so no mark of its own waits for it to come back. *)
-  | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> Every_mark_demotes
+  | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> Every_mark_demotes
 
 let keeper_name_of_walk_start = function
   | Fresh_walk_by recorder ->
@@ -303,7 +306,7 @@ let keeper_name_of_walk_owner = function
   | Fleet_keeper_turn { keeper_name } -> Some keeper_name
   | Person_keeper_turn { engine_name; _ } -> Some engine_name
   | Guest_walk (Person_host { engine_name; owner = _; keeper_id = _ }) -> Some engine_name
-  | Guest_walk (Operator_host { keeper_name }) -> Some keeper_name
+  | Fork_walk { keeper_name } | Guest_walk (Operator_host { keeper_name }) -> Some keeper_name
   | One_shot_walk -> None
 
 let account_request walk_owner ~runtime_id =
@@ -317,7 +320,7 @@ let account_request walk_owner ~runtime_id =
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }
   | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
     Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
-  | Guest_walk (Operator_host { keeper_name }) ->
+  | Fork_walk { keeper_name } | Guest_walk (Operator_host { keeper_name }) ->
     Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
@@ -332,6 +335,7 @@ let reading_account_request walk_owner ~keeper_name ~runtime_id =
     Runtime_account_access.keeper_tool_request ~keeper_name
   | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
     Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
+  | Fork_walk { keeper_name = host_keeper_name }
   | Guest_walk (Operator_host { keeper_name = host_keeper_name }) ->
     Runtime_account_access.keeper_tool_request ~keeper_name:host_keeper_name
   | One_shot_walk -> Runtime_account_access.Operator_call
@@ -945,21 +949,21 @@ let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
             "official-client continuation runtime no longer runs an official client"))
 ;;
 
-(* A Slack guest walk is isolated by its base path and name, which do not
+(* A sessionless guest or fork walk is isolated by its base path and name, which do not
    reach a client that saves its sessions in the server's own home: the
    guest's words would stay there after the walk. Claude Code saves nothing
    of a sessionless input, Codex refuses [Native_none] first, and Agent Core
    keeps no vendor session. *)
-let guest_sessions_stay_in_server_home
+let isolated_sessions_stay_in_server_home
     (input_source : Keeper_request_source.t)
     (execution : Runtime_execution.t)
   =
   match input_source, execution with
-  | Keeper_request_source.Sessionless Slack_guest, Runtime_execution.Acp { driver; _ } ->
+  | Keeper_request_source.Sessionless (Slack_guest | Fork_snapshot), Runtime_execution.Acp { driver; _ } ->
     (match Runtime_acp_client.session_home driver with
      | Runtime_acp_client.Server_home -> true
      | Runtime_acp_client.Home_of_the_host | Runtime_acp_client.Home_from_the_caller -> false)
-  | ( Keeper_request_source.Sessionless Slack_guest
+  | ( Keeper_request_source.Sessionless (Slack_guest | Fork_snapshot)
     , ( Runtime_execution.Agent_core _ | Runtime_execution.Codex_app_server _
       | Runtime_execution.Claude_code _ ) )
   | Keeper_request_source.(Keeper_history _ | Sessionless Completion_review), _ -> false
@@ -1296,7 +1300,7 @@ let attempt_runtime_candidates
              attempt_candidate_backpressure
          (* A guest walk never walks again either: a mark naming its host
             would hold the candidate behind the host's turns. *)
-         | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ()
+         | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ()
        in
        (* The evidence follows the failure route, the one classification of
           this error that the keeper's failure handling reads, rather than a
@@ -2398,11 +2402,9 @@ let canonical_input_speaker goal_metadata =
   | Keeper_input_speaker.Duplicate -> None
 ;;
 
-(* A guest walk is sessionless, and only a guest walk carries the Slack guest
-   input. On a Keeper's history a guest walk would write the turn log and the
-   request start of whatever Keeper the caller names; a Keeper's turn or a
-   one-shot walk on the guest input would answer a guest with that owner's
-   tools and accounts. *)
+(* An isolated walk never joins a Keeper's request history or borrows an
+   unrelated account. Conversely, a snapshot cannot select a tool-bearing
+   Keeper turn or a completion review. *)
 let walk_input_pairing walk_owner (input_source : Keeper_request_source.t) =
   let refused detail =
     Error
@@ -2410,17 +2412,18 @@ let walk_input_pairing walk_owner (input_source : Keeper_request_source.t) =
          (Agent_core.Error.InvalidConfig { field = "input_source"; detail }))
   in
   match walk_owner, input_source with
-  | Guest_walk (Person_host _ | Operator_host _), Keeper_request_source.Sessionless Slack_guest ->
-    Ok ()
-  | ( Guest_walk (Person_host _ | Operator_host _)
-    , (Keeper_request_source.Keeper_history _ | Keeper_request_source.Sessionless Completion_review)
-    ) -> refused "A guest walk takes only the Slack guest input"
-  | ( (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk)
-    , Keeper_request_source.Sessionless Slack_guest ) ->
+  | Fork_walk _, Sessionless Fork_snapshot
+  | Guest_walk _, Sessionless Slack_guest -> Ok ()
+  | Fork_walk _, (Keeper_history _ | Sessionless (Slack_guest | Completion_review)) ->
+    refused "A fork takes only its private snapshot"
+  | Guest_walk _, (Keeper_history _ | Sessionless (Fork_snapshot | Completion_review)) ->
+    refused "A guest walk takes only the Slack guest input"
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk), Sessionless Slack_guest ->
     refused "Only a guest walk takes the Slack guest input"
-  | ( (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk)
-    , (Keeper_request_source.Keeper_history _ | Keeper_request_source.Sessionless Completion_review)
-    ) -> Ok ()
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk), Sessionless Fork_snapshot ->
+    refused "Only a fork takes its private snapshot"
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk),
+    (Keeper_history _ | Sessionless Completion_review) -> Ok ()
 ;;
 
 let run_named
@@ -2536,6 +2539,12 @@ let run_named
     | Some flag -> flag
     | None -> Option.is_some on_event
   in
+  let required_native_posture =
+    match walk_owner with
+    | Fork_walk _ -> Some Runtime_native_tools.Native_none
+    | Fleet_keeper_turn _ | Person_keeper_turn _ | Guest_walk _ | One_shot_walk ->
+      required_native_posture
+  in
   let masc_tools_enabled =
     masc_enabled
     &&
@@ -2544,7 +2553,7 @@ let run_named
        [agent_core_tools], so the tools an operator gives the guests of its
        Keeper (RFC guest walk §3.7) must change the [Operator_host] arm
        here. *)
-    | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) -> false
+    | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) -> false
     | Fleet_keeper_turn _ | One_shot_walk -> true
   in
   let tools = if masc_tools_enabled then tools else [] in
@@ -2627,7 +2636,7 @@ let run_named
         | Keeper_request_source.Sessionless sessionless -> Keeper_turn_driver_try_provider.Sessionless sessionless
         | Keeper_request_source.Keeper_history { trace_id } ->
           (match walk_owner with
-           | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) ->
+           | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) ->
              Keeper_turn_driver_try_provider.Keeper_history
                { trace_id; continuity = No_read_end }
            | Fleet_keeper_turn _ | One_shot_walk ->
@@ -3233,7 +3242,7 @@ let run_named
            && not (Runtime_execution.supports_native_none runtime.Runtime_instance.execution) then
           Error (Keeper_required_tools.to_core_error
             {runtime_id=attempt_runtime_id;reason=Native_tools_cannot_be_disabled})
-        else if guest_sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
+        else if isolated_sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
         then
           Error (Keeper_official_client_session_refusal.core_error
             Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
@@ -3261,9 +3270,9 @@ let run_named
       in
       let verifier_ready =
         let admission = match input_source, output_contract with
-          | Keeper_request_source.(Keeper_history _ | Sessionless Slack_guest), Provider_default -> Ok ()
+          | Keeper_request_source.(Keeper_history _ | Sessionless (Slack_guest | Fork_snapshot)), Provider_default -> Ok ()
           | Keeper_request_source.(Sessionless Completion_review), Provider_default -> complete_media ()
-          | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Slack_guest)), Tool_verdict ->
+          | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Slack_guest | Fork_snapshot)), Tool_verdict ->
             Result.bind (Runtime.verifier_runtime_admission runtime) complete_media
         in
         admission |> Result.map_error (fun detail -> Agent_core.Error.Config
@@ -4452,6 +4461,19 @@ let run_named
        ))))
     attempt_candidates)
 
+
+let run_fork ~workspace ~owner ~runtime_id ~system_prompt ~goal =
+  let module Walk = Keeper_isolated_walk in
+  let base_path = Walk.canonical_walk_base workspace in
+  let keeper_name = Walk.throwaway_keeper_name Fork (Walk.resolved_walk_base workspace) in
+  Eio.Switch.run ~name:"keeper-fork" (fun sw ->
+    run_named ~runtime_id ~keeper_name ~walk_owner:(Fork_walk {keeper_name=owner})
+      ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~goal ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
+      ~system_prompt ~masc_enabled:false ~agent_core_tools:[]
+      ~required_native_posture:Runtime_native_tools.Native_none
+      ~initial_messages:[] ~raw_trace:None ~sw ())
+;;
 
 module For_testing = struct
   let model_retry_same_account = model_retry_same_account

@@ -19,7 +19,7 @@ type hooks =
   { now : unit -> float
   ; io : io
   ; slots : keeper:string -> int
-  ; enabled : keeper:string -> bool
+  ; active_trace : keeper:string -> string option
   ; prepare : Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
@@ -30,7 +30,10 @@ type hooks =
     that revalidates the destination and issues exactly one scoped decision
     after the durable intent. [deliver] must return the identity the parent
     actually committed or previously accepted. [observe] returns evidence
-    only when the destination no longer accepts the original effect. *)
+    only when the destination no longer accepts the original effect.
+    Observation is a server-owned read of the original request, including
+    across lifetimes. It rechecks read authority and never delivers the
+    previous owner's draft to a later lifetime. *)
 
 type t
 

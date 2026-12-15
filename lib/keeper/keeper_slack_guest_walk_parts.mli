@@ -41,7 +41,7 @@ val operator_host : keeper_name:string -> Keeper_turn_driver.guest_host
     ({!Keeper_slack_guest_conversation.guests_dir}). Only {!guest_walk_base}
     and {!leftover_walk_bases} make one, so {!remove_config_folders} never
     reaches the folders of a Keeper's own base path. *)
-type walk_base = private string
+type walk_base = Keeper_isolated_walk.walk_base
 
 (** The base of walk [walk_id] of [keeper_name]. Every walk's base lies in
     one folder, so a start-up sweep finds what a walk the server stopped left
@@ -75,7 +75,7 @@ val leftover_walk_bases
 
 (** Why {!resolve_walk_base} refused a base or {!remove_config_folders}
     left something. Each names its path. *)
-type removal_error =
+type removal_error = Keeper_isolated_walk.removal_error =
   | Config_dir_refused of string
       (** {!Keeper_native_cwd.base_folder} refused the config directory; the
           reason names it. *)
@@ -93,7 +93,7 @@ type removal_error =
 val removal_error_to_string : removal_error -> string
 
 (** A walk base and its canonical path, read once. *)
-type resolved_walk_base
+type resolved_walk_base = Keeper_isolated_walk.resolved_walk_base
 
 (** Reads the canonical path of [walk_base], which must be a directory of the
     current user and not a link: a link there could name another base path's

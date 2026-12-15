@@ -1,0 +1,22 @@
+(** Access to the original Keeper. None of the evidence in a fork input
+    grants the right to read or act as a different Keeper. *)
+type t = private
+  { meta : Keeper_meta_contract.keeper_meta
+  ; trace : string
+  ; route : string
+  ; policy : Keeper_fork_policy.t
+  ; basis : string option
+  }
+
+val current_trace : base_path:string -> keeper:string -> (string, string) result
+(** Requires a live, active operator Keeper. Result delivery stays available
+    after the operator stops new starts. *)
+
+val capture : base_path:string -> keeper:string -> (t, string) result
+val recheck : base_path:string -> Keeper_fork.input -> (t, string) result
+(** Check the current owner, lifetime, policy, assigned lane and instructions
+    before entering the model or issuing a scoped effect. *)
+
+val input :
+  t -> parent:string -> subject:string -> context:string -> source:Keeper_fork.source ->
+  Keeper_fork.input

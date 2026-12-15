@@ -2479,6 +2479,13 @@
     }
     function failed(error) {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      // The relay cannot serve a fresh range. Keep the position until
+      // the origin confirms this same file, instead of failing it for good.
+      if (directAnnounced?.once && directAudioPlaying && directAnnounced.withinSlot()
+          && (!lastSyncOnAir || lastSyncOnAir.continuity)) {
+        pausedInterval = intervalPosition();
+        return finishInterval();
+      }
       if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();

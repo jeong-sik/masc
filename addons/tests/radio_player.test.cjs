@@ -8088,3 +8088,29 @@ test("ordinary fallback waits for the origin to confirm a stalled deck before re
   await flush();
   assert.deepEqual(r.audio.plays, [0, 9]);
 });
+
+test("ordinary fallback rechecks a failed relay read before resuming the same file", async t => {
+  for (const outcome of ["same", "offline", "different", "withdrawn"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    if (outcome === "offline") assert.equal(r.radio.keepStationAudio(), true);
+    else r.radio.sync(relaySong(81));
+    r.audio.onerror();
+    await flush();
+    r.radio.sync(relaySong(80));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0], outcome);
+    const recovered = ordinary(79);
+    if (outcome === "different") recovered.playing.station_fallback.audio_url = "/interval/" + "b".repeat(64) + ".mp3";
+    if (outcome === "withdrawn") recovered.playing.station_fallback = null;
+    r.radio.sync(recovered);
+    await flush();
+    const expected = { same: [0, 9], offline: [0, 9], different: [0, 0], withdrawn: [0] };
+    assert.deepEqual(r.audio.plays, expected[outcome], outcome);
+    assert.equal(r.embed.children.length, 0);
+  }
+});

@@ -4,7 +4,7 @@
     [correlation_id] is the raw-trace session id when present (same source
     as turn-level events, see [Pipeline_common.event_envelope]);
     [AgentStarted] opens a fresh run id; the outcome event reuses the
-    lifecycle [current_run_id] (raw-trace run id) when one is active; and
+    current invocation's raw-trace run id when one is active; and
     [caused_by] points at the started event's run id (#877).
     [task_id] carries the started run id so subscribers can group one run
     invocation. *)
@@ -42,9 +42,7 @@ let publish_finished ~event_bus ~agent_name ~started ~current_run_id ~outcome ~e
   match event_bus, started with
   | Some bus, (correlation_id, started_run_id) ->
     let run_id =
-      match current_run_id with
-      | Some run_id -> run_id
-      | None -> Event_bus.fresh_id ()
+      Agent_lifecycle_laws.Invocation.event_id current_run_id Event_bus.fresh_id
     in
     let publish label (payload : Event_bus.payload) =
       try

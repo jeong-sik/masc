@@ -7,4 +7,5 @@ Extraction Language OCaml.
 Extraction "agent_lifecycle_laws.ml"
   decide terminal successors
   Snapshot.prefer Snapshot.owner
-  Recovery.route.
+  Recovery.route
+  Invocation.current_trace Invocation.event_id Invocation.settle.

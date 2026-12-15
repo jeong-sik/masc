@@ -478,12 +478,12 @@ let lifecycle_outcome_of_error error =
 ;;
 
 let with_classified_run_lifecycle_events agent ~classify_success f =
+  Agent_invocation.with_scope agent @@ fun current_run_id ->
   Agent_lifecycle_events.with_run_lifecycle_events
     ~event_bus:agent.options.event_bus
     ~agent_name:agent.state.config.name
     ~raw_trace:agent.options.raw_trace
-    ~current_run_id:(fun () ->
-      Option.bind (lifecycle_snapshot agent) (fun s -> s.current_run_id))
+    ~current_run_id
     ~classify:(function
       | Ok success -> classify_success success
       | Error detailed -> lifecycle_outcome_of_error detailed.Provider_failure_attribution.error)
@@ -1276,6 +1276,7 @@ let run_turn_stream_detailed ~sw ?clock ~on_event ?on_telemetry ?execution_store
       | `TerminalToolCompleted receipt -> Agent_lifecycle_events.Completed receipt.Terminal_tool_receipt.response
       | `ToolsExecuted -> Agent_lifecycle_events.Yielded {turn=agent.state.turn_count})
   @@ fun () ->
+  Agent_invocation.single_turn agent @@ fun () ->
   let run ~sw () =
     match Pipeline.resolve_turn_frontier agent with
     | Error error -> Error (detailed_error_of_core_error error)

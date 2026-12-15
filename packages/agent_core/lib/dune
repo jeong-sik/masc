@@ -37,6 +37,7 @@
   agent_uncollected_turn
   agent_checkpoint_sink
   agent_input_checkpoint
+  agent_invocation
   pipeline_execution_scope
   pipeline_execution_resume
   pipeline_terminal_tool

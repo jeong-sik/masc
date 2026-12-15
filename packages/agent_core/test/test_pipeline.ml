@@ -4567,7 +4567,23 @@ let test_settled_terminal_replay_refuses_invalid_or_missing_media () =
     ~forget_media:true ~expected:Refused_terminal_missing_media ()
 ;;
 
-type terminal_resume_entry = Resume_regular | Resume_streaming | Resume_advanced
+type terminal_resume_entry =
+  | Resume_regular
+  | Resume_streaming
+  | Resume_advanced
+  | Resume_single_turn of { after_failure : bool }
+
+let restore_single_turn ~sw ~store ~after_failure agent =
+  if after_failure then (
+    Agent.set_lifecycle agent Accepted;
+    Agent.set_lifecycle agent ~finished_at:1. ~last_error:"earlier invocation" Failed);
+  match Agent.run_turn_stream ~sw ~execution_store:store
+          ~on_event:(fun _ -> Alcotest.fail "replay invented provider output") agent with
+  | Ok (`Complete response) -> Ok response
+  | Ok (`TerminalToolCompleted _ | `ToolsExecuted) ->
+    Alcotest.fail "replayed response changed to tool execution"
+  | Error error -> Error error
+;;
 
 type terminal_resume_case =
   | Exact_terminal
@@ -4672,6 +4688,7 @@ let test_active_terminal_resumes_committed_checkpoint
     | Ok value -> value | Error error -> Alcotest.fail (Agent_checkpoint.resume_error_to_string error) in
   let store = Agent.execution_store ~runtime ~dir ~resume:(Agent.Resume_writer_exit_unproven locator) () in
   let result = match entry with
+    | Resume_single_turn {after_failure} -> restore_single_turn ~sw ~store ~after_failure agent
     | Resume_regular -> Agent.run ~sw ~execution_store:store agent "finish this request"
     | Resume_streaming -> Agent.run_stream ~sw ~execution_store:store ~on_event:(fun _->
         Alcotest.fail "recovery invented a new provider stream") agent "finish this request"
@@ -4900,6 +4917,7 @@ let test_terminal_stop_reason_owns_tool_content
     | Ok value -> value | Error error -> Alcotest.fail (Agent_checkpoint.resume_error_to_string error) in
   let store = Agent.execution_store ~runtime ~dir ~resume:(Agent.Resume_writer_exit_unproven locator) () in
   let result = match entry with
+    | Resume_single_turn {after_failure} -> restore_single_turn ~sw ~store ~after_failure agent
     | Resume_regular -> Agent.run ~sw ~execution_store:store agent "finish this request"
     | Resume_streaming -> Agent.run_stream ~sw ~execution_store:store ~on_event:(fun _->
         Alcotest.fail "terminal recovery invented a provider stream") agent "finish this request"
@@ -6745,6 +6763,12 @@ let () =
             "settled terminal replay refuses malformed and unavailable media"
             `Quick
             test_settled_terminal_replay_refuses_invalid_or_missing_media
+        ; Alcotest.test_case "single turn finishes a replay" `Quick
+            (test_active_terminal_resumes_committed_checkpoint
+               (Resume_single_turn {after_failure=false}))
+        ; Alcotest.test_case "prior failure cannot close the next resumed root" `Quick
+            (test_active_terminal_resumes_committed_checkpoint
+               (Resume_single_turn {after_failure=true}))
         ; Alcotest.test_case
             "regular resumes collected terminal before provider close" `Quick
             (test_active_terminal_resumes_committed_checkpoint Resume_regular)

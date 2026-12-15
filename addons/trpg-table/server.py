@@ -170,6 +170,9 @@ class Worker:
     def exported(self, request_id: str) -> dict[str, object]:
         path = self.flow.log_path()
         data = path.read_bytes() if path.exists() else b""
+        # Only newline-terminated writes belong to the recovered table.
+        # Leave an interrupted write on disk for the log's next append.
+        data = data[:data.rfind(b"\n") + 1]
         output = self.observation()  # an unreadable log is not exported as if it were the record
         artifact = {"id": "log", "mime_type": "application/x-ndjson",
                     "data_base64": base64.b64encode(data).decode("ascii")}

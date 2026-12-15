@@ -4,6 +4,7 @@ worker (addons/trpg-table/server.py)."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -178,6 +179,22 @@ class OverStdio(unittest.TestCase):
         again = Worker(self.state)
         self.addCleanup(again.close)
         self.assertEqual(again.requests(), before)
+
+    def test_export_after_a_torn_write_contains_only_the_recovered_rounds(self):
+        self.worker.act("open-1", OPEN)
+        self.worker.close()
+        path = self.state / "trpg-table" / "log.jsonl"
+        committed = path.read_bytes()
+        interrupted = committed + b'{"events":[{"kind":"scene_narrated","narration":"\xec\xa0'
+        path.write_bytes(interrupted)
+        again = Worker(self.state)
+        self.addCleanup(again.close)
+        exported = again.act("export-after-restart", {"kind": "export"})
+        artifact, = exported["output"]["artifacts"]
+        self.assertEqual(base64.b64decode(artifact["data_base64"]), committed)
+        self.assertEqual(exported["result"]["bytes"], len(committed))
+        self.assertEqual(exported["result"]["sha256"], hashlib.sha256(committed).hexdigest())
+        self.assertEqual(path.read_bytes(), interrupted)
 
     def test_what_the_worker_refuses(self):
         error = self.worker.act_error({"context": CONTEXT, "action": OPEN})

@@ -11,6 +11,8 @@ import { readPersonalCalls, usePersonalRoster } from './connector-personal'
 import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
+import { ChangeManager } from './connector-change-panel'
+import { useConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
 import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
@@ -159,6 +161,7 @@ function ConnectedTimeline(props: ConnectedProps) {
   const external = useExternalActivity(direct ? 'all' : preferences.view.webhooks, personal)
   const patches = useConnectorPatchActivity(!personal)
   const decisions = useTimelineDecisions(readers, personal)
+  const changes = useConnectorChanges(props.sources, personal)
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
     : patchRead.kind === 'ready' ? patchRead.value.issue : null
@@ -203,9 +206,9 @@ function ConnectedTimeline(props: ConnectedProps) {
   }), [sources, pages])
   const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
-    ...all.flatMap(page => page.rows), ...receipts, ...decisionRows,
+    ...all.flatMap(page => page.rows), ...receipts, ...decisionRows, ...changes.rows,
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
-  ], [all, receipts, patchRead, decisionRows])
+  ], [all, receipts, patchRead, decisionRows, changes.rows])
   const issues = all.filter(page => page.failed || page.warning)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
@@ -220,6 +223,7 @@ function ConnectedTimeline(props: ConnectedProps) {
   const adding = currentRoute.value.query.setup === 'add'
   const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
+    ${changes.choices.size > 0 && html`<${ChangeManager} changes=${changes} />`}
     ${!personal && canManageWorkspaceContent(authSession.value) && html`
       <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
         onClick=${() => navigate(connectorSetupPath(target), { replace: true })}>
@@ -255,6 +259,12 @@ function ConnectedTimeline(props: ConnectedProps) {
       <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button>
     </span>`}
     ${props.sourceNotice}
+    ${changes.feeds.length > 0 && html`<span className="ct-change-summary">
+      MCP 알림 · 수신 중 ${changes.feeds.filter(feed => feed.agreed && !feed.ending).length}개
+      ${changes.feeds.filter(feed => !feed.ending && !feed.agreed).length > 0 && ' · 승인 확인 중'}
+      ${changes.feeds.some(feed => feed.ending) && ' · 종료된 구독 있음'}
+      · 이 화면에 ${changes.rows.length.toLocaleString()}건
+    </span>`}
     ${(decisions.rows.length > 0 || sources.length > 0 || receipts.length > 0 || (patchRead.kind === 'ready' && patchRead.value.rows.length > 0))
       && html`<button className="ct-coverage-toggle" type="button" aria-expanded=${coverageOpen}
         onClick=${() => setCoverageOpen(!coverageOpen)}>조회 범위 ${coverageOpen ? '접기' : '보기'}</button>`}

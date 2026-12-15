@@ -1,0 +1,249 @@
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { html } from '../../lib/html'
+import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { changeAccounts, observeChanges, type Observation } from './connector-change-stream'
+import { changeWindow, useConnectorChanges } from './connector-change-feed'
+import { ChangeManager } from './connector-change-panel'
+import { ConnectorTimeline } from './connector-timeline'
+import { timelineOptions, type TimelineSource } from './connector-timeline-model'
+import { useTimelinePreferences } from './connector-timeline-preferences'
+
+const studio: TimelineSource = {
+  name: 'studio', ownership: { kind: 'operator' },
+  connections: [{ providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }],
+}
+const instance = 'test.epoch-1'
+const available = { account: 'work', revision: 'selected-login', discovered_at: 1734150312, tools: 5 }
+const target = { keeper: 'studio', provider: 'github' }
+const picker = { ...target, instance, limits: { max_resources: 3, max_uri_bytes: 128 }, accounts: [available] }
+const selected: Observation = { ...target, ...available, instance, resources: ['docs://north/1', 'urn:team:private'] }
+const ready = (s: Observation = selected) => ({
+  keeper: s.keeper, provider: s.provider, account: s.account, revision: s.revision,
+  tools: true, prompts: false, resources: false, slots: [1],
+})
+const change = (seq: number) => ({ kind: 'tools', at: 1734150312 + seq, seq })
+const event = (name: string, payload: unknown) => 'event: ' + name + '\r\ndata: ' + JSON.stringify(payload) + '\r\n\r\n'
+const ack = (value = ready()) => event('ready', value)
+const update = (seq: number) => event('change', change(seq))
+const end = event('end', { reason: 'completed' })
+
+function sse(body: BodyInit, owner = instance) {
+  return new Response(body, { headers: { 'content-type': 'text/event-stream', [OBSERVER_INSTANCE_HEADER]: owner,
+    [OBSERVER_IDLE_TIMEOUT_HEADER]: '60000' } })
+}
+
+function socket() {
+  let writer: ReadableStreamDefaultController<Uint8Array>
+  const cancel = vi.fn()
+  const body = new ReadableStream<Uint8Array>({ start(controller) { writer = controller }, cancel })
+  return { cancel, send: (text: string) => writer.enqueue(new TextEncoder().encode(text)), response: sse(body) }
+}
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'fixture' })
+  localStorage.clear()
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  resetAuthStateForTests()
+  localStorage.clear()
+})
+
+describe('private connector change protocol', () => {
+  it('admits only the exact picker response and rejects duplicate account coordinates', async () => {
+    for (const value of [{ ...picker, keeper: 'other' }, { ...picker, instance: 'two words' },
+      { ...picker, accounts: [available, available] }, { ...picker, accounts: [{ ...available, account: '' }] },
+      { ...picker, accounts: [{ ...available, unavailable: 'delegated' }] }]) {
+      vi.stubGlobal('fetch', async () => Response.json(value))
+      expect(await changeAccounts('studio', 'github', new AbortController().signal)).toBeNull()
+    }
+  })
+
+  it('validates the successful handshake and scopes each accepted change', async () => {
+    const stream = socket()
+    const fetcher = vi.fn(async (_url: string, _options: RequestInit) => stream.response)
+    vi.stubGlobal('fetch', fetcher)
+    const agreement = vi.fn(), receipt = vi.fn()
+    const listening = observeChanges(selected, new AbortController().signal, agreement, receipt)
+    for (const char of ack()) stream.send(char)
+    stream.send(event('change', { kind: 'resource', seq: 1, at: 15, slot: 1 }) + update(2) + end + update(3))
+    expect(await listening).toBe('completed')
+    expect(agreement.mock.calls).toEqual([[{ tools: true, resources: false, prompts: false, slots: [1] }]])
+    expect(receipt.mock.calls.map(([row]) => row.seq)).toEqual([1, 2])
+    expect(stream.cancel).toHaveBeenCalledOnce()
+    const [url, init] = fetcher.mock.calls[0]!
+    expect(url).toBe('/api/v1/connector-changes')
+    expect(init).toMatchObject({ credentials: 'same-origin', cache: 'no-store', redirect: 'error', method: 'POST' })
+    const headers = new Headers(init.headers)
+    expect(headers.get(OBSERVER_INSTANCE_HEADER)).toBe(instance)
+    expect(headers.get('x-masc-csrf-token')).toBe('fixture')
+    expect(JSON.parse(String(init.body))).toEqual({
+      ...target, account: 'work', revision: available.revision, discovered_at: available.discovered_at,
+      resources: selected.resources,
+    })
+  })
+
+  it('discards out-of-scope acknowledgements, gaps and unsolicited resources and never reconnects', async () => {
+    for (const body of [update(1), end, ack({ ...ready(), account: 'other' }), ack({ ...ready(), revision: 'retired' }),
+      ack({ ...ready(), slots: [2] }), ack({ ...ready(), slots: [1, 1] }), ack() + ack(), ack() + update(2),
+      ack() + event('change', { ...change(1), kind: 'prompts' }),
+      ack() + event('change', { ...change(1), kind: 'resource', slot: 0 }),
+      ack() + event('change', { ...change(1), uri: 'urn:outside' })]) {
+      const receipt = vi.fn()
+      const fetcher = vi.fn(async () => sse(body))
+      vi.stubGlobal('fetch', fetcher)
+      expect(await observeChanges(selected, new AbortController().signal, vi.fn(), receipt)).toBe('invalid_stream')
+      expect(receipt).not.toHaveBeenCalled()
+      expect(fetcher).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('reports an abrupt end and rejects another workspace before accepting a ready frame', async () => {
+    for (const [response, outcome] of [[sse(ack()), 'disconnected'], [sse(ack(), 'other'), 'access_changed'],
+      [sse(event('end', { reason: 'unsupported' })), 'unsupported'], [new Response(null, { status: 409 }), 'selection_changed']] as const) {
+      vi.stubGlobal('fetch', async () => response)
+      const granted = vi.fn()
+      expect(await observeChanges(selected, new AbortController().signal, granted, vi.fn())).toBe(outcome)
+      expect(granted).toHaveBeenCalledTimes(outcome === 'disconnected' ? 1 : 0)
+    }
+  })
+
+  it('aborts a quiet stream on sign-out', async () => {
+    const stream = socket()
+    vi.stubGlobal('fetch', async () => stream.response)
+    const granted = vi.fn()
+    const reading = observeChanges(selected, new AbortController().signal, granted, vi.fn())
+    stream.send(ack())
+    await waitFor(() => expect(granted).toHaveBeenCalledOnce())
+    bumpSessionEpoch()
+    expect(await reading).toBe('stopped')
+    expect(stream.cancel).toHaveBeenCalledOnce()
+  })
+})
+
+describe('timeline subscriptions', () => {
+  it('keeps concurrent account feeds distinct, caps retained rows and retires only a missing source', async () => {
+    const art = { ...studio, name: 'art' }
+    const sockets = [socket(), socket(), socket()]
+    let started = 0
+    vi.stubGlobal('fetch', async () => sockets[started++]!.response)
+    const hook = renderHook((sources: TimelineSource[]) => useConnectorChanges(sources, false), {
+      initialProps: [studio, art],
+    })
+    const other = { ...selected, keeper: 'art' }
+    const same = { ...selected, account: 'default' }
+    act(() => {
+      for (const selection of [selected, selected, other, same]) hook.result.current.start(selection)
+    })
+    expect(started).toBe(3)
+    await act(async () => {
+      sockets[0]!.send(ack() + Array.from({ length: changeWindow + 2 }, (_, i) => update(i + 1)).join(''))
+      sockets[1]!.send(ack(ready(other)) + update(1))
+      sockets[2]!.send(ack(ready(same)) + update(1))
+    })
+    await waitFor(() => expect(hook.result.current.rows).toHaveLength(changeWindow + 2))
+    const changes = hook.result.current
+    const scoped = changes.feeds.find(feed => feed.keeper === 'studio' && feed.account === 'work')!
+    const key = scoped.rows[0]!.scopes[0]!.key
+    const filtered = timelineOptions(changes.rows, { flow: 'change', scopes: [key] })
+    expect(filtered.results).toEqual(scoped.rows)
+    expect(scoped.rows[0]!.seq).toBe(changeWindow + 2)
+    expect(scoped.rows.at(-1)!.seq).toBe(3)
+    expect(new Set(changes.rows.map(r => r.id)).size).toBe(changes.rows.length)
+    expect(JSON.stringify(changes.rows)).not.toContain('urn:team:private')
+    act(() => changes.stop(scoped.key))
+    expect(sockets[0]!.cancel).toHaveBeenCalledOnce()
+    hook.rerender([art, { ...studio, connections: [{ ...studio.connections[0]!, state: { kind: 'off' } }] }])
+    expect(hook.result.current.feeds.map(f => f.keeper)).toEqual(['art'])
+    expect(sockets[2]!.cancel).toHaveBeenCalledOnce()
+    expect(sockets[1]!.cancel).not.toHaveBeenCalled()
+    hook.unmount()
+    expect(sockets[1]!.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('does not adopt a retired response when the same selection is started again', async () => {
+    let release!: (response: Response) => void
+    const first = new Promise<Response>(resolve => { release = resolve })
+    const second = socket()
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(first).mockResolvedValueOnce(second.response))
+    const sources = [studio]
+    const hook = renderHook(() => useConnectorChanges(sources, false))
+    act(() => hook.result.current.start(selected))
+    const key = hook.result.current.feeds[0]!.key
+    act(() => { hook.result.current.stop(key); hook.result.current.start(selected) })
+    await act(async () => {
+      second.send(ack() + update(1))
+      release(sse(ack() + update(1) + update(2) + end))
+    })
+    await waitFor(() => expect(hook.result.current.rows).toHaveLength(1))
+    expect(hook.result.current.feeds[0]!.ending).toBeUndefined()
+    expect(second.cancel).not.toHaveBeenCalled()
+    hook.unmount()
+    expect(second.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('never includes a personal Keeper or a disabled connection in the picker', () => {
+    const sources: TimelineSource[] = [
+      { ...studio, name: 'mine', ownership: { kind: 'person', ownerAccountId: 'mine' } },
+      { ...studio, name: 'disabled', connections: [{ ...studio.connections[0]!, state: { kind: 'off' } }] },
+    ]
+    const { result } = renderHook(() => useConnectorChanges(sources, false))
+    expect(result.current.choices.size).toBe(0)
+    expect(renderHook(() => useConnectorChanges([studio], true)).result.current.choices.size).toBe(0)
+  })
+
+  it('starts only on click, shows a partial grant, preserves filters and forgets resource drafts', async () => {
+    const stream = socket()
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      if (!url.startsWith('/api/v1/connector-changes')) return new Response(null, { status: 404 })
+      return init.method === 'POST' ? stream.response
+        : Response.json({ ...picker, accounts: [available, { ...available, account: 'personal' }] })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const sources = [studio]
+    function Harness() {
+      const changes = useConnectorChanges(sources, false)
+      const preferences = useTimelinePreferences('demo')
+      return html`<${ConnectorTimeline} preferences=${preferences} sources=${sources} rows=${changes.rows} sourcesReady
+        renderResult=${() => null} actions=${html`<${ChangeManager} changes=${changes} />`} />`
+    }
+    const view = render(html`<${Harness} />`)
+    expect(fetcher).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '변경 구독' }))
+    const accounts = await view.findByRole('combobox', { name: '연결 계정' })
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(view.queryByRole('button', { name: '구독 시작' })).toBeNull()
+    fireEvent.change(accounts, { target: { value: 'work' } })
+    fireEvent.click(view.getByText(/개별 리소스도/))
+    const field = view.getByRole('textbox', { name: '리소스 URI' })
+    fireEvent.change(field, { target: { value: 'urn:one\nurn:one' } })
+    expect(view.getByRole('button', { name: '구독 시작' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(field, { target: { value: selected.resources.join('\n') } })
+    fireEvent.click(view.getByRole('button', { name: '구독 시작' }))
+    await act(async () => { stream.send(ack() + event('change', { ...change(1), kind: 'resource', slot: 1 })) })
+    await view.findByText(/선택한 리소스 2개 중 1개만/)
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    expect(stream.cancel).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '변경 알림' }))
+    expect(await view.findByRole('article', { name: /studio · GitHub · 개별 리소스 #2/ })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'GitHub · studio / work 범위만 보기' }))
+    await waitFor(() => expect(localStorage.getItem('demo')).toContain('work'))
+    const stored = localStorage.getItem('demo')!
+    expect(stored).not.toContain('urn:team:private')
+    expect(stored).not.toContain(available.revision)
+    view.unmount()
+    expect(stream.cancel).toHaveBeenCalledOnce()
+    const restored = render(html`<${Harness} />`)
+    expect(restored.getByRole('button', { name: '변경 알림' }).getAttribute('aria-pressed')).toBe('true')
+    const calls = fetcher.mock.calls.filter(([url]) => url.startsWith('/api/v1/connector-changes'))
+    expect(calls.map(([url, init]) => [url, init.method])).toEqual([
+      ['/api/v1/connector-changes?keeper=studio&provider=github', 'GET'],
+      ['/api/v1/connector-changes', 'POST'],
+    ])
+  })
+})

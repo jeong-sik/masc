@@ -6,9 +6,14 @@ exception Frame_too_large
 val create_bounded_decoder : max_frame_bytes:int -> decoder
 (** As {!create_decoder}, with a positive bound on one frame, including
     fields, comments and the terminating empty line. CRLF counts as one
-    newline. Both feed functions raise [Frame_too_large] if the frame
+    newline. All read functions raise [Frame_too_large] if the frame
     exceeds the bound, even when no newline has arrived. Discard the
     decoder on failure. *)
+
+val iter : decoder -> on_frame:(frame -> unit) -> string -> unit
+(** Dispatch each completed frame before reading subsequent bytes.
+    A later oversized frame cannot swallow an earlier delivery. Do not
+    re-enter the same decoder from [on_frame]. *)
 
 val feed : decoder -> string -> frame list
 (** Complete events from arbitrary byte chunks. Supports LF/CRLF/CR, an initial

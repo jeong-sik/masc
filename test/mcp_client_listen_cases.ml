@@ -134,6 +134,22 @@ let admission () =
 
 let frames () =
   let client = discover () in
+  let followed_by_oversize ?(split=false) ?current final =
+    run ?current ~max_frame_bytes:1024 client (fun id chunk ->
+      let accepted = frame (ack id only_tools) ^ frame (changed id) in
+      let ending = if final then frame (complete id) else "" in
+      let invalid = String.make 1025 'x' in
+      if split then (chunk (accepted ^ ending); chunk invalid) else chunk (accepted ^ ending ^ invalid))
+  in
+  let received = [Listen.Acknowledged only_tools; Listen.Tools_changed] in
+  check bool "earlier events in same chunk survive a later framing error" true
+    (followed_by_oversize false = (Listen.Frame_too_large, received));
+  check bool "network chunk boundaries do not change the observed prefix" true
+    (followed_by_oversize ~split:true false = followed_by_oversize false);
+  check bool "local stop at acknowledgement" true
+    (followed_by_oversize ~current:(fun _ -> false) false = (Listen.Stopped, [Listen.Acknowledged only_tools]));
+  check bool "completion closes the stream before later bytes" true
+    (followed_by_oversize true = (Listen.Completed, received));
   let ended, _ = run ~max_frame_bytes:16 client (fun _ chunk -> chunk "data: "; chunk "01234567890") in
   check bool "no unbounded partial line" true (ended = Listen.Frame_too_large);
   let ended, _ = run ~max_frame_bytes:16 client (fun _ chunk -> chunk "data: x\ndata: y\n"; chunk "\n") in
@@ -145,9 +161,52 @@ let frames () =
   check bool "do not flush incomplete last frame" true
     (ended = Listen.Disconnected && events = [Listen.Acknowledged full])
 
+let cache () =
+  let client = discover () in
+  let sent = ref [] in
+  let listing ?(before=fun () -> ()) name =
+    let send ~deadline:_ ~url:_ ~headers:_ ~body =
+      let request = Yojson.Safe.from_string body in
+      let schema = `Assoc ["type",`String "object"] in
+      let row = `Assoc ["name", `String name; "inputSchema",schema] in
+      let payload = match member "method" request |> to_string with
+        | "tools/list" -> before (); `Assoc ["tools", `List [row]]
+        | "tools/call" ->
+          let called = member "params" request |> member "name" |> to_string in
+          sent := called :: !sent;
+          `Assoc ["content", `List []]
+        | _ -> fail "unexpected call" in
+      Ok { Masc_http_client.status=200; headers=["content-type","application/json"];
+           body=Wire.make_response ~id:(member "id" request) payload |> Yojson.Safe.to_string }
+    in { Client.deadline_s = 30.; send }
+  in
+  let names () = Client.cached_tools client |> Option.map (List.map (fun (t:Client.tool) -> t.name)) in
+  let replace () =
+    let current = function
+      | Listen.Tools_changed ->
+        check (option (list string)) "cleared before callback" None (names ());
+        ignore (Client.list_tools ~post:(listing "new") client |> Result.get_ok);
+        false
+      | Acknowledged _ | Resources_changed | Prompts_changed | Resource_updated _ -> true in
+    let result, _ = run ~current client (fun id send -> send (frame (ack id only_tools) ^ frame (changed id))) in
+    check bool "stopped after invalidation" true (result = Listen.Stopped)
+  in
+  let call name post = Client.call_tool ~post client ~name ~arguments:(`Assoc []) in
+  check bool "old in-flight listing refused" true (Result.is_error (call "old" (listing ~before:replace "old")));
+  check (list string) "no stale request" [] !sent;
+  check (option (list string)) "newer catalog survives" (Some ["new"]) (names ());
+  ignore (run client (fun id send -> send (frame (ack id full) ^ frame (resource id uri))));
+  check (option (list string)) "a resource does not clear tools" (Some ["new"]) (names ());
+  let result, _ = run client (fun id send -> send (frame (ack id only_tools) ^ frame (changed id))) in
+  check bool "disconnected after change" true (result = Listen.Disconnected);
+  check (option (list string)) "invalidated" None (names ());
+  check bool "new name resolved by next call" true (Result.is_ok (call "final" (listing "final")));
+  check (list string) "no automatic invocation" ["final"] !sent
+
 let cases = "subscriptions/listen", [
   test_case "advertised changes, ordered frames and narrower acknowledgement" `Quick good;
   test_case "correlation, ordering, authorization and type checks" `Quick invalid;
   test_case "unsupported, inactive, refused and cancelled streams" `Quick admission;
   test_case "bounded frames and abrupt disconnect" `Quick frames;
+  test_case "notification supersedes a catalog including a listing still in flight" `Quick cache;
 ]

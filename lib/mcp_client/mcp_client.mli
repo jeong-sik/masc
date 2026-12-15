@@ -197,7 +197,8 @@ val listen :
 
 val cached_tools : t -> tool list option
 (** The complete catalog most recently returned by {!list_tools} on this
-    session, if any. Never holds a partial page. *)
+    session, if any. A tools change clears the cache before delivery and
+    supersedes older enumerations. Never holds a partial page. *)
 
 val list_tools : post:post -> t -> (tool list, error) result
 (** Read every page, treating cursors as opaque, including empty strings. A

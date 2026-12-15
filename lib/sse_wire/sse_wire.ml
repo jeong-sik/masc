@@ -52,7 +52,7 @@ let create_bounded_decoder ~max_frame_bytes =
 
 let create_decoder () = create_bounded_decoder ~max_frame_bytes:max_int
 
-let consume_line ~emit t =
+let consume_line t =
   let line = Buffer.contents t.line in
   Buffer.clear t.line;
   let line =
@@ -64,7 +64,7 @@ let consume_line ~emit t =
     t.frame_bytes <- 0;
     let frame = match t.data_rev with
       | [] -> None
-      | fields -> Some (emit t.event_name {id = t.frame_id; data = String.concat "\n" (List.rev fields)}) in
+      | fields -> Some (t.event_name, {id = t.frame_id; data = String.concat "\n" (List.rev fields)}) in
     t.data_rev <- [];
     t.frame_id <- None;
     t.event_name <- None;
@@ -84,8 +84,7 @@ let consume_line ~emit t =
        else if String.equal field "event" then t.event_name <- Some value);
     None)
 
-let feed_with ~emit t chunk =
-  let completed = ref [] in
+let iter_with ~emit t chunk =
   String.iter (fun c ->
     if t.skip_lf && c = '\n' then t.skip_lf <- false
     else (
@@ -93,9 +92,17 @@ let feed_with ~emit t chunk =
       if t.frame_bytes >= t.max_frame_bytes then raise Frame_too_large;
       t.frame_bytes <- t.frame_bytes + 1;
       if c = '\r' || c = '\n' then (
-        Option.iter (fun frame -> completed := frame :: !completed) (consume_line ~emit t);
-        t.skip_lf <- c = '\r')
-      else Buffer.add_char t.line c)) chunk;
+        t.skip_lf <- c = '\r';
+        match consume_line t with
+        | Some (name, frame) -> emit name frame
+        | None -> ())
+      else Buffer.add_char t.line c)) chunk
+
+let iter t ~on_frame chunk = iter_with ~emit:(fun _ frame -> on_frame frame) t chunk
+
+let feed_with ~emit t chunk =
+  let completed = ref [] in
+  iter_with ~emit:(fun name frame -> completed := emit name frame :: !completed) t chunk;
   List.rev !completed
 
 let feed t chunk = feed_with ~emit:(fun _ frame -> frame) t chunk

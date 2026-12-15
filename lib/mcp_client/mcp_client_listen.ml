@@ -142,9 +142,8 @@ let run ~transport ~max_frame_bytes ~url ~headers ~body ~id ~requested ~on_event
   let on_chunk data =
     require (!started);
     if !ended <> None then raise Stop;
-    match Sse_wire.feed decoder data with
-    | frames -> List.iter receive frames
-    | exception Sse_wire.Frame_too_large -> stop Frame_too_large
+    try Sse_wire.iter decoder ~on_frame:receive data
+    with Sse_wire.Frame_too_large -> stop Frame_too_large
   in
   (* A transport may wrap a consumer exception in an I/O error. Keep the
      exact terminal observation even when that occurs. *)

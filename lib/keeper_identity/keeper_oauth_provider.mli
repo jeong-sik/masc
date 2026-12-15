@@ -94,7 +94,8 @@ type token_endpoint_auth_method = Public_client | Client_secret_post
 
 type oauth = private {
   client_name : string option;
-      (** Display name for dynamic registration. Absent means [masc]. *)
+      (** Display name for dynamic registration. Absent uses the workspace's
+          [keeper_oauth.registration_name]. *)
   alternative_client_names : string list;
       (** Additional names for a single login. Never tried in sequence. *)
   token_endpoint_auth_method : token_endpoint_auth_method;
@@ -188,7 +189,7 @@ val public_mcp_url : t -> string option
 (** A plain, public HTTPS endpoint for the client's own remote MCP setup.
     Omits other credential sources and URLs carrying additional parameters. *)
 
-val registration_name : t -> requested:string option -> (string, string) result
+val registration_name : t -> default:string -> requested:string option -> (string, string) result
 (** Resolve a new registration. An explicit choice must be one of this
     provider's declared names. *)
 

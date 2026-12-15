@@ -231,7 +231,7 @@ let handle_keeper_oauth_login_post ~clock state req reqd body_str =
           ~keeper:name
           ~provider_id
           ~account
-          ~now:(Unix.gettimeofday ())
+          ~now:Unix.gettimeofday
           ()
       in
       match start () with

@@ -30,9 +30,11 @@ type t = {
   issuer : string;
   authorize_url : string;
   token_url : string;
+  supports_public_cimd : bool;
+      (** The authorization server advertises Client ID Metadata Documents
+          and does not exclude a public client (token auth [none]). *)
   registration_url : string option;
-      (** RFC 7591 dynamic client registration, when the server offers it. A
-          server that does is one no operator has to register an app with. *)
+      (** RFC 7591 dynamic client registration, when the server offers it. *)
   revocation_endpoint : string option;
       (** RFC 7009 token revocation, when the server publishes one. Absent
           means the provider offers no way to withdraw a token: a disconnect

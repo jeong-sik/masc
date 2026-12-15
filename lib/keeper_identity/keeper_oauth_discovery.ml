@@ -32,6 +32,7 @@ type t = {
   issuer : string;
   authorize_url : string;
   token_url : string;
+  supports_public_cimd : bool;
   registration_url : string option;
   revocation_endpoint : string option;
   scopes_supported : string list;
@@ -173,6 +174,17 @@ let string_list_member pairs key =
     List.filter_map (function `String value -> Some value | _ -> None) items
   | Some _ | None -> []
 
+(* A positive capability belongs to the authorization server. Malformed
+   optional metadata cannot opt a client in or block an existing grant. *)
+let supports_public_cimd pairs =
+  let values key = List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) pairs in
+  match values "client_id_metadata_document_supported", values "token_endpoint_auth_methods_supported" with
+  | [ `Bool true ], [] -> true
+  | [ `Bool true ], [ `List methods ] ->
+    List.for_all (function `String _ -> true | _ -> false) methods
+    && List.mem (`String "none") methods
+  | _ -> false
+
 let require ~url ~key value =
   match value with
   | Some value -> Ok value
@@ -254,6 +266,7 @@ let discover ~get ~ask ~mcp_url () =
     ; issuer
     ; authorize_url
     ; token_url
+    ; supports_public_cimd = supports_public_cimd server_pairs
     ; registration_url = string_member server_pairs "registration_endpoint"
     ; revocation_endpoint = string_member server_pairs "revocation_endpoint"
     ; scopes_supported = string_list_member resource_pairs "scopes_supported"

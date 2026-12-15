@@ -36,6 +36,14 @@ type application_type = Native | Web
 
 module Provider = Keeper_oauth_provider
 
+let client_metadata ~client_name ~redirect_uris =
+  [ "client_name", `String client_name
+  ; "redirect_uris", `List (List.map (fun uri -> `String uri) redirect_uris)
+  ; "grant_types", `List [ `String "authorization_code"; `String "refresh_token" ]
+  ; "response_types", `List [ `String "code" ]
+  ]
+;;
+
 let request_body ~(oauth : Provider.oauth) ~application_type ~client_name ~redirect_uri =
   let auth_method =
     match oauth.token_endpoint_auth_method with
@@ -49,11 +57,8 @@ let request_body ~(oauth : Provider.oauth) ~application_type ~client_name ~redir
   in
   Yojson.Safe.to_string
     (`Assoc
-       ([ "client_name", `String client_name
-       ; "redirect_uris", `List [ `String redirect_uri ]
-       ; "grant_types", `List [ `String "authorization_code"; `String "refresh_token" ]
-       ; "response_types", `List [ `String "code" ]
-       ; "application_type", `String (match application_type with Native -> "native" | Web -> "web")
+       (client_metadata ~client_name ~redirect_uris:[ redirect_uri ]
+       @ [ "application_type", `String (match application_type with Native -> "native" | Web -> "web")
        ; "token_endpoint_auth_method", `String auth_method
        ] @ scope))
 

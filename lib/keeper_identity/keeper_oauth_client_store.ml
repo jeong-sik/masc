@@ -23,25 +23,30 @@ type filed_app = {
 
 type login_client =
   | Operator_app of filed_app
+  | Metadata_document of { client_id : string }
   | Registered of Registered.t
 
 let login_client_id = function
   | Operator_app filed -> filed.app.App.client_id
+  | Metadata_document { client_id } -> client_id
   | Registered registered -> registered.Registered.client_id
 ;;
 
 let login_client_secret = function
   | Operator_app filed -> filed.app.App.client_secret
+  | Metadata_document _ -> None
   | Registered registered -> registered.Registered.client_secret
 ;;
 
 type binding =
   | Bound_to_app of { client_id : string; app_account : Keeper_oauth_account.t }
+  | Bound_to_metadata_document of { client_id : string }
   | Bound_to_registered of Registered.t
 
 let binding_of_login_client = function
   | Operator_app filed ->
     Bound_to_app { client_id = filed.app.App.client_id; app_account = filed.account }
+  | Metadata_document { client_id } -> Bound_to_metadata_document { client_id }
   | Registered registered -> Bound_to_registered registered
 ;;
 
@@ -210,9 +215,10 @@ let save_app ~identity_dir ~provider ~account (app : App.t) =
 
 (* ── the client a login used ───────────────────────────────────────── *)
 
-(* The wire names of the two binding kinds. Decoded into the variant at this
+(* The wire names of the binding kinds. Decoded into the variant at this
    boundary and nowhere else; an unknown kind is a refusal. *)
 let kind_app = "operator_app"
+let kind_metadata_document = "client_id_metadata_document"
 let kind_registered = "registered"
 
 (* A record of the default account's app has no [app_account]; any other
@@ -226,6 +232,8 @@ let binding_to_json = function
        if Keeper_oauth_account.is_default app_account
        then []
        else [ "app_account", `String (Keeper_oauth_account.to_string app_account) ])
+  | Bound_to_metadata_document { client_id } ->
+    `Assoc [ "kind", `String kind_metadata_document; "client_id", `String client_id ]
   | Bound_to_registered registered ->
     `Assoc
       ([ "kind", `String kind_registered
@@ -264,13 +272,17 @@ let load_binding ~path =
          | Some _ -> Error (Printf.sprintf "%s: app_account must be a string" path)
        in
        Ok (Some (Bound_to_app { client_id; app_account }))
+     | Some (`String kind) when String.equal kind kind_metadata_document ->
+       if List.length fields <> 2
+       then Error (Printf.sprintf "%s: a public metadata client only stores its kind and id" path)
+       else Ok (Some (Bound_to_metadata_document { client_id }))
      | Some (`String kind) when String.equal kind kind_registered ->
        let* client_secret = optional_string ~path fields "client_secret" in
        let* secret_expires_at = optional_float ~path fields "secret_expires_at" in
        Ok (Some (Bound_to_registered { Registered.client_id; client_secret; secret_expires_at }))
      | Some _ | None ->
        Error
-         (Printf.sprintf "%s: kind must be %S or %S" path kind_app kind_registered))
+         (Printf.sprintf "%s: kind must be %S, %S or %S" path kind_app kind_metadata_document kind_registered))
 ;;
 
 let save_binding ~path binding =
@@ -331,6 +343,7 @@ let redeem_error_to_string = function
 
 let redeeming_client ~identity_dir ~provider ~binding ~now =
   match binding with
+  | Bound_to_metadata_document { client_id } -> Ok (client_id, None)
   | Bound_to_registered registered ->
     if secret_expired registered ~now
     then Error (Registration_lapsed { client_id = registered.Registered.client_id })

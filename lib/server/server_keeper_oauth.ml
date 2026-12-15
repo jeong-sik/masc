@@ -4,6 +4,7 @@ module Provider = Keeper_oauth_provider
 module Session = Keeper_oauth_session
 module Store = Keeper_oauth_client_store
 module Declarations = Keeper_oauth_declarations
+module Settings = Env_config_runtime.Keeper_oauth
 
 open Result.Syntax
 
@@ -28,17 +29,14 @@ let register_with ~clock ~registration_post ~oauth ~registration_url ~client_nam
   in
   Registration.register ~post ~oauth ~application_type ~registration_url ~client_name ~redirect_uri ()
 
-(* Long enough for an operator to read a consent screen and decide, short
-   enough that a verifier nobody came back for does not sit around. *)
-let login_window_sec = 600.
-
 (* Callbacks, tool discovery and renewal share the process-local owner. *)
 let pending_for_base_path = Keeper_oauth_pending.for_base_path
 
 (* One path for every provider. Which login a callback belongs to is the
    state it echoes, not the URL it arrives at, and a state is unguessable and
    redeemable once. *)
-let callback_path = "/api/v1/keepers/oauth/callback"
+let callback_path = Settings.callback_path.read
+let client_metadata_path = Settings.cimd_path.read
 
 (* RFC 8252 7.3: a provider that accepts only native-app redirects takes
    http://127.0.0.1:<port>/... or http://[::1]:<port>/... and refuses a
@@ -100,7 +98,7 @@ let https_redirect_uri ?request_authority () =
        | Server_request_authority.Https ->
          Some
            ( Server_request_authority.trust_class authority
-           , origin_of_authority authority ^ callback_path )
+           , origin_of_authority authority ^ callback_path () )
        | Server_request_authority.Http -> None)
     | None -> None
   in
@@ -108,12 +106,12 @@ let https_redirect_uri ?request_authority () =
   | Some (Server_request_authority.Explicit_trusted_host, url) -> Ok url
   | Some (Server_request_authority.Configured_bind, local_https_url) ->
     (match configured_https_base_url () with
-     | Some base_url -> Ok (base_url ^ callback_path)
+     | Some base_url -> Ok (base_url ^ callback_path ())
      | None -> Ok local_https_url)
   | Some (Server_request_authority.Webhook_tunnel_host, _)
   | None ->
     (match configured_https_base_url () with
-     | Some base_url -> Ok (base_url ^ callback_path)
+     | Some base_url -> Ok (base_url ^ callback_path ())
      | None ->
        Error
          "this provider requires an https:// callback; set MASC_HTTP_BASE_URL to an https:// URL that reaches this server")
@@ -147,7 +145,60 @@ let server_origin ?request_authority () =
          resolved)
 ;;
 
-let with_callback origin = Result.map (fun base_url -> base_url ^ callback_path) origin
+let with_callback origin = Result.map (fun base_url -> base_url ^ callback_path ()) origin
+
+(* The provider fetches this without a session. Keep the URL and every
+   advertised callback independent of request headers and login state. *)
+type client_metadata = { client_id : string; redirect_uris : string list }
+
+let client_metadata () =
+  if not (Settings.cimd_enabled.read ()) then None
+  else Option.bind (Env_config_core.masc_http_base_url_opt ()) (fun base_url ->
+    match Server_request_authority.parse_serialized_origin base_url with
+    | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
+      when authority.port <> Some 0 && Server_request_authority.is_public_dns_host authority.host ->
+      let public = Server_request_authority.serialized_origin_to_string origin in
+      let callback_path = callback_path () in
+      let local =
+        if not (Settings.cimd_loopback.read ()) then []
+        else match loopback_origin () with
+        | Error _ -> []
+        | Ok origin ->
+          [ origin ^ callback_path
+          ; "http://localhost:" ^ Env_config_core.masc_http_port () ^ callback_path
+          ]
+      in
+      (* The configured spelling can include an explicit default port. Keep
+         it alongside the canonical browser origin for exact URI matching. *)
+      let origins = if String.equal public base_url then [ public ] else [ public; base_url ] in
+      Some
+        { client_id = public ^ client_metadata_path ()
+        ; redirect_uris = List.map (fun origin -> origin ^ callback_path) origins @ local
+        }
+    | Ok { Http_origin.scheme = (Http_origin.Http | Http_origin.Https); _ }
+    | Error `Malformed -> None)
+;;
+
+let client_metadata_json () =
+  Option.map
+    (fun { client_id; redirect_uris } ->
+      let common =
+        Keeper_oauth_registration.client_metadata
+          ~client_name:(Settings.cimd_name.read ()) ~redirect_uris
+      in
+      `Assoc
+        ([ "client_id", `String client_id
+         ; "token_endpoint_auth_methods_supported", `List [ `String "none" ]
+         ; "token_endpoint_auth_method", `String "none"
+         ] @ common))
+    (client_metadata ())
+;;
+
+let metadata_client_id ~redirect_uri =
+  match client_metadata () with
+  | Some { client_id; redirect_uris } when List.mem redirect_uri redirect_uris -> Some client_id
+  | Some _ | None -> None
+;;
 
 let redirect_uri ?request_authority () =
   with_callback (server_origin ?request_authority ())
@@ -158,7 +209,7 @@ let local_http_callback ?request_authority () =
     match Server_request_authority.parse_serialized_origin origin with
     | Ok { Http_origin.scheme = Http_origin.Http
          ; authority = { host = ("127.0.0.1" | "localhost"); _ } } ->
-      Some (origin ^ callback_path)
+      Some (origin ^ callback_path ())
     | Ok { Http_origin.scheme = (Http_origin.Http | Http_origin.Https); _ }
     | Error `Malformed -> None
   in
@@ -453,7 +504,10 @@ let start ?request_authority ?registration_client_name ?transports ?registration
     | None -> Keeper_identity_tools.http_transports ~clock
   in
   let* () = Provider.accepts_account provider account in
-  let* client_name = Provider.registration_name provider ~requested:registration_client_name in
+  let* client_name =
+    Provider.registration_name provider ~default:(Settings.registration_name.read ())
+      ~requested:registration_client_name
+  in
   match provider.Provider.credential_source with
   | Provider.Github_cli { hostname } ->
     let attachment =
@@ -477,7 +531,7 @@ let start ?request_authority ?registration_client_name ?transports ?registration
           first request from the endpoint, and its failure names the cause. *)
        let* catalog =
          Keeper_identity_tools.refresh ~attachment ~transports
-           ~config ~keeper_name:keeper ~provider ~now ()
+           ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
        in
        Ok
          (`Assoc
@@ -494,16 +548,19 @@ let start ?request_authority ?registration_client_name ?transports ?registration
                     keeper (List.length catalog.Keeper_identity_tools.tools)) )
            ]))
   | Provider.Oauth_exchange ->
+    let login_window_sec = float_of_int (Settings.login_window_sec.read ()) in
     let* redirect_uri = redirect_uri_for ?request_authority provider in
     let register = register_with ~clock ~registration_post ~oauth:provider.Provider.oauth in
-    let* app =
+    let* app, metadata_client_id =
       match registration_client_name with
-      | None -> Store.app_for_login ~identity_dir:(identity_dir ~base_path) ~provider ~account
-      | Some _ -> Ok None
+      | Some _ -> Ok (None, None)
+      | None ->
+        let* app = Store.app_for_login ~identity_dir:(identity_dir ~base_path) ~provider ~account in
+        Ok (app, metadata_client_id ~redirect_uri)
     in
     let* started =
       Result.map_error Session.start_error_to_string
-        (Session.start ~discover:transports.Keeper_identity_tools.discover
+        (Session.start ?metadata_client_id ~discover:transports.Keeper_identity_tools.discover
            ~register ~provider ~app ~client_name
            ~redirect_uri ~keeper ~account ~pending:(pending_for_base_path base_path) ~now
            ~ttl_sec:login_window_sec ())
@@ -520,7 +577,7 @@ let start ?request_authority ?registration_client_name ?transports ?registration
         ]
         @ match started.Session.client with
           | Store.Registered _ -> [ "registration_client_name", `String client_name ]
-          | Store.Operator_app _ -> []))
+          | Store.Metadata_document _ | Store.Operator_app _ -> []))
 ;;
 
 let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now =

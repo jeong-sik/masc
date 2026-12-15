@@ -1,6 +1,9 @@
 (** Where the operator's browser comes back to after consenting.
 
-    One unauthenticated route, by necessity: the request arrives from the
+    The public client metadata route serves only MASC's configured client
+    details, so a provider can identify MASC before login.
+
+    The callback request arrives from the
     provider's redirect and carries no token this server issued. What stands
     in for one is the state it echoes -- unguessable, minted by this process,
     redeemable once, and gone when the window closes. A request that does not

@@ -17,6 +17,6 @@ renew_before_sec = 600
 # direct registration when admitted. External clients register themselves.
 # https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
 [oauth]
-client_name = "masc system"
+client_name = "MASC"
 scope = "mcp:connect"
 token_endpoint_auth_method = "client_secret_post"

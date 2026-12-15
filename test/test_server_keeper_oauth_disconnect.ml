@@ -395,7 +395,7 @@ let test_a_gh_service_refuses_another_account_at_every_door () =
   in
   refused "start"
     (Server_keeper_oauth.start ~clock ~config ~keeper ~provider_id:"github" ~account:work
-       ~now:0. ());
+       ~now:(fun () -> 0.) ());
   refused "refresh_tools"
     (Server_keeper_oauth.refresh_tools ~clock ~config ~keeper ~provider_id:"github"
        ~account:work ~now:0.);
@@ -518,6 +518,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
             ; registration_url = None
             ; revocation_endpoint = Some "https://auth.example.com/revoke"
             ; scopes_supported = []
+            ; supports_public_cimd = false
             ; supports_pkce_s256 = true
             })
     }
@@ -581,6 +582,7 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
               ; registration_url = None
               ; revocation_endpoint = Some "https://auth.example.com/revoke"
               ; scopes_supported = []
+              ; supports_public_cimd = false
               ; supports_pkce_s256 = true
               })
       }
@@ -757,6 +759,7 @@ module Fake_provider = struct
       ; registration_url = Some "https://auth.example.com/register"
       ; revocation_endpoint = None
       ; scopes_supported = []
+      ; supports_public_cimd = false
       ; supports_pkce_s256 = true
       }
 end
@@ -779,7 +782,7 @@ let test_logins_survive_a_moved_callback_and_each_keeper_renews () =
       match
         Keeper_oauth_session.start ~account:Keeper_oauth_account.default ~discover:Fake_provider.discover
           ~register:(Fake_provider.register fake) ~provider ~app:None ~client_name:"masc"
-          ~redirect_uri ~keeper ~pending ~now:0. ~ttl_sec:600. ()
+          ~redirect_uri ~keeper ~pending ~now:(fun () -> 0.) ~ttl_sec:600. ()
       with
       | Ok started -> started
       | Error err ->
@@ -878,7 +881,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
   let authorize_redirect ?request_authority provider_id =
     match
       Server_keeper_oauth.start ~account:Keeper_oauth_account.default ?request_authority ~transports ~registration_post ~clock
-        ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
+        ~config:(workspace_config ()) ~keeper ~provider_id ~now:(fun () -> 0.) ()
     with
     | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
     | Ok answer ->
@@ -909,7 +912,11 @@ let test_a_login_names_the_callback_its_provider_accepts () =
    never a change to the account's filed app or the next login's scopes. *)
 let test_a_login_registers_under_the_name_its_provider_declares () =
   with_disconnect_router
-  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  @@ fun ~base_path ~clock ~router ~headers:_ ->
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
+  with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
+  let cimd = ref false in
   let registered_as = ref [] in
   let registration_post ~url ~headers:_ ~body =
     check string "uses the discovered registration endpoint" "https://auth.example.com/register" url;
@@ -928,7 +935,7 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
     discovered := true;
     Fake_provider.discover ~mcp_url
     |> Result.map (fun (metadata : Keeper_oauth_discovery.t) ->
-         { metadata with scopes_supported = [ "published" ] })
+         { metadata with scopes_supported = [ "published" ]; supports_public_cimd = !cimd })
   in
   let transports =
     { Masc.Keeper_identity_tools.mcp_post =
@@ -947,7 +954,7 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
     registered_as := [];
     Server_keeper_oauth.start ~account ?registration_client_name
       ~request_authority:(loopback_request_authority ()) ~transports ~registration_post ~clock
-      ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
+      ~config:(workspace_config ()) ~keeper ~provider_id ~now:(fun () -> 0.) ()
   in
   let login ?registration_client_name ~account provider_id expected_name =
     match start ?registration_client_name ~account provider_id with
@@ -974,16 +981,48 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
       check (option string) "name stays out of the consent query" None (Uri.get_query_param url "client_name")
   in
   let default = Keeper_oauth_account.default and work = work_account () in
-  login ~account:default "figma" (Some "masc system");
+  login ~account:default "figma" (Some "MASC");
   login ~account:default "linear" (Some "masc");
   (match Server_keeper_oauth.set_client ~base_path ~provider_id:"figma" ~account:work
            ~client_id:"work-app" ~client_secret:None ~scopes:(Some "limited") with
    | Ok _ -> ()
    | Error message -> Alcotest.fail message);
   login ~account:work "figma" None;
-  login ~account:work ~registration_client_name:"masc system" "figma" (Some "masc system");
+  cimd := true;
+  let path = Server_keeper_oauth.client_metadata_path () in
+  let status, document = dispatch_json ~meth:"GET" ~router ~path ~body:"" () in
+  check int "the issuer can read the document without signing in" 200 status;
+  let client_id = "https://masc.example.org" ^ path in
+  check bool "only the configured origin identifies the client" true
+    (member document "client_id" = Some (`String client_id));
+  check bool "MASC public client" true
+    (member document "client_name" = Some (`String "MASC")
+     && member document "token_endpoint_auth_method" = Some (`String "none")
+     && member document "client_secret" = None);
+  (match start ~account:default "linear" with
+   | Error detail -> fail detail
+   | Ok answer ->
+     check (list string) "no registration request" [] !registered_as;
+     check bool "no registration receipt" true (member answer "registration_client_name" = None);
+     let open Yojson.Safe.Util in
+     let consent = member "authorize_url" answer |> to_string |> Uri.of_string in
+     check (option string) "document URL on consent" (Some client_id)
+       (Uri.get_query_param consent "client_id");
+     let callbacks = member "redirect_uris" document |> to_list |> List.map to_string in
+     check bool "exact callback in the published document" true
+       (List.exists (fun value -> Some value = Uri.get_query_param consent "redirect_uri") callbacks));
+  (* Both choices continue to work when the issuer also accepts CIMD. *)
   login ~account:work "figma" None;
-  login ~account:default "figma" (Some "masc system");
+  login ~account:work ~registration_client_name:"MASC" "figma" (Some "MASC");
+  login ~account:work "figma" None;
+  with_env "MASC_HTTP_PORT" "55137" (fun () ->
+    login ~account:default "linear" (Some "masc"));
+  with_env "MASC_HTTP_BASE_URL" "http://localhost:8935" (fun () ->
+    let status, _ = dispatch_response ~meth:"GET" ~router ~path ~body:"" () in
+    check int "no document on a local-only installation" 404 status;
+    login ~account:default "linear" (Some "masc"));
+  cimd := false;
+  login ~account:default "figma" (Some "MASC");
   List.iter
     (fun (provider, name) ->
       check bool "undeclared choice refused" true
@@ -1000,7 +1039,10 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
   with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  let started_at = 1_000. in
+  let now = ref 0. in
   let registration_post ~url:_ ~headers:_ ~body:_ =
+    now := started_at;
     Ok (201, {|{"client_id":"client-for-test"}|})
   in
   let transports =
@@ -1015,11 +1057,10 @@ let test_a_login_gives_the_seconds_left_to_consent () =
     ; discover = Fake_provider.discover
     }
   in
-  let started_at = 1_000. in
   let answer =
     match
       Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~registration_post ~clock ~config:(workspace_config ())
-        ~keeper ~provider_id:"linear" ~now:started_at ()
+        ~keeper ~provider_id:"linear" ~now:(fun () -> !now) ()
     with
     | Ok answer -> answer
     | Error message -> Alcotest.failf "start failed: %s" message
@@ -1094,7 +1135,7 @@ let test_a_login_starts_with_the_app_filed_for_its_account () =
     in
     match
       Server_keeper_oauth.start ~account ~transports ~registration_post ~clock
-        ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~now:0. ()
+        ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~now:(fun () -> 0.) ()
     with
     | Error message -> Alcotest.failf "%s start failed: %s" name message
     | Ok answer ->

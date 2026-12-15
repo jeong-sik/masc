@@ -324,6 +324,21 @@ workspace_file_max_read_bytes = 1048576
 # Read when the poller starts.
 fd_poll_interval_sec = 1.0
 
+# Keeper logins to remote MCP services. These settings are read from the
+# workspace at startup. Provider files can name their own dynamic client.
+[keeper_oauth]
+registration_name = "masc"
+callback_path = "/api/v1/keepers/oauth/callback"
+login_window_sec = 600
+
+# Publish the public client document at transport.http_base_url + cimd_path
+# when the origin is public HTTPS. The provider must be able to GET this
+# URL directly. Disable loopback callbacks for public-only installations.
+cimd_enabled = true
+cimd_name = "MASC"
+cimd_path = "/oauth/masc-client.json"
+cimd_loopback = true
+
 [transport]
 # Restart-scoped H2 listener resources. Both H2-only and Auto use these.
 # Stream count is per connection; pending payload bytes are shared by all H2

@@ -144,7 +144,7 @@ print_alcotest_outputs() {
     suite="$(alcotest_suite_of "$(dirname "$path")")"
     file="$(basename "$path")"
     echo "[test-suite] alcotest output in flight: ${suite}/${file}," \
-         "last written $(( now - ${mtime%.*} ))s before the deadline"
+         "last written $(( now - ${mtime%.*} ))s before this snapshot"
     echo "[test-suite]   ${path}"
     tail -n "$alcotest_output_tail_lines" "$path" | sed 's/^/    /'
   done
@@ -161,22 +161,29 @@ tmp="${RUNNER_TEMP:-/tmp}"
 log="$tmp/test-suite.log"
 # Dune's own timing of every process (compile, link, test run). The log says
 # what failed; this says where the step's time went. The trace records dune's
-# whole environment, so only its summary is kept: the workflow uploads
-# $timing and the trace is removed as soon as it has been read.
+# whole environment. Keep the raw trace on the runner after failure and
+# upload the per-process timing records without environment or argv.
 trace="$tmp/test-suite-trace.csexp"
 timing="$tmp/test-suite-timing.json"
 
 summarise_trace() {
+  local trace_args=()
+  if [ "$rc" != 0 ]; then
+    trace_args=(--process-events "$tmp/test-suite-trace.processes.jsonl")
+  fi
   if [ -s "$trace" ]; then
-    python3 "$repo_root/scripts/ci/dune-trace-summary.py" "$trace" --out "$timing" \
+    python3 "$repo_root/scripts/ci/dune-trace-summary.py" "$trace" --out "$timing" "${trace_args[@]}" \
       || echo "[test-suite] the dune trace could not be summarised; no timing is uploaded"
   fi
-  rm -f "$trace"
+  if [ "$rc" = 0 ]; then
+    rm -f "$trace"
+  fi
 }
 tree_at_deadline="$tmp/test-suite-tree-at-deadline.txt"
 running_at_deadline="$tmp/test-suite-running-at-deadline.txt"
-alcotest_outputs_at_deadline_file="$tmp/test-suite-alcotest-outputs-at-deadline.txt"
 sandbox_root="_build/.sandbox"
+# Run 49317437146, eight-shard layout, from adjacent run-wide remainder lines.
+shard_baseline_seconds=(532 226 231 276 212 211 441 922)
 
 # Run 39771196509 (2026-10-22) filled the runner root during the full suite:
 # 86G free after the pre-step cleanup, "No space left on device" at the
@@ -255,7 +262,32 @@ watch_disk() {
 # alcotest case output still in the running suites' sandboxes is rendered
 # while the sandboxes exist, and the whole tree gets TERM, then KILL after a
 # grace period; rc is 124 as before.
+report_suite_processes() {
+  local reason="$1" root="$2" now="$3"
+  : > "$tree_at_deadline"
+  if [ -n "$root" ]; then
+    process_table | process_tree_of "$root" > "$tree_at_deadline"
+  fi
+  name_suite_processes < "$tree_at_deadline" > "$running_at_deadline"
+  {
+    echo "[test-suite] $label: ${reason}"
+    echo "[test-suite] process table (PID, PPID, elapsed seconds, command):"
+    ps -eo pid,ppid,etimes,cmd --sort=-etimes || process_table
+    echo "[test-suite] process tree under dune:"
+    cat "$tree_at_deadline"
+    echo "[test-suite] running suites (name, elapsed):"
+    if [ -s "$running_at_deadline" ]; then
+      cat "$running_at_deadline"
+    else
+      echo "[test-suite] no executable under dune"
+    fi
+    newest_alcotest_outputs "$sandbox_root" | print_alcotest_outputs "$now"
+  } | tee -a "$log"
+}
+
 run_suite_under_deadline() {
+  local deadline="$deadline"
+  local slow_after="$1" slow_reported=false
   # Same-runner baseline for the "after the suite" lines below: read before dune
   # starts, held until the seam check has run so it is not mistaken for a
   # previous invocation's bytes in the evidence log.
@@ -274,6 +306,7 @@ run_suite_under_deadline() {
     total_left=$(( suite_total_deadline - (now0 - run_started) ))
     if [ "$total_left" -le 0 ]; then
       echo "[test-suite] FAIL - the run-wide test budget ${suite_total_deadline}s is spent before ${shard_tag} started"
+      report_suite_processes "run-wide budget spent before start" "" "$now0"
       rc=124
       return
     fi
@@ -296,8 +329,6 @@ run_suite_under_deadline() {
   local disk_watcher_tree="$tmp/test-suite-disk-watcher-tree.txt"
   local now
   rc=""
-  : > "$running_at_deadline"
-  : > "$alcotest_outputs_at_deadline_file"
   # Disk traversal can take minutes. Keep its band state and all diagnostics
   # in one child so it cannot delay the deadline supervisor or suite verdict.
   # Band evidence streams to the job log while it is collected, and a copy
@@ -324,18 +355,26 @@ run_suite_under_deadline() {
   while kill -0 "$dune_pid" 2>/dev/null; do
     now=$(date +%s)
     if [ $(( now - started )) -ge "$deadline" ]; then
-      process_table | process_tree_of "$dune_pid" > "$tree_at_deadline"
-      name_suite_processes < "$tree_at_deadline" > "$running_at_deadline"
-      newest_alcotest_outputs "$sandbox_root" \
-        | print_alcotest_outputs "$now" > "$alcotest_outputs_at_deadline_file"
+      report_suite_processes "deadline reached at $((now - started))s" "$dune_pid" "$now"
       terminate_rows "$tree_at_deadline" 30
       rc=124
       break
+    fi
+    if [ "$slow_after" -gt 0 ] && [ "$slow_reported" = false ] &&
+       [ $((now - started)) -ge "$slow_after" ]; then
+      report_suite_processes "elapsed $((now - started))s reached the slow shard threshold ${slow_after}s" "$dune_pid" "$now"
+      slow_reported=true
     fi
     sleep 5
   done
   wait "$dune_pid"
   exited=$?
+  now=$(date +%s)
+  if [ -z "$rc" ] && [ "$slow_after" -gt 0 ] && [ "$slow_reported" = false ] &&
+     [ $((now - started)) -ge "$slow_after" ]; then
+    report_suite_processes "elapsed $((now - started))s reached the slow shard threshold ${slow_after}s (exit ${exited})" "$dune_pid" "$now"
+  fi
+  echo "[test-suite] $label finished in $((now - started))s with exit ${rc:-$exited}"
   if kill -0 "$disk_watcher_pid" 2>/dev/null; then
     process_table | process_tree_of "$disk_watcher_pid" > "$disk_watcher_tree"
     echo "[test-suite] disk watcher stopped with the suite; unfinished observations may be partial" >> "$disk_evidence_log"
@@ -583,7 +622,7 @@ run_targets() {
   label="$2"
   echo "[test-suite] dune build ${label} (deadline ${deadline}s)"
   printf '\n[test-suite] ===== %s =====\n' "$label" >> "$log"
-  run_suite_under_deadline
+  run_suite_under_deadline "${3:-0}"
   if [ "$rc" != 0 ] && [ "$overall_rc" = 0 ]; then
     overall_rc="$rc"
   fi
@@ -653,7 +692,11 @@ if [ "$shard_count" -gt 1 ]; then
     # links this slice's executables only, so the executables at the peak are
     # this slice's, and the parse cost is per shard rather than per suite.
     shard_target_words="$(printf '%s\n' "$targets" | tr '\n' ' ' | sed 's/ *$//')"
-    run_targets "$shard_target_words" "shard ${idx}/${shard_count} (${shard_size} target(s))"
+    slow_after=0
+    if [ "$shard_count" -eq "${#shard_baseline_seconds[@]}" ]; then
+      slow_after=$((2 * shard_baseline_seconds[idx]))
+    fi
+    run_targets "$shard_target_words" "$shard_tag (${shard_size} target(s))" "$slow_after"
     # Drop this slice's executables before the next slice links its own: the
     # disk evidence of the band is already streamed, and the run's log and
     # trace stay in place. Libraries, module objects and the executables a dune
@@ -671,7 +714,9 @@ if [ "$shard_count" -gt 1 ]; then
       cat "$shard_trace" >> "$combined_trace"
     fi
   done
-  rm -f "$tmp"/test-suite-trace.shard-*.csexp
+  if [ "$overall_rc" = 0 ]; then
+    rm -f "$tmp"/test-suite-trace.shard-*.csexp
+  fi
   trace="$combined_trace"
 else
   : > "$log"
@@ -685,25 +730,8 @@ timeout 120 du -xsh "$repo_root/_build" 2>&1 | sed 's/^/[test-suite] _build afte
 summarise_trace
 
 if [ "$rc" = 124 ]; then
-  echo "[test-suite] FAIL - the suite did not finish inside ${deadline}s"
-  if [ -s "$running_at_deadline" ]; then
-    echo "[test-suite] running at deadline (name, elapsed):"
-    sed 's/^/  - /' "$running_at_deadline"
-  else
-    echo "[test-suite] running at deadline: no executable under dune;" \
-         "dune was still building or linking, or the hang is not a suite process"
-  fi
-  echo "[test-suite] process tree under dune at deadline:"
-  sed 's/^/  /' "$tree_at_deadline"
-  if [ -s "$alcotest_outputs_at_deadline_file" ]; then
-    echo "[test-suite] alcotest case output in the running suites' sandboxes at deadline, newest last:"
-    cat "$alcotest_outputs_at_deadline_file"
-  else
-    echo "[test-suite] alcotest case output at deadline: no .output file under $sandbox_root;" \
-         "no suite had started a case, or the suites run outside a sandbox"
-  fi
+  echo "[test-suite] FAIL - the suite exceeded its deadline"
   full_log_evidence "$log"
-  echo
   tail -60 "$log"
   exit 2
 fi

@@ -410,10 +410,8 @@ jobs:
 
       # Where the same run's time went: seconds per kind of dune process
       # (compile, link, test run) and the slowest of each, summarised by
-      # scripts/ci-run-test-suite.sh from dune's trace. The trace itself
-      # records the environment and is not uploaded. Same writer as the two
-      # steps above, so the same condition keeps a targeted run from
-      # annotating a missing file.
+      # scripts/ci-run-test-suite.sh from dune's trace. Only the full-suite
+      # path produces this timing.
       - name: Upload the Dune suite timing
         if: always() && inputs.suite == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -421,6 +419,18 @@ jobs:
           name: test-suite-timing
           overwrite: ${{ inputs.candidate_verification == true }}
           path: ${{ runner.temp }}/test-suite-timing.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # The raw Dune trace contains the runner environment. The wrapper
+      # keeps it on the runner and exports an allowlist of process timings.
+      - name: Upload Dune trace process timings on failure
+        if: always() && steps.tests.outcome == 'failure' && inputs.suite == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-suite-dune-trace
+          overwrite: ${{ inputs.candidate_verification == true }}
+          path: ${{ runner.temp }}/test-suite-trace.processes.jsonl
           if-no-files-found: ignore
           retention-days: 14
 

@@ -9,7 +9,7 @@ preprocessor or other.
 
 The trace also records dune's whole environment (`(config init ...)`), which
 can hold credentials, so the summary keeps only program kinds, target names
-and durations, and the CI wrapper deletes the trace once it is summarised.
+and durations. The CI wrapper keeps the raw trace on the runner after failure.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import argparse
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Union
 
 Sexp = Union[str, list["Sexp"]]
@@ -138,8 +138,7 @@ def processes(records: list[Sexp]) -> list[Process]:
     return found
 
 
-def summarise(records: list[Sexp]) -> dict[str, object]:
-    found = processes(records)
+def summarise(found: list[Process]) -> dict[str, object]:
     wall = ((max(p.start_ns + p.duration_ns for p in found) - min(p.start_ns for p in found))
             / NANOSECONDS if found else 0.0)
     kinds: dict[str, dict[str, object]] = {}
@@ -157,9 +156,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Summarise a dune --trace-file run.")
     parser.add_argument("trace")
     parser.add_argument("--out", required=True, help="where the JSON summary is written")
+    parser.add_argument("--process-events", help="write individual process timings as JSON Lines")
     args = parser.parse_args()
     with open(args.trace, "rb") as handle:
-        summary = summarise(parse_stream(handle.read()))
+        found = processes(parse_stream(handle.read()))
+    summary = summarise(found)
+    if args.process_events:
+        with open(args.process_events, "w", encoding="utf-8") as handle:
+            for process in found:
+                print(json.dumps(asdict(process)), file=handle)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=1)
     kinds = summary["kinds"]

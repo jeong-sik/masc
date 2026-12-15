@@ -50,6 +50,26 @@ def dialogue_socket(connect, frames):
 
 
 class StationChimeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_wordless_cut_decodes_only_the_frames_for_the_actual_gap(self):
+        ffmpeg = shutil.which("ffmpeg")
+        station = voice.HandoverTone.prepare(ffmpeg)
+        self.assertIsNotNone(station)
+        for gap in (0.008, 2.047, 8.8):
+            with self.subTest(gap=gap), tempfile.TemporaryDirectory() as tmp:
+                cue = station.excerpt(gap)
+                path = Path(tmp) / station.publish(Path(tmp), cue.audio)
+                self.assertEqual(path.stat().st_mode & 0o077, 0)
+                pcm = subprocess.check_output([
+                    ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path),
+                    "-ac", "1", "-ar", "44100", "-f", "s16le", "pipe:1",
+                ], timeout=30)
+                seconds = len(pcm) / (2 * 44100)
+                self.assertAlmostEqual(seconds, cue.duration)
+                self.assertGreaterEqual(seconds, gap)
+                self.assertLess(seconds - gap, (2 if gap < 1152 / 44100 else 1) * 1152 / 44100)
+                self.assertTrue(any(pcm[:44100]))
+
     def test_no_encoder_keeps_the_regular_path(self):
         with patch("voice.subprocess.run") as encode:
             self.assertIsNone(voice.DialogueChime.prepare(None))

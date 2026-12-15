@@ -91,7 +91,7 @@ from station_breaks import load_breaks
 from traffic import traffic_loop
 from weather_desk import weather_loop
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
-from voice import DialogueChime, DialogueModel, DialogueVoices, VoiceSynthesizer
+from voice import DialogueChime, DialogueModel, DialogueVoices, HandoverTone, VoiceSynthesizer
 from voice_desk import VoiceDesk
 
 LOG = logging.getLogger("radio.worker")
@@ -3039,6 +3039,11 @@ async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
         revision = await reload_readings(air, data_dir, revision)
 
 
+async def prepare_handover(air: AirEngine, ffmpeg: str | None):
+    # The HTTP listener and the clock must never wait for this optional render.
+    air.handover_tone = await asyncio.to_thread(HandoverTone.prepare, ffmpeg)
+
+
 async def station_break_loop(air, data_dir, revision):
     while True:
         try:
@@ -3206,6 +3211,8 @@ async def run_station(args, sock):
             asyncio.create_task(reserve_loop(air, args.data_dir)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
+        if getattr(args, "dialogue_chime", False):
+            tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))
 
         if sock is None:
             await requests(worker, args.max_reply_bytes, args.installation, version)
@@ -3259,7 +3266,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ffmpeg", type=str)
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--dialogue-chime", action="store_true",
-                        help="Play one brief station ID after a question when a guest is still preparing a reply")
+                        help="Use station chimes for late guest replies and notices too long for a show change")
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite the named panel Keeper when a question is ready in the live queue")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),

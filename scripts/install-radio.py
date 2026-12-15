@@ -1017,7 +1017,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite only a directly wired guest to prepare a recorded answer during music")
     parser.add_argument("--dialogue-chime", action="store_true",
-                        help="Play one brief station ID when a question ends before its guest reply is ready")
+                        help="Use station chimes for late guest replies and notices too long for a show change")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),
                         help="Enable voice profiles with a default workspace, Supertonic or ElevenLabs dialogue model")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")

@@ -19,7 +19,7 @@ import shutil
 
 from models import AIR_TICK_SECONDS, TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
-from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
+from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
 def _instant(value: str) -> float:
@@ -197,6 +197,8 @@ class StationBreaks:
         return filename in self.verified and (self._local_copy(filename) or self._master(filename) is not None)
 
     def available(self, filename: str) -> bool:
+        if filename.startswith(HandoverTone.PREFIX):
+            return HandoverTone.available(self.root, filename)
         if filename not in self.verified:
             return False
         if self._local_copy(filename):
@@ -333,6 +335,31 @@ class StationBreaks:
                     target = opening
                 break
         return target
+
+    def fit_handover(self, clip: StationClip | None, tone: HandoverTone, channel: str, station: str,
+                     now: float, end: int, tz) -> StationClip | None:
+        """Replace only an ID that would be cut. Keep whole notices and deliberate rests."""
+        remaining = end - now
+        if remaining <= 0:
+            return clip
+        if clip is None:
+            # The repeat limit can hide every ID. Do not fill a deliberate
+            # rest when a complete notice would have fitted here.
+            if not any(c.rotation.evergreen_notice for c in self.short):
+                return None
+            candidate = self.select(channel, music=False, remaining=remaining, now=now, tz=tz)
+        else:
+            candidate = clip
+        if (not candidate or candidate.duration <= remaining or candidate.music_after is not None
+                or not candidate.rotation.evergreen_notice):
+            return clip
+        cue = tone.excerpt(remaining)
+        filename = tone.publish(self.root, cue.audio)
+        if not filename:
+            # Leave the slot open for a retry. Reverting to speech here
+            # would present the very first words and cut the sentence.
+            return None
+        return StationClip(station, "", filename, cue.duration, None, Rotation("handover", end=end))
 
     def started(self, channel: str, clip: StationClip):
         history = self.recent.setdefault((channel, clip.music_after is not None), [])

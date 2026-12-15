@@ -135,6 +135,22 @@ def station_chime_expression(*, stretch: float = 1.0) -> str:
     )
 
 
+def handover_expression() -> str:
+    """Wordless variation on the station's G, B, D ident for a short handover."""
+    return "+".join(
+        f"if(between(t,{t},{t + 5 / decay:.3f}),{_chime_note(t, pitch, level, decay)},0)"
+        for t, pitch, level, decay in (
+            (0.02, 392.00, 0.17, 3.0), (0.20, 493.88, 0.16, 3.0), (0.38, 587.33, 0.15, 2.2),
+            (0.86, 196.00, 0.10, 1.4), (1.25, 440.00, 0.11, 1.6), (1.72, 392.00, 0.12, 1.7),
+            (2.52, 246.94, 0.10, 1.0), (3.02, 369.99, 0.09, 1.4), (3.44, 440.00, 0.09, 1.4),
+            (4.20, 493.88, 0.11, 1.2), (5.04, 220.00, 0.08, 1.2), (5.44, 392.00, 0.10, 1.2),
+            (6.24, 293.66, 0.11, 1.2), (7.10, 369.99, 0.09, 1.3), (7.52, 440.00, 0.10, 1.5),
+            (8.34, 587.33, 0.09, 1.3), (9.18, 493.88, 0.09, 1.3), (9.60, 196.00, 0.08, 1.2),
+            (10.0, 392.00, 0.12, 1.5),
+        )
+    )
+
+
 def _jingle_expression(kind: str, mood: str, outro_t: float) -> str:
     if kind == "ad" and mood in WARM_MOODS:
         # Warm cinema/cafe jazz maj9 intro chime + smooth 2-note outro button

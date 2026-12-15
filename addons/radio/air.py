@@ -78,7 +78,7 @@ from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
-from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
+from voice import DialogueChime, DialogueVoices, HandoverTone, SpeechTiming, VoiceSynthesizer, voice_stamp
 from traffic import TrafficDesk
 from weather_desk import WeatherDesk
 
@@ -297,6 +297,7 @@ class AirEngine:
         self.voice = voice
         self.dialogue_voice = dialogue_voice
         self.dialogue_chime = dialogue_chime
+        self.handover_tone: HandoverTone | None = None
         self.prepare_panel = prepare_panel
         self.local = local_playback or LocalPlayback(enabled=False)
         self.panel_mix = PanelMix(self, LocalPlayback(enabled=self.local.enabled))
@@ -1730,6 +1731,8 @@ class AirEngine:
         if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
             return False
         name = segment.get("audio_file")
+        if name and name.startswith(HandoverTone.PREFIX):
+            return HandoverTone.available(self.store.audio_dir, name)
         if name and self.breaks and name in self.breaks.by_filename:
             return self.breaks.available(name)
         return bool(name and voice_stamp(self.store.audio_dir, name) is not None)
@@ -2829,6 +2832,8 @@ class AirEngine:
             reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
             pending_request=pending, preferred=plan.clip if same_slot else None, reading=reading,
         )
+        if ch.shows and self.handover_tone:
+            clip = reel.fit_handover(clip, self.handover_tone, ch.id, st.name, boundary, slot_end, st.tz())
         self._updated_reports.discard(ch.id)
         if clip is None:
             reel.upcoming.pop(ch.id, None)
@@ -3048,6 +3053,8 @@ class AirEngine:
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
                                                   pending_request=self.listener_has_priority(ch, now))
+        if ch.shows and self.handover_tone and not (panel_lead or timed_only or queued):
+            clip = reel.fit_handover(clip, self.handover_tone, ch.id, st.name, now, slot_end, tz)
         if clip is None:
             return None
         with self.store.transaction():
@@ -3077,8 +3084,9 @@ class AirEngine:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
         if clip.music_after is not None:
             self._station_intros[ch.id] = started["id"]
-        reel.started(ch.id, clip)
-        self._spot_streak[ch.id] = 1 if clip.music_after is None else 0
+        if clip.rotation.kind != "handover":
+            reel.started(ch.id, clip)
+            self._spot_streak[ch.id] = 1 if clip.music_after is None else 0
         return started
 
     # ---- Broadcast Mutations ----
@@ -4589,6 +4597,8 @@ class AirEngine:
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             rotation = plan.clip.rotation
+            if rotation.kind == "handover" and not self.breaks.available(plan.clip.filename):
+                return None
             if ((rotation.minute is not None or rotation.kind in {"weather", "traffic", "reserve"})
                     and self.listener_has_priority(ch, now)):
                 return None

@@ -1608,6 +1608,12 @@ takes the microphone again. A withdrawal, programme change or channel
 stop releases that turn. A declined or expired invitation returns the
 microphone to the host.
 
+The `--dialogue-chime` option prepares a wordless station cue in the background. When
+the last spoken ID cannot fit before a programme change, the station plays
+only the part of the cue needed for that gap. A notice that fits still
+plays in full. The cue does not count against song or notice rotation.
+Without a prepared cue the existing station ID rules apply.
+
 Presenters can read `radio_status.channel.today`, guests can read
 `radio_inbox.today_by_channel[channel]` for their invitations and authors
 and assigned editors can read `today` on the current open script. Each

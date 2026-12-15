@@ -724,7 +724,7 @@
     }
   }
 
-  function retireAudio(keepBuffer = false) {
+  function retireAudio(keepBuffer = false, pendingYouTubeRetry = null) {
     resumeProvider = false;
     seq += 1;
     activeSegId = null;
@@ -741,7 +741,7 @@
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
-    ytRetry = null;
+    ytRetry = pendingYouTubeRetry;
     stopVoice();
     stopTrackDecks();
     if (hearBtn) hearBtn.hidden = true;
@@ -869,11 +869,26 @@
     }
   }
 
+  function currentYouTubeRetry() {
+    return ytRetry && ytRetry.channel === activeChannelId && ytRetry.id === activeSegId ? ytRetry : null;
+  }
+
+  function awaitingYouTubeClick() {
+    return activeSource === "youtube" && gestureSeq === seq && currentYouTubeRetry()?.replace;
+  }
+
+  function acceptYouTubeClick() {
+    if (!awaitingYouTubeClick()) return;
+    ytRetry = null;
+    ytLoadKey = null;
+    activeDeckKey = null;
+  }
+
   function youtubeFailed(mySeq, errorCode) {
     // A provider error can invalidate a recording even when the listener muted it.
     if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube"
         || !activeSegId || retryPlayer(mySeq)) return;
-    const retried = ytRetry?.channel === activeChannelId && ytRetry.id === activeSegId;
+    const retried = currentYouTubeRetry();
     if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
       return;
@@ -1618,7 +1633,10 @@
     if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     // Keep a mid-song stall on its own clock through refocus. Reloading
     // the same video would replace that watch with a startup timeout.
+    // A replacement already loading the song, or waiting for a click,
+    // must not get another automatic attempt on every tab return.
     if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && ytBufferPause?.seq !== seq
+      && !(currentYouTubeRetry()?.replace && (ytLoadSeq === seq || gestureSeq === seq))
       && (!ytLastSeek?.pending || gestureSeq === seq);
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
@@ -1636,6 +1654,7 @@
     if (outputSilent()) resumeProvider = false;
     if (!wasSilent || gestureSilent() || !tuned || !lastSyncOnAir) return;
     if (ytBufferPause?.seq === seq) return;
+    if (awaitingYouTubeClick()) return requestGesture();
     if (awaitingFirstSnapshot) {
       resumeProvider = gestureSeq === seq || providerNeedsStart();
       return;
@@ -2174,6 +2193,7 @@
 
   async function playYouTube(videoId, clock, mySeq) {
     if (!VIDEO_RE.test(videoId)) return;
+    ytRetry = currentYouTubeRetry();
     clearYouTubeBufferWatch();
     stopVoice();
     stopDirectAudio();
@@ -2489,6 +2509,7 @@
     },
     reselect() {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
+      acceptYouTubeClick();
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
       window.RadioPlayer.sync(lastSyncOnAir, drift);
     },
@@ -2571,7 +2592,9 @@
         if (retryDirect) pausedInterval = intervalPosition();
         // The successor may already be buffered. Its channel, ID and live
         // key are rechecked by updateVoiceBuffer on the next poll.
-        retireAudio(true);
+        // Cancel stale starts before onReady. The fresh poll may adopt
+        // the pending player, but it still counts as this slot's retry.
+        retireAudio(true, retryProvider ? currentYouTubeRetry() : null);
       }
       if (!suspended) return;
       if (audioCtx.state === "closed") {
@@ -2640,6 +2663,7 @@
       const resumeSeq = seq;
       const pause = ytBufferPause;
       const waiting = awaitingFirstSnapshot;
+      acceptYouTubeClick();
       if (waiting && providerNeedsStart()) resumeProvider = true;
       const resync = () => {
         if (!tuned || gestureSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;

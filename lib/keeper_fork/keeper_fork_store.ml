@@ -11,6 +11,8 @@ type error =
   | Invalid_transition
   | Receipt_mismatch
 
+type claims = { first : float; last : float; count : int }
+
 type row =
   { database : t
   ; id : string
@@ -20,7 +22,7 @@ type row =
   ; created : float
   ; revision : int64
   ; phase : Fork.phase
-  ; started : float option
+  ; claims : claims option
   ; settled : (int64 * float) option
   ; joined : float option
   ; last_delivery_failure : (float * string) option
@@ -136,10 +138,13 @@ let evolve r ~expected ~sequence ~now event =
     match Laws.transition Int64.equal (Fork.scope r.input) r.revision expected r.phase action with
       | None -> Error Invalid_transition
       | Some phase ->
-        let started =
+        let claims =
           match phase with
-          | Running -> Some now
-          | Awaiting_snapshot | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.started in
+          | Running ->
+            (match r.claims with
+             | None -> Some {first=now;last=now;count=1}
+             | Some c -> Some {c with last=now;count=c.count+1})
+          | Awaiting_snapshot | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.claims in
         let settled =
           match phase with
           | Ready _ -> Some (sequence, now)
@@ -148,7 +153,7 @@ let evolve r ~expected ~sequence ~now event =
           match phase with
           | Joined _ -> Some now
           | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Ready _ -> r.joined in
-        Ok { r with phase; revision = sequence; started; settled; joined }
+        Ok { r with phase; revision = sequence; claims; settled; joined }
   in
   if not (Int64.equal r.revision expected) then Error Stale_revision
   else if not (Float.is_finite now) || Int64.compare sequence expected <= 0
@@ -336,6 +341,21 @@ let publish ~directory path =
        Ok ())
 ;;
 
+let check_schema db =
+  let* versions = query db "PRAGMA user_version" [] in
+  let* journal = query db "PRAGMA journal_mode" [] in
+  if versions <> [[|Data.INT 1L|]] || journal <> [[|Data.TEXT "wal"|]]
+  then Error (Corrupt "missing or unrecognized fork schema or journal mode")
+  else
+    (* Resolve all three row shapes even when the selected Keeper has no
+       tickets. An empty page alone never opens the event table. *)
+    let* _ = query db {|
+      SELECT f.ticket,f.keeper,f.id,f.input,f.digest,f.created,f.revision,f.pending,
+             l.ticket,l.keeper,l.revision,e.sequence,e.ticket,e.previous,e.at,e.event
+        FROM forks f, fork_live l, fork_events e WHERE 0|} [] in
+    Ok ()
+;;
+
 let open_store ~directory =
   guard (fun () ->
     let path = store_path directory in
@@ -344,10 +364,8 @@ let open_store ~directory =
     let stat = Unix.lstat path in
     let t = { path; device = stat.st_dev; inode = stat.st_ino } in
     use t ~write:true (fun db ->
-      let* versions = query db "PRAGMA user_version" [] in
-      let* journal = query db "PRAGMA journal_mode" [] in
-      if versions = [[|Data.INT 1L|]] && journal = [[|Data.TEXT "wal"|]]
-      then Ok t else Error (Corrupt "missing or unrecognized fork schema or journal mode")))
+      let* () = check_schema db in
+      Ok t))
 ;;
 
 let read t f = use t ~write:false (fun db -> transact db ~write:false f)
@@ -390,7 +408,7 @@ let row_of_columns database db cells =
     let phase : Fork.phase = match input.source with
       | Panel_delivery _ -> Awaiting_snapshot | Thought _ | Panel _ -> Waiting in
     let initial =
-      { database; id; ticket; input; admission_digest=checksum; created; revision = 0L; phase; started = None;
+      { database; id; ticket; input; admission_digest=checksum; created; revision = 0L; phase; claims = None;
         settled = None; joined = None; last_delivery_failure = None; resolution = None } in
     let* events = query db
         "SELECT sequence,previous,at,event FROM fork_events WHERE ticket=? ORDER BY sequence"
@@ -476,13 +494,43 @@ let pending t =
     select t db "WHERE f.pending=1 ORDER BY f.ticket" [])
 ;;
 
+let page t db ~keeper ~before ~limit =
+  let cursor = Data.opt_int64 before in
+  select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"
+    Data.[TEXT keeper; cursor; cursor; INT (Int64.of_int limit)]
+;;
+
 let history t ~keeper ~before ~limit =
   if limit <= 0 then Error (Invalid "nonpositive page size")
-  else
-    read t (fun db ->
-      let cursor = Data.opt_int64 before in
-      select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"
-        Data.[TEXT keeper; cursor; cursor; INT (Int64.of_int limit)])
+  else read t (fun db -> page t db ~keeper ~before ~limit)
+;;
+
+type snapshot =
+  { outstanding : row list
+  ; recent : row list
+  ; next_before : int64 option
+  }
+
+let inspect ~directory ~keeper ~before ~limit =
+  if limit <= 0 || limit = max_int then Error (Invalid "invalid page size")
+  else if Option.exists (fun n -> Int64.compare n 0L <= 0) before
+  then Error (Invalid "invalid ticket cursor")
+  else guard (fun () ->
+    let path = store_path directory in
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+    | stat ->
+      let t = {path;device=stat.st_dev;inode=stat.st_ino} in
+      read t (fun db ->
+        let* () = check_schema db in
+        let* outstanding = partition t db ~keeper in
+        let* rows = page t db ~keeper ~before ~limit:(limit+1) in
+        let recent,next_before =
+          if List.length rows <= limit then rows,None
+          else
+            let recent = List.take limit rows in
+            recent,Some (List.nth recent (limit-1)).ticket in
+        Ok (Some {outstanding;recent;next_before})))
 ;;
 
 let submit t ~now i =

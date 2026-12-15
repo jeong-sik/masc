@@ -79,8 +79,8 @@ let run env ~jobs ~delay ~slots dependencies =
         String.concat "," (List.rev_map Int64.to_string !steps));
     let rows = ok (S.history db ~keeper ~before:None ~limit:jobs) in
     let waits = List.map (fun (row:S.row) ->
-      match row.joined,row.started with
-      | Some _,Some begin_ -> max 0. (begin_ -. row.created) *. 1000.
+      match row.joined,row.claims with
+      | Some _,Some claims when claims.first >= row.created -> (claims.first -. row.created) *. 1000.
       | _ -> failwith "incomplete delivery") rows |> List.sort Float.compare in
     let p95 = List.nth waits ((jobs * 95 - 1) / 100) in
     Printf.printf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d\n%!"

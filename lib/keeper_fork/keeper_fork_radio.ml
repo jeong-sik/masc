@@ -257,3 +257,25 @@ let closure_evidence w row payload =
   in
   Result.to_option (closed ())
 ;;
+
+type disposition = In_review | Recorded | Declined
+
+let disposition (p:Fork.invitation) receipt =
+  let checked =
+    let* value = json receipt in
+    let* pairs = fields value in
+    let* () = matches pairs ["ask_id",p.ask; "webhook_event_id",p.event] in
+    let* state = text pairs "state" in
+    match state, List.length pairs with
+    | "declined", 3 -> Ok Declined
+    | "recorded", 4 ->
+      let+ _ = text pairs "segment_id" in Recorded
+    | "in_review", 5 ->
+      let* _ = text pairs "script_id" in
+      (match List.assoc_opt "revision" pairs with
+       | Some (`Int n) when n > 0 -> Ok In_review
+       | _ -> Error "missing revision")
+    | _ -> Error "unrecognized disposition"
+  in
+  Result.to_option checked
+;;

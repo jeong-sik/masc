@@ -27,3 +27,8 @@
  (name bench_keeper_fork)
  (modules bench_keeper_fork)
  (libraries masc.keeper_fork masc.keeper_scheduling_laws eio eio_main eio.unix unix mtime mtime.clock))
+
+(test
+ (name test_keeper_fork_report)
+ (modules test_keeper_fork_report)
+ (libraries masc.keeper_fork masc.keeper_scheduling_laws alcotest unix yojson sqlite3))

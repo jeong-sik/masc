@@ -22,6 +22,8 @@ val open_store : directory:string -> (t, error) result
 (** Creates the private database under the existing workspace runtime
     directory. An open handle refuses a replaced file. *)
 
+type claims = private { first : float; last : float; count : int }
+
 type row = private
   { database : t
   ; id : string
@@ -31,7 +33,7 @@ type row = private
   ; created : float
   ; revision : int64
   ; phase : Fork.phase
-  ; started : float option
+  ; claims : claims option
   ; settled : (int64 * float) option
   ; joined : float option
   ; last_delivery_failure : (float * string) option
@@ -56,6 +58,19 @@ val pending : t -> (row list, error) result
 (** Unfinished rows and unresolved effects, in ticket order. *)
 val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result
 (** Newest tickets first. [before] is an exclusive ticket cursor. *)
+
+type snapshot = private
+  { outstanding : row list
+  ; recent : row list
+  ; next_before : int64 option
+  }
+
+val inspect :
+  directory:string -> keeper:string -> before:int64 option -> limit:int ->
+  (snapshot option, error) result
+(** Read the active set and one admission page in one read transaction.
+    [None] means there is no journal. Does not initialize, recover or
+    issue work. Use a new [next_before] for the next older page. *)
 
 val claim : ?blocked:Fork.resource list -> t -> keeper:string -> trace:string -> slots:int -> now:float -> (row option, error) result
 (** The sole path to [Running]. Only the active lifetime supplies new

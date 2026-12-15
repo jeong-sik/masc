@@ -263,9 +263,95 @@ let lost_ack db reopen _ =
          Joined (Applied (draft "spoken words","segment")))
 ;;
 
+let hide_record path (r : S.row) =
+  let handle = Sqlite3.db_open path in
+  Sqlite3.Rc.check (Sqlite3.exec handle
+      (Printf.sprintf "UPDATE forks SET pending=0 WHERE ticket=%Ld" r.ticket));
+  check "active index fault injected" (Sqlite3.changes handle = 1 && Sqlite3.db_close handle)
+;;
+
+let damaged_partition db _ path =
+  let head = create db (invitation "show" "a") in
+  let tail = create db (invitation "show" "b") in
+  let other = create db (input ~owner:"b" "other") in
+  let r = some (claim db) in
+  ignore (step db r (Begin_effect (draft "one", Authorized)));
+  hide_record path head;
+  check "an index cannot release the slot" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:102.));
+  let bad, record = Promise.create () and delivered, finish = Promise.create () in
+  let prepare _ = Runner.Proposal (draft "ok") in
+  let deliver (r : S.row) ~receipt =
+    if r.id = other.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  let error ~keeper:name _ = if name = Some keeper then ignore (Promise.try_resolve record ()) in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db { (hooks ~slots:1 ~prepare ~deliver) with error });
+      Promise.await bad;
+      Promise.await delivered));
+  check "damaged partition still holds the next ticket" ((find db tail.id).phase = Waiting);
+  check "independent keeper finishes" (ok (S.pending_for db ~keeper:"b") = [])
+;;
+
+let damaged_observation db _ path =
+  ignore (create db (invitation "show" "a"));
+  let r = some (claim db) in
+  let intent = step db r (Begin_effect (draft "one", Authorized)) in
+  let unknown = step db intent (Outcome_unknown "disconnected") |> ack db in
+  hide_record path unknown;
+  check "hidden unresolved effect still discoverable" (ok (S.owners db) = [keeper]);
+  let tail = create db (invitation "show" "b") in
+  check "held key cannot be released by a stale index" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:102.));
+  check "same key stays queued" ((find db tail.id).phase = Waiting)
+;;
+
+let cancellation_isolation db _ _ =
+  let first = create db (input "a") in
+  let second = create db (invitation "another" "b") in
+  let third = create db (input "c") in
+  let local_cancel () =
+    Eio.Cancel.sub (fun scope ->
+      Eio.Cancel.cancel scope (Failure "local call cancelled");
+      Eio.Fiber.check ();
+      Alcotest.fail "cancellation not propagated")
+  in
+  let prepare (r : S.row) =
+    if r.id = first.id then local_cancel ()
+    else if r.id = second.id then Runner.Authorized_effect (draft "panel", local_cancel)
+    else Runner.Proposal (draft "next")
+  in
+  let done_, finish = Promise.create () in
+  let deliver (r : S.row) ~receipt =
+    if r.id = third.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db (hooks ~slots:1 ~prepare ~deliver));
+      Promise.await done_));
+  check "model interruption is local" (match (find db first.id).phase with
+      | Joined (Failed _) -> true | _ -> false);
+  check "effect interruption retains uncertainty" (S.held (find db second.id));
+  check "unrelated sibling delivered" ((find db third.id).phase = Joined (Proposed (draft "next")))
+;;
+
+let workspace db _ _ =
+  let other = create db (input "same") in
+  with_store (fun second _ _ ->
+    let own = create second (input "same") in
+    check "different database name space"
+      (S.change second ~now:103. other Cancel = Error Stale_revision);
+    check "original revision still held" ((find second own.id).phase = Waiting)) ()
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
+    "isolation", [case "damaged live partition and healthy owner" damaged_partition;
+                  case "unresolved retirement must match journal" damaged_observation;
+                  case "hook local cancellation" cancellation_isolation;
+                  case "workspace incidence" workspace];
     "supervisor", [case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];

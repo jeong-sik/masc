@@ -20,7 +20,8 @@ val open_store : directory:string -> (t, error) result
     directory. An open handle refuses a replaced file. *)
 
 type row = private
-  { id : string
+  { database : t
+  ; id : string
   ; ticket : int64
   ; input : Fork.input
   ; created : float
@@ -37,6 +38,11 @@ type admission = Created of row | Existing of row
 val submit : t -> now:float -> Fork.input -> (admission, error) result
 val get : t -> keeper:string -> id:string -> (row option, error) result
 (** None for an absent occurrence or another Keeper's occurrence. *)
+val owners : t -> (string list, error) result
+val pending_for : t -> keeper:string -> (row list, error) result
+(** Read a single scheduling partition. Both active indexes must agree with
+    the input and journal, including the row's current revision. *)
+
 val pending : t -> (row list, error) result
 (** Unfinished rows and unresolved effects, in ticket order. *)
 val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result

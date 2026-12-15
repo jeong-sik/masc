@@ -23,7 +23,6 @@ type hooks =
   ; error : keeper:string option -> string -> unit
   }
 
-module Names = Set.Make (String)
 
 type t =
   { store : Store.t
@@ -67,14 +66,14 @@ type live =
 let report t ?keeper detail =
   match t.hooks.error ~keeper detail with
   | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
   | exception _ -> ()
 ;;
 
 let protect t ?keeper f =
   match f () with
   | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
   | exception exn -> report t ?keeper (Printexc.to_string exn)
 ;;
 
@@ -98,7 +97,7 @@ let compute t (r : Store.row) stopped =
   let prepare () =
     match t.hooks.prepare r with
     | plan -> Some plan
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
     | exception exn -> Some (Failed (Printexc.to_string exn))
   in
   let interrupted () = Eio.Promise.await stopped; None in
@@ -115,7 +114,7 @@ let compute t (r : Store.row) stopped =
          | Confirmed receipt -> Store.Applied receipt
          | Not_applied reason -> Refused reason
          | Unconfirmed reason -> Outcome_unknown reason
-         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+         | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
          | exception exn -> Outcome_unknown (Printexc.to_string exn)
        in
        finish t sending update)
@@ -128,7 +127,7 @@ let deliver t (r : Store.row) =
     let result =
       match t.hooks.deliver r ~receipt with
       | result -> result
-      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
       | exception exn -> Error (Printexc.to_string exn)
     in
     (match result with
@@ -195,33 +194,27 @@ let reconcile t ~sw live (r : Store.row) =
   | Waiting -> ()
 ;;
 
-let discover t ~sw live =
-  match t.hooks.io.run (fun () -> Store.pending t.store) with
-  | Error error -> report t (Store.describe error)
+let discover_keeper t ~sw live keeper =
+  match t.hooks.io.run (fun () -> Store.pending_for t.store ~keeper) with
+  | Error error -> report t ~keeper (Store.describe error)
   | Ok rows ->
-    let owners =
-      List.fold_left (fun names (r : Store.row) ->
-        let keeper = r.input.keeper in
-        protect t ~keeper (fun () -> reconcile t ~sw live r);
-        match r.phase with
-        | Waiting -> Names.add keeper names
-        | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> names)
-        Names.empty rows
-    in
-    (* Earliest ready result per Keeper. One unconfirmed delivery never
-       permits a later one to overtake it. Other Keepers remain independent. *)
-    let rec deliveries seen = function
-      | [] -> ()
-      | (r : Store.row) :: rest ->
-        let keeper = r.input.keeper in
-        if not (Names.mem keeper seen || Hashtbl.mem live.delivering keeper) then
-          protect t ~keeper (fun () ->
-            if t.hooks.enabled ~keeper then
-              launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
-        deliveries (Names.add keeper seen) rest
-    in
-    deliveries Names.empty (Store.ready_in_order rows);
-    Names.iter (fun keeper -> protect t ~keeper (fun () -> fill t ~sw live keeper)) owners
+    List.iter (fun r -> protect t ~keeper (fun () -> reconcile t ~sw live r)) rows;
+    (* Earliest ready result per Keeper. An unconfirmed delivery cannot
+       be overtaken. Other Keepers remain independent. *)
+    (match Store.ready_in_order rows with
+     | [] -> ()
+     | r :: _ ->
+       if not (Hashtbl.mem live.delivering keeper) && t.hooks.enabled ~keeper then
+         launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
+    if List.exists (fun (r : Store.row) -> r.phase = Waiting) rows then fill t ~sw live keeper
+;;
+
+let discover t ~sw live =
+  match t.hooks.io.run (fun () -> Store.owners t.store) with
+  | Error error -> report t (Store.describe error)
+  | Ok owners ->
+    List.iter (fun keeper ->
+      protect t ~keeper (fun () -> discover_keeper t ~sw live keeper)) owners
 ;;
 
 let start ~sw store hooks =

@@ -12,7 +12,8 @@ type error =
   | Receipt_mismatch
 
 type row =
-  { id : string
+  { database : t
+  ; id : string
   ; ticket : int64
   ; input : Fork.input
   ; created : float
@@ -191,6 +192,12 @@ CREATE TABLE forks (
 ) STRICT;
 CREATE INDEX outstanding_forks ON forks(keeper,ticket) WHERE pending=1;
 CREATE INDEX fork_history ON forks(keeper,ticket);
+CREATE TABLE fork_live (
+  ticket INTEGER PRIMARY KEY REFERENCES forks(ticket),
+  keeper TEXT NOT NULL,
+  revision INTEGER NOT NULL
+) STRICT;
+CREATE INDEX live_per_keeper ON fork_live(keeper,ticket);
 CREATE TABLE fork_events (
   sequence INTEGER PRIMARY KEY,
   ticket INTEGER NOT NULL REFERENCES forks(ticket),
@@ -305,7 +312,7 @@ let rec replay r = function
        replay r rest
 ;;
 
-let row_of_columns db cells =
+let row_of_columns database db cells =
   let ticket = Data.to_int64_exn cells.(0) in
   let keeper = Data.to_string_exn cells.(1) in
   let id = Data.to_string_exn cells.(2) in
@@ -314,13 +321,17 @@ let row_of_columns db cells =
   let created = Data.to_float_exn cells.(5) in
   let head = Data.to_int64_exn cells.(6) in
   let pending = Data.to_bool_exn cells.(7) in
+  let indexed = match Data.to_string cells.(8), Data.to_int64 cells.(9) with
+    | None, None -> not pending
+    | Some name, Some rev -> pending && String.equal name keeper && Int64.equal rev head
+    | Some _, None | None, Some _ -> false in
   let* input = Fork.input_of_json json |> Result.map_error malformed in
-  if not (String.equal id (Fork.id input) && String.equal keeper input.keeper
+  if not (indexed && String.equal id (Fork.id input) && String.equal keeper input.keeper
           && String.equal checksum (Fork.digest json) && Float.is_finite created)
   then Error (Corrupt "fork source changed")
   else
     let initial =
-      { id; ticket; input; created; revision = 0L; phase = Waiting; started = None;
+      { database; id; ticket; input; created; revision = 0L; phase = Waiting; started = None;
         settled = None; joined = None; last_delivery_failure = None; resolution = None } in
     let* events = query db
         "SELECT sequence,previous,at,event FROM fork_events WHERE ticket=? ORDER BY sequence"
@@ -330,30 +341,59 @@ let row_of_columns db cells =
     else Error (Corrupt "fork index and journal disagree")
 ;;
 
-let select db suffix params =
+let select database db suffix params =
   let* records = query db
-      ("SELECT ticket,keeper,id,input,digest,created,revision,pending FROM forks " ^ suffix)
-      params in
+      ("SELECT f.ticket,f.keeper,f.id,f.input,f.digest,f.created,f.revision,f.pending, \
+        l.keeper,l.revision FROM forks f LEFT JOIN fork_live l ON f.ticket=l.ticket "
+       ^ suffix) params in
   let rec loop acc = function
     | [] -> Ok (List.rev acc)
     | cells :: rest ->
-      let* r = row_of_columns db cells in loop (r :: acc) rest
+      let* r = row_of_columns database db cells in loop (r :: acc) rest
   in
   loop [] records
 ;;
 
-let lookup db ~keeper ~id =
-  let* rows = select db "WHERE keeper=? AND id=?" Data.[TEXT keeper; TEXT id] in
+let lookup t db ~keeper ~id =
+  let* rows = select t db "WHERE f.keeper=? AND f.id=?" Data.[TEXT keeper; TEXT id] in
   match rows with
   | [] -> Ok None
   | [r] -> Ok (Some r)
   | _ :: _ :: _ -> Error (Corrupt "multiple rows with one identity")
 ;;
 
-let get t ~keeper ~id = read t (fun db -> lookup db ~keeper ~id)
+let get t ~keeper ~id = read t (fun db -> lookup t db ~keeper ~id)
+
+(* Neither a lost entry in the working set nor an incorrect retirement bit
+   may give a second writer the first one's slot. Both indexes cover only
+   live rows. An unrelated Keeper with a malformed row remains independent. *)
+let active db ?keeper () =
+  let where = if Option.is_some keeper then " AND keeper=?1" else "" in
+  let params = match keeper with None -> [] | Some k -> [Data.TEXT k] in
+  let* primary = query db
+      ("SELECT ticket,keeper,revision FROM forks WHERE pending=1" ^ where ^ " ORDER BY ticket") params in
+  let* live = query db
+      ("SELECT ticket,keeper,revision FROM fork_live WHERE 1=1" ^ where ^ " ORDER BY ticket") params in
+  if primary = live then Ok () else Error (Corrupt "live fork indexes disagree")
+;;
+
+let owners t =
+  read t (fun db ->
+    let* names = query db "SELECT keeper FROM forks WHERE pending=1 UNION SELECT keeper FROM fork_live" [] in
+    Ok (List.map (fun cells -> Data.to_string_exn cells.(0)) names))
+;;
+
+let partition t db ~keeper =
+  let* () = active db ~keeper () in
+  select t db "WHERE f.pending=1 AND f.keeper=? ORDER BY f.ticket" [Data.TEXT keeper]
+;;
+
+let pending_for t ~keeper = read t (fun db -> partition t db ~keeper)
 
 let pending t =
-  read t (fun db -> select db "WHERE pending=1 ORDER BY ticket" [])
+  read t (fun db ->
+    let* () = active db () in
+    select t db "WHERE f.pending=1 ORDER BY f.ticket" [])
 ;;
 
 let history t ~keeper ~before ~limit =
@@ -361,7 +401,7 @@ let history t ~keeper ~before ~limit =
   else
     read t (fun db ->
       let cursor = Data.opt_int64 before in
-      select db "WHERE keeper=? AND (? IS NULL OR ticket<?) ORDER BY ticket DESC LIMIT ?"
+      select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"
         Data.[TEXT keeper; cursor; cursor; INT (Int64.of_int limit)])
 ;;
 
@@ -373,7 +413,7 @@ let submit t ~now i =
   if not (Float.is_finite now) then Error (Invalid "nonfinite fork admission")
   else
     write t (fun db ->
-      let* existing = lookup db ~keeper ~id in
+      let* existing = lookup t db ~keeper ~id in
       match existing with
       | Some r ->
         if Yojson.Safe.equal json (Fork.input_to_json r.input)
@@ -383,7 +423,9 @@ let submit t ~now i =
           "INSERT INTO forks(keeper,id,input,digest,created) VALUES(?,?,?,?,?)"
           Data.[TEXT keeper; TEXT id; TEXT (Yojson.Safe.to_string json);
                 TEXT (Fork.digest json); FLOAT now] in
-        let* row = lookup db ~keeper ~id in
+        let* () = execute db "INSERT INTO fork_live(ticket,keeper,revision) VALUES(?,?,0)"
+            Data.[INT (Sql.last_insert_rowid db); TEXT keeper] in
+        let* row = lookup t db ~keeper ~id in
         match row with
         | Some fresh -> Ok (Created fresh)
         | None -> Error (Corrupt "fork not found after admission"))
@@ -405,12 +447,22 @@ let append db ~now ~expected r event =
     let* () = execute db
         "UPDATE forks SET revision=?,pending=? WHERE ticket=? AND revision=?"
         Data.[INT sequence; INT (if outstanding next then 1L else 0L); INT r.ticket; INT expected]
-    in Ok next
+    in
+    let* () =
+      if outstanding next then
+        execute db "UPDATE fork_live SET revision=? WHERE ticket=? AND revision=?"
+          Data.[INT sequence; INT r.ticket; INT expected]
+      else
+        execute db "DELETE FROM fork_live WHERE ticket=? AND revision=?"
+          Data.[INT r.ticket; INT expected] in
+    Ok next
 ;;
 
 let change t ~now observed update =
-  write t (fun db ->
-    let* current = lookup db ~keeper:observed.input.keeper ~id:observed.id in
+  if observed.database.device <> t.device || observed.database.inode <> t.inode
+     || not (String.equal observed.database.path t.path) then Error Stale_revision
+  else write t (fun db ->
+    let* current = lookup t db ~keeper:observed.input.keeper ~id:observed.id in
     match current with
     | Some r when Int64.equal observed.ticket r.ticket
                   && Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input) ->
@@ -422,7 +474,7 @@ let claim t ~keeper ~slots ~now =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
     write t (fun db ->
-      let* work = select db "WHERE pending=1 AND keeper=? ORDER BY ticket" Data.[TEXT keeper] in
+      let* work = partition t db ~keeper in
       let busy, holds, reverse =
         List.fold_left (fun (busy, holds, reverse) r ->
           let key = Fork.resource r.input in

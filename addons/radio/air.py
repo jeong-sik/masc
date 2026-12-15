@@ -2918,11 +2918,11 @@ class AirEngine:
         if issued is None:
             raise ValueError(f"Channel '{ch.id}' has no active programme")
         self._check_music_turn(ch, issued, ts)
-        self.scripts.check_unreserved(ch.id, track_id, ts)
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():
             self.check_queue(actor, ch.id, ts, queue_revision)
+            self.scripts.check_unreserved(ch.id, track_id, ts)
             self._check_presenter_opening(ch, ts, requested_seconds=track["seconds"] if req_row else 0.0)
             if req_row:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)

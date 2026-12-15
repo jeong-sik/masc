@@ -791,6 +791,7 @@ class StationConfig:
     panel_ask_timeout_seconds: int = 120
     max_consecutive_spots: int = 3
     auto_dj_enabled: bool = True
+    one_song_ahead: bool = False
     trust_cf_headers: bool = False
     allow_open_hosting: bool = False
     default_host: str | None = None
@@ -1154,7 +1155,7 @@ class StationConfig:
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
-            "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
+            "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
         }, "[station]")
 
@@ -1202,6 +1203,9 @@ class StationConfig:
         auto_dj = st.get("auto_dj_enabled", True)
         if type(auto_dj) is not bool:
             raise ValueError("auto_dj_enabled must be a boolean")
+        one_song_ahead = st.get("one_song_ahead", False)
+        if type(one_song_ahead) is not bool:
+            raise ValueError("one_song_ahead must be a boolean")
         trust_cf = st.get("trust_cf_headers", False)
         if type(trust_cf) is not bool:
             raise ValueError("trust_cf_headers must be a boolean")
@@ -1300,7 +1304,7 @@ class StationConfig:
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout,
-            max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj,
+            max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
             credits=credits, speech=speech, hosts=hosts, panelists=panelists,

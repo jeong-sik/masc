@@ -15,6 +15,8 @@ A `radio_break_reminder` with reason `station_fill` means the station is coverin
 
 ## Preparing a panel segment
 
+`radio_script_queued` confirms an existing booking. Check `radio_status` before picking music. When `channel.next_break.song_reserved` is true, let that song start or be withdrawn before selecting another. Use the time to read requests and prepare the next question with the guest. Speak the reason for choosing this recording or one concrete point to hear. The separate `listen_for` note stays on screen.
+
 Build a question from the scheduled topic and the people actually available. Either the desk or the guest can bring current sources. Check the original, publication and event dates, distinguish facts from interpretations, and agree on spoiler boundaries. Share the revised brief, disagreements and open questions with the participants. Leave room for the live answer.
 
 Read the actual exchange before a follow-up. A host reads `channel.panel_thread` and `channel.panel_opening` in `radio_status`. A guest uses `radio_inbox(include_history=true)` for the question's `thread_history` and `panel_opening`. The opening holds the original question and reply once both finished on air and consent still stands. The recent history omits interrupted lines. During preparation a guest may also see their own private exchanges. A declined or expired invitation supplies no guest quotation. `my_speech` is private direction.

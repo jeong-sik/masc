@@ -337,6 +337,7 @@
       return null;
     }
     if (segmentId !== seg.id) {
+      if (pendingSelection?.retry) pendingSelection = null;
       segmentId = seg.id;
       unavailable.clear();
     }
@@ -344,7 +345,7 @@
     // Keep the failure until we can actually choose this recording again.
     const retry = pendingSelection?.retry;
     if (retry) {
-      if (retry === failedAppleKey(seg)) unavailable.delete(retry);
+      if (retry === appleKey(seg)) unavailable.delete(retry);
       else pendingSelection = null;
     }
     const choices = options(seg, ready);
@@ -373,13 +374,16 @@
     return true;
   }
 
-  function failedAppleKey(seg) {
+  function appleKey(seg) {
     if (!seg?.track || segmentId !== seg.id) return null;
     const tracks = preferred === "apple_music" ? [seg.track, ...alternatives(seg.track)]
       : preferred === "auto" ? [seg.track] : [];
     for (const track of tracks) {
       const route = candidate(track, track === seg.track, { apple: true });
-      if (route?.provider === "apple_music" && unavailable.has(route.key)) return route.key;
+      // A new grant in automatic mode is not a request to switch away
+      // from an announcement. Only retry a route that actually failed.
+      if (route?.provider === "apple_music" &&
+          (preferred === "apple_music" || unavailable.has(route.key))) return route.key;
     }
     return null;
   }
@@ -453,10 +457,13 @@
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
     cancelPendingSelection() { pendingSelection = null; },
+    holdOnPause(data) {
+      return Boolean(pendingSelection || preferred === "station" || appleKey(slot(data)));
+    },
     appleUnavailable(song) { return unavailable.has(providerKey("apple_music", song, true)); },
-    appleRetryTarget(data) { return failedAppleKey(slot(data)); },
+    appleRetryTarget(data) { return appleKey(slot(data)); },
     retryApple(data, target) {
-      if (!target || target !== failedAppleKey(slot(data))) return false;
+      if (!target || target !== appleKey(slot(data))) return false;
       pendingSelection = { retry: target };
       return true;
     },

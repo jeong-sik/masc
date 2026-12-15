@@ -903,7 +903,10 @@
   }
 
   function youtubeBlocked(mySeq, buffering = false) {
-    if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
+    if (mySeq !== seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
+    // A seek may report PAUSED then BUFFERING. Keep the pause, but let
+    // the listener retry the interrupted seek without switching players.
+    if (mySeq === ytBufferPause?.seq && !(buffering && ytLastSeek?.pending)) return;
     // A rebuffer or a blocked silent start says nothing about the recording.
     if (buffering || musicSilent() || !retryPlayer(mySeq)) requestGesture();
   }
@@ -1017,8 +1020,7 @@
             if (isPlaying) ytBufferPause = null;
             else if (ev.data === YT.PlayerState.PAUSED
                 && (ytBufferWatch || (ytPlaying && activeRoute &&
-                    (listening?.prefersStation || activeFallbackMeta?.appleSong ||
-                     listening?.appleRetryTarget(lastSyncOnAir))))) {
+                    (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir))))) {
               ytBufferPause = { seq: ytLoadSeq };
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.

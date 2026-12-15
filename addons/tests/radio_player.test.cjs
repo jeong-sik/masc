@@ -1647,13 +1647,18 @@ test("a seek finishing past the latest cutoff hands the deck back once", async (
 });
 
 test("a buffered seek offers retry without playing a backup over a manual pause", async () => {
-  for (const seekEvents of [[3, 2], [2, 3]]) {
+  const video = "B".repeat(11);
+  for (const [source, seekEvents] of [
+    [{ video }, [3, 2]], [{ video }, [2, 3]],
+    [{ apple_song: "111", alternatives: declaredVideo(video) }, [3, 2]],
+    [{ apple_song: "111", alternatives: declaredVideo(video) }, [2, 3]],
+  ]) {
     const timers = new Set();
     const r = videoReceiver({ seekEvents, timers: {
       setTimeout(fn) { timers.add(fn); return fn; },
       clearTimeout(fn) { timers.delete(fn); },
     } });
-    const clip = track("buffer", { video: "B".repeat(11) });
+    const clip = track("buffer", source);
     clip.playing.station_music = { title: "Station", audio_url: "/interval/" + "a".repeat(64) + ".mp3", seconds: 180 };
     r.radio.sync(clip);
     await flush();
@@ -1662,6 +1667,7 @@ test("a buffered seek offers retry without playing a backup over a manual pause"
     await flush();
     assert.deepEqual(r.audio.plays, []);
     assert.equal(r.radio.youtubePlayback() === "retry", seekEvents.at(-1) === 3);
+    assert.equal(r.elements.hear.hidden, seekEvents.at(-1) === 2);
     r.radio.stop();
   }
 });
@@ -2823,17 +2829,51 @@ test("explicit Apple playback can retry after authorization arrives during a fai
   radio.stop();
 });
 
+test("connecting an account in automatic mode preserves a station announcement already playing", async t => {
+  const { radio, audio, grant, events } = await appleWithVideo();
+  t.after(() => radio.stop());
+  radio.sync(announcedSong(118));
+  grant(false);
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  let paused = false;
+  audio.pause = () => { paused = true; };
+  assert.equal(await radio.connectAppleMusic(), true);
+  radio.sync(announcedSong(117));
+  await flush();
+  assert.equal(events.includes("111"), false);
+  assert.equal(paused, false);
+  assert.deepEqual(audio.plays, [0]);
+});
+
 test("Connect retries a failed declared Apple alternative only while it is still selected", async t => {
-  const changes = ["none", "withdraw", "switch", "pause", "stall-pause", "next",
-    "return-pause", "mute-pause", "return-retry", "return-withdraw"];
-  for (const change of changes) await t.test(change, async () => {
+  const original = { source: "youtube", video: "b".repeat(11) };
+  const pause = r => r.video.onStateChange({ data: 2 });
+  const returning = r => r.radio.onVisible();
+  const withdraw = r => r.radio.sync(track("reverse", original));
+  const cases = [
+    { name: "still selected", resumes: true },
+    { name: "withdrawn", before: withdraw },
+    { name: "new choice", before: r => r.listening.select("youtube") },
+    { name: "next song", before: r => r.radio.sync(track("next", original)) },
+    { name: "paused", before: pause, paused: true },
+    { name: "paused during stall", before(r) { r.video.onStateChange({ data: 3 }); pause(r); }, paused: true },
+    { name: "waiting for fresh poll", before: returning, poll: true, resumes: true },
+    { name: "withdrawn on return", before: returning, after: withdraw },
+    { name: "paused on return", before: returning, after: pause, paused: true },
+    { name: "paused after selection", before: returning, paused: true,
+      after(r) { r.listening.select("apple_music"); pause(r); } },
+    { name: "paused while muted", before: r => r.radio.toggleMute(), paused: true,
+      after(r) { pause(r); r.radio.toggleMute(); } },
+  ];
+  for (const scenario of cases) await t.test(scenario.name, async t => {
     let authorize, plays = 0;
     const receiver = await appleWithVideo({
       async play() { if (++plays === 1) throw Error("unavailable"); },
       authorize() { return new Promise(resolve => { authorize = resolve; }); },
     });
     const { radio, events, grant, listening } = receiver;
-    const original = { source: "youtube", video: "b".repeat(11) };
+    t.after(() => radio.stop());
     const selected = track("reverse", {
       ...original, alternatives: [{ source: "apple_music", apple_song: "222" }],
     });
@@ -2847,27 +2887,18 @@ test("Connect retries a failed declared Apple alternative only while it is still
     receiver.video.onStateChange({ data: 1 });
     const pending = radio.connectAppleMusic();
     await flush();
-    if (change === "withdraw") radio.sync(track("reverse", original));
-    if (change === "switch") listening.select("youtube");
-    if (change === "stall-pause") receiver.video.onStateChange({ data: 3 });
-    if (change === "pause" || change === "stall-pause") receiver.video.onStateChange({ data: 2 });
-    if (change === "next") radio.sync(track("next", original));
-    if (change.startsWith("return-")) radio.onVisible();
-    if (change === "mute-pause") radio.toggleMute();
+    scenario.before?.(receiver);
     receiver.advance(3);
     authorize();
     assert.equal(await pending, true);
     await flush();
-    if (change === "return-pause" || change === "mute-pause") receiver.video.onStateChange({ data: 2 });
-    if (change === "mute-pause") radio.toggleMute();
-    if (change.startsWith("return-") || change.endsWith("pause")) {
-      radio.sync(change === "return-withdraw" ? track("reverse", original) : { ...selected }, 3);
-      await flush();
-    }
-    const resumed = change === "none" || change === "return-retry";
-    assert.equal(plays, resumed ? 2 : 1);
-    if (resumed) assert.deepEqual(events.slice(-2), ["222", 5]);
-    if (change.endsWith("pause")) {
+    if (scenario.after || scenario.poll) assert.equal(plays, 1);
+    scenario.after?.(receiver);
+    if (scenario.poll || scenario.paused) radio.sync({ ...selected }, 3);
+    await flush();
+    assert.equal(plays, scenario.resumes ? 2 : 1);
+    if (scenario.resumes) assert.deepEqual(events.slice(-2), ["222", 5]);
+    if (scenario.paused) {
       radio.sync({ ...selected }, 3);
       await flush();
       assert.equal(plays, 1);
@@ -2878,7 +2909,6 @@ test("Connect retries a failed declared Apple alternative only while it is still
       await flush();
       assert.equal(plays, 2);
     }
-    radio.stop();
   });
 });
 

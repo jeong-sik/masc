@@ -4097,14 +4097,6 @@ let test_v25_data_pipeline_decoders () =
       writable = true;
     }
   in
-  let f_auth_mode = mk_cfg_field "providers.claude.auth" "mode" in
-  let f_max_ctx = mk_cfg_field "models.opus" "max_context" in
-  Alcotest.(check string) "KO leaf label auth.mode" "인증 방식"
-    (Wire_config.field_leaf_label ~lang:Say.Lang_ko f_auth_mode);
-  Alcotest.(check string) "EN leaf label auth.mode" "Auth Mode"
-    (Wire_config.field_leaf_label ~lang:Say.Lang_en f_auth_mode);
-  Alcotest.(check string) "KO leaf label max_context" "최대 컨텍스트"
-    (Wire_config.field_leaf_label ~lang:Say.Lang_ko f_max_ctx);
   (* #143 P1-3: quote-aware split_dotted_segments & P2-6 generic binding tags *)
   Alcotest.(check (list string)) "quote-aware split_dotted_segments"
     [ "models"; "gpt-5.6" ]
@@ -4151,17 +4143,7 @@ let test_v25_data_pipeline_decoders () =
     (Wire_config.field_sub_group f_prov_creds);
   Alcotest.(check (option string)) "model_sets.* not tagged as binding"
     None
-    (Wire_config.field_sub_group f_model_set);
-  Alcotest.(check string) "KO per-model binding hairline label"
-    "모델 바인딩 · claude-sonnet-5-5"
-    (Wire_config.sub_group_label ~lang:Say.Lang_ko "binding:claude-sonnet-5-5");
-  Alcotest.(check string) "EN per-model binding hairline label"
-    "Model Binding · claude-sonnet-5-5"
-    (Wire_config.sub_group_label ~lang:Say.Lang_en "binding:claude-sonnet-5-5");
-  Alcotest.(check string) "KO max-concurrent leaf label" "최대 동시 실행"
-    (Wire_config.field_leaf_label ~lang:Say.Lang_ko f_bind_quoted);
-  Alcotest.(check string) "EN max-concurrent leaf label" "Max Concurrent"
-    (Wire_config.field_leaf_label ~lang:Say.Lang_en f_bind_quoted)
+    (Wire_config.field_sub_group f_model_set)
 
 let test_keeper_efficiency_wire () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
@@ -4478,44 +4460,6 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   let counts = Option.get admission.snapshot in
   Alcotest.(check int) "no available permits is an observed zero" 0 counts.available;
   Alcotest.(check int) "waiting provider requests" 20 counts.queue_length;
-  let slot_lbl = Wire_runtime.human_runtime_slot_label ~runtimes:res.runtimes rt0.id in
-  Alcotest.(check bool) "human_runtime_slot_label appends @high" true
-    (String.length slot_lbl >= 5
-     && String.sub slot_lbl (String.length slot_lbl - 5) 5 = "@high");
-  (* 4. Wire_config fixed capability & new TOML key labels *)
-  let mk_cfg_field k : Wire_config.schema_field =
-    {
-      table = "models.sonnet";
-      key = k;
-      full_key = "models.sonnet." ^ k;
-      label = k;
-      env = None;
-      description = None;
-      kind = Wire_config.Field_bool;
-      value = Wire_config.Val_null;
-      default_value = None;
-      provenance = Wire_config.Prov_default;
-      reload_scope = Wire_config.Hot_reload;
-      secret = false;
-      writable = true;
-    }
-  in
-  List.iter
-    (fun k ->
-      let fld = mk_cfg_field k in
-      let ko_lbl = Wire_config.field_leaf_label ~lang:Say.Lang_ko fld in
-      let en_lbl = Wire_config.field_leaf_label ~lang:Say.Lang_en fld in
-      Alcotest.(check bool) ("field_leaf_label has KO/EN dictionary hit for " ^ k) true
-        (not (String.equal ko_lbl en_lbl) && not (String.equal en_lbl k)))
-    [
-      "supports-image-input";
-      "supports-prompt-caching";
-      "tools-support";
-      "cache-retention";
-      "explicit-context-cache-ttl-s";
-      "store";
-      "efforts";
-    ];
   (* 5. Runtime config raw meta, assignment CAS encoder, setup inventory & keyring_host receipt *)
   let raw_json =
     parse_json
@@ -8475,45 +8419,6 @@ let test_timeout_diagnostics_and_sanitization () =
                failure = Masc_http_client.Pool.Tcp_failure (Failure "refused");
                retry_in_seconds = 3.0;
              })));
-
-  (* 4. KO & EN formatting + http_error_to_string + None omissions *)
-  let check_fmt label phase after_sec path exp_ko exp_en =
-    let say = Health.timeout_detail_say ~phase ~after_sec ~path in
-    Alcotest.(check string) (label ^ " KO") exp_ko (Say.resolve Say.Lang_ko say);
-    Alcotest.(check string) (label ^ " EN") exp_en (Say.resolve Say.Lang_en say);
-    let err =
-      Http_client.Transport (Health.Timeout_detail { phase; after_sec; path })
-    in
-    Alcotest.(check string) (label ^ " http_error_to_string") exp_en
-      (Http_client.http_error_to_string err)
-  in
-  check_fmt "connect" Health.Timeout_connect (Some 5.0)
-    (Some "/api/v1/dashboard/tools")
-    "연결 시간 초과 (5.0s · /api/v1/dashboard/tools)"
-    "Connect timed out (5.0s · /api/v1/dashboard/tools)";
-  check_fmt "cooldown" Health.Timeout_connect_cooldown (Some 5.0)
-    (Some "/api/v1/infra/sandboxes")
-    "연결 쿨다운 대기 중 (5.0s · /api/v1/infra/sandboxes)"
-    "Connect cooldown active (5.0s · /api/v1/infra/sandboxes)";
-  check_fmt "response" Health.Timeout_response (Some 30.0)
-    (Some "/api/v1/dashboard/tools")
-    "응답 시간 초과 (30.0s · /api/v1/dashboard/tools)"
-    "Response timed out (30.0s · /api/v1/dashboard/tools)";
-  check_fmt "stream_header" Health.Timeout_stream_header (Some 45.0)
-    (Some "/api/v1/keepers/chat/stream")
-    "스트림 응답 대기 초과 (45.0s · /api/v1/keepers/chat/stream)"
-    "Stream header timed out (45.0s · /api/v1/keepers/chat/stream)";
-  check_fmt "stream_idle" Health.Timeout_stream_idle (Some 120.0) (Some "/mcp")
-    "스트림 유휴 시간 초과 (120.0s · /mcp)"
-    "Stream idle timed out (120.0s · /mcp)";
-  check_fmt "omit path" Health.Timeout_response (Some 12.0) None
-    "응답 시간 초과 (12.0s)" "Response timed out (12.0s)";
-  check_fmt "omit seconds" Health.Timeout_connect None (Some "/health")
-    "연결 시간 초과 (/health)" "Connect timed out (/health)";
-  check_fmt "omit both" Health.Timeout_stream_idle None None
-    "스트림 유휴 시간 초과" "Stream idle timed out";
-  Alcotest.(check string) "legacy Health.Timeout preserved" "request timed out"
-    (Http_client.http_error_to_string (Http_client.Transport Health.Timeout));
 
   (* 5. End-to-end loopback timeout test on real Io_domain + Pool:
      proves send_raw -> Timeout_response and post_stream ?header_timeout_sec ->

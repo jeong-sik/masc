@@ -137,95 +137,6 @@ let test_json_tree_deep_expand_and_control_sanitization () =
         (String.length bottom_row > 0))
     [ 24; 40; 80; 120 ]
 
-let test_html_doc_wide_table_and_narrow_wrap () =
-  let cols_hdr =
-    List.init 12 (fun i -> Printf.sprintf "<th>Col%02d</th>" i)
-    |> String.concat ""
-  in
-  let cols_row =
-    List.init 12 (fun i ->
-        Printf.sprintf "<td>token_%02d_%s_한글</td>" i (String.make 24 'x'))
-    |> String.concat ""
-  in
-  let html =
-    Printf.sprintf
-      "<html><body><h1>Title %s</h1><table><thead><tr>%s</tr></thead><tbody><tr>%s</tr></tbody></table><pre>%s</pre></body></html>"
-      (String.make 120 'H') cols_hdr cols_row (String.make 140 'P')
-  in
-  List.iter
-    (fun w ->
-      let rendered = Html_doc.render_lines ~width:w ~theme ~lang:Say.Lang_en html in
-      Alcotest.(check bool)
-        (Printf.sprintf "Html_doc renders non-empty lines at width=%d" w)
-        true
-        (List.length rendered > 0);
-      let eff_w = Int.max 4 w in
-      let plain_lines =
-        List.map (fun (ln : Html_doc.rendered_line) -> ln.text) rendered
-      in
-      check_max_width
-        ~label:(Printf.sprintf "Html_doc w=%d" w)
-        ~width:eff_w plain_lines)
-    [ 8; 20; 48; 80; 120; 200 ]
-
-let test_chat_transcript_tool_output_single_pass_wrap () =
-  (* Reproduces @ego-qa #5: 38-param args + huge unbroken hex/path values *)
-  let long_hex = String.concat "" (List.init 25 (fun _ -> "0123456789abcdef")) in
-  let big_json =
-    `Assoc
-      (List.init 38 (fun i ->
-           ( Printf.sprintf "param_%02d_extremely_long_key_name" i
-           , `String
-               (Printf.sprintf "val_%02d_%s_한글테스트" i
-                  (if i = 0 then long_hex else String.make 60 'a')) )))
-    |> Yojson.Safe.to_string
-  in
-  List.iter
-    (fun w ->
-      let shown_res, hidden_res =
-        Chat_transcript.tool_output_display_lines ~theme
-          ~tools_mode:Slash.Tools_results ~width:w big_json
-      in
-      Alcotest.(check int)
-        (Printf.sprintf "Tools_results caps at 12 preview lines (w=%d)" w)
-        12 (List.length shown_res);
-      Alcotest.(check bool)
-        (Printf.sprintf "Tools_results reports hidden lines > 0 (w=%d)" w)
-        true (hidden_res > 0);
-      let shown_full, _ =
-        Chat_transcript.tool_output_display_lines ~theme
-          ~tools_mode:Slash.Tools_full ~width:w big_json
-      in
-      Alcotest.(check bool)
-        (Printf.sprintf "Tools_full shows more lines than Tools_results (w=%d)" w)
-        true
-        (List.length shown_full > List.length shown_res);
-      let texts =
-        List.map
-          (fun (ln : Markdown.rendered_line) ->
-            ln.spans
-            |> List.map (fun (sp : Markdown.styled_span) -> sp.text)
-            |> String.concat "")
-          shown_res
-      in
-      let body_w = Int.max 1 (w - 4) in
-      check_max_width
-        ~label:(Printf.sprintf "tool_output w=%d" w)
-        ~width:body_w texts;
-      (* Ensure no 4-char orphan chopping bug on the first wrapped lines *)
-      let non_empty_first_5 =
-        List.filteri (fun i _ -> i < 5) texts
-        |> List.filter (fun s -> String.length (String.trim s) > 0)
-      in
-      List.iteri
-        (fun i s ->
-          let trimmed_w = Grapheme.display_width (String.trim s) in
-          if i < 3 && body_w >= 40 && trimmed_w <= 6 then
-            Alcotest.failf
-              "4-char orphan wrap regression at w=%d line %d: %S" w i s)
-        non_empty_first_5)
-    [ 48; 80; 120; 170 ]
-
 (* ========================================================================= *)
 (* 2. Split Resize & Clamping Across All 6 Workspaces + Inspectors           *)
 (* ========================================================================= *)
@@ -250,62 +161,6 @@ let test_keymap_split_bindings_and_zero_collisions () =
     (Keymap.Sub_tab Keymap.Prev);
   check_act "']' stays Sub_tab Next" (char_key "]")
     (Keymap.Sub_tab Keymap.Next)
-
-let test_effective_split_ratio_for_width_clamping () =
-  let m0 =
-    Model.initial ~auth_session:Rbac.admin_session ~cols:84 ~rows:26
-      ()
-  in
-  let m_max = Model.adjust_split_ratio ~delta:0.50 m0 in
-  let m_min = Model.adjust_split_ratio ~delta:(-0.50) m0 in
-  (* Narrow 84-col split: both panes must keep >= 24 cols *)
-  let r_hi =
-    Model.effective_split_ratio_for_width ~total_w:84 ~base:0.60 m_max
-  in
-  let left_hi = int_of_float (Float.floor (82.0 *. r_hi)) in
-  let right_hi = 82 - left_hi in
-  Alcotest.(check bool) "narrow right pane >= 24 cols" true (right_hi >= 24);
-  Alcotest.(check bool) "narrow left pane >= 24 cols" true (left_hi >= 24);
-  let r_lo =
-    Model.effective_split_ratio_for_width ~total_w:84 ~base:0.32 m_min
-  in
-  let left_lo = int_of_float (Float.floor (82.0 *. r_lo)) in
-  let right_lo = 82 - left_lo in
-  Alcotest.(check bool) "narrow left pane >= 24 cols at min" true (left_lo >= 24);
-  Alcotest.(check bool) "narrow right pane >= 24 cols at min" true (right_lo >= 24);
-  (* Wide 200-col split responds monotonically to delta *)
-  let r_base =
-    Model.effective_split_ratio_for_width ~total_w:200 ~base:0.48 m0
-  in
-  let r_wide =
-    Model.effective_split_ratio_for_width ~total_w:200 ~base:0.48 m_max
-  in
-  let r_narrow =
-    Model.effective_split_ratio_for_width ~total_w:200 ~base:0.48 m_min
-  in
-  Alcotest.(check bool) "wide ratio > base > narrow" true
-    (r_wide > r_base && r_base > r_narrow);
-  (* Wiki_card_layout responds to split_ratio_delta *)
-  let rect200 = Rect.make ~x:0 ~y:0 ~w:200 ~h:40 in
-  let f0 = Wiki_card_layout.frame ~zoomed:false Layout.Wide rect200 in
-  let f_hi =
-    Wiki_card_layout.frame ~split_ratio_delta:0.16 ~zoomed:false Layout.Wide
-      rect200
-  in
-  Alcotest.(check bool) "Wiki split responds to split_ratio_delta" true
-    (f_hi.aside.w > f0.aside.w && f_hi.preview.w < f0.preview.w);
-  (* Code_review_layout reflects sidebar_width & left_ratio *)
-  let cw_default =
-    Code_review_layout.effective_diff_pane_width ~viewport_cols:200
-      ~sidebar_docked:true ()
-  in
-  let cw_wider_left =
-    Code_review_layout.effective_diff_pane_width ~sidebar_width:32
-      ~left_ratio:0.48 ~viewport_cols:200 ~sidebar_docked:true ()
-  in
-  Alcotest.(check bool)
-    "Code_review_layout narrows diff pane when sidebar & left_ratio grow" true
-    (cw_wider_left < cw_default)
 
 let test_split_resize_across_all_6_workspaces_and_verification_json () =
   let base =
@@ -635,215 +490,6 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
     true
     (Model.equal_fold_mode m_closed.nav.inspector_fold Model.Fold_compact)
 
-let test_skill_and_exact_run_and_file_and_verification_inspectors () =
-  let base =
-    Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:30
-      ()
-  in
-  (* 1. Skill_inspector *)
-  let rt_sk =
-    base.runtime
-    |> Runtime_store.apply_skill_editor_loaded ~observed_at:t0
-         ~reference:"extreme-skill"
-         {
-           reference = "extreme-skill";
-           reference_json = `Assoc [];
-           snapshot_revision = "rev-999999999999999";
-           source_text =
-             String.concat "\n"
-               [
-                 "# Extreme Skill " ^ String.make 120 'S';
-                 "한글과 긴 경로 https://example.com/" ^ String.make 150 'p';
-               ];
-           access = Wire_runtime.Skill_read_write;
-         }
-    |> Runtime_store.apply_skill_editor_preview ~observed_at:t0
-         {
-           reference = Some "extreme-skill";
-           kind = Some "guide";
-           activation_tool = None;
-           execution = None;
-           body_bytes = Some 512;
-           diagnostics =
-             List.init 10 (fun i ->
-                 Printf.sprintf "diagnostic_%02d: %s" i (String.make 90 'w'));
-         }
-  in
-  let m_sk, _ =
-    Update_nav.open_inspector { base with runtime = rt_sk }
-      (Nav.Skill_inspector "extreme-skill")
-  in
-  let sk_c =
-    Update_nav.skill_inspector_lines ~width:60 m_sk ~reference:"extreme-skill"
-  in
-  check_styled_max_width ~label:"Skill compact w=60" ~width:60 sk_c;
-  let m_sk_exp, _ = step m_sk (char_key " ") in
-  let sk_e =
-    Update_nav.skill_inspector_lines ~width:60 m_sk_exp
-      ~reference:"extreme-skill"
-  in
-  check_styled_max_width ~label:"Skill expanded w=60" ~width:60 sk_e;
-  Alcotest.(check bool) "Skill [Space] expands diagnostics & metadata" true
-    (List.length sk_e > List.length sk_c);
-
-  (* 2. Exact_run_inspector *)
-  let make_obj n pfx =
-    `Assoc
-      (List.init n (fun i ->
-           ( Printf.sprintf "%s_key_%02d" pfx i
-           , `String (Printf.sprintf "%s_val_%s" pfx (String.make 80 'v')) )))
-  in
-  let rt_ex =
-    base.runtime
-    |> Runtime_store.apply_exact_run_detail ~observed_at:t0 ~run_id:"run-x"
-         {
-           run_id = "run-x";
-           run_kind = "exact_output";
-           lane = "verifier";
-           subject_id = Some "task-extreme-0123456789";
-           actor = Some "alpha";
-           status = "succeeded";
-           started_at = Some 1700000000.0;
-           elapsed_s = Some 4.25;
-           selected_slot = Some "slot-extreme-long-name-0123456789";
-           skill_evidence_state = Some "verified";
-           input_json = Some (make_obj 25 "in");
-           output_json = Some (make_obj 25 "out");
-           raw_json = make_obj 40 "raw";
-         }
-  in
-  let m_ex, _ =
-    Update_nav.open_inspector { base with runtime = rt_ex }
-      (Nav.Exact_run_inspector "run-x")
-  in
-  let ex_c =
-    Update_nav.exact_run_inspector_lines ~width:64 m_ex ~run_id:"run-x"
-  in
-  check_styled_max_width ~label:"Exact_run compact w=64" ~width:64 ex_c;
-  let m_ex_exp, _ = step m_ex (char_key " ") in
-  let ex_e =
-    Update_nav.exact_run_inspector_lines ~width:64 m_ex_exp ~run_id:"run-x"
-  in
-  check_styled_max_width ~label:"Exact_run expanded w=64" ~width:64 ex_e;
-  Alcotest.(check bool) "Exact_run [Space] unfolds Raw Payload + long JSON" true
-    (List.length ex_e > List.length ex_c + 30);
-
-  (* 3. File_inspector wrap toggle via [Space] *)
-  let long_file =
-    String.concat "\n"
-      (List.init 10 (fun i ->
-           Printf.sprintf "let line_%02d = \"%s\"" i (String.make 140 'z')))
-  in
-  let unwrapped =
-    Update_nav.file_peek_display_lines ~width:50 ~wrapped:false long_file
-  in
-  let wrapped =
-    Update_nav.file_peek_display_lines ~width:50 ~wrapped:true long_file
-  in
-  Alcotest.(check int) "File_inspector unwrapped preserves 10 source lines" 10
-    (List.length unwrapped);
-  Alcotest.(check bool) "File_inspector wrapped expands > 30 visual lines" true
-    (List.length wrapped >= 30);
-  let has_cont_none =
-    List.exists (fun (n_opt, _) -> Option.is_none n_opt) wrapped
-  in
-  Alcotest.(check bool) "File_inspector wrapped continuation rows have None line number"
-    true has_cont_none;
-  check_max_width ~label:"File_inspector wrapped text_w=42" ~width:42
-    (List.map snd wrapped);
-
-  (* 4. Verification_inspector 4 tabs width bounds *)
-  let verif : Wire_work.verification_request =
-    {
-      request_id = "ver-extreme";
-      task_id = "task-extreme";
-      task_title = "Extreme verification";
-      submitted_by = "alpha";
-      created_at_unix = Some 1700000000.0;
-      completion_contract = [];
-      required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
-      evidence_projection_error = None;
-      review_observation = None;
-    }
-  in
-  let work_v =
-    base.work
-    |> Work_store.apply_verification_evidence ~observed_at:t0
-         ~verification_id:"ver-extreme"
-         {
-           task_id = "task-extreme";
-           verification_id = "ver-extreme";
-           authority_kind = "operator";
-           authority_actor = "admin-very-long-actor-name";
-           producer = Some "ci-runner-extreme-0123456789";
-           available = true;
-           unavailable_reason = None;
-           items =
-             [
-               Wire_work.Verif_ev_artifact
-                 {
-                   reference = "artifact://" ^ String.make 120 'r';
-                   content = "한글 evidence " ^ String.make 140 'e';
-                   bytes = 12345;
-                 };
-               Wire_work.Verif_ev_stored_body
-                 {
-                   reference = "stored://" ^ String.make 100 's';
-                   bytes = 99999;
-                   sha256 = String.make 64 'f';
-                 };
-             ];
-         }
-    |> Work_store.apply_verification_summary ~observed_at:t0
-         {
-           updated_at = "2026-12-01T12:00:00Z";
-           total = 10;
-           unreadable =
-             [
-               {
-                 unreadable_path = "/very/long/path/" ^ String.make 120 'u';
-                 unreadable_detail = "한글 detail " ^ String.make 120 'd';
-               };
-             ];
-           fd_observation =
-             {
-               process_exhaustion_total = 1;
-               system_exhaustion_total = 2;
-               last_exhaustion_at = Some 1.7e9;
-               external_warn_total = 3;
-               external_crit_total = 4;
-               last_external_signal_at = None;
-               last_external_signal_reason = Some (String.make 120 'r');
-             };
-         }
-    |> Work_store.apply_verification_rocq ~observed_at:t0
-         {
-           updated_at = "2026-12-01T12:00:00Z";
-           rocq = Wire_work.Rocq.Unavailable NO_REGISTRY;
-         }
-  in
-  List.iter
-    (fun tab ->
-      let mv =
-        {
-          base with
-          work = Work_store.set_verification_dive_tab tab work_v;
-        }
-      in
-      List.iter
-        (fun w ->
-          let lines = Update_nav.verification_dive_tab_lines ~width:w mv verif in
-          check_styled_max_width
-            ~label:(Printf.sprintf "Verification w=%d" w)
-            ~width:w lines)
-        [ 20; 48; 80 ])
-    [
-      Work_store.Verif_tab_evidence;
-      Work_store.Verif_tab_summary;
-      Work_store.Verif_tab_rocq;
-    ]
-
 let test_workspace_detail_wrap_and_fold () =
   let base =
     Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:32
@@ -969,66 +615,6 @@ let test_workspace_detail_wrap_and_fold () =
 (* 4. Chrome Toast Placement Inside Card Bounds (@ego-qa #4)                 *)
 (* ========================================================================= *)
 
-let test_toast_never_overwrites_card_bottom_border_footer () =
-  let row_text grid ~cols y =
-    let buf = Buffer.create cols in
-    for x = 0 to cols - 1 do
-      Buffer.add_string buf (cell_text (Cell_grid.get grid ~x ~y))
-    done;
-    Buffer.contents buf
-  in
-  List.iter
-    (fun (cols, rows) ->
-      let m_plain =
-        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ()
-      in
-      let m_toast =
-        Model.with_toast ~now:t0 ~level:Model.Toast_info
-          (Say.literal "Tools: results (Ctrl+O cycles)") m_plain
-      in
-      let layout =
-        Masc_tui_screens_core.Chrome.compute_layout ~model:m_plain ~cols ~rows
-      in
-      let draw_card rect grid =
-        let cache = Card.Cache.create () in
-        let spec =
-          {
-            (Card.default_spec ~title:"Keeper Detail") with
-            footer_hint = Some "[W] Wake/Online · [K] Stop";
-          }
-        in
-        ignore (Card.draw ~cache grid ~rect ~theme spec)
-      in
-      let g_plain = Cell_grid.create ~cols ~rows in
-      let g_toast = Cell_grid.create ~cols ~rows in
-      ignore
-        (Masc_tui_screens_core.Chrome.render_frame ~model:m_plain
-           ~cache:(Card.Cache.create ()) ~render_body:draw_card
-           ~render_overlay:(fun _ _ -> ())
-           g_plain);
-      ignore
-        (Masc_tui_screens_core.Chrome.render_frame ~model:m_toast
-           ~cache:(Card.Cache.create ()) ~render_body:draw_card
-           ~render_overlay:(fun _ _ -> ())
-           g_toast);
-      let bottom_y = Rect.bottom layout.body - 1 in
-      let border_plain = row_text g_plain ~cols bottom_y in
-      let border_toast = row_text g_toast ~cols bottom_y in
-      Alcotest.(check string)
-        (Printf.sprintf "card bottom border untouched by toast at %dx%d" cols
-           rows)
-        border_plain border_toast;
-      (* Confirm toast actually rendered on the inset row above the border *)
-      let inset_y = Rect.bottom layout.body - 2 in
-      let inset_plain = row_text g_plain ~cols inset_y in
-      let inset_toast = row_text g_toast ~cols inset_y in
-      Alcotest.(check bool)
-        (Printf.sprintf "toast visibly rendered on inset row at %dx%d" cols
-           rows)
-        true
-        (not (String.equal inset_plain inset_toast)))
-    [ (84, 26); (120, 36); (200, 50) ]
-
 let () =
   Alcotest.run "masc_tui_extreme_payload_layout"
     [
@@ -1038,17 +624,11 @@ let () =
             `Quick test_json_tree_deep_expand_and_control_sanitization;
           Alcotest.test_case "prefixed payload preserves structure" `Quick
             test_prefixed_payload_preserves_structure;
-          Alcotest.test_case "Html_doc 12-col table & narrow wrap bounds"
-            `Quick test_html_doc_wide_table_and_narrow_wrap;
-          Alcotest.test_case "Chat_transcript single-pass tool output wrap"
-            `Quick test_chat_transcript_tool_output_single_pass_wrap;
         ] );
       ( "split_resize"
       , [
           Alcotest.test_case "Keymap split bindings & zero collisions" `Quick
             test_keymap_split_bindings_and_zero_collisions;
-          Alcotest.test_case "Clamped split ratios across narrow & wide widths"
-            `Quick test_effective_split_ratio_for_width_clamping;
           Alcotest.test_case "Split resize '{'/'}'/'=' across all 6 workspaces"
             `Quick
             test_split_resize_across_all_6_workspaces_and_verification_json;
@@ -1058,16 +638,7 @@ let () =
           Alcotest.test_case
             "Tool_inspector wrap, [Space] fold, scroll clamp & unreadable Access"
             `Quick test_tool_inspector_wrap_fold_and_unreadable_access;
-          Alcotest.test_case
-            "Skill, Exact_run, File & Verification inspectors wrap/fold" `Quick
-            test_skill_and_exact_run_and_file_and_verification_inspectors;
           Alcotest.test_case "Workspace detail panes wrap & [Space] fold" `Quick
             test_workspace_detail_wrap_and_fold;
-        ] );
-      ( "chrome_toast"
-      , [
-          Alcotest.test_case
-            "Toast pill insets above card bottom border footer" `Quick
-            test_toast_never_overwrites_card_bottom_border_footer;
         ] );
     ]

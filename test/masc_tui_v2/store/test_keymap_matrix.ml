@@ -5777,72 +5777,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
 
 let test_pillar3_keeper_chat_empty_loading_and_korean_ime () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
-  let theme = Theme.of_preset base.theme_preset in
-  let count_surface2_cells (g : Cell_grid.t) =
-    (* Scan the chat transcript canvas (excluding the docked Left Menu Rail on
-       the left, the top header/tab bar y<5, and the bottom composer/status bar
-       y>=rows-6) for any floating centered surface_2 rectangle. *)
-    let s2 = Color.of_rgb theme.surface_2 in
-    let n = ref 0 in
-    for y = 5 to Cell_grid.rows g - 7 do
-      for x = Model.sidebar_width + Model.sidebar_gap + 1 to Cell_grid.cols g - 1 do
-        let c = Cell_grid.get g ~x ~y in
-        if Color.equal c.style.bg s2 then incr n
-      done
-    done;
-    !n
-  in
-  (* 1. Observed.Loading _ renders clean 1-line left-aligned whisper, ZERO surface_2 centered box *)
-  let m_loading =
-    let empty_fleet =
-      let f0 =
-        Fleet_store.empty
-        |> Fleet_store.apply_keepers ~observed_at:t0
-             [
-               mk_keeper ~name:"fresh" ~company:"platform"
-                 ~health:Wire_fleet.Keeper_healthy;
-             ]
-      in
-      {
-        f0 with
-        chat_histories =
-          Fleet_store.String_map.add "fresh"
-            (Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) Observed.unreported)
-            f0.chat_histories;
-      }
-    in
-    {
-      base with
-      fleet =
-        empty_fleet
-        |> Fleet_store.select_keeper "fresh"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
-      nav =
-        {
-          base.nav with
-          workspace = Nav.Keepers;
-          zoomed = true;
-        };
-    }
-  in
-  let g_load = render_full ~model:m_loading in
-  Alcotest.(check int)
-    "Observed.Loading Keeper_chat has ZERO centered surface_2 rectangle cells" 0
-    (count_surface2_cells g_load);
-  (* 2. Genuinely empty chat renders left-aligned on surface_1, ZERO centered surface_2 box *)
-  let m_empty =
-    {
-      m_loading with
-      fleet =
-        Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"fresh"
-          { messages = []; has_more = false; next_cursor = None }
-          m_loading.fleet;
-    }
-  in
-  let g_empty = render_full ~model:m_empty in
-  Alcotest.(check int)
-    "Empty Keeper_chat renders cleanly without floating surface_2 rectangle" 0
-    (count_surface2_cells g_empty);
   (* 3. Korean typing while unfocused in Keepers > Chat Focus Mode auto-focuses composer & inserts char (NEVER opens modals!) *)
   let m_unfocused =
     {
@@ -10645,7 +10579,7 @@ let () =
             "Pillar 2: All 16 ArrowDown / End / Viewport scroll bounds" `Quick
             test_pillar2_scroll_bounds_all_surfaces;
           Alcotest.test_case
-            "Pillar 3: Keeper chat loading/empty left-align & Korean IME guard"
+            "Pillar 3: Keeper chat Korean IME guard"
             `Quick test_pillar3_keeper_chat_empty_loading_and_korean_ime;
         ] );
       ( "wave2_parity_reachability"

@@ -794,6 +794,13 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await offline.search(query, limit=1))[0]["id"], paid["id"])
         topic = register("ytRecord001", "North Quartet - Topic")
         self.assertEqual((await offline.search(query, limit=1))[0]["id"], topic["id"])
+        # The first round gives each provider a turn. Within YouTube,
+        # a matching Topic channel leads the artist's own upload.
+        hits = await offline.search(query, limit=3)
+        self.assertEqual([hit["id"] for hit in hits], [topic["id"], paid["id"], upload["id"]])
+        with patch.object(self.store, "recently_played_track_ids", return_value={topic["id"]}):
+            hits = await offline.search(query, limit=2)
+            self.assertEqual([hit["id"] for hit in hits], [upload["id"], paid["id"]])
 
     async def test_mixed_search_keeps_artist_boundaries_and_discards_stale_local_suggestions(self):
         search = TrackSearcher(self.store, allow_youtube=False)

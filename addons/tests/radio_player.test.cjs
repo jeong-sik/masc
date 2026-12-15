@@ -8024,6 +8024,67 @@ test("a copy that started keeps manual retry when no other recording still fits"
   }
 });
 
+test("a slow poll cannot extend the station announcement window while a copy loads", async t => {
+  for (const cut of [220, 225]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const copy = { audio_url: "/track/local:alternate" };
+    const track = { source: "youtube", video: "X".repeat(11), alternatives: [copy] };
+    r.radio.sync(ordinary(12, { track, started_at: 100, ends_at: 220 }));
+    await flush();
+    r.advance(7);
+    r.audio.readyState = 0;
+    r.failed(5);
+    await flush();
+    assert.equal(r.audio.src, copy.audio_url);
+    // The poll saw eight seconds left, but only five remain at delivery.
+    r.radio.sync(ordinary(cut - 212, { track, started_at: 100, elapsed: 112, ends_at: cut, duration: cut - 100 }));
+    r.audio.readyState = 1;
+    r.audio.onerror();
+    await flush();
+    assert.deepEqual(r.audio.plays, cut === 220 ? [] : [0]);
+    assert.deepEqual(r.loads, cut === 220 ? [108, 115] : [108]);
+  }
+});
+
+test("the immediate YouTube retry cannot replay a slot whose cut passed in transit", async t => {
+  for (const cut of [220, 225]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const track = { source: "youtube", video: "X".repeat(11) };
+    r.radio.sync(ordinary(12, { track, started_at: 100, ends_at: 220 }));
+    await flush();
+    r.playing(108);
+    r.advance(10);
+    r.failed(5);
+    r.advance(2.25);
+    r.radio.sync(ordinary(cut - 219, { track, started_at: 100, elapsed: 119, ends_at: cut, duration: cut - 100 }));
+    await flush();
+    assert.deepEqual(r.loads, cut === 220 ? [108] : [108, 120]);
+    assert.deepEqual(r.audio.plays, []);
+  }
+});
+
+test("a changed recording can recover in the same YouTube slot after an old error", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const slot = (remaining, id) => ordinary(remaining, {
+    track: { source: "youtube", video: id.repeat(11) }, started_at: 100, ends_at: 220,
+  });
+  r.radio.sync(slot(2, "A"));
+  await flush();
+  const old = r.events;
+  r.playing(118);
+  r.failed(5);
+  r.advance(2.5);
+  r.radio.sync(slot(100, "B"));
+  await flush();
+  old.onError({ data: 5 });
+  await flush();
+  assert.deepEqual(r.loads, [118, 20]);
+  assert.deepEqual(r.audio.plays, []);
+});
+
 test("YouTube recovery asks for the current position immediately and follows a new cut", async t => {
   for (const outcome of ["retry", "cut", "stop", "hidden", "switch"]) {
     const r = videoReceiver({ visibility: outcome === "hidden" ? "hidden" : "visible" });

@@ -462,7 +462,7 @@
       const remaining = (previous.deadline - at) / 1000 + change;
       initial = Math.max(initial, end - remaining);
     }
-    return { end, cut, deadline: at + (end - initial) * 1000,
+    return { end, cut, drift: initial - elapsed, deadline: at + (end - initial) * 1000,
       position: () => initial + (performance.now() - at) / 1000 };
   }
 
@@ -3236,9 +3236,17 @@
           && !directAudio.error && directAudio.currentTime > directAnnounced.at;
         checkDirect = !directAnnounced.checkBuffer;
       }
+      // A failed frame can be gone before the next poll. Carry its cut
+      // across copies of this recording, even after one starts playing.
+      const priorTrack = lastSyncOnAir?.playing;
+      const nextTrack = onAir?.playing;
+      const sameVideo = !awaitingFirstSnapshot && (onAir?.channel?.id ?? activeChannelId) === activeChannelId
+        && priorTrack?.track?.video && priorTrack.track.video === nextTrack?.track?.video && priorTrack.id === nextTrack.id
+        && Number.isFinite(priorTrack.ends_at) && Number.isFinite(nextTrack.ends_at);
+      lastSyncExtraDrift = sameVideo
+        ? playbackClock(nextTrack, receivedAt, extraDrift, playbackClock(priorTrack)).drift : extraDrift;
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
-      lastSyncExtraDrift = extraDrift;
       const previousChannel = activeChannelId;
       activeChannelId = (onAir && onAir.channel && typeof onAir.channel.id === "string")
         ? onAir.channel.id

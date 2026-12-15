@@ -18,6 +18,7 @@ include Keeper_unified_turn_types
 
 type source_disposition =
   | Follow_failure_route
+  | Response_releases_at of float
 
 type turn_failure =
   { error : Agent_core.Error.t
@@ -933,9 +934,14 @@ let run_keeper_cycle
                      the refusal, and the Keeper's failure accounting is left
                      as it was. *)
                   let failure_route = Keeper_unified_turn_failure.failure_route err in
+                  let failure_release_at =
+                    Option.bind turn_state.lane_terminal_error
+                      (fun (terminal : Keeper_turn_driver.lane_terminal_error) ->
+                         terminal.failure_release_at) in
                   let provider_rest, is_seat_contention_rest =
                     match
                       Keeper_unified_turn_failure.rest_of_turn_failure
+                        ?failure_release_at
                         ~now:(Time_compat.now ())
                         ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
                         ~route:failure_route
@@ -1241,7 +1247,10 @@ let run_keeper_cycle
                          whole-request provider fit is tracked separately in #26551.
                          Exhausted failures remain visible without dispatching a
                          second LLM call. *)
-                      let source_disposition = Follow_failure_route in
+                      let source_disposition =
+                        match failure_release_at with
+                        | Some at -> Response_releases_at at
+                        | None -> Follow_failure_route in
                       exact_failure_execution :=
                         Some
                           ( final_execution.runtime_id

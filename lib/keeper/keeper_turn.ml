@@ -608,6 +608,7 @@ let run_keeper_invocation_turn_admitted_inner
         | _ -> Ok None
       in
       let deferred_lane = ref None in
+      let failure_release_at = ref None in
       let produced_checkpoint = ref None in
       let gate_ids = ref [] in
       let runtime_resume = match direct_resume with
@@ -889,6 +890,8 @@ let run_keeper_invocation_turn_admitted_inner
                     ~turn_id:keeper_turn_id
                     (fun () ->
                       Keeper_agent_run.run_turn
+                                      ~on_runtime_lane_terminal_error:(fun terminal ->
+                                        failure_release_at := terminal.failure_release_at)
                                       ~keeper_turn_id
                                       ~approval_admission:(Keeper_approval_origin.Direct_request operation_id)
                                       ~preview
@@ -996,6 +999,7 @@ let run_keeper_invocation_turn_admitted_inner
                    lane does. *)
                 let record_turn_failure err =
                   Keeper_unified_turn_failure.record_chat_turn_failure
+                    ?failure_release_at:!failure_release_at
                     ~config:ctx.config ~meta ~deferred_runtime_lane:!deferred_lane err in
                 (* An ended Gate continuation records its run's failure once,
                    after the turn's own commit, whichever way it ends. The

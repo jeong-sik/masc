@@ -97,6 +97,10 @@ type lane_terminal_error =
   { origin_runtime_id : string
   ; origin_attempt : int
   ; lane_error : Agent_core.Error.t
+  ; failure_release_at : float option
+    (** Absolute expiry of this response, including a local fallback
+        when the provider gave no date. Only the route establishes who
+        stated the time. *)
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
     (** What [origin_attempt] composed last, read when that attempt ended. *)
@@ -368,7 +372,9 @@ val assignment_next_dated_release : now:float -> string -> float option
     Without a suffix a multi-candidate assignment uses its fresh walk's rest:
     a serving head returns [None] (ordinary cadence), while a resting head
     waits for that walk's release. A single or unresolved assignment also
-    retains the failed response's own rest. Every other failure without a
+    retains the failed response's own rest. When available,
+    [failure_release_at] is its original deadline. An elapsed response
+    gives a zero-duration wait unless the path still rests. Every other failure without a
     suffix reads its fresh walk's rest the same way, without a rest of its
     own: [None] while the head serves. An effect fence ends a turn as
     [Exhausted_visible_alive] even when its attempt was refused for a
@@ -394,6 +400,7 @@ type next_dispatch =
 
 val next_dispatch_after_failure :
   ?keeper_name:string ->
+  ?failure_release_at:float ->
   now:float ->
   route:Keeper_runtime_failure_route.route ->
   assignment_id:string ->
@@ -411,6 +418,7 @@ type provider_rest =
   }
 
 val provider_rest_of_failure :
+  ?failure_release_at:float ->
   now:float ->
   route:Keeper_runtime_failure_route.route ->
   assignment_id:string ->

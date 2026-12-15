@@ -397,3 +397,52 @@ Proof. intros. split; apply delayed_refusal; assumption. Qed.
 
 End Shared.
 End Scope.
+
+(** Single-path 429 with no other rest. The first two results share an
+    end when the provider wait meets the local minimum. A shorter hint
+    has a separate retry end, handled by [between_deadlines]. *)
+Module Finalize.
+Section Replay.
+Context {time : Type} (lt : time -> time -> bool).
+
+Theorem release_at_deadline (n end_at fallback : time) :
+  lt end_at end_at = false ->
+  let limited := @Return.step time unit lt Return.initial (Return.Limit n (Some end_at)) in
+  let rest r := match L.rl_retry_ends time r with Some at_time => at_time | None => fallback end in
+  L.c_rate time unit (Return.effective lt end_at limited) = None /\
+  Return.singleton lt rest end_at limited = Some L.Unverified /\
+  W.release lt end_at fallback (Some end_at) None = end_at.
+Proof.
+  intro E. unfold W.release, Return.singleton, Return.screen, Return.displayed,
+    Return.effective, Return.step. simpl. rewrite E. repeat split.
+Qed.
+
+Theorem release_inside_wait n end_at now fallback :
+  lt now end_at = true -> lt end_at end_at = false ->
+  let limited := @Return.step time unit lt Return.initial (Return.Limit n (Some end_at)) in
+  let rest r := match L.rl_retry_ends time r with Some at_time => at_time | None => fallback end in
+  L.c_rate time unit (Return.effective lt now limited) =
+    Some (L.Build_rate_limit time n (Some end_at)) /\
+  L.st_until time (Return.screen lt rest now L.no_account_facts None limited) =
+    Some (end_at, L.By_provider) /\
+  W.release lt now fallback (Some end_at) None = end_at.
+Proof.
+  intros Live Tie. unfold W.release, Return.screen, Return.displayed, Return.effective,
+    Return.step. simpl. rewrite Live. simpl.
+  unfold L.runtime_standing, L.deferral, L.rate_rest_at, L.rate_rest.
+  simpl. rewrite Tie. simpl. rewrite Live. repeat split.
+Qed.
+
+Theorem between_deadlines n provider_end retry_end now fallback :
+  lt now provider_end = false -> lt now retry_end = true ->
+  let limited := @Return.step time unit lt Return.initial (Return.Limit n (Some provider_end)) in
+  L.c_rate time unit (Return.effective lt now limited) = None /\
+  Return.singleton lt (fun _ => retry_end) now limited = Some L.Unverified /\
+  W.release lt now fallback (Some retry_end) None = retry_end.
+Proof.
+  intros Past Pending. unfold W.release, Return.singleton, Return.screen,
+    Return.displayed, Return.effective, Return.step. simpl.
+  rewrite Past, Pending. repeat split.
+Qed.
+End Replay.
+End Finalize.

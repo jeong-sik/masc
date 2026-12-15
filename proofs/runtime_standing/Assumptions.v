@@ -53,3 +53,9 @@ Print Assumptions Composition.Scope.remember_later.
 Print Assumptions Composition.Scope.delayed_refusal.
 Print Assumptions Composition.Scope.answer_and_refusal.
 Print Assumptions Composition.Scope.two_stores.
+Print Assumptions Publication.release_keeps_clock.
+Print Assumptions Publication.release_elapsed.
+Print Assumptions Publication.release_extends.
+Print Assumptions Composition.Finalize.release_inside_wait.
+Print Assumptions Composition.Finalize.release_at_deadline.
+Print Assumptions Composition.Finalize.between_deadlines.

@@ -39,7 +39,11 @@ val resolved_max_context_for_turn
   -> Keeper_context_runtime.max_context_resolution
   -> int
 
-type source_disposition = Follow_failure_route
+type source_disposition =
+  | Follow_failure_route
+  | Response_releases_at of float
+      (** The failed response already has an absolute end. Rechecking the
+          walk can extend that rest without restarting its duration. *)
 (** Every failed turn follows its typed retry/rotate/escalate route — provider
     capacity failures and an incomplete tool transcript alike. #26545 bounds
     conversation history; whole-request provider fit is tracked in #26551. *)

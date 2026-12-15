@@ -223,6 +223,7 @@ type lane_terminal_error =
   { origin_runtime_id : string
   ; origin_attempt : int
   ; lane_error : Agent_core.Error.t
+  ; failure_release_at : float option
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
   ; held : Keeper_runtime_walk_evidence.held list
@@ -664,6 +665,23 @@ let assignment_next_dated_release ~now assignment_id =
          None
 ;;
 
+let response_deadline ~observed_at ~retry_class ~retry_after =
+  let cap_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  observed_at +. Keeper_runtime_failure_route.path_rest_sec
+    ~cap_sec ~retry_class ~retry_after_hint:retry_after
+;;
+
+let failure_deadline ~observed_at = function
+  | Keeper_runtime_failure_route.Retry_after_observed
+      { retry_class = (Rate_limited | Hard_quota _) as retry_class; retry_after } ->
+    Some (response_deadline ~observed_at ~retry_class ~retry_after)
+  | Retry_after_observed
+      { retry_class = (Provider_capacity | Server_error | Empty_completion _
+                       | Network_transient | Connection_not_opened
+                       | Provider_timeout | Local_admission_timeout); _ }
+  | Wait_for_stated_release _ | Rotate_now _ | Exhausted_visible_alive _ -> None
+;;
+
 (* The next dispatch after a failed turn, shared by the heartbeat cycle and
    the chat lane's deferred retry so both answer one failure the same way
    (RFC-provider-path-rest §3.1).
@@ -678,12 +696,8 @@ let assignment_next_dated_release ~now assignment_id =
    turn's route need not name what its attempts were told. An effect fence
    ends a turn as [Exhausted_visible_alive] even when the fenced attempt was a
    provider-stated quota, and that attempt has already rested its path. *)
-let next_dispatch_after_failure ?keeper_name ~now ~route ~assignment_id deferred =
+let next_dispatch_after_failure ?keeper_name ?failure_release_at ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
-  let cap_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
-  let route_release retry_class retry_after =
-    now +. Route.path_rest_sec ~cap_sec ~retry_class ~retry_after_hint:retry_after
-  in
   let observed_walk_rest () =
     match assignment_walk_rest ?keeper_name ~now assignment_id with
     | Walk_head_serving _ -> None
@@ -725,17 +739,18 @@ let next_dispatch_after_failure ?keeper_name ~now ~route ~assignment_id deferred
        observed_walk_rest ()
      | Ok { order = [] | [ _ ]; _ }
      | Error (Assignment_missing | Catalog_unavailable _) ->
-       let failed_release_at = route_release retry_class retry_after in
-       let release_at, waiting_on, basis =
+       let path, waiting_on, basis =
          match assignment_walk_rest ?keeper_name ~now assignment_id with
-         | Walk_waits_until { release_at; release_basis = _; resting_runtime_id }
-           when Float.compare release_at failed_release_at > 0 ->
-           release_at, resting_runtime_id, Observed_path_rest
-         | Walk_waits_until { release_at = _; release_basis = _; resting_runtime_id = _ } ->
-           failed_release_at, assignment_id, Observed_path_rest
-         | Walk_head_serving _ ->
-           failed_release_at, assignment_id, Failure_response
+         | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
+           Some release_at, resting_runtime_id, Observed_path_rest
+         | Walk_head_serving _ -> None, assignment_id, Failure_response
        in
+       let fallback = match failure_release_at with
+         | Some _ -> now
+         | None -> response_deadline ~observed_at:now ~retry_class ~retry_after in
+       let release_at =
+         Runtime_standing_laws.Publication.release (fun a b -> Float.compare a b < 0)
+           now fallback failure_release_at path in
        Some (Wait_until { release_at; waiting_on; basis }))
   | ( ( Route.Retry_after_observed
           { retry_class =
@@ -762,10 +777,10 @@ type provider_rest =
    usable [retry_after] is the time the provider stated. The wait is the one
    [next_dispatch_after_failure] gives, so the rest names the time the
    heartbeat sleeps until. *)
-let provider_rest_of_failure ~now ~route ~assignment_id deferred =
+let provider_rest_of_failure ?failure_release_at ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
   let rest_of_wait () =
-    match next_dispatch_after_failure ~now ~route ~assignment_id deferred with
+    match next_dispatch_after_failure ?failure_release_at ~now ~route ~assignment_id deferred with
     | Some (Wait_until { release_at; waiting_on; basis }) ->
       Some { release_at; waiting_on; basis }
     | Some (Dispatch_now _) | None -> None
@@ -1407,20 +1422,13 @@ let attempt_runtime_candidates
           provider's reset wait when stated) and recompute [route] BEFORE
           reporting the attempt error or evaluating same-path deferral. *)
        let promote_usage_confirmed_403 () =
+         let unchanged () = error, route, failure_deadline ~observed_at route in
          match route with
          | Keeper_runtime_failure_route.Rotate_now { rotate } ->
            (match rotate, attempt_quota_scope with
             | Keeper_runtime_failure_route.Authorization_refused, Some scope ->
               let now = Unix.gettimeofday () in
-              (match Runtime_quota_window.answered_rest ~scope ~now with
-               | Some
-                   ( Runtime_quota_window.Stated_reset_ahead
-                   | Runtime_quota_window.Read_found_no_reset ) ->
-                 let retry_after =
-                   Option.map
-                     (fun resets_at -> Float.max 1.0 (resets_at -. now))
-                     (Runtime_quota_window.active_until ~scope ~now)
-                 in
+              let promote release_at retry_after =
                  let promoted =
                    Agent_core.Error.Provider
                      (Llm_provider.Error.HardQuota
@@ -1434,8 +1442,16 @@ let attempt_runtime_candidates
                      ~boundary:Keeper_runtime_failure_route.Agent_core_execution
                      promoted
                  in
-                 promoted, promoted_route
-               | None -> error, route)
+                 promoted, promoted_route, Some release_at
+              in
+              (* The decision and its absolute time come from one usage
+                 observation, even if the scope changes during reporting. *)
+              (match Runtime_quota_window.spent ~scope ~now with
+               | Some { rest = Reset_stated at; _ } ->
+                 promote at (Some (Float.max 1.0 (at -. now)))
+               | Some { cause = Usage_read; rest = Observed_until at } ->
+                 promote at None
+               | Some { cause = Refused _; rest = Observed_until _ } | None -> unchanged ())
             | Keeper_runtime_failure_route.Authorization_refused, None
             | ( ( Keeper_runtime_failure_route.Auth_failed
                 | Keeper_runtime_failure_route.Model_unavailable
@@ -1452,10 +1468,10 @@ let attempt_runtime_candidates
                 | Keeper_runtime_failure_route.Provider_wire_defect
                 | Keeper_runtime_failure_route.Server_error_not_transient
                 | Keeper_runtime_failure_route.Context_window_exceeded )
-              , (Some _ | None) ) -> error, route)
+              , (Some _ | None) ) -> unchanged ())
          | Keeper_runtime_failure_route.Retry_after_observed _
          | Keeper_runtime_failure_route.Exhausted_visible_alive _
-         | Keeper_runtime_failure_route.Wait_for_stated_release _ -> error, route
+         | Keeper_runtime_failure_route.Wait_for_stated_release _ -> unchanged ()
        in
        let report_attempt_error reported_error () =
          on_attempt_error
@@ -1526,13 +1542,13 @@ let attempt_runtime_candidates
            , (Scope_probe_only | Composed _ | Not_composed) ) ->
            None
        in
-       let error, route, check_wait =
+       let error, route, failure_release_at, check_wait =
          match record_route_evidence () with
          | () ->
-           let error, route = promote_usage_confirmed_403 () in
+           let error, route, release_at = promote_usage_confirmed_403 () in
            let release = check_release error route in
            report_attempt_error error ();
-           error, route, release
+           error, route, release_at, release
          | exception (Eio.Cancel.Cancelled _ as cancelled) ->
            let backtrace = Printexc.get_raw_backtrace () in
            (match Fs_compat.execution_context () with
@@ -1635,6 +1651,7 @@ let attempt_runtime_candidates
                { origin_runtime_id = attempt_runtime_id
                ; origin_attempt = idx
                ; lane_error = error
+               ; failure_release_at = None
                ; checkpoint_after
                ; last_composed_request
                ; held = []
@@ -1645,6 +1662,7 @@ let attempt_runtime_candidates
          { origin_runtime_id = attempt_runtime_id
          ; origin_attempt = idx
          ; lane_error
+         ; failure_release_at = (if effect_retry_admitted then failure_release_at else None)
          ; checkpoint_after
          ; last_composed_request
          ; held = []
@@ -2002,6 +2020,7 @@ let attempt_runtime_candidates
         { origin_runtime_id = waiting_on
         ; origin_attempt = idx
         ; lane_error = k3_error
+        ; failure_release_at = None
         ; checkpoint_after = None
         ; last_composed_request = Not_composed
         ; held

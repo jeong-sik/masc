@@ -1177,6 +1177,36 @@ Definition latest {A : Type} (at_time : A -> T) (new : A) (held : option A) :=
   | None => Some new
   end.
 
+(** Single or unresolved path, with no deferred suffix. The original
+    response end replaces a reconstructed duration. A live path can
+    extend it. A wait that elapsed during finalization costs no time. *)
+Definition release (now fallback : T) (captured path : option T) :=
+  let base := match captured with Some t => t | None => fallback end in
+  let deadline := match path with
+                  | Some t => if lt base t then t else base
+                  | None => base
+                  end in
+  if lt now deadline then deadline else now.
+
+Theorem release_keeps_clock now fallback later original path :
+  release now fallback (Some original) path = release now later (Some original) path.
+Proof. reflexivity. Qed.
+
+Theorem release_elapsed now fallback original path :
+  lt now original = false ->
+  (forall t, path = Some t -> lt now t = false) ->
+  release now fallback (Some original) path = now.
+Proof.
+  intros Old Passed. destruct path as [t|]; unfold release;
+    try rewrite (Passed t eq_refl); try rewrite Old; try reflexivity.
+  destruct (lt original t); [rewrite (Passed t eq_refl)|rewrite Old]; reflexivity.
+Qed.
+
+Theorem release_extends now fallback original t :
+  lt original t = true -> lt now t = true ->
+  release now fallback (Some original) (Some t) = t.
+Proof. intros Later Future. unfold release. rewrite Later, Future. reflexivity. Qed.
+
 Theorem success_projection {R : Type} started ended (c : cell T R) :
   c_success T R (note_answered T lt R started ended c) =
   latest (@an_at T) {| an_started_at := started; an_at := ended |} (c_success T R c).

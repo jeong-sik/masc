@@ -159,7 +159,6 @@ if [ "${1:-}" = "build-commit" ]; then
 fi
 capture="${FAKE_CAPTURE_FILE:?}"
 {
-  printf 'MASC_BASE_PATH=%%s\n' "${MASC_BASE_PATH:-}"
   printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
@@ -262,8 +261,7 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
       let code, stdout, stderr =
         run_process ~cwd:repo_root script
           ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
-          ~unset_env:
-            [ "MASC_BASE_PATH"; "MASC_CONFIG_DIR" ]
+          ~unset_env:[ "MASC_CONFIG_DIR" ]
           [| script; "--target-dir"; target; "--port"; "9955" |]
       in
       if code <> 0 then
@@ -277,8 +275,8 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
       check bool "bootstrapped keepers excluded by default" false
         (Sys.file_exists
            (Filename.concat target_abs ".masc/config/keepers/alpha.toml"));
-      check bool "base path set" true
-        (String_util.contains_substring captured ("MASC_BASE_PATH=" ^ target_abs));
+      check bool "base path passed" true
+        (String_util.contains_substring captured ("--base-path=" ^ target_abs));
       check bool "config dir set" true
         (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ Filename.concat target_abs ".masc/config"));
       check bool "port passed through" true
@@ -324,8 +322,7 @@ let test_bootstrap_keepers_flag_is_opt_in () =
       let script = Filename.concat repo_root "scripts/run-local.sh" in
       let code, stdout, stderr =
         run_process ~cwd:repo_root script
-          ~unset_env:
-            [ "MASC_BASE_PATH"; "MASC_CONFIG_DIR" ]
+          ~unset_env:[ "MASC_CONFIG_DIR" ]
           [|
             script;
             "--target-dir";
@@ -653,8 +650,7 @@ let test_bootstrap_only_materializes_state_without_exec () =
       let code, stdout, stderr =
         run_process ~cwd:repo_root script
           ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
-          ~unset_env:
-            [ "MASC_BASE_PATH"; "MASC_CONFIG_DIR" ]
+          ~unset_env:[ "MASC_CONFIG_DIR" ]
           [|
             script;
             "--target-dir";

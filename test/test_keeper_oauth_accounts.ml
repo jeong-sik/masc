@@ -371,7 +371,7 @@ let test_the_service_row_has_each_account () =
   let provider = provider_or_fail "slack" in
   let work = Lazy.force work in
   let tool name =
-    { Mcp_client.name; description = ""; input_schema = `Assoc []; read_only = None }
+    { Mcp_client.name; output = Mcp_output_contract.empty; description = ""; input_schema = `Assoc []; read_only = None }
   in
   save_catalog ~base_path ~keeper_name:keeper ~provider ~account:Account.default ();
   save_catalog ~tools:[ tool "search"; tool "post" ] ~base_path ~keeper_name:keeper ~provider

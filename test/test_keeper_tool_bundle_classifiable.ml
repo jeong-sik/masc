@@ -277,11 +277,11 @@ audience = "api.atlassian.com"
     ; tools =
         (* One of each thing a service can say, so the gate covers all three
            arms rather than the convenient one. *)
-        [ { Mcp_client.name = "readsOnly"; description = "reads"
+        [ { Mcp_client.name = "readsOnly"; output = Mcp_output_contract.empty; description = "reads"
           ; input_schema = schema; read_only = Some true }
-        ; { Mcp_client.name = "mayWrite"; description = "writes"
+        ; { Mcp_client.name = "mayWrite"; output = Mcp_output_contract.empty; description = "writes"
           ; input_schema = schema; read_only = Some false }
-        ; { Mcp_client.name = "saidNothing"; description = "unannotated"
+        ; { Mcp_client.name = "saidNothing"; output = Mcp_output_contract.empty; description = "unannotated"
           ; input_schema = schema; read_only = None }
         ]
     }

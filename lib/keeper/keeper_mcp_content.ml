@@ -9,9 +9,12 @@ type block =
 
 type shared_image = { media_type : string; encoded : string }
 
+type schema_check = Undeclared | Validated | Unchecked
+
 type projection =
   { content : string
   ; content_blocks : block list option
+  ; schema_check : schema_check
   ; shared_images : shared_image list
   }
 
@@ -251,7 +254,45 @@ let restates_structured ~structured text =
      | same -> same
      | exception (Yojson.Json_error _ | Stack_overflow) -> false)
 
+(* Use the existing local value validator. MCP JSON Schema objects are
+   open by default. Fill in that default only at schema positions. Never
+   fetch a reference or claim validation of an unsupported keyword. *)
+let rec schema_defaults = function
+  | `Assoc fields ->
+      let fields = List.map (function
+        | "properties", `Assoc props ->
+            "properties", `Assoc (List.map (fun (name, child) -> name, schema_defaults child) props)
+        | "items", child -> "items", schema_defaults child
+        | "oneOf", `List branches -> "oneOf", `List (List.map schema_defaults branches)
+        | field -> field) fields in
+      if List.assoc_opt "type" fields = Some (`String "object")
+         && not (List.mem_assoc "oneOf" fields) then
+        let add name value fields =
+          if List.mem_assoc name fields then fields else (name,value)::fields in
+        `Assoc (fields |> add "additionalProperties" (`Bool true) |> add "properties" (`Assoc []))
+      else `Assoc fields
+  | other -> other
+
+let check_output (result : Mcp_client.tool_result) =
+  let invalid = Error "MCP structuredContent does not match the declared outputSchema" in
+  match result.contract.schema, result.structured_content with
+  | None, _ -> Ok Undeclared
+  | Some _, _ when result.is_error -> Ok Unchecked
+  | Some _, None -> Error "MCP result has no structuredContent for the declared outputSchema"
+  | Some (`Bool true | `Assoc []), Some _ -> Ok Validated
+  | Some (`Bool false), Some _ -> invalid
+  | Some (`Assoc ["type", `String "null"]), Some v -> if v = `Null then Ok Validated else invalid
+  | Some declaration, Some value ->
+      let schema = schema_defaults declaration in
+      (match Lane_addon_action.validate_value_schema schema with
+       | Error _ -> Ok Unchecked
+       | Ok () ->
+           match Lane_addon_action.validate_input ~schema ~name:"structuredContent" value with
+           | Ok _ -> Ok Validated
+           | Error _ -> invalid)
+
 let project (result : Mcp_client.tool_result) =
+  let* schema_check = check_output result in
   let* items = match result.content with
     | `List items -> Ok items
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
@@ -293,4 +334,5 @@ let project (result : Mcp_client.tool_result) =
       texts @ [ text ], blocks @ [ Native_block (P.Text text) ] in
   Ok { content = String.concat "\n" texts
      ; content_blocks = (match blocks with [] -> None | _ :: _ -> Some blocks)
+     ; schema_check
      ; shared_images }

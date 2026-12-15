@@ -48,7 +48,7 @@ let offered ?(input_schema = wide_input_schema) tools =
     ; tools =
         List.map
           (fun (name, description) ->
-             { Mcp_client.name; description; input_schema; read_only = Some true })
+             { Mcp_client.name; output = Mcp_output_contract.empty; description; input_schema; read_only = Some true })
           tools
     }
   in

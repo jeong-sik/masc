@@ -4,12 +4,14 @@ type tool = {
   name : string;
   description : string;
   input_schema : Yojson.Safe.t;
+  output : Mcp_output_contract.t;
   read_only : bool option;
 }
 
 type tool_result = {
   is_error : bool;
   text : string;
+  contract : Mcp_output_contract.t;
   content : Yojson.Safe.t;
   structured_content : Yojson.Safe.t option;
 }
@@ -630,8 +632,8 @@ let rec same_json left right =
   | _ -> left = right
 
 let tool_of_json ~era json =
-  match member "name" json with
-  | Some (`String name) when String.trim name <> "" ->
+  match unique_member "name" json, Mcp_output_contract.of_tool json with
+  | Ok (Some (`String name)), Some output when String.trim name <> "" ->
     let description =
       match member "description" json with
       | Some (`String description) -> description
@@ -661,16 +663,16 @@ let tool_of_json ~era json =
         | _ -> None)
     in
     (match era with
-     | Legacy -> Some { name; description; input_schema; read_only }
+     | Legacy -> Some { name; description; input_schema; output; read_only }
      | Modern ->
        (match header_bindings input_schema with
         | Error _ -> None
         | Ok _ ->
           (match input_schema with
            | `Assoc fields when List.assoc_opt "type" fields = Some (`String "object") ->
-             Some { name; description; input_schema; read_only }
+             Some { name; description; input_schema; output; read_only }
            | _ -> None)))
-  | Some _ | None -> None
+  | (Error _ | Ok _), _ -> None
 
 let list_tools_with_deadline ~post ~deadline t =
   let rec pages cursor acc =
@@ -732,7 +734,13 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
   let headers_result =
     let* () = check_deadline deadline in
     match t.era, catalog_authority with
-    | Legacy, Unbound -> Ok []
+    | Legacy, Unbound ->
+      (match Atomic.get t.tools with
+       | None -> Ok ([], Mcp_output_contract.empty)
+       | Some tools ->
+         (match List.find_opt (fun item -> String.equal item.name name) tools with
+          | Some tool -> Ok ([], tool.output)
+          | None -> Error Tool_not_in_catalog))
     | (Legacy | Modern), (Unbound | Bound _) ->
       let* () =
         match catalog_authority with
@@ -763,9 +771,9 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
              Result.map_error (fun detail -> Malformed detail) (headers_for_arguments bindings arguments)
          in
          observe_tool tool;
-         Ok headers)
+         Ok (headers, tool.output))
   in
-  let* extra_headers = Result.map_error (fun error -> Before_tool_call error) headers_result in
+  let* extra_headers, contract = Result.map_error (fun error -> Before_tool_call error) headers_result in
   let* () = Result.map_error (fun error -> Before_tool_call error) (check_deadline deadline) in
   let* () =
     if claim_send () then Ok ()
@@ -820,7 +828,7 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
   in
   let* structured_content = unique_member "structuredContent" result in
   let text = text_of_content content in
-  Ok { is_error; text; content; structured_content }
+  Ok { is_error; text; content; structured_content; contract }
 
 let call_tool ~post ?(catalog_authority = Unbound) t ~name ~arguments =
   call_tool_internal ~post ~deadline:(operation_deadline post)

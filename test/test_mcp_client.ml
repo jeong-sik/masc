@@ -479,6 +479,44 @@ let test_timed_out_call_id_is_not_reused () =
   | [ later; earlier ] -> check Alcotest.bool "request IDs differ" true (later <> earlier)
   | _ -> Alcotest.fail "expected two tool requests"
 
+let test_remote_output_contract () =
+  let post, sent, answer = recording () in
+  answer := (fun body ->
+    match method_of body with
+    | "server/discover" -> response
+        {|{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}}}|}
+    | "tools/list" -> response
+        {|{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","tools":[
+          {"name":"rows","inputSchema":{"type":"object"},"outputSchema":{"type":"array","items":{"type":"number"}},
+           "_meta":{"ui":{"resourceUri":"ui://metrics/plot","visibility":["model","app"]},"unrelated":"private"}},
+          {"name":"hidden","inputSchema":{"type":"object"},"_meta":{"ui":{"visibility":["app"]}}},
+          {"name":"ambiguous","inputSchema":{"type":"object"},"_meta":{"ui":{"visibility":["model"],"visibility":["app"]}}},
+          {"name":"broken","inputSchema":{"type":"object"},"outputSchema":null}
+        ]}}|}
+    | "tools/call" -> response
+        (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"resultType":"complete","content":[],
+           "structuredContent":[0,1],"_meta":{"ui":{"resourceUri":"ui://other/override"}}}}|} (request_id body))
+    | _ -> response "{}");
+  let get = function Ok x -> x | Error e -> Alcotest.fail (Mcp_client.error_to_string e) in
+  let client = get (Mcp_client.connect ~post ~url:"https://mcp.example.com" ~access_token:"fixture" ()) in
+  let tool = match get (Mcp_client.list_tools ~post client) with
+    | [tool] -> tool | _ -> Alcotest.fail "invalid model catalog" in
+  check str "only explicitly model-visible tool" "rows" tool.name;
+  check (Alcotest.option str) "app declaration" (Some "ui://metrics/plot") tool.output.app_resource;
+  check (Alcotest.option str) "schema" (Some {|{"type":"array","items":{"type":"number"}}|})
+    (Option.map Yojson.Safe.to_string tool.output.schema);
+  let saved = `Assoc (Mcp_output_contract.fields tool.output) in
+  check Alcotest.bool "catalog round trip" true (Mcp_output_contract.of_tool saved = Some tool.output);
+  check Alcotest.bool "drop unrelated metadata" true (Yojson.Safe.Util.(saved |> member "_meta" |> member "unrelated") = `Null);
+  let call name = Mcp_client.call_tool ~post client ~name ~arguments:(`Assoc []) in
+  let result = get (call "rows") in
+  check Alcotest.bool "result cannot replace its catalog declaration" true (result.contract = tool.output);
+  let count = List.length !sent in
+  (match call "hidden" with
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
+   | _ -> Alcotest.fail "app-only tool was callable");
+  check Alcotest.int "no second tool send" count (List.length !sent)
+
 let test_modern_schema_headers_and_invalid_tools () =
   let post, sent, answer = recording () in
   answer := (fun body ->
@@ -1049,6 +1087,8 @@ let () =
             test_response_id_must_match_the_request;
           Alcotest.test_case "timed-out call id is not reused" `Quick
             test_timed_out_call_id_is_not_reused;
+          Alcotest.test_case "remote output schema and model-visible app reference" `Quick
+            test_remote_output_contract;
           Alcotest.test_case "modern schema headers and invalid tools" `Quick
             test_modern_schema_headers_and_invalid_tools;
           Alcotest.test_case "modern result type and object schema" `Quick

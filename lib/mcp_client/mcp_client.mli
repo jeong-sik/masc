@@ -18,6 +18,7 @@ type tool = {
   name : string;
   description : string;
   input_schema : Yojson.Safe.t;
+  output : Mcp_output_contract.t;
   read_only : bool option;
       (** The server's own [annotations.readOnlyHint]. This is descriptive
           metadata, not independent authority for an external call or retry. *)
@@ -32,6 +33,9 @@ type tool_result = {
       (** The content blocks joined. A block that is not text is named by its
           type rather than dropped, so a model is not shown a shorter answer
           than the one that arrived. *)
+  contract : Mcp_output_contract.t;
+      (** From the catalog used for this invocation, never result metadata.
+          A direct legacy call with no discovery has no declaration. *)
   content : Yojson.Safe.t;  (** the blocks as they came, nothing removed *)
   structured_content : Yojson.Safe.t option;
       (** The server's [structuredContent], if supplied. Its JSON value can

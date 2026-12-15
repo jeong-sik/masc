@@ -174,6 +174,7 @@ let tool_to_json (tool : Mcp_client.tool) =
      ; "description", `String tool.Mcp_client.description
      ; "input_schema", tool.Mcp_client.input_schema
      ]
+     @ Mcp_output_contract.fields tool.output
      @
      (* Written only when the server said something. An absent key and a
         [false] are different facts and the approval policy treats them the
@@ -197,7 +198,8 @@ let tool_of_json json =
       | Some (`Bool value) -> Some value
       | Some _ | None -> None
     in
-    Some { Mcp_client.name; description; input_schema; read_only }
+    Option.map (fun output -> { Mcp_client.name; description; input_schema; output; read_only })
+      (Mcp_output_contract.of_tool json)
   | _ -> None
 ;;
 

@@ -43,6 +43,7 @@ let offered names =
         List.map
           (fun name ->
              { Mcp_client.name
+             ; output = Mcp_output_contract.empty
              ; description = "Does one thing for Atlassian."
              ; input_schema = `Assoc [ "type", `String "object" ]
              ; read_only = Some true

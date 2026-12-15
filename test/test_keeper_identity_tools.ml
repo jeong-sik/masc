@@ -46,7 +46,7 @@ let temp_base () =
 
 let tool ?read_only name =
   {
-    Mcp_client.name;
+    Mcp_client.name; output = Mcp_output_contract.empty;
     read_only;
     description = "does " ^ name;
     input_schema =
@@ -417,7 +417,7 @@ let test_a_schema_that_cannot_be_projected_is_reported () =
      an operator ends up reading code to find out what happened. *)
   let base_path = temp_base () in
   let bad =
-    { Mcp_client.name = "weird"; description = ""; read_only = None;
+    { Mcp_client.name = "weird"; output = Mcp_output_contract.empty; description = ""; read_only = None;
       input_schema = `String "not a schema" }
   in
   write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool "fine"; bad ];
@@ -696,7 +696,7 @@ let drifting_transport () =
           Mcp_transport_protocol.default_protocol_version
       else if String.length body > 0 && Str.string_match (Str.regexp ".*tools/list") body 0
       then
-        {|{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"getJiraIssue","description":"does getJiraIssue"},{"name":"searchIssues","description":"does searchIssues"}]}}|}
+        {|{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"getJiraIssue","description":"does getJiraIssue"},{"name":"searchIssues","description":"does searchIssues","outputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://issues/summary"}}}]}}|}
       else (
         incr calls;
         if !calls = 1
@@ -744,9 +744,11 @@ let test_a_still_advertised_tool_is_not_retried () =
          ~provider_id:"atlassian"
      with
      | Ok (Some catalog) ->
-       check Alcotest.bool "the gained tool is now on disk" true
+       check Alcotest.bool "the gained tool and its output declaration are on disk" true
          (List.exists
-            (fun (t : Mcp_client.tool) -> String.equal t.Mcp_client.name "searchIssues")
+            (fun (t : Mcp_client.tool) -> String.equal t.Mcp_client.name "searchIssues"
+              && t.output.schema = Some (`Assoc ["type", `String "object"])
+              && t.output.app_resource = Some "ui://issues/summary")
             catalog.Identity_tools.tools);
        check Alcotest.bool "and the catalog time moved off the fixture" true
          (catalog.Identity_tools.discovered_at > 1786000000.0)
@@ -1866,7 +1868,7 @@ let test_images_survive_only_successful_projection () =
                      ; "mimeType", `String "image/png" ] in
   let project ~is_error ~accepts_image_input content =
     let reply : Mcp_client.tool_result =
-      { is_error; text = ""; content = `List content; structured_content = None } in
+      { is_error; text = ""; content = `List content; contract = Mcp_output_contract.empty; structured_content = None } in
     Identity_tools.tool_result_of_call ~base_path:(temp_base ())
       ~retain_artifacts:ignore ~accepts_image_input
       ~inline_ceiling_bytes:Common.max_tool_result_wire_bytes (Ok reply)
@@ -1886,7 +1888,7 @@ let test_images_survive_only_successful_projection () =
 
 let test_tool_error_does_not_authorize_retry () =
   let result : Mcp_client.tool_result =
-    { is_error = true; text = "provider failed"; content = `List []; structured_content = None }
+    { is_error = true; text = "provider failed"; content = `List []; contract = Mcp_output_contract.empty; structured_content = None }
   in
   match small_answer_view (Ok result) with
   | Error error ->

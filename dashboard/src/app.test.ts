@@ -92,7 +92,8 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(container.querySelector('.copilot-dock')).toBeNull()
   })
 
-  it.each(['/infra/sandboxes', '/keepers?view=connectors'])('blocks a worker on %s without fetching protected data', async path => {
+  const timelineSetup = '/keepers?view=connectors&setup=add'
+  it.each(['/infra/sandboxes', timelineSetup])('blocks a worker on %s without fetching protected data', async path => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
@@ -153,7 +154,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(container.querySelector('[data-testid="route-gate-admin-only"]')).not.toBeNull()
     })
     const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
-    if (path === '/keepers?view=connectors') {
+    if (path === timelineSetup) {
       const gate = container.querySelector('[data-testid="route-gate-admin-only"]')
       expect(gate?.textContent).toContain('커넥터 타임라인')
       expect(calledUrls.some(url => url.includes('/tool-calls') || url.includes('/tool-result'))).toBe(false)

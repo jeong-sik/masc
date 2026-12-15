@@ -130,6 +130,7 @@ type module_addr =
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
   | Mod_utility of slug
+  | Mod_walk of slug
 
 let len_prefix s = Printf.sprintf "%d:%s" (String.length s) s
 
@@ -167,6 +168,7 @@ let module_addr_to_string = function
       Printf.sprintf "addon:%s/%s" run_id installation_id
   | Mod_tool name -> "tool:" ^ name
   | Mod_utility id -> "utility:" ^ id
+  | Mod_walk id -> "walk:" ^ id
 
 let module_addr_sort_key = function
   | Mod_keeper name -> "01:" ^ len_prefix name
@@ -183,6 +185,7 @@ let module_addr_sort_key = function
       "10:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
   | Mod_tool name -> "11:" ^ len_prefix name
   | Mod_utility id -> "14:" ^ len_prefix id
+  | Mod_walk id -> "15:" ^ len_prefix id
 
 let compare_module_addr a b =
   String.compare (module_addr_sort_key a) (module_addr_sort_key b)
@@ -192,7 +195,8 @@ let equal_module_addr a b = Int.equal (compare_module_addr a b) 0
 let schedule_id_of_module_addr = function
   | Mod_schedule id -> Some id
   | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
-  | Mod_fusion _ | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _ ->
+  | Mod_fusion _ | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _
+  | Mod_walk _ ->
       None
 
 let parse_module_addr raw =
@@ -245,6 +249,10 @@ let parse_module_addr raw =
       Result.map_error
         (fun e -> "invalid utility id: " ^ e)
         (Result.map (fun s -> Mod_utility s) (validate_slug uid))
+  | Some ("walk", wid) ->
+      Result.map_error
+        (fun e -> "invalid walk id: " ^ e)
+        (Result.map (fun s -> Mod_walk s) (validate_slug wid))
   | Some ("domain", src) -> (
       match src with
       | "goals" -> Ok (Mod_goal All_goals)
@@ -266,7 +274,9 @@ type cycle_boundary =
 
 let cycle_boundary_of_addr = function
   | Mod_keeper _ | Mod_group _ -> Turn_bearing
-  | Mod_addon _ | Mod_fusion _ -> Turnless_async
+  (* A walk borrows a Keeper's runtime for one sessionless run: no Keeper
+     turn stands on it, as on a Fusion deliberation. *)
+  | Mod_addon _ | Mod_fusion _ | Mod_walk _ -> Turnless_async
   | Mod_utility _
   | Mod_goal _
   | Mod_tasks
@@ -277,7 +287,8 @@ let cycle_boundary_of_addr = function
       Combinational_zero_delay
 
 let is_output_only_addr = function
-  | Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _ | Mod_utility _ ->
+  | Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _ | Mod_utility _
+  | Mod_walk _ ->
       false
   | Mod_goal _
   | Mod_tasks
@@ -329,6 +340,9 @@ type out_port =
   | Out_tool_failed
   | Out_utility_fire
   | Out_switch_branch of string
+  | Out_walk_answered
+  | Out_walk_blocked
+  | Out_walk_failed
 
 let out_port_to_string = function
   | Out_all -> "all"
@@ -367,6 +381,9 @@ let out_port_to_string = function
   | Out_tool_failed -> "failed"
   | Out_utility_fire -> "fire"
   | Out_switch_branch br -> "branch:" ^ br
+  | Out_walk_answered -> "answered"
+  | Out_walk_blocked -> "blocked"
+  | Out_walk_failed -> "failed"
 
 let out_port_sort_key = function
   | Out_all -> "01"
@@ -405,6 +422,9 @@ let out_port_sort_key = function
   | Out_approval_requested -> "40"
   | Out_approval_approved -> "41"
   | Out_approval_rejected -> "42"
+  | Out_walk_answered -> "43"
+  | Out_walk_blocked -> "44"
+  | Out_walk_failed -> "45"
 
 let compare_out_port a b =
   String.compare (out_port_sort_key a) (out_port_sort_key b)
@@ -505,6 +525,9 @@ let produced_ref_kinds = function
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
+  (* No ref yet: the walk answer store piece adds the answer's ref kind with
+     its producer (RFC a-patch-cable-runs-a-named-keeper-walk §3.5). *)
+  | Out_walk_answered | Out_walk_blocked | Out_walk_failed -> []
 
 type payload_ref = {
   kind : payload_ref_kind;
@@ -532,6 +555,7 @@ type in_port =
   | In_addon_refresh
   | In_addon_act of string
   | In_utility_trigger
+  | In_walk_run
 
 let in_port_to_string = function
   | In_keeper_inbox -> "inbox"
@@ -543,6 +567,7 @@ let in_port_to_string = function
   | In_addon_refresh -> "refresh"
   | In_addon_act id -> "act:" ^ id
   | In_utility_trigger -> "trigger"
+  | In_walk_run -> "run"
 
 let in_port_sort_key = function
   | In_keeper_inbox -> "01"
@@ -554,6 +579,7 @@ let in_port_sort_key = function
   | In_addon_refresh -> "07"
   | In_addon_act id -> "08:" ^ len_prefix id
   | In_utility_trigger -> "10"
+  | In_walk_run -> "11"
 
 let compare_in_port a b =
   String.compare (in_port_sort_key a) (in_port_sort_key b)
@@ -561,7 +587,10 @@ let compare_in_port a b =
 let equal_in_port a b = Int.equal (compare_in_port a b) 0
 
 let requires_operator_authority_in_port = function
-  | In_addon_act _ | In_fusion_deliberate -> true
+  (* A walk runs a Keeper's persona and runtime on the event, as an add-on
+     action or a deliberation acts on it (RFC
+     a-patch-cable-runs-a-named-keeper-walk §3.10). *)
+  | In_addon_act _ | In_fusion_deliberate | In_walk_run -> true
   | In_keeper_inbox
   | In_group_dispatch_one
   | In_group_route_owner
@@ -573,7 +602,8 @@ let requires_operator_authority_in_port = function
 
 let required_refs_of_in_port = function
   | In_group_route_owner -> Req_all_of [ Task_ref ]
-  | In_fusion_deliberate -> Req_at_least_one_of all_payload_ref_kinds
+  (* A walk reads the record its event points at, as a deliberation does. *)
+  | In_fusion_deliberate | In_walk_run -> Req_at_least_one_of all_payload_ref_kinds
   | In_keeper_inbox
   | In_group_dispatch_one
   | In_group_broadcast
@@ -771,6 +801,16 @@ let parse_out_port_for_owner owner port_raw =
                 (Printf.sprintf
                    "utility does not expose out.%s (expected fire or branch:<name>)"
                    port_raw))
+    | Mod_walk _ -> (
+        match port_raw with
+        | "answered" -> Ok Out_walk_answered
+        | "blocked" -> Ok Out_walk_blocked
+        | "failed" -> Ok Out_walk_failed
+        | other ->
+            Error
+              (Printf.sprintf
+                 "walk only exposes out.answered, out.blocked and out.failed, got out.%s"
+                 other))
 
 let parse_in_port_for_target target port_raw =
   if is_blank port_raw then
@@ -826,6 +866,11 @@ let parse_in_port_for_target target port_raw =
           Error
             (Printf.sprintf "utility only exposes in.trigger, got in.%s"
                port_raw))
+    | Mod_walk _ -> (
+        match port_raw with
+        | "run" -> Ok In_walk_run
+        | other ->
+            Error (Printf.sprintf "walk only exposes in.run, got in.%s" other))
     | ( Mod_goal _
       | Mod_tasks
       | Mod_verifier
@@ -869,6 +914,7 @@ type jack_error =
   | Invalid_quorum of { required : int }
   | Undeclared_utility of { utility_id : string }
   | Undeclared_switch_branch of { utility_id : string; branch : string }
+  | Undeclared_walk of { walk_id : string }
   | Disjoint_payload_refs of {
       out_jack : string;
       in_jack : string;
@@ -888,6 +934,8 @@ let jack_error_to_string = function
       Printf.sprintf "undeclared utility '%s'" utility_id
   | Undeclared_switch_branch { utility_id; branch } ->
       Printf.sprintf "utility '%s' has no switch branch '%s'" utility_id branch
+  | Undeclared_walk { walk_id } ->
+      Printf.sprintf "undeclared walk '%s'" walk_id
   | Disjoint_payload_refs { out_jack; in_jack; detail } ->
       Printf.sprintf "disjoint payload refs for %s -> %s: %s" out_jack in_jack
         detail
@@ -939,7 +987,8 @@ let validate_addr_idents = function
   | Mod_fusion _
   | Mod_board All_boards
   | Mod_board (Sub_board _)
-  | Mod_utility _ ->
+  | Mod_utility _
+  | Mod_walk _ ->
       []
 
 let find_utility utilities uid =
@@ -949,7 +998,12 @@ let find_utility utilities uid =
 let incompat addr detail =
   [ Incompatible_module_port { module_addr = module_addr_to_string addr; detail } ]
 
-let validate_out_jack ?utilities (j : out_jack) =
+(* A walk resolves only in the patch that declares it ([[walks]]). *)
+let undeclared_walk walks wid =
+  if List.exists (equal_slug wid) walks then []
+  else [ Undeclared_walk { walk_id = wid } ]
+
+let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
   let addr_errs = validate_addr_idents j.owner in
   let port_s = out_port_to_string j.port in
   let port_errs =
@@ -992,7 +1046,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "keeper does not expose out.%s" port_s))
     | Mod_group _ -> (
         match j.port with
@@ -1032,7 +1089,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "group does not expose out.%s" port_s))
     | Mod_goal _ -> (
         match j.port with
@@ -1072,7 +1132,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "goal does not expose out.%s" port_s))
     | Mod_tasks -> (
         match j.port with
@@ -1112,7 +1175,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner
               (Printf.sprintf "domain:tasks does not expose out.%s" port_s))
     | Mod_verifier -> (
@@ -1150,7 +1216,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner
               (Printf.sprintf "domain:verifier does not expose out.%s" port_s))
     | Mod_fusion _ -> (
@@ -1188,7 +1257,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "fusion does not expose out.%s" port_s))
     | Mod_board _ -> (
         match j.port with
@@ -1228,7 +1300,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "board does not expose out.%s" port_s))
     | Mod_schedule _ -> (
         match j.port with
@@ -1266,7 +1341,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "schedule does not expose out.%s" port_s))
     | Mod_addon _ -> (
         match j.port with
@@ -1323,7 +1401,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "addon does not expose out.%s" port_s))
     | Mod_tool _ -> (
         match j.port with
@@ -1359,7 +1440,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_walk_answered
+        | Out_walk_blocked
+        | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "tool does not expose out.%s" port_s))
     | Mod_utility uid -> (
         match utilities with
@@ -1401,7 +1485,10 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_addon_action_completed _
             | Out_tool_called
             | Out_tool_succeeded
-            | Out_tool_failed ->
+            | Out_tool_failed
+            | Out_walk_answered
+            | Out_walk_blocked
+            | Out_walk_failed ->
                 incompat j.owner
                   (Printf.sprintf "utility does not expose out.%s" port_s))
         | Some decls -> (
@@ -1444,7 +1531,10 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_tool_called
                 | Out_tool_succeeded
                 | Out_tool_failed
-                | Out_switch_branch _ ->
+                | Out_switch_branch _
+                | Out_walk_answered
+                | Out_walk_blocked
+                | Out_walk_failed ->
                     incompat j.owner
                       (Printf.sprintf
                          "gate utility '%s' only exposes out.fire, got out.%s"
@@ -1495,17 +1585,64 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_tool_called
                 | Out_tool_succeeded
                 | Out_tool_failed
-                | Out_utility_fire ->
+                | Out_utility_fire
+                | Out_walk_answered
+                | Out_walk_blocked
+                | Out_walk_failed ->
                     incompat j.owner
                       (Printf.sprintf
                          "switch utility '%s' only exposes out.branch:<name>, got out.%s"
                          uid port_s))))
+    | Mod_walk wid ->
+        (match j.port with
+        | Out_walk_answered | Out_walk_blocked | Out_walk_failed -> []
+        | Out_all
+        | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
+        | Out_task_submitted
+        | Out_task_created
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_group_all_idle
+        | Out_goal_phase_changed
+        | Out_goal_executing
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf
+                 "walk only exposes out.answered, out.blocked and out.failed, got out.%s"
+                 port_s))
+        @ undeclared_walk walks wid
   in
   match addr_errs @ port_errs with
   | [] -> Ok ()
   | errs -> Error errs
 
-let validate_in_jack ?utilities (j : in_jack) =
+let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
   let addr_errs = validate_addr_idents j.target in
   let port_s = in_port_to_string j.port in
   let port_errs =
@@ -1520,7 +1657,8 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_fusion_deliberate
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_trigger ->
+        | In_utility_trigger
+        | In_walk_run ->
             incompat j.target
               (Printf.sprintf "keeper only exposes in.inbox, got in.%s" port_s))
     | Mod_group _ -> (
@@ -1533,7 +1671,8 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_fusion_deliberate
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_trigger ->
+        | In_utility_trigger
+        | In_walk_run ->
             incompat j.target
               (Printf.sprintf "group does not expose in.%s" port_s))
     | Mod_fusion _ -> (
@@ -1546,7 +1685,8 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_group_quorum _
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_trigger ->
+        | In_utility_trigger
+        | In_walk_run ->
             incompat j.target
               (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
                  port_s))
@@ -1561,7 +1701,8 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_group_broadcast
         | In_group_quorum _
         | In_fusion_deliberate
-        | In_utility_trigger ->
+        | In_utility_trigger
+        | In_walk_run ->
             incompat j.target
               (Printf.sprintf
                  "addon only exposes in.refresh and in.act:<action_id>, got in.%s"
@@ -1578,7 +1719,8 @@ let validate_in_jack ?utilities (j : in_jack) =
             | In_group_quorum _
             | In_fusion_deliberate
             | In_addon_refresh
-            | In_addon_act _ ->
+            | In_addon_act _
+            | In_walk_run ->
                 incompat j.target
                   (Printf.sprintf "utility does not expose in.%s" port_s))
         | Some decls -> (
@@ -1594,11 +1736,27 @@ let validate_in_jack ?utilities (j : in_jack) =
                 | In_group_quorum _
                 | In_fusion_deliberate
                 | In_addon_refresh
-                | In_addon_act _ ->
+                | In_addon_act _
+                | In_walk_run ->
                     incompat j.target
                       (Printf.sprintf
                          "gate/switch utility '%s' only exposes in.trigger, got in.%s"
                          uid port_s))))
+    | Mod_walk wid ->
+        (match j.port with
+        | In_walk_run -> []
+        | In_keeper_inbox
+        | In_group_dispatch_one
+        | In_group_route_owner
+        | In_group_broadcast
+        | In_group_quorum _
+        | In_fusion_deliberate
+        | In_addon_refresh
+        | In_addon_act _
+        | In_utility_trigger ->
+            incompat j.target
+              (Printf.sprintf "walk only exposes in.run, got in.%s" port_s))
+        @ undeclared_walk walks wid
     | Mod_goal _
     | Mod_tasks
     | Mod_verifier
@@ -1623,12 +1781,14 @@ let is_keeper_inbox (jack : in_jack) =
   match jack.target with
   | Mod_keeper _ -> equal_in_port jack.port In_keeper_inbox
   | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
-  | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false
+  | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _
+  | Mod_walk _ -> false
 
 let addon_installation_id = function
   | Mod_addon { installation_id; _ } -> Some installation_id
   | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
-  | Mod_board _ | Mod_schedule _ | Mod_keeper _ | Mod_tool _ | Mod_utility _ -> None
+  | Mod_board _ | Mod_schedule _ | Mod_keeper _ | Mod_tool _ | Mod_utility _
+  | Mod_walk _ -> None
 
 let allows_steer (source : out_jack) (destination : in_jack) =
   match source.port with
@@ -1643,7 +1803,8 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_fusion_settled | Out_fusion_degraded | Out_board_post_published
   | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
   | Out_addon_action_completed _ | Out_tool_called | Out_tool_succeeded
-  | Out_tool_failed | Out_utility_fire | Out_switch_branch _ -> false
+  | Out_tool_failed | Out_utility_fire | Out_switch_branch _
+  | Out_walk_answered | Out_walk_blocked | Out_walk_failed -> false
 
 let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
   if requires_keeper_inbox from_jack && not (is_keeper_inbox to_jack) then
@@ -1695,6 +1856,7 @@ type turnless_node =
   | Turnless_utility of { patch_id : string; utility_id : slug }
   | Turnless_addon of { run_id : string; installation_id : string }
   | Turnless_fusion of slug
+  | Turnless_walk of { patch_id : string; walk_id : slug }
 
 let turnless_node_sort_key = function
   | Turnless_utility { patch_id; utility_id } ->
@@ -1702,6 +1864,8 @@ let turnless_node_sort_key = function
   | Turnless_addon { run_id; installation_id } ->
       "a:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
   | Turnless_fusion id -> "f:" ^ len_prefix id
+  | Turnless_walk { patch_id; walk_id } ->
+      "w:" ^ len_prefix patch_id ^ ":" ^ len_prefix walk_id
 
 let turnless_node_label ~multi_patch = function
   | Turnless_utility { patch_id; utility_id } ->
@@ -1712,6 +1876,11 @@ let turnless_node_label ~multi_patch = function
   | Turnless_addon { run_id; installation_id } ->
       Printf.sprintf "addon:%s/%s" run_id installation_id
   | Turnless_fusion id -> "fusion:" ^ id
+  | Turnless_walk { patch_id; walk_id } ->
+      if multi_patch && not (is_blank patch_id) then
+        Printf.sprintf "walk:%s/%s" patch_id walk_id
+      else
+        "walk:" ^ walk_id
 
 module Turnless_key = struct
   type t = turnless_node
@@ -1730,6 +1899,8 @@ let turnless_node_of_addr ~patch_id = function
   | Mod_addon { run_id; installation_id } ->
       Some (Turnless_addon { run_id; installation_id })
   | Mod_fusion id -> Some (Turnless_fusion id)
+  (* A walk address resolves only in the patch that declares it. *)
+  | Mod_walk wid -> Some (Turnless_walk { patch_id; walk_id = wid })
   | Mod_keeper _
   | Mod_group _
   | Mod_goal _
@@ -1814,7 +1985,7 @@ let cycle_error_to_string = function
   | Turnless_async_cycle { patch_ids; path } ->
       let ids_s = quoted_patch_ids patch_ids in
       Printf.sprintf
-        "turnless async cycle across patch(es) %s (add-ons and Fusions only, no Keeper turn on it): %s"
+        "turnless async cycle across patch(es) %s (add-ons, Fusions and walks only, no Keeper turn on it): %s"
         ids_s (String.concat " -> " path)
 
 type patch_edges = {
@@ -1934,7 +2105,7 @@ let validate_turnless_cycles entries =
           match u with
           | Turnless_utility _ ->
               Some (Combinational_utility_cycle { patch_ids = pids; path })
-          | Turnless_addon _ | Turnless_fusion _ ->
+          | Turnless_addon _ | Turnless_fusion _ | Turnless_walk _ ->
               Some (Turnless_async_cycle { patch_ids = pids; path }))
         else
           None
@@ -1957,7 +2128,7 @@ let validate_turnless_cycles entries =
         let has_async =
           List.exists
             (function
-              | Turnless_addon _ | Turnless_fusion _ -> true
+              | Turnless_addon _ | Turnless_fusion _ | Turnless_walk _ -> true
               | Turnless_utility _ -> false)
             witness
         in

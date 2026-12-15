@@ -37,6 +37,9 @@ type module_addr =
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
   | Mod_utility of slug
+  | Mod_walk of slug
+      (** A walk the patch declares in [[walks]]. Like a utility, the address
+          resolves only in the patch that declares it. *)
 
 val module_addr_to_string : module_addr -> string
 val parse_module_addr : string -> (module_addr, string) result
@@ -101,6 +104,9 @@ type out_port =
   | Out_tool_failed
   | Out_utility_fire
   | Out_switch_branch of string
+  | Out_walk_answered
+  | Out_walk_blocked
+  | Out_walk_failed
 
 val out_port_to_string : out_port -> string
 val equal_out_port : out_port -> out_port -> bool
@@ -147,6 +153,7 @@ type in_port =
   | In_addon_refresh
   | In_addon_act of string
   | In_utility_trigger
+  | In_walk_run
 
 val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool
@@ -191,6 +198,7 @@ type jack_error =
   | Invalid_quorum of { required : int }
   | Undeclared_utility of { utility_id : string }
   | Undeclared_switch_branch of { utility_id : string; branch : string }
+  | Undeclared_walk of { walk_id : string }
   | Disjoint_payload_refs of {
       out_jack : string;
       in_jack : string;
@@ -200,10 +208,20 @@ type jack_error =
 val jack_error_to_string : jack_error -> string
 
 val validate_out_jack :
-  ?utilities:(slug * utility_kind) list -> out_jack -> (unit, jack_error list) result
+  ?utilities:(slug * utility_kind) list ->
+  ?walks:slug list ->
+  out_jack ->
+  (unit, jack_error list) result
+(** [walks] lists the walks the patch declares; it defaults to none, so a
+    walk jack is refused with [Undeclared_walk] unless its walk is listed.
+    A walk jack on a port the walk does not expose is refused as well. *)
 
 val validate_in_jack :
-  ?utilities:(slug * utility_kind) list -> in_jack -> (unit, jack_error list) result
+  ?utilities:(slug * utility_kind) list ->
+  ?walks:slug list ->
+  in_jack ->
+  (unit, jack_error list) result
+(** [walks] as in {!validate_out_jack}. *)
 
 val requires_keeper_inbox : out_jack -> bool
 (** Both schedule outputs require a direct Keeper inbox. The running schedule
@@ -232,8 +250,8 @@ type patch_edges = {
 val validate_turnless_cycles : patch_edges list -> (unit, cycle_error list) result
 (** Deterministic Tarjan SCC turnless-cycle check across one or more enabled
     patches. Edges incident to {!Turn_bearing} modules ([Mod_keeper],
-    [Mod_group]) break cycles. [Mod_utility] nodes are scoped by
-    [(patch_id, slug)] while [Mod_addon] and [Mod_fusion] are shared globally
-    across patches. Each error names in [patch_ids] the patches whose cables
-    close the cycle; a utility belongs to one patch, so a combinational cycle
-    names one. *)
+    [Mod_group]) break cycles. [Mod_utility] and [Mod_walk] nodes are scoped
+    by [(patch_id, slug)] while [Mod_addon] and [Mod_fusion] are shared
+    globally across patches. Each error names in [patch_ids] the patches whose
+    cables close the cycle; a utility belongs to one patch, so a combinational
+    cycle names one. A cycle through a walk is a turnless async cycle. *)

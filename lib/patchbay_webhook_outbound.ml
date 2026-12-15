@@ -38,7 +38,7 @@ let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
     | FC.Mod_fusion preset -> Ok (FC.slug_to_string preset)
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
     | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
-    | FC.Mod_addon _ | FC.Mod_utility _ ->
+    | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ ->
         Error "the source is not a Fusion module" in
   let* pointer = match source.refs with
     | [r] when FC.equal_payload_ref_kind r.kind FC.Fusion_run_ref -> Ok r

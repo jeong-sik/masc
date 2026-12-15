@@ -5194,6 +5194,7 @@ enum PatchbayInPort {
   ADDON_REFRESH
   ADDON_ACT
   UTILITY_TRIGGER
+  WALK_RUN
 }
 
 enum PatchbayLaneArchetype {
@@ -5235,6 +5236,7 @@ enum PatchbayModuleKind {
   ADDON
   TOOL
   UTILITY
+  WALK
 }
 
 enum PatchbayModuleTemplate {
@@ -5299,6 +5301,9 @@ enum PatchbayOutPort {
   TOOL_FAILED
   UTILITY_FIRE
   SWITCH_BRANCH
+  WALK_ANSWERED
+  WALK_BLOCKED
+  WALK_FAILED
 }
 
 enum PatchbayPassageOutcome {

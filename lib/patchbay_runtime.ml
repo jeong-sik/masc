@@ -330,7 +330,8 @@ let group_of_jack (jack : Patchbay_first_class.in_jack) =
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
   | Patchbay_first_class.Mod_tool _
-  | Patchbay_first_class.Mod_utility _ ->
+  | Patchbay_first_class.Mod_utility _
+  | Patchbay_first_class.Mod_walk _ ->
       None
 
 (* Each group with whether a wake reaches each of its members now. *)
@@ -362,7 +363,8 @@ let routes_by_owner (patches : Patchbay_toml.patch_doc list) =
           | Patchbay_first_class.In_fusion_deliberate
           | Patchbay_first_class.In_addon_refresh
           | Patchbay_first_class.In_addon_act _
-          | Patchbay_first_class.In_utility_trigger ->
+          | Patchbay_first_class.In_utility_trigger
+          | Patchbay_first_class.In_walk_run ->
               false)
         patch.cables)
     patches

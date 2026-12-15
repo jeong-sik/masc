@@ -563,7 +563,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
         | Patchbay_first_class.In_fusion_deliberate
-        | Patchbay_first_class.In_utility_trigger ->
+        | Patchbay_first_class.In_utility_trigger
+        | Patchbay_first_class.In_walk_run ->
             [])
     | Patchbay_first_class.Mod_group gid -> (
         let members = find_roster rosters gid in
@@ -656,7 +657,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
         | Patchbay_first_class.In_fusion_deliberate
-        | Patchbay_first_class.In_utility_trigger ->
+        | Patchbay_first_class.In_utility_trigger
+        | Patchbay_first_class.In_walk_run ->
             [])
     | Patchbay_first_class.Mod_addon { run_id; installation_id } -> (
         match cable.to_jack.port with
@@ -704,7 +706,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_broadcast
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_fusion_deliberate
-        | Patchbay_first_class.In_utility_trigger ->
+        | Patchbay_first_class.In_utility_trigger
+        | Patchbay_first_class.In_walk_run ->
             [])
     | Patchbay_first_class.Mod_fusion preset -> (
         match cable.to_jack.port with
@@ -733,7 +736,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
-        | Patchbay_first_class.In_utility_trigger ->
+        | Patchbay_first_class.In_utility_trigger
+        | Patchbay_first_class.In_walk_run ->
             [])
     (* A Gate or a Switch delivers nothing itself. It passes the same event
        on to the cables that leave it in the same patch, each with its own
@@ -868,8 +872,14 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
-        | Patchbay_first_class.In_fusion_deliberate ->
+        | Patchbay_first_class.In_fusion_deliberate
+        | Patchbay_first_class.In_walk_run ->
             [])
+    (* Placeholder: a walk delivers nothing until the walk owner and its
+       receipt store land (RFC a-patch-cable-runs-a-named-keeper-walk §6
+       layer 1). No patch declares a walk yet, so [validate_in_jack] refuses
+       a cable into one. *)
+    | Patchbay_first_class.Mod_walk _ -> []
     (* Output-only modules: [validate_in_jack] refuses a cable into them. *)
     | Patchbay_first_class.Mod_goal _
     | Patchbay_first_class.Mod_tasks

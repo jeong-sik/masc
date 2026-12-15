@@ -864,10 +864,10 @@ let needs_operator_authority cables =
 let has_operator_authority_cable (doc : patch_doc) =
   needs_operator_authority doc.cables
 
-let operator_cable_ports = "in.act:<action_id> or in.deliberate"
+let operator_cable_ports = "in.act:<action_id>, in.deliberate or in.run"
 
-(* A card placed by [patch].mounted or [[bays]] for a utility the patch does
-   not declare has no kind to draw and no jacks to wire. *)
+(* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
+   patch does not declare has no kind to draw and no jacks to wire. *)
 let utility_slug_of_addr = function
   | Patchbay_first_class.Mod_utility slug -> Some slug
   | Patchbay_first_class.Mod_keeper _
@@ -879,44 +879,81 @@ let utility_slug_of_addr = function
   | Patchbay_first_class.Mod_board _
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
-  | Patchbay_first_class.Mod_tool _ ->
+  | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_walk _ ->
       None
 
-let check_placed_utilities ~utilities ~mounted
+let walk_slug_of_addr = function
+  | Patchbay_first_class.Mod_walk slug -> Some slug
+  | Patchbay_first_class.Mod_keeper _
+  | Patchbay_first_class.Mod_group _
+  | Patchbay_first_class.Mod_goal _
+  | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier
+  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_board _
+  | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_addon _
+  | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_utility _ ->
+      None
+
+(* The first slug [slug_of_addr] reads from a placed card that [declared]
+   does not name, with the place that holds the card. *)
+let first_undeclared_placement ~slug_of_addr ~declared ~mounted
     ~(bays : Patchbay_bay_layout.bay_pin list) =
+  let undeclared_in addrs =
+    List.find_opt
+      (fun slug -> not (declared slug))
+      (List.filter_map slug_of_addr addrs)
+  in
+  match undeclared_in mounted with
+  | Some slug -> Some ("[patch].mounted", slug)
+  | None ->
+      List.find_map
+        (fun (bay : Patchbay_bay_layout.bay_pin) ->
+          Option.map
+            (fun slug ->
+              ( Printf.sprintf "[[bays]] '%s'"
+                  (Patchbay_first_class.slug_to_string bay.id),
+                slug ))
+            (undeclared_in bay.modules))
+        bays
+
+let check_placed_utilities ~utilities ~mounted ~bays =
   let declared slug =
     List.exists
       (fun (id, _) -> Patchbay_first_class.equal_slug id slug)
       utilities
   in
-  let undeclared_in addrs =
-    List.find_opt
-      (fun slug -> not (declared slug))
-      (List.filter_map utility_slug_of_addr addrs)
-  in
-  let refuse ~where slug =
-    Error
-      (Invalid_schema
-         (Printf.sprintf "%s places utility:%s, which [[utilities]] does not declare"
-            where
-            (Patchbay_first_class.slug_to_string slug)))
-  in
-  match undeclared_in mounted with
-  | Some slug -> refuse ~where:"[patch].mounted" slug
-  | None -> (
-      match
-        List.find_map
-          (fun (bay : Patchbay_bay_layout.bay_pin) ->
-            Option.map (fun slug -> (bay, slug)) (undeclared_in bay.modules))
-          bays
-      with
-      | None -> Ok ()
-      | Some (bay, slug) ->
-          refuse
-            ~where:
-              (Printf.sprintf "[[bays]] '%s'"
-                 (Patchbay_first_class.slug_to_string bay.id))
-            slug)
+  match
+    first_undeclared_placement ~slug_of_addr:utility_slug_of_addr ~declared
+      ~mounted ~bays
+  with
+  | None -> Ok ()
+  | Some (where, slug) ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "%s places utility:%s, which [[utilities]] does not declare"
+              where
+              (Patchbay_first_class.slug_to_string slug)))
+
+(* No patch declares a walk until [[walks]] lands (RFC
+   a-patch-cable-runs-a-named-keeper-walk §6 layer 1), so every placed walk
+   card is refused. *)
+let check_placed_walks ~mounted ~bays =
+  match
+    first_undeclared_placement ~slug_of_addr:walk_slug_of_addr
+      ~declared:(fun (_ : Patchbay_first_class.slug) -> false)
+      ~mounted ~bays
+  with
+  | None -> Ok ()
+  | Some (where, slug) ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "%s places walk:%s, which [[walks]] does not declare"
+              where
+              (Patchbay_first_class.slug_to_string slug)))
 
 let parse_toml ~id content =
   match validate_patch_id id with
@@ -954,8 +991,9 @@ let parse_toml ~id content =
                     else
                       match
                         Result.bind (check_placed_utilities ~utilities ~mounted ~bays) (fun () ->
+                          Result.bind (check_placed_walks ~mounted ~bays) (fun () ->
                             Result.map_error (fun msg -> Invalid_schema msg)
-                              (Patchbay_fusion_wiring.check ~utilities ~cables))
+                              (Patchbay_fusion_wiring.check ~utilities ~cables)))
                       with
                       | Error _ as err -> err
                       | Ok () -> (
@@ -1575,7 +1613,8 @@ let cable_source_has_runtime_source ~utilities ~utility_specs
   | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
   | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
-  | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _ ->
+  | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_walk _ ->
       true
 
 let validate_produced_cables (doc : patch_doc) =

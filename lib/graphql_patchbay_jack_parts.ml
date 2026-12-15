@@ -14,6 +14,7 @@ type module_kind =
   | Module_addon
   | Module_tool
   | Module_utility
+  | Module_walk
 [@@deriving enumerate]
 
 let module_kind_name = function
@@ -28,6 +29,7 @@ let module_kind_name = function
   | Module_addon -> "ADDON"
   | Module_tool -> "TOOL"
   | Module_utility -> "UTILITY"
+  | Module_walk -> "WALK"
 
 let module_kind_of_addr : FC.module_addr -> module_kind = function
   | FC.Mod_keeper _ -> Module_keeper
@@ -41,10 +43,12 @@ let module_kind_of_addr : FC.module_addr -> module_kind = function
   | FC.Mod_addon _ -> Module_addon
   | FC.Mod_tool _ -> Module_tool
   | FC.Mod_utility _ -> Module_utility
+  | FC.Mod_walk _ -> Module_walk
 
 let module_name : FC.module_addr -> string option = function
   | FC.Mod_keeper name -> Some name
-  | FC.Mod_group slug | FC.Mod_fusion slug | FC.Mod_utility slug ->
+  | FC.Mod_group slug | FC.Mod_fusion slug | FC.Mod_utility slug
+  | FC.Mod_walk slug ->
       Some (FC.slug_to_string slug)
   | FC.Mod_goal (FC.Specific_goal goal_id) -> Some goal_id
   | FC.Mod_goal FC.All_goals -> None
@@ -59,7 +63,7 @@ let addon_ids : FC.module_addr -> (string * string) option = function
   | FC.Mod_addon { run_id; installation_id } -> Some (run_id, installation_id)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-  | FC.Mod_tool _ | FC.Mod_utility _ ->
+  | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
 type out_port_kind =
@@ -99,6 +103,9 @@ type out_port_kind =
   | Out_tool_failed
   | Out_utility_fire
   | Out_switch_branch
+  | Out_walk_answered
+  | Out_walk_blocked
+  | Out_walk_failed
 [@@deriving enumerate]
 
 let out_port_kind_name = function
@@ -138,6 +145,9 @@ let out_port_kind_name = function
   | Out_tool_failed -> "TOOL_FAILED"
   | Out_utility_fire -> "UTILITY_FIRE"
   | Out_switch_branch -> "SWITCH_BRANCH"
+  | Out_walk_answered -> "WALK_ANSWERED"
+  | Out_walk_blocked -> "WALK_BLOCKED"
+  | Out_walk_failed -> "WALK_FAILED"
 
 let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_all -> Out_all
@@ -176,6 +186,9 @@ let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_tool_failed -> Out_tool_failed
   | FC.Out_utility_fire -> Out_utility_fire
   | FC.Out_switch_branch _ -> Out_switch_branch
+  | FC.Out_walk_answered -> Out_walk_answered
+  | FC.Out_walk_blocked -> Out_walk_blocked
+  | FC.Out_walk_failed -> Out_walk_failed
 
 let out_port_argument : FC.out_port -> string option = function
   | FC.Out_addon_output output_id -> Some output_id
@@ -195,7 +208,8 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_fusion_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called
-  | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire ->
+  | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
+  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       None
 
 type in_port_kind =
@@ -208,6 +222,7 @@ type in_port_kind =
   | In_addon_refresh
   | In_addon_act
   | In_utility_trigger
+  | In_walk_run
 [@@deriving enumerate]
 
 let in_port_kind_name = function
@@ -220,6 +235,7 @@ let in_port_kind_name = function
   | In_addon_refresh -> "ADDON_REFRESH"
   | In_addon_act -> "ADDON_ACT"
   | In_utility_trigger -> "UTILITY_TRIGGER"
+  | In_walk_run -> "WALK_RUN"
 
 let in_port_kind : FC.in_port -> in_port_kind = function
   | FC.In_keeper_inbox -> In_keeper_inbox
@@ -231,19 +247,20 @@ let in_port_kind : FC.in_port -> in_port_kind = function
   | FC.In_addon_refresh -> In_addon_refresh
   | FC.In_addon_act _ -> In_addon_act
   | FC.In_utility_trigger -> In_utility_trigger
+  | FC.In_walk_run -> In_walk_run
 
 let in_port_argument : FC.in_port -> string option = function
   | FC.In_addon_act action_id -> Some action_id
   | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
   | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
-  | FC.In_addon_refresh | FC.In_utility_trigger ->
+  | FC.In_addon_refresh | FC.In_utility_trigger | FC.In_walk_run ->
       None
 
 let in_port_quorum : FC.in_port -> int option = function
   | FC.In_group_quorum required -> Some required
   | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
   | FC.In_group_broadcast | FC.In_fusion_deliberate | FC.In_addon_refresh
-  | FC.In_addon_act _ | FC.In_utility_trigger ->
+  | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run ->
       None
 
 type 'ctx types = {

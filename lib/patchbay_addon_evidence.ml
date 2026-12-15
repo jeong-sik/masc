@@ -234,7 +234,7 @@ let subject_of (event : S.trigger_envelope) =
           Committed_output { run_id; installation_id; output_id }
       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_tool _ | FC.Mod_utility _ ->
+      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
           Other_event)
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
   | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _

@@ -27,7 +27,7 @@ let source ({ owner; port } : FC.out_jack) =
       | FC.Mod_addon _ -> Addon_any
       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
-      | FC.Mod_utility _ ->
+      | FC.Mod_utility _ | FC.Mod_walk _ ->
           Observer)
   | FC.Out_turn_closed | FC.Out_approval_requested
   | FC.Out_approval_approved | FC.Out_approval_rejected
@@ -41,6 +41,11 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_fusion_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed ->
+      Observer
+  (* Asked as a producer's jack, which [Patchbay_producer.produces] refuses:
+     no walk owner rings it yet (RFC a-patch-cable-runs-a-named-keeper-walk
+     §6 layer 1). *)
+  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       Observer
 
 type place =
@@ -67,7 +72,7 @@ let installed_named ~installed (owner : FC.module_addr) =
         installed
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
-  | FC.Mod_utility _ ->
+  | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
 let declares ~installed (jack : FC.out_jack) wanted =
@@ -96,7 +101,7 @@ let acts_asked_by (patch : Patchbay_toml.patch_doc) =
         | FC.In_keeper_inbox | FC.In_group_dispatch_one
         | FC.In_group_route_owner | FC.In_group_broadcast
         | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
-        | FC.In_utility_trigger ->
+        | FC.In_utility_trigger | FC.In_walk_run ->
             None)
       patch.cables
 
@@ -150,7 +155,8 @@ let utility_id_of (addr : FC.module_addr) =
   match addr with
   | FC.Mod_utility utility_id -> Some (FC.slug_to_string utility_id)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ ->
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
+  | FC.Mod_walk _ ->
       None
 
 (* The utilities of the patch that pass something on: the least answer,
@@ -208,7 +214,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
         | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
         | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
         | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
-        | FC.In_addon_refresh | FC.In_addon_act _ -> ());
+        | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_walk_run -> ());
         if not (Hashtbl.mem fired utility_id) && passes_something utility_id spec then begin
           Hashtbl.replace fired utility_id ();
           List.iter (fun (out : S.cable) ->
@@ -224,7 +230,8 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
           List.iter (fun uid -> arrive_utility uid FC.In_utility_trigger)
             (Hashtbl.find_all fusion_inputs (FC.slug_to_string profile))
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ -> ()
+    | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
+    | FC.Mod_walk _ -> ()
   in
   while not (Queue.is_empty walk) do
     arrive (Queue.pop walk)

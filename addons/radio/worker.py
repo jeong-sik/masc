@@ -81,6 +81,7 @@ from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from station_breaks import load_breaks
+from weather_desk import weather_loop
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
 from voice import DialogueChime, DialogueModel, DialogueVoices, VoiceSynthesizer
 from voice_desk import VoiceDesk
@@ -2855,6 +2856,7 @@ async def run_station(args, sock):
             asyncio.create_task(air_loop(air)),
             asyncio.create_task(station_break_loop(air, args.data_dir, revision)),
             asyncio.create_task(news_loop(air, args.data_dir)),
+            asyncio.create_task(weather_loop(air, args.data_dir)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
 

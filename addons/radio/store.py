@@ -1643,6 +1643,15 @@ class RadioStore:
             ).fetchone()
         return bool(marker and marker["programme_key"] == programme_key and marker["heard"])
 
+    def weather_aired(self, channel: str, expires: float) -> bool:
+        # The source timestamp, not the rendered voice or process instance,
+        # identifies the edition. Timed advertising slots stay independent.
+        return self.db.execute(
+            """SELECT 1 FROM station_plays
+               WHERE channel=? AND category='weather' AND valid_until>=? LIMIT 1""",
+            (channel, expires),
+        ).fetchone() is not None
+
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),

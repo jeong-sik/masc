@@ -289,6 +289,7 @@
   function switchChannel(chId) {
     if (chId === activeChannel) return;
     window.RadioListening?.closePanel();
+    window.RadioWeather?.configure(null);
     channelSeq += 1;
     onAirSeq += 1;
     stationSeq += 1;
@@ -963,6 +964,7 @@
       const qs = channelQuery();
       const data = await fetchJson(`/station${qs ? "?" + qs : ""}`, ctrl.signal);
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
+      window.RadioWeather?.configure(data.continuity ? null : data.weather);
       if (data.station && data.station.name) {
         configureRequests(data.station.language);
         window.RadioListening?.configure(data.station.language);
@@ -1077,6 +1079,7 @@
       onAirFailures = 0;
       // A newer reaction cue supersedes only the counters, not the playback snapshot.
       if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});
+      if (window.RadioPlayer?.isTuned?.()) window.RadioWeather?.tune(data);
       latestSnapshot = { data, receivedAt: Date.now() };
       renderOnAir(data, recovery);
     } catch (err) {
@@ -1259,7 +1262,10 @@
       refreshOnAir();
       return;
     }
-    if (isNowTuned) window.RadioPlayer.sync(data, drift);
+    if (isNowTuned) {
+      window.RadioWeather?.tune(data);
+      window.RadioPlayer.sync(data, drift);
+    }
     if (isNowTuned && drift > 2.5) refreshOnAir();
     // Stopping discards any delayed handoff and restores the scheduled title.
     if (!isNowTuned || data !== lastOnAir) renderOnAir(data, undefined, drift);

@@ -76,6 +76,7 @@ STATIC_FILES = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/listening.js": ("listening.js", "application/javascript; charset=utf-8"),
     "/mixer.js": ("mixer.js", "application/javascript; charset=utf-8"),
+    "/weather.js": ("weather.js", "application/javascript; charset=utf-8"),
     "/player.js": ("player.js", "application/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 }
@@ -578,6 +579,7 @@ def build_app(
                 "voice_buffer": voice_buffer.available,
             },
             "selected_channel": selected.id,
+            **({"weather": weather} if is_live and (weather := air.weather.catalog(selected.id, now)) else {}),
             "channels": channels_out,
             "schedule": air.public_channel_schedule(selected, now),
         })
@@ -1464,6 +1466,11 @@ def build_app(
 
     async def handle_voice(request: web.Request) -> web.StreamResponse:
         name = request.match_info.get("name", "")
+        if name.startswith("weather-") and VOICE_FILE_RE.fullmatch(name):
+            for seg in air.playing_now():
+                edition = air.weather.playing(seg, float(air.clock()))
+                if edition and name in edition.variants:
+                    return voice_response(request, edition.audio.prefix + edition.variants[name])
         if not VOICE_FILE_RE.fullmatch(name) or not voice_active(name):
             voice_cache.pop(name, None)
             raise web.HTTPNotFound()
@@ -1489,6 +1496,9 @@ def build_app(
         if _stat_voice_safe(store.audio_dir, name) != stamp or not voice_active(name):
             voice_cache.pop(name, None)
             raise web.HTTPNotFound()
+        return voice_response(request, data)
+
+    def voice_response(request: web.Request, data: bytes) -> web.StreamResponse:
         total = len(data)
         range_hdr = request.headers.get("Range")
         if range_hdr:

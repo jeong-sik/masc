@@ -77,6 +77,11 @@ PACKAGE_FILES = (
     "voice_meari.py",
     "voice_server.py",
     "voice_voxtream.py",
+    "weather_audio.py",
+    "weather_desk.py",
+    "weather_kma.py",
+    "weather_points.py",
+    "weather_voice.py",
     "web.py",
     "worker.py",
     "skills/radio/SKILL.md",
@@ -86,6 +91,7 @@ PACKAGE_FILES = (
     "site/player.js",
     "site/listening.js",
     "site/mixer.js",
+    "site/weather.js",
     "site/mark.svg",
 )
 

@@ -817,6 +817,36 @@ feed can send `news_unavailable` once per channel and local date. Check the
 the delivery. Omitting an editor keeps the existing presenter workflow. No editor
 alert starts playback or adds a repeating Keeper job.
 
+### National and local weather
+
+Weather is optional. A live station with an approved break library can put a
+private `weather.json` in its data directory. For example, give only the
+station owner read and write access and select these channels.
+
+```json
+{"version":1,"channels":["main","cinema"]}
+```
+
+The station reads the [KMA observation table](https://www.weather.go.kr/w/weather/land/city-obs.do).
+It checks report and row times, station numbers, names and coverage across
+six regions. Each hourly observation can air once per channel in an open
+break, with time to finish within 75 minutes of observation and within the
+programme. The playout clock and the national script work without a listener.
+Remove the file or a channel to stop future reports after the next refresh.
+
+Open **전국 날씨** and choose a station or request a one-time location
+lookup with **내 위치로 찾기**. Coordinates stay in the browser. It compares
+them with [KMA station coordinates](https://minwon.kma.go.kr/main/obvStn.do)
+and offers manual selection outside 60 km. Only the chosen station number
+is remembered locally. **전국만 듣기** removes the choice. The requested
+audio URL can identify the selected weather station to the server.
+
+The station voice reads the national observations. With the configured
+offline Supertonic model and FFmpeg, the station prepares alternate endings
+on one clock. A listener can hear a local observation after the national
+report. The shared ending airs when a location is missing or its audio is
+unavailable. A change during a report applies to the following report.
+
 ### Live news desk
 
 To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.

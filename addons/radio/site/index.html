@@ -150,6 +150,24 @@
           </div>
         </details>
 
+        <details class="weather" id="weather" hidden lang="ko">
+          <summary>
+            <span id="weather-now">전국 날씨</span>
+            <span id="weather-setting">내 지역 설정</span>
+          </summary>
+          <p id="weather-observation"></p>
+          <div class="weather-controls">
+            <button id="weather-locate" type="button" class="btn-secondary">내 위치로 찾기</button>
+            <label for="weather-city">관측 지점</label>
+            <select id="weather-city"><option value="">전국만 듣기</option></select>
+          </div>
+          <p role="status" id="weather-status"></p>
+          <small>위치는 이 기기에서 가까운 관측소를 찾을 때 한 번만 사용합니다.
+            선택한 지점 번호만 이 브라우저에 기억합니다.
+            <a href="https://www.weather.go.kr/w/weather/land/city-obs.do" rel="noreferrer" target="_blank">기상청 관측표 ↗</a>
+          </small>
+        </details>
+
         <audio id="direct-audio" preload="auto" hidden></audio>
 
         <div id="yt-stage" class="yt-stage" hidden>
@@ -229,6 +247,7 @@
 
   <script src="/listening.js" defer></script>
   <script src="/mixer.js" defer></script>
+  <script src="/weather.js" defer></script>
   <script src="/player.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

@@ -15,6 +15,33 @@
   display: none !important;
 }
 
+.weather {
+  border-block: 1px solid var(--border);
+  margin-block: 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+.weather summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 600;
+}
+#weather-setting { color: var(--accent); font-size: 13px; margin-left: 1em; white-space: nowrap; }
+.weather p { margin: 0 0 10px; }
+.weather-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.weather-controls button, .weather-controls select { min-height: 40px; }
+.weather-controls select {
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-alt);
+  color: var(--text);
+  padding: 6px 10px;
+}
+.weather small { display: block; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+.weather a { color: var(--accent); white-space: nowrap; }
+
 * {
   box-sizing: border-box;
 }

@@ -145,7 +145,6 @@ type event =
   | Keeper_memory_journal_appended of { keeper : string; at_unix : float }
   | Board_changed of { post_id : string option }
   | Approval_changed of approval_event
-  | Fusion_run_status of { keeper : string; run_id : string; status : string }
   | Gate_connector_changed of { connector : string }
   | Schedule_store_changed
   | Pending_confirms_changed

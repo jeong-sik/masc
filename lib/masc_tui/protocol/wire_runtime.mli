@@ -1,8 +1,8 @@
 (** Runtime & Telemetry wire codecs: Provider/Model-Free Quotas & Subscription
     Windows vs API Credit Balances (strict [$0 Sub] / [$0 Exhausted] /
     [? Unreported] classification), Efficiency & Prompt Cache % + Dual Token
-    Velocity, Failover Lanes decoupled from Runtime Probe, Exact Lanes, Fusion
-    fan-out, Tool Metrics, Connectors, Browser Lane, and MCP Clients. *)
+    Velocity, Failover Lanes decoupled from Runtime Probe, Exact Lanes,
+    Tool Metrics, Connectors, Browser Lane, and MCP Clients. *)
 
 open Masc_tui_core
 
@@ -94,12 +94,6 @@ val connector_unbind_path : connector:string -> string
 type connector_name_scope = Channel_names | Server_names | Person_names
 
 val connector_names_path : connector:string -> scope:connector_name_scope -> string
-val fusion_runs_path : string
-val fusion_run_detail_path : run_id:string -> string
-val fusion_config_path : string
-val fusion_board_post_path : post_id:string -> string
-(** [GET /graphql] path of [Query.boardPost] for Fusion board evidence. *)
-val fusion_launch_path : keeper:string -> string
 val exact_lane_runs_path : limit:int -> string
 val connectors_path : string
 
@@ -607,7 +601,7 @@ val partition_probe_by_active_lanes :
 (** Split probe rows into [(active_lane_probes, outside_lane_probes)] so
     outside-lane failures never pollute active-lane health headers. *)
 
-(** {1 Exact Lanes & Fusion Fan-Out} *)
+(** {1 Exact Lanes} *)
 
 (** [/api/v1/dashboard/exact-lane-runs] merges three registries. Each names
     its statuses with its own [status_label]: [Exact_lane_run_registry],
@@ -660,42 +654,6 @@ val lane_run_status_label : lane_run_status -> string
 (** The server's spelling of the status. *)
 
 val decode_exact_lane_runs : Yojson.Safe.t -> (exact_lane_run list, string) result
-
-type fusion_topology =
-  | Simple
-  | Refine
-  | Conditional
-  | Judge_of_judges
-  | Staged_judge_of_judges
-
-type fusion_run_status =
-  | Fusion_running
-  | Fusion_completed
-  | Fusion_failed of { code : string; error : string }
-
-type fusion_run = {
-  run_id : string;
-  keeper : string;
-  preset : string;
-  topology : fusion_topology;
-  started_at_unix : float;
-  finished_at_unix : float option;
-  status : fusion_run_status;
-  stage : string;
-  decision : string option;
-  summary : string option;
-}
-
-type fusion_launch_request = {
-  prompt : string;
-  preset : string option;
-  topology : fusion_topology option;
-  web_tools : bool;
-}
-
-val fusion_topology_of_string : string -> fusion_topology option
-val fusion_topology_to_string : fusion_topology -> string
-val encode_fusion_launch : fusion_launch_request -> Yojson.Safe.t
 
 (** {1 Tool Metrics, Connectors, Browser Lane & MCP Clients} *)
 
@@ -1428,149 +1386,7 @@ val encode_setup_account_login_start :
   integration_id:string -> ?account_ref:string -> ?terminal_size:(int * int) ->
   unit -> Yojson.Safe.t
 
-(** {1 Wave 3: Fusion Detail, Config Presets, Addon Package Catalog & Connector Names} *)
-
-type fusion_replay_status =
-  | Replay_not_replayed
-  | Replay_absent
-  | Replay_complete of {
-      lines_read : int;
-      malformed_lines : int;
-      dropped_running : int;
-    }
-  | Replay_incomplete of {
-      reason : string;
-      lines_read : int;
-      malformed_lines : int;
-    }
-
-type fusion_historical_evidence = {
-  run_id : string;
-  post_id : string;
-  title : string;
-  created_at_unix : float;
-}
-
-type fusion_runs_snapshot = {
-  generated_at : string;
-  replay : fusion_replay_status option;
-  historical_evidence : fusion_historical_evidence list;
-  runs : fusion_run list;
-}
-
-type fusion_panel_entry = {
-  model : string;
-  status : [ `Answered | `Failed ];
-  answer : string option;
-  input_tokens : int option;
-  output_tokens : int option;
-  reason_code : string option;
-  reason_detail : string option;
-}
-
-type fusion_judge_node = {
-  role : string;
-  identity : string;
-  status : string;
-  decision : string option;
-  resolved_answer : string option;
-  synthesis : string option;
-  input_tokens : int;
-  output_tokens : int;
-  failure_code : string option;
-  error : string option;
-  elapsed_s : float option;
-  timed_out : bool option;
-}
-
-type fusion_seat_attempt = {
-  runtime : string;
-  code : string;
-  detail : string;
-}
-
-type fusion_seat_route = {
-  phase : string;
-  seat : string;
-  judge_role : string option;
-  route : string;
-  answered_by : string option;
-  failed_attempts : fusion_seat_attempt list;
-}
-
-type fusion_tool_output_preview = {
-  text : string;
-  truncated : bool;
-}
-
-type fusion_tool_event_preview = {
-  summary : string;
-  output : fusion_tool_output_preview option;
-      (** [None] when the event carries no readable output preview. *)
-}
-
-type fusion_tool_trace = {
-  status : string;
-  observed_actors : string list;
-  dropped_events : int;
-  gaps : string list;
-  events_count : int;
-  events_preview : fusion_tool_event_preview list;
-}
-
-type fusion_evidence_post = {
-  post_id : string;
-  title : string;
-  author : string;
-  body : string;
-  question : string option;
-  panel : fusion_panel_entry list;
-  judge_status : string option;
-  judge_decision : string option;
-  judge_synthesis : string option;
-  judge_resolved_answer : string option;
-  judge_failure : string option;
-  judges : fusion_judge_node list;
-  seat_routes : fusion_seat_route list;
-  tool_trace : fusion_tool_trace option;
-}
-
-type fusion_evidence_status =
-  | Evidence_recorded of fusion_evidence_post
-  | Evidence_pending
-  | Evidence_absent
-
-type fusion_run_detail = {
-  run : fusion_run;
-  evidence : fusion_evidence_status;
-}
-
-type fusion_preset_option = {
-  name : string;
-  panels : string list;
-  judge : string option;
-  judges : string list;
-  min_answered : int option;
-}
-
-type fusion_config_options = {
-  enabled : bool;
-  default_preset : string;
-  staged_judge_group_size : int;
-  presets : fusion_preset_option list;
-}
-
-val decode_fusion_runs_snapshot :
-  Yojson.Safe.t -> (fusion_runs_snapshot, string) result
-val decode_fusion_run_detail :
-  Yojson.Safe.t -> (fusion_run_detail, string) result
-val decode_fusion_board_evidence :
-  Yojson.Safe.t -> (fusion_evidence_post, string) result
-(** Decodes a GraphQL [Query.boardPost] Fusion board evidence response from
-    {!fusion_board_post_path} via {!Planning_graphql_normalize} and
-    {!Fusion_board_post_graphql_j}. *)
-val decode_fusion_config_options :
-  Yojson.Safe.t -> (fusion_config_options, string) result
+(** {1 Addon Package Catalog & Connector Names} *)
 
 (* Installed packages only: no folder rows, no parent to walk to (#56655). *)
 type addon_catalog_entry =

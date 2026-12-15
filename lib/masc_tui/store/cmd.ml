@@ -122,7 +122,6 @@ type get_request =
     }
   | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
-  | Get_fusion_runs
   | Get_tool_series of { bucket : [ `Hour | `Day ]; since_hours : int }
   | Get_tool_series_filtered of {
       bucket : [ `Hour | `Day ];
@@ -147,9 +146,6 @@ type get_request =
     }
   | Get_tui_preferences
   | Get_config_schema of Wire_config.config_target
-  | Get_fusion_run_detail of { run_id : string }
-  | Get_fusion_config
-  | Get_fusion_board_evidence of { post_id : string }
   | Get_harness_health
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
@@ -271,10 +267,6 @@ type post_request =
   | Post_memory_act of {
       keeper : string;
       act : Wire_knowledge.memory_recovery_act;
-    }
-  | Post_fusion_launch of {
-      keeper : string;
-      request : Wire_runtime.fusion_launch_request;
     }
   | Post_runtime_assignment of {
       keeper_name : string;
@@ -896,7 +888,6 @@ let get_request_path = function
       Wire_runtime.setup_login_status_path owner ~login_id
   | Get_runtime_probe { force } -> Wire_runtime.runtime_probe_path ~force ()
   | Get_exact_lane_runs { limit } -> Wire_runtime.exact_lane_runs_path ~limit
-  | Get_fusion_runs -> Wire_runtime.fusion_runs_path
   | Get_tool_series { bucket; since_hours } ->
       Wire_runtime.tool_series_path ~bucket ~since_hours
   | Get_tool_series_filtered { bucket; since_hours; tool } ->
@@ -921,11 +912,6 @@ let get_request_path = function
       Wire_infra.system_logs_path ?limit ?level ()
   | Get_tui_preferences -> Wire_config.tui_preferences_read_path
   | Get_config_schema target -> Wire_config.config_schema_path target
-  | Get_fusion_run_detail { run_id } ->
-      Wire_runtime.fusion_run_detail_path ~run_id
-  | Get_fusion_config -> Wire_runtime.fusion_config_path
-  | Get_fusion_board_evidence { post_id } ->
-      Wire_runtime.fusion_board_post_path ~post_id
   | Get_harness_health -> Wire_work.harness_health_path
   | Get_verification_evidence { task_id; verification_id } ->
       Wire_work.verification_evidence_path ~task_id ~verification_id
@@ -1017,7 +1003,6 @@ let post_request_path = function
   | Post_verification_verdict _ -> Wire_work.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_knowledge.keeper_memory_act_path ~keeper
-  | Post_fusion_launch { keeper; _ } -> Wire_runtime.fusion_launch_path ~keeper
   | Post_runtime_assignment _ -> Wire_runtime.runtime_assignment_path
   | Post_runtime_default_route _
   | Post_runtime_lane_create _
@@ -1172,7 +1157,6 @@ let mcp_tool_name_of_post_request = function
   | Post_goal_confirmation _
   | Post_verification_verdict _
   | Post_memory_act _
-  | Post_fusion_launch _
   | Post_runtime_assignment _
   | Post_runtime_default_route _
   | Post_runtime_lane_create _
@@ -1261,7 +1245,6 @@ let post_request_body = function
       Wire_work.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes
   | Post_memory_act { act; _ } -> Wire_knowledge.encode_memory_act_request act
-  | Post_fusion_launch { request; _ } -> Wire_runtime.encode_fusion_launch request
   | Post_runtime_assignment
       { keeper_name; runtime_id; source_revision; previous_runtime_id } ->
       Wire_runtime.encode_runtime_assignment ~keeper_name ~runtime_id
@@ -1701,7 +1684,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_setup_inventory
   | Get_runtime_probe _
   | Get_exact_lane_runs _
-  | Get_fusion_runs
   | Get_tool_series _
   | Get_tool_series_filtered _
   | Get_tools_catalog _
@@ -1716,9 +1698,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_repository_activity _
   | Get_system_logs _
   | Get_config_schema _
-  | Get_fusion_run_detail _
-  | Get_fusion_config
-  | Get_fusion_board_evidence _
   | Get_harness_health
   | Get_verification_evidence _
   | Get_verification_summary
@@ -1840,10 +1819,9 @@ let wait_for_post : post_request -> post_wait = function
   | Post_lane_addon_act _
   | Post_lane_addon_operator _ ->
       Within standard_timeout_sec
-  (* Heavy tier: probes, fusion launches, config patches, memory recovery,
+  (* Heavy tier: probes, config patches, memory recovery,
      OAuth/GitHub/repo/browser CLI or external-service calls *)
   | Post_sandbox_probe _
-  | Post_fusion_launch _
   | Post_config_patch _
   | Post_memory_act _
   | Post_memory_scene _

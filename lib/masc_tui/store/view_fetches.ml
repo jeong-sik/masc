@@ -163,7 +163,7 @@ let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
   | Observed.Failed _ ->
       needs_fetch ~force rt.exact_run_detail
 
-(* The run-registry slots the Failover and Fusion tabs draw. The tab planner
+(* The run-registry slots the Failover tab draws. The tab planner
    and the run-registry push both ask through these, so the two cannot name
    different slots for a tab. *)
 let add_failover_run_reads ~force (rt : Runtime_store.t) acc =
@@ -174,9 +174,6 @@ let add_failover_run_reads ~force (rt : Runtime_store.t) acc =
        (needs_fetch ~force rt.goal_verification_runs)
        Cmd.Get_goal_verification_runs
 
-let add_fusion_run_reads ~force (rt : Runtime_store.t) acc =
-  acc |> add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read
-
 let internal_agent_run_fetches (m : Model.t) =
   let force = false in
   let rt = m.runtime in
@@ -185,7 +182,6 @@ let internal_agent_run_fetches (m : Model.t) =
     | Nav.Runtime -> (
         match rt.active_tab with
         | Nav.Runtime_failover_lanes -> add_failover_run_reads ~force rt []
-        | Nav.Runtime_fusion -> add_fusion_run_reads ~force rt []
         | Nav.Runtime_quotas_credits
         | Nav.Runtime_efficiency_spend
         | Nav.Runtime_tools_usage
@@ -1420,60 +1416,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.runtime_probe)
                (Cmd.Get_runtime_probe { force = false })
           |> add_failover_run_reads ~force m.runtime
-          |> add_if
-               (needs_fetch ~force m.runtime.fusion_runs)
-               Cmd.Get_fusion_runs
-      | Nav.Runtime_fusion ->
-          let detail_req =
-            match Runtime_store.selected_fusion_run m.runtime with
-            | None -> []
-            | Some run -> (
-                if Runtime_store.is_retained_fusion_run ~run_id:run.run_id m.runtime then
-                  let needed =
-                    match m.runtime.fusion_detail with
-                    | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
-                        force || not (String.equal rid run.run_id)
-                    | Observed.Loading _
-                    | Observed.Value { freshness = Observed.Stale; _ }
-                    | Observed.Absent
-                    | Observed.Unreported
-                    | Observed.Failed _ ->
-                        needs_fetch ~force m.runtime.fusion_detail
-                  in
-                  if not needed then []
-                  else [ Cmd.Get_fusion_run_detail { run_id = run.run_id } ]
-                else
-                  match
-                    Runtime_store.historical_evidence_for_run ~run_id:run.run_id
-                      m.runtime
-                  with
-                  | Some hist ->
-                      let ev_needed =
-                        match m.runtime.fusion_board_evidence with
-                        | Observed.Value { data = pid, _; freshness = Observed.Fresh; _ } ->
-                            force || not (String.equal pid hist.post_id)
-                        | Observed.Loading _
-                        | Observed.Value { freshness = Observed.Stale; _ }
-                        | Observed.Absent
-                        | Observed.Unreported
-                        | Observed.Failed _ ->
-                            needs_fetch ~force m.runtime.fusion_board_evidence
-                      in
-                      if not ev_needed then []
-                      else
-                        [
-                          Cmd.Get_fusion_board_evidence { post_id = hist.post_id };
-                        ]
-                  | None -> [])
-          in
-          ([]
-          |> add_if (needs_fetch ~force m.runtime.fusion_runs) Cmd.Get_fusion_runs
-          |> add_if
-               ((force || not m.runtime.fusion_config_auth_denied)
-                && needs_fetch ~force m.runtime.fusion_config)
-               Cmd.Get_fusion_config
-          |> add_fusion_run_reads ~force m.runtime)
-          @ detail_req
       | Nav.Runtime_tools_usage ->
           let bucket, since_hours =
             Runtime_store.tools_window_params m.runtime.tools_window

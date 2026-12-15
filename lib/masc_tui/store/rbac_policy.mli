@@ -15,7 +15,7 @@ val fast_approval_target : Model.t -> Attention.entry option * Rbac.route_access
 val route_access_of_keymap_action_in_model :
   Model.t -> Keymap.action -> Rbac.route_access
 (** Context-aware capability requirement for overloaded keymap actions such as
-    [Edit_or_export], [Launch_fusion], [Probe_sandbox], [Create_new],
+    [Edit_or_export], [Find_or_show_facts], [Probe_sandbox], [Create_new],
     [Context_primary_action], [Entity_approve_or_assign],
     [Entity_reject_or_cancel], [Cycle_hearth_or_overrule], [Dismiss_errors],
     [Toggle_unreported], [Account_login], [Unbind_connector], [Delete_selected],

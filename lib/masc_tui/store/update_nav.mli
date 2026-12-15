@@ -385,8 +385,6 @@ type styled_line = {
   (** [Line_section] carries the title. The renderer supplies the rule. *)
 }
 
-val fusion_detail_lines :
-  width:int -> Model.t -> run_id:string -> styled_line list
 val harness_verdict_detail_lines : width:int -> Model.t -> styled_line list
 val addon_catalog_preview_lines :
   width:int -> Wire_runtime.addon_package_preview -> styled_line list

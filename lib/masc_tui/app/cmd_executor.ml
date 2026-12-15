@@ -1508,7 +1508,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_setup_login_status _
   | Cmd.Get_runtime_probe _
   | Cmd.Get_exact_lane_runs _
-  | Cmd.Get_fusion_runs
   | Cmd.Get_tools_catalog _
   | Cmd.Get_skills
   | Cmd.Get_connectors
@@ -1522,9 +1521,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_system_logs _
   | Cmd.Get_tui_preferences
   | Cmd.Get_config_schema _
-  | Cmd.Get_fusion_run_detail _
-  | Cmd.Get_fusion_config
-  | Cmd.Get_fusion_board_evidence _
   | Cmd.Get_verification_evidence _
   | Cmd.Get_verification_summary
   | Cmd.Get_verification_rocq _
@@ -2307,13 +2303,6 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_exact_lane_runs)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_fusion_runs ->
-            let reply =
-              Msg.Reply_fusion_runs_snapshot
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_fusion_runs_snapshot)
-            in
-            Msg.Http_reply { epoch; reply }
         | Cmd.Get_tool_series { bucket; since_hours = _ } ->
             let reply =
               Msg.Reply_tool_series
@@ -2461,35 +2450,6 @@ let rec execute_get t ~epoch req =
                   Msg.Reply_config_schema { target; meta; result = Ok schema }
               | Error err ->
                   Msg.Reply_config_schema { target; meta = []; result = Error err }
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_fusion_run_detail { run_id } ->
-            let reply =
-              Msg.Reply_fusion_run_detail
-                {
-                  run_id;
-                  result =
-                    fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_fusion_run_detail;
-                }
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_fusion_config ->
-            let reply =
-              Msg.Reply_fusion_config
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_fusion_config_options)
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_fusion_board_evidence { post_id } ->
-            let reply =
-              Msg.Reply_fusion_board_evidence
-                {
-                  post_id;
-                  result =
-                    fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_fusion_board_evidence;
-                }
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_harness_health ->
@@ -3351,9 +3311,6 @@ let execute_post t ~epoch req =
                   Error (msg_error_of_http err)
             in
             Some (Msg.Reply_memory_act { keeper; result })
-        | Cmd.Post_fusion_launch _ ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_fusion_launch result)
         | Cmd.Post_runtime_assignment { keeper_name; runtime_id; _ } ->
             let result = post_ack t ~path ~body in
             Some

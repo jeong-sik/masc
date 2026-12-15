@@ -5383,18 +5383,6 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   let heavy_posts =
     [
       ("Post_sandbox_probe", Cmd.Post_sandbox_probe `All);
-      ( "Post_fusion_launch"
-      , Cmd.Post_fusion_launch
-          {
-            keeper = "alpha";
-            request =
-              {
-                prompt = "check";
-                preset = Some "default";
-                topology = None;
-                web_tools = false;
-              };
-          } );
       ( "Post_config_patch"
       , Cmd.Post_config_patch
           {

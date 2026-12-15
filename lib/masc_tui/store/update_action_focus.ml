@@ -124,7 +124,6 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                 | Nav.Goal_confirmation_proof
                 | Nav.Memory_act_form
                 | Nav.Wiki_edit_form
-                | Nav.Fusion_launch_form
                 | Nav.Runtime_assign_form
                 | Nav.Setup_account_key_form
                 | Nav.Setup_login_start_form

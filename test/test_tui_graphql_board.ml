@@ -2,15 +2,13 @@
     [Query.boardPost]).
 
     Runs the exact GET paths generated from
-    [lib/masc_tui/protocol/board_posts_graphql/board_posts_graphql.atd],
-    [lib/masc_tui/protocol/board_post_graphql/board_post_graphql.atd], and
-    [lib/masc_tui/protocol/fusion_board_post_graphql/fusion_board_post_graphql.atd]
+    [lib/masc_tui/protocol/board_posts_graphql/board_posts_graphql.atd] and
+    [lib/masc_tui/protocol/board_post_graphql/board_post_graphql.atd]
     against the live [Masc.Graphql_api.handle_query] and decodes the server's
     answers through [Wire_knowledge.decode_board_feed],
     [Wire_knowledge.decode_board_feed_meta],
-    [Wire_knowledge.decode_board_thread],
-    [Wire_knowledge.decode_board_thread_meta], and
-    [Wire_runtime.decode_fusion_board_evidence]. *)
+    [Wire_knowledge.decode_board_thread], and
+    [Wire_knowledge.decode_board_thread_meta]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
@@ -20,11 +18,9 @@ module Board_access = Masc_board_handlers.Board_access
 module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
 module Wire_knowledge = Masc_tui_protocol.Wire_knowledge
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
 module Wire_attachment = Masc_tui_protocol.Wire_attachment
 module Posts_query = Masc_tui_protocol.Board_posts_graphql_query
 module Post_query = Masc_tui_protocol.Board_post_graphql_query
-module Fusion_query = Masc_tui_protocol.Fusion_board_post_graphql_query
 
 let observed_at = Clock.Mono.of_ns 1_000_000_000L
 
@@ -159,8 +155,6 @@ let test_paths_and_get_budget () =
     Posts_query.operation_name;
   Alcotest.(check string) "post operation_name" "TuiBoardPostQuery"
     Post_query.operation_name;
-  Alcotest.(check string) "fusion operation_name" "TuiFusionBoardPostQuery"
-    Fusion_query.operation_name;
   let feed_full =
     Wire_knowledge.board_list_path ~sort_by:"discussed" ~hearth:"ops"
       ~signal_only:true ~limit:50 ~offset:10 ()
@@ -170,10 +164,6 @@ let test_paths_and_get_budget () =
       ~post_id:"p-0123456789abcdef0123456789abcdef" ~comment_offset:0
       ~comment_limit:100 ()
   in
-  let fusion_full =
-    Wire_runtime.fusion_board_post_path
-      ~post_id:"p-0123456789abcdef0123456789abcdef"
-  in
   List.iter
     (fun (label, path) ->
       Alcotest.(check bool) (label ^ " uses GET /graphql?query=") true
@@ -182,7 +172,6 @@ let test_paths_and_get_budget () =
         (String.length path <= 7500))
     [ ("board_list_path", feed_full)
     ; ("board_post_path", post_full)
-    ; ("fusion_board_post_path", fusion_full)
     ];
   let open Yojson.Safe.Util in
   let clamped_feed =
@@ -425,67 +414,6 @@ let test_live_board_post_roundtrip_and_unions () =
        (Wire_knowledge.decode_board_thread_meta invalid_page_json)
       : string)
 
-let test_live_fusion_board_evidence_roundtrip () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  let meta_json =
-    `Assoc
-      [
-        ("question", `String "Should we ship GraphQL board reads?");
-        ( "judge",
-          `Assoc
-            [ ("status", `String "decided")
-            ; ("decision", `String "ship")
-            ; ("synthesis", `String "All invariants hold")
-            ] );
-        ( "tool_trace",
-          `Assoc
-            [
-              ("status", `String "complete");
-              ( "events",
-                `List
-                  [
-                    `Assoc
-                      [ ("event", `String "completed")
-                      ; ( "output",
-                          `Assoc
-                            [ ("text", `String "verified ok")
-                            ; ("truncated", `Bool false)
-                            ] )
-                      ]
-                  ] );
-            ] );
-      ]
-  in
-  let post_id =
-    create_post ~author:"fusion-runner" ~meta_json ~title:"Fusion verdict"
-      "Verdict body"
-  in
-  let json =
-    ask_path ~config (Wire_runtime.fusion_board_post_path ~post_id)
-  in
-  let decoded =
-    expect_ok "decode_fusion_board_evidence"
-      (Wire_runtime.decode_fusion_board_evidence json)
-  in
-  Alcotest.(check string) "fusion post_id" post_id decoded.post_id;
-  Alcotest.(check string) "fusion title" "Fusion verdict" decoded.title;
-  Alcotest.(check string) "fusion author" "fusion-runner" decoded.author;
-  Alcotest.(check string) "fusion body" "Verdict body" decoded.body;
-  Alcotest.(check (option string)) "fusion question"
-    (Some "Should we ship GraphQL board reads?") decoded.question;
-  Alcotest.(check (option string)) "fusion judge_decision" (Some "ship")
-    decoded.judge_decision;
-  Alcotest.(check bool) "fusion tool_trace decoded" true
-    (Option.is_some decoded.tool_trace);
-  let missing_json =
-    ask_path ~config
-      (Wire_runtime.fusion_board_post_path ~post_id:"p-missing-fusion")
-  in
-  ignore
-    (expect_err "missing fusion board evidence"
-       (Wire_runtime.decode_fusion_board_evidence missing_json)
-      : string)
-
 let test_unreadable_and_error_envelopes_fail_closed () =
   let graphql_err =
     Yojson.Safe.from_string {|{"data":null,"errors":[{"message":"denied"}]}|}
@@ -506,10 +434,6 @@ let test_unreadable_and_error_envelopes_fail_closed () =
     (expect_err "errors envelope -> decode_board_thread_meta"
        (Wire_knowledge.decode_board_thread_meta graphql_err)
       : string);
-  ignore
-    (expect_err "errors envelope -> decode_fusion_board_evidence"
-       (Wire_runtime.decode_fusion_board_evidence graphql_err)
-      : string);
   let unavailable =
     Yojson.Safe.from_string
       {|{"data":{"boardPost":{"__typename":"BoardPostUnavailable","detail":"disk error"}}}|}
@@ -521,18 +445,6 @@ let test_unreadable_and_error_envelopes_fail_closed () =
   ignore
     (expect_err "BoardPostUnavailable -> decode_board_thread_meta"
        (Wire_knowledge.decode_board_thread_meta unavailable)
-      : string);
-  ignore
-    (expect_err "BoardPostUnavailable -> decode_fusion_board_evidence"
-       (Wire_runtime.decode_fusion_board_evidence unavailable)
-      : string);
-  let bad_meta_fusion =
-    Yojson.Safe.from_string
-      {|{"data":{"boardPost":{"__typename":"BoardPostFound","post":{"postId":"p-1","title":"T","author":"a","body":"b","metaJson":"{not-json"}}}}|}
-  in
-  ignore
-    (expect_err "malformed metaJson -> decode_fusion_board_evidence"
-       (Wire_runtime.decode_fusion_board_evidence bad_meta_fusion)
       : string);
   let blank_post_id_feed =
     Yojson.Safe.from_string
@@ -563,9 +475,6 @@ let () =
           Alcotest.test_case
             "live Query.boardPost decodes thread, meta, and union errors" `Quick
             test_live_board_post_roundtrip_and_unions;
-          Alcotest.test_case
-            "live Query.boardPost decodes Fusion board evidence" `Quick
-            test_live_fusion_board_evidence_roundtrip;
           Alcotest.test_case "errors, unavailable, and malformed answers fail closed"
             `Quick test_unreadable_and_error_envelopes_fail_closed;
         ] );

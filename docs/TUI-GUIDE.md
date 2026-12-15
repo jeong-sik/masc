@@ -81,7 +81,7 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 
 | Key | Scope | Action |
 |---|---|---|
-| `b` / `Ctrl+B` / `Alt+B` | Unfocused / Global | Toggle or focus the **Collapsible Left Navigation Sidebar** (auto-docked when `cols >= 132`, floating drawer overlay when `cols < 132`): lists all 6 workspaces, every 1st-class sub-tab (including `Work → Harness` and `Infra → Code`), Fleet + all 6 Keeper tabs (`Chat`, `Trace`, `Memory`, `Work & Sandbox`, `Config`, `Identity`), and System overlays (`Account`, `Settings`, `Incidents`, `Queue/Context`, `Help`) — 34 targets (`↑`/`↓`/`j`/`k` live-preview, `Enter`/`→`/`l` focus body, `Tab`/`Shift+Tab` unified focus ring, `Esc` return to main pane) |
+| `b` / `Ctrl+B` / `Alt+B` | Unfocused / Global | Toggle or focus the **Collapsible Left Navigation Sidebar** (auto-docked when `cols >= 132`, floating drawer overlay when `cols < 132`): lists all 6 workspaces, every 1st-class sub-tab (including `Work → Harness` and `Infra → Code`), Fleet + all 6 Keeper tabs (`Chat`, `Trace`, `Memory`, `Work & Sandbox`, `Config`, `Identity`), and System overlays (`Account`, `Settings`, `Incidents`, `Queue/Context`, `Help`) — 33 targets (`↑`/`↓`/`j`/`k` live-preview, `Enter`/`→`/`l` focus body, `Tab`/`Shift+Tab` unified focus ring, `Esc` return to main pane) |
 | `1`–`6` (or `Ctrl+1`–`6`, `Alt+1`–`6`, `F1`–`F6`) | Unfocused / Global | Switch to workspace `1 Pulse`, `2 Work`, `3 Knowledge`, `4 Keepers`, `5 Runtime`, `6 Infra` |
 | `7` / `8` / `9` / `0` | Unfocused | Quick utility overlays: `7` Settings (`,`), `8` Incidents (`I`), `9` Queue/Context (`Ctrl+T`), `0` Help (`?`) — never hijack focused text inputs |
 | `←` / `→` | Unfocused | Spatial pane movement ONLY: move between Left Navigation Sidebar ↔ Pane 0 ↔ Pane 1 across every workspace and dive (never cycles sub-tabs; inside text inputs moves cursor; in Settings Tree collapses/expands categories; in Settings Inspector / Keeper Config ONLY adjusts enum/bool/numeric values — never teleports focus back to the Tree) |
@@ -91,7 +91,7 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 | `↑` / `↓` or `j` / `k` | Unfocused / Overlay | Move list selection or scroll Keeper Chat |
 | `PgUp` / `PgDn`, `Home` (`g`) / `End` (`G`) | Unfocused / Overlay / Composer (`PgUp`/`PgDn`) | Scroll by page or jump to the top or bottom. With the composer focused, `PgUp`/`PgDn` scroll the active view while preserving the draft. In `Infra → Code`, `g` cycles Git views and `Home` jumps to the top. |
 | `Tab` / `Shift+Tab` | Unfocused / Overlay | Cycle active focus panes on multi-pane views (including `Goal_dive` Linked Tasks ↔ Verifier Runs and `Task_dive` Description ↔ Verification; omitted on single-pane views and narrow layouts; cycles tabs in Queue/Context, questions in multi-question Ask modal, selection in Palette, or Tree / Inspector in Settings) |
-| `Enter` | Unfocused | Open the **Ask Answer Modal** on pending Asks (`Pulse` / `Work → Inbox`), toggle OAuth on `Keeper → Identity`, 1-hop Dive into selected entity (Keeper, Goal, Task, Verification, Board Thread, Wiki, Artifact, Memory Diff, Fusion Run, Tool Detail, Lane, Sandbox, Runtime Trace, Log Detail), dive from `Goal_dive` Linked Tasks / Verifier Runs directly into `Task_dive` / `Verification_dive` (or from `Task_dive` Verification into `Verification_dive`), or expand/open files, catalog packages, Facts Tree categories, Provider Input Parts, and Tool Results |
+| `Enter` | Unfocused | Open the **Ask Answer Modal** on pending Asks (`Pulse` / `Work → Inbox`), toggle OAuth on `Keeper → Identity`, 1-hop Dive into selected entity (Keeper, Goal, Task, Verification, Board Thread, Wiki, Artifact, Memory Diff, Tool Detail, Lane, Sandbox, Runtime Trace, Log Detail), dive from `Goal_dive` Linked Tasks / Verifier Runs directly into `Task_dive` / `Verification_dive` (or from `Task_dive` Verification into `Verification_dive`), or expand/open files, catalog packages, Facts Tree categories, Provider Input Parts, and Tool Results |
 | `Space` | Unfocused / Overlay | Strictly safe local view/expand/selection toggle — **never sends a network POST** (Work > Goals phase filter All/Active/Verifying/Held/Closed, Board succession chain expand/collapse, Tasks status chip, Addons & Browser Clients/Tabs subfocus, Failover external probes, log level filter, Keeper Chat turn details, Keeper Trace Context **Prompt Blocks** 4-mode cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`, File Peek wrapped source toggle on text formats, multi-select Ask choice toggle, local bool toggle in Settings/Keeper Config; dry-run diff is explicit `d`, Keeper Identity OAuth toggle is `a` / `Enter`) |
 | `v` | Unfocused | Cycle view mode (Artifacts Doc vs Raw, Verification Dive Evidence/Summary/Rocq, Knowledge Memory Diff/Health & Ledger/Context, Keeper Memory Diff/Health/Facts Tree/Journal, Keeper Trace Context 6 sub-tabs including Prompt Blocks, Keeper Logs Metrics vs Sandbox Logs, Runtime Tools Usage/Catalog/Skills, Work Pipeline verification filter) |
 | `/` | Unfocused / Settings / Incidents | Focus inline filter box or in-document search inside Artifact Dive (`n`/`N` step matches; `↑`/`↓` move selection live, `Enter`/`Tab` apply & blur, `Esc` clear & blur; on views without a filter bar such as Pulse or Keeper Chat, focuses the composer with `/`) |
@@ -525,7 +525,9 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
 
 ### `5` Runtime
 
-Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
+To wire a Fusion preset, open **Lanes → Patchbay** in the [web dashboard](guides/patchbay-walkthrough.md).
+
+Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 1. **Quotas & Credits**: provider quota windows and
    unreported accounts toggle (`u`, or `Enter` on the unreported toggle row).
@@ -544,15 +546,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    raw config preview, and verifier runs),
    and deduplicated **`exact_lane_runs`** (`D` opens **Exact Run Dive** via
    `GET /api/v1/dashboard/exact-lane-runs/:run_id`).
-4. **Fusion**: dedicated 1st-class tab for live **Fusion** multi-model runs
-   backed by `/api/v1/dashboard/fusion-runs`, `/api/v1/dashboard/fusion-runs/:run_id`,
-   `/api/v1/runtime/config/fusion` (presets for `[f]` Launch modal; graceful
-   401/403 handling), and `/api/v1/board/:post_id` (`[e]` or `Enter` inside
-   **Fusion Dive** loads linked board evidence). Right pane & **Fusion Dive**
-   (`Enter`) display the full `Question → Panel → Judge → Evidence` pipeline,
-   panel answers/failures/tokens, seat routing & fallback attempts, judge
-   synthesis, tool-call trace preview, and replay warnings.
-5. **Tools & Usage**: live tool telemetry, HITL quality, skills, prompts & presets
+4. **Tools & Usage**: live tool telemetry, HITL quality, skills, prompts & presets
    (`v` cycles **5 sub-views**):
    - **Usage Calls**: `w` cycles `24h/1h`, `7d/1d`, `14d/1d` with totals strip,
      `Calls`/`Failed`/`p95` Braille curves, newest-first bucket table, and
@@ -575,7 +569,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      restore, `x` delete), **Runtime Params** (`e` set, `x` clear; the list is
      GraphQL `Query.runtimeParams`), and live
      **Async Requests** (GraphQL `Query.asyncRequests`).
-6. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
+5. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
    Channel Gate Connectors with their bound channels and binding count (`n`
    opens the Connector bind form: connector name such as `discord`, channel ID
    with live names picker (GraphQL `Query.gateConnectorNames`) via `←`/`→`, and the Keeper
@@ -588,7 +582,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    reads that were denied or failed. A binding row or gateway state the client
    cannot decode fails the connector read, and a binding store the server cannot
    read is shown as unreadable, not as empty.
-7. **Addons & Browser (Operator)**: dedicated 2-pane operator cockpit (`Tab`
+6. **Addons & Browser (Operator)**: dedicated 2-pane operator cockpit (`Tab`
    switches panes; press **`p`** to toggle the **Package Catalog** backed by
    `/api/v1/lane-addons/package-catalog` & `/api/v1/lane-addons/package-preview`.
    The catalog lists the installed packages under the workspace packages folder,
@@ -740,7 +734,7 @@ to a new id and edits it from the group chip's **설정**.
     and `o` to open the selected tab's `http(s)` URL.
 - **Exact-Output Runs**: open **`5` Runtime → Failover Lanes** (`[ / ]`) to view
   deduplicated recent **`exact_lane_runs`** alongside failover lane cascades.
-  Fusion runs live on **`5` Runtime → Fusion**, and a 2-line Browser & Addons
+  A 2-line Browser & Addons
   status summary also appears on **`5` Runtime → Connectors**.
 
 ### Viewing Memory Evolution
@@ -840,7 +834,7 @@ reflects the **actual** data mode of the active view in the top bar and footer:
 
 - **Honest Per-View SSOT Mode (`Model.active_view_ssot_mode`)**:
   - **`● LIVE SSE`** — active view is directly fed by a live SSE stream (`1 Pulse`, `4 Keepers` fleet/chat, `5 Runtime → Efficiency & Spend`, `5 Runtime → Tools & Usage`, `6 Infra → Activity & Logs`), showing stream count or `↻ RECON` / `⚠ STALE` honestly on degradation.
-  - **`◐ SYNCED · <age>`** — snapshot view whose datasets are invalidated and refreshed by `observer/stream` events (e.g., `2 Work`, `3 Knowledge → Board / Wiki / Artifacts / Memory`, `5 Runtime → Quotas / Failover / Fusion / Connectors / Addons & Browser`, `6 Infra → Sandboxes`).
+  - **`◐ SYNCED · <age>`** — snapshot view whose datasets are invalidated and refreshed by `observer/stream` events (e.g., `2 Work`, `3 Knowledge → Board / Wiki / Artifacts / Memory`, `5 Runtime → Quotas / Failover / Connectors / Addons & Browser`, `6 Infra → Sandboxes`).
   - **`○ SNAPSHOT <age> · r`** — pure on-demand snapshot view with no active SSE or observer invalidation for that surface (e.g., `6 Infra → Repos & Changes`, `Artifact Dive`, `Wiki Dive`); press `r` to refresh. Mixed-mode views (`Tools & Usage`, `Connectors`, `Addons & Browser`) also show per-pane `LIVE SSE` / `SYNCED` / `SNAPSHOT` badges.
 
 - **2 Persistent SSE Streams (`max_persistent_streams = 2`)** — open whenever

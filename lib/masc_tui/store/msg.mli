@@ -467,7 +467,6 @@ type http_reply =
       (Wire_runtime.runtime_probe_snapshot, http_error) result
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result
-  | Reply_fusion_launch of (unit, http_error) result
   | Reply_tool_series of (Wire_runtime.tool_series, http_error) result
   | Reply_tool_series_summary of {
       tool : string option;
@@ -538,18 +537,6 @@ type http_reply =
       result : (unit, http_error) result;
     }
   (* Wave 3 Replies *)
-  | Reply_fusion_runs_snapshot of
-      (Wire_runtime.fusion_runs_snapshot, http_error) result
-  | Reply_fusion_run_detail of {
-      run_id : string;
-      result : (Wire_runtime.fusion_run_detail, http_error) result;
-    }
-  | Reply_fusion_config of
-      (Wire_runtime.fusion_config_options, http_error) result
-  | Reply_fusion_board_evidence of {
-      post_id : string;
-      result : (Wire_runtime.fusion_evidence_post, http_error) result;
-    }
   | Reply_harness_health_started of Clock.Mono.t
   | Reply_harness_health of (Wire_work.harness_health, http_error) result
   | Reply_verification_evidence of {

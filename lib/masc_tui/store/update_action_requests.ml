@@ -105,7 +105,6 @@ let refresh ~now (m : Model.t) =
         , _ )
       | ( Nav.Runtime
         , ( Nav.Runtime_efficiency_spend
-          | Nav.Runtime_fusion
           | Nav.Runtime_tools_usage
           | Nav.Runtime_connectors
           | Nav.Runtime_addons_browser ) ) ->
@@ -420,7 +419,7 @@ let context_primary_action ~now (m : Model.t) =
               ->
                 (m, [])))
 
-let launch_fusion (m : Model.t) =
+let find_or_show_facts (m : Model.t) =
   if Option.is_some m.nav.overlay then (m, [])
   else
     let in_memory =
@@ -452,12 +451,6 @@ let launch_fusion (m : Model.t) =
     else if Option.is_some (Model.active_inspector m) then (m, [])
     else
       match m.nav.workspace with
-      | Nav.Runtime
-        when Nav.equal_runtime_tab m.runtime.active_tab
-               Nav.Runtime_failover_lanes
-             || Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_fusion
-        ->
-          open_fusion_launch_modal m
       | Nav.Infra when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
         ->
           Update_nav.open_inline_modal m Nav.Code_search_form

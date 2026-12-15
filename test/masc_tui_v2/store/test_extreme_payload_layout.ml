@@ -251,12 +251,6 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
           runtime =
             Runtime_store.set_tab Nav.Runtime_failover_lanes base.runtime;
         } );
-      ( "Runtime/Fusion"
-      , {
-          base with
-          nav = { base.nav with workspace = Nav.Runtime };
-          runtime = Runtime_store.set_tab Nav.Runtime_fusion base.runtime;
-        } );
       ( "Runtime/Tools/Prompts"
       , {
           base with

@@ -69,7 +69,7 @@ type action =
   | Cycle_doc_tab of cycle_dir
   | Close_doc_tab
   | Step_context_item of cycle_dir
-  | Launch_fusion
+  | Find_or_show_facts
   | Toggle_unreported
   | Unbind_connector
   | Entity_approve_or_assign
@@ -240,7 +240,7 @@ let action_tag = function
   | Toggle_artifact_share -> 43
   | Step_revision _ -> 44
   | Step_context_item _ -> 45
-  | Launch_fusion -> 46
+  | Find_or_show_facts -> 46
   | Toggle_unreported -> 47
   | Unbind_connector -> 48
   | Entity_approve_or_assign -> 49
@@ -340,7 +340,7 @@ let equal_action a b =
     | Toggle_artifact_share, Toggle_artifact_share
     | Reset_pane_sizes, Reset_pane_sizes
     | Close_doc_tab, Close_doc_tab
-    | Launch_fusion, Launch_fusion
+    | Find_or_show_facts, Find_or_show_facts
     | Toggle_unreported, Toggle_unreported
     | Unbind_connector, Unbind_connector
     | Entity_approve_or_assign, Entity_approve_or_assign
@@ -420,7 +420,7 @@ let equal_action a b =
       | Cycle_doc_tab _
       | Close_doc_tab
       | Step_context_item _
-      | Launch_fusion
+      | Find_or_show_facts
       | Toggle_unreported
       | Unbind_connector
       | Entity_approve_or_assign
@@ -946,9 +946,9 @@ let bindings : binding list =
              ~en:"Step newer/next item (ornament preview / turn / keeper / section / comment / artifact rev / Code review file / wiki body link)")
         ~footer_priority:0 (bare_char '>');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
-        ~action:Launch_fusion ~key_display:"f"
-        ~hint_label:(Say.make ~ko:"퓨전/검색/사실" ~en:"Fusion/Find/Facts")
-        ~help_desc:(Say.make ~ko:"Runtime 퓨전 실행 모달 / 코드 ripgrep 검색 / 기억 전체 사실 보기" ~en:"Open Runtime Fusion launch modal / Code ripgrep search / Memory Explorer Facts view")
+        ~action:Find_or_show_facts ~key_display:"f"
+        ~hint_label:(Say.make ~ko:"검색/사실" ~en:"Find/Facts")
+        ~help_desc:(Say.make ~ko:"코드 ripgrep 검색 / 기억 전체 사실 보기" ~en:"Code ripgrep search / Memory Explorer Facts view")
         ~footer_priority:0 (bare_char 'f');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Toggle_unreported ~key_display:"u"
@@ -972,8 +972,8 @@ let bindings : binding list =
         ~footer_priority:0 (bare_char 'x');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
-        ~hint_label:(Say.make ~ko:"편집/증거" ~en:"Edit/Evidence")
-        ~help_desc:(Say.make ~ko:"목표·레인·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / CLI 로그인 입력 / 산출물 내보내기 / 퓨전 증거 / 기억 변천" ~en:"Edit goal/lane/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, CLI login input, export artifact, Fusion evidence, or Memory Evolution")
+        ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
+        ~help_desc:(Say.make ~ko:"목표·레인·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / CLI 로그인 입력 / 산출물 내보내기 / 기억 변천" ~en:"Edit goal/lane/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, CLI login input, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"
@@ -1815,7 +1815,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Cycle_doc_tab _
         | Close_doc_tab
         | Step_context_item _
-        | Launch_fusion
+        | Find_or_show_facts
         | Toggle_unreported
         | Unbind_connector
         | Entity_approve_or_assign
@@ -1917,7 +1917,7 @@ let palette_commands ~lang =
           | Cycle_doc_tab _
           | Close_doc_tab
           | Step_context_item _
-          | Launch_fusion
+          | Find_or_show_facts
           | Toggle_unreported
           | Unbind_connector
           | Entity_approve_or_assign

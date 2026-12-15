@@ -643,7 +643,6 @@ let reread_account_emails (m : Model.t) =
         match runtime.active_tab with
         | Nav.Runtime_quotas_credits | Nav.Runtime_failover_lanes -> true
         | Nav.Runtime_efficiency_spend
-        | Nav.Runtime_fusion
         | Nav.Runtime_tools_usage
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
@@ -690,7 +689,6 @@ let reread_keeper_costs (m : Model.t) =
         match runtime.active_tab with
         | Nav.Runtime_quotas_credits | Nav.Runtime_efficiency_spend -> true
         | Nav.Runtime_failover_lanes
-        | Nav.Runtime_fusion
         | Nav.Runtime_tools_usage
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
@@ -1569,19 +1567,6 @@ let apply_observer_event ~now (m : Model.t) = function
               get_cmd m.epoch
                 (Cmd.Get_asks { keeper = None; include_resolved = false });
             ] ))
-  | Wire_observer.Fusion_run_status _ ->
-      let runtime =
-        {
-          m.runtime with
-          fusion_runs = Observed.invalidate m.runtime.fusion_runs;
-        }
-      in
-      let cmds =
-        match m.nav.workspace with
-        | Nav.Runtime -> [ get_cmd m.epoch Cmd.Get_fusion_runs ]
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
   | Wire_observer.Gate_connector_changed _ ->
       let runtime =
         { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
@@ -1670,20 +1655,7 @@ let apply_sse_event ~now (m : Model.t) = function
           | Fresh -> true
           | Resumed | Resumed_after_gap _ | Reset _ -> false
         in
-        if fresh_connection
-        then
-          let runtime =
-            { next.runtime with
-              fusion_runs = Observed.invalidate next.runtime.fusion_runs }
-          in
-          let cmds =
-            if Nav.equal_workspace next.nav.workspace Nav.Runtime
-               && (Nav.equal_runtime_tab next.runtime.active_tab Nav.Runtime_fusion
-                   || Nav.equal_runtime_tab next.runtime.active_tab Nav.Runtime_failover_lanes)
-            then Rbac_policy.filter_cmds next.auth_session [ get_cmd next.epoch Cmd.Get_fusion_runs ]
-            else []
-          in
-          refresh_scene ({ next with runtime }, cmds @ oauth_reads)
+        if fresh_connection then refresh_scene (next, oauth_reads)
         else (next, oauth_reads)
   | Msg.Sse_observer_delivery delivery -> (
       let freshness =

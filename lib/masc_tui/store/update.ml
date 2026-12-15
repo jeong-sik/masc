@@ -803,11 +803,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         after.ask_modal
     in
     let runtime =
-      let r0 =
-        if after.runtime.fusion_launch_draft.submitting then
-          Runtime_store.set_fusion_submitting false after.runtime
-        else after.runtime
-      in
+      let r0 = after.runtime in
       let mcp_call_result =
         if Observed.is_loading r0.mcp_call_result then Observed.absent
         else r0.mcp_call_result

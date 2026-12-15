@@ -82,7 +82,7 @@ type action =
   | Cycle_doc_tab of cycle_dir
   | Close_doc_tab
   | Step_context_item of cycle_dir
-  | Launch_fusion
+  | Find_or_show_facts
   | Toggle_unreported
   | Unbind_connector
   | Entity_approve_or_assign

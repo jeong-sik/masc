@@ -56,6 +56,7 @@
   cmdliner
   eio
   eio_main
+  mtime.clock
   ptime.clock
   gluten
   httpun
@@ -275,7 +276,7 @@
   masc.config_dir_resolver
   masc.skill_config
   cmdliner
-  mtime.clock.os
+  mtime.clock
   unix
   yojson))
 

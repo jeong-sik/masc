@@ -19,9 +19,9 @@ let finish owner line =
 
 (* Asks the kernel about the server that was asked to stop until it names
    something else ([Upgrade.confirm]), and returns what it names then: nothing,
-   once the server let go of the lease, or another holder. No deadline: the
-   server ends its own shutdown, and Ctrl-C ends this watch without touching
-   it. A line is printed when what there is to say changes. *)
+   once the server let go of the lease, or another holder. A rejected lease
+   can no longer establish either outcome. There is no deadline while the
+   server is shutting down. Ctrl-C ends this watch only. *)
 let watch listener =
   let rec next said =
     let wait said =
@@ -38,11 +38,15 @@ let watch listener =
       say
         (Printf.sprintf "pid %d withdrew its announcement of port %d and still holds the workspace"
            pid (Upgrade.listener_port listener))
-    | Error (Upgrade.Owner_unreadable unread) ->
+    | Error (Upgrade.Owner_unreadable
+               ((Server_startup_takeover.Owner_lease_rejected _ | Current_process_owner) as unread)) ->
+      Error unread
+    | Error (Upgrade.Owner_unreadable
+               (Server_startup_takeover.Owner_identity_unavailable _ as unread)) ->
       say
         (Printf.sprintf "the owner could not be read (%s)"
            (Server_startup_takeover.owner_capture_error_to_string unread))
-    | Error (Upgrade.Owner_now owner) -> owner
+    | Error (Upgrade.Owner_now owner) -> Ok owner
   in
   next None
 
@@ -91,12 +95,18 @@ let run ~base_path ~port =
                             Waiting for it to let go of the workspace; Ctrl-C stops watching, \
                             not the shutdown.\n%!"
                base_path pid port;
-             let asked_at = Unix.gettimeofday () in
-             let now = watch listener in
-             finish now
-               (Printf.sprintf "%s after %.1f s. %s"
-                  (if held now
-                   then Printf.sprintf "pid %d left port %d" pid port
-                   else Printf.sprintf "pid %d let go of the workspace" pid)
-                  (Unix.gettimeofday () -. asked_at)
-                  (sentence now)))))
+             let asked_at = Mtime_clock.elapsed_ns () in
+             match watch listener with
+             | Error unread ->
+               Printf.eprintf "After asking pid %d to stop, could not verify release of %s (%s).\n%!"
+                 pid base_path (Server_startup_takeover.owner_capture_error_to_string unread);
+               1
+             | Ok now ->
+               let elapsed_ns = Int64.sub (Mtime_clock.elapsed_ns ()) asked_at in
+               finish now
+                 (Printf.sprintf "%s after %.1f s. %s"
+                    (if held now
+                     then Printf.sprintf "pid %d left port %d" pid port
+                     else Printf.sprintf "pid %d let go of the workspace" pid)
+                    (Int64.to_float elapsed_ns /. 1_000_000_000.)
+                    (sentence now)))))

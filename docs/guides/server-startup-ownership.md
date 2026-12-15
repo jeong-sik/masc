@@ -79,7 +79,8 @@ deleted by hand ([fresh state](DURABLE-STORE-HARD-CUT.md#fresh-state)):
    was running. It returns 1 when the workspace is still held, and its last
    line names the holder: the owner that was not asked, or a process that
    took the lease as the server left, such as the replacement a `masc
-   restart` left waiting.
+   restart` left waiting. It also returns 1 if it cannot read the lease.
+   If the request already went out, the shutdown can still be in progress.
 
 Stop reads no credential and sends nothing to the port. It makes nothing in
 a workspace whose lease was never taken. It says who holds the lease when it

@@ -698,6 +698,33 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             self.assertIn('Nothing to stop.', result.stdout)
             self.assertEqual(sorted(path.name for path in workspace.iterdir()), [])
 
+    def test_stop_reports_losing_access_after_the_request(self):
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='masc-stop-moved-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            port = self.unused_port()
+            with Announcement(workspace, port, 'account', env, ignores_sigterm=True) as holder:
+                with subprocess.Popen(
+                        [BINARY, 'stop', '--base-path', str(workspace), '--port', str(port)],
+                        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True) as stop:
+                    said = Lines(stop.stdout)
+                    moved = workspace.with_name('moved')
+                    try:
+                        self.assertIn(f'(pid {holder.pid}) on port {port} to stop', said.next())
+                        # The same process still holds the lease, but the path we
+                        # asked about can no longer identify its owner.
+                        workspace.rename(moved)
+                        self.assertEqual(stop.wait(timeout=30), 1)
+                        self.assertIn('could not verify release', stop.stderr.read())
+                        self.assertTrue(holder.alive())
+                    finally:
+                        if moved.exists():
+                            moved.rename(workspace)
+                        holder.leave()
+                        stop.wait(timeout=30)
+                        said.thread.join(timeout=30)
+
     def test_stop_leaves_a_workspace_it_cannot_stop_alone(self):
         # Only the lease owner that announces the port is asked to stop. Any
         # other holder is named and left running, and stop returns 1: the

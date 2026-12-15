@@ -118,7 +118,8 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 - 요청은 턴마다 한 번 만든다. 그래서 문맥 예산은 lane 후보 가운데 가장 작은 창이다(`lib/keeper/keeper_unified_turn_pre_dispatch.ml:140-181`, #28765).
   창을 알 수 없는 후보는 이 최솟값에서 빠진다.
 - 뒤에 부를 후보가 남아 있으면 계정 자리를 기다리지 않고 넘어간다. 마지막 후보만 자리를 기다린다(`with_call_slot`, `lib/keeper/keeper_turn_account.ml:92`).
-- 이미지를 못 읽는 후보가 이미지 턴을 받으면, 이미지를 글로 바꾼 요청이 간다(`keeper_turn_driver.ml:2082`).
+- 이미지 턴은 쉬지 않고 이미지를 읽는 후보를 lane 앞에 세워 먼저 부른다(이미지 턴 재배치, `keeper_turn_driver.ml:2082`, `:2837`).
+  그런 후보가 없으면 이미지를 글로 바꾼 요청이 간다. 이미지 걷기는 checkpoint 와 앞선 메시지의 이미지도 센다.
 - 배정 밖으로 가는 길은 없다.
 
 ### 사람 몫으로 막힌 계정은 이미 안다
@@ -130,7 +131,8 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 - runtime standing 은 이 표와 결제·한도 거절, 키 없음을 읽어 계정을 `Blocked_account` 로 막는다.
   원인은 하나만 붙인다. 키 없음, 자격증명, 결제, 한도 창, 요청 순으로 고른다(`account_cause`, `lib/runtime_standing_laws/runtime_standing_laws.ml:125`).
   Usage 화면이 이것을 보여 준다.
-- 결제 거절과 날짜 없는 한도 거절은 관찰한 시각까지만 사실로 남는다(`lib/runtime/runtime_standing.ml:34`). 답이 오지 않아도 그 시각이 지나면 풀린다.
+- 결제 거절과 날짜 없는 한도 거절은 관찰한 뒤 정해진 시간(`heartbeat.rate_limit_backoff_cap_sec`)만 사실로 남는다(`lib/runtime/runtime_standing.ml:34`).
+  답이 오지 않아도 그 시간이 지나면 풀린다.
 - `Server_provider_rest_broadcast.install`(`lib/server/server_provider_rest_broadcast.ml:98`) fiber 는 쉼이나 거절이 바뀔 때(`:102`)와 날짜 있는 풀림 때(`:127`) 깬다.
   Keeper 행의 쉼(`shown_rest`)과 standing 문서를 다시 계산한다.
 
@@ -171,13 +173,16 @@ spare = "<lane id>"
 운영자 Keeper 턴의 후보 목록 끝에 예비 lane 의 후보를 붙인다.
 
 - 자기 배정에 이미 있는 후보는 다시 붙이지 않는다.
-- 선언한 창이 그 Keeper 의 문맥 예산보다 작은 후보는 붙이지 않는다. 창을 알 수 없는 후보도 붙이지 않는다.
+- 선언한 창이 자기 배정 후보의 가장 작은 창보다 작은 후보는 붙이지 않는다. 창을 알 수 없는 후보도 붙이지 않는다.
+  Keeper 의 문맥 override 는 예산을 줄이기만 한다(`lib/keeper/keeper_context_runtime.ml:183`). 그래서 이 기준을 넘는 후보는 그 배정의 어느 Keeper 예산에도 들어간다.
 - 사람의 런타임은 붙이지 않는다. 운영자 Keeper 턴이 부르면 계정 확인에서 거절되고(`runtime_account_access.mli:449-450`), 이 거절은 턴을 끝낸다.
   사람의 런타임인지는 붙일 때 권한 기록에서 읽는다. 배정을 풀 때와 같은 읽기다(`runtime.ml:1878`).
 - 문맥 예산은 지금처럼 자기 후보의 창으로만 정한다(#28765). 예비 후보 때문에 모든 턴의 예산이 줄지 않는다.
-- 두 거름(창, 사람의 런타임)은 설정과 권한 기록만 읽는다. 턴 밖에서 목록을 읽는 곳도 같은 거름을 쓴다.
-  그래서 쉼 계산이 고른 머리를 턴이 버리는 일이 없다.
+- 두 거르기(창, 사람의 런타임)는 배정과 설정, 권한 기록만 읽는다. 그래서 같은 배정의 Keeper 는 모두 같은 예비 목록을 받는다.
+  `lib/runtime` 의 깨우기 snapshot 도 같은 목록을 계산한다. 턴 밖에서 목록을 읽는 곳도 같은 거르기를 쓰므로, 쉼 계산이 고른 머리를 턴이 버리는 일이 없다.
 - 미디어로 거르지 않는다. 이미지를 못 읽는 후보는 지금처럼 이미지를 글로 바꾼 요청을 받는다.
+- 이미지 턴 재배치는 자기 후보만 본다. walk 순서에 예비 후보를 붙여도 재배치에는 자기 후보만 넘긴다.
+  예비 후보를 넘기면 막히지 않은 이미지 턴도 예비 후보로 먼저 간다. 이미지 걷기는 앞선 메시지의 이미지도 세므로 그 턴 뒤까지 이어진다.
 - 붙이는 순서는 예비 lane 의 `order` 가 정한다. `spread_by_keeper` 를 권한다. 넘어간 Keeper 들이 첫 후보 하나에 몰리지 않는다.
 
 ### 붙인 뒤에는 지금 규칙이 목록 전체에 그대로 적용된다
@@ -199,14 +204,14 @@ spare = "<lane id>"
 
 | 읽는 곳 | 예비 후보 |
 |---|---|
-| walk 순서(`keeper_turn_driver.ml:2763`, 공식 클라이언트 이어가기 `:2748`), 이미지 턴 재배치(`:2082`) | 붙인다 |
+| walk 순서(`keeper_turn_driver.ml:2763`, 공식 클라이언트 이어가기 `:2748`) | 붙인다 |
 | walk 쉼과 실패 뒤 기다림(`assignment_walk_rest` `:638`, `next_dispatch_after_failure` `:681`) | 붙인다 |
 | 재개 순서(`resumed_walk_order` `:371`), 직접 재시도(`lib/keeper/keeper_direct_runtime_continuation.ml:48`) | 붙인다 |
 | 저장된 재개 hint 의 확인(`lib/keeper/keeper_heartbeat_loop.ml:326`, `keeper_direct_runtime_continuation.ml:63`) | 붙인다. hint 가 예비 후보를 적을 수 있다 |
 | 깨우기 snapshot(`host_keeper_dispatch_snapshot`, `runtime.ml:1944`) | 붙인다. 예비 lane 이 바뀌면 기다리던 Keeper 가 깬다 |
 | 대기 목록(`lib/server_keeper_waiting_inventory.ml:1551`) | 붙인다. 예비 후보가 돌면 「배정을 바꾸라」고 하지 않는다 |
 | 쉼 보여 주기(`server_provider_rest_broadcast.ml:35`), 위임 후보 행(`lib/keeper/keeper_tool_surface_ops.ml:684`), run context(`lib/keeper/keeper_run_context.ml:88`), 다음 요청 예보(`lib/keeper/keeper_next_request_forecast.ml:803`) | 붙인다. walk 와 같은 목록을 보여 준다 |
-| 문맥 예산(`keeper_unified_turn_pre_dispatch.ml:82`), 첫 후보의 창(`lib/keeper/keeper_context_runtime.ml:210`), 진입 런타임(`runtime.ml:2015`) | 붙이지 않는다 |
+| 문맥 예산(`keeper_unified_turn_pre_dispatch.ml:82`), 첫 후보의 창(`keeper_context_runtime.ml:210`), 진입 런타임(`runtime.ml:2015`), 이미지 턴 재배치(`keeper_turn_driver.ml:2837`) | 붙이지 않는다 |
 | 사람 Keeper, 손님 walk, one-shot, fusion, Lane Add-on sampling(`lib/server/server_lane_addon_sampling.ml:43`) | 붙이지 않는다 |
 
 `assignment_walk_order`(`keeper_turn_driver.ml:610`)는 Keeper walk 와 Lane Add-on sampling 이 같이 읽는다.
@@ -227,7 +232,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 
 ## 제안 2. 알림
 
-새 상태·새 사건·새 Gate 를 만들지 않는다. 서버가 이미 아는 값에서 알림 조건을 계산한다. 조건이 켜지거나 꺼질 때 알린다.
+저장하는 새 상태, 새 Activity 사건, 새 Gate 를 만들지 않는다. 서버가 이미 아는 값에서 알림 조건을 계산한다. 조건이 켜지거나 꺼질 때 알린다.
 
 ### 가. 계정이 사람 몫으로 막혔다
 
@@ -239,8 +244,11 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 
 - 앞의 둘은 `Runtime_credential_refusal.refused`(`lib/runtime/runtime_credential_refusal.mli:59`)에서 읽는다.
   키 없음은 standing 이 쓰는 같은 값에서 읽는다(`lib/runtime_accounts_view.ml:113`). 범위 목록은 `Runtime_accounts_view.load`(`lib/runtime_accounts_view.mli:45`)가 준다.
-- 셋 다 그 범위에 답이 오거나 설정이 바뀌어야 꺼진다. 그래서 막힘이 이어지는 동안 알림은 한 번이다.
-  키 하나를 런타임 여럿이 써도 알림은 하나다.
+- 지금 계정 기록에는 문자열 `scope_id` 만 있다(`runtime_accounts_view.mli:23`). `refused` 는 타입 있는 범위를 받는다. 계정 기록이 타입 있는 범위(`Runtime_quota_window.scope`)도 같이 내주게 한다.
+- 거절 둘은 그 범위에 답이 와서 거절 기록이 지워질 때(`note_answered`) 꺼진다.
+  이유 없는 400 이 `Credential_rejected` 를 덮어쓸 수 있다(`lib/runtime/runtime_credential_refusal.ml:19`). 켜진 항목은 그래도 켜진 채로 둔다.
+- 키 없음은 키를 읽을 수 있게 되면 꺼진다.
+- 그래서 막힘이 이어지는 동안 알림은 한 번이다. 키 하나를 런타임 여럿이 써도 알림은 하나다.
 - standing 의 원인(`account_cause`)으로 정하지 않는다. 원인은 우선순위로 하나만 고른다.
   결제·한도 창 사실은 시각이 지나면 풀리므로, 막힘이 이어져도 원인이 바뀐다.
 - 결제 거절과 날짜 없는 한도 거절은 이 RFC 에서 알리지 않는다(정할 것 5).
@@ -254,20 +262,25 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
   walk 가 아무도 부르지 않고 턴을 쉼으로 끝내는 조건과 같다(`split_by_stated_wait`; `Runtime_candidate_standing.stated_until`, `lib/runtime/runtime_candidate_standing.mli:37`).
 - 그 배정을 쓰는 운영자 Keeper 가 있을 때만 알린다.
 - 알림에는 배정 id, 가장 빠른 풀림 시각과 그 런타임, 그 배정을 쓰는 Keeper 이름을 담는다.
-- 후보 하나라도 부를 수 있게 되면 꺼진다. 운영자가 Keeper 를 모두 다른 배정으로 옮기거나 예비 lane 을 바꿔도 꺼진다.
+- 후보 하나라도 부를 수 있게 되면 꺼진다. 운영자가 그 배정의 Keeper 를 모두 다른 배정으로 옮겨도 꺼진다.
+  예비 lane 을 바꿔서 부를 수 있는 후보가 생겨도 꺼진다.
 - 실패 횟수나 시간 문턱으로 알리지 않는다.
 
 ### 언제 다시 보나
 
 - fiber 는 지금처럼 쉼·거절이 바뀔 때와 날짜 있는 풀림 때 깬다.
 - `runtime.toml` 커밋도 fiber 를 깨운다. 지금은 깨우지 않는다. 배정을 옮기거나 키를 바꾸면 알림이 바로 꺼지거나 켜진다.
+- 커밋은 쉼 알림(`install_rest_observer`)처럼 서버 안에서 fiber 를 직접 깨운다.
+  `Workspace_dataset_event.announce` 는 브라우저 구독자에게만 가므로(`lib/workspace_dataset_event.mli:166`) 이 일을 못 한다.
 
 ### 어디로 가나
 
 - 규칙은 서버 한 곳에만 둔다. fiber 가 켜진 조건 목록을 계산한다. 저장하지 않는 파생값이다.
 - **서버**: 목록에 항목이 들어오거나 나가면 `Notify` 로 OS 알림을 보낸다. 알림 도구가 있는 데스크톱에서만 뜬다.
 - **대시보드**: 셸 알림 종류에 `runtime` 을 더한다. 브라우저는 서버가 낸 목록만 읽고, 들어온 항목과 나간 항목을 알린다. 규칙을 다시 계산하지 않는다.
-  목록이 바뀌면 fiber 가 standing 이 바뀔 때처럼 대시보드에 다시 읽으라고 알린다(`Workspace_dataset_event.announce`).
+  - 목록은 읽기 하나로 낸다(`GET /api/v1/runtime/alerts`).
+  - 목록이 바뀌면 fiber 가 데이터셋 알림의 새 종류(`Workspace_dataset_event.Runtime_alerts`)를 보낸다. 브라우저는 그때 다시 읽는다.
+  - 브라우저는 항목을 범위 id(`scope_id`)나 배정 id 로 비교한다. 계정 `label` 은 읽을 때마다 번호가 바뀐다(`runtime_accounts_view.mli:21`).
 - 목록을 읽는 권한은 계정 읽기(`/api/v1/runtime/accounts`, `lib/server/server_routes_http_routes_dashboard.ml:449`)와 같다. 그 권한이 없는 세션에는 이 종류가 없다.
 - 서버를 다시 띄우거나 페이지를 새로 열면, 처음 계산하거나 읽은 목록을 기준으로 삼는다. 그 뒤 바뀜만 알린다. 지금 켜진 항목은 Usage 화면과 Keeper 화면이 보여 준다.
 - 알림은 provider 가 보낸 문장을 싣지 않는다. 사실 이름과 범위 또는 배정만 싣는다.
@@ -285,7 +298,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 3. 운영자 Keeper 가 받은 손님 walk 도 넘어갈지. 계정 확인 요청은 운영자 Keeper 턴과 같다(`keeper_turn_driver.ml:319`).
    손님 walk 는 실패 표시를 남기지 않는 따로 된 walk 라서 이 RFC 는 넘기지 않는다.
 4. 예비 후보까지 모두 실패한 턴을 알릴지. 「후보를 다 썼다」는 사실이라 숫자 문턱은 없다. 7일 기록에서 몇 번인지는 아직 세지 않았다. 세어 본 뒤 정한다.
-5. 결제 거절과 날짜 없는 한도 거절을 알릴지. 이 둘은 관찰한 시각이 지나면 풀리고, 다음 호출이 또 거절되면 다시 생긴다.
+5. 결제 거절과 날짜 없는 한도 거절을 알릴지. 이 둘은 관찰한 뒤 정해진 시간이 지나면 풀리고, 다음 호출이 또 거절되면 다시 생긴다.
    막힘이 이어지는 동안 켜짐과 꺼짐이 그 주기마다 되풀이된다. 답이 와야 풀리게 바꿀지, 알림에서 뺀 채로 둘지 정한다. 7일 근사에서 결제는 1번이었다.
 6. 알림을 Slack·Discord 로도 보낼지. 이 RFC 는 서버 OS 알림과 대시보드만 켠다.
 
@@ -299,7 +312,9 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
    - 조건이 같으면 자기 후보가 예비 후보보다 먼저 불린다.
    - 스스로 남긴 실패 표시가 있는 자기 후보는 다음 새 walk 에서도 예비 후보보다 먼저 불린다.
    - 효과 울타리가 막은 실패 뒤에는 예비 후보로도 넘어가지 않는다.
-   - 창이 그 Keeper 의 예산보다 작거나 창을 모르는 예비 후보는 붙지 않는다. 턴 밖의 쉼 계산도 같은 후보를 뺀다.
+   - 창이 자기 배정 후보의 가장 작은 창보다 작거나 창을 모르는 예비 후보는 붙지 않는다. 턴 밖의 쉼 계산도 같은 후보를 뺀다.
+   - 같은 배정의 Keeper 는 문맥 override 가 달라도 같은 예비 목록을 받는다.
+   - 쉬지 않는 자기 후보가 있으면, 이미지를 읽는 예비 후보가 있어도 이미지 턴은 예비 후보로 먼저 가지 않는다.
    - 사람의 런타임은 예비 후보로 붙지 않는다.
    - 두 lane 에 같은 후보가 있으면 한 번만 불린다.
    - 재개 walk 에서 실패한 후보는 예비 후보 뒤에 온다.
@@ -309,6 +324,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 2. 알림 계산
    - 한 범위에 `Every_request_refused` 가 생기면 켜짐 하나, 답이 와서 지워지면 꺼짐 하나가 나온다. 같은 상태가 이어지면 더 나오지 않는다.
    - 결제 거절 관찰이 끝나고 다시 생겨도 알림은 나오지 않는다.
+   - 켜진 `Credential_rejected` 항목은 이유 없는 400 이 거절 기록을 덮어써도 꺼지지 않는다.
    - 한 배정의 후보가 모두 말한 시각까지 쉬면 켜짐 하나가 나온다. 그 배정의 Keeper 를 모두 다른 배정으로 옮기는 설정 커밋 뒤 꺼짐이 나온다.
    - 목록 읽기는 계정 읽기 권한이 없는 세션에 거절된다.
 3. 보내는 곳: 서버 `Notify`, 대시보드 셸 알림 종류 `runtime`.
@@ -323,7 +339,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
   이유는 아래 가운데 하나여야 한다. 다른 이유가 나오면 결함이다.
   - 효과 울타리
   - 예비 후보까지 모두 쉼
-  - 창이나 사람의 런타임으로 거름
+  - 창이나 사람의 런타임으로 거르기
   - 다음 후보로 넘기지 않는 실패(계정 확인 거절 같은 것)
   - 진척 없음 판정이 다음 후보를 막음
   - 운영자 Keeper 턴이 아님

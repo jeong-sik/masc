@@ -390,6 +390,12 @@ function buildHeaders(
   return headers
 }
 
+/** The same session and CSRF policy as JSON mutations, without a retry of
+ * the POST when an SSE stream is interrupted. */
+export function ssePostHeaders(hasJsonBody: boolean) {
+  return buildHeaders('POST', hasJsonBody, { Accept: 'text/event-stream' })
+}
+
 function decodeWirePayload<T>(
   status: number,
   parsedBody: unknown,

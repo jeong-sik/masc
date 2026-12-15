@@ -25,15 +25,12 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
  * Keepers Workspace — Epoch-fenced RBAC API & AG-UI SSE transport layer.
  *
- * Uses ONLY Layer 3 `src/core/*` primitives (`apiGet`, `apiGetV2`, `apiMutate`,
- * `apiMutateV2`, `resourceCache`, `authSession`, `sessionEpoch`, `currentSessionEpoch`,
- * `isEpochCurrent`, `getActiveCsrfToken`).
- *
- * Wire Envelopes strictly matched to #36:
- * - V2Envelope (`apiGetV2` / `apiMutateV2`): `/config/schema`, `/config/patch`, `/infra/sandboxes/:k`
- * - Flat JSON (`apiGet` / `apiMutate`): all `/keepers/*`, `/gate/keepers`, `/dashboard/agents/purge`, `/voice/transcribe`
+ * Keeper sandbox details use the Relay reader in sandboxes-relay.ts.
+ * Other reads and mutations use the transport for their endpoint, with the
+ * current session epoch checked before applying results to the workspace.
  */
 
+import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
 import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
@@ -80,7 +77,6 @@ import {
 import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
 import {
   apiGet,
-  apiGetV2,
   apiMutate,
   type ApiError,
 } from '../../core/transport'
@@ -4698,39 +4694,11 @@ export function saveKeeperOperatorNoteApi(keeper: string, text: string, signal?:
   )
 }
 
-export async function fetchKeeperSandboxApi(keeper: string, signal?: AbortSignal): Promise<Result<KeeperSandboxData | 'pending' | null, ApiError>> {
-  const result = await apiGetV2<KeeperSandboxData>(
-    `/api/v1/infra/sandboxes/${encodeURIComponent(keeper)}`,
-    {
-      signal,
-      decode: (raw) => {
-        if (!isRecord(raw) || raw.keeper !== keeper || !isRecord(raw.sandbox)) {
-          throw new Error('Invalid sandbox observation for this Keeper')
-        }
-        const probe = isRecord(raw.probe_state) ? raw.probe_state : {}
-        const sb = raw.sandbox
-        return {
-          keeper,
-          probe_kind: asStr(probe.kind) ?? 'unknown',
-          backend: asStr(sb.backend) ?? asStr(sb.kind) ?? asStr(sb.sandbox_profile) ?? 'observed',
-          summary: sb,
-        }
-      },
-    },
-  )
-  if (!result.ok && result.error.status === 503 && result.error.code === 'sandbox_probe_pending') {
-    return ok('pending' as const)
-  }
-  if (!result.ok && result.error.status === 404 && result.error.code === 'sandbox_telemetry_missing') {
-    return ok(null)
-  }
-  if (!result.ok && result.error.kind === 'forbidden') {
-    return err({
-      ...result.error,
-      message: '이 Keeper의 샌드박스 상태는 소유자 또는 관리자만 조회할 수 있습니다 (403).',
-    })
-  }
-  return result
+export function fetchKeeperSandboxApi(
+  keeper: string,
+  signal?: AbortSignal,
+): Promise<Result<KeeperSandboxData | 'pending' | null, ApiError>> {
+  return fetchKeeperSandbox(keeper, { signal })
 }
 
 // ── Schema Config CAS & Secrets / OAuth Identity (#36) ───────────────────

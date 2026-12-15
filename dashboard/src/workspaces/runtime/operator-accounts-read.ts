@@ -5,7 +5,7 @@
  *
  * - `Query.runtimeAccounts` via Relay GraphQL: each account's usage windows,
  *   where its credential lives, and the runtimes that use it.
- * - `GET /api/v1/dashboard/provider-usage-history?days=1|7|14`: the daily
+ * - `Query.providerUsageHistory(days: 1 | 7 | 14)` via Relay GraphQL: the daily
  *   readings of the same accounts, joined by `scope_id`.
  *
  * A session that is not Admin sends neither request; the server would answer
@@ -27,7 +27,7 @@ import type {
 } from '../../__generated__/OperatorAccountsReadRuntimeAccountsQuery.graphql'
 import { authSession, canAccessAdmin, type AuthSession } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { apiGet, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import {
   observedAbsent,
   resourceCache,
@@ -35,7 +35,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import {
-  parseProviderUsageHistoryResponse,
+  fetchProviderUsageHistory,
   type ProviderUsageHistoryResponse,
 } from '../../api/provider-usage-history'
 import { err, ok, type Result } from '../../lib/result'
@@ -630,10 +630,7 @@ export function loadProviderUsageHistory(
   }
   return resourceCache.fetch<ProviderUsageHistoryResponse>(
     providerUsageHistoryKey(days),
-    (signal) => apiGet<ProviderUsageHistoryResponse>(`/api/v1/dashboard/provider-usage-history?days=${days}`, {
-      signal,
-      decode: parseProviderUsageHistoryResponse,
-    }),
+    (signal) => fetchProviderUsageHistory(days, { signal }),
     { ttlMs: 30_000, topics: PROVIDER_USAGE_HISTORY_TOPICS, reason },
   )
 }

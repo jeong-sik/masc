@@ -1,16 +1,59 @@
-// MASC Dashboard — provider usage history decoder.
+// MASC Dashboard — provider usage history Relay reader and decoder.
 //
-// Backend: lib/server/server_provider_usage_history_projection.ml response_json
-// Route:   GET /api/v1/dashboard/provider-usage-history?days=1|7|14
+// Backend: lib/graphql_runtime_tools_usage.ml (Query.providerUsageHistory)
 //
-// One reading per window per UTC day. The utilization fields are
-// lib/runtime/runtime_provider_usage_window.ml utilization_fields; the history
-// drops credit_retracted before it answers, so six units reach this decoder.
+// One reading per window per UTC day. The utilization units mirror
+// lib/runtime/runtime_provider_usage_window.ml; the history drops
+// credit_retracted before it answers, so six units reach this decoder.
 // A reading the decoder cannot read is counted in `undecodable_points`, not
-// turned into a zero reading. A response that is not the history at all
-// throws, so the caller's request fails instead of drawing an empty chart.
+// turned into a zero reading. An unknown result variant or invalid envelope
+// fails the read instead of drawing an empty chart.
 
-import { isRecord } from '../components/common/normalize'
+import { graphql } from 'relay-runtime'
+import type {
+  ProviderUsageHistoryReadQuery,
+  ProviderUsageHistoryReadQuery$data,
+  ProviderUsageUtilizationUnit,
+} from '../__generated__/ProviderUsageHistoryReadQuery.graphql'
+import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
+import type { ApiError } from '../core/transport'
+import { err, ok, type Result } from '../lib/result'
+
+export const providerUsageHistoryReadQuery = graphql`
+  query ProviderUsageHistoryReadQuery($days: Int) {
+    providerUsageHistory(days: $days) {
+      __typename
+      ... on ProviderUsageHistoryUnavailable {
+        reason
+      }
+      ... on ProviderUsageHistoryReady {
+        days
+        generatedAt
+        sampling
+        unreadableReports
+        reportedNoWindows {
+          scopeId
+          observedAt
+        }
+        points {
+          scopeId
+          source
+          kind
+          limitId
+          observedAt
+          resetsAt
+          unit
+          value
+          limit
+          currency
+          total
+          remaining
+          inUse
+        }
+      }
+    }
+  }
+`
 
 export type ProviderUsageUtilization =
   | { readonly unit: 'fraction'; readonly value: number }
@@ -58,6 +101,13 @@ export type ProviderUsageHistoryResponse =
       readonly undecodable_points: number
     }
 
+export type ProviderUsageHistoryRelayResult =
+  ProviderUsageHistoryReadQuery$data['providerUsageHistory']
+
+type ReadyResult = Extract<ProviderUsageHistoryRelayResult, { readonly __typename: 'ProviderUsageHistoryReady' }>
+type RelayPoint = ReadyResult['points'][number]
+type RelayReportedNoWindows = ReadyResult['reportedNoWindows'][number]
+
 function fail(message: string): never {
   throw new Error(`Invalid provider usage history response: ${message}`)
 }
@@ -70,59 +120,70 @@ function nonEmpty(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
 
-// `null` on the wire is a stated absence; any other non-number is a broken row.
 type NullableNumber = { readonly ok: true; readonly value: number | null } | { readonly ok: false }
 
 function nullableNumber(value: unknown): NullableNumber {
-  if (value === null) return { ok: true, value: null }
+  if (value === null || value === undefined) return { ok: true, value: null }
   const n = finite(value)
   return n === null ? { ok: false } : { ok: true, value: n }
 }
 
-function decodeUtilization(pt: Record<string, unknown>): ProviderUsageUtilization | null {
-  switch (pt.unit) {
-    case 'fraction': {
+function decodeUtilization(pt: RelayPoint): ProviderUsageUtilization | null {
+  const unit: ProviderUsageUtilizationUnit = pt.unit
+  switch (unit) {
+    case 'FRACTION': {
       const value = finite(pt.value)
       return value === null ? null : { unit: 'fraction', value }
     }
-    case 'percent': {
+    case 'PERCENT': {
       const value = finite(pt.value)
       return value === null ? null : { unit: 'percent', value }
     }
-    case 'usd': {
+    case 'USD': {
       const value = finite(pt.value)
       const limit = nullableNumber(pt.limit)
       return value === null || !limit.ok ? null : { unit: 'usd', value, limit: limit.value }
     }
-    case 'credit_balance': {
+    case 'CREDIT_BALANCE': {
       const currency = nonEmpty(pt.currency)
       const remaining = finite(pt.remaining)
       const total = nullableNumber(pt.total)
       if (currency === null || remaining === null || !total.ok) return null
       return { unit: 'credit_balance', currency, total: total.value, remaining }
     }
-    case 'credit_unlimited':
+    case 'CREDIT_UNLIMITED':
       return { unit: 'credit_unlimited' }
-    case 'credit_overage':
-      return typeof pt.in_use === 'boolean' ? { unit: 'credit_overage', in_use: pt.in_use } : null
-    default:
+    case 'CREDIT_OVERAGE':
+      return typeof pt.inUse === 'boolean' ? { unit: 'credit_overage', in_use: pt.inUse } : null
+    case '%future added value':
       return null
+    default: {
+      const exhaustive: never = unit
+      void exhaustive
+      return null
+    }
   }
 }
 
-function decodePoint(raw: unknown): ProviderUsageHistoryPoint | null {
-  if (!isRecord(raw)) return null
-  const scopeId = nonEmpty(raw.scope_id)
-  const source = nonEmpty(raw.source)
-  const kind = nonEmpty(raw.kind)
-  const observedAt = finite(raw.observed_at)
-  const resetsAt = nullableNumber(raw.resets_at)
-  const utilization = decodeUtilization(raw)
-  const limitId = raw.limit_id === null ? null : nonEmpty(raw.limit_id)
-  if (scopeId === null || source === null || kind === null || observedAt === null || !resetsAt.ok || utilization === null) {
+function decodePoint(pt: RelayPoint): ProviderUsageHistoryPoint | null {
+  const scopeId = nonEmpty(pt.scopeId)
+  const source = nonEmpty(pt.source)
+  const kind = nonEmpty(pt.kind)
+  const observedAt = finite(pt.observedAt)
+  const resetsAt = nullableNumber(pt.resetsAt)
+  const utilization = decodeUtilization(pt)
+  const limitId = pt.limitId === null || pt.limitId === undefined ? null : nonEmpty(pt.limitId)
+  if (
+    scopeId === null
+    || source === null
+    || kind === null
+    || observedAt === null
+    || !resetsAt.ok
+    || utilization === null
+  ) {
     return null
   }
-  if (raw.limit_id !== null && limitId === null) return null
+  if (pt.limitId != null && limitId === null) return null
   return {
     scope_id: scopeId,
     source,
@@ -134,45 +195,84 @@ function decodePoint(raw: unknown): ProviderUsageHistoryPoint | null {
   }
 }
 
-function decodeReportedNoWindows(raw: unknown, index: number): ProviderUsageReportedNoWindows {
-  if (!isRecord(raw)) fail(`reported_no_windows[${index}] must be an object`)
-  const scopeId = nonEmpty(raw.scope_id)
-  const observedAt = finite(raw.observed_at)
-  if (scopeId === null || observedAt === null) fail(`reported_no_windows[${index}] needs scope_id and observed_at`)
+function decodeReportedNoWindows(row: RelayReportedNoWindows, index: number): ProviderUsageReportedNoWindows {
+  const scopeId = nonEmpty(row.scopeId)
+  const observedAt = finite(row.observedAt)
+  if (scopeId === null || observedAt === null) {
+    fail(`reportedNoWindows[${index}] needs scopeId and observedAt`)
+  }
   return { scope_id: scopeId, observed_at: observedAt }
 }
 
-export function parseProviderUsageHistoryResponse(raw: unknown): ProviderUsageHistoryResponse {
-  if (!isRecord(raw)) fail('root must be an object')
-  if (raw.state === 'unavailable') {
-    const reason = nonEmpty(raw.reason)
-    if (reason === null) fail('unavailable response needs a reason')
-    return { state: 'unavailable', reason }
+export function decodeProviderUsageHistoryResult(
+  result: ProviderUsageHistoryRelayResult,
+): ProviderUsageHistoryResponse {
+  switch (result.__typename) {
+    case 'ProviderUsageHistoryUnavailable': {
+      const reason = nonEmpty(result.reason)
+      if (reason === null) fail('unavailable response needs a reason')
+      return { state: 'unavailable', reason }
+    }
+    case 'ProviderUsageHistoryReady': {
+      const days = finite(result.days)
+      const generatedAt = finite(result.generatedAt)
+      const sampling = nonEmpty(result.sampling)
+      const unreadable = result.unreadableReports
+      if (days === null || generatedAt === null || sampling === null) {
+        fail('days, generatedAt and sampling are required')
+      }
+      if (!Number.isSafeInteger(unreadable) || unreadable < 0) {
+        fail('unreadableReports must be a non-negative integer')
+      }
+      const points: ProviderUsageHistoryPoint[] = []
+      let undecodable = 0
+      for (const pt of result.points) {
+        const decoded = decodePoint(pt)
+        if (decoded === null) undecodable += 1
+        else points.push(decoded)
+      }
+      return {
+        state: 'ready',
+        days,
+        generated_at: generatedAt,
+        sampling,
+        unreadable_reports: unreadable,
+        reported_no_windows: result.reportedNoWindows.map(decodeReportedNoWindows),
+        points,
+        undecodable_points: undecodable,
+      }
+    }
+    case '%other':
+      fail(`unknown ProviderUsageHistoryResult variant ${result.__typename}`)
+    default: {
+      const exhaustive: never = result
+      fail(
+        `unknown ProviderUsageHistoryResult variant ${String((exhaustive as { readonly __typename?: unknown }).__typename ?? 'unknown')}`,
+      )
+    }
   }
-  if (raw.state !== undefined) fail(`unknown state ${JSON.stringify(raw.state)}`)
-  const days = finite(raw.days)
-  const generatedAt = finite(raw.generated_at)
-  const sampling = nonEmpty(raw.sampling)
-  const unreadable = raw.unreadable_reports
-  if (days === null || generatedAt === null || sampling === null) fail('days, generated_at and sampling are required')
-  if (!Number.isSafeInteger(unreadable) || (unreadable as number) < 0) fail('unreadable_reports must be a non-negative integer')
-  if (!Array.isArray(raw.points)) fail('points must be an array')
-  if (!Array.isArray(raw.reported_no_windows)) fail('reported_no_windows must be an array')
-  const points: ProviderUsageHistoryPoint[] = []
-  let undecodable = 0
-  for (const pt of raw.points) {
-    const point = decodePoint(pt)
-    if (point === null) undecodable += 1
-    else points.push(point)
-  }
-  return {
-    state: 'ready',
-    days,
-    generated_at: generatedAt,
-    sampling,
-    unreadable_reports: unreadable as number,
-    reported_no_windows: raw.reported_no_windows.map(decodeReportedNoWindows),
-    points,
-    undecodable_points: undecodable,
+}
+
+export async function fetchProviderUsageHistory(
+  days: 1 | 7 | 14,
+  opts: FetchRelayQueryOptions = {},
+): Promise<Result<ProviderUsageHistoryResponse, ApiError>> {
+  const res = await fetchRelaySnapshot<ProviderUsageHistoryReadQuery>(
+    providerUsageHistoryReadQuery,
+    { days },
+    opts,
+  )
+  if (!res.ok) return res
+  try {
+    return ok(decodeProviderUsageHistoryResult(res.value.providerUsageHistory))
+  } catch (cause) {
+    return err({
+      kind: 'decode',
+      status: null,
+      code: 'decode_error',
+      message: cause instanceof Error ? cause.message : String(cause),
+      retryable: false,
+      cause,
+    })
   }
 }

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import {
+  isKeeperSandboxGqlUrl,
+  isSandboxesFleetGqlUrl,
+} from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
@@ -651,6 +655,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       || r.url.startsWith('/api/v1/gate/keepers')
       || r.url.includes('portrait.png')
       || r.url.startsWith('/api/v1/config/schema')
+      || isSandboxesFleetGqlUrl(r.url)
+      || isKeeperSandboxGqlUrl(r.url)
       || r.url.startsWith('/api/v1/infra/sandboxes'),
     )).toBe(false)
   })
@@ -818,6 +824,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       expect(seenUrls.some((u) =>
         u.startsWith('/api/v1/keepers')
         || u.startsWith('/api/v1/config/schema')
+        || isSandboxesFleetGqlUrl(u)
+        || isKeeperSandboxGqlUrl(u)
         || u.startsWith('/api/v1/infra/sandboxes')
         || gqlOp(u) === 'KeeperCandleLedgerQuery'
         || u.startsWith('/api/v1/workspace')

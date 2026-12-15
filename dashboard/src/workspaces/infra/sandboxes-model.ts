@@ -1,23 +1,21 @@
 /**
- * Infra > Sandboxes: what the tab reads from GET /api/v1/infra/sandboxes.
- * sandboxes-words.ts holds the words the tab shows for it.
+ * Infra > Sandboxes: pure model and Relay decoder for `Query.sandboxes`.
+ * `sandboxes-words.ts` holds the words the tab shows for it.
  *
- * Everything here is pure. The writer is
- * lib/server/server_dashboard_http_infra_sandboxes.ml, and each code is read
- * into the set that file writes. A code this build does not know keeps its raw
- * text and is shown as that text in a warning tone, never as a known state.
+ * The writer is `lib/graphql_sandboxes.ml` (backed by
+ * `lib/server/server_dashboard_http_infra_sandboxes.ml`). Any enum or union
+ * value this build does not know keeps its raw text as a warning-tone
+ * `CodeRead`, never silently coerced into a known state.
  */
 
-import {
-  expectOptionalRecordArrayField,
-  expectRequiredRecordField,
-  expectWireRecord,
-  isJsonRecord,
-  readCode,
-  type CodeRead,
-} from '../../lib/wire-decode'
-
-const READ = 'GET /api/v1/infra/sandboxes'
+import type {
+  SandboxesRelayFleetQuery$data,
+  SandboxGuestPresence,
+  SandboxNetworkMode,
+  SandboxProbeKind,
+  SandboxSshBindingState,
+} from '../../__generated__/SandboxesRelayFleetQuery.graphql'
+import { isJsonRecord, readCode, type CodeRead } from '../../lib/wire-decode'
 
 // ── Codes the server writes ─────────────────────────────────────────────
 
@@ -166,6 +164,13 @@ export interface SandboxFleet {
 
 export type SandboxFleetRead = SandboxFleet | { readonly observation: 'pending' }
 
+export type SandboxFleetRelayResult = SandboxesRelayFleetQuery$data['sandboxes']
+
+type FleetSnapshot = Extract<SandboxFleetRelayResult, { readonly __typename: 'SandboxFleetSnapshot' }>
+type RelayShimParity = FleetSnapshot['shimParity']
+type RelayGuest = FleetSnapshot['microvmGuests'][number]
+type RelayPool = FleetSnapshot['sshPools'][number]
+
 function text(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
@@ -190,55 +195,180 @@ function distinctNames(values: readonly unknown[]): readonly string[] {
   return [...seen]
 }
 
-function decodeShim(raw: Record<string, unknown>): ShimParity {
-  return {
-    status: readCode(raw.status, SHIM_STATUSES),
-    buildIdentity: text(raw.build_identity),
-    shimIdentity: text(raw.shim_identity),
-    serverIdentity: text(raw.server_identity),
-    detail: text(raw.detail),
+function knownCode<K extends string>(code: K): CodeRead<K> {
+  return { kind: 'known', code }
+}
+
+function unknownCode(raw: string): CodeRead<never> {
+  const trimmed = raw.trim()
+  return trimmed === '' ? { kind: 'absent' } : { kind: 'unknown', raw: trimmed }
+}
+
+function decodeProbeKind(kind: SandboxProbeKind): CodeRead<ProbeKind> {
+  switch (kind) {
+    case 'FRESH':
+      return knownCode('fresh')
+    case 'WARMING':
+      return knownCode('warming')
+    case 'STALE':
+      return knownCode('stale')
+    case 'ERROR':
+      return knownCode('error')
+    case '%future added value':
+      return unknownCode(kind)
+    default: {
+      const raw: string = kind
+      return readCode(raw.toLowerCase(), PROBE_KINDS)
+    }
   }
 }
 
-function decodeGuest(raw: Record<string, unknown>): MicroVmGuest {
-  const socket = record(raw.agent_socket)
-  const shim = record(raw.shim_parity)
-  const size = record(raw.guest_size)
-  return {
-    keeper: text(raw.keeper),
-    guestName: text(raw.guest_name),
-    presence: readCode(raw.presence, GUEST_PRESENCES),
-    socket: socket === null
-      ? null
-      : {
-          status: readCode(socket.status, SOCKET_STATUSES),
-          pathBasename: text(socket.path_basename),
-          fileKind: text(socket.file_kind),
-        },
-    shim: shim === null ? null : decodeShim(shim),
-    backend: readCode(raw.backend, MICROVM_BACKENDS),
-    network: readCode(raw.network_mode, NETWORK_MODES),
-    cpus: size === null ? null : finite(size.cpus),
-    memoryMib: size === null ? null : finite(size.memory_mib),
+function decodeGuestPresence(presence: SandboxGuestPresence): CodeRead<GuestPresence> {
+  switch (presence) {
+    case 'RUNNING':
+      return knownCode('running')
+    case 'STOPPED':
+      return knownCode('stopped')
+    case 'PRESENT':
+      return knownCode('present')
+    case 'ABSENT':
+      return knownCode('absent')
+    case 'PROBE_PENDING':
+      return knownCode('probe_pending')
+    case 'UNAVAILABLE':
+      return knownCode('unavailable')
+    case '%future added value':
+      return unknownCode(presence)
+    default: {
+      const raw: string = presence
+      return readCode(raw.toLowerCase(), GUEST_PRESENCES)
+    }
   }
 }
 
-function decodePool(raw: Record<string, unknown>): SshPool {
-  const reach = record(raw.reachability)
-  const sessions: readonly unknown[] | null = Array.isArray(raw.keeper_sessions) ? raw.keeper_sessions : null
-  return {
-    name: text(raw.pool_name),
-    host: text(raw.host),
-    port: finite(raw.port),
-    user: text(raw.unix_user),
-    remoteRoot: text(raw.remote_root),
-    note: text(raw.note),
-    maxSessions: finite(raw.max_sessions),
-    activeSessions: finite(raw.active_sessions),
-    reachability: reach === null
-      ? null
-      : { status: readCode(reach.status, REACHABILITIES), rttMs: finite(reach.rtt_ms), detail: text(reach.detail) },
-    keepers: sessions === null ? null : distinctNames(sessions.map((session) => record(session)?.keeper)),
+function decodeNetworkMode(mode: SandboxNetworkMode): CodeRead<NetworkMode> {
+  switch (mode) {
+    case 'NONE':
+      return knownCode('none')
+    case 'INHERIT':
+      return knownCode('inherit')
+    case 'POLICY':
+      return knownCode('policy')
+    case '%future added value':
+      return unknownCode(mode)
+    default: {
+      const raw: string = mode
+      return readCode(raw.toLowerCase(), NETWORK_MODES)
+    }
+  }
+}
+
+function decodeBindingState(state: SandboxSshBindingState): CodeRead<BindingState> {
+  switch (state) {
+    case 'UNBOUND':
+      return knownCode('unbound')
+    case 'ENDPOINT_UNKNOWN':
+      return knownCode('endpoint_unknown')
+    case '%future added value':
+      return unknownCode(state)
+    default: {
+      const raw: string = state
+      return readCode(raw.toLowerCase(), BINDING_STATES)
+    }
+  }
+}
+
+function decodeShimParity(shim: RelayShimParity): ShimParity {
+  switch (shim.__typename) {
+    case 'SandboxShimMatched':
+      return {
+        status: knownCode('matched'),
+        buildIdentity: text(shim.buildIdentity),
+        shimIdentity: null,
+        serverIdentity: null,
+        detail: null,
+      }
+    case 'SandboxShimMismatch':
+      return {
+        status: knownCode('mismatch'),
+        buildIdentity: null,
+        shimIdentity: text(shim.shimIdentity),
+        serverIdentity: text(shim.serverIdentity),
+        detail: null,
+      }
+    case 'SandboxShimUndeclared':
+      return {
+        status: knownCode('undeclared'),
+        buildIdentity: null,
+        shimIdentity: null,
+        serverIdentity: null,
+        detail: null,
+      }
+    case 'SandboxShimUnavailable':
+      return {
+        status: knownCode('unavailable'),
+        buildIdentity: null,
+        shimIdentity: null,
+        serverIdentity: null,
+        detail: text(shim.detail),
+      }
+    case '%other':
+      return {
+        status: unknownCode(shim.__typename),
+        buildIdentity: null,
+        shimIdentity: null,
+        serverIdentity: null,
+        detail: null,
+      }
+    default: {
+      const exhaustive: never = shim
+      const raw = String((exhaustive as { readonly __typename?: unknown }).__typename ?? '')
+      return {
+        status: unknownCode(raw),
+        buildIdentity: null,
+        shimIdentity: null,
+        serverIdentity: null,
+        detail: null,
+      }
+    }
+  }
+}
+
+function decodeAgentSocket(socket: RelayGuest['agentSocket']): AgentSocket {
+  switch (socket.__typename) {
+    case 'SandboxSocketPresent':
+      return { status: knownCode('socket_present'), pathBasename: text(socket.pathBasename), fileKind: null }
+    case 'SandboxSocketAbsent':
+      return { status: knownCode('socket_absent'), pathBasename: text(socket.pathBasename), fileKind: null }
+    case 'SandboxSocketNonSocket':
+      return { status: knownCode('non_socket'), pathBasename: null, fileKind: text(socket.fileKind) }
+    case 'SandboxSocketUnreadable':
+      return { status: knownCode('unreadable'), pathBasename: null, fileKind: null }
+    case '%other':
+      return { status: unknownCode(socket.__typename), pathBasename: null, fileKind: null }
+    default: {
+      const exhaustive: never = socket
+      const raw = String((exhaustive as { readonly __typename?: unknown }).__typename ?? '')
+      return { status: unknownCode(raw), pathBasename: null, fileKind: null }
+    }
+  }
+}
+
+function decodeReachability(reach: RelayPool['reachability']): Reachability {
+  switch (reach.__typename) {
+    case 'SandboxSshProbePending':
+      return { status: knownCode('probe_pending'), rttMs: null, detail: null }
+    case 'SandboxSshReachable':
+      return { status: knownCode('reachable'), rttMs: finite(reach.rttMs), detail: null }
+    case 'SandboxSshUnreachable':
+      return { status: knownCode('unreachable'), rttMs: null, detail: text(reach.detail) }
+    case '%other':
+      return { status: unknownCode(reach.__typename), rttMs: null, detail: null }
+    default: {
+      const exhaustive: never = reach
+      const raw = String((exhaustive as { readonly __typename?: unknown }).__typename ?? '')
+      return { status: unknownCode(raw), rttMs: null, detail: null }
+    }
   }
 }
 
@@ -261,45 +391,127 @@ function decodeVolumeGc(raw: Record<string, unknown>): VolumeGcReport {
   }
 }
 
+function parseOptionalJsonObject(raw: string | null | undefined, field: string): Record<string, unknown> | null {
+  if (raw == null) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    throw new Error(`Query.sandboxes ${field} is not valid JSON: ${detail}`)
+  }
+  const obj = record(parsed)
+  if (obj === null) {
+    throw new Error(`Query.sandboxes ${field} must be a JSON object`)
+  }
+  return obj
+}
+
+function expectRelayObjectArray<T>(raw: readonly T[] | unknown, field: string): readonly T[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`Query.sandboxes ${field} must be an array`)
+  }
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!isJsonRecord(raw[i])) {
+      throw new Error(`Query.sandboxes ${field}[${i}] must be an object`)
+    }
+  }
+  return raw as readonly T[]
+}
+
+export type DecodedSandboxFleetOutcome =
+  | { readonly kind: 'ok'; readonly data: SandboxFleetRead }
+  | { readonly kind: 'unavailable'; readonly message: string }
+  | { readonly kind: 'decode_error'; readonly message: string }
+
 /**
- * The fleet answer. A list that is not a list of objects fails the read and
- * the error names the list; a field missing from a row reads as not reported.
+ * Decodes `Query.sandboxes` (`SandboxFleetResult!`) into the pure UI read model.
  */
-export function decodeSandboxFleet(raw: unknown): SandboxFleetRead {
-  const rec = expectWireRecord(raw, READ)
-  if (rec.observation === 'pending' && Object.keys(rec).length === 1) return { observation: 'pending' }
-  const probe = expectRequiredRecordField(rec, 'probe_state', READ)
-  const summary = expectRequiredRecordField(rec, 'summary', READ)
-  const shim = expectRequiredRecordField(rec, 'shim_parity', READ)
-  const rows = (field: string) => expectOptionalRecordArrayField<Record<string, unknown>>(rec, field, READ)
-  const guests = rows('microvm_guests')
-  const pools = rows('ssh_pools')
-  const docker = rows('docker_keepers')
-  const unbound = rows('ssh_unbound_keepers')
-  const unobserved = rows('unobserved_reasons')
-  const volumeGcRaw = record(rec.volume_gc_report)
-  return {
-    probe: {
-      kind: readCode(probe.kind, PROBE_KINDS),
-      measuredAt: finite(probe.measured_at_unix),
-      error: text(probe.error),
-    },
-    sshKeepers: finite(summary.ssh_keepers),
-    shim: decodeShim(shim),
-    guests: guests.map(decodeGuest),
-    pools: pools.map(decodePool),
-    unbound: unbound.map((row) => ({
-      keeper: text(row.keeper),
-      binding: readCode(row.binding_state, BINDING_STATES),
-      endpoint: text(row.remote_endpoint),
-    })),
-    docker: docker.map((row) => ({ keeper: text(row.keeper), network: readCode(row.network_mode, NETWORK_MODES) })),
-    volumeGc: volumeGcRaw === null ? null : decodeVolumeGc(volumeGcRaw),
-    volumeGcRaw,
-    hostStorage: record(rec.host_storage),
-    unobserved: unobserved.map((row) => ({
-      scope: readCode(row.scope, UNOBSERVED_SCOPES),
-      reason: readCode(row.reason, UNOBSERVED_REASONS),
-    })),
+export function decodeSandboxFleetResult(result: SandboxFleetRelayResult): DecodedSandboxFleetOutcome {
+  switch (result.__typename) {
+    case 'SandboxFleetPending':
+      return { kind: 'ok', data: { observation: 'pending' } }
+    case 'SandboxFleetUnavailable':
+      return { kind: 'unavailable', message: text(result.message) ?? '샌드박스 상태를 확인할 수 없습니다.' }
+    case 'SandboxFleetSnapshot': {
+      let volumeGcRaw: Record<string, unknown> | null
+      let hostStorage: Record<string, unknown> | null
+      let rawGuests: readonly RelayGuest[]
+      let rawPools: readonly RelayPool[]
+      let rawUnbound: FleetSnapshot['sshUnboundKeepers']
+      let rawDocker: FleetSnapshot['dockerKeepers']
+      let rawUnobserved: FleetSnapshot['unobservedReasons']
+      try {
+        volumeGcRaw = parseOptionalJsonObject(result.volumeGcReportJson, 'volumeGcReportJson')
+        hostStorage = parseOptionalJsonObject(result.hostStorageJson, 'hostStorageJson')
+        rawGuests = expectRelayObjectArray(result.microvmGuests, 'microvmGuests')
+        rawPools = expectRelayObjectArray(result.sshPools, 'sshPools')
+        rawUnbound = expectRelayObjectArray(result.sshUnboundKeepers, 'sshUnboundKeepers')
+        rawDocker = expectRelayObjectArray(result.dockerKeepers, 'dockerKeepers')
+        rawUnobserved = expectRelayObjectArray(result.unobservedReasons, 'unobservedReasons')
+      } catch (cause) {
+        return { kind: 'decode_error', message: cause instanceof Error ? cause.message : String(cause) }
+      }
+      return {
+        kind: 'ok',
+        data: {
+          probe: {
+            kind: decodeProbeKind(result.probeState.kind),
+            measuredAt: finite(result.probeState.measuredAtUnix),
+            error: text(result.probeState.error),
+          },
+          sshKeepers: finite(result.summary.sshKeepers),
+          shim: decodeShimParity(result.shimParity),
+          guests: rawGuests.map((guest) => ({
+            keeper: text(guest.keeper),
+            guestName: text(guest.guestName),
+            presence: decodeGuestPresence(guest.presence),
+            socket: decodeAgentSocket(guest.agentSocket),
+            shim: decodeShimParity(guest.shimParity),
+            backend: readCode(guest.backend, MICROVM_BACKENDS),
+            network: decodeNetworkMode(guest.networkMode),
+            cpus: finite(guest.guestSize.cpus),
+            memoryMib: finite(guest.guestSize.memoryMib),
+          })),
+          pools: rawPools.map((pool) => ({
+            name: text(pool.poolName),
+            host: text(pool.host),
+            port: finite(pool.port),
+            user: text(pool.unixUser),
+            remoteRoot: text(pool.remoteRoot),
+            note: text(pool.note),
+            maxSessions: finite(pool.maxSessions),
+            activeSessions: finite(pool.activeSessions),
+            reachability: decodeReachability(pool.reachability),
+            keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
+          })),
+          unbound: rawUnbound.map((row) => ({
+            keeper: text(row.keeper),
+            binding: decodeBindingState(row.bindingState),
+            endpoint: text(row.remoteEndpoint),
+          })),
+          docker: rawDocker.map((row) => ({
+            keeper: text(row.keeper),
+            network: decodeNetworkMode(row.networkMode),
+          })),
+          volumeGc: volumeGcRaw === null ? null : decodeVolumeGc(volumeGcRaw),
+          volumeGcRaw,
+          hostStorage,
+          unobserved: rawUnobserved.map((row) => ({
+            scope: readCode(row.scope, UNOBSERVED_SCOPES),
+            reason: readCode(row.reason, UNOBSERVED_REASONS),
+          })),
+        },
+      }
+    }
+    case '%other':
+      return { kind: 'decode_error', message: `Unsupported SandboxFleetResult variant: ${result.__typename}` }
+    default: {
+      const exhaustive: never = result
+      return {
+        kind: 'decode_error',
+        message: `Unsupported SandboxFleetResult variant: ${String((exhaustive as { readonly __typename?: unknown }).__typename ?? 'unknown')}`,
+      }
+    }
   }
 }

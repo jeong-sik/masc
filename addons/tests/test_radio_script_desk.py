@@ -4778,6 +4778,33 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.get_segment(accepted["track_segment_id"])["status"], "cancelled")
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
 
+    async def test_infer_only_one_queued_reply_and_only_for_an_unlinked_request(self):
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
+        rid = self.store.add_listener_request(listener_name="L", query_text="Question", now=self.now)["id"]
+        first = await self.draft(text="Here is the first answer.", track_id=None, request_id=rid)
+        linked = (await self.review(EDITOR, **first, decision="approve"))["voice_segment_id"]
+        second = await self.draft(text="Here is another answer.", track_id=None)
+        other = (await self.review(EDITOR, **second, decision="approve"))["voice_segment_id"]
+        # Restore an older queue in which two approved scripts claim the same request.
+        self.store.db.execute(
+            """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.request_id', ?)
+               WHERE script_id=? AND revision=?""", (rid, second["script_id"], second["revision"]),
+        )
+
+        def inbox():
+            row, = self.store.list_listener_requests(channel="main")
+            return self.store.count_pending_requests("main"), row["queued_segment_id"]
+
+        self.assertEqual(inbox(), (0, linked))
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.assertEqual(inbox(), (1, None))
+        self.store.attach_listener_request(rid, self.store.get_segment(linked))
+        self.air.scripts.cancel_unplayed(linked, "withdrawn", self.now)
+        self.assertEqual(inbox(), (1, None))
+        self.assertEqual(self.store.get_listener_request(rid)["reply_segment_id"], linked)
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.assertEqual(inbox(), (0, other))
+
     async def test_unlinked_script_reserves_the_song_until_playout_after_restart(self):
         second = self.next_song_policy()
         await self.call("host-a", "radio_play", channel="main", track_id=second)

@@ -84,8 +84,12 @@ BASE=${BASE:?set BASE to the workspace the server runs}
 SEEN=${SEEN:-${XDG_STATE_HOME:-$HOME/.local/state}/masc-runtime-alerts.json}
 
 session=$(cat "$BASE/.masc/auth/local-operator.session")
-body=$(mktemp)
+mkdir -p "$(dirname "$SEEN")"
+# The list is read into a file beside SEEN, and the last step renames it over
+# SEEN: a run cut short leaves the last list whole.
+body=$(mktemp "$SEEN.XXXXXX")
 trap 'rm -f "$body"' EXIT
+trap 'exit 1' HUP INT TERM
 # curl reads the session from its standard input: on its command line any
 # user of the host could read it with ps.
 code=$(printf 'header = "Cookie: __Host-masc_session=%s"\n' "$session" |
@@ -97,14 +101,16 @@ if [ "$code" != 200 ]; then
   exit 1
 fi
 
-mkdir -p "$(dirname "$SEEN")"
 [ -f "$SEEN" ] || echo '{"instance_id": null, "alerts": []}' > "$SEEN"
-jq -nr --argjson before "$(cat "$SEEN")" --argjson after "$(cat "$body")" '
+# jq reads both lists from their files: on its command line any user of the
+# host could read them with ps.
+jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
   def key: if .kind == "account_needs_person"
            then "account:" + .scope_id else "assignment:" + .assignment_id end;
   def line: if .kind == "account_needs_person"
             then "account \(.runtime_ids | join(", ")): \(.cause)"
             else "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))" end;
+  $seen[0] as $before | $read[0] as $after |
   if $before.instance_id != $after.instance_id then
     $after.alerts[] | "open: " + line
   else
@@ -112,7 +118,7 @@ jq -nr --argjson before "$(cat "$SEEN")" --argjson after "$(cat "$body")" '
     | ($after.alerts[] | select((key | IN($old[])) | not) | "raised: " + line),
       ($before.alerts[] | select((key | IN($new[])) | not) | "cleared: " + line)
   end'
-cp "$body" "$SEEN"
+mv "$body" "$SEEN"
 ```
 
 - The local operator's session lasts seven days. Renew it on the same

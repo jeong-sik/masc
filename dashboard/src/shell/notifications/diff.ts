@@ -71,10 +71,10 @@ const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
 /** Why an account needs a person, as `GET /api/v1/runtime/alerts` names it. */
 export type RuntimeAccountCause = 'credential_rejected' | 'every_request_refused' | 'key_unreadable'
 
-/** One alert of the operator's runtime alert list. */
 /** The server sends a subject's names only when there is at least one. */
 export type NonEmptyNames = readonly [string, ...string[]]
 
+/** One alert of the operator's runtime alert list. */
 export type RuntimeAlertRow =
   | {
     readonly kind: 'account_needs_person'

@@ -2411,19 +2411,25 @@ class RadioStore:
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
+    # Use the artist prefix of idx_tracks_song once per artist, then test
+    # each candidate against the set of pairs, not once per prior start.
+    _TRACKS_WITH_CREDITS = """
+        SELECT t.id FROM tracks t
+        WHERE t.artist COLLATE NOCASE IN (SELECT artist FROM credits)
+          AND (t.artist COLLATE NOCASE, radio_rotation_title(t.title) COLLATE NOCASE)
+               IN (SELECT artist, title FROM credits)
+    """
+
     def same_song_ids(self, ids: set[str]) -> set[str]:
         """Group artist/title credits for rotation only, never for playback rights."""
         if not ids:
             return set()
         rows = self.db.execute(
-            """WITH credits AS (
-                 SELECT DISTINCT t.artist COLLATE NOCASE AS artist,radio_rotation_title(t.title) COLLATE NOCASE AS title
+            """WITH credits(artist,title) AS (
+                 SELECT t.artist, radio_rotation_title(t.title)
                    FROM json_each(?) wanted JOIN tracks t ON t.id=wanted.value
                    WHERE t.artist<>'' AND t.title<>''
-               )
-               SELECT other.id FROM credits c JOIN tracks other
-                 ON other.artist=c.artist COLLATE NOCASE
-                AND radio_rotation_title(other.title)=c.title COLLATE NOCASE""", (json.dumps(sorted(ids)),),
+               )""" + self._TRACKS_WITH_CREDITS, (json.dumps(sorted(ids)),),
         )
         return ids.union(r[0] for r in rows)
 
@@ -2439,10 +2445,10 @@ class RadioStore:
                    WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
                      AND s.started_at<s.ends_at
                )
-               SELECT DISTINCT u.key FROM json_each(?) u JOIN taken
-                 ON taken.artist=json_extract(u.value,'$[0]') COLLATE NOCASE
-                AND radio_rotation_title(taken.title)=radio_rotation_title(json_extract(u.value,'$[1]')) COLLATE NOCASE
-               WHERE taken.artist<>'' AND taken.title<>''""",
+               SELECT u.key FROM json_each(?) u
+               WHERE (json_extract(u.value,'$[0]') COLLATE NOCASE,
+                      radio_rotation_title(json_extract(u.value,'$[1]')) COLLATE NOCASE)
+                 IN (SELECT artist, radio_rotation_title(title) FROM taken WHERE artist<>'' AND title<>'')""",
             (json.dumps(sorted(used)), channel, since, until, json.dumps(credits)),
         )
         return {r[0] for r in matches}
@@ -2450,14 +2456,16 @@ class RadioStore:
     def aired_tracks(self, channel: str, since: float, until: float, *, replacing: str | None = None) -> set[str]:
         """All aired IDs plus releases matching the credits at the actual start."""
         rows = self.db.execute(
-            """SELECT s.track_id, t.id FROM segments s
-               LEFT JOIN track_air_credits c ON c.segment_id=s.id
-               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE
-                AND radio_rotation_title(t.title)=radio_rotation_title(c.title) COLLATE NOCASE AND t.id IS NOT ?
-               WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
-                 AND s.started_at<s.ends_at""", (replacing, channel, since, until),
+            """WITH credits(track_id,artist,title) AS (
+                   SELECT s.track_id, c.artist, radio_rotation_title(c.title)
+                     FROM segments s LEFT JOIN track_air_credits c ON c.segment_id=s.id
+                    WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
+                      AND s.started_at<s.ends_at
+               )
+               SELECT track_id FROM credits UNION ALL """ + self._TRACKS_WITH_CREDITS + " AND t.id IS NOT ?",
+            (channel, since, until, replacing),
         )
-        return {track_id for row in rows for track_id in row if track_id}
+        return {row[0] for row in rows if row[0]}
 
     def scheduled_tracks(self, channel: str) -> set[str]:
         rows = self.db.execute(

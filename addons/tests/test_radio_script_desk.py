@@ -673,7 +673,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
 
     def test_rotation_label_only_removes_unambiguous_presentation_tags(self):
         variants = ["먼 바다", "[MV] 먼 바다", "먼 바다 (Official Audio)", "먼 바다 [가사]",
-                    "먼 바다 (Lyrics) [Official Video]"]
+                    "먼 바다 (Lyrics) [Official Video]", "먼 바다 (Audio)"]
         other = ["먼 바다 (Live)", "먼 바다 [Live Video]", "먼 바다 (Remix) [Lyrics]", "먼 바다 (feat. 바람)",
                  "먼 바다 [2절]", "먼 바다 (영화)", "먼 바다 Lyrics", "먼 바다 (Official Live)",
                  "먼 바다 (Live / Lyrics)", "먼 바다 [Lyrics] cover", "먼 바다 2"]
@@ -684,6 +684,17 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                 artist="다른 가수", title="먼 바다 [가사]", seconds=181)
         self.assertEqual(self.store.same_song_ids({self.track["id"]}),
                          {self.track["id"]} | {f"Song{n:07}" for n in range(len(variants))})
+
+    def test_rotation_label_batches_artists_without_swapping_their_song_titles(self):
+        tracks = [("East", "Blue"), ("West", "Gold"), ("EAST", "blue [Lyrics]"),
+                  ("West", "Blue (Official Audio)"), ("East", "Gold"), ("West", "GOLD [MV]")]
+        ids = [self.store.upsert_track(track_id=f"Song{n:07}", source=TrackSource.YOUTUBE,
+                                       artist=artist, title=title, seconds=181)["id"]
+               for n, (artist, title) in enumerate(tracks)]
+        self.assertEqual(self.store.same_song_ids(set(ids[:2])), {ids[0], ids[1], ids[2], ids[5]})
+        previews = {key: {"artist": artist, "title": title} for key, (artist, title) in zip(ids, tracks)}
+        self.assertEqual(self.store.used_uploads("main", self.now - 1, self.now, set(ids[:2]), previews),
+                         {ids[0], ids[1], ids[2], ids[5]})
 
     async def test_song_cooldown_follows_actual_credits_across_midnights_and_services(self):
         self.song_limit()

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 # often identify a performance or are part of the song's actual title.
 _LANGUAGE = r"(?:english|spanish|español|korean|japanese|한국어|한글|영어|일본어)"
 _LABEL = (
-    r"(?:official\s+(?:audio|video)|(?:official\s+)?(?:music\s+video|m/?v|visuali[sz]er)|"
+    r"(?:official\s+video|(?:official\s+)?(?:audio|music\s+video|m/?v|visuali[sz]er)|"
     r"(?:official\s+)?lyrics?(?:\s+video)?(?:\s+" + _LANGUAGE + r"(?:\s*/\s*" + _LANGUAGE + r")*)?|"
     r"(?:한글\s*|한국어\s*)?(?:가사|자막))"
 )

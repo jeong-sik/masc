@@ -2846,6 +2846,35 @@ test("connecting an account in automatic mode preserves a station announcement a
   assert.deepEqual(audio.plays, [0]);
 });
 
+test("reconnecting after Apple playback failed does not restart an announcement in automatic mode", async t => {
+  let plays = 0;
+  const { radio, audio, advance, listening } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, authorize() {}, stop() {}, setQueue() {}, seekToTime() {},
+      async play() { if (++plays === 1) throw Error("unavailable"); },
+    }) },
+  });
+  t.after(() => radio.stop());
+  radio.setCapabilities({ apple_music: true });
+  await radio.connectAppleMusic();
+  radio.sync(announcedSong(118));
+  await flush();
+  await flush();
+  assert.equal(plays, 1);
+  assert.deepEqual(audio.plays, [0]);
+  advance(4);
+  audio.currentTime = 4;
+  assert.equal(await radio.connectAppleMusic(), true);
+  radio.sync(announcedSong(114));
+  await flush();
+  assert.equal(plays, 1);
+  assert.deepEqual(audio.plays, [0]);
+  listening.select("apple_music");
+  await flush();
+  assert.equal(plays, 2);
+});
+
 test("Connect retries a failed declared Apple alternative only while it is still selected", async t => {
   const original = { source: "youtube", video: "b".repeat(11) };
   const pause = r => r.video.onStateChange({ data: 2 });

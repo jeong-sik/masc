@@ -345,8 +345,10 @@
     // Keep the failure until we can actually choose this recording again.
     const retry = pendingSelection?.retry;
     if (retry) {
-      if (retry === appleKey(seg)) unavailable.delete(retry);
-      else pendingSelection = null;
+      const current = retry === appleKey(seg);
+      if (current) unavailable.delete(retry);
+      // Automatic playback still honors a station announcement in progress.
+      if (!current || preferred === "auto") pendingSelection = null;
     }
     const choices = options(seg, ready);
     // A delayed provider grant can reorder the same song. Keep the paused
@@ -380,8 +382,7 @@
       : preferred === "auto" ? [seg.track] : [];
     for (const track of tracks) {
       const route = candidate(track, track === seg.track, { apple: true });
-      // A new grant in automatic mode is not a request to switch away
-      // from an announcement. Only retry a route that actually failed.
+      // In automatic mode only retry a route that actually failed.
       if (route?.provider === "apple_music" &&
           (preferred === "apple_music" || unavailable.has(route.key))) return route.key;
     }

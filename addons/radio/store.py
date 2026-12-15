@@ -38,6 +38,7 @@ from models import (
     PlaybackMode,
     ReactionKind,
     Recording,
+    RecordingAccess,
     RequestStatus,
     SegmentKind,
     SegmentStatus,
@@ -1077,20 +1078,30 @@ class RadioStore:
         for _, takes in self._recording_sets([track], groups):
             yield from (pair for pair in takes if pair[0]["id"] != track["id"])
 
-    def auto_sources(self, tracks: list[dict], groups: tuple[Recording, ...]) -> dict[str, list[str]]:
+    def auto_sources(self, tracks: list[dict], access: RecordingAccess, *,
+                     file_ready: Callable[[dict, str | None], bool], ranking: bool = False) -> dict[str, list[str]]:
         """Original sources Automatic can try on a receiver with no connected service."""
-        direct = (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)
-        result = {t["id"]: [t["source"]] if t["source"] in direct else [] for t in tracks}
-        if not groups:
+        def eligible(t: dict, pin: str | None, *, direct: bool = False) -> bool:
+            if t["source"] == TrackSource.YOUTUBE:
+                return True
+            if t["source"] not in (TrackSource.LOCAL, TrackSource.VAULT):
+                return False
+            # Mixed search probes direct files while filling the shortlist. Only
+            # aliases need a separate check to rank a different provider's row.
+            return (ranking and direct and pin is None) or file_ready(t, pin)
+
+        pins = access.local_pins
+        result = {t["id"]: [t["source"]] if eligible(t, pins.get(t["id"]), direct=True) else [] for t in tracks}
+        if not access.alternatives:
             return result
         # Mixed search can preview an upload at a different length. Its old
         # catalog row cannot safely back another result if the upload is saved.
         # Uncommitted uploads never confer a new recording grant.
         lengths = {t["id"]: t.get("seconds") for t in tracks}
-        for ids, takes in self._recording_sets(tracks, groups):
+        for ids, takes in self._recording_sets(tracks, access.alternatives):
             sources = dict.fromkeys(
-                t["source"] for t, _ in takes
-                if t["source"] in direct and lengths.get(t["id"], t["seconds"]) == t["seconds"]
+                t["source"] for t, pin in takes
+                if lengths.get(t["id"], t["seconds"]) == t["seconds"] and eligible(t, pin)
             )
             for tid in ids:
                 result[tid].extend(src for src in sources if src not in result[tid])

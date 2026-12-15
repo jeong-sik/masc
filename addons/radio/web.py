@@ -625,8 +625,9 @@ def build_app(
                     yield music_slot(ch.id, cue), tr
 
     def active_recordings():
+        pins = config.recording_access.local_pins
         for _, track in active_music():
-            yield track, None
+            yield track, pins.get(track["id"])
             yield from other_recordings(track)
 
     async def selected_interval(slot: MusicSlot, *, snapshot=False):

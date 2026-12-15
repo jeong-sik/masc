@@ -704,6 +704,12 @@ class Recording:
     local_sha256: dict[str, str]
 
 
+@dataclass(frozen=True)
+class RecordingAccess:
+    alternatives: tuple[Recording, ...]
+    local_pins: dict[str, str]
+
+
 def _recordings(groups: list) -> tuple[Recording, ...]:
     """Only an explicit station declaration can equate catalog recordings."""
     if not isinstance(groups, list):
@@ -1635,9 +1641,14 @@ class LiveConfig:
 
     @property
     def approved_recordings(self) -> tuple[Recording, ...]:
-        # Reading station refreshes the configuration and its error state.
-        station = self.station
-        return () if self.last_error else station.recordings
+        return self.recording_access.alternatives
+
+    @property
+    def recording_access(self) -> RecordingAccess:
+        """A failed reload withdraws alternatives but keeps the last valid file pins."""
+        groups = self.station.recordings
+        pins = {tid: pin for group in groups for tid, pin in group.local_sha256.items()}
+        return RecordingAccess(() if self.last_error else groups, pins)
 
     @property
     def spots(self) -> list[Spot]:

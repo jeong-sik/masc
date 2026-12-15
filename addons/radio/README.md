@@ -52,8 +52,10 @@ participating Keepers through Patchbay cables.
   can try for that recording before a substitute or a provider sign-in. The primary and
   any declared equivalents of equal catalog length can contribute `youtube`, `local`
   or `vault`. A different station instrumental never counts. An empty list can still
-  work for a listener with a connected player. Embeds may fail and files still require
-  authorization and validation when played.
+  work for a listener with a connected player. The worker checks local files and
+  vault audio before recommending them, including when another service lists the
+  same recording. It checks the selected files again after discovery. Availability
+  can change, so the receiver still validates files at playback. Embeds can fail.
   Enable `prefer_auto_sources = true` in `[station]` to put candidates with an
   automatic source first within each rotation and artist/title match group of
   `radio_search(source="all")`. It also reorders the recent suggestions already
@@ -300,6 +302,7 @@ at the approved directory when installing the worker. For each local ID add
 `[recordings.local_sha256]` immediately below that group, with each quoted
 local ID as a key and the SHA-256 of the audio file as its value. This binds
 the approval to its contents even when a new file replaces the same path.
+That digest also applies when the public player opens the local ID directly.
 The receiver skips catalog alternatives whose duration in whole seconds
 differs from the scheduled recording, even if a handover cuts the slot short.
 A standalone provider stage cue

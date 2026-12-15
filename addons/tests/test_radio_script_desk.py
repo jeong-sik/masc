@@ -1,6 +1,7 @@
 """Exercise script review via the installed radio tools and their signed outbox."""
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -2269,6 +2270,45 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(await first_page(2), {"liveTake001": ["youtube"], "apple:123456": ["youtube"]})
 
+    async def test_automatic_file_restored_during_offline_sort_reopens_the_cutoff(self):
+        search = self.worker.search = TrackSearcher(self.store, music_dir=self.root,
+                                                    allow_youtube=False, allow_live_network=False)
+        path = self.root / "restored.mp3"
+        tid = "local:" + "a" * 64
+        pin = hashlib.sha256(b"original").hexdigest()
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                artist="하늘", title="원본", seconds=181)
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181, now=self.now)
+        for i in range(2):
+            self.store.upsert_track(track_id="spotify:track:" + str(i) * 22, source=TrackSource.SPOTIFY,
+                                    artist="소나기", title="새벽", seconds=181, now=self.now + i + 1)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.cfg.write_text(cfg + f'\n[[recordings]]\ntracks = ["apple:123456", "{tid}"]\n'
+                            f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
+        catalog = search._mixed_catalog
+
+        async def restore(*args, **kw):
+            rows = await catalog(*args, **kw)
+            if not path.exists():
+                path.write_bytes(b"original")
+                path.chmod(0o600)
+            return rows
+
+        with patch.object(search, "_mixed_catalog", side_effect=restore):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
+        self.assertEqual([(t["id"], t["auto_sources"]) for t in page["tracks"]], [("apple:123456", ["local"])])
+
+        # Restoring a direct match also matters when ranking by source is off.
+        linked = self.cfg.read_text()
+        for mode in ("true", "false"):
+            with self.subTest(prefer_auto_sources=mode):
+                self.cfg.write_text(linked.replace("prefer_auto_sources = true", f"prefer_auto_sources = {mode}"))
+                path.unlink()
+                with patch.object(search, "_mixed_catalog", side_effect=restore):
+                    page = await self.call("host-a", "radio_search", channel="main", query="하늘 - 원본", limit=1)
+                self.assertEqual([(t["id"], t["auto_sources"]) for t in page["tracks"]], [(tid, ["local"])])
+
     async def test_disabling_auto_preference_releases_the_prior_tie_breaker(self):
         self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
         ids = ["spotify:track:" + str(i) * 22 for i in range(2)]
@@ -2283,6 +2323,19 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             return []
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=disable):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
+            self.assertEqual(page["tracks"][0]["id"], ids[1])
+
+        self.cfg.write_text(config.replace("[station]", "[station]\nprefer_auto_sources = true", 1))
+        self.worker.search.allow_youtube = False
+        catalog = self.worker.search._mixed_catalog
+
+        async def disable_during_sort(*args, **kw):
+            rows = await catalog(*args, **kw)
+            self.cfg.write_text(config)
+            return rows
+
+        with patch.object(self.worker.search, "_mixed_catalog", side_effect=disable_during_sort):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
             self.assertEqual(page["tracks"][0]["id"], ids[1])
 
@@ -2303,6 +2356,36 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         chosen, = result["tracks"]
         self.assertEqual((chosen["id"], chosen["auto_sources"]), ("liveTake001", ["youtube"]))
         self.assertIsNone(self.store.get_track("liveTake002"))
+
+    async def test_automatic_file_refreshes_upload_pinned_during_last_file_check(self):
+        import search
+
+        self.worker.search = TrackSearcher(self.store, music_dir=self.root, yt_dlp="yt-dlp", allow_live_network=False)
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1))
+        self.store.upsert_track(track_id="liveTake001", source=TrackSource.YOUTUBE,
+                                artist="소나기", title="새벽 (Live)", seconds=185)
+        path = self.root / "demo.mp3"
+        path.write_bytes(b"demo")
+        path.chmod(0o600)
+        self.store.upsert_track(track_id="local:" + "a" * 64, source=TrackSource.LOCAL, local_path=str(path),
+                                artist="소나기", title="새벽 (Demo)", seconds=181)
+        batch = [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 181}
+                 for tid in ("liveTake001", "liveTake002")]
+        check = search._audio_available
+
+        async def pin(*args):
+            ok = await check(*args)
+            if discover.await_count and not self.store.queued_segments("cinema"):
+                self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, track_id="liveTake001",
+                                           duration=185, now=self.now)
+            return ok
+
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch) as discover, \
+                patch.object(search, "_audio_available", side_effect=pin):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
+        self.assertTrue(self.store.queued_segments("cinema"))
+        self.assertEqual([t["id"] for t in page["tracks"]], ["liveTake002"])
+        self.assertEqual(self.store.get_track("liveTake001")["title"], "새벽 (Live)")
 
     async def test_auto_preference_accounts_for_an_upload_changing_length_on_this_page(self):
         self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
@@ -2368,6 +2451,100 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(cfg.replace("prefer_auto_sources = true", "prefer_auto_sources = 1"))
         with self.assertRaisesRegex(ValueError, "prefer_auto_sources"):
             self.cfg_live.reload_strict()
+
+    async def test_automatic_file_loss_demotes_a_service_recording_before_the_cutoff(self):
+        await self._linked_shortlist(late=False)
+
+    async def test_automatic_file_loss_immediately_after_discovery_reorders_the_page(self):
+        await self._linked_shortlist(late=True)
+
+    async def test_automatic_file_grant_withdrawal_keeps_files_but_reorders_the_page(self):
+        await self._linked_shortlist(late=True, withdraw=True)
+
+    async def _linked_shortlist(self, *, late, withdraw=False):
+        search = self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_youtube=False,
+                                                    allow_live_network=late)
+        base = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        cfg = base
+        self.store.upsert_track(track_id="ytRecord001", source=TrackSource.YOUTUBE,
+                                artist="소나기", title="새벽", seconds=181, now=self.now)
+        paths = []
+        for i in (1, 2):
+            path = self.root / f"take{i}.mp3"
+            path.write_bytes(b"original")
+            path.chmod(0o600)
+            paths.append(path)
+            tid, apple = "local:" + str(i) * 64, f"apple:12345{i}"
+            self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                    artist="하늘", title=f"원본{i}", seconds=181)
+            self.store.upsert_track(track_id=apple, source=TrackSource.APPLE_MUSIC,
+                                    artist="소나기", title=f"녹음{i}", seconds=181, now=self.now + i)
+            pin = hashlib.sha256(path.read_bytes()).hexdigest()
+            cfg += (f'\n[[recordings]]\ntracks = ["{apple}", "{tid}"]\n'
+                    f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
+        self.cfg.write_text(base if late else cfg)
+        catalog = search._mixed_catalog
+        discovered = False
+        changed = False
+
+        def grant(*args):
+            nonlocal discovered
+            self.cfg.write_text(cfg)
+            discovered = True
+            return []
+
+        async def disappear(*args, **kw):
+            nonlocal changed
+            rows = await catalog(*args, **kw)
+            if not changed and (not late or discovered):
+                if withdraw:
+                    self.cfg.write_text(base)
+                else:
+                    for path in paths:
+                        path.unlink()
+                changed = True
+            return rows
+
+        with patch.object(search, "_mixed_catalog", side_effect=disappear), \
+                patch.object(search, "_search_spotify_api_sync", side_effect=grant), \
+                patch.object(search, "_discover_itunes_sync", return_value=[]):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
+        self.assertTrue(changed)
+        self.assertEqual([row["id"] for row in page["tracks"]], ["ytRecord001"])
+
+    async def test_automatic_file_is_live_in_requests_and_review_without_rewriting_copy(self):
+        self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_live_network=False)
+        master = self.root / "take.mp3"
+        master.write_bytes(b"the original recording")
+        master.chmod(0o600)
+        pin = hashlib.sha256(master.read_bytes()).hexdigest()
+        tid = "local:" + "b" * 64
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(master),
+                                artist="하늘", title="먼 바다", seconds=181)
+        song = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        self.cfg.write_text(STATION + f'\n[[recordings]]\ntracks = ["{song["id"]}", "{tid}"]\n'
+                            f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
+        rid = self.store.add_listener_request(listener_name="listener", query_text="바다",
+                                              track_id=song["id"], now=self.now)["id"]
+        ref = await self.draft(track_id=song["id"], request_id=rid)
+        grant = self.event(ref)
+
+        async def read(options):
+            copy = await self.call(EDITOR, "radio_scripts", grant=grant)
+            requests = await self.call("host-a", "radio_requests", channel="main")
+            row, = requests["requests"]
+            self.assertEqual((row["track"]["id"], row["track"]["auto_sources"]), (song["id"], options))
+            self.assertEqual((copy["track_id"], copy["auto_sources"]), (song["id"], options))
+            self.assertNotIn(str(master), json.dumps([copy, requests]))
+            return copy["history"]
+
+        history = await read(["local"])
+        master.write_bytes(b"an unrelated recording")
+        self.assertEqual(await read([]), history)
+        master.unlink()
+        self.assertEqual(await read([]), history)
+        self.assertFalse(self.store.queued_segments())
 
     async def test_search_and_review_report_original_auto_sources_without_switching_a_request(self):
         self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)

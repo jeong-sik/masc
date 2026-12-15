@@ -2326,8 +2326,8 @@ id = "cinema" """))
         for discussion in (False, True):
             for actor in (None, "host-a", "guest-c", "host-b"):
                 with self.subTest(actor=actor, discussion=discussion):
-                    status = self.worker._status_payload(
-                        actor, "main", self.config.station, 0, discussion=discussion,
+                    status = await self.worker.dispatch(
+                        actor, "radio_status", {"channel": "main", "discussion": discussion}, lambda: None,
                     )
                     item, = status["channel"]["open_panel_asks"]
                     self.assertEqual(item["ask_id"], entry["ask_id"])

@@ -21,12 +21,13 @@ import stat
 import subprocess
 import threading
 import time
-from typing import Callable, TypeVar
+from typing import Awaitable, Callable, TypeVar
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from audio_files import LOCAL_TRACK_ID_RE, LOCAL_TRACK_MIME, read_local_track_slice_safe
+from listening import LocalMaster
 from media_vault import MediaVault
 from models import (
     APPLE_SONG_RE,
@@ -167,6 +168,48 @@ def _http_get_json_sync(url: str, *, timeout: float = 6.0) -> dict | list | None
             return json.loads(raw.decode("utf-8", errors="replace"))
     except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
         return None
+
+
+class AutomaticFiles:
+    """Per-request file evidence. SQLite stays on its owning thread."""
+
+    def __init__(self, music_dir: Path | None, vault: Callable[[], MediaVault]):
+        self.music_dir = music_dir
+        self.vault = vault
+        self.pending: dict[tuple[str, str | None, str | None], None] = {}
+        self._checked: dict[tuple[str, str | None, str | None], bool] = {}
+
+    def reset(self) -> None:
+        self.pending.clear()
+        self._checked.clear()
+
+    def ready(self, track: dict, pin: str | None) -> bool:
+        key = (track["id"], track.get("local_path"), pin)
+        if key not in self._checked:
+            self.pending[key] = None
+        return self._checked.get(key, False)
+
+    async def verify(self) -> set[str]:
+        missing = set()
+        for key in self.pending:
+            tid, path, pin = key
+            vault = self.vault() if tid.startswith("vault:") else None
+            self._checked[key] = await _audio_available(tid, path, pin, self.music_dir, vault)
+            if not self._checked[key]:
+                missing.add(tid)
+        self.pending.clear()
+        return missing
+
+
+async def _audio_available(tid: str, path: str | None, pin: str | None, music_dir: Path | None,
+                           vault: MediaVault | None) -> bool:
+    if tid.startswith("vault:"):
+        asset = tid.removeprefix("vault:")
+        return bool(vault and await vault.file_path_async(asset) and vault.audio_ready(asset))
+    if not music_dir or not path or not LOCAL_TRACK_ID_RE.fullmatch(tid):
+        return False
+    master = LocalMaster(pin) if pin else None
+    return bool(await asyncio.to_thread(read_local_track_slice_safe, music_dir, path, master=master))
 
 
 class TrackSearcher:
@@ -747,15 +790,8 @@ class TrackSearcher:
         for row in rows:
             if len(kept) >= shortlist and not _matches_label(label, row):
                 break
-            if row["source"] == TrackSource.LOCAL:
-                path = row.get("local_path")
-                if not self.music_dir or not path or not LOCAL_TRACK_ID_RE.fullmatch(row["id"]):
-                    continue
-                if not await asyncio.to_thread(read_local_track_slice_safe, self.music_dir, path):
-                    continue
-            elif row["source"] == TrackSource.VAULT:
-                asset = row["id"].removeprefix("vault:")
-                if vault is None or not await vault.file_path_async(asset) or not vault.audio_ready(asset):
+            if row["source"] in (TrackSource.LOCAL, TrackSource.VAULT):
+                if not await _audio_available(row["id"], row.get("local_path"), None, self.music_dir, vault):
                     continue
             kept.append(row)
             if len(kept) == 40:
@@ -775,6 +811,7 @@ class TrackSearcher:
         country: str = "US",
         rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
         prefer_auto: Callable[[list[dict]], set[str] | None] | None = None,
+        check_files: Callable[[list[dict], list[dict]], Awaitable[set[str]]] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -875,11 +912,15 @@ class TrackSearcher:
         mixed = source == "all"
         if mixed:
             matches = self.store.matching_tracks(q)
+            # Only the first sort excludes these rows. A pinned file can
+            # become available before the recording grants are checked again.
+            first_missing = await check_files(matches, []) if check_files else set()
+            available = [row for row in matches if row["id"] not in first_missing]
             # A playable recording can already be below the catalog cutoff.
             # Resolve grants here, before the sort moves to a different thread.
             preferred = prefer_auto(matches) if prefer_auto else None
             catalog = await self._mixed_catalog(
-                matches.copy(), norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
+                available, norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
             )
         elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
@@ -977,19 +1018,62 @@ class TrackSearcher:
                     discovered[tr["id"]] = tr
             recently = self.store.recently_played_track_ids(channel)
 
-        # Revisit the cutoff only if discovery changed which recordings qualify.
-        # Run new direct sources through the same local/vault checks as the first pass.
-        if mixed and fetch_plan and prefer_auto:
-            current = prefer_auto(matches)
-            if current != preferred:
+        # Even an offline sort can yield while a file or grant changes.
+        # Check every linked recording before deciding whether to reopen the cutoff.
+        missing = set()
+        if mixed and check_files:
+            missing = await check_files(matches, [*catalog, *discovered.values()])
+        if mixed and (fetch_plan or check_files):
+            current = prefer_auto(matches) if prefer_auto else None
+            if current != preferred or first_missing - missing:
+                preferred = current
                 used = rotation(previews) if rotation else None
-                excluded = recently if current is not None and used is None else used
-                catalog = await self._mixed_catalog(matches, norm_q, shortlist, vault, excluded, current)
+                excluded = recently if preferred is not None and used is None else used
+                available = [row for row in matches if row["id"] not in missing]
+                catalog = await self._mixed_catalog(available, norm_q, shortlist, vault, excluded, preferred)
+                if check_files:
+                    missing.update(await check_files(matches, [*catalog, *discovered.values()]))
         by_id = {tr["id"]: tr for tr in catalog}
         by_id.update(discovered)
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
+        if mixed and check_files:
+            # Refill from the unexamined catalog. Rejected IDs stay out.
+            seen = set(by_id)
+            while True:
+                rows = list(by_id.values())
+                lost = by_id.keys() & missing
+                if not lost:
+                    # The file can still exist after the station withdraws its
+                    # grant. Check the preference that earned this page a place.
+                    current = prefer_auto(rows) if preferred and prefer_auto else None
+                    if current is None or (preferred & by_id.keys()) <= current:
+                        break
+                for tid in lost:
+                    del by_id[tid]
+                seen.update(missing)
+                remaining = [row for row in matches if row["id"] not in seen]
+                if not remaining:
+                    break
+                used = rotation(previews) if rotation else None
+                preferred = prefer_auto(remaining) if prefer_auto else None
+                excluded = recently if preferred is not None and used is None else used
+                more = await self._mixed_catalog(remaining, norm_q, shortlist, vault, excluded, preferred)
+                if not more:
+                    # The last read yielded even if it found nothing. Verify
+                    # survivors once more without retrying the exhausted rows.
+                    seen.update(row["id"] for row in remaining)
+                else:
+                    by_id.update((row["id"], row) for row in more)
+                    seen.update(by_id)
+                missing = await check_files(matches, list(by_id.values()))
+            # Another channel can reserve an upload during the last disk read.
+            # Project the metadata upsert will retain, with no wait before commit.
+            if pending_uploads:
+                previews = self.store.preview_uploads(pending_uploads)
+                by_id.update(previews)
+            recently = self.store.recently_played_track_ids(channel)
         annotated = annotate(by_id.values())
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")

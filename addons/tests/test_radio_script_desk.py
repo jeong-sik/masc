@@ -6338,6 +6338,60 @@ frequency = "FM 98.7"
         for text in expected:
             self.assertEqual((await self.next_daily_item())["text"], text)
 
+    async def review_behind_resting_notices(self, rest=90):
+        ask = await self.review_invitation()
+        self.daily_request_reel()  # The only theme is the recording now on air.
+        self.cfg.write_text(self.cfg.read_text().replace(
+            "[station]", "[station]\nreview_prepared_replies = true\npanel_buffer_seconds = 120"
+            f"\npanel_review_seconds = 240\nnotice_repeat_seconds = {rest}", 1))
+        self.cfg_live.reload_strict()
+        ref = await self.answer_draft(ask)
+        await self.review(EDITOR, **ref, decision="revise", feedback="어떤 밤이었나요?")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        self.assertIsNone(await self.next_daily_item())
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        return ask, ref
+
+    async def test_notice_rest_keeps_the_private_review_and_airs_both_approved_voices(self):
+        ask, ref = await self.review_behind_resting_notices()
+        live = self.air.public_on_air("main")
+        self.assertEqual(live["state"], "waiting")
+        self.assertIsNone(live["playing"])
+        self.assertNotIn(ask["host_text"], str(live))
+        self.assertNotIn("피곤하니까요.", str(live))
+        self.now += 15
+        words = "늦게 퇴근한 날 귀에 맴돌았거든요."
+        await self.call("guest-c", "radio_script_revise", **ref, text=words, consent=True)
+        ref["revision"] += 1
+        await self.review(EDITOR, **ref, decision="approve", feedback="늦은 퇴근길을 보여 줍니다.")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], words)
+
+    async def test_notice_rest_never_renews_the_reply_review_deadline(self):
+        ask, _ = await self.review_behind_resting_notices(rest=55)
+        started = self.store.get_panel_ask(ask["ask_id"])["created_at"]
+        # The notice from second 181 may repeat at 236, but its 8 seconds no longer fit.
+        self.now = started + 236
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        self.now = started + self.cfg_live.station.panel_review_seconds - 1
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertEqual(self.store.current_segment("main")["audio_file"], "station-notice.mp3")
+
+    async def test_notice_rest_releases_a_withdrawn_invitation(self):
+        ask, _ = await self.review_behind_resting_notices()
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
+        await self.air.tick()
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertNotIn(ask["host_text"], str(self.air.public_on_air("main")))
+
     async def test_review_window_keeps_a_requested_rewrite_then_airs_the_pair_at_the_next_cut(self):
         ask = await self.review_invitation()
         self.review_window()

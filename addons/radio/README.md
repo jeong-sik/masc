@@ -1949,6 +1949,11 @@ If only the extension would conflict with a guest's next show, or a pending
 review or revision request cannot be delivered before the cut, the original
 window still applies.
 
+If `notice_repeat_seconds` prevents another station notice, a private
+question that requires a reviewed reply can wait in silence. The original
+preparation deadline still applies. An approved pair can play immediately
+during the rest. A withdrawal or the deadline releases the slot.
+
 When a follow-up is queued before the preceding pair finishes, the station
 can still wait for a submitted reply under review or awaiting revision.
 Both `panel_followup_seconds` and `panel_review_seconds` must be positive.

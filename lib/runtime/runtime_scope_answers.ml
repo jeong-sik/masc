@@ -21,6 +21,9 @@ module Make (Key : Hashtbl.HashedType) = struct
           Times.remove !times scope;
           Times.add !times scope at) next
 
+  let eligible scope at = Publication.eligible lt (Times.find_opt !times scope) at
+  let forget scope = Times.remove !times scope
+
   let after_answer scope noted_at =
     match Times.find_opt !times scope with
     | None -> true

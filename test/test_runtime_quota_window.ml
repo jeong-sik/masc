@@ -15,6 +15,67 @@ let quota_scope_of candidate =
   | Some i -> Some (provider_scope (String.sub candidate 0 i))
   | None -> None
 
+let test_expiry_preserves_the_stated_boundary () =
+  List.iter (fun read ->
+    List.iter (fun (noted, should_rest) ->
+      reset ();
+      let scope = provider_scope "shared" in
+      let sibling = provider_scope "shared" in
+      Q.note_read_spent_until ~scope ~resets_at:12.;
+      if read then (
+        Alcotest.(check bool) "expires at the reset" false (Q.is_exhausted ~scope ~now:12.);
+        Alcotest.(check bool) "a backward read cannot reopen it" false
+          (Q.is_exhausted ~scope ~now:11.));
+      Q.note_observed_exhausted_at ~scope:sibling ~source:Q.Payment_refused ~now:noted;
+      Alcotest.(check bool) "only refusals at the reset or later take effect"
+        should_rest (Q.is_exhausted ~scope ~now:13.))
+      [10., false; Float.pred 12., false; 12., true; Float.succ 12., true])
+    [false; true];
+  let scope = provider_scope "shared" in
+  reset ();
+  Q.note_observed_exhausted_at ~scope ~source:Q.Payment_refused ~now:10.;
+  Alcotest.(check bool) "reset forgets the old boundary" true (Q.is_exhausted ~scope ~now:13.)
+;;
+
+let test_expired_usage_does_not_admit_a_delayed_refusal () =
+  List.iter (fun read ->
+    reset ();
+    let scope = provider_scope "usage" in
+    Q.note_read_without_reset ~scope;
+    let until = match Q.rest ~scope ~now:0. with
+      | Some (Q.Observed_until until) -> until
+      | _ -> Alcotest.fail "expected a measured usage rest" in
+    let noted = Float.pred until in
+    if read then ignore (Q.answered_rest ~scope ~now:until);
+    Q.note_observed_exhausted_at ~scope ~source:Q.Payment_refused ~now:noted;
+    Alcotest.(check bool) "usage already accounted for the late refusal" false
+      (Q.is_exhausted ~scope ~now:until);
+    Q.note_observed_exhausted_at ~scope ~source:Q.Payment_refused ~now:until;
+    Alcotest.(check bool) "a new refusal at the boundary starts a new rest" true
+      (Q.is_exhausted ~scope ~now:until))
+    [false; true]
+;;
+
+let test_retired_usage_obeys_answer_order () =
+  List.iter (fun read ->
+    List.iter (fun later ->
+      reset ();
+      let scope = provider_scope "late-usage" in
+      Q.note_read_without_reset ~scope;
+      let until = match Q.rest ~scope ~now:0. with
+        | Some (Q.Observed_until until) -> until
+        | _ -> Alcotest.fail "expected a usage answer" in
+      if read then ignore (Q.spent ~scope ~now:until);
+      let noted = Float.pred until in
+      let answered_at = if later then Float.pred noted else 0. in
+      Q.note_succeeded_at ~scope ~answered_at;
+      Q.note_observed_exhausted_at ~scope ~source:Q.Payment_refused ~now:noted;
+      Alcotest.(check bool) "only a newer success cleared the usage answer"
+        later (Option.is_some (Q.observed_payment ~scope ~now:until)))
+      [true; false])
+    [true; false]
+;;
+
 let test_window_lifecycle () =
   reset ();
   let scope = provider_scope "claude_code" in
@@ -447,6 +508,15 @@ let () =
     "runtime_quota_window"
     [ ( "window"
       , [ Alcotest.test_case "lifecycle" `Quick test_window_lifecycle
+        ; Alcotest.test_case
+            "pruning does not change the reset boundary"
+            `Quick test_expiry_preserves_the_stated_boundary
+        ; Alcotest.test_case
+            "pruning does not unset a usage read"
+            `Quick test_expired_usage_does_not_admit_a_delayed_refusal
+        ; Alcotest.test_case
+            "an answer can still clear expired usage evidence"
+            `Quick test_retired_usage_obeys_answer_order
         ; Alcotest.test_case
             "later reset extends, earlier ignored"
             `Quick

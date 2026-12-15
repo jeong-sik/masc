@@ -52,6 +52,42 @@ let test_observation_and_live_clocks () =
   check bool "the live clock admits the call after the deadline" true (Result.is_ok result)
 ;;
 
+let test_probe_preserves_refusal_order () =
+  List.iter (fun (at, survives) ->
+    List.iter (fun prune ->
+      let key = Window.scope_of_credential
+          ~provider_id:(Printf.sprintf "probe-%b-%f" prune at) None in
+      let refuse at why =
+        Window.note_observed_exhausted_at ~scope:key ~source:Window.Payment_refused ~now:at;
+        Refusal.note_refused ~scope:key ~at why in
+      Window.note_read_spent_until ~scope:key ~resets_at:12.;
+      ignore (Window.spent ~scope:key ~now:12.);
+      refuse 13. Refusal.Refused_without_reason;
+      let probe () =
+        if prune then ignore (Window.rest ~scope:key ~now:Float.max_float);
+        Probe.Answered in
+      let send () =
+        let saved = Refusal.For_testing.snapshot () in
+        refuse at Refusal.Credential_rejected;
+        check bool "the small answer retires just the observed payment" survives
+          (Option.is_some (Window.observed_payment ~scope:key ~now:15.));
+        check bool "a delayed credential refusal follows the same ordering" survives
+          (Option.is_some (Refusal.refused ~scope:key));
+        Refusal.For_testing.restore saved;
+        Refusal.note_refused ~scope:key ~at Refusal.Credential_rejected;
+        check bool "restoring a snapshot preserves the probe cutoff" survives
+          (Option.is_some (Refusal.refused ~scope:key));
+        Ok () in
+      let result = Probe.around_attempt ~now:(fun () -> 15.) ~result_time:(fun () -> 15.)
+          ~scope:key ~candidate:(candidate ())
+          ~waiting_error:(fun ~release_at:_ -> fail "unexpected provider wait")
+          ~probe ~send ~error_of:(fun _ -> None) ~skipped:(fun error -> Error error) in
+      check bool "ordinary dispatch followed a successful probe" true (Result.is_ok result);
+      Refusal.note_answered ~scope:key)
+      [false; true])
+    [11., false; 12.5, false; 13., true; 14., true]
+;;
+
 let test_no_observed_payment () =
   let ordinary ?at () =
     let result = attempt ?at ~probe:(fun () -> fail "unexpected probe") (fun () -> Ok ()) in
@@ -241,6 +277,8 @@ let () =
     [ "payment",
       [ test_case "an observation clock and a live dispatch clock" `Quick
           (isolated test_observation_and_live_clocks)
+      ; test_case "a successful probe preserves the refusal order" `Quick
+          (isolated test_probe_preserves_refusal_order)
       ; test_case "no live payment observation" `Quick (isolated test_no_observed_payment)
       ; test_case "other replies allow the turn" `Quick (isolated test_other_replies_send_the_turn)
       ; test_case "first payment refusal during an unrelated check" `Quick

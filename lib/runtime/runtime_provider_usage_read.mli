@@ -204,7 +204,7 @@ val read_after_account_refusal :
     the windows as {!read_scopes} does, and rest the scope on
     {!Runtime_quota_window} when a gating window is spent: [Spent_until t]
     is {!Runtime_quota_window.note_read_spent_until} until [t],
-    [Spent_without_reset] is {!Runtime_quota_window.note_read_without_reset}.
+    [Spent_without_reset] is {!Runtime_quota_window.note_read_without_reset_at}.
     A [t] not after the answer's arrival names no rest and is returned and
     recorded as [Spent_without_reset].
     This read affects the walk order; the startup read ({!watch_declared}) stays an operator
@@ -222,7 +222,7 @@ type account_refusal_skip =
           dates it. *)
   | Scope_read_found_no_reset
       (** A read already found the scope's gating window spent with no reset
-          ({!Runtime_quota_window.note_read_without_reset}); another read
+          ({!Runtime_quota_window.note_read_without_reset_at}); another read
           would find the same while that rest lasts. *)
   | Running_read_rested_nothing
       (** A read for this scope was running. This call waited for it, and it

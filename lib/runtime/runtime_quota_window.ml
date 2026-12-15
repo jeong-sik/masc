@@ -2,8 +2,8 @@
 
     Implementation notes, mirroring {!Runtime_candidate_backpressure}:
 
-    - State is a small [Hashtbl] guarded by [Stdlib.Mutex] (record/read may
-      be called from outside Eio fibers, so [Eio.Mutex] is not required).
+    - Active entries and weakly held publication history share a
+      [Stdlib.Mutex]. Publishers may run outside Eio fibers.
     - Expiry is lazy against the provider-stated [resets_at] or an
       observation's [rests_until]; reads prune passed entries.  [now] is a
       parameter of every read rather than a wall-clock read so the ordering
@@ -89,9 +89,37 @@ let observed_rest_sec cause =
 let windows : (scope, window) Hashtbl.t = Hashtbl.create 4
 let mu = Stdlib.Mutex.create ()
 
+(* Pruning ends the rest but leaves its ordering evidence on the
+   interned key for other in-flight publishers. A scope retired from
+   the catalog with no outstanding calls may be collected. Only an
+   active window participates in a read, even if the clock moves back.
+   Callers hold [mu] across both stores. *)
+module Retired = Ephemeron.K1.Make (Scope)
+let retired = Retired.create 4
+let latest scope =
+  match Hashtbl.find_opt windows scope with
+  | Some _ as current -> current
+  | None -> Retired.find_opt retired scope
+
+let install scope window =
+  Retired.remove retired scope;
+  Hashtbl.replace windows scope window
+
+let retire scope window =
+  Hashtbl.remove windows scope;
+  Retired.replace retired scope window
+
+let forget scope =
+  Hashtbl.remove windows scope;
+  Retired.remove retired scope
+
+let eligible noted boundary =
+  Runtime_standing_laws.Publication.eligible
+    (fun a b -> Float.compare a b < 0) (Some boundary) noted
+
 let note_until ~scope ~cause ~resets_at =
   Stdlib.Mutex.protect mu (fun () ->
-    match Hashtbl.find_opt windows scope with
+    match latest scope with
     | Some (Until { resets_at = existing; cause = _ })
       when Float.compare existing resets_at >= 0 -> ()
     | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
@@ -101,7 +129,7 @@ let note_until ~scope ~cause ~resets_at =
          published. Keep rejecting undated observations from before the
          reset. The answer boundary is inclusive, the reset is exclusive. *)
       if Float.is_finite resets_at then Answers.remember scope (Float.pred resets_at);
-      Hashtbl.replace windows scope (Until { resets_at; cause }));
+      install scope (Until { resets_at; cause }));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 let note_exhausted ~scope ~source ~resets_at =
@@ -120,19 +148,19 @@ let note_observed_at ~now ~scope cause =
      scope looking available. *)
   let observed = Observed { cause; noted_at = now; rests_until = now +. observed_rest_sec cause } in
   Stdlib.Mutex.protect mu (fun () ->
-    match Hashtbl.find_opt windows scope, cause with
+    match latest scope, cause with
     | _, _ when not (Answers.after_answer scope now) -> ()
     (* A stated window still ahead says more; do not weaken it. *)
     | Some (Until { resets_at; cause = _ }), (Refused _ | Usage_read)
-      when Float.compare now resets_at < 0 -> ()
+      when not (eligible now resets_at) -> ()
     | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
-      when Float.compare now noted_at < 0 -> ()
+      when not (eligible now noted_at) -> ()
     (* A read already answered the question a refusal asks, until its rest
        ends. *)
     | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
-      when Float.compare now rests_until < 0 -> ()
+      when not (eligible now rests_until) -> ()
     | (Some (Until _) | Some (Observed _) | None), (Refused _ | Usage_read) ->
-      Hashtbl.replace windows scope observed);
+      install scope observed);
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 (* Real provider paths keep the wall clock; a caller that already holds the
@@ -141,7 +169,8 @@ let note_observed ~scope cause =
   note_observed_at ~now:(Unix.gettimeofday ()) ~scope cause
 
 let note_observed_exhausted ~scope ~source = note_observed ~scope (Refused source)
-let note_read_without_reset ~scope = note_observed ~scope Usage_read
+let note_read_without_reset_at ~now ~scope = note_observed_at ~now ~scope Usage_read
+let note_read_without_reset ~scope = note_read_without_reset_at ~now:(Unix.gettimeofday ()) ~scope
 
 let note_observed_exhausted_at ~now ~scope ~source =
   note_observed_at ~now ~scope (Refused source)
@@ -149,12 +178,12 @@ let note_observed_exhausted_at ~now ~scope ~source =
 let note_succeeded_at ~answered_at ~scope =
   Stdlib.Mutex.protect mu (fun () ->
     Answers.remember scope answered_at;
-    match Hashtbl.find_opt windows scope with
+    match latest scope with
     (* Only an observation is cleared by a call getting through. A stated
        window is the provider's own answer about a time, and one success
        inside it does not make it untrue. *)
     | Some (Observed { noted_at; _ }) when Float.compare answered_at noted_at < 0 -> ()
-    | Some (Observed _) -> Hashtbl.remove windows scope
+    | Some (Observed _) -> forget scope
     | Some (Until _) | None -> ());
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
@@ -170,7 +199,7 @@ let live_entry ~scope ~now =
     if Float.compare now resets_at < 0
     then Some window
     else begin
-      Hashtbl.remove windows scope;
+      retire scope window;
       None
     end
 
@@ -191,7 +220,7 @@ let payment_answered (scope, observed) =
     Stdlib.Mutex.protect mu (fun () ->
       match Hashtbl.find_opt windows scope with
       | Some current when current == observed ->
-        Hashtbl.remove windows scope;
+        retire scope current;
         true
       | Some _ | None -> false)
   in
@@ -364,4 +393,4 @@ let scope_of_credential ~provider_id (credential : Runtime_schema.credential opt
   | Some (Runtime_schema.Inline _) | None -> intern (Provider_row provider_id)
 
 let reset_for_testing () =
-  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows; Answers.reset ())
+  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows; Retired.reset retired; Answers.reset ())

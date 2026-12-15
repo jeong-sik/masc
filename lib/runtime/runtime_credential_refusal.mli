@@ -65,7 +65,8 @@ val refused : scope:Runtime_quota_window.scope -> (refusal * float) option
 
 val probe_answered : scope:Runtime_quota_window.scope -> refusal * float -> unit
 (** Clear only the observation returned by {!refused} before the probe.
-    A sibling's later refusal survives even if its kind and timestamp match. *)
+    A sibling's later refusal survives even if its kind and timestamp match.
+    A strictly older refusal cannot reinstate the settled observation. *)
 
 val probe_refused : scope:Runtime_quota_window.scope -> at:float -> refusal * float -> unit
 (** Promote that same observation to [Every_request_refused] only if it

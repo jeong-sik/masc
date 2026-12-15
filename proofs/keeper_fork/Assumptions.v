@@ -51,3 +51,7 @@ Print Assumptions observed_covered.
 Print Assumptions allowance_bounds.
 Print Assumptions bounded_expirations.
 Print Assumptions final_opportunity.
+Print Assumptions loss_blocks_admission.
+Print Assumptions recheck_iff.
+Print Assumptions one_recovery_per_generation.
+Print Assumptions recovery_requires_pure_writer.

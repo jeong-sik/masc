@@ -347,3 +347,43 @@ let model_admission reserved same_owner same_station =
 
 let next_grace prior elapsed =
   Stdlib.Int.max prior (Stdlib.Int.succ elapsed)
+
+type journal_gate =
+| Available
+| Interrupted
+| Recovered
+| Parked
+
+(** val lost_read : journal_gate -> journal_gate **)
+
+let lost_read = function
+| Available -> Interrupted
+| Interrupted -> Parked
+| Recovered -> Parked
+| Parked -> Parked
+
+(** val recovery_committed :
+    journal_gate -> ('a1, 'a2, 'a3) phase -> journal_gate **)
+
+let recovery_committed gate row =
+  match gate with
+  | Available -> gate
+  | Interrupted ->
+    (match row with
+     | Awaiting_snapshot -> gate
+     | Waiting -> Recovered
+     | Running -> gate
+     | Stopping -> gate
+     | Dispatching _ -> gate
+     | Ready _ -> gate
+     | Joined _ -> gate)
+  | Recovered -> gate
+  | Parked -> gate
+
+(** val can_recheck : journal_gate -> bool **)
+
+let can_recheck = function
+| Available -> true
+| Interrupted -> false
+| Recovered -> true
+| Parked -> false

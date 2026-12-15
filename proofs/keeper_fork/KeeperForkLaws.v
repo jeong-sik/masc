@@ -693,3 +693,50 @@ Theorem final_opportunity B initial current n :
 Proof.
   intros H Full elapsed Bound; pose proof (allowance_bounds _ _ _ _ H); lia.
 Qed.
+
+(** Read admission within one maintenance generation of one ticket.
+    A missing read is not a refusal. Only a committed recovery of the
+    pre-effect Running row may permit a prompt recheck. Other signals
+    (station changes, sibling completion) do not reset this history. *)
+Inductive journal_gate := Available | Interrupted | Recovered | Parked.
+
+Definition lost_read (gate : journal_gate) :=
+  match gate with
+  | Available => Interrupted
+  | Interrupted | Recovered | Parked => Parked
+  end.
+
+Definition recovery_committed {D R P} (gate : journal_gate) (row : phase D R P) :=
+  match gate, row with
+  | Interrupted, Waiting => Recovered
+  | _, _ => gate
+  end.
+
+Definition can_recheck (gate : journal_gate) :=
+  match gate with
+  | Available | Recovered => true
+  | Interrupted | Parked => false
+  end.
+
+Theorem loss_blocks_admission gate :
+  can_recheck (lost_read gate) = false.
+Proof. destruct gate; reflexivity. Qed.
+
+Theorem recheck_iff {D R P} gate (row : phase D R P) :
+  can_recheck (recovery_committed (lost_read gate) row) = true <->
+    gate = Available /\ row = Waiting.
+Proof. destruct gate, row; simpl; intuition discriminate. Qed.
+
+Theorem one_recovery_per_generation {D R P} gate (first second : phase D R P) :
+  recovery_committed
+    (lost_read (recovery_committed (lost_read gate) first)) second = Parked.
+Proof. destruct gate, first; reflexivity. Qed.
+
+Theorem recovery_requires_pure_writer {D R P} gate mode (before after : phase D R P) why :
+  step mode before (Recover why) = Some after ->
+  can_recheck (recovery_committed (lost_read gate) after) = true ->
+  before = Running /\ after = Waiting /\ gate = Available.
+Proof.
+  intros Step Admission; apply recheck_iff in Admission as [-> ->].
+  destruct before; simpl in Step; try discriminate; auto.
+Qed.

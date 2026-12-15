@@ -13,4 +13,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "keeper_fork_laws.ml" schedule relevance_of occupied settled transition quarantined replay_delivery issue_allowed reserve prepared may_launch
-  model_admission next_grace.
+  model_admission next_grace lost_read recovery_committed can_recheck.

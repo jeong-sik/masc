@@ -1009,6 +1009,14 @@ class AirEngine:
             self.scripts.cancel_channel_queue(channel)
 
     def shift_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
+        # Booking and acceptance also write the ledger, which enforces
+        # existing commitments until a tick retires a stale booking.
+        other = self.store.find_shift_conflict(host, channel, start, end)
+        if other:
+            return other["channel"]
+        return self._scheduled_conflict(host, channel, start, end)
+
+    def _scheduled_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
         """Check bookings and recurring programmes against the current timetable."""
         # Until the next tick, the ledger may retain a retired booking.
         # effective_host checks both the assignment and its current occurrence.
@@ -1683,7 +1691,7 @@ class AirEngine:
         # A timely answer can still fit ahead of a reserved song.
         horizon = cut + self.store.reserved_seconds(ch.id)
         if horizon + AIR_TICK_SECONDS < end and not (
-            reserve_guest and self.shift_conflict(line["speaker"], ch.id, int(cut), math.ceil(horizon))
+            reserve_guest and self._scheduled_conflict(line["speaker"], ch.id, int(cut), math.ceil(horizon))
         ):
             return
         inserted = None
@@ -1704,7 +1712,7 @@ class AirEngine:
                         raise ValueError("Not enough airtime for the panel turn before handover")
                     if not seg["is_panel"]:
                         return
-                    if reserve_guest and self.shift_conflict(
+                    if reserve_guest and self._scheduled_conflict(
                         seg["speaker"], ch.id, int(cut - seg["duration"]), math.ceil(cut)
                     ):
                         raise ValueError("The reply overlaps the guest's shift on another channel")
@@ -1790,7 +1798,7 @@ class AirEngine:
             return 0
         for guest in guests:
             until = now + left + reserved + (HANDOVER_SECONDS if guest in unanswered else 0)
-            if self.shift_conflict(guest, ch.id, int(now), math.ceil(until)):
+            if self._scheduled_conflict(guest, ch.id, int(now), math.ceil(until)):
                 return 0
         return left if replies == {s["id"] for s in queue if s["is_panel"]} else 0
 
@@ -1811,7 +1819,7 @@ class AirEngine:
                                and (finish > end or self.store.queued_song_after(ch.id, seg["id"]) is not None))
                 late_panel = (ch.shows and seg["thread_id"] and finish + AIR_TICK_SECONDS >= end
                               and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
-                if seg["is_panel"] and self.shift_conflict(seg["speaker"], ch.id, int(now), math.ceil(finish)):
+                if seg["is_panel"] and self._scheduled_conflict(seg["speaker"], ch.id, int(now), math.ceil(finish)):
                     late_panel = True
                 # A delayed tick can consume the margin left at admission.
                 # Starting even one second would mark this request played.

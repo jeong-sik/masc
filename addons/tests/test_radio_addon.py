@@ -1015,6 +1015,31 @@ id = "cinema" """))
         self.assertEqual((await self._call_op("radio_shifts", req))["structuredContent"]["status"],
                          "failed_before_effect")
 
+    async def test_disabled_booking_still_conflicts_before_a_new_shift_write(self):
+        self._add_substitute()
+        self.now = _kst_ts(13)
+        request = {"action": "book", "channel": "main", "slot_index": 0, "host": "guest-c",
+                   "date": "2026-06-16"}
+        invitation = await self._call_keeper("host-a", "radio_shifts", request)
+        shift = invitation["structuredContent"]["shift"]
+        self.assertEqual(shift["status"], "invited")
+        booked = await self._call_op("radio_shifts", {**request, "channel": "cinema"})
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'id = "cinema"', 'id = "cinema"\nenabled = false',
+        ))
+        self.config.reload_strict()
+
+        # The next tick will retire the booking. Until then the ledger
+        # rejects both writes, and callers should get a known refusal.
+        accepted = await self._call_keeper("guest-c", "radio_shifts", {
+            "action": "accept", "shift_id": shift["id"],
+        })
+        proposed = await self._call_op("radio_shifts", request)
+        self.assertEqual(accepted["structuredContent"].get("code"), "shift_conflict")
+        self.assertEqual(proposed["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(self.store.get_shift_by_id(shift["id"])["status"], "invited")
+
     async def test_substitute_owns_one_booth_and_cannot_appear_elsewhere(self):
         self._add_substitute()
         await self._call_op("radio_shifts", {

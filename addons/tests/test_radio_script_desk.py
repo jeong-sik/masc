@@ -2437,6 +2437,27 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.event(next_ref))
         await self.review(EDITOR, **next_ref, decision="approve")
 
+    async def test_panel_page_puts_available_requests_ahead_of_pending_scripts(self):
+        self.air.prepare_panel = True
+        held = self.request()
+        ref = await self.draft(request_id=held)
+        self.now += 1
+        fresh = self.store.add_listener_request(listener_name="L", query_text="Rain", now=self.now)["id"]
+
+        async def first(status="pending"):
+            page = await self.call("host-a", "radio_requests", channel="main", limit=1, status=status)
+            return page["requests"][0]["request_id"]
+
+        self.assertEqual(await first(), fresh)
+        self.assertEqual(await first("all"), held)
+        self.air.prepare_panel = False
+        self.assertEqual(await first(), held)
+        self.air.prepare_panel = True
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        self.assertEqual(await first(), fresh)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertEqual(await first(), held)
+
     async def test_script_reserves_the_request_through_rewrite_and_the_actual_song_start(self):
         rid = self.request()
         ref = await self.draft(request_id=rid)

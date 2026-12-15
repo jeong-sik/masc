@@ -97,9 +97,10 @@ async def deliver(
             payload["reason"] = reason
         # Save only the intent on a new music wake. The signed payload never
         # identifies a guest, quotes a reply or carries production notes.
-        if (kind == SignalKind.BREAK_DUE and reason in ("prepare_script", "pre_break")
-                and context.get("prepare_panel") is True):
-            payload["prepare_panel"] = True
+        if kind == SignalKind.BREAK_DUE and reason in ("prepare_script", "pre_break"):
+            for flag in ("prepare_panel", "check_requests"):
+                if context.get(flag) is True:
+                    payload[flag] = True
     body = json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
     try:
         key = signing_key(workspace, installation, binding)

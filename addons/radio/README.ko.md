@@ -231,6 +231,11 @@ Patchbay가 알림을 받은 뒤에도 진행이 비어 있으면 `break_reminde
 
 `--prepare-panel`을 쓰고 진행자와 패널을 각각 연결하면, 곡이 나가는 동안 대담을 준비할 수 있을 때
 진행자의 `radio_break_due` 알림에 `prepare_panel=true`가 붙습니다. 제작 메모와 출연자 이름은 알림에 넣지 않습니다.
+진행 알림의 `check_requests=true`는 `radio_requests`에서 신청을 확인하라는 뜻입니다.
+대담 준비가 켜진 패널 회차의 기본 신청 목록은 이번 회차의 미예약 신청부터 접수 순으로 보여 줍니다.
+모든 기록을 조회할 때는 기존 정렬을 유지합니다. 지난 회차의 신청만 남았다면 두 표시가 함께 올 수 있습니다.
+선곡이나 청취자에게 전할 답에 해당 `request_id`를 붙여야 실제로 나갈 때 처리됩니다.
+확인이 더 필요하면 신청을 남겨 두고 다음 질문을 준비하세요. 알림은 이름과 신청 내용을 싣지 않습니다.
 이때 진행자는 `radio_status(channel="main", discussion=true)` 한 번으로 지금 기획과 문답, 원고와 예약을 확인합니다.
 채널 ID는 맡은 채널로 바꿉니다. 미리 질문할 상대는 `channel.preparable_panelists`에서 고릅니다.
 현재 대기열 페이지의 초대는 `channel.preparing_panel_asks`에서 확인합니다.

@@ -2029,18 +2029,27 @@ class RadioWorker:
                 return await self._handle_newsroom(actor, args, mark_effect)
 
             case "radio_requests":
+                now = float(self.air.clock())
                 ch_id = (
                     slug(require_str(args["channel"], "channel", max_len=64), "channel")
-                    if "channel" in args else self.air.default_channel(actor, float(self.air.clock())).id
+                    if "channel" in args else self.air.default_channel(actor, now).id
                 )
-                st.channel(ch_id)
+                ch = st.channel(ch_id)
                 status_raw = require_enum(
                     args.get("status", "pending"), "status",
                     {"pending", "played", "replied", "dismissed", "all"},
                 )
                 lim = require_int(args.get("limit", 20), "limit", minimum=1, maximum=50)
                 status_filter = None if status_raw == "all" else RequestStatus(status_raw)
-                rows = self.store.list_listener_requests(channel=ch_id, status=status_filter, limit=lim)
+                priority_since = None
+                if status_filter == RequestStatus.PENDING and self.air.prepare_panel:
+                    show, start, _ = ch.current_show(now, st.tz())
+                    if show and show.panelists:
+                        priority_since = start
+                rows = self.store.list_listener_requests(
+                    channel=ch_id, status=status_filter, limit=lim, priority_since=priority_since,
+                    reserved=self.air.scripts.reserved_requests(ch_id, now) if priority_since is not None else None,
+                )
                 choices = self._song_choices([row["track"] for row in rows if row.get("track")], st)
                 return {
                     "channel": ch_id,
@@ -2051,7 +2060,6 @@ class RadioWorker:
                             "channel": r["channel"],
                             "listener_name": r["listener_name"],
                             "query_text": r["query_text"],
-                            "queued_segment_id": r["queued_segment_id"],
                             "note": r["note"],
                             "status": r["status"],
                             "queued_segment_id": r["queued_segment_id"],

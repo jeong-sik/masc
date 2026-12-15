@@ -2255,12 +2255,14 @@ class RadioStore:
         return expired
 
     def previous_panel_answer(self, *, channel: str, thread_id: str, host: str, guest: str,
-                              prompt: str, words: str, programme: str | None = None,
-                              ask_id: str | None = None) -> dict | None:
-        """Look up an exact addressed question beyond the recent conversation window.
+                              prompt: str | None, words: str, programme: str | None = None,
+                              ask_id: str | None = None, before_turn: int | None = None,
+                              answer: str | None = None) -> dict | None:
+        """Find a completed exchange beyond the recent conversation window.
 
-        Match new copy within its programme. Reopen an existing reference by
-        ID only, never substituting a different answer after a withdrawal.
+        An editor can use the private prompt or reopen a pinned question by ID.
+        For the live conversation, compare only spoken lines and look strictly
+        before the turn being discussed. Never return withdrawn or cut speech.
         """
         row = self.db.execute(
             """SELECT a.id AS ask_id, a.turn_index, q.text AS question, r.text AS answer,
@@ -2273,14 +2275,15 @@ class RadioStore:
                  AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
                  AND r.kind='voice' AND r.status='finished' AND r.programme_key=q.programme_key
                WHERE a.channel=:channel AND a.thread_id=:thread AND a.host=:host AND a.guest=:guest
-                 AND (a.prompt=:prompt OR q.text=:words)
+                 AND (:before_turn IS NULL OR a.turn_index<:before_turn)
+                 AND (a.prompt=:prompt OR q.text=:words OR r.text=:answer)
                  AND (a.id=:ask OR (:ask IS NULL AND q.programme_key=:programme))
                  AND a.state='answered' AND r.started_at>=q.started_at
                  AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
                  AND q.text IS NOT NULL AND r.text IS NOT NULL
                ORDER BY a.turn_index DESC LIMIT 1""",
             dict(channel=channel, thread=thread_id, host=host, guest=guest, prompt=prompt,
-                 words=words, programme=programme, ask=ask_id),
+                 words=words, programme=programme, ask=ask_id, before_turn=before_turn, answer=answer),
         ).fetchone()
         return dict(row) if row else None
 

@@ -87,29 +87,33 @@ let bounds ?(integer=false) ~count low high obj =
 (* Dashboard email controls collect a single, unquoted mailbox. *)
 let email_local = Re.Perl.compile_pat {mail|\A[A-Za-z0-9!#$%&'*+/=?^_`{|}~\-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~\-]+)*\z|mail}
 
-(* Uri.of_string is intentionally forgiving about schemes and escapes. *)
-let absolute_uri = Re.Perl.compile_pat {|\A[A-Za-z][A-Za-z0-9.+\-]*:(?:[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=\-]|%[a-fA-F0-9]{2})+\z|}
-
 let valid_format format value =
   let compact = String.for_all (fun ch -> ch > ' ' && ch <> '\127') value in
   match format with
   | "email" ->
     compact && (match String.split_on_char '@' value with
       | [local; domain] ->
-        Re.execp email_local local && not (String.ends_with ~suffix:"." domain)
+        domain <> "" && Re.execp email_local local && not (String.ends_with ~suffix:"." domain)
         && Result.is_ok (Result.bind (Domain_name.of_string domain) Domain_name.host)
       | _ -> false)
-  | "uri" ->
-    Re.execp absolute_uri value && (match Uri.of_string value with
-      | uri -> Option.is_none (Uri.userinfo uri) && (match Uri.scheme uri with
-          | Some ("http" | "https") -> Result.is_ok (Uri.Absolute_http.of_uri uri)
-          | Some _ -> true
-          | None -> false)
-      | exception Invalid_argument _ -> false)
+  | "uri" -> Keeper_mcp_uri.valid value
   | "date" ->
     String.length value = 10 && Result.is_ok (Ptime.of_rfc3339 (value ^ "T00:00:00Z"))
   | "date-time" -> Result.is_ok (Ptime.of_rfc3339 value)
   | _ -> false
+
+let feasible_length format range =
+  let bound name fallback = match List.assoc_opt name range with
+    | Some (`Int n) -> n
+    | _ -> fallback in
+  let low = bound "minLength" 0 and high = bound "maxLength" max_int in
+  let fits length = low <= length && length <= high in
+  match format with
+  | Some "date" -> fits (String.length "2000-01-01")
+  | Some "date-time" ->
+    fits (String.length "2000-01-01T00:00:00Z") || high >= String.length "2000-01-01T00:00:00.0Z"
+  | Some ("email" | "uri") -> high >= 3
+  | None | Some _ -> true
 
 let check_value ~redact format value =
   let scalar value = match value with
@@ -148,7 +152,8 @@ let field ~redact required (name, definition) =
         | None -> Ok None
         | Some (`String (("email" | "uri" | "date" | "date-time") as f)) -> Ok (Some f)
         | Some _ -> Error () in
-      let+ range = bounds ~count:true "minLength" "maxLength" obj in
+      let* range = bounds ~count:true "minLength" "maxLength" obj in
+      let+ () = require (feasible_length format range) in
       range, option_value (fun f -> "format", `String f) format, [], format
     | "boolean" -> let+ () = allow [] in [], [], [], None
     | "number" | "integer" ->

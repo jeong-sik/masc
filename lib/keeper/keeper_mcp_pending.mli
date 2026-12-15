@@ -16,13 +16,14 @@ val bind : host -> current:(unit -> bool) -> Mcp_client_input.handler
 (** Bind after any credential renewal. [current] verifies the actual
     attachment used on this attempt. *)
 
-val visible : base_path:string -> caller:Keeper_access.caller -> Yojson.Safe.t list
-(** Only callers with private mutation authority for the exact owner can
-    see or answer a request. A missing item does not grant any permission. *)
+val visible : base_path:string -> authorize:(keeper:string -> string option) -> Yojson.Safe.t list
+(** [authorize] must recheck the requesting session's private mutation
+    authority and return the authorized subject from the same snapshot.
+    This check covers both visibility and submission. *)
 
 type result = Recorded | Invalid | Unavailable
 val answer :
-  base_path:string -> caller:Keeper_access.caller -> id:string ->
+  base_path:string -> authorize:(keeper:string -> string option) -> id:string ->
   response:Yojson.Safe.t -> result
 (** [Recorded] means one waiting caller received an explicit answer.
     It is not evidence that the subsequent tool request succeeded.

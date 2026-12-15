@@ -65,6 +65,9 @@ let unsupported () =
      {|"one":{"type":"string","enum":["a","a"]}|};
      {|"one":{"type":"string","enum":["a","b"],"enumNames":["A"]}|};
      {|"one":{"type":"string","enum":["a"],"oneOf":[{"const":"b","title":"B"}]}|};
+     {|"day":{"type":"string","format":"date","maxLength":9}|};
+     {|"day":{"type":"string","format":"date","minLength":11}|};
+     {|"day":{"type":"string","format":"date-time","minLength":21,"maxLength":21}|};
      {|"n":{"type":"number","minimum":2,"maximum":1}|};
      {|"n":{"type":"integer","minimum":0.1,"maximum":0.2}|};
      {|"n":{"type":"integer","minimum":-1.9,"maximum":-1.1}|};
@@ -85,11 +88,13 @@ let formats () =
     check bool "operator response" valid
       (Result.is_ok (Form.answer ~redact (Result.get_ok (prepare [])) reply))
   in
-  List.iter (fun addr -> check_field "email" addr false) ["a@b..c"; "a..b@c"; "@b"; "a@-b.co"; "x@y."];
+  List.iter (fun addr -> check_field "email" addr false) ["a@"; "a@b..c"; "a..b@c"; "@b"; "a@-b.co"; "x@y."];
   check_field "email" "a.b+work@site.example" true;
   List.iter (fun uri -> check_field "uri" uri false)
-    ["1bad:example"; "a_b:example"; "%61:example"; "//missing"; "https://a/%ab%zz"; "https://a b"; "https://user:pass@site.example"];
-  check_field "uri" "urn:test:user" true;
+    ["https:///path"; "https://site.example:abc"; "https://[::1]junk"; "git+ssh://site:bad";
+     "1bad:example"; "a_b:example"; "%61:example"; "//missing"; "https://a/%ab%zz"; "https://a b"; "https://user:pass@site.example"];
+  List.iter (fun value -> check_field "uri" value true)
+    ["urn:test:user"; "HTTPS://[::1]:8443/path?u=a@b"; "mailto:a@b"; "file:///tmp/a"];
   check_field "uri" "git+ssh://example.org/project" true;
   check_field "uri" "https://site.example/q?q=%21" true;
   check bool "fractional limits admit integer 1" true

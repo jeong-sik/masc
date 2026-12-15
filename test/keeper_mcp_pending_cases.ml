@@ -16,6 +16,8 @@ refresh_token_file = "/home/keeper/.acme/refresh_token"
 renew_before_sec = 600
 |} |> Result.get_ok
 
+let reader caller = Masc.Keeper_connection_subject.authorized_subject ~caller
+
 let with_request test =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -33,7 +35,7 @@ let with_request test =
         Yojson.Safe.from_string {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}|} }] in
     let deadline = Monotonic_deadline.after ~seconds:30. in
     handler.ask ~deadline prompt in
-  let visible () = Pending.visible ~base_path ~caller in
+  let visible () = Pending.visible ~base_path ~authorize:(reader caller) in
   let result, finish = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve finish (ask ()));
   let rec waiting () =
@@ -43,7 +45,7 @@ let with_request test =
     | _ -> fail "expected one live request" in
   let row = waiting () in
   let id = member "id" row |> to_string in
-  let answer = Pending.answer ~base_path ~caller ~id in
+  let answer = Pending.answer ~base_path ~authorize:(reader caller) ~id in
   test ~base_path ~current ~row ~answer ~visible ~result;
   check int "pending removed" 0 (List.length (visible ()));
   Unix.rmdir base_path
@@ -59,11 +61,11 @@ let submission () =
   check bool "masked arguments" true (member "arguments" row |> member "token" <> `String "private");
   check int "ordinary argument" 0 (member "arguments" row |> member "count" |> to_int);
   check bool "unresolved caller cannot list" true
-    (Pending.visible ~base_path ~caller:Access.Unresolved_turn = []);
+    (Pending.visible ~base_path ~authorize:(reader Access.Unresolved_turn) = []);
   check bool "unresolved caller cannot answer" true
-    (Pending.answer ~base_path ~caller:Access.Unresolved_turn ~id ~response:acceptance = Unavailable);
+    (Pending.answer ~base_path ~authorize:(reader Access.Unresolved_turn) ~id ~response:acceptance = Unavailable);
   check bool "different workspace cannot answer" true
-    (Pending.answer ~base_path:(base_path ^ "-other") ~caller:Access.Operator_keeper_turn ~id ~response:acceptance = Unavailable);
+    (Pending.answer ~base_path:(base_path ^ "-other") ~authorize:(reader Access.Operator_keeper_turn) ~id ~response:acceptance = Unavailable);
   check bool "wrong shape" true (answer ~response:(`String "resume") = Pending.Invalid);
   check int "invalid reply did not consume" 1 (List.length (visible ()));
   let first, second = Eio.Fiber.pair (fun () -> answer ~response:acceptance) (fun () -> answer ~response:acceptance) in

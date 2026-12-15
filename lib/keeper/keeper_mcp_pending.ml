@@ -36,31 +36,31 @@ let settle p result =
     false)
   else (Eio.Promise.resolve p.resolve result; true)
 
-let authorized ~base_path ~caller p =
+let authorized ~base_path ~authorize p =
   String.equal base_path p.base_path
   && not (Monotonic_deadline.passed p.deadline)
-  && Subject.authorized_subject ~caller ~keeper:p.keeper = Some p.subject
+  && authorize ~keeper:p.keeper = Some p.subject
 
-let available ~base_path ~caller p =
-  if not (authorized ~base_path ~caller p) then false
+let available ~base_path ~authorize p =
+  if not (authorized ~base_path ~authorize p) then false
   else if not (p.current ()) then (ignore (settle p (Error Input.Superseded)); false)
-  else authorized ~base_path ~caller p && locked (fun () -> present p)
+  else authorized ~base_path ~authorize p && locked (fun () -> present p)
 
-let visible ~base_path ~caller =
+let visible ~base_path ~authorize =
   let all = locked (fun () -> Hashtbl.to_seq_values live |> List.of_seq) in
   all |> List.sort (fun a b -> String.compare a.id b.id)
       |> List.filter_map (fun p ->
-        if not (available ~base_path ~caller p) then None else
+        if not (available ~base_path ~authorize p) then None else
           let seconds = Monotonic_deadline.remaining_seconds p.deadline in
           if seconds <= 0. then None else
             Some (`Assoc (("id", `String p.id) :: ("remaining_seconds", `Float seconds) ::
               ("prompt", Form.view p.form) :: p.details)))
 
-let answer ~base_path ~caller ~id ~response =
+let answer ~base_path ~authorize ~id ~response =
   match locked (fun () -> Hashtbl.find_opt live id) with
   | None -> Unavailable
   | Some p ->
-    if not (authorized ~base_path ~caller p) then Unavailable else
+    if not (authorized ~base_path ~authorize p) then Unavailable else
     let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:p.keeper in
     let redact = Keeper_secret_redaction.redact_text redaction in
     let reply = match response with
@@ -69,7 +69,7 @@ let answer ~base_path ~caller ~id ~response =
         match Form.answer ~redact p.form response with
         | Error () -> None
         | Ok reply -> Some (Ok reply) in
-    if not (available ~base_path ~caller p) then Unavailable else
+    if not (available ~base_path ~authorize p) then Unavailable else
     match reply with
     | None -> Invalid
     | Some value -> if settle p value then Recorded else Unavailable
@@ -86,16 +86,9 @@ let wait ~clock ~promise p =
       | Error `Timeout -> Error Input.Expired
       | Ok reply -> reply)
 
-let origin url =
-  let uri = Uri.of_string url in
-  match Uri.scheme uri, Uri.host uri with
-  | Some (("http" | "https") as scheme), Some host ->
-    Some (Uri.to_string (Uri.make ~scheme ~host ?port:(Uri.port uri) ()))
-  | None, _ | Some _, _ -> None
-
 let host ~clock ~base_path ~keeper ~(provider : Keeper_oauth_provider.t)
     ~account ~tool ~arguments ~declared =
-  match Subject.keeper_subject keeper, origin provider.mcp_url with
+  match Subject.keeper_subject keeper, Keeper_mcp_uri.server_origin provider.mcp_url with
   | Error _, _ | Ok _, None -> None
   | Ok subject, Some server ->
     let bind ~current:attachment =

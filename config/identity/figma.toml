@@ -9,9 +9,13 @@
 # authorization server offers S256 and asks for the secret in the form body.
 #
 # Not measured: a completed exchange.
+#
+# Registration names this client "masc system" rather than masc's default,
+# the name arranged for this endpoint. It does not claim to be another client.
 
 id = "figma"
 label = "Figma"
+client_name = "masc system"
 mcp_url = "https://mcp.figma.com/mcp"
 
 access_token_env = "FIGMA_ACCESS_TOKEN"

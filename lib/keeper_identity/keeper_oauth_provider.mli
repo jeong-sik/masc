@@ -103,6 +103,12 @@ type t = private {
           same client id and secret eight times, and send the secret over
           the wire eight times to say one thing. *)
   label : string;  (** what a screen calls this provider *)
+  client_name : string option;
+      (** The name masc registers under at this provider's registration
+          endpoint, shown on its consent screen. Absent is masc's own name.
+          Declared per provider because a registration endpoint may admit
+          clients by the name they give, and each provider is told the name
+          its operator has arranged with it. *)
   keywords : string list;
       (** Other words a person types when looking for this provider: its
           name in another language, or what it holds ("캘린더" for Google

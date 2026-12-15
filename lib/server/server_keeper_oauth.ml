@@ -23,9 +23,10 @@ let register_with ~clock ~registration_url ~client_name ~redirect_uri =
    enough that a verifier nobody came back for does not sit around. *)
 let login_window_sec = 600.
 
-(* What the provider's consent screen calls this client. Registration names
-   the software, not the install or the login: the Keeper being attached is a
-   masc-side fact that the provider has no use for. *)
+(* What the provider's consent screen calls this client unless its
+   declaration names another. Registration names the software, not the
+   install or the login: the Keeper being attached is a masc-side fact that
+   the provider has no use for. *)
 let client_name = "masc"
 
 (* Callbacks, tool discovery and renewal share the process-local owner. *)
@@ -457,7 +458,8 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
     let* started =
       Result.map_error Session.start_error_to_string
         (Session.start ~discover:transports.Keeper_identity_tools.discover
-           ~register ~provider ~app ~client_name
+           ~register ~provider ~app
+           ~client_name:(Option.value provider.Provider.client_name ~default:client_name)
            ~redirect_uri ~keeper ~account ~pending:(pending_for_base_path base_path) ~now
            ~ttl_sec:login_window_sec ())
     in

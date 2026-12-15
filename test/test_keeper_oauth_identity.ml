@@ -51,6 +51,33 @@ let shipped_github () =
       Alcotest.fail
         "config/identity/github.toml is not in the embedded config tree"
 
+let shipped_figma () =
+  match Embedded_config.read "identity/figma.toml" with
+  | Some contents -> contents
+  | None ->
+      Alcotest.fail "config/identity/figma.toml is not in the embedded config tree"
+
+(* A provider that names nothing is registered under masc's own name; Figma's
+   shipped file names the one arranged with its endpoint. *)
+let test_a_declaration_may_name_the_registered_client () =
+  let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
+  check (Alcotest.option str) "figma registers under its own arranged name"
+    (Some "masc system") named.Keeper_oauth_provider.client_name;
+  let unnamed = load_or_fail atlassian_toml in
+  check (Alcotest.option str) "an unnamed provider takes masc's name" None
+    unnamed.Keeper_oauth_provider.client_name;
+  expect_rejected ~why:"gives an empty client_name"
+    {|
+client_name = ""
+id = "atlassian"
+label = "Atlassian"
+mcp_url = "https://mcp.atlassian.com/v2/mcp"
+access_token_env = "ATLASSIAN_ACCESS_TOKEN"
+expires_at_env = "ATLASSIAN_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.atlassian/refresh_token"
+renew_before_sec = 600
+|}
+
 let credential_source_to_string = function
   | Keeper_oauth_provider.Oauth_exchange -> "oauth_exchange"
   | Keeper_oauth_provider.Github_cli { hostname } -> "github_cli:" ^ hostname
@@ -2661,6 +2688,8 @@ let () =
     [ ( "declaration",
         [ Alcotest.test_case "shipped GitHub file reads the gh CLI credential"
             `Quick test_shipped_github_reads_the_gh_cli_credential;
+          Alcotest.test_case "a declaration may name the registered client"
+            `Quick test_a_declaration_may_name_the_registered_client;
           Alcotest.test_case "absent credential source is the OAuth exchange"
             `Quick test_absent_credential_source_is_the_oauth_exchange;
           Alcotest.test_case "unknown credential source is rejected"

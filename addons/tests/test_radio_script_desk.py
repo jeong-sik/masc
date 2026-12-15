@@ -423,6 +423,17 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
 
+    async def test_song_callback_retry_treats_an_omitted_fallback_as_false(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair()
+        callback = {**speech, "delivery": "scripted", "track_id": self.track["id"]}
+        # Older drafts omitted the field even when a presenter sent false.
+        first = await self.call("host-a", "radio_speak", **callback)
+        retry = await self.call("host-a", "radio_speak", **callback, allow_station_music=False)
+        self.assertEqual(retry, first)
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(first))
+        self.assertNotIn("allow_station_music", review["history"][0]["copy"])
+
     async def test_existing_song_callback_can_be_read_again_during_a_new_guest_turn(self):
         self.enable_repeat_review()
         speech, _, _ = await self.aired_panel_pair()

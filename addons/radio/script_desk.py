@@ -64,7 +64,11 @@ def _recording(track: dict | None) -> dict | None:
 
 def _submitted_copy(version: dict) -> dict:
     # A later answer can finish while the editor still has this draft.
-    return {key: value for key, value in version.items() if key != "repeat_of_ask_id"}
+    submitted = version.copy()
+    submitted.pop("repeat_of_ask_id", None)
+    # Older versions omitted false. Normalize only for retry comparison.
+    submitted.setdefault("allow_station_music", False)
+    return submitted
 
 
 class ScriptDesk:

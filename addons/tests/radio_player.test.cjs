@@ -7918,6 +7918,46 @@ test("hearing the substitute or losing the video cancels the unused YouTube retr
   }
 });
 
+test("the last copy failing or stalling before playback can still return to the original video once", async t => {
+  for (const fault of ["error", "stalled copy", "stalled notice"]) {
+    const timers = new Map();
+    const r = videoReceiver({ timers: {
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    } });
+    t.after(() => r.radio.stop());
+    const copy = { audio_url: "/track/local:alternate" };
+    const track = { source: "youtube", video: "X".repeat(11) };
+    const state = ordinary(118, { track });
+    if (fault !== "stalled notice") {
+      track.alternatives = [copy];
+      state.playing.station_fallback = null;
+    }
+    r.radio.sync(state);
+    await flush();
+    r.audio.readyState = 0;
+    r.failed(5);
+    await flush();
+    assert.equal(r.audio.src, fault === "stalled notice" ? original.audio_url : copy.audio_url);
+    const delay = fault === "error" ? 2 : 8;
+    r.advance(delay);
+    if (fault === "error") r.audio.onerror();
+    else {
+      const watchdog = [...timers.keys()].find(fn => timers.get(fn) === 8000);
+      assert.ok(watchdog, fault);
+      timers.delete(watchdog);
+      watchdog();
+    }
+    await flush();
+    assert.deepEqual(r.loads, [2, 2 + delay], fault);
+    r.failed(5);
+    r.radio.sync({ ...state }, delay + 1);
+    await flush();
+    assert.deepEqual(r.loads, [2, 2 + delay], fault);
+    assert.deepEqual(r.audio.plays, []);
+  }
+});
+
 test("a delayed poll cannot buy more announcement time after a YouTube startup error", async t => {
   for (const [change, cut, available] of [["late", 120, false], ["extended", 125, true], ["shortened", 119, false]]) {
     const r = videoReceiver();
@@ -7931,6 +7971,28 @@ test("a delayed poll cannot buy more announcement time after a YouTube startup e
     r.failed(5);
     await flush();
     assert.deepEqual(r.audio.plays, available ? [0] : [], change);
+  }
+});
+
+test("a copy that started keeps manual retry when no other recording still fits", async t => {
+  for (const remaining of [5, 40]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const copy = { audio_url: "/track/local:alternate" };
+    const track = { source: "youtube", video: "X".repeat(11), alternatives: [copy] };
+    const state = ordinary(42, { track });
+    if (remaining === 40) state.playing.station_fallback = null;
+    r.radio.sync(state);
+    await flush();
+    r.failed(5);
+    await flush();
+    assert.deepEqual(r.audio.plays, [78]);
+    r.advance(42 - remaining);
+    r.audio.onerror();
+    await flush();
+    assert.equal(r.elements.hear.hidden, false);
+    assert.deepEqual(r.loads, [78]);
+    assert.deepEqual(r.audio.plays, [78]);
   }
 });
 

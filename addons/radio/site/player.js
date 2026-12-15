@@ -2509,9 +2509,10 @@
       clearStartup();
       directAudioPlaying = false;
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
-      if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
+      const retryVideo = Boolean(route?.startupVideo && route.startupVideo === currentYouTubeRetry()?.deferred);
+      if (error?.name === "NotAllowedError" || !retryPlayer(mySeq, null, retryVideo)) requestGesture();
     }
-    if (route?.hasNext) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
+    if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
     directAudio.loop = repeat && !directAnnounced;
     directAudio.src = url;
     if (repeat) scheduleCut(clock, finishInterval, updated => { clock = updated; });

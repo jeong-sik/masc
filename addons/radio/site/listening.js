@@ -349,16 +349,15 @@
         .filter(item => !unavailable.has(item.key));
       const permitted = fallback.filter(item => !unavailable.has(item.key));
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
-      // A file can disappear between its announcement and the first read.
-      // Restore only the failed rendition, and only as the last real option.
-      if (ready.deferredVideo && !completed && !checkApple && !available.length && !permitted.length
-          && preferred === "auto" && !pendingSelection && !ready.continuity) {
-        const retry = pool.find(item => item.key === ready.deferredVideo);
-        if (retry && unavailable.delete(retry.key)) return [retry, wait];
-      }
-      if (keep) return [...permitted, ...available, wait];
+      // Until the replacement starts, the original is a last resort. Count
+      // it as a backup so a stalled media request also has a startup limit.
+      const retry = ready.deferredVideo && preferred === "auto" && !pendingSelection
+        && !completed && !ready.continuity && unavailable.has(ready.deferredVideo)
+        && pool.find(item => item.key === ready.deferredVideo);
+      const tail = retry ? [retry, wait] : [wait];
+      if (keep) return [...permitted, ...available, ...tail];
       if (!available.length && checkApple) return [probe];
-      return [...available, ...permitted, wait];
+      return [...available, ...permitted, ...tail];
     }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
@@ -412,8 +411,12 @@
     }
     pendingSelection = null;
     if (selected) {
+      if (selected.key === ready.deferredVideo) unavailable.delete(selected.key);
       const others = choices.filter(c => c.key !== selected.key);
-      const backups = others.filter(c => !c.waiting && !c.pendingFallback);
+      // A successful local start consumes the deferred retry before the
+      // next poll. It cannot make a later, too-long notice fit.
+      const backups = others.filter(c => !c.waiting && !c.pendingFallback && c.key !== ready.deferredVideo);
+      selected.startupVideo = others.find(c => c.key === ready.deferredVideo)?.key;
       selected.hasNext = backups.length > 0;
       selected.canWait = others.some(c => c.waiting || c.pendingFallback);
       selected.pendingBackup = others.some(c => c.pendingFallback);

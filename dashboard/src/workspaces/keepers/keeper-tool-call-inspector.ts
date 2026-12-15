@@ -29,6 +29,7 @@ import {
   fetchToolResultContinuation,
   formatByteSize,
   formatToolResultProgress,
+  readStoredOriginal,
   storedResultLabel,
   type ToolResultState,
 } from './tool-result-state'
@@ -108,6 +109,13 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     const startEpoch = currentSessionEpoch()
     const targetKeeper = keeperName
     const targetExec = executionId
+    const isCurrent = () =>
+      mountedRef.current
+      && isEpochCurrent(startEpoch)
+      && activeControllerRef.current === ctrl
+      && !ctrl.signal.aborted
+      && targetRef.current.keeperName === targetKeeper
+      && targetRef.current.executionId === targetExec
     setResultState({ status: 'loading' })
     try {
       const res = await (timelineRead ?? fetchKeeperToolResultApi)(
@@ -116,22 +124,21 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         TOOL_RESULT_PAGE_BYTES,
         ctrl.signal,
       )
-      if (
-        !mountedRef.current
-        || !isEpochCurrent(startEpoch)
-        || activeControllerRef.current !== ctrl
-        || ctrl.signal.aborted
-        || targetRef.current.keeperName !== targetKeeper
-        || targetRef.current.executionId !== targetExec
-      ) {
-        return
-      }
+      if (!isCurrent()) return
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         setResultState(applyToolResultError(undefined, res.error))
         return
       }
-      setResultState(applyToolResultPage(undefined, res.value))
+      const recorded = applyToolResultPage(undefined, res.value)
+      // The operator route holds the artifact a stored reference names.
+      const next = canAccessAdmin(cur)
+        ? await readStoredOriginal({
+          keeperName: targetKeeper, executionId: targetExec, recorded, signal: ctrl.signal,
+        })
+        : recorded
+      if (!isCurrent()) return
+      setResultState(next)
     } finally {
       if (activeControllerRef.current === ctrl) {
         activeControllerRef.current = null
@@ -279,6 +286,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         <button type="button" className="btn-ghost" onClick=${() => void loadInitialPage(true)}>다시 확인</button>
       </div>`}
       ${hydratedLoaded && resultState.isError && html`<span>오류로 기록된 결과입니다.</span>`}
+      ${hydratedLoaded && resultState.storedError && html`<span role="alert">${resultState.storedError}</span>`}
       ${canLoadMore && html`
         <span>일부만 불러왔습니다. ${progressText}</span>
         ${resultState?.loadMoreError && html`<span role="alert">${resultState.loadMoreError}</span>`}
@@ -427,6 +435,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           <div className="kp-block-status">
             저장된 원본 결과 없음 (${resultState.detail ?? 'unavailable'}) — 로그 미리보기 표시
           </div>
+        `}
+
+        ${hydratedLoaded && resultState.storedError && html`
+          <div className="kp-block-status" role="alert">${resultState.storedError}</div>
         `}
 
         ${resultState?.status === 'error' && html`

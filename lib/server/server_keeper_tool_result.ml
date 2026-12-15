@@ -38,7 +38,13 @@ let request req =
   then Error "max_bytes exceeds the declared page bounds"
   else Ok {execution_id;offset;max_bytes;source_id}
 
-let response ~config ~keeper req =
+(* What the page serves when the recorded original is exactly one blob
+   reference: the reference text as recorded, or the artifact it names. The
+   artifact holds bytes the recorded text had redacted, so the route that asks
+   for it carries the operator permission the artifact routes require. *)
+type original = Recorded | Named_artifact
+
+let respond ~original ~config ~keeper req =
   if not (Keeper_config.validate_name keeper) then error `Bad_request "Invalid keeper"
   else match request req with
     | Error detail -> error `Bad_request detail
@@ -75,9 +81,12 @@ let response ~config ~keeper req =
              artifact it names: the model saw only the reference, and the operator
              wants what the model could read through it. The digest is the server's
              own record of this execution, never a request field. *)
-          let stored = match Tool_output.decode_from_agent_core reading.body.content with
-            | Tool_output.Decoded artifact -> Some artifact
-            | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> None in
+          let stored = match original with
+            | Recorded -> None
+            | Named_artifact ->
+                (match Tool_output.decode_from_agent_core reading.body.content with
+                 | Tool_output.Decoded artifact -> Some artifact
+                 | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> None) in
           let identity : Page.identity = match stored with
             | None -> {source_id=reading.source_id;sha256=reading.sha256;
                 recorded_bytes=reading.body.recorded_bytes;is_error=reading.body.is_error}
@@ -139,3 +148,6 @@ let response ~config ~keeper req =
                       | Ok _ as page -> page
                       | Error _ -> compact ())) in
       match run () with Ok result -> result | Error result -> result
+
+let response ~config ~keeper req = respond ~original:Recorded ~config ~keeper req
+let artifact_response ~config ~keeper req = respond ~original:Named_artifact ~config ~keeper req

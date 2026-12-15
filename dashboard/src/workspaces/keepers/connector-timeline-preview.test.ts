@@ -139,14 +139,33 @@ describe('Timeline output provenance', () => {
     expect(view.container.querySelector('details')).toBeNull()
   })
 
-  it('identifies a stored reference and never makes a request based on a digest inside the result', async () => {
-    const read = vi.fn().mockResolvedValueOnce(page(`[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`))
+  it('asks for the artifact a stored reference names by execution and sends no digest', async () => {
+    const digest = 'c'.repeat(64)
+    const read = vi.fn()
+      .mockResolvedValueOnce(page(`[masc:blob sha256=${digest} bytes=81920 mime=text/plain preview=""]`))
+      .mockResolvedValueOnce(page('{"threads":[{"id":"t1"}]}'))
+    vi.stubGlobal('fetch', read)
+    const view = openRow(null)
+    fireEvent.click(await view.findByText('결과 원문'))
+    const output = await view.findByTestId('tool-call-inspector-output')
+    expect(output.textContent).toContain('"threads"')
+    expect(output.textContent).not.toContain('masc:blob')
+    const urls = read.mock.calls.map(([input]) => String(input))
+    expect(urls).toHaveLength(2)
+    expect(urls[1]).toContain('/api/v1/keeper-tool-result-artifacts/demo?execution_id=first')
+    expect(urls.join('\n')).not.toContain(digest)
+  })
+
+  it('keeps the stored reference and reports an artifact it cannot read', async () => {
+    const read = vi.fn()
+      .mockResolvedValueOnce(page(`[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`))
+      .mockResolvedValueOnce(Response.json({ ...id, state: 'unavailable', reason: 'gone' }))
     vi.stubGlobal('fetch', read)
     const view = openRow(null)
     fireEvent.click(await view.findByText(/저장 참조.*80\.0 KB/))
-    const output = await view.findByTestId('tool-call-inspector-output')
-    expect(output.textContent).toContain('masc:blob')
-    expect(read).toHaveBeenCalledTimes(1)
+    expect((await view.findByTestId('tool-call-inspector-output')).textContent).toContain('masc:blob')
+    expect(await view.findByRole('alert')).toBeTruthy()
+    expect(read).toHaveBeenCalledTimes(2)
   })
 
   it('distinguishes the log’s exact reference envelope from a normal response that mentions a blob', () => {

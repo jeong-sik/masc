@@ -54,6 +54,7 @@ let setup_failure = function
   | Watch_changed -> "selection_changed"
   | Watch_login_required -> "login_required"
   | Watch_delegated -> "delegated"
+  | Watch_refused -> "refused"
   | Watch_discovery_failed -> "discovery_failed"
 
 let ending = function
@@ -62,7 +63,7 @@ let ending = function
   | Viewer_closed -> "stopped"
   | Setup_failed error -> setup_failure error
   | Remote Unsupported -> "unsupported"
-  | Remote (Refused (401 | 403)) -> "login_required"
+  | Remote (Refused 401) -> "login_required"
   | Remote (Refused _) -> "refused"
   | Remote Invalid_stream -> "invalid_stream"
   | Remote Frame_too_large -> "frame_too_large"

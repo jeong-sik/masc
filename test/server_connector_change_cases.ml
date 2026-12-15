@@ -47,7 +47,9 @@ let projection () =
     ["seq", `Int 1; "at", `Float 615.125; "kind", `String "resource"; "slot", `Int 1];
   expect Tools_changed "change" ["seq", `Int 2; "at", `Float 615.125; "kind", `String "tools"];
   check string "no completion on disconnect" "disconnected" (Wire.ending (Remote Disconnected));
-  check string "login failure is actionable" "login_required" (Wire.ending (Remote (Refused 401)))
+  check string "login failure is actionable" "login_required" (Wire.ending (Remote (Refused 401)));
+  check string "discovery permission denial" "refused" (Wire.ending (Setup_failed Watch_refused));
+  check string "subscription permission denial" "refused" (Wire.ending (Remote (Refused 403)))
 
 let cases = "connector changes", [
     test_case "explicit account and URI selection" `Quick selection;

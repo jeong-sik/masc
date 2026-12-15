@@ -947,6 +947,7 @@
   function retireExpiredTrack(onAir) {
     // A user gesture can wake the tab before the interval's timer fires.
     const pendingCut = intervalTimer !== null;
+    rememberIntervalCut();
     retireAudio(awaitingHandoff(onAir, true));
     if (pendingCut) onTrackEndedCb?.();
   }
@@ -2448,6 +2449,16 @@
     }
   }
 
+  function rememberIntervalCut() {
+    // The timer or ended event can win the race with a real extension.
+    // Keep only the interrupted cursor. The next card must offer the
+    // same channel, slot and recording, and pass the prior clock check.
+    if (directAudio !== directElement && directAudioPlaying && !directAudio.ended
+        && directAnnounced?.once && !directAnnounced.withinSlot()) {
+      pausedInterval = intervalPosition();
+    }
+  }
+
   function syncIntervalCut() {
     if (!tuned || !directAudioActive || directAudio === directElement || !directAnnounced?.once) return;
     // A suspended context stops the audio clock while the station keeps
@@ -2636,6 +2647,7 @@
     function finishInterval() {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       if (!lastSyncOnAir) return retireExpiredTrack(null);
+      rememberIntervalCut();
       stopDirectAudio();
       activeDeckKey = null;
       if (gestureSeq === mySeq) {
@@ -3739,6 +3751,7 @@
       const onceClock = joining || (priorClock ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, priorClock) : null);
       if (expiredTrack(seg, lastSyncExtraDrift) || (onceClock && onceClock.position() >= onceClock.end)) {
         // A forced resync may use a stale response while the next poll is pending.
+        if (announced?.once && announced.at > 0) pausedInterval = announced;
         retireExpiredTrack(onAir);
         return;
       }

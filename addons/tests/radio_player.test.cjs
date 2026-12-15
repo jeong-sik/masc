@@ -7963,6 +7963,55 @@ test("hidden station resumes only the unheard tail when a cut is extended after 
   }
 });
 
+test("hidden station remembers the cut even if expiry is delivered before an extension", async t => {
+  const slot = (elapsed, duration = 90, extra = {}) => withPromos(duration - elapsed, {
+    station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 6 },
+    elapsed, duration, started_at: 10, ends_at: 10 + duration, ...extra,
+  });
+  for (const event of ["timer", "ended", "return", "context", "same cut", "new channel", "new file", "new song", "stop"]) {
+    const r = hiddenStation(t);
+    let onState;
+    r.context.addEventListener = (name, fn) => { if (name === "statechange") onState = fn; };
+    r.radio.sync(slot(0, 30));
+    await flush();
+    r.decodes.shift()(speech(38));
+    await flush();
+    const node = r.starts[0].source;
+    r.advance(30);
+    if (event === "timer") r.fire(30000);
+    else if (event === "context") onState();
+    else if (event === "return") {
+      r.browser.document.visibilityState = "visible";
+      r.audio.readyState = 4;
+      r.radio.onVisible();
+    } else node.onended();
+    r.advance(1);
+    assert.ok(node.disconnected, event);
+    if (event === "stop") { r.radio.toggleTune(); r.radio.toggleTune(); }
+    if (event === "same cut") {
+      r.radio.sync(slot(29, 30));
+      await flush();
+      assert.equal(r.requests.length, 1);
+    }
+    const next = slot(31);
+    if (event === "new channel") next.channel.id = "cinema";
+    if (event === "new file") next.playing.station_fallback.audio_url = "/interval/" + "9".repeat(64) + ".mp3";
+    if (event === "new song") next.playing.id = "successor";
+    r.radio.sync(next);
+    await flush();
+    if (event === "return") {
+      assert.deepEqual(r.audio.plays, [30]);
+      continue;
+    }
+    assert.equal(r.requests.at(-1).url, next.playing.station_fallback.audio_url);
+    r.decodes.shift()(speech(38));
+    await flush();
+    const resume = ["timer", "ended", "context", "same cut"].includes(event);
+    assert.equal(r.starts[1].offset, resume ? 30 : 0, event);
+    assert.equal(r.starts[1].source.until, 90);
+  }
+});
+
 test("hidden station counts a finished feature before its queued ended event on a channel switch", async t => {
   for (const mode of ["switch", "retune", "partial"]) {
     const r = hiddenStation(t);

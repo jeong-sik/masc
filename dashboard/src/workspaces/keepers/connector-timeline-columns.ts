@@ -68,13 +68,13 @@ export function timelineColumns(rows: readonly TimelineRow[], mode: ColumnMode, 
   // place while it has matches, even when none are in the current slice.
   const all = page?.all ?? rows
   const order = new Set(page?.previous)
-  const byId = new Map<string, Column & { position: number; count: number; total: number }>()
+  const byId = new Map<string, Column & { position: number; count: number; total: number; waiting: number }>()
   for (const row of all) {
     const owner = columnFor(row, mode, accounts)
     order.add(owner.id)
     const existing = byId.get(owner.id)
     if (existing) existing.total++
-    else byId.set(owner.id, { ...owner, position: 0, count: 0, total: 1 })
+    else byId.set(owner.id, { ...owner, position: 0, count: 0, total: 1, waiting: 0 })
   }
   const columns = []
   for (const id of order) {
@@ -88,6 +88,7 @@ export function timelineColumns(rows: readonly TimelineRow[], mode: ColumnMode, 
   for (const row of rows) {
     const column = byId.get(columnFor(row, mode, accounts).id)!
     column.count++
+    if (row.outcome === 'waiting') column.waiting++
     const point = coordinate(row.instant, scale)
     let tick = ticks.at(-1)
     if (!tick || tick.wall !== point.wall || tick.offset !== point.offset) {
@@ -114,7 +115,7 @@ function elapsedLabel(seconds: number) {
   return [days && days + '일', hours && hours + '시간', minutes && minutes + '분', rest && rest + '초'].filter(Boolean).join(' ')
 }
 
-export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark, more, selection, onKeeper }: {
+export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark, more, selection, onKeeper, onProvider }: {
   rows: readonly TimelineRow[]
   all: readonly TimelineRow[]
   mode: ColumnMode
@@ -125,6 +126,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
   more: ReactNode
   selection: object
   onKeeper: (name: string) => void
+  onProvider: (id: string) => void
 }) {
   const scroll = useRef<HTMLDivElement>(null)
   const previous = useRef<{ mode: ColumnMode; selection: object; ids: string[] } | null>(null)
@@ -158,6 +160,13 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
       pane.removeEventListener('scroll', measure)
     }
   }, [columns.length])
+  const goToPending = (position: number) => {
+    const pending = scroll.current?.querySelector<HTMLElement>(
+      `[data-lane="${position}"] > article[data-outcome="waiting"]`)
+    if (!pending) return
+    pending.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    pending.focus({ preventScroll: true })
+  }
   const step = (delta: number) => {
     const pane = scroll.current
     const column = pane?.querySelector('.ct-column-head')
@@ -189,7 +198,13 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
                   : html`<${col.personal ? UserRound : col.id === 'public' ? Server : Users} size=${16} aria-hidden="true" />`}
               ${col.keeper ? html`<button type="button" title=${col.label} aria-label=${col.label + ' Keeper만 보기'}
                 onClick=${() => onKeeper(col.keeper!)}><bdi>${col.label}</bdi></button>`
+                : col.provider ? html`<button type="button" title=${col.label} aria-label=${col.label + '만 보기'}
+                  onClick=${() => onProvider(col.provider!)}><bdi>${col.label}</bdi></button>`
                 : html`<bdi title=${col.label}>${col.label}</bdi>`}
+              ${col.waiting > 0 && html`<button type="button" className="ct-lane-wait"
+                aria-label=${col.label + ' 응답 대기 ' + col.waiting + '건 중 첫 번째로 이동'}
+                title="이 열의 첫 응답 대기 건으로 이동"
+                onClick=${() => goToPending(col.position)}>대기 ${col.waiting}</button>`}
               <small title=${col.count < col.total ? '표시한 기록 / 필터에 맞는 기록' : undefined}>
                 ${col.count.toLocaleString()}${col.count < col.total ? '/' + col.total.toLocaleString() : ''}
               </small>
@@ -215,7 +230,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
                   ${partial && i === ticks.length - 1 && html`<br /><small title="더 보기로 같은 시간대의 나머지 기록을 확인하세요.">일부 표시</small>`}
                 </span>
                 ${Array.from(tick.cells, ([position, items]) => html`<div key=${columns[position - 2]!.id}
-                  className="ct-cell" role="group" aria-label=${columns[position - 2]!.label}
+                  className="ct-cell" data-lane=${position} role="group" aria-label=${columns[position - 2]!.label}
                   style=${{ gridColumn: position, gridRow: 1 }}>
                   ${items.map(render)}
                 </div>`)}

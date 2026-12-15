@@ -1,8 +1,9 @@
 import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import type { DashboardGateResponse, KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
+import { isRecord } from '../../lib/type-guards'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
-import { activityScope, type ActivityScope } from './connector-timeline-scope'
+import { workScopes, type ActivityScope } from './connector-timeline-scope'
 
 export type DecisionSource = 'asks' | 'approvals' | 'gate'
 export type Decision =
@@ -29,6 +30,7 @@ export interface TimelineDecision {
   readonly connection: { providerId: string; providerLabel: string }
   readonly operation: string
   readonly scopes: readonly ActivityScope[]
+  readonly goalSpecified: boolean
   readonly search: string
   readonly outcome: keyof typeof decisionStates
 }
@@ -41,17 +43,17 @@ const connections = {
 
 function row(source: DecisionSource, decision: Decision, keeper: string, requestId: string,
   ts: number | null, operation: string, outcome: TimelineDecision['outcome'],
-  task?: string | null, keywords: readonly (string | null | undefined)[] = []): TimelineDecision {
+  work: { task: unknown; goal: unknown } | null, keywords: readonly (string | null | undefined)[] = []): TimelineDecision {
   const date = ts !== null && ts > 0 ? new Date(ts * 1000) : null
   const instant = date && Number.isFinite(date.getTime()) ? date : null
   const connection = connections[source]
-  const scopes = task ? [activityScope('task', task)] : []
+  const scopes = workScopes(work?.task, work?.goal)
   return {
-    flow: 'decision', source, decision, keeper, requestId,
+    flow: 'decision', source, decision, keeper, requestId, goalSpecified: work !== null && work.goal !== null,
     id: JSON.stringify(['decision', source, keeper, requestId]),
     ts, instant, day: instant ? calendarDay(instant) : '', connection, operation, scopes, outcome,
     search: normalizeActivity(['HITL', '결정', keeper, requestId, operation, connection.providerLabel,
-      decisionStates[outcome], task, ...keywords].join(' ')),
+      decisionStates[outcome], ...scopes.map(s => s.label), ...keywords].join(' ')),
   }
 }
 
@@ -72,7 +74,7 @@ export function askRow(ask: TimelineAsk): TimelineDecision | null {
       && q.choices.every(c => named(c.label)) && (q.freeText.allowed || q.choices.length > 0))) return null
   const askEvent = (ts: number, outcome: TimelineDecision['outcome']) =>
     row('asks', { kind: 'ask', item: ask }, ask.keeper, ask.askId, ts, ask.questions[0]!.header,
-      outcome, ask.taskId, ['질문', ask.context, ask.goalId,
+      outcome, { task: ask.taskId, goal: ask.goalId }, ['질문', ask.context,
         ...ask.questions.flatMap(q => [q.header, q.prompt, ...q.choices.map(c => c.label)])])
   const res = ask.resolution
   switch (res?.__typename) {
@@ -122,27 +124,37 @@ function gateOutcome(item: KeeperApprovalQueueItem): TimelineDecision['outcome']
   }
 }
 
-export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<string>): DecisionPage {
+// The ordinary Gate decoder trims optional strings and collapses malformed
+// IDs to null. Pair accepted rows with the original IDs by wire position.
+function gateWork(raw: unknown, violations: readonly { index: number }[] = []) {
+  const skipped = new Set(violations.map(v => v.index))
+  return Array.isArray(raw) ? raw.filter((_, i) => !skipped.has(i)).map(item =>
+    isRecord(item) ? { task: item.task_id, goal: item.goal_id } : null) : []
+}
+
+export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<string>, raw: Record<string, unknown>): DecisionPage {
   const problems: string[] = []
   const rows: TimelineDecision[] = []
   if (!data.approval_queue || data.approval_queue_state.state !== 'ready') problems.push('승인 대기열 확인 불가')
   else {
-    for (const item of data.approval_queue) {
+    const work = gateWork(raw.approval_queue, data.approval_queue_violations)
+    for (const [i, item] of data.approval_queue.entries()) {
       if (!readers.has(item.keeper_name)) continue
       // readGatePayload replaces the preview with the full token when
       // supplied. A restricted account can still see the request status.
       const inputSource = item.input === undefined ? null : item.input_preview ?? null
       const ts = item.requested_at ? Date.parse(item.requested_at) / 1000 : null
       rows.push(row('gate', { kind: 'gate', item, inputSource }, item.keeper_name, item.id, ts,
-        item.tool_name, gateOutcome(item), item.task_id, [item.goal_id, '승인 요청']))
+        item.tool_name, gateOutcome(item), work[i] ?? null, ['승인 요청']))
     }
   }
   if (!data.recent_resolved) problems.push('최근 결정 확인 불가')
-  for (const item of data.recent_resolved ?? []) {
+  const history = gateWork(raw.recent_resolved, data.recent_resolved_violations)
+  for (const [i, item] of (data.recent_resolved ?? []).entries()) {
     if (!readers.has(item.keeper_name)) continue
     rows.push(row('gate', { kind: 'resolved', item }, item.keeper_name, item.id,
       Date.parse(item.resolved_at) / 1000, item.tool_name, item.decision === 'approve' ? 'approved' : 'rejected',
-      item.task_id, [item.actor, item.decision_reason, item.decision_source, item.goal_id]))
+      history[i] ?? null, [item.actor, item.decision_reason, item.decision_source]))
   }
   const page = data.recent_resolved_page
   if (data.approval_queue_violations?.length || data.recent_resolved_violations?.length) problems.push('일부 기록 형식 오류')

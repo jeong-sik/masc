@@ -143,7 +143,7 @@ function Approval({ row, controls }: Props) {
 export function DecisionPanel({ row, controls }: Props) {
   const { decision } = row
   const taskId = row.scopes.find(scope => scope.group === 'task')?.label
-  const goalId = decision.kind === 'ask' ? decision.item.goalId : decision.kind !== 'approval' ? decision.item.goal_id : null
+  const goalId = row.scopes.find(scope => scope.group === 'goal')?.label
   const inbox = decision.kind === 'ask' ? entityPath(ROUTE.workInbox, row.requestId) : ROUTE.workInbox
   return html`<div className="ct-content ct-decision" data-state=${row.outcome}>
     ${decision.kind === 'ask'

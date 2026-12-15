@@ -16,7 +16,7 @@ function event(provider: string, ts: number): TimelineRow {
 
 function columns(all: readonly TimelineRow[], selection: object, limit = all.length, scale: TimeScale = 'minute') {
   return html`<${TimelineColumns} rows=${all.slice(0, limit)} all=${all} selection=${selection}
-    mode="service" scale=${scale} mark=${() => null} more=${null} onKeeper=${vi.fn()}
+    mode="service" scale=${scale} mark=${() => null} more=${null} onKeeper=${vi.fn()} onProvider=${vi.fn()}
     render=${(row: TimelineRow) => html`<span key=${row.id}>${row.id}</span>`} />`
 }
 

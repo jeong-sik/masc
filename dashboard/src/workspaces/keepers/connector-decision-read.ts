@@ -38,10 +38,14 @@ async function load(source: DecisionSource, readers: ReadonlySet<string>, person
       const res = await apiGet(path + (force ? '?force=1' : ''), {
         signal, bodyFormat: 'text', cache: 'no-store',
         // Capture each input token before numeric conversion or duplicate-key collapse.
-        decode: text => normalizeDashboardGate(readGatePayload(text)),
+        decode: text => {
+          const raw = readGatePayload(text)
+          if (!isRecord(raw)) throw new Error('승인 응답을 확인할 수 없습니다.')
+          return gatePage(normalizeDashboardGate(raw), readers, raw)
+        },
       })
       if (!res.ok) throw new Error(res.error.message)
-      return gatePage(res.value, readers)
+      return res.value
     }
   }
 }

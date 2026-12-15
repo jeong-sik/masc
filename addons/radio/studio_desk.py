@@ -197,12 +197,19 @@ class StudioDesk:
             raise Refusal("studio_invitation_closed", "Only the current Patchbay invitation opens this rehearsal")
         return row
 
+    def _can_backchannel(self, actor):
+        previous = self.db.execute(
+            "SELECT actor,decision FROM radio_studio_turns ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return bool(previous and previous["decision"] == Decision.SPEAK and previous["actor"] != actor)
+
     def cue(self, actor, grant, args):
         row = self._authorize(grant)
         port = self._port(row["role"])
         speech = self.air.config.station.speech.get(actor)
         return {
             "topic": row["topic"], "role": row["role"], "label": port.label,
+            "actor": actor, "can_backchannel": self._can_backchannel(actor),
             "direction": port.direction, "my_speech": speech.directions() if speech else {},
             "handoff": bool(row["handoff"]),
             "next_after_role": None,
@@ -235,10 +242,7 @@ class StudioDesk:
                     raise Refusal("studio_consent", "Speaking requires consent to private rehearsal")
                 text = spoken(args["text"], 80)
                 if "backchannel" in args:
-                    previous = self.db.execute(
-                        "SELECT actor,decision FROM radio_studio_turns ORDER BY id DESC LIMIT 1"
-                    ).fetchone()
-                    if not previous or previous["decision"] != Decision.SPEAK or previous["actor"] == actor:
+                    if not self._can_backchannel(actor):
                         raise Refusal("studio_no_overlap", "A reaction needs another speaker's preceding line")
                     raw = fields(args["backchannel"], ("text", "at_ms"))
                     cue = {"text": spoken(raw["text"], 80), "at_ms": require_int(

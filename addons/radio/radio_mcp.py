@@ -168,11 +168,13 @@ def _studio_role_frame(reply: dict, limit: int) -> bytes | None:
     if not isinstance(page, dict) or "next_after_role" not in page or not isinstance(page.get(key), list):
         return None
     roles = page[key]
+    if any(not isinstance(row, dict) or not isinstance(row.get("role"), str) for row in roles):
+        return None
     low, high = 1, len(roles) - 1
     best = None
     while low <= high:
         count = (low + high) // 2
-        part = {**page, key: roles[:count], "next_after_role": roles[count-1]["role"]}
+        part = {**page, key: roles[:count], "next_after_role": roles[count - 1]["role"]}
         if operator:
             # Keep the private summary and the operation's observation-effect marker.
             candidate = {**result, "structuredContent": {**payload, "result": part}}

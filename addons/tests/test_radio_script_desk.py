@@ -4190,10 +4190,10 @@ frequency = "FM 98.7"
         self.assertFalse(self.air.listener_has_priority(ch, self.now))
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
 
-    async def test_host_context_is_requested_on_the_two_script_receiver_tools(self):
+    async def test_only_script_and_studio_recipients_request_host_context(self):
         opted = [t["name"] for t in self.worker.tools
                  if t["inputSchema"].get("x-io.github.jeong-sik/masc.webhook-recipient") is True]
-        self.assertCountEqual(opted, ["radio_script_review", "radio_scripts"])
+        self.assertCountEqual(opted, ["radio_script_review", "radio_scripts", "radio_studio_cue", "radio_studio_turn"])
 
     def author_signal(self, ref, kind):
         signal, = [s for s in self.store.due_signals(self.now, limit=50)

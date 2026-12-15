@@ -151,8 +151,9 @@ TOOL_SPECS = {
     "radio_studio_turn": (
         "Answer the private cue once. Choose speak (up to 80 characters and consent=true), note "
         "(a silent production contribution up to 600 characters), or pass without text. If handoff is "
-        "enabled you can offer another role the mic with next_role. "
-        "Omit it to end the exchange. Only include backchannel for a genuine interruption during the "
+        "enabled and you have a concrete reason to invite a role, choose next_role from the cue. "
+        "Otherwise omit next_role to finish, including on pass. Only include backchannel when "
+        "can_backchannel is true and you have a genuine reaction during the "
         "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS.",
         closed({"webhook_event_id": STR, "decision": {"type": "string", "enum": list(StudioDecision)},
                 "consent": BOOL, "text": {**STR, "maxLength": 600}, "next_role": STR, "backchannel": closed({

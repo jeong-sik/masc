@@ -165,6 +165,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.start(handoff=True)
         first = self.event("window")
         cue = await self.run_tool("scribe", tool="radio_studio_cue", grant=first)
+        self.assertEqual(cue["actor"], "scribe")
+        self.assertFalse(cue["can_backchannel"])
         self.assertEqual(cue["direction"], "보고 들은 차이를 좁혀 보기")
         self.assertNotIn("just for this guest", str(cue))
         self.assertEqual(cue["turns"], [])
@@ -176,6 +178,10 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.event("fact-check"), second)
         await self.run_tool("scribe", tool="radio_studio_cue", grant=first, reject=True)
         cue = await self.run_tool("guest", tool="radio_studio_cue", grant=second)
+        self.assertEqual(cue["actor"], "guest")
+        self.assertTrue(cue["can_backchannel"])
+        other = await self.run_tool("scribe", tool="radio_studio_cue", grant=second)
+        self.assertFalse(other["can_backchannel"])
         self.assertEqual(cue["my_speech"], {"direction": "just for this guest"})
         self.assertNotIn("보고 들은 차이를 좁혀 보기", str(cue))
         self.assertEqual(cue["turns"][0]["actor"], "scribe")
@@ -288,6 +294,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(earlier["before"])
         self.assertEqual([t["text"] for t in earlier["turns"] + recent["turns"]],
                          [f"취재 참고 {i}" for i in range(THREAD_HISTORY_TURNS + 1)])
+        self.assertFalse(earlier["can_backchannel"])
         await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="note",
                             text="조용한 검토", consent=True, reject=True)
         await self.run_tool("reader", tool="radio_studio_turn", grant=current, decision="speak",

@@ -18,7 +18,7 @@ function Gate({ layout }: { layout: 'stream' | 'hidden' | TimeScale }) {
     ${controls.feedback && html`<span role="status">${controls.feedback.message}</span>`}
     ${layout === 'hidden' ? null : layout === 'stream' ? controls.rows.map(card)
       : html`<${TimelineColumns} rows=${controls.rows} all=${controls.rows} selection=${readers}
-         mode="service" scale=${layout} render=${card} mark=${() => null} more=${null} onKeeper=${vi.fn()} onProvider=${vi.fn()} />`}
+         mode="service" scale=${layout} render=${card} mark=${() => null} more=${null} revealThrough=${vi.fn()} onKeeper=${vi.fn()} onProvider=${vi.fn()} />`}
   </div>`
 }
 

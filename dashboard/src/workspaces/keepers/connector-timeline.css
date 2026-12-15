@@ -147,7 +147,7 @@
 .ct-line button { border: 0; background: transparent; padding: 0; min-height: 28px; color: var(--ct-ink); font-size: var(--fs-14); text-align: start; }
 .ct-line button:hover { color: var(--info-fg); text-decoration: underline; }
 .ct-line .ct-service { font-size: var(--fs-16); font-weight: 650; letter-spacing: -.02em; }
-.ct-service .identity-mark { color: var(--info-fg); --identity-mark-size: 20px; }
+.ct-service .identity-mark { --identity-mark-size: 20px; }
 .ct-line .ct-keeper { gap: 1px; font-size: var(--fs-13); color: var(--info-fg); }
 .ct-line .ct-operation { font-weight: 570; }
 .ct-line .ct-go, .ct-line small { font-size: var(--fs-12); color: var(--ct-muted); }
@@ -268,15 +268,34 @@
   border-color: color-mix(in srgb,var(--info-fg) 26%,transparent);
 }
 .ct-services small, .ct-choices small { color: var(--fg-3); font-weight: 500; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-.ct-services [data-provider="atlassian"] .identity-mark { color: light-dark(#155cef, #83b9ff); }
+/* One service mark across the work list, filter menus, headers and rows.
+   The trailing check in a selected menu item keeps its own control color. */
+.ct-view [data-provider] > :where(.identity-mark, svg:first-child) { color: var(--info-fg); }
+.ct-view [data-provider="masc-ask"] > svg:first-child { color: light-dark(#7553bd, #c9acff); }
+.ct-view [data-provider="masc-approval"] > svg:first-child, .ct-view [data-provider="masc-gate"] > svg:first-child { color: var(--warn-fg); }
+.ct-view [data-provider="atlassian"] .identity-mark { color: light-dark(#155cef, #83b9ff); }
 .ct-view [data-provider="slack"] .identity-mark { color: light-dark(#922187, #ef9dea); }
-.ct-services [data-provider="datadog"] .identity-mark, .ct-services [data-provider="sentry"] .identity-mark { color: light-dark(#7041ba, #c3a6fc); }
-.ct-services [data-provider="googledrive"] .identity-mark, .ct-services [data-provider="googlesheets"] .identity-mark,
-.ct-services [data-provider="googlechat"] .identity-mark, .ct-services [data-provider="spotify"] .identity-mark { color: light-dark(#10844c, #7ad4a7); }
-.ct-services [data-provider="googledocs"] .identity-mark, .ct-services [data-provider="googlecalendar"] .identity-mark,
-.ct-services [data-provider="googlecontacts"] .identity-mark { color: light-dark(#1a64db, #85b8ff); }
-.ct-services [data-provider="googleslides"] .identity-mark { color: light-dark(#b86e00, #f5c156); }
-.ct-services [data-provider="gmail"] .identity-mark, .ct-services [data-provider="youtube"] .identity-mark { color: light-dark(#c93028,#ffa095); }
+.ct-view [data-provider="sentry"] .identity-mark { color: light-dark(#7041ba, #c3a6fc); }
+.ct-view [data-provider="googledrive"] .identity-mark, .ct-view [data-provider="googlesheets"] .identity-mark,
+.ct-view [data-provider="googlechat"] .identity-mark, .ct-view [data-provider="spotify"] .identity-mark { color: light-dark(#10844c, #7ad4a7); }
+.ct-view [data-provider="googledocs"] .identity-mark, .ct-view [data-provider="googlecalendar"] .identity-mark,
+.ct-view [data-provider="googlecontacts"] .identity-mark { color: light-dark(#1a64db, #85b8ff); }
+.ct-view [data-provider="googleslides"] .identity-mark { color: light-dark(#b86e00, #f5c156); }
+.ct-view [data-provider="gmail"] .identity-mark, .ct-view [data-provider="youtube"] .identity-mark { color: light-dark(#c93028,#ffa095); }
+.ct-view [data-provider="linear"] .identity-mark { color: light-dark(#494eb5, #b7b8ff); }
+.ct-view [data-provider="pagerduty"] .identity-mark,
+.ct-view [data-provider="zendesk"] .identity-mark { color: light-dark(#067756, #82dcb2); }
+.ct-view [data-provider="github"] .identity-mark,
+.ct-view [data-provider="vercel"] .identity-mark { color: var(--ct-ink); }
+.ct-view [data-provider="datadog"] .identity-mark { color: light-dark(#6835ab, #c6a1ff); }
+.ct-view [data-provider="slack"] .identity-mark-monogram {
+  border: 0;
+  background: linear-gradient(130deg,#2195a3,#622777 47%,#ad2557);
+  font-weight: 720;
+  color: white;
+  border-radius: 5px;
+}
+
 .ct-controls select { max-width: min(16rem, 100%); }
 .ct-dates + .ct-dates { margin-top: var(--sp-2); }
 .ct-original { color: var(--ct-muted); font-size: var(--fs-13); }
@@ -443,7 +462,6 @@
   .ct-options button { white-space: nowrap; }
 }
 
-.ct-view [data-provider="patchbay"] > svg { color: var(--info-fg); }
 .ct-row[data-flow="patch"] .ct-line { padding-top: var(--sp-2); }
 .ct-row[data-flow="patch"]:not(:has(.ct-outcome)) .ct-patch-open { margin-inline-start: auto; }
 .ct-jacks {

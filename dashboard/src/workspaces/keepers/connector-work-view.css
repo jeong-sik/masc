@@ -67,7 +67,7 @@
   text-align: start;
   font-size: var(--fs-12);
 }
-.ct-work-item svg { color: var(--fg-3); }
+.ct-work-item > svg { color: var(--fg-3); }
 .ct-work-item svg[data-attention="true"], .ct-work-item strong, .ct-work-context strong { color: var(--warn-fg); }
 .ct-work-item:is(:hover,:focus-visible), .ct-work-tabs button:hover, .ct-work-title button:enabled:hover { background: var(--bg-2); }
 .ct-work-item[aria-current="true"] { background: var(--ct-fill); }
@@ -89,8 +89,7 @@
   --identity-mark-size: 15px;
 }
 .ct-work-services span { display: inline-flex; gap: 4px; align-items: center; }
-.ct-work-services svg { width: 15px; height: 15px; color: var(--ct-muted); }
-.ct-work-services .identity-mark { color: var(--ct-ink); }
+.ct-work-services svg { width: 15px; height: 15px; }
 .ct-work-detail { padding-left: var(--sp-4); }
 .ct-work-summary { flex: none; padding: 14px 0; border-bottom: 1px solid var(--line-1); }
 .ct-work-title > svg { flex: none; color: var(--info-fg); }

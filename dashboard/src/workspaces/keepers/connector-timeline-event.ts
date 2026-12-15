@@ -94,7 +94,8 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const settingsTitle = row.flow === 'tool' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
   const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
     : row.flow === 'decision' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
-  const request = row.flow === 'decision' ? row.request : undefined
+  const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
+    ? row.request : undefined
   const Outcome = outcome !== 'signal' && outcomeIcon[outcome]
   const operation = row.operation
   const labelOverride = row.flow === 'decision' ? row.operationLabel : undefined

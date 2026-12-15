@@ -447,7 +447,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   </button>`
   const feed = mode !== 'stream' && shown.length > 0 ? html`
         <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
-          selection=${columnSelection} all=${matching} onKeeper=${(name: string) => patch({ keepers: [name] })}
+          selection=${columnSelection} all=${matching} revealThrough=${(index: number) => setLimit(n => Math.max(n, index + 1))}
+          onKeeper=${(name: string) => patch({ keepers: [name] })}
           onProvider=${(id: string) => patch({ services: [id] })} render=${renderEvent} more=${more}
           mark=${(id: string, label: string) => html`<${ServiceMark} id=${id} label=${label} />`} />
       ` : html`
@@ -615,7 +616,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           ` : html`
             <div className="ct-choices">
               ${choices.map(id => html`
-                <button key=${id} type="button" aria-pressed=${!!selected?.includes(id)}
+                <button key=${id} type="button" data-provider=${panel === 'services' ? id : undefined} aria-pressed=${!!selected?.includes(id)}
                   onClick=${() => patch({ [panel]: toggle(selected, id) })}>
                   ${panel === 'services' && html`<${ServiceMark} id=${id} label=${services.get(id)} />`}
                   <bdi>${panel === 'keepers' ? accounts?.personal.get(id) ?? id : services.get(id)}</bdi>

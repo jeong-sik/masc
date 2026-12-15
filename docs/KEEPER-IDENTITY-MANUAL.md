@@ -204,7 +204,9 @@ outside this view.
    **실행 계정별**, based on the current runtime login, which can change over time.
    Approvals matching an attached tool on that Keeper appear under its service.
    Gate entries without a recorded service or a matching attachment stay under **Gate**.
-   Select **대기** on a column to jump to its first visible pending request.
+   Verified service and operation names stay searchable after disconnection.
+   **대기** counts all pending requests matching the column's filters. Select
+   it to reveal the first one, even beyond the current page.
 4. Choose 1 second, 1 minute, 10 minutes or 1 hour under **시간축 단위**.
    Events in a time window share a row. Empty intervals collapse. Use each
    timestamp to check elapsed time. Select **필터 접기** for more space or

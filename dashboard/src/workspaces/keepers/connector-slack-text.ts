@@ -48,21 +48,39 @@ function link(target: string, label: string | undefined, active: boolean): Slack
 
 type SlackMode = 'linked' | 'transcript' | 'approval'
 
+// Match a whole bare URL before its path or query can be interpreted as
+// Slack emphasis or emoji. Bare URLs remain plain text in every reader.
+const inlineTokens = new RegExp([
+  /`([^`\n]+)`/.source,
+  /<(https:\/\/[^\s<>|]+)(?:\|([^<>\n]+))?>/.source,
+  /<([#@])([\w-]+)(?:\|([^<>\n]+))?>/.source,
+  /<!(here|channel|everyone)>/.source,
+  /<!subteam\^([\w-]+)(?:\|([^<>\n]+))?>/.source,
+  /(?<![\p{L}\p{N}_])(?<marker>[*_~])([^\s*_~\n](?:[^*_~\n]*?[^\s*_~\n])?)\k<marker>(?:(?![\p{L}\p{N}_])|(?=\p{Script=Hangul}))/u.source,
+  /:([+\w-]+):/.source,
+  /([Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s<>]+)/.source,
+].join('|'), 'gu')
+
 // Only recognize Slack delimiters, never pass a message to an HTML parser.
 function inline(text: string, mode: SlackMode): SlackRun[] {
   const result: SlackRun[] = []
-  const tokens = /`([^`\n]+)`|<(https:\/\/[^\s<>|]+)(?:\|([^<>\n]+))?>|<([#@])[\w-]+\|([^<>\n]+)>|<!((?:here|channel|everyone))>|(?<![\p{L}\p{N}_])([*_~])([^\s*_~\n](?:[^*_~\n]*?[^\s*_~\n])?)\7(?:(?![\p{L}\p{N}_])|(?=\p{Script=Hangul}))|:([+\w-]+):/gu
   let offset = 0
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(inlineTokens)) {
     if (offset < match.index) result.push({ text: unescapeSlack(text.slice(offset, match.index)) })
-    const [token, code, url, label, prefix, name, broadcast, marker, marked, emoji] = match
+    const [token, code, url, label, prefix, id, name, broadcast, group, alias, marker, marked, emoji, bare] = match
     if (code) result.push({ text: unescapeSlack(code), code: true })
     else if (url) result.push(link(unescapeSlack(url), label && unescapeSlack(label), mode === 'linked'))
-    else if (name) {
-      // Display names are supplied by the caller. Show the actual destination
-      // alongside its label for an operator about to approve the message.
-      const id = mode === 'approval' ? ' (' + token.slice(2, token.indexOf('|')) + ')' : ''
-      result.push({ text: prefix + unescapeSlack(name) + id, mention: true })
+    else if (bare) result.push({ text: unescapeSlack(bare) })
+    else if (id || group) {
+      // An approval must identify the actual destination even if two
+      // recipients share a display name. The history reader keeps raw IDs.
+      if (mode === 'approval') {
+        const display = group ? '@' + (alias ? unescapeSlack(alias).replace(/^@/, '') : '그룹')
+          : prefix + (name ? unescapeSlack(name) : id!)
+        const suffix = group || name ? ' (' + (group ?? id) + ')' : ''
+        result.push({ text: display + suffix, mention: true })
+      } else if (name) result.push({ text: prefix + unescapeSlack(name), mention: true })
+      else result.push({ text: unescapeSlack(token) })
     } else if (broadcast) result.push({ text: '@' + broadcast, mention: true })
     else if (marked) result.push({
       text: unescapeSlack(marked), bold: marker === '*', italic: marker === '_', strike: marker === '~',

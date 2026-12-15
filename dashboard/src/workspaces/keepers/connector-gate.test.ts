@@ -146,6 +146,21 @@ describe('connector timeline Gate decisions', () => {
     expect(preview.querySelector('pre')?.textContent).toBe(input.replace('not-for-display', '[REDACTED]'))
   })
 
+  it('keeps plain URL paths and query values intact when formatting a Slack approval', async () => {
+    const urls = ['https://github.com/org/repo/tree/_draft_/readme', 'http://example.org/a/:rocket:/b?q=~123~&a=_hello_']
+    const input = JSON.stringify({ provider_id: 'slack', remote_name: 'post_message', arguments: {
+      channel: 'C1', text: '*확인* <@U1> <#C77> <!subteam^S123> ' + urls.join(' ') + ' :rocket:',
+    } })
+    const view = mountCards({ queue: [identityRequest], input, identity: [operation] })
+    const preview = await view.findByTestId('ct-tool-args')
+    const message = preview.querySelector('dd .csl-body')!
+    for (const url of urls) expect(message.textContent).toContain(url)
+    expect(message.querySelector('a')).toBeNull()
+    expect(message.querySelector('strong')?.textContent).toBe('확인')
+    expect(message.textContent).toContain('🚀')
+    expect([...message.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['@U1', '#C77', '@그룹 (S123)'])
+  })
+
   it('keeps fallback text literal when Slack blocks define the actual message', async () => {
     const input = JSON.stringify({ provider_id: 'slack', remote_name: 'post_message', arguments: {
       channel: '#release', text: '*fallback*', blocks: [{ type: 'section', text: { type: 'plain_text', text: 'actual' } }],

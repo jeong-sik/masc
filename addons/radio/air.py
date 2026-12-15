@@ -1551,13 +1551,15 @@ class AirEngine:
         """Advise one solo presenter and their editor from the same on-air evidence."""
         st = self.config.station
         show, start, end = ch.current_show(now, st.tz())
-        if not show or show.panelists or self.config.last_error:
+        if not show or show.panelists or self.config.last_error or not self.scripts.has_review_outputs(host):
             return False
         count = self.briefs.story_after_songs(st, ch, start, host)
         if not count:
             return False
         line = self.current_air(ch, now)
+        turn = self._host_turns.get(ch.id)
         if (not line or line["kind"] != SegmentKind.TRACK or line["speaker"] != host or line["is_fill"]
+                or (turn and turn.ad_lib_programme == line["programme_key"])
                 or line["ends_at"] >= end - HANDOVER_SECONDS or self.store.next_queued(ch.id)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                 or self._has_live_question(ch.id, now) or self.listener_has_priority(ch, now, for_fill=True)

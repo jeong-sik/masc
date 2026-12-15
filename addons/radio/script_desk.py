@@ -92,6 +92,9 @@ class ScriptDesk:
     def db(self):
         return self.store.db
 
+    def has_review_outputs(self, host: str) -> bool:
+        return {"script_review", binding_id("script", host)} <= self.air.wired_outputs
+
     def _programme(self, channel: str, host: str, now: float, newsroom: bool = False) -> tuple[str, dict]:
         station = self.air.config.station
         ch = station.channel(channel)
@@ -100,7 +103,7 @@ class ScriptDesk:
             raise ValueError("The channel is disabled")
         if not via_desk:
             self.air._check_host_authority(station, ch, host, now)
-        if self.air.wired_outputs and not {"script_review", binding_id("script", host)} <= self.air.wired_outputs:
+        if self.air.wired_outputs and not self.has_review_outputs(host):
             raise ValueError("Install the script review and return outputs before submitting copy")
         show, start, end = ch.current_show(now, station.tz())
         if ch.shows and show is None:
@@ -602,7 +605,7 @@ class ScriptDesk:
                     ch = station.channel(row["channel"])
                     if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now)):
                         detail["recent_host_lines"] = recent
-                        if (not copy.get("request_id") and not copy.get("thread_id")
+                        if (not copy.get("request_id") and not copy.get("thread_id") and not copy.get("ask_guest")
                                 and self.air.story_due(ch, host, now, recent=recent, reviewing=True)):
                             detail["prepare_story"] = True
                 if dialogue := self._aired_dialogue(row, copy, host):

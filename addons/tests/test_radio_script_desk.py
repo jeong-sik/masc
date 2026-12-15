@@ -314,6 +314,48 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("prepare_story", await self.story_break())
         self.assertIsNone((await self.call("host-a", "radio_newsroom", action="brief", **slot))["preparation"])
 
+    async def test_story_cue_does_not_ask_an_editor_to_replace_an_open_invitation(self):
+        await self.solo_brief()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nallow_open_hosting = true"))
+        self.cfg_live.reload_strict()
+        await self.intro_and_song()
+        self.assertTrue((await self.story_break())["prepare_story"])
+        draft = await self.draft(track_id=None, ask_guest="guest-c", text="조용히 해 달라는 안내, 어떻게 들으셨어요?")
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertNotIn("prepare_story", review)
+
+    async def test_story_cue_needs_an_editor_and_the_authors_reply_route(self):
+        await self.solo_brief()
+        await self.intro_and_song()
+        for output in ("script_review", "script-host-a"):
+            self.air.wired_outputs.remove(output)
+            self.assertNotIn("prepare_story", await self.story_break())
+            self.air.wired_outputs.add(output)
+        self.assertTrue((await self.story_break())["prepare_story"])
+
+    async def test_story_cue_does_not_interrupt_an_ad_lib_render(self):
+        await self.solo_brief()
+        song = await self.intro_and_song()
+        self.assertTrue((await self.story_break())["prepare_story"])
+        original = self.voice.synthesize
+        observed = []
+
+        async def render(*args, **kwargs):
+            self.now = song["ends_at"] - 60
+            observed.append(await self.story_break())
+            await self.air.tick()
+            return await original(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", render):
+            await self.call("host-a", "radio_speak", channel="main", delivery="ad_lib", consent=True,
+                            text="잠깐, 저는 그때 다른 쪽이 더 궁금했어요.")
+        self.assertTrue(observed)
+        self.assertNotIn("prepare_story", observed[0])
+        calls = [json.loads(item["payload_json"]) for item in self.store.due_signals(self.now)]
+        cue, = [p for p in calls if p.get("track_segment_id") == song["id"] and p["reason"] == "pre_break"]
+        self.assertNotIn("prepare_story", cue)
+        self.assertNotIn("prepare_story", await self.story_break())
+
     async def test_story_cue_yields_to_the_upcoming_handover(self):
         self.now = _kst_ts(23, 54)
         await self.solo_brief()

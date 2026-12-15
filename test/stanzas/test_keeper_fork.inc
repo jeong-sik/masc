@@ -11,4 +11,4 @@
 (test
  (name test_keeper_fork_policy)
  (modules test_keeper_fork_policy)
- (libraries alcotest masc))
+ (libraries alcotest masc masc.keeper_runtime))

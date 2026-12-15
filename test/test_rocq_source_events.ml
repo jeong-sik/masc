@@ -146,6 +146,7 @@ let guards () =
   check bool "skip the library without a receipt" false (watched inventory "lib");
   publish root;
   let plan = scan () in
+  check bool "observe composition verifier" true (watched plan "proofs/composition_report.py");
   check bool "include extraction after publication" true (watched plan "lib/demo/demo_laws.ml");
   write (file "lib/demo/other.ml") "ordinary source";
   write (file "artifacts/rocq/next") "not published";

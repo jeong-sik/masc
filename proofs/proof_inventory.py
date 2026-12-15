@@ -10,7 +10,7 @@ import sys
 
 
 CONTROL = ("proofs/suites.tsv", "proofs/verify.sh", "proofs/proof_inventory.py",
-           "proofs/verification_report.py")
+           "proofs/verification_report.py", "proofs/composition_report.py")
 DECLARATIONS = {"prf", "def", "inst"}
 
 

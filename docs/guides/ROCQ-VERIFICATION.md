@@ -28,6 +28,44 @@ After a failed run, check the completion time before using an earlier
 result. See the [verifier guide](../../proofs/README.md) for the toolchain,
 what is checked, and how to regenerate changed OCaml files.
 
+## Check which suites meet in one theorem
+
+Run this from the checkout. It uses the same extraction checks and
+disposable snapshot as the verification report.
+
+```sh
+mkdir -p artifacts/rocq
+bash proofs/verify.sh --with-tests --composition >artifacts/rocq/composition.json
+```
+
+The separate `masc.rocq.composition.v1` file embeds the usual report
+under `verification`. Keep `verified.json` for the server's ordinary
+`--json` report. Both modes bind the bytes of `composition_report.py`.
+Changing that file invalidates an older receipt.
+
+The verifier starts from the named theorems of each `Composition.v`
+selected by `Assumptions.v`. It asks Rocq for dependencies of the
+statement and proof together. It resolves local module aliases and
+intersects the result with the compiler's definitions, proofs and
+instances in the registered decision files.
+
+- `listed_composition_proofs` counts the selected theorems.
+- Each `cross_suite_proofs` entry gives a fully qualified theorem,
+  decision constants it depends on and their owning suites. Two or
+  more distinct owners in the same theorem are required. Imports,
+  references to inductive types alone and separate proofs do not count.
+- `participating` lists suites in such entries. `components` groups
+  these suites by undirected paths of shared entries. A path alone
+  establishes neither causality nor a shared runtime value.
+- `uncovered` lists all remaining registered suites. A nonempty list
+  gives a failing exit status and a report for diagnosis. A failed
+  proof or extraction check leaves no JSON to consume.
+
+These dependencies include indirect uses. Check the theorem statement
+for the premises and the value it connects. Check the OCaml adapter and
+its tests to see where the result is used. A suite can participate
+while some of its operations are outside these theorems.
+
 ## Read the report from a workflow run
 
 The [Rocq workflow](../../.github/workflows/rocq-proofs.yml) runs on

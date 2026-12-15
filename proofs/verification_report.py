@@ -12,6 +12,7 @@ import time
 if __name__ == "__main__":
     # The verifier runs in isolated mode, with no ambient module paths.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import composition_report
 import proof_inventory as inventory
 
 
@@ -104,7 +105,7 @@ def version(path, *command):
     return initial.splitlines()[0]
 
 
-def run(root, suites):
+def run(root, suites, *, composition=False):
     with TemporaryDirectory() as tmp:
         source = Path(tmp).resolve() / "source"
         original = fingerprint(root, suites, source)
@@ -121,15 +122,24 @@ def run(root, suites):
             raise ValueError("expected staged proof artifacts")
         coqc = version(work / "coqc.version", "coqc", "--version")
         ocaml = version(work / "ocaml.version", "ocamlopt", "-version")
-        return report(source, work, suites, original, coqc=coqc, ocaml=ocaml, now=int(time.time()))
+        receipt = report(source, work, suites, original, coqc=coqc, ocaml=ocaml, now=int(time.time()))
+        if not composition:
+            return receipt
+        evidence = composition_report.collect(work, suites, receipt)
+        check(source, suites, original)
+        check(root, suites, original)
+        return evidence
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
     operation, *suites = sys.argv[1:]
-    if operation != "run":
-        sys.exit("verification_report: expected run")
-    print(json.dumps(run(root, suites), separators=(",", ":")))
+    if operation not in ("run", "composition"):
+        sys.exit("verification_report: expected run or composition")
+    result = run(root, suites, composition=operation == "composition")
+    print(json.dumps(result, separators=(",", ":")))
+    if operation == "composition" and result["uncovered"]:
+        sys.exit("no cross-suite witness for " + ", ".join(result["uncovered"]))
 
 
 if __name__ == "__main__":

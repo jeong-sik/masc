@@ -20,15 +20,10 @@ let with_workspace test () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base = Filename.temp_dir "board-posts-source-" "" in
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
-    ~finally:(fun () ->
-      (match previous with
-       | Some value -> Unix.putenv "MASC_BASE_PATH" value
-       | None -> Unix.unsetenv "MASC_BASE_PATH");
-      remove_tree base)
+    ~finally:(fun () -> remove_tree base)
     (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base;
+      Masc_test_deps.with_workspace base @@ fun () ->
       test base (Common.masc_dir_from_base_path ~base_path:base))
 
 let make_store base_path =

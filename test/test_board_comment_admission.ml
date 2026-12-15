@@ -358,12 +358,8 @@ let test_parent_swept_while_reply_waits_for_persistence base =
 let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   let base = Filename.temp_dir "masc-comment-admission-" "" in
-  Fun.protect ~finally:(fun () -> match previous with
-    | None -> Unix.unsetenv "MASC_BASE_PATH"
-    | Some value -> Unix.putenv "MASC_BASE_PATH" value)
-    (fun () -> Unix.putenv "MASC_BASE_PATH" base; f base)
+  Masc_test_deps.with_workspace base (fun () -> f base)
 
 let () = match Array.to_list Sys.argv with
   | [_; "--contend-comment-admission"; path] -> contend path

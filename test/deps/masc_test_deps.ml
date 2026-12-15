@@ -193,6 +193,15 @@ let with_workspace root f =
     Fun.protect ~finally:Config_dir_resolver.reset f)
 ;;
 
+(* Makes [root] the workspace this process has chosen and keeps it, the way a
+   masc command does once at startup. A test executable that works in one
+   workspace from start to end says so here; a test that must give the choice
+   back afterwards uses [with_workspace]. *)
+let adopt_workspace root =
+  Unix.putenv Env_config_core.base_path_env_key root;
+  Config_dir_resolver.reset ()
+;;
+
 (** A serving HTTP/Lane fixture enters the same Eio availability boundary
     as main_eio. Keep the flag scoped: another test may model pre-bootstrap. *)
 let with_server_eio_ready f =

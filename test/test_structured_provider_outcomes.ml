@@ -337,7 +337,6 @@ let with_vision_runtime f =
   Sys.remove base;
   Unix.mkdir base 0o700;
   let path = Filename.concat base "runtime.toml" in
-  let previous_base = Sys.getenv_opt "MASC_BASE_PATH" in
   let rec remove path =
     match Unix.lstat path with
     | { Unix.st_kind = Unix.S_DIR; _ } ->
@@ -351,13 +350,8 @@ let with_vision_runtime f =
     (fun () -> output_string channel vision_config);
   Fun.protect ~finally:(fun () ->
     Keeper_tool_call_log.reset_for_testing ();
-    (match previous_base with
-     | Some value -> Unix.putenv "MASC_BASE_PATH" value
-     | None -> Unix.unsetenv "MASC_BASE_PATH");
-    Config_dir_resolver.reset ();
     remove base) (fun () ->
-    Unix.putenv "MASC_BASE_PATH" base;
-    Config_dir_resolver.reset ();
+    Masc_test_deps.with_workspace base @@ fun () ->
     Keeper_tool_call_log.init ~base_path:base ();
     match Runtime.init_default ~config_path:path with
     | Error detail -> Alcotest.fail detail

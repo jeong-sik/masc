@@ -1439,13 +1439,11 @@ let test_file_save_http_authority () =
               Yojson.Safe.Util.(body |> member "code" |> to_string)))))
 
 let test_server_startup_refuses_retained_board_workspace () =
-  let original_base = Sys.getenv_opt "MASC_BASE_PATH" in
   let original_fs = Fs_compat.get_fs_opt () in
   Fun.protect
     ~finally:(fun () ->
       Masc.Board_dispatch.reset_for_test ();
       Masc.Board.reset_global_for_test ();
-      Unix.putenv "MASC_BASE_PATH" (Option.value original_base ~default:"");
       match original_fs with
       | Some fs -> Fs_compat.set_fs fs
       | None -> Fs_compat.clear_fs ())
@@ -1456,7 +1454,7 @@ let test_server_startup_refuses_retained_board_workspace () =
       Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
         ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
         (fun () -> with_temp_dir (fun base_a -> with_temp_dir (fun base_b ->
-          Unix.putenv "MASC_BASE_PATH" base_a;
+          Masc_test_deps.with_workspace base_a @@ fun () ->
           Masc.Board.reset_global_for_test ();
           Masc.Board_dispatch.reset_for_test ();
           let retained = Masc.Board.global () in
@@ -1465,7 +1463,7 @@ let test_server_startup_refuses_retained_board_workspace () =
           mkdir_p (Filename.concat base_b ".git");
           let raw_request = Filename.concat base_b "nested" in
           mkdir_p raw_request;
-          Unix.putenv "MASC_BASE_PATH" base_b;
+          Masc_test_deps.with_workspace base_b @@ fun () ->
           let requested = Masc.Workspace.default_config_uncached raw_request in
           let expected = Fs_compat.realpath_lenient (Masc.Workspace.masc_dir requested) in
           (* Compare the directories the two paths name, not their spelling: the

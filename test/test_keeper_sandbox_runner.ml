@@ -1,8 +1,6 @@
 open Alcotest
 open Masc
 
-external unsetenv : string -> unit = "masc_test_unsetenv"
-
 let temp_dir prefix =
   let dir = Filename.temp_file prefix "" in
   Unix.unlink dir;
@@ -42,16 +40,12 @@ let make_meta ~sandbox : Keeper_meta_contract.keeper_meta =
 let test_playground_root_uses_config_base_path () =
   let config_base = temp_dir "keeper_sandbox_config_base_" in
   let env_base = temp_dir "keeper_sandbox_env_base_" in
-  let previous_masc_base = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
     ~finally:(fun () ->
-      (match previous_masc_base with
-       | Some value -> Unix.putenv "MASC_BASE_PATH" value
-       | None -> unsetenv "MASC_BASE_PATH");
       cleanup_dir config_base;
       cleanup_dir env_base)
     (fun () ->
-       Unix.putenv "MASC_BASE_PATH" env_base;
+       Masc_test_deps.with_workspace env_base @@ fun () ->
        let config = Workspace.default_config config_base in
        let meta = make_meta ~sandbox:Keeper_types_profile_sandbox.Remote_ssh in
        let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in

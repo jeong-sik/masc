@@ -110,12 +110,9 @@ let test_wiki_follows_config_not_env () =
         (Printf.sprintf "test_keeper_tag_dispatch_decoy_%d" (Random.int 1_000_000))
     in
     Unix.mkdir decoy 0o755;
-    let original = Sys.getenv_opt "MASC_BASE_PATH" in
-    Unix.putenv "MASC_BASE_PATH" decoy;
+    Masc_test_deps.with_workspace decoy @@ fun () ->
     Fun.protect
-      ~finally:(fun () ->
-        Unix.putenv "MASC_BASE_PATH" (Option.value original ~default:"");
-        remove_tree decoy)
+      ~finally:(fun () -> remove_tree decoy)
       (fun () ->
         let dispatch_wiki name args =
           Keeper_tag_dispatch.dispatch

@@ -21,16 +21,8 @@ let () = Mirage_crypto_rng_unix.use_default ()
 let with_eio f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let original_base = Sys.getenv_opt "MASC_BASE_PATH" in
   let base_path = Filename.temp_dir "masc-test-board-ttl-" "" in
-  Fun.protect
-    ~finally:(fun () ->
-      match original_base with
-      | Some value -> Unix.putenv "MASC_BASE_PATH" value
-      | None -> Unix.unsetenv "MASC_BASE_PATH")
-    (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base_path;
-      f ())
+  Masc_test_deps.with_workspace base_path f
 
 let load_sources store =
   List.iter (fun load ->

@@ -44,16 +44,12 @@ let with_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
-  let prev_base = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
     ~finally:(fun () ->
       Fs_compat.clear_fs ();
-      (match prev_base with
-       | None -> Unix.unsetenv "MASC_BASE_PATH"
-       | Some v -> Unix.putenv "MASC_BASE_PATH" v);
       remove_tree base_path)
     (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base_path;
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
       f ~base_path ~config)

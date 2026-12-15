@@ -38,12 +38,10 @@ let events_day_file config =
 let with_fixture f = Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base = Filename.temp_dir "fusion-decision-" "" in
-  let old = Sys.getenv_opt "MASC_BASE_PATH" in
-  Unix.putenv "MASC_BASE_PATH" base;
+  Masc_test_deps.with_workspace base @@ fun () ->
   Board.reset_global_for_test (); Board_dispatch.reset_for_test ();
   Fun.protect ~finally:(fun () ->
-    Board.reset_global_for_test (); Board_dispatch.reset_for_test ();
-    Unix.putenv "MASC_BASE_PATH" (Option.value old ~default:""); remove base)
+    Board.reset_global_for_test (); Board_dispatch.reset_for_test (); remove base)
     (fun () ->
       let config = Workspace.default_config base in
       ignore (Workspace.init config ~agent_name:(Some "fusion-keeper"));

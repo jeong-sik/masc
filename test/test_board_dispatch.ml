@@ -20,13 +20,15 @@ let every_name_declared =
 let () = Mirage_crypto_rng_unix.use_default ()
 let () = Random.self_init ()
 
+(** A temp directory name for one workspace; nothing is created. *)
+let fresh_test_dir () =
+  Filename.concat (Filename.get_temp_dir_name ())
+    (Printf.sprintf "masc-test-board-dispatch-%06x" (Random.bits ()))
+
 (** Temp directory for test isolation — set before any Board.global call *)
 let fresh_test_base_path () =
-  let dir =
-    Filename.concat (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc-test-board-dispatch-%06x" (Random.bits ()))
-  in
-  Unix.putenv "MASC_BASE_PATH" dir;
+  let dir = fresh_test_dir () in
+  Masc_test_deps.adopt_workspace dir;
   dir
 
 (** Wrap test body in Eio runtime with isolated JSONL backend *)
@@ -804,7 +806,7 @@ let board_observation_meta name =
   | Error message -> Alcotest.failf "board observation meta failed: %s" message
 
 let test_first_board_observation_starts_at_current_head () =
-  let base_path = Sys.getenv "MASC_BASE_PATH" in
+  let base_path = Env_config_core.base_path () in
   let keeper_name = "cursor-bootstrap" in
   let meta = board_observation_meta keeper_name in
   ignore (Keeper_registry.For_testing.register ~base_path keeper_name meta);
@@ -878,7 +880,7 @@ let test_first_board_observation_starts_at_current_head () =
        | _ -> Alcotest.fail "expected exactly one new Board event")
 
 let test_dashboard_projection_does_not_produce_attention_candidate () =
-  let base_path = Sys.getenv "MASC_BASE_PATH" in
+  let base_path = Env_config_core.base_path () in
   let keeper_name = "projection-read-only" in
   let meta =
     { (board_observation_meta keeper_name) with
@@ -3429,13 +3431,13 @@ let test_initialization_opens_requested_workspace_not_environment () =
     before (environment_files ())
 
 let test_initialization_preserves_captured_workspace_and_lookup () =
-  let original_base = Sys.getenv_opt "MASC_BASE_PATH" in
+  let absent_base = fresh_test_dir () in
   Fun.protect
     ~finally:(fun () ->
       Board_dispatch.reset_for_test ();
-      Board.reset_global_for_test ();
-      Unix.putenv "MASC_BASE_PATH" (Option.value original_base ~default:""))
+      Board.reset_global_for_test ())
     (fun () ->
+      Masc_test_deps.with_workspace absent_base @@ fun () ->
       try
         Eio_main.run @@ fun env ->
         Eio.Switch.run @@ fun sw ->
@@ -3445,7 +3447,6 @@ let test_initialization_preserves_captured_workspace_and_lookup () =
              Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
                ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
                ~sw:init_sw (fun () ->
-                 let absent_base = fresh_test_base_path () in
                  Board.reset_global_for_test ();
                  Board_dispatch.reset_for_test ();
                  let expected_root = Fs_compat.realpath_lenient
@@ -3567,7 +3568,7 @@ let test_initialization_preserves_captured_workspace_and_lookup () =
       with Exit -> ())
 
 let test_initialization_refuses_foreign_workspace_alias ~lookup_installed () =
-  let original_base = Sys.getenv_opt "MASC_BASE_PATH" in
+  let base_a = fresh_test_dir () in
   let alias_path = ref None in
   let base_alias_path = ref None in
   Fun.protect
@@ -3575,9 +3576,9 @@ let test_initialization_refuses_foreign_workspace_alias ~lookup_installed () =
       Option.iter Unix.unlink !alias_path;
       Option.iter Unix.unlink !base_alias_path;
       Board_dispatch.reset_for_test ();
-      Board.reset_global_for_test ();
-      Unix.putenv "MASC_BASE_PATH" (Option.value original_base ~default:""))
+      Board.reset_global_for_test ())
     (fun () ->
+      Masc_test_deps.with_workspace base_a @@ fun () ->
       try
         Eio_main.run @@ fun env ->
         Eio.Switch.run @@ fun sw ->
@@ -3585,7 +3586,6 @@ let test_initialization_refuses_foreign_workspace_alias ~lookup_installed () =
         Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
           ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
           (fun () ->
-            let base_a = fresh_test_base_path () in
             Fs_compat.mkdir_p base_a;
             Board.reset_global_for_test ();
             Board_dispatch.reset_for_test ();

@@ -224,13 +224,9 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
         stop ();
         owner_stop_completed := true);
       Eio.Fiber.fork ~sw (fun () ->
-        let previous_base = Sys.getenv_opt "MASC_BASE_PATH" in
         Fun.protect ~finally:(fun () ->
-          (match previous_base with
-           | Some value -> Unix.putenv "MASC_BASE_PATH" value
-           | None -> Unix.unsetenv "MASC_BASE_PATH");
           Shutdown_hooks.register_keeper_shutdown (fun () -> ())) (fun () ->
-          Unix.putenv "MASC_BASE_PATH" root;
+          Masc_test_deps.with_workspace root @@ fun () ->
           let cancelled =
             try
               Eio.Cancel.sub (fun context ->
@@ -351,13 +347,9 @@ let with_root f =
 
 let test_hook_cancellation_waits_for_callback () =
   with_root (fun root ->
-    let previous_base = Sys.getenv_opt "MASC_BASE_PATH" in
     Fun.protect ~finally:(fun () ->
-      (match previous_base with
-       | Some value -> Unix.putenv "MASC_BASE_PATH" value
-       | None -> Unix.unsetenv "MASC_BASE_PATH");
       Shutdown_hooks.register_keeper_shutdown (fun () -> ())) (fun () ->
-      Unix.putenv "MASC_BASE_PATH" root;
+      Masc_test_deps.with_workspace root @@ fun () ->
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
       let entered, resolve_entered = Eio.Promise.create () in

@@ -96,12 +96,8 @@ let check_one_row_appended ~label ~path (before : Fs_compat.private_jsonl_snapsh
 let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let before = Sys.getenv_opt "MASC_BASE_PATH" in
   let base_path = Filename.temp_dir "masc-board-comments-source-" "" in
-  Fun.protect ~finally:(fun () -> match before with
-    | None -> Unix.unsetenv "MASC_BASE_PATH"
-    | Some value -> Unix.putenv "MASC_BASE_PATH" value)
-    (fun () -> Unix.putenv "MASC_BASE_PATH" base_path; f base_path)
+  Masc_test_deps.with_workspace base_path (fun () -> f base_path)
 
 let test_stale_append_requires_full_reload base_path =
   let first, post = seed base_path in

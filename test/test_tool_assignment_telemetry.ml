@@ -26,15 +26,10 @@ let cleanup_dir dir =
 
 let with_eio_temp_base_path f =
   let dir = temp_dir () in
-  let prev = try Some (Unix.getenv "MASC_BASE_PATH") with Not_found -> None in
-  Unix.putenv "MASC_BASE_PATH" dir;
   Fun.protect
-    ~finally:(fun () ->
-      (match prev with
-       | Some v -> Unix.putenv "MASC_BASE_PATH" v
-       | None -> Unix.putenv "MASC_BASE_PATH" "");
-      cleanup_dir dir)
+    ~finally:(fun () -> cleanup_dir dir)
     (fun () ->
+      Masc_test_deps.with_workspace dir @@ fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       f ())
@@ -71,12 +66,10 @@ let test_store_follows_the_base_path () =
     in
     let second = temp_dir () in
     Fun.protect
-      ~finally:(fun () ->
-        Unix.putenv "MASC_BASE_PATH" first;
-        cleanup_dir second)
+      ~finally:(fun () -> cleanup_dir second)
       (fun () ->
         cleanup_dir first;
-        Unix.putenv "MASC_BASE_PATH" second;
+        Masc_test_deps.with_workspace second @@ fun () ->
         let assignment_id =
           Tool_assignment_telemetry.emit_assigned
             ~agent_id:"agent-move"

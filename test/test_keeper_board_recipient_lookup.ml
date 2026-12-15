@@ -24,12 +24,10 @@ let with_workspace f () =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "keeper-recipient-lookup" "" in
-  let previous_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
-  Unix.putenv "MASC_BASE_PATH" base_path;
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   let config = Workspace.default_config base_path in
   Fun.protect
     ~finally:(fun () ->
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous_base_path ~default:"");
       try remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->
        ignore (Workspace.init config ~agent_name:None : string);
@@ -570,7 +568,7 @@ let test_lookup_retains_workspace_and_refreshes_settings config_a =
   Fun.protect
     ~finally:(fun () -> remove_tree base_b)
     (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base_b;
+      Masc_test_deps.with_workspace base_b @@ fun () ->
       let config_b = Workspace.default_config base_b in
       ignore (Workspace.init config_b ~agent_name:None : string);
       register_keeper config_b "bob";

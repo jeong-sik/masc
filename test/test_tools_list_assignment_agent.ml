@@ -18,17 +18,14 @@ let remove_tree path =
   in
   go path
 
-(* The telemetry store follows MASC_BASE_PATH, so the workspace and the store
-   share one temporary directory. *)
+(* The telemetry store follows the workspace this process has chosen, so the
+   workspace and the store share one temporary directory. *)
 let with_workspace f =
   let base_path = Filename.temp_dir "tools-list-agent-" "" in
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
-  Unix.putenv "MASC_BASE_PATH" base_path;
   Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:"");
-      remove_tree base_path)
+    ~finally:(fun () -> remove_tree base_path)
     (fun () ->
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       Eio_main.run (fun env ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);
         Masc_test_deps.init_eio_clock env;

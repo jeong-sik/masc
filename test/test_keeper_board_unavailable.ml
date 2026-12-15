@@ -43,7 +43,7 @@ let fresh_test_base_path () =
       (Printf.sprintf "masc-test-board-unavailable-%06x" (Random.bits ()))
   in
   Fs_compat.mkdir_p dir;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   dir
 ;;
 
@@ -101,7 +101,7 @@ let poison_board_signal_stimulus () : Keeper_event_queue.stimulus =
 let test_poison_stimulus_reports_permanent_error () =
   let meta = test_meta "poison-report" in
   match
-    Keeper_world_observation.pending_board_event_of_stimulus ~base_path:(Sys.getenv "MASC_BASE_PATH")
+    Keeper_world_observation.pending_board_event_of_stimulus ~base_path:(Env_config_core.base_path ())
       ~meta
       (poison_board_signal_stimulus ())
   with
@@ -136,7 +136,7 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
   let stim = poison_board_signal_stimulus () in
   let first_pass =
     Keeper_heartbeat_stimulus_intake.pending_board_events_of_stimulus_result
-      ~config:(Workspace.default_config (Sys.getenv "MASC_BASE_PATH"))
+      ~config:(Workspace.default_config (Env_config_core.base_path ()))
       ~meta_after_triage:meta
       stim
   in
@@ -160,7 +160,7 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
      fail "Board source reported another source's read failure");
   let second_pass =
     Keeper_heartbeat_stimulus_intake.pending_board_events_of_stimulus_result
-      ~config:(Workspace.default_config (Sys.getenv "MASC_BASE_PATH"))
+      ~config:(Workspace.default_config (Env_config_core.base_path ()))
       ~meta_after_triage:meta
       stim
   in
@@ -389,7 +389,7 @@ let rejection_workspace_ok = function
   | Error error -> fail (Masc_domain.masc_error_to_string error)
 
 let prepare_intake_rejection () =
-  let config = Workspace.default_config (Sys.getenv "MASC_BASE_PATH") in
+  let config = Workspace.default_config (Env_config_core.base_path ()) in
   let producer = "intake-sources" in
   let verification_id = "vrf-intake-original" in
   let reason = "submitted evidence does not prove the requested result" in
@@ -607,7 +607,7 @@ let comment_event ~meta ~post_id ~comment_id ~author content =
           }
     }
   in
-  match Keeper_world_observation.pending_board_event_of_stimulus ~base_path:(Sys.getenv "MASC_BASE_PATH") ~meta stimulus with
+  match Keeper_world_observation.pending_board_event_of_stimulus ~base_path:(Env_config_core.base_path ()) ~meta stimulus with
   | Error unavailable ->
     failf
       "comment event read failed: %s"
@@ -628,7 +628,7 @@ let test_queued_comment_keeps_its_author_and_body () =
 ;;
 
 let test_board_replay_routes_exact_replies () =
-  let base_path = Sys.getenv "MASC_BASE_PATH" in
+  let base_path = Env_config_core.base_path () in
   let poster = test_meta "reply-poster" in
   let parent_author = test_meta "reply-parent" in
   let bystander = test_meta "reply-bystander" in
@@ -698,7 +698,7 @@ let test_board_replay_routes_exact_replies () =
 ;;
 
 let test_missing_parent_comment_does_not_abort_later_comment_replay () =
-  let base_path = Sys.getenv "MASC_BASE_PATH" in
+  let base_path = Env_config_core.base_path () in
   let parent_author = test_meta "replay-parent-survivor" in
   Keeper_registry.For_testing.clear ();
   Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.clear ())
@@ -742,7 +742,7 @@ let test_missing_parent_comment_does_not_abort_later_comment_replay () =
 ;;
 
 let test_unavailable_posts_source_retains_both_cursor_states () =
-  let base_path = Sys.getenv "MASC_BASE_PATH" in
+  let base_path = Env_config_core.base_path () in
   let existing = test_meta "catchup-source" and fresh = test_meta "fresh-source" in
   ignore (Keeper_registry.For_testing.register ~base_path existing.name existing);
   ignore (Keeper_registry.For_testing.register ~base_path fresh.name fresh);
@@ -782,7 +782,7 @@ let test_unavailable_posts_source_retains_both_cursor_states () =
 ;;
 
 let test_catchup_storage_failure_retains_cursor () =
-  let base_path = Sys.getenv "MASC_BASE_PATH" in
+  let base_path = Env_config_core.base_path () in
   let meta = test_meta "catchup-storage" in
   ignore (Keeper_registry.For_testing.register ~base_path meta.name meta);
   Fun.protect
@@ -960,7 +960,7 @@ let test_direct_durable_intake_and_model_side_observers () =
       admission=Keeper_event_queue.Judged_relevant}} in
     let pending = {signal with payload=Keeper_event_queue.Board_routing_pending bs} in
     let project meta source = Keeper_world_observation.pending_board_event_of_stimulus
-      ~base_path:(Sys.getenv "MASC_BASE_PATH") ~meta source in
+      ~base_path:(Env_config_core.base_path ()) ~meta source in
     List.iter (fun source ->
       (match project outsider source with Ok None -> () | _ -> fail "outsider projected a Direct source");
       check bool "model-side observer withholds outsider payload" false

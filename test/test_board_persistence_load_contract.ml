@@ -19,14 +19,19 @@ let () = Mirage_crypto_rng_unix.use_default ()
 (* The store-level writers ask a recipient lookup; no name is declared here. *)
 let nobody_declared = Recipient_lookup.none_declared
 
-let fresh_test_base_path () =
+let fresh_test_dir () =
   let dir =
     Filename.concat
       (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-test-board-loader-%06x" (Random.bits ()))
   in
   Fs_compat.mkdir_p dir;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  dir
+;;
+
+let fresh_test_base_path () =
+  let dir = fresh_test_dir () in
+  Masc_test_deps.adopt_workspace dir;
   dir
 ;;
 
@@ -212,11 +217,10 @@ let test_loader_keeps_only_current_rows () =
 let test_source_failure_clears_only_after_successful_reload () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
-  let dir = fresh_test_base_path () in
+  let dir = fresh_test_dir () in
   Fun.protect ~finally:(fun () ->
-    Unix.putenv "MASC_BASE_PATH" (Option.value ~default:"" previous);
     if Sys.file_exists dir then Fs_compat.remove_tree dir) (fun () ->
+    Masc_test_deps.with_workspace dir @@ fun () ->
     let store = Masc_board_handlers.Board_core.create_store
       ~base_path:(Env_config_core.base_path ()) () in
     let loaders = [
@@ -388,16 +392,13 @@ let test_explicit_workspace_is_captured_once () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let original_cwd = Sys.getcwd () in
-  let original_base = Sys.getenv_opt "MASC_BASE_PATH" in
   let directory = Filename.temp_dir "board-captured-root" "" in
   let first = Filename.concat directory "first" in
   let second = Filename.concat directory "second" in
   Fs_compat.mkdir_p first;
   Fs_compat.mkdir_p second;
   Fun.protect
-    ~finally:(fun () ->
-      Unix.chdir original_cwd;
-      Unix.putenv "MASC_BASE_PATH" (Option.value original_base ~default:""))
+    ~finally:(fun () -> Unix.chdir original_cwd)
     (fun () ->
       (match Board.create_store ~base_path:"" () with
        | _ -> Alcotest.fail "empty workspace must raise Invalid_argument"
@@ -408,7 +409,7 @@ let test_explicit_workspace_is_captured_once () =
       let store = Board.create_store ~base_path:" state with spaces " () in
       let captured = Common.masc_dir_from_base_path ~base_path:captured_base in
       Unix.chdir second;
-      Unix.putenv "MASC_BASE_PATH" second;
+      Masc_test_deps.with_workspace second @@ fun () ->
       Alcotest.(check string) "relative directory is anchored without trimming"
         captured (Board.workspace_masc_dir store);
       load_sources store;
@@ -432,7 +433,6 @@ let test_explicit_workspace_is_captured_once () =
 let test_all_persistence_stays_in_captured_workspace () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let original_base = Sys.getenv_opt "MASC_BASE_PATH" in
   let base_a = Filename.temp_dir "board-workspace-a" "" in
   let base_b = Filename.temp_dir "board-workspace-b" "" in
   let root_a = Common.masc_dir_from_base_path ~base_path:base_a in
@@ -459,20 +459,19 @@ let test_all_persistence_stays_in_captured_workspace () =
   Fun.protect
     ~finally:(fun () ->
       Board_dispatch.reset_for_test ();
-      Board.reset_global_for_test ();
-      Unix.putenv "MASC_BASE_PATH" (Option.value original_base ~default:""))
+      Board.reset_global_for_test ())
     (fun () ->
       (* Reset is quiescent; the selected root belongs to the first force. *)
-      Unix.putenv "MASC_BASE_PATH" base_a;
+      Masc_test_deps.with_workspace base_a @@ fun () ->
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
       Alcotest.(check bool) "reset creates no selected workspace metadata" false
         (Sys.file_exists root_a);
-      Unix.putenv "MASC_BASE_PATH" base_b;
+      Masc_test_deps.adopt_workspace base_b;
       let forced_b = Board.global () in
       Alcotest.(check string) "first force captures the newly selected root"
         (Unix.realpath root_b) (Board.workspace_masc_dir forced_b);
-      Unix.putenv "MASC_BASE_PATH" base_a;
+      Masc_test_deps.adopt_workspace base_a;
       Alcotest.(check bool) "later root drift retains the same forced singleton" true
         (Board.global () == forced_b);
       (* Seed B through real store producers, so redirecting any of the five
@@ -494,9 +493,9 @@ let test_all_persistence_stays_in_captured_workspace () =
       let b_unchanged label = List.iter (fun (path, expected) ->
         Alcotest.(check string) (label ^ ": " ^ Filename.basename path)
           expected (Fs_compat.load_file path)) baseline_b in
-      Unix.putenv "MASC_BASE_PATH" base_a;
+      Masc_test_deps.adopt_workspace base_a;
       let store_a = init_a () in
-      Unix.putenv "MASC_BASE_PATH" base_b;
+      Masc_test_deps.adopt_workspace base_b;
       let room = board_ok (Board_dispatch.create_sub_board ~reader:Masc_board_handlers.Board_access.Operator ~slug:"a-room" ~name:"A room"
         ~description:"A policy" ~owner:"a-owner" ()) in
       let room_id = Board.Sub_board_id.to_string room.id in
@@ -523,9 +522,9 @@ let test_all_persistence_stays_in_captured_workspace () =
       (* The production singleton owns the complete five-source loader. Select
          A for its fresh construction, then drift Env back to B before using it. *)
       let restart_a () =
-        Unix.putenv "MASC_BASE_PATH" base_a;
+        Masc_test_deps.adopt_workspace base_a;
         let store = init_a () in
-        Unix.putenv "MASC_BASE_PATH" base_b;
+        Masc_test_deps.adopt_workspace base_b;
         store
       in
       let reloaded = restart_a () in
@@ -829,11 +828,10 @@ let directory_in_its_place (_ : string) =
 let in_fresh_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
-  let dir = fresh_test_base_path () in
+  let dir = fresh_test_dir () in
   Fun.protect ~finally:(fun () ->
-    Unix.putenv "MASC_BASE_PATH" (Option.value ~default:"" previous);
-    if Sys.file_exists dir then Fs_compat.remove_tree dir) (fun () -> f dir)
+    if Sys.file_exists dir then Fs_compat.remove_tree dir) (fun () ->
+    Masc_test_deps.with_workspace dir (fun () -> f dir))
 ;;
 
 (* One source of a store that has not been loaded yet. Every descriptor the

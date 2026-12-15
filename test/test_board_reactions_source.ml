@@ -63,7 +63,6 @@ let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "masc-board-reactions-source-" "" in
-  let before = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect ~finally:(fun () ->
     Board_dispatch.reset_for_test ();
     Board.reset_global_for_test ();
@@ -72,10 +71,8 @@ let with_fixture f () =
     List.iter (fun kind -> Fs_compat.invalidate_cached_writer
       (Paths.file_path ~workspace_masc_dir kind))
       [Paths.Posts; Comments; Votes; Reactions; Sub_boards];
-    (match before with None -> Unix.unsetenv "MASC_BASE_PATH"
-     | Some value -> Unix.putenv "MASC_BASE_PATH" value);
     remove_tree base_path)
-    (fun () -> Unix.putenv "MASC_BASE_PATH" base_path; f base_path)
+    (fun () -> Masc_test_deps.with_workspace base_path (fun () -> f base_path))
 
 let test_stale_toggle_preserves_accepted_reaction base_path =
   let stale = fresh_store base_path in

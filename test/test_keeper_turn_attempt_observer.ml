@@ -4,13 +4,13 @@ let () =
       (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-test-keeper-turn-attempt-%06x" (Random.bits ()))
   in
-  Unix.putenv "MASC_BASE_PATH" dir
+  Masc_test_deps.adopt_workspace dir
 ;;
 
 module Observer = Masc.Keeper_turn_attempt_observer
 module Registry = Masc.Keeper_registry
 
-let base_path () = Sys.getenv "MASC_BASE_PATH"
+let base_path () = Env_config_core.base_path ()
 
 let register_keeper keeper =
   let meta =

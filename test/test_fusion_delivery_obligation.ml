@@ -24,28 +24,21 @@ let rec remove_tree path =
     else Sys.remove path
 ;;
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-;;
-
 let with_temp_base f =
   let base_path =
     Filename.concat
       (Filename.get_temp_dir_name ())
       (Printf.sprintf "fusion-obligation-%d-%06x" (Unix.getpid ()) (Random.bits ()))
   in
-  let old_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   let registry = Fusion_run_registry.create () in
   Unix.mkdir base_path 0o700;
-  Unix.putenv "MASC_BASE_PATH" base_path;
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Fun.protect
     ~finally:(fun () ->
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
-      restore_env "MASC_BASE_PATH" old_base_path;
       remove_tree base_path)
     (fun () -> f base_path registry)
 ;;

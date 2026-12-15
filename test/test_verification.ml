@@ -1569,7 +1569,6 @@ let test_system_llm_agent_defers_invalid_contract_without_rejecting_task () =
 
 let test_system_llm_agent_uses_persisted_request_contract_snapshot () =
   with_eio_temp_dir_and_clock (fun ~clock base_path ->
-    let previous_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
     Masc.Workspace_metric_hooks.install ();
     let prompt_dir =
       match Sys.getenv_opt "DUNE_SOURCEROOT" with
@@ -1601,12 +1600,9 @@ let test_system_llm_agent_uses_persisted_request_contract_snapshot () =
         Atomic.set Workspace_hooks.verification_submitted_fn previous_submitted;
         Atomic.set Masc.Verification_run_registry.change_observer_fn previous_change_observer;
         Masc.Board.reset_global_for_test ();
-        Masc.Board_dispatch.reset_for_test ();
-        match previous_base_path with
-        | Some value -> Unix.putenv "MASC_BASE_PATH" value
-        | None -> Unix.unsetenv "MASC_BASE_PATH")
+        Masc.Board_dispatch.reset_for_test ())
       (fun () ->
-        Unix.putenv "MASC_BASE_PATH" base_path;
+        Masc_test_deps.with_workspace base_path @@ fun () ->
         Masc.Board.reset_global_for_test ();
         Masc.Board_dispatch.reset_for_test ();
         Atomic.set

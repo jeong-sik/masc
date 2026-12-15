@@ -20,14 +20,12 @@ let test_masc_start_tilde_rejects_empty_initial_home () =
   @@ fun sw ->
   let base_path = Cases.temp_dir "mcp-start-home-empty-" in
   let saved_home = Sys.getenv_opt "HOME" in
-  let saved_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
     ~finally:(fun () ->
       Cases.cleanup_dir base_path;
-      restore_env "HOME" saved_home;
-      restore_env "MASC_BASE_PATH" saved_base_path)
+      restore_env "HOME" saved_home)
     (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base_path;
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       let fixture =
         Cases.make_fixture
           sw
@@ -106,13 +104,10 @@ let test_masc_start_refuses_a_keeper_name () =
   Eio.Switch.run
   @@ fun sw ->
   let base_path = Cases.temp_dir "mcp-start-keeper-collision-" in
-  let saved_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
-    ~finally:(fun () ->
-      Cases.cleanup_dir base_path;
-      restore_env "MASC_BASE_PATH" saved_base_path)
+    ~finally:(fun () -> Cases.cleanup_dir base_path)
     (fun () ->
-      Unix.putenv "MASC_BASE_PATH" base_path;
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       let config = Masc.Workspace.default_config base_path in
       ignore (Masc.Workspace.init config ~agent_name:None);
       let meta =

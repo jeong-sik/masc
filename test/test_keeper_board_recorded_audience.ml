@@ -33,17 +33,13 @@ let with_workspace f =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "keeper-board-recorded" "" in
-  (* A variable cannot be unset from OCaml, so one that was unset is put back
-     empty, which the base path reader takes as unset. *)
-  let previous_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
-  Unix.putenv "MASC_BASE_PATH" base_path;
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   let config = Workspace.default_config base_path in
   Fun.protect
     ~finally:(fun () ->
       Keeper_registry.For_testing.clear ();
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous_base_path ~default:"");
       (* A removal that fails must not hide the failure of the test. *)
       try remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->

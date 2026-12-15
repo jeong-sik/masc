@@ -1,4 +1,4 @@
-"""Resolve decision constants actually used by the listed composition proofs."""
+"""Resolve explicit extraction targets used by the listed composition proofs."""
 
 from pathlib import Path
 import re
@@ -58,18 +58,49 @@ def dependencies(load_path, logical, proofs):
         locate_dir.mkdir()
         replies = query(proof_dir, load_path, logical, proofs)
         names = {proof: set(DEPENDENCY.findall(reply)) for proof, reply in replies.items()}
-        used = sorted({name for constants in names.values() for name in constants})
+        # Coq's private standard-library implementations can appear in
+        # proof terms without a public Locate entry. They cannot belong to
+        # a registered decision unit.
+        used = sorted({name for constants in names.values() for name in constants
+                       if not name.startswith("Coq.")})
         locations = query(locate_dir, load_path, logical, used, locate=True)
         resolved = {}
         for name, location in locations.items():
             match = LOCATION.match(location)
-            if match:
-                resolved[name] = match[2] or match[1]
+            if not match:
+                raise ValueError(f"cannot resolve dependency: {name}")
+            resolved[name] = match[2] or match[1]
         for proof, constants in names.items():
             actual = {resolved[name] for name in constants if name in resolved}
             if proof not in actual:
                 raise ValueError(f"{proof}: incomplete dependency output")
             yield proof, actual
+
+
+def targets(stage, logical, main, base, inventory):
+    """Resolve the requested OCaml roots with the actual extraction imports.
+
+    Extraction itself leaves no references to these names in Extract.glob.
+    Replay only its validated imports and ask the compiler to index each
+    name, with implicit parameters explicit and no earlier suites in scope.
+    """
+    imports, names = inventory.check_source(stage / "Extract.v", extraction=base)
+    commands = imports + [f"Check @{name}." for name in names]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        (path / "Roots.v").write_text("\n".join(commands) + "\n", encoding="utf-8")
+        subprocess.run(["coqc", "-q", "-Q", str(stage.resolve()), logical, "Roots.v"],
+                       cwd=path, stdout=subprocess.DEVNULL, check=True)
+        roots = set()
+        for line in inventory.glob_lines(path / "Roots.glob", "Roots"):
+            if line.startswith("R") and line.endswith(" def"):
+                _, module, scope, name, _ = line.split()
+                roots.add(inventory.qualified(module, scope, name))
+    modules, declarations = inventory.declarations(stage, logical, main)
+    if (len(roots) != len(names) or not roots.issubset(declarations)
+            or any(not key.startswith(modules[0] + ".") for key in roots)):
+        raise ValueError(f"{logical}: expected distinct local extraction definitions")
+    return roots
 
 
 def components(evidence):
@@ -101,10 +132,8 @@ def collect(work, suites, verification, *, inventory):
         all_suites.add(suite)
         stage = work / base
         load_path.extend(["-Q", str(stage.resolve()), logical])
-        modules, declarations = inventory.declarations(stage, logical, main)
-        for name in declarations:
-            if name.startswith(modules[0] + "."):
-                decisions[name] = suite
+        for name in targets(stage, logical, main, base, inventory):
+            decisions[name] = suite
         if not (stage / "Composition.v").is_file():
             continue
         checked = inventory.checked_names(stage, logical, "Assumptions", int(expected))

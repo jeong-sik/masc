@@ -46,14 +46,17 @@ Changing that file invalidates an older receipt.
 The verifier starts from the named theorems of each `Composition.v`
 selected by `Assumptions.v`. It asks Rocq for dependencies of the
 statement and proof together. It resolves local module aliases and
-intersects the result with the compiler's definitions, proofs and
-instances in the registered decision files.
+intersects the result with the definitions explicitly named for OCaml
+extraction. The verifier replays the validated imports of `Extract.v`
+and asks the compiler to resolve each requested name in isolation. Each
+must resolve to a distinct definition in that suite's decision module.
 
 - `listed_composition_proofs` counts the selected theorems.
 - Each `cross_suite_proofs` entry gives a fully qualified theorem,
   decision constants it depends on and their owning suites. Two or
   more distinct owners in the same theorem are required. Imports,
-  references to inductive types alone and separate proofs do not count.
+  types alone, separate proofs and a pair of unrelated lemmas about
+  `True` do not count.
 - `participating` lists suites in such entries. `components` groups
   these suites by undirected paths of shared entries. A path alone
   establishes neither causality nor a shared runtime value.
@@ -61,7 +64,8 @@ instances in the registered decision files.
   gives a failing exit status and a report for diagnosis. A failed
   proof or extraction check leaves no JSON to consume.
 
-These dependencies include indirect uses. Check the theorem statement
+The report includes indirect uses and counterexamples. A conjunction of
+two independent decisions can reference both. Check the theorem statement
 for the premises and the value it connects. Check the OCaml adapter and
 its tests to see where the result is used. A suite can participate
 while some of its operations are outside these theorems.

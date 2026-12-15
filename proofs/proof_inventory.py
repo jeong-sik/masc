@@ -85,7 +85,7 @@ def check_source(path, *, extraction=None):
 
     # Comments and quoted contents are blanked without changing offsets.
     # Only this suite's Extract.v may name a file, and only its declared pair.
-    outputs = []
+    outputs, imports, targets = [], [], []
     for match in re.finditer(r'\S.*?(?:\.(?=\s|$)|\Z)', text, re.S):
         command = match[0]
         if re.fullmatch(
@@ -94,6 +94,8 @@ def check_source(path, *, extraction=None):
             r"|Extract\s+(?:Inductive|Inlined\s+Constant)\s+[\w.']+\s*=>\s*[^.]+)\.",
             command,
         ):
+            if not outputs and command.startswith("From"):
+                imports.append(command)
             continue
         quoted = re.search(r'" *"', command)
         if quoted:
@@ -102,10 +104,12 @@ def check_source(path, *, extraction=None):
                 continue
             if re.fullmatch(r"""Extraction\s+" *"\s+[\w.']+(?:\s+[\w.']+)*\.""", command):
                 outputs.append(value)
+                targets.extend(command[quoted.end():-1].split())
                 continue
         raise ValueError(f"unexpected extraction directive in {path}")
     if outputs != [extraction + ".ml"]:
         raise ValueError(f"expected only {extraction}.ml in {path}")
+    return imports, targets
 
 
 def check_registry(root, rows, *, bless=False):

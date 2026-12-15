@@ -66,7 +66,8 @@ class CompositionReportTest(unittest.TestCase):
             rows.append(f"proofs/{suite}\t{logical}\tRules.v\t{suite}_laws\tlib/{suite}\t1\n")
             (directory / "Rules.v").write_text(
                 "Definition accept (b : bool) := b.\n"
-                "Theorem ok : accept true = true. Proof. reflexivity. Qed.\n")
+                "Theorem ok : accept true = true. Proof. reflexivity. Qed.\n"
+                "Theorem unrelated : True. Proof. exact I. Qed.\n")
             (directory / "Assumptions.v").write_text(
                 f"From {logical} Require Import Rules.\nPrint Assumptions ok.\n")
             (directory / "Extract.v").write_text(
@@ -78,8 +79,9 @@ class CompositionReportTest(unittest.TestCase):
         (third / "Composition.v").write_text(
             "From First Require Rules.\nFrom Second Require Rules.\nFrom Third Require Rules.\n"
             "Module Alias := First.Rules.\n"
+            "Theorem proof_pair : True /\\ True.\n"
+            "Proof. exact (conj First.Rules.unrelated Second.Rules.unrelated). Qed.\n"
             "Lemma hidden : Alias.accept true = true. Proof. reflexivity. Qed.\n"
-            "Theorem first_only : Alias.accept false = false. Proof. reflexivity. Qed.\n"
             "Theorem second_only : Second.Rules.accept true = true. Proof. reflexivity. Qed.\n"
             "Theorem third_only : Third.Rules.accept false = false. Proof. reflexivity. Qed.\n"
             "Theorem from_body : Second.Rules.accept true = true.\n"
@@ -94,7 +96,7 @@ class CompositionReportTest(unittest.TestCase):
                 "Print Assumptions Third.Rules.ok.\nPrint Assumptions Composition.third_only.\n"
                 f"Print Assumptions Composition.{a}.\nPrint Assumptions Composition.{b}.\n")
 
-        select("first_only", "second_only")
+        select("proof_pair", "second_only")
         verify("--bless")
         # A stale timestamp cache in the checkout must not supply the
         # collector or its inventory. -B by itself only disables cache writes.

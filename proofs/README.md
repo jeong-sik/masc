@@ -45,7 +45,7 @@ files and directories under `proofs/` and `lib/`. The extraction unit writes its
 declared pair into the suite directory. Compiler startup files and ambient Python
 module paths are excluded from the run.
 
-`bash proofs/verify.sh --composition` lists the decision constants that
+`bash proofs/verify.sh --composition` lists explicit extraction targets that
 occur together in a checked composition theorem. The
 [report guide](../docs/guides/ROCQ-VERIFICATION.md#check-which-suites-meet-in-one-theorem)
 explains what counts, how to find a missing suite and what to check in

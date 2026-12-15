@@ -308,6 +308,7 @@ export function ConnectorsPanel({
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdmin = canAccessAdmin(session)
   const tabIdPrefix = useId()
+  const oauthSummaryRef = useRef<HTMLDivElement | null>(null)
 
   const normalizedQueryConnector = (connector ?? '').trim().toLowerCase()
   const preselectedKeeper = (keeper ?? '').trim() || undefined
@@ -491,6 +492,23 @@ export function ConnectorsPanel({
           <a href=${'#' + sharedStoragePath()}>Google Workspace · 스토리지</a>
           <a href=${'#' + patchbayTriggersPath()}>Webhook·기기 연결</a>
         `}
+        ${keeperNames.length > 0 && html`
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick=${() => {
+              const target = oauthSummaryRef.current
+              if (!target) return
+              const reducedMotion = typeof window !== 'undefined'
+                && typeof window.matchMedia === 'function'
+                && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+              target.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
+              target.focus?.({ preventScroll: true })
+            }}
+          >
+            외부 OAuth · Google Workspace ↓
+          </button>
+        `}
         <a href=${'#' + (preselectedKeeper && keeperNames.includes(preselectedKeeper)
           ? keeperToolsPath(preselectedKeeper) : ROUTE.keepers)}>Keeper 외부 도구</a>
       </nav>
@@ -577,12 +595,14 @@ export function ConnectorsPanel({
               `}
       </div>
 
-      <${ConnectorOAuthSummary}
-        keeperNames=${keeperNames}
-        canAdmin=${canAdmin}
-        canManageStorage=${canManageWorkspaceContent(session)}
-        refreshNonce=${refreshNonce}
-      />
+      <div ref=${oauthSummaryRef} tabIndex=${-1}>
+        <${ConnectorOAuthSummary}
+          keeperNames=${keeperNames}
+          canAdmin=${canAdmin}
+          canManageStorage=${canManageWorkspaceContent(session)}
+          refreshNonce=${refreshNonce}
+        />
+      </div>
     </section>
   `
 }

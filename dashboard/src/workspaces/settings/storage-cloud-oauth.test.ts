@@ -65,7 +65,13 @@ interface MockProviderRow {
   readonly callback?: { readonly kind: 'https' | 'loopback'; readonly url?: string; readonly problem?: string }
   readonly problem?: string
   readonly switch_problem?: string
-  readonly accounts?: ReadonlyArray<{ readonly account: string; readonly tool_count: number; readonly discovered_at: number }>
+  readonly apps?: ReadonlyArray<{ readonly account: string; readonly app_state: { readonly kind: 'on_file' | 'none' | 'problem'; readonly problem?: string } }>
+  readonly apps_problem?: string
+  readonly accounts?: ReadonlyArray<
+    | { readonly account: string; readonly tool_count: number; readonly discovered_at: number }
+    | { readonly account: string; readonly problem: string }
+  >
+  readonly accounts_problem?: string
 }
 
 function setupCloudOAuthHost() {
@@ -76,9 +82,17 @@ function setupCloudOAuthHost() {
     keepersFails: false,
     googleAppOnFile: false,
     googleDriveAttached: false,
+    googleDriveEnabled: true as boolean | undefined,
+    googleDriveOtherAccounts: [] as string[],
+    googleDriveOtherAccountProblems: {} as Record<string, string>,
+    googleDriveAlsoOn: ['composer'] as string[],
+    googleFiledApps: [] as Array<{ readonly account: string; readonly app_state: { readonly kind: 'on_file' | 'none' | 'problem'; readonly problem?: string } }>,
+    googleAppsProblem: undefined as string | undefined,
     googleDriveQuotaPayload: null as Record<string, unknown> | null,
+    googleDriveQuotaByAccount: {} as Record<string, Record<string, unknown>>,
     googleDriveQuotaStatus: 200,
     googleDriveQuotaRequests: [] as string[],
+    beforeQuota: undefined as ((url: URL, signal?: AbortSignal | null) => Promise<void>) | undefined,
     googleSuiteRows: [] as MockProviderRow[],
     dropboxAttached: false,
     dropboxEnabled: true as boolean | undefined,
@@ -90,9 +104,9 @@ function setupCloudOAuthHost() {
     attachedFails: false,
     beforeAttached: undefined as ((keeper: string) => Promise<void>) | undefined,
     clientPosts: [] as Array<Record<string, unknown>>,
-    loginPosts: [] as Array<{ readonly keeper: string; readonly provider: string }>,
+    loginPosts: [] as Array<{ readonly keeper: string; readonly provider: string; readonly account?: string }>,
     switchPosts: [] as Array<{ readonly keeper: string; readonly provider: string; readonly enabled: boolean }>,
-    disconnectPosts: [] as Array<{ readonly keeper: string; readonly provider: string }>,
+    disconnectPosts: [] as Array<{ readonly keeper: string; readonly provider: string; readonly account?: string }>,
   }
 
   const buildAttached = (): readonly MockProviderRow[] => [
@@ -100,9 +114,23 @@ function setupCloudOAuthHost() {
       provider: 'googledrive',
       provider_label: 'Google Drive',
       attached: state.googleDriveAttached,
-      ...(state.googleDriveAttached ? { enabled: true, tools: ['search_files', 'read_file_content'] } : {}),
-      also_on: ['composer'],
+      ...((state.googleDriveAttached || state.googleDriveOtherAccounts.length > 0)
+        ? { enabled: state.googleDriveEnabled }
+        : {}),
+      ...(state.googleDriveAttached ? { tools: ['search_files', 'read_file_content'] } : {}),
+      also_on: state.googleDriveAlsoOn,
       app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' },
+      apps: [
+        { account: 'default', app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' } },
+        ...state.googleFiledApps,
+      ],
+      ...(state.googleAppsProblem ? { apps_problem: state.googleAppsProblem } : {}),
+      accounts: [
+        ...(state.googleDriveAttached ? [{ account: 'default', tool_count: 2, discovered_at: 1 }] : []),
+        ...state.googleDriveOtherAccounts.map(account => state.googleDriveOtherAccountProblems[account]
+          ? { account, problem: state.googleDriveOtherAccountProblems[account] }
+          : { account, tool_count: 18, discovered_at: 1 }),
+      ],
       client_setup: GOOGLE_SETUP,
     },
     ...state.googleSuiteRows,
@@ -195,21 +223,36 @@ function setupCloudOAuthHost() {
     }
     if (url.pathname === '/api/v1/keepers/oauth/google-drive-quota') {
       state.googleDriveQuotaRequests.push(url.pathname + url.search)
+      if (state.beforeQuota) await state.beforeQuota(url, init?.signal)
+      const acct = url.searchParams.get('account') ?? 'default'
+      if (state.googleDriveQuotaByAccount[acct]) {
+        return jsonReply(state.googleDriveQuotaByAccount[acct], state.googleDriveQuotaStatus)
+      }
       if (state.googleDriveQuotaPayload !== null) {
         return jsonReply(state.googleDriveQuotaPayload, state.googleDriveQuotaStatus)
       }
-      return jsonReply({ status: 'not_attached', keeper: url.searchParams.get('keeper'), account: 'default' })
+      return jsonReply({ status: 'not_attached', keeper: url.searchParams.get('keeper'), account: acct })
     }
     if (url.pathname === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
       state.clientPosts.push(body)
-      if (body.provider === 'googledrive') state.googleAppOnFile = true
+      if (body.provider === 'googledrive') {
+        const acct = typeof body.account === 'string' && body.account !== 'default' ? body.account : null
+        if (acct) {
+          state.googleFiledApps = [
+            ...state.googleFiledApps.filter(a => a.account !== acct),
+            { account: acct, app_state: { kind: 'on_file' } },
+          ]
+        } else {
+          state.googleAppOnFile = true
+        }
+      }
       return jsonReply({ ok: true })
     }
     if (url.pathname.endsWith('/oauth-login') && init?.method === 'POST') {
       const keeper = decodeURIComponent(url.pathname.split('/')[4] ?? '')
-      const body = JSON.parse(String(init.body)) as { readonly provider: string }
-      state.loginPosts.push({ keeper, provider: body.provider })
+      const body = JSON.parse(String(init.body)) as { readonly provider: string; readonly account?: string }
+      state.loginPosts.push({ keeper, provider: body.provider, ...(body.account ? { account: body.account } : {}) })
       return jsonReply({
         authorize_url: 'https://www.dropbox.com/oauth2/authorize?state=st-1',
         attempt_id: 'att-1',
@@ -231,9 +274,17 @@ function setupCloudOAuthHost() {
       return jsonReply({ ok: true })
     }
     if (url.pathname === '/api/v1/keepers/oauth/disconnect' && init?.method === 'POST') {
-      const body = JSON.parse(String(init.body)) as { readonly keeper: string; readonly provider: string }
+      const body = JSON.parse(String(init.body)) as { readonly keeper: string; readonly provider: string; readonly account?: string }
       state.disconnectPosts.push(body)
-      state.dropboxAttached = false
+      if (body.provider === 'googledrive') {
+        if (body.account) {
+          state.googleDriveOtherAccounts = state.googleDriveOtherAccounts.filter(a => a !== body.account)
+        } else {
+          state.googleDriveAttached = false
+        }
+      } else {
+        state.dropboxAttached = false
+      }
       return jsonReply({ ok: true })
     }
     return jsonReply({}, 404)
@@ -663,5 +714,290 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const errView = render(html`<${SharedStoragePanel} />`)
     expect(await errView.findByText(/클라우드 용량을 불러오지 못했습니다: HTTP 403/)).toBeTruthy()
     expect(errView.queryByTestId('google-drive-quota-meter')).toBeNull()
+  })
+
+  it('shows the ready quota while another Drive account is still loading', async () => {
+    const host = setupCloudOAuthHost()
+    host.googleDriveAttached = true
+    host.googleDriveOtherAccounts = ['work']
+    host.googleDriveQuotaPayload = { status: 'ok', usage_bytes: '1', limit_bytes: '100', unlimited: false }
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve })
+    host.beforeQuota = async url => {
+      if (url.searchParams.get('account') === 'work') await delayed
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    try {
+      await waitFor(() => expect(host.googleDriveQuotaRequests).toHaveLength(2))
+      await view.findByTestId('google-drive-quota-meter')
+      expect(view.queryByTestId('google-drive-quota-meter-work')).toBeNull()
+    } finally {
+      await act(async () => { finish(); await delayed })
+    }
+    await view.findByTestId('google-drive-quota-meter-work')
+  })
+
+  it('finishes both Drive quota refreshes when the second account answers first', async () => {
+    const host = setupCloudOAuthHost()
+    host.googleDriveAttached = true
+    host.googleDriveOtherAccounts = ['work']
+    host.googleDriveQuotaPayload = { status: 'ok', usage_bytes: '1', limit_bytes: '100', unlimited: false }
+    const view = render(html`<${SharedStoragePanel} />`)
+    const first = within(await view.findByTestId('google-drive-quota-meter'))
+    const other = within(await view.findByTestId('google-drive-quota-meter-work'))
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve })
+    host.beforeQuota = async url => {
+      if (!url.searchParams.has('account')) await delayed
+    }
+    for (const account of ['default', 'work']) {
+      host.googleDriveQuotaByAccount[account] = {
+        status: 'ok', usage_bytes: '2', limit_bytes: '100', unlimited: false, email: account + '@example.com',
+      }
+    }
+    const button = first.getByRole('button', { name: /용량 새로고침/ })
+    try {
+      fireEvent.click(button)
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(true))
+      fireEvent.click(other.getByRole('button', { name: /용량 새로고침/ }))
+      await other.findByText(/work@example.com/)
+      expect(button.hasAttribute('disabled')).toBe(true)
+    } finally {
+      await act(async () => { finish(); await delayed })
+    }
+    await first.findByText(/default@example.com/)
+    expect(button.hasAttribute('disabled')).toBe(false)
+  })
+
+  it('cancels the old Keeper’s in-flight Drive reads when selecting another Keeper', async () => {
+    const host = setupCloudOAuthHost()
+    host.googleDriveAttached = true
+    host.googleDriveOtherAccounts = ['work']
+    host.googleDriveQuotaPayload = { status: 'ok', usage_bytes: '1', limit_bytes: '100', unlimited: false }
+    const signals: AbortSignal[] = []
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve })
+    host.beforeQuota = async (url, signal) => {
+      if (url.searchParams.get('keeper') === 'sangsu') {
+        if (signal) signals.push(signal)
+        await delayed
+      }
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    try {
+      await waitFor(() => expect(signals).toHaveLength(2))
+      fireEvent.change(view.getByRole('combobox', { name: 'OAuth 대상 Keeper' }), { target: { value: 'composer' } })
+      await view.findByTestId('google-drive-quota-meter-work')
+      expect(signals.every(signal => signal.aborted)).toBe(true)
+      host.googleDriveQuotaPayload = { status: 'error', reason: 'expired response' }
+    } finally {
+      await act(async () => { finish(); await delayed })
+    }
+    expect(view.queryByText(/expired response/)).toBeNull()
+    expect(view.getByTestId('google-drive-quota-meter')).toBeTruthy()
+  })
+
+  it('previews connected Google Drive quota when first Keeper is unattached and supports multi-account quota, app filing, and suite tabs', async () => {
+    const server = setupCloudOAuthHost()
+    server.googleAppOnFile = true
+    // First Keeper (sangsu) is NOT attached, while composer (in also_on) has a 30 TiB Drive quota.
+    server.googleDriveQuotaByAccount.default = {
+      status: 'ok',
+      keeper: 'composer',
+      account: 'default',
+      email: 'yousleepwhen@gmail.com',
+      usage_bytes: '177533083345',
+      limit_bytes: '32985348833280',
+      unlimited: false,
+    }
+    const previewView = render(html`<${SharedStoragePanel} />`)
+    const previewMeter = await previewView.findByTestId('google-drive-quota-meter')
+    expect(previewMeter.textContent).toContain('composer 연결 계정 기준')
+    expect(previewMeter.textContent).toContain('30.0 TiB 전체')
+    fireEvent.click(within(previewMeter).getByRole('button', { name: 'composer 관리하기' }))
+    const sel = previewView.getByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement
+    expect(sel.value).toBe('composer')
+    previewView.unmount()
+
+    // Multi-account mode: default + kidsnote both attached with separate quota bars, plus adding yhhjsjmk app.
+    server.googleDriveAttached = true
+    server.googleDriveOtherAccounts = ['kidsnote']
+    server.googleFiledApps = [{ account: 'kidsnote', app_state: { kind: 'on_file' } }]
+    server.googleDriveQuotaByAccount.kidsnote = {
+      status: 'ok',
+      keeper: 'sangsu',
+      account: 'kidsnote',
+      email: 'vincent.dev@kidsnote.com',
+      usage_bytes: '10737418240',
+      limit_bytes: '107374182400',
+      unlimited: false,
+    }
+    server.googleSuiteRows = [
+      {
+        provider: 'gmail',
+        provider_label: 'Gmail',
+        attached: true,
+        enabled: true,
+        tools: ['list_messages'],
+        also_on: [],
+        app_state: { kind: 'on_file' },
+        apps: [
+          { account: 'default', app_state: { kind: 'on_file' } },
+          { account: 'kidsnote', app_state: { kind: 'on_file' } },
+        ],
+        accounts: [{ account: 'default', tool_count: 30, discovered_at: 1 }],
+      },
+    ]
+
+    const multiView = render(html`<${SharedStoragePanel} />`)
+    const defaultMeter = await multiView.findByTestId('google-drive-quota-meter')
+    const kidsnoteMeter = await multiView.findByTestId('google-drive-quota-meter-kidsnote')
+    expect(defaultMeter.textContent).toContain('yousleepwhen@gmail.com')
+    expect(defaultMeter.textContent).toContain('30.0 TiB 전체')
+    expect(kidsnoteMeter.textContent).toContain('vincent.dev@kidsnote.com')
+    expect(kidsnoteMeter.textContent).toContain('100.0 GiB 전체')
+
+    // Switch Google Workspace suite tab to kidsnote -> Gmail shows 1-click connect for kidsnote.
+    const suite = multiView.getByTestId('google-workspace-suite')
+    fireEvent.click(within(suite).getByRole('tab', { name: 'kidsnote' }))
+    expect(within(suite).getByRole('button', { name: 'Gmail (kidsnote) OAuth로 바로 연결' })).toBeTruthy()
+
+    // Open "+ 다른 Google 계정 추가", reject invalid alias, then file yhhjsjmk Personal OAuth app.
+    fireEvent.click(multiView.getByRole('button', { name: 'Google Drive 다른 계정 추가' }))
+    const aliasInput = multiView.getByLabelText('Google 계정 별칭')
+    fireEvent.input(aliasInput, { target: { value: 'default' } })
+    expect(multiView.getByText(/default는 기본 계정 이름입니다/)).toBeTruthy()
+
+    fireEvent.input(aliasInput, { target: { value: 'yhhjsjmk' } })
+    const appForm = await multiView.findByRole('form', { name: 'yhhjsjmk Google OAuth 앱 설정' })
+    fireEvent.input(within(appForm).getByLabelText('yhhjsjmk Client ID'), { target: { value: 'cid-yhh' } })
+    fireEvent.input(within(appForm).getByLabelText('yhhjsjmk Client Secret'), { target: { value: 'sec-yhh' } })
+    fireEvent.submit(appForm)
+    await waitFor(() => expect(server.clientPosts.some(p => p.account === 'yhhjsjmk' && p.client_id === 'cid-yhh')).toBe(true))
+    expect(await multiView.findByRole('button', { name: 'yhhjsjmk 계정 OAuth로 바로 연결' })).toBeTruthy()
+    // Suite tab switches to the newly filed secondary account after snapshot reload.
+    await waitFor(() => {
+      const tab = within(multiView.getByTestId('google-workspace-suite')).getByRole('tab', { name: 'yhhjsjmk' })
+      expect(tab.getAttribute('aria-selected')).toBe('true')
+    })
+
+    // Disconnect secondary Google Drive account with explicit account parameter.
+    fireEvent.click(within(kidsnoteMeter).getByRole('button', { name: 'kidsnote Google Drive 해제' }))
+    const disconnectRegion = await multiView.findByRole('region', { name: 'kidsnote Google Drive 해제 확인' })
+    fireEvent.click(within(disconnectRegion).getByRole('button', { name: '해제 확인' }))
+    await waitFor(() => {
+      expect(server.disconnectPosts.some(p => p.provider === 'googledrive' && p.account === 'kidsnote')).toBe(true)
+    })
+    await waitFor(() => expect(multiView.queryByTestId('google-drive-quota-meter-kidsnote')).toBeNull())
+  })
+
+  it('fails closed on apps_problem, unreadable secondary catalogs, clears secrets, supports secondary-only Drive switch, and unsticks aborted quota refresh', async () => {
+    const server = setupCloudOAuthHost()
+    server.googleAppOnFile = true
+    server.googleDriveAttached = false
+    server.googleDriveEnabled = true
+    server.googleDriveOtherAccounts = ['kidsnote', 'broken']
+    server.googleDriveOtherAccountProblems = { broken: 'catalog corrupt' }
+    server.googleDriveAlsoOn = ['composer', 'retired-keeper']
+    server.googleDriveQuotaByAccount.kidsnote = {
+      status: 'ok',
+      keeper: 'sangsu',
+      account: 'kidsnote',
+      email: 'vincent.dev@kidsnote.com',
+      usage_bytes: '1073741824',
+      limit_bytes: '10737418240',
+      unlimited: false,
+    }
+    server.googleSuiteRows = [
+      {
+        provider: 'gmail',
+        provider_label: 'Gmail',
+        attached: true,
+        enabled: true,
+        tools: ['list_messages'],
+        also_on: [],
+        app_state: { kind: 'problem', problem: 'default app corrupt' },
+        apps: [
+          { account: 'default', app_state: { kind: 'problem', problem: 'default app corrupt' } },
+          { account: 'kidsnote', app_state: { kind: 'on_file' } },
+          { account: 'broken', app_state: { kind: 'on_file' } },
+        ],
+        accounts: [
+          { account: 'default', tool_count: 30, discovered_at: 1 },
+          { account: 'broken', problem: 'broken gmail catalog' },
+        ],
+      },
+    ]
+
+    const view = render(html`<${SharedStoragePanel} />`)
+    // Secondary-only Drive with 1 healthy + 1 broken account never inflates the connected count or renders green.
+    const driveCard = await view.findByTestId('google-drive-quota-meter-kidsnote')
+    expect(driveCard.textContent).toContain('vincent.dev@kidsnote.com')
+    expect(view.getByText('계정 1개 연결 · 1개 확인 필요')).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Google Drive 일시 중지' })).toBeTruthy()
+    expect(view.getByText(/\[broken\] 계정 카탈로그를 읽을 수 없습니다: catalog corrupt/)).toBeTruthy()
+
+    // Non-roster also_on name is rendered as static text, not an interactive button.
+    expect(view.getByRole('button', { name: 'composer' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: 'retired-keeper' })).toBeNull()
+    expect(view.getByText('retired-keeper')).toBeTruthy()
+
+    // Per-account suite status: default shows app error, kidsnote is healthy/connectable, broken shows 설정 확인 (never green).
+    const suite = view.getByTestId('google-workspace-suite')
+    expect(within(suite).getByText('앱 오류')).toBeTruthy()
+    fireEvent.click(within(suite).getByRole('tab', { name: 'kidsnote' }))
+    expect(within(suite).getByRole('button', { name: 'Gmail (kidsnote) OAuth로 바로 연결' })).toBeTruthy()
+    expect(within(suite).queryByText('앱 오류')).toBeNull()
+    fireEvent.click(within(suite).getByRole('tab', { name: 'broken' }))
+    expect(within(suite).getByText('설정 확인')).toBeTruthy()
+    expect(within(suite).queryByText(/연결됨/)).toBeNull()
+
+    // Secret clearing on secondary form Cancel & alias switch.
+    fireEvent.click(view.getByRole('button', { name: 'Google Drive 다른 계정 추가' }))
+    const aliasInput = view.getByLabelText('Google 계정 별칭')
+    fireEvent.input(aliasInput, { target: { value: 'temp1' } })
+    const form1 = await view.findByRole('form', { name: 'temp1 Google OAuth 앱 설정' })
+    fireEvent.input(within(form1).getByLabelText('temp1 Client Secret'), { target: { value: 'top-secret' } })
+    fireEvent.input(aliasInput, { target: { value: 'temp2' } })
+    const form2 = await view.findByRole('form', { name: 'temp2 Google OAuth 앱 설정' })
+    expect((within(form2).getByLabelText('temp2 Client Secret') as HTMLInputElement).value).toBe('')
+    fireEvent.click(within(form2).getByRole('button', { name: '취소' }))
+
+    // Manual quota refresh aborted by identitySeq reload must NOT leave Refresh button stuck disabled.
+    let releaseRefresh!: () => void
+    server.beforeQuota = async (url, signal) => {
+      if (url.searchParams.get('refresh') === '1') {
+        await new Promise<void>(resolve => {
+          releaseRefresh = resolve
+          signal?.addEventListener('abort', () => resolve(), { once: true })
+        })
+      }
+    }
+    const refreshBtn = within(driveCard).getByRole('button', { name: 'kidsnote Google Drive 용량 새로고침' })
+    fireEvent.click(refreshBtn)
+    await waitFor(() => expect((refreshBtn as HTMLButtonElement).disabled).toBe(true))
+    act(() => { keeperIdentityChanges.value += 1 })
+    releaseRefresh?.()
+    await waitFor(() => {
+      const updated = within(view.getByTestId('google-drive-quota-meter-kidsnote')).getByRole('button', { name: 'kidsnote Google Drive 용량 새로고침' })
+      expect((updated as HTMLButtonElement).disabled).toBe(false)
+    })
+    view.unmount()
+
+    // When only broken secondary accounts exist, card header warns instead of showing green connected.
+    server.beforeQuota = undefined
+    server.googleDriveOtherAccounts = ['broken']
+    const brokenOnlyView = render(html`<${SharedStoragePanel} />`)
+    expect(await brokenOnlyView.findByText('계정 확인 필요')).toBeTruthy()
+    expect(brokenOnlyView.queryByText(/연결됨/)).toBeNull()
+    brokenOnlyView.unmount()
+
+    // apps_problem blocks secondary app overwrite form fail-closed.
+    server.googleDriveOtherAccounts = ['kidsnote', 'broken']
+    server.googleAppsProblem = 'apps dir unreadable'
+    const appsProbView = render(html`<${SharedStoragePanel} />`)
+    fireEvent.click(await appsProbView.findByRole('button', { name: 'Google Drive 다른 계정 추가' }))
+    expect(appsProbView.queryByLabelText('Google 계정 별칭')).toBeNull()
+    expect(appsProbView.getAllByText(/apps dir unreadable/).length).toBeGreaterThan(0)
   })
 })

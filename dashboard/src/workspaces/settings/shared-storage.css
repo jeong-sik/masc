@@ -444,3 +444,113 @@
 .storage-gws-link:hover {
   text-decoration: underline;
 }
+
+.storage-drive-quota-stack {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.storage-drive-quota-stack > .storage-volume {
+  margin-top: 0;
+}
+
+.storage-quota-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: 2px;
+}
+
+.storage-quota-meta-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.storage-account-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-11);
+}
+
+.storage-also-on {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.storage-keeper-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+
+.storage-keeper-chip:hover {
+  border-color: var(--info-fg);
+  color: var(--info-fg);
+}
+
+.storage-keeper-chip-static {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.storage-keeper-chip-static:hover {
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+.storage-gws-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.storage-account-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.storage-account-tab {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+
+.storage-account-tab.is-active {
+  border-color: var(--info-fg);
+  background: var(--info-soft, var(--bg-2));
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.storage-multi-account-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}

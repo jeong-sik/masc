@@ -104,10 +104,11 @@ let the_messages_tab_is_one_conversation () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
   let in_tab ~thread_ts ~ts =
+    let submit = if Option.is_some thread_ts then rig.own_app_thread else rig.own_app in
     Rig.receipt_label
-      (rig.own_app
+      (submit
          (Rig.message ~channel_id:"D0HOME" ~thread_ts ~conversation:(Some Gw.App_home_messages)
-            ~team_id:(Some Rig.team) ~mentions_bot:false ~user_id:guest ~ts ()))
+            ~team_id:(Some Rig.team) ~mentions_bot:(Option.is_none thread_ts) ~user_id:guest ~ts ()))
   in
   check string "a message" "durable" (in_tab ~thread_ts:None ~ts:"1710000000.000701");
   check string "one in a thread" "durable"

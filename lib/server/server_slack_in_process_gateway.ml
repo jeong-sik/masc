@@ -1529,11 +1529,17 @@ let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_i
        | Error error, (Ok (_ : Authz_types.Slack_user_id.t) | Error (_ : Authz_id.error))
        | Ok (_ : Authz_types.Slack_team_id.t), Error error -> Error (Authz_id.error_to_string error))
   in
-  let thread =
-    match conversation with
-    | Some (Gw.Direct_message | Gw.App_home_messages) -> Conversation.Direct_message
-    | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) | None ->
-      Conversation.Thread (Option.value thread_ts ~default:ts)
+  let* thread, dm_thread =
+    match conversation, thread_ts with
+    | Some Gw.Direct_message, None -> Ok (Conversation.Direct_message, None)
+    | Some Gw.Direct_message, Some root ->
+      let* root = Line.Ts.of_string root in
+      Ok (Conversation.Direct_message, Some (Line.Direct_reply root))
+    | Some Gw.App_home_messages, root ->
+      let* root = Line.Ts.of_string (Option.value root ~default:ts) in
+      Ok (Conversation.Direct_message, Some (Line.Messages_tab root))
+    | (Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) | None), root ->
+      Ok (Conversation.Thread (Option.value root ~default:ts), None)
   in
   let* conversation =
     match team_id with
@@ -1550,6 +1556,7 @@ let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_i
     ; grant_id
     ; text
     ; ts = message_ts
+    ; dm_thread
     }
 
 (* A guest called the Keeper in this thread: the guest inbox has a

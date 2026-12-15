@@ -63,6 +63,7 @@ type t =
   { fixture : F.t
   ; submit : Gw.slack_event -> receipt
   ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
+  ; own_app_thread : Gw.slack_event -> receipt
   ; thread : Gw.slack_event -> receipt
         (** A thread reply the trigger policy left to the host. *)
   ; ambient : Gw.slack_event -> receipt
@@ -203,6 +204,9 @@ let with_rig f =
         G.For_testing.submit_event ~app:own_app_gateway ~deliver:ignore ~user_directory
           ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
+    ; own_app_thread =
+        G.For_testing.submit_thread_message ~app:own_app_gateway ~deliver:ignore ~user_directory
+          ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
         G.For_testing.submit_thread_message ~app:G.Shared_gateway ~team_id:host_team
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock

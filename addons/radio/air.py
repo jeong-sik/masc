@@ -2454,7 +2454,8 @@ class AirEngine:
         # Recheck the actual time, programme and rotation rules at the boundary.
         if panel_lead:
             # Only a complete, untimed station notice can precede the opening.
-            clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz)
+            clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
+                               recent_notices=self._recent_notices(ch, st, now))
             if not clip or clip.duration > panel_lead:
                 return None
         else:

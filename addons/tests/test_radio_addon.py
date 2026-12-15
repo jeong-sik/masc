@@ -4540,6 +4540,20 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.config.reload_strict()
         self._add_breaks()
 
+    async def test_notice_rest_releases_a_prepared_pair_instead_of_repeating_the_notice(self):
+        self._rest_notices()
+        self.air.prepare_panel = True
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\npanel_buffer_seconds = 180", 1))
+        self.config.reload_strict()
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertIsNone(await self.finish_current())
+
     async def test_notice_rest_during_a_question_leaves_room_for_the_real_answer(self):
         self._rest_notices()
         turn = await self.ask_without_track()

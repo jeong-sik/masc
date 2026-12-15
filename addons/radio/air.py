@@ -1960,6 +1960,12 @@ class AirEngine:
             last = at
         return min(first + st.panel_buffer_seconds, last + st.panel_idle_seconds) - now
 
+    def _discussion_opening(self, st: StationConfig, first: dict, ask: dict) -> bool:
+        return ask["turn_index"] == 1 or (
+            st.buffer_panel_after_song and st.panel_buffer_seconds > 0
+            and self.store.song_before_return(ask, first["programme_key"], first["created_at"])
+        )
+
     def _observe_opening_wait(self, channel: str, queue: list[dict], now: float) -> None:
         # A song can keep playing beyond the deadline. Remember the first
         # observed expiry even if a later clock correction puts the answer
@@ -1985,7 +1991,7 @@ class AirEngine:
             # inside this thread survives a subsequent clock correction.
             elif not head["is_panel"] and self._opening_wait(st, lines, max(now, lines[-1]["created_at"])) <= 0:
                 opening = self.store.question_for_segment(head["id"])
-                if opening and opening["turn_index"] == 1:
+                if opening and self._discussion_opening(st, head, opening):
                     current.add(head["id"])
         # One bounded entry per channel. Only a new expiry needs a write.
         if current - expired:
@@ -2193,7 +2199,7 @@ class AirEngine:
         opening = self.store.question_for_segment(first["id"])
         if not opening:
             return 0
-        followup = opening["turn_index"] > 1
+        followup = not self._discussion_opening(st, first, opening)
         # Time already spent behind a song counts. Never renew the original
         # deadline for a turn recorded before the preceding reply aired.
         budget = st.panel_followup_seconds if followup else st.panel_buffer_seconds

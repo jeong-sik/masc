@@ -197,7 +197,11 @@ class MusicReserve:
                     or (not booking and air.store.panel_reserve_used(ch.id, head["id"]))):
                 return None
             ask = air.store.question_for_segment(head["id"])
-            if not ask or ask["turn_index"] != 1 or head["started_at"] is not None:
+            if not ask or head["started_at"] is not None:
+                return None
+            # Returning from a song may leave room for a timed booking, but
+            # never makes a second song eligible within the same discussion.
+            if ask["turn_index"] != 1 and not (booking and air._discussion_opening(st, head, ask)):
                 return None
             # Only the private opening batch can wait. Live questions, a
             # separate conversation and the presenter's close keep the floor.

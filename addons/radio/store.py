@@ -3004,6 +3004,27 @@ class RadioStore:
         ).fetchone()
         return float(row["ends_at"]) if row else None
 
+    def song_before_return(self, ask: dict, programme: str, admitted: float) -> bool:
+        """The host introduced a song after the last pair, before admitting this question."""
+        end = self.preceding_reply_end(ask, programme, admitted)
+        if end is None:
+            return False
+        # Compare airtime as well as queue order. A later booking or a song
+        # that only started while the question waited cannot reopen the clock.
+        return self.db.execute(
+            """SELECT 1 FROM segments s
+               JOIN track_intros t ON t.track_segment_id=s.id
+               JOIN segments i ON i.id=t.intro_segment_id AND i.channel=s.channel
+                 AND i.programme_key=s.programme_key AND i.speaker=s.speaker
+               JOIN segments q ON q.id=? AND s.rowid<q.rowid
+               WHERE s.channel=? AND s.programme_key=? AND s.speaker=?
+                 AND s.kind='track' AND s.track_id IS NOT NULL AND s.status IN ('playing','finished')
+                 AND s.started_at BETWEEN ? AND ? AND i.kind='voice' AND i.is_panel=0
+                 AND i.status='finished' AND i.started_at>=? AND i.ends_at<=s.started_at
+               LIMIT 1""",
+            (ask["ask_segment_id"], ask["channel"], programme, ask["host"], end, admitted, end),
+        ).fetchone() is not None
+
     def panel_opening(self, channel: str, thread_id: str) -> dict | None:
         """Keep the original exchange available as the recent conversation moves on."""
         row = self.db.execute(

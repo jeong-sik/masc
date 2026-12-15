@@ -1823,6 +1823,25 @@ guest's handover window, skip the extra notice. Check the recorded answer
 against the guest's other shifts at submission and again at playout. A late
 answer that would be cut short by another shift stays off air.
 
+### Return to the same conversation after a song
+
+With private preparation enabled, set `buffer_panel_after_song = true` in
+`[station]` to give the presenters room to respond to a short answer.
+The option defaults to false and requires a positive `panel_buffer_seconds`.
+Keep the existing `thread_id`. After the previous exchange has aired, the
+same host must introduce a track and start it in the same programme before
+submitting the new question. The track can still be playing.
+
+The new question starts one preparation window. For example, with
+`panel_buffer_seconds = 480` and `panel_idle_seconds = 270`, the group has
+up to eight minutes and can wait up to four and a half minutes for the
+next playable line. The remaining song time counts toward both limits.
+The host can ask again, disagree or close the exchange. A close releases
+the voices at the next cut. Existing timed bookings can still take priority
+during the wait. A return never grants another reserve song in that thread.
+Skipped tracks, queued introductions, signals and ordinary follow-ups
+cannot renew the window.
+
 ### Preparing an interview before the first question airs
 
 Set `panel_buffer_seconds` in `[station]` to allow up to 900 seconds of

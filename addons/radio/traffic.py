@@ -178,7 +178,7 @@ class TrafficDesk:
             return any(c.enabled and c.id in plan.channels and at < self.demand.get(c.id, 0)
                        and not air.store.traffic_since(c.id, at - plan.interval)
                        and not air.store.next_queued(c.id)
-                       and not air.store.has_pending_listener_request(c.id)
+                       and not air._request_holds_clips(c, at)
                        and not air.store.count_open_panel_asks(c.id)
                        and not (air.stage_active_fn and air.stage_active_fn(c.id, at))
                        and (key := air._programme_key(c, at)) is not None

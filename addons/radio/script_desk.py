@@ -18,7 +18,7 @@ from news_wire import active_sources, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
 from shift_log import aired_dialogue, on_air_today
-from song_rotation import expand, used_today
+from song_rotation import expand, used_in_rotation
 
 if TYPE_CHECKING:
     from sqlite3 import Row
@@ -594,9 +594,10 @@ class ScriptDesk:
     def reserved_tracks(self, channel: str, now: float, *, previews: dict[str, dict] | None = None) -> set[str]:
         result = self.pending_tracks(channel, now)
         station = self.air.config.station
-        if station.one_play_per_day:
-            return set(used_today(self.store, station, self.air.breaks, channel, now,
-                                  reserved=result, previews=previews).catalog)
+        if station.limits_song_repeats:
+            used = used_in_rotation(self.store, station, self.air.breaks, channel, now,
+                                    reserved=result, previews=previews)
+            return set(used.catalog)
         return self.recording_ids(result)
 
     def song_ids(self, tracks: set[str]) -> set[str]:
@@ -604,10 +605,13 @@ class ScriptDesk:
         # These exclusions cannot authorize swapping one recording for another.
         return set(expand(self.store, self.air.config.station, tracks, set()).catalog)
 
-    def played_today(self, channel: str, track_id: str, now: float) -> bool:
+    def played_recently(self, channel: str, track_id: str, now: float) -> bool:
         station = self.air.config.station
-        return (station.one_play_per_day
-                and track_id in used_today(self.store, station, self.air.breaks, channel, now).catalog)
+        return (station.limits_song_repeats
+                and track_id in used_in_rotation(self.store, station, self.air.breaks, channel, now).catalog)
+
+    def _repeat_reason(self) -> str:
+        return "already_played_recently" if self.air.config.station.song_cooldown_hours else "already_played_today"
 
     def _news_reservation(self, item_id: str):
         return self.db.execute(
@@ -755,7 +759,7 @@ class ScriptDesk:
                 if key is None:
                     raise ValueError("The channel is outside its programme")
                 self.air._check_music_turn(ch, key, now)
-                if station.one_play_per_day or (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
+                if station.limits_song_repeats or (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
                     self.check_unreserved(channel, track["id"], now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
@@ -922,6 +926,8 @@ class ScriptDesk:
                           "The next song is already in review or queued. Check radio_scripts and radio_status. "
                           "Leave listener requests pending until that song starts or is withdrawn.")
         if track_id in self.reserved_tracks(channel, now):
+            if self.air.config.station.song_cooldown_hours:
+                raise ValueError("This song is reserved or has aired recently on this channel. Choose a different song.")
             if self.air.config.station.one_play_per_day:
                 raise ValueError("This song is reserved or has aired today on this channel. Choose a different song.")
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
@@ -1018,8 +1024,8 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
-        if pending and copy["track_id"] and self.played_today(row["channel"], copy["track_id"], now):
-            return "already_played_today"
+        if pending and copy["track_id"] and self.played_recently(row["channel"], copy["track_id"], now):
+            return self._repeat_reason()
         if pending and copy.get("previous_segment_id"):
             # Commit runs after inserting this voice inside the same transaction.
             current = self.store.current_segment(row["channel"])
@@ -1188,14 +1194,14 @@ class ScriptDesk:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
         row = self._queued(seg["id"])
-        # The operator may have enabled daily rotation while an introduction
+        # The operator may have enabled rotation while an introduction
         # was waiting. Cancel the pair before announcing an unavailable song.
-        if self.air.config.station.one_play_per_day:
+        if self.air.config.station.limits_song_repeats:
             song = (self.store.song_for_intro(channel, seg["id"]) if seg["kind"] == SegmentKind.VOICE else None)
             track_id = song[1] if song else seg["track_id"]
-            if track_id and self.played_today(channel, track_id, now):
+            if track_id and self.played_recently(channel, track_id, now):
                 if row:
-                    self._cancel_pair(row, "already_played_today", now)
+                    self._cancel_pair(row, self._repeat_reason(), now)
                 else:
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     if song:

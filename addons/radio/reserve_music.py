@@ -18,7 +18,7 @@ from string import Formatter
 from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, TIMED_REST_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, plain, read_private_file, slug, speech_label, spoken)
-from song_rotation import used_today
+from song_rotation import used_in_rotation
 from station_breaks import Rotation, StationClip
 from voice import voice_stamp
 
@@ -184,8 +184,8 @@ class MusicReserve:
 
     @staticmethod
     def _held(air, channel, now):
-        return used_today(air.store, air.config.station, air.breaks, channel, now,
-                          reserved=air.scripts.pending_tracks(channel, now)).catalog
+        return used_in_rotation(air.store, air.config.station, air.breaks, channel, now,
+                                reserved=air.scripts.pending_tracks(channel, now), include_today=True).catalog
 
     @staticmethod
     def _playable(air, ids):

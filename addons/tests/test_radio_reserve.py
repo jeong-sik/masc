@@ -281,6 +281,14 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         await self.gap()
         self.assertEqual((await self.boundary())["title"], "bumper")
 
+    async def test_song_cooldown_excludes_yesterdays_reviewed_song(self):
+        await self.history()
+        station = self.home / "station.toml"
+        station.write_text(station.read_text().replace("[station]", "[station]\nsong_cooldown_hours = 48", 1))
+        self.config.reload_strict()
+        await self.gap()
+        self.assertEqual((await self.boundary())["title"], "bumper")
+
     async def test_already_played_today_is_not_eligible(self):
         await self.history(next_day=False)
         await self.gap()

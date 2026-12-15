@@ -13,6 +13,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import cache
 import inspect
 import json
 import logging
@@ -69,7 +70,7 @@ from models import (
 )
 from script_desk import Approval, ScriptDesk
 from studio_desk import StudioDesk
-from song_rotation import expand, used_today
+from song_rotation import expand, used_in_rotation
 from panel_mix import Backchannel, PanelMix
 from reading_clock import (
     BlockBody, PreparedReading, ReadingCue, ReadingEnd, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
@@ -1051,7 +1052,7 @@ class AirEngine:
         reserved = self.scripts.reserved_tracks(channel, now)
         turn = self._host_turns.get(channel)
         if turn is not None and turn.preparing_track is not None:
-            expand = self.scripts.song_ids if self.config.station.one_play_per_day else self.scripts.recording_ids
+            expand = self.scripts.song_ids if self.config.station.limits_song_repeats else self.scripts.recording_ids
             reserved.update(expand({turn.preparing_track}))
         # Exclude only the upload. Another edition of this recording can play.
         reserved.update(self.config.station.unavailable_youtube_embeds)
@@ -2962,9 +2963,11 @@ class AirEngine:
         last = self.store.last_aired(ch.id, now)
         if isinstance(plan, SongAnnounced):
             self._drop_song(ch.id)
-            # The introduction has promised this song: a reservation made since does not take it back.
+            # Later reservations cannot take back an announced song. A changed
+            # repeat rule can still exclude a recording that actually aired.
             track = self.store.get_track(plan.pick.track_id)
             if track is not None and (track["seconds"] <= 0
+                                      or self.scripts.played_recently(ch.id, plan.pick.track_id, now)
                                       or _reading_song_credits(track) != (plan.pick.title, plan.pick.words)):
                 track = None
             # Catalogue times are whole seconds. Keep the promised song through a
@@ -3312,12 +3315,16 @@ class AirEngine:
                 music_first = False
             # If no lawful short route exists, preserve the station's normal
             # rotation (including deliberate rests) rather than add dead air.
+            @cache
+            def played_at(onset: float) -> frozenset[str]:
+                return used_in_rotation(self.store, st, reel, ch.id, onset).originals
+
             windows = (opening, None) if opening else (None,)
             for window in windows:
                 for music in (music_first, not music_first):
-                    played = held = None
-                    if music and st.one_play_per_day:
-                        played = used_today(self.store, st, reel, ch.id, now).originals
+                    history = held = None
+                    if music and st.limits_song_repeats:
+                        history = played_at
                         pending = self.scripts.pending_tracks(ch.id, now)
                         turn = self._host_turns.get(ch.id)
                         if turn and turn.preparing_track:
@@ -3325,7 +3332,7 @@ class AirEngine:
                         held = expand(self.store, st, pending, set()).originals
                     clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),
-                                       played=played, held=held, opening=window)
+                                       played_at=history, held=held, opening=window)
                     if clip:
                         return clip
                     if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):

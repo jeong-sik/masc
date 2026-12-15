@@ -350,6 +350,28 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
                                         title="Another song", seconds=180, now=intro["started_at"] + 1)
         self.assertEqual((await self.next())["text"], "unsu resume")
 
+    def enable_song_cooldown(self):
+        path = self.station.data_dir / "station.toml"
+        path.write_text(path.read_text().replace("[station]\n", "[station]\nsong_cooldown_hours = 48\n", 1))
+        self.station.config.reload_strict()
+
+    async def test_new_song_cooldown_during_a_reading_intro_resumes_the_book(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"))
+        self.enable_song_cooldown()
+        self.assertEqual((await self.next())["text"], "unsu resume")
+        self.assertEqual((await self.next())["text"], "D")
+
+    async def test_restarted_reading_intro_observes_the_new_song_cooldown(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.enable_song_cooldown()
+        self.assertEqual(present(await self.reboot(intro["started_at"] + 2))["id"], intro["id"])
+        self.assertEqual((await self.next())["text"], "unsu resume")
+
     async def test_a_reservation_made_during_the_introduction_does_not_take_its_song_back(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))
         await self.read_block(kst(DAY, 0))

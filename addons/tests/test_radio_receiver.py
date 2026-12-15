@@ -36,6 +36,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.start = self.now
         self.mode = "live"
         self.one_play_per_day = False
+        self.song_cooldown_hours = 0
         self.backchannel = None
         self.pending = asyncio.Event()
         self.release = asyncio.Event()
@@ -88,7 +89,8 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 start = self.start + (80 if ch == "cinema" else -30)
                 return web.json_response({
                     "station": {"name": "Test", "timezone": "Asia/Seoul", "mode": self.mode,
-                                "one_play_per_day": self.one_play_per_day},
+                                "one_play_per_day": self.one_play_per_day,
+                                "song_cooldown_hours": self.song_cooldown_hours},
                     "selected_channel": ch,
                     "channels": [{"id": key, "name": key.upper(), "frequency": key, "schedule_mode": "scheduled",
                                   "state": "live" if key == "main" else "off_schedule"} for key in ("main", "cinema")],
@@ -243,6 +245,16 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
     async def test_receiver_without_air_log_uses_only_spoken_ids_on_a_no_repeat_day(self):
         self.one_play_per_day = True
         self.assertTrue((await (await self.get("/station")).json())["station"]["one_play_per_day"])
+        await self.origin.close()
+        self.now += 3
+        state = await (await self.get()).json()
+        self.assertTrue(state["continuity"])
+        self.assertIsNone(state["playing"]["music_after"])
+        self.assertEqual(await (await self.get(state["playing"]["audio_url"])).read(), b"ID3" + b"ID" * 100)
+
+    async def test_receiver_respects_song_cooldown_without_a_midnight_limit(self):
+        self.song_cooldown_hours = 48
+        self.assertEqual((await (await self.get("/station")).json())["station"]["song_cooldown_hours"], 48)
         await self.origin.close()
         self.now += 3
         state = await (await self.get()).json()
@@ -896,6 +908,31 @@ class ContinuityClockTests(unittest.TestCase):
                     "playing": {"kind": "track", "id": "a", "title": "A", "started_at": 10,
                                 "ends_at": 195, "track": {"source": "youtube"}}}
         self.clock.observe_station(self.info, 1)
+
+    def start_theme(self):
+        from station_breaks import Rotation, StationClip
+
+        self.clock.replace(Reserve(Path(), b"", (
+            StationClip("Theme", "Intro", "station-song.mp3", 50, 6, Rotation("original")),
+            StationClip("Spoken", "Notice", "station-id.mp3", 10, None),
+        )))
+        theme = self.clock.air_view("main", 10)["playing"]
+        self.assertEqual(theme["music_after"], 6)
+        return theme
+
+    def test_cooldown_arriving_before_the_first_note_retires_a_pending_theme(self):
+        theme = self.start_theme()
+        station = {**self.info["station"], "song_cooldown_hours": 48}
+        self.assertTrue(self.clock.observe_station({**self.info, "station": station}, 2, requested_at=11))
+        self.assertIsNone(self.clock.audio_for(theme["audio_url"], 12))
+        self.assertIsNone(self.clock.air_view("main", 17)["playing"]["music_after"])
+
+    def test_cooldown_received_after_the_first_note_does_not_cut_the_music(self):
+        theme = self.start_theme()
+        station = {**self.info["station"], "song_cooldown_hours": 48}
+        self.clock.observe_station({**self.info, "station": station}, 2, requested_at=15, received_at=17)
+        self.assertEqual(self.clock.air_view("main", 18)["playing"]["id"], theme["id"])
+        self.assertIsNone(self.clock.air_view("main", 61)["playing"]["music_after"])
 
     def test_station_cancels_an_old_song_even_when_another_channel_is_selected(self):
         for update in ({"state": "waiting"}, {"playing_kind": "voice"}, {"playing_title": "B"},

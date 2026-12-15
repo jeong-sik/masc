@@ -926,6 +926,7 @@ class StationConfig:
     prefer_auto_sources: bool = False
     unavailable_youtube_embeds: tuple[str, ...] = ()
     one_play_per_day: bool = False
+    song_cooldown_hours: int = 0
     repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
     pre_break_seconds: int = 180
@@ -966,6 +967,22 @@ class StationConfig:
     def broadcast_day(self, now: float) -> tuple[int, int]:
         midnight = datetime.fromtimestamp(now, self.tz()).replace(hour=0, minute=0, second=0, microsecond=0)
         return programme_window(midnight, 0, 24)
+
+    @property
+    def limits_song_repeats(self) -> bool:
+        return self.one_play_per_day or self.song_cooldown_hours > 0
+
+    def song_history_window(self, now: float, *, include_today: bool = False) -> tuple[float, int]:
+        """Keep programme dates independent from each channel's elapsed-time rule."""
+        midnight, end = self.broadcast_day(now)
+        if not self.song_cooldown_hours:
+            return midnight, end
+        # History queries have an inclusive lower bound. At exactly the
+        # requested interval the recording is eligible again.
+        since = math.nextafter(now - self.song_cooldown_hours * 3600, math.inf)
+        if self.one_play_per_day or include_today:
+            since = min(midnight, since)
+        return since, end
 
     def participant_credit(self, name: str | None) -> str:
         if not name:
@@ -1329,7 +1346,7 @@ class StationConfig:
             "explicit_panel_turns", "review_prepared_replies",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
-            "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds",
+            "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1417,6 +1434,8 @@ class StationConfig:
         one_play_per_day = st.get("one_play_per_day", False)
         if type(one_play_per_day) is not bool:
             raise ValueError("one_play_per_day must be a boolean")
+        cooldown = _strict_int(st.get("song_cooldown_hours", 0), "song_cooldown_hours",
+                               minimum=0, maximum=2**63 - 1)
         repeat_break_music = st.get("repeat_break_music", True)
         if type(repeat_break_music) is not bool:
             raise ValueError("repeat_break_music must be a boolean")
@@ -1512,6 +1531,7 @@ class StationConfig:
             review_repeated_questions=review_repeats,
             explicit_panel_turns=explicit_panel_turns, review_prepared_replies=review_replies,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
+            song_cooldown_hours=cooldown,
             repeat_break_music=repeat_break_music, recordings=recordings,
             unavailable_youtube_embeds=tuple(sorted(set(unavailable))),
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
@@ -1529,6 +1549,8 @@ class StationConfig:
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
         snapshot = asdict(cfg)
+        if not cooldown:
+            snapshot.pop("song_cooldown_hours")
         if not cfg.studio:
             snapshot.pop("studio")
         if not unavailable:

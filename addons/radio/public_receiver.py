@@ -155,7 +155,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                         fallback.withdraw(seq)
                     return None
                 state = await res.json()
-                fallback.observe_station(state, seq, requested_at=requested_at)
+                fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
                 return state["selected_channel"]
 
         try:
@@ -330,7 +330,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                         if not isinstance(state, dict):
                             raise ValueError("Expected JSON object")
                         if req.path == "/station":
-                            accepted = fallback.observe_station(state, seq, requested_at=requested_at)
+                            accepted = fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
                         else:
                             accepted = fallback.observe_air(state, seq)
                     except (ValueError, KeyError, TypeError, RecursionError, AttributeError):

@@ -602,12 +602,95 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         intro = await self.next_daily_item()
         self.assertEqual(intro["title"], "Theme")
-        self.assertFalse(self.air.scripts.played_today("main", self.track["id"], self.now))
+        self.assertFalse(self.air.scripts.played_recently("main", self.track["id"], self.now))
         await self.call("host-a", "radio_speak", **self.speech, rejected=True)
         self.now += 2
         self.store.finish_segment(intro["id"], SegmentStatus.SKIPPED, self.now)
         await self.air.tick()
         await self.draft()
+
+    def song_limit(self, hours=48, *, daily=True):
+        rule = f"song_cooldown_hours = {hours}\none_play_per_day = {str(daily).lower()}"
+        self.cfg.write_text(STATION.replace(
+            "[station]", f"[station]\n{rule}\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+
+    async def test_song_cooldown_follows_actual_credits_across_midnights_and_services(self):
+        self.song_limit()
+        self.now = _kst_ts(1) + 0.375
+        started = self.now
+        other = self.store.upsert_track(
+            track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+            artist=self.track["artist"], title=self.track["title"], seconds=183,
+        )
+        cover = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                         artist="바람", title=self.track["title"], seconds=181)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now = started + 86400
+        await self.air.tick()
+        view = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+        self.assertEqual(view["song_cooldown_hours"], 48)
+        self.assertEqual([t["id"] for t in view["suggested_tracks"]], [cover["id"]])
+        found = await self.call("host-a", "radio_search", query=other["id"], channel="main")
+        self.assertTrue(found["tracks"][0]["recently_played"])
+        await self.call("host-a", "radio_play", track_id=other["id"], rejected=True)
+        await self.call("host-a", "radio_speak", **self.speech, rejected=True)
+        self.assertFalse(self.air.scripts.played_recently("cinema", other["id"], self.now))
+        self.now = started + 48 * 3600 - .001
+        await self.air.tick()
+        await self.call("host-a", "radio_play", track_id=other["id"], rejected=True)
+        self.now = started + 48 * 3600
+        await self.call("host-a", "radio_play", track_id=other["id"])
+        self.assertEqual(self.store.current_segment()["track_id"], other["id"])
+
+    async def test_song_cooldown_retains_the_original_when_an_intro_spans_midnight(self):
+        self.song_limit()
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += self.track["seconds"]
+        await self.air.tick()
+        self.daily_request_reel(continuous=True)
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nsong_cooldown_hours = 48", 1))
+        self.cfg_live.reload_strict()
+        self.now = _kst_ts(23, 59) + 49
+        # The next notice ends at 23:59:57. The theme's music would start at 00:00:03.
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "Notice")
+        self.assertEqual((await self.next_daily_item())["title"], "Notice")
+
+    async def test_song_cooldown_keeps_airtime_credits_on_restart_and_unseen_uploads(self):
+        self.song_limit()
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 86400
+        await self.air.tick()
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="새 표기", title="수정한 제목", seconds=181)
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        upload = {"artist": "하늘", "title": "먼 바다"}
+        held = self.air.scripts.reserved_tracks("main", self.now, previews={"JJJJJJJJJJJ": upload})
+        self.assertIn("JJJJJJJJJJJ", held)
+        self.assertIsNone(self.store.get_track("JJJJJJJJJJJ"))
+        self.assertIn(self.track["id"], held)
+
+    async def test_song_cooldown_can_stand_alone_or_extend_the_station_day(self):
+        self.song_limit(2, daily=False)
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 3600
+        await self.air.tick()
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        self.now += 3600
+        self.assertFalse(self.air.scripts.played_recently("main", self.track["id"], self.now))
+        self.song_limit(2)
+        self.assertTrue(self.air.scripts.played_recently("main", self.track["id"], self.now))
+
+    def test_song_cooldown_rejects_ambiguous_values(self):
+        for value in ("true", "-1", "1.5", '"48"', "9" * 350):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "song_cooldown_hours"):
+                self.song_limit(value)
 
     async def test_daily_rotation_blocks_other_releases_until_local_midnight(self):
         self.daily_rotation()
@@ -686,7 +769,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                 artist="Sky", title="Distant sea", seconds=180)
         self.now = _kst_ts(15, 55)
         for tid in (played, alias, translated):
-            self.assertTrue(self.air.scripts.played_today("main", tid, self.now))
+            self.assertTrue(self.air.scripts.played_recently("main", tid, self.now))
         # Exclusion cannot grant permission to substitute this recording.
         self.assertEqual(self.air.scripts.recording_ids({played}), {played})
 
@@ -3698,7 +3781,7 @@ frequency = "FM 98.7"
         self.assertFalse(rows["tracks"][0]["recently_played"])
         self.assertIsNone(self.store.get_track("ytLabel0001"))
         await self.call("host-a", "radio_play", channel="main", track_id="ytArtist001")
-        self.assertTrue(self.air.scripts.played_today("main", "ytArtist001", self.now + 1))
+        self.assertTrue(self.air.scripts.played_recently("main", "ytArtist001", self.now + 1))
 
     async def test_upload_rotation_can_be_enabled_while_a_provider_is_answering(self):
         await self.draft()

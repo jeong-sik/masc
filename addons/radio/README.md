@@ -516,7 +516,7 @@ A block of pieces ends once the pieces that finished add up to
 `reading_block_seconds` (under `[station]`, default 900) or a book ends. Then
 the station plays one song: of the songs a presenter played to the end on that
 channel in the last seven days, the one aired least recently. A song a script
-has reserved, or one `one_play_per_day` has already used today, is left out.
+has reserved, or one blocked by either repeat rule, is left out.
 While the block's last piece airs, the station records one line, "책을 잠시 덮고
 노래 한 곡 듣겠습니다. <artist>의 <title>." The line and the song air only if
 both end before the programme and before the next hourly ad; a song the
@@ -552,7 +552,7 @@ When the song starts or the booking is withdrawn, check requests and the
 latest conversation before choosing again. A refusal with
 `next_song_reserved` leaves the listener request pending. Live speech,
 panel turns, other channels and existing reservations continue. The
-`one_play_per_day` setting independently controls repeats.
+`one_play_per_day` and `song_cooldown_hours` settings independently control repeats.
 
 During the final four minutes, a presenter who has spoken on air can
 leave an approved station break running through the cut. The station holds
@@ -789,14 +789,22 @@ its playback copy. It reuses the measured duration from the station database
 only for an identical recording. New audio needs a fresh measurement.
 A channel resumes its own recent rotation using actual play history.
 
-### Play a song once per station day
+### Limit repeats by station day or by elapsed time
 
 Upgrade the worker, independent station process and public receiver together.
 After the upgrade set `one_play_per_day = true` in the external `[station]`
 table. Reload the configuration and check `radio_status.channel.one_play_per_day`.
 The default is false so existing stations can keep intentional repeats.
 
-The clock uses each channel's actual starts between local midnights in the
+For a rolling window, add `song_cooldown_hours = 48` to the same table.
+A song started Monday at 23:50 is eligible again Wednesday at 23:50
+in a fixed-offset timezone. Check `radio_status.channel.song_cooldown_hours`
+and the remaining choices. The value is a whole number of hours. Omitting
+it or using zero disables the rolling window. With both rules enabled, both
+must clear. Emergency selections always exclude at least the current day's
+songs. This does not change playlist dates.
+
+The calendar rule uses each channel's actual starts between local midnights in the
 station timezone. A queue entry or pending script also reserves its song.
 Cancellation before playback releases the reservation. A request cannot
 override the rule. Presenters can read `recently_played` in `radio_search`.

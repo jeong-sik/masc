@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import tzinfo
 from functools import lru_cache
 import hashlib
@@ -15,6 +15,7 @@ from pathlib import Path
 import stat
 
 from models import AIR_TICK_SECONDS, MAX_CONFIG_BYTES, identity, plain, read_private_file, token
+from song_rotation import used_in_rotation
 from station_breaks import Rotation
 
 # The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
@@ -70,6 +71,26 @@ class ListenerFallback:
     """A single verified choice for a scheduled song. Never choose by title."""
     excluded: frozenset[str] = frozenset()
     issued: tuple[str, str] | None = None
+    after_excerpt: frozenset[str] = frozenset()
+
+    @classmethod
+    def for_song(cls, store, station, reel, channel: str, now: float, reserved: set[str]) -> ListenerFallback:
+        def held(excerpt_since=None):
+            return used_in_rotation(store, station, reel, channel, now, reserved=reserved,
+                                    include_today=True, excerpt_since=excerpt_since).originals
+
+        normal = held()
+        hours = station.fallback_excerpt_cooldown_hours
+        if hours is None or hours >= station.song_cooldown_hours:
+            return cls(normal)
+        # Only an older station excerpt can move to the second choice.
+        # Signals, bookings, full recordings and today's plays still count.
+        shorter = replace(station, song_cooldown_hours=hours)
+        cutoff, _ = shorter.song_history_window(now, include_today=True)
+        if cutoff <= station.song_history_window(now, include_today=True)[0]:
+            return cls(normal)
+        required = held(cutoff)
+        return cls(required, after_excerpt=normal - required)
 
     def accepts(self, original: str, digest: str) -> bool:
         if self.issued is not None:
@@ -86,6 +107,13 @@ class MusicSlot:
     tz: tzinfo
     rotation: int | None = None
     fallback: ListenerFallback | None = None
+    # A clock tick alone must not invalidate a pending catalog scan.
+    as_of: float | None = field(default=None, compare=False)
+
+    def fits_credit(self, after: float | None) -> bool:
+        if not self.fallback or self.fallback.issued or self.as_of is None:
+            return True
+        return after is not None and self.as_of + after < self.end
 
 
 @dataclass(frozen=True)
@@ -166,7 +194,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
                     continue
             original = None
             if slot.fallback:
-                if after is None or manual:
+                if after is None or manual or not slot.fits_credit(after):
                     continue
                 original = token(row["key"])
                 if not slot.fallback.accepts(original, digest):
@@ -181,6 +209,8 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     if slot.rotation is None:
         first = int(identity("radio-interval", slot.id), 16) % len(eligible)
         eligible = eligible[first:] + eligible[:first]
+        if slot.fallback:
+            eligible.sort(key=lambda row: row[-1] in slot.fallback.after_excerpt)
     # A failed master must not give its neighbour an extra turn.
     playable = {}
     approval = hashlib.sha256(catalog).digest()
@@ -207,7 +237,11 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     if not playable or slot.rotation is None:
         return None
     offset = int(identity("radio-interval", slot.channel), 16)
-    selected = list(playable.values())[(offset + slot.rotation - 1) % len(playable)]
+    choices = list(playable.values())
+    if slot.fallback and slot.fallback.after_excerpt:
+        # A stale file or withdrawn approval cannot displace a playable second choice.
+        choices = [entry for entry in choices if entry.original not in slot.fallback.after_excerpt] or choices
+    selected = choices[(offset + slot.rotation - 1) % len(choices)]
     # The rest of the pool can take time to verify. Recheck the chosen
     # file and catalog with the streaming reader before publishing its URL.
     return selected if selected.read_slice(0, 0) is not None else None
@@ -221,12 +255,14 @@ class IntervalChecks:
         self._pending = {}
         self._refresh = {}
         self._is_current = {}
-        self._revalidated = set()
         self._choices: dict[str, tuple[Path, MusicSlot, Interval | None]] = {}
 
     def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
         current = self._choices.get(slot.channel)
-        return current[2] if current and current[:2] == (folder, slot) else None
+        if current and current[:2] == (folder, slot) and (choice := current[2]):
+            if slot.fits_credit(choice.music_after):
+                return choice
+        return None
 
     @staticmethod
     def _is_older_slot(current: MusicSlot, candidate: MusicSlot) -> bool:
@@ -243,17 +279,15 @@ class IntervalChecks:
         """Only the first, undecided scan can defer a provider."""
         key = folder, slot
         existing = self._choices.get(slot.channel)
-        return key in self._pending and (
+        return (folder, slot, self._choice(folder, slot)) in self._pending and (
             existing is None or existing[:2] != key or (slot.fallback is not None and existing[2] is not None)
         )
 
-    async def _scan(self, folder: Path, slot: MusicSlot):
+    async def _scan(self, folder: Path, slot: MusicSlot, choice: Interval | None):
         # Repeating an expensive full scan on the ready cue could miss
         # every subsequent snapshot too. Validate just this choice first.
-        choice = self._choice(folder, slot)
         if choice is not None:
             if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
-                self._revalidated.add(asyncio.current_task())
                 return choice
             if self._choice(folder, slot) is choice:
                 # The current file lost approval. Stop using it even if the
@@ -273,17 +307,18 @@ class IntervalChecks:
             del self._pending[key]
         notify = self._refresh.pop(task, None)
         is_current = self._is_current.pop(task, None)
-        revalidated = task in self._revalidated
-        self._revalidated.discard(task)
         if task.cancelled() or task.exception() is not None:
             return
-        folder, slot = key
+        folder, slot, checked = key
         item = task.result()
-        existing = self._choices.get(slot.channel)
-        if existing is not None and existing[:2] == key and existing[2] is item:
+        # A one-file fallback check can only withdraw its own pin in _scan.
+        # Its late success or failure must not replace a newer catalog result.
+        if checked is not None and (slot.fallback is not None or item is checked):
             return
-        # Never let a finished revalidation or stale slot evict a newer active pin.
-        if revalidated or (is_current is not None and not is_current()):
+        existing = self._choices.get(slot.channel)
+        if existing is not None and existing == (folder, slot, item):
+            return
+        if is_current is not None and not is_current():
             return
         # A stage cue may resume after a later-started song ends. Compare
         # slot order only when the caller cannot check the live schedule.
@@ -297,10 +332,17 @@ class IntervalChecks:
             notify()
 
     async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None) -> Interval | None:
-        key = folder, slot
+        choice = self._choice(folder, slot)
+        if refresh is None and choice and slot.fallback and choice.original in slot.fallback.after_excerpt:
+            # The range reader checks the file and approval. Priority must
+            # be confirmed after those bytes arrive, independently of polls.
+            return choice
+        # Share a file check only with readers of that exact approved file.
+        # None identifies a catalog scan.
+        key = folder, slot, choice
         task = self._pending.get(key)
         if task is None or task.done():
-            task = self._pending[key] = asyncio.create_task(self._scan(folder, slot))
+            task = self._pending[key] = asyncio.create_task(self._scan(*key))
             if is_current is not None:
                 self._is_current[task] = is_current
             task.add_done_callback(lambda done: self._finished(key, done))
@@ -309,13 +351,33 @@ class IntervalChecks:
         # Defer a cold scan to a ready cue. Once a fallback has been verified,
         # let its single-file recheck finish: restarting the same short timeout
         # on every poll would starve a new listener on a slower disk.
-        pinned = slot.fallback is not None and self._choice(folder, slot) is not None
+        pinned = slot.fallback is not None and choice is not None
         if refresh is not None and not pinned:
             await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
             if not task.done():
                 self._refresh.setdefault(task, refresh)
                 return None
-        return await asyncio.shield(task)
+        result = await asyncio.shield(task)
+        if pinned and refresh is not None:
+            # A media request can have replaced this provisional URL while
+            # the snapshot was still reading the first byte of the old file.
+            return self._choice(folder, slot)
+        return result
+
+    async def confirm_fallback(self, folder: Path, expected: Interval, current) -> MusicSlot | None:
+        """Resolve a provisional choice after the first range read, before issuing any bytes."""
+        async with self._lock:
+            # A studio booking may change while we scan. Give the replacement
+            # one scan of its own without holding the lock through repeated edits.
+            for _ in range(2):
+                slot = current()
+                if not slot or not slot.fallback or expected.original not in slot.fallback.after_excerpt:
+                    return slot
+                choice = await asyncio.to_thread(station_interval, folder, slot)
+                if current() == slot:
+                    self._choices[slot.channel] = folder, slot, choice
+                    return slot if choice == expected else None
+        return None
 
     async def close(self):
         self._refresh.clear()
@@ -324,7 +386,6 @@ class IntervalChecks:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        self._revalidated.clear()
         self._choices.clear()
 
 

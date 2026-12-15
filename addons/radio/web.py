@@ -50,7 +50,7 @@ from models import (
     video_id,
 )
 from search import TrackSearcher
-from song_rotation import expand, used_in_rotation
+from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
@@ -624,8 +624,8 @@ def build_app(
                 if issued[0] in expand(store, st, booked, set()).originals:
                     return slot
                 return replace(slot, fallback=ListenerFallback(issued=issued))
-            used = used_in_rotation(store, st, air.breaks, channel, now, reserved=reserved, include_today=True)
-            return replace(slot, fallback=ListenerFallback(used.originals))
+            fallback = ListenerFallback.for_song(store, st, air.breaks, channel, now, reserved)
+            return replace(slot, fallback=fallback, as_of=now)
         return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())
 
     def active_music():
@@ -713,7 +713,8 @@ def build_app(
             interval = await selected_interval(window, snapshot=True)
             # The slot or its authority can change during the disk read.
             payload, current = await snapshot(cid)
-            if current and (replacement := music_slot(cid, current)) != window:
+            if current and ((replacement := music_slot(cid, current)) != window
+                            or (interval and not replacement.fits_credit(interval.music_after))):
                 # A different receiver can already have pinned this song.
                 # Give the replacement its own check and readiness cue.
                 window = replacement
@@ -734,7 +735,8 @@ def build_app(
                     if live_slot.fallback is not None:
                         # Old players loop announced intervals. This mode needs
                         # a receiver that can stop at the first end of file.
-                        if live_slot != window or checks.checking(config.data_dir, live_slot):
+                        if (live_slot != window or checks.checking(config.data_dir, live_slot)
+                                or (interval and not live_slot.fits_credit(interval.music_after))):
                             current["station_fallback_pending"] = True
                         else:
                             current["station_fallback"] = interval.public() if interval else None
@@ -894,9 +896,10 @@ def build_app(
                 data = await asyncio.to_thread(read_slice, first, last)
                 if data is None or len(data) != last - first + 1 or not authorized():
                     return None
-                if on_first_read and request.method == "GET" and first == start and not on_first_read():
-                    return None
-                return data
+            # Never hold a streaming permit during a listener catalog scan.
+            if on_first_read and request.method == "GET" and first == start and not await on_first_read():
+                return None
+            return data
 
         range_hdr = request.headers.get("Range")
         if range_hdr:
@@ -1017,23 +1020,31 @@ def build_app(
                 continue
             def current():
                 if not permits_interval(window):
-                    return False
+                    return None
                 for slot, _ in active_music():
                     if slot == window:
-                        return True
+                        return slot
                     # Another listener may have pinned this master or the
                     # studio may have reserved a different recording mid-read.
                     if (window.fallback and slot.fallback and replace(slot, fallback=window.fallback) == window
                             and slot.fallback.accepts(interval.original, interval.digest)):
-                        return True
-                return False
+                        return slot
+                return None
 
-            def issue():
+            async def issue():
+                checked = current()
+                if not checked:
+                    return False
+                if interval.original in checked.fallback.after_excerpt:
+                    checked = await checks.confirm_fallback(config.data_dir, interval, current)
                 with store.transaction():
-                    if not current():
+                    latest = current()
+                    if not latest:
                         return False
                     previous = store.listener_interval(window.id)
                     if previous and previous != (interval.original, interval.digest):
+                        return False
+                    if not previous and latest != checked:
                         return False
                     now = float(air.clock())
                     if now + interval.music_after >= window.end:

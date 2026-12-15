@@ -32,6 +32,11 @@ RECORDINGS += f'[recordings.local_sha256]\n"{LOCAL}" = "{hashlib.sha256(b"local-
 
 
 class RecordingTests(unittest.TestCase):
+    def test_fallback_excerpt_hours_require_a_nonnegative_integer(self):
+        for value in (True, -1, 0.5, "12"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "fallback_excerpt_cooldown_hours"):
+                StationConfig._parse_station_doc({"station": {"fallback_excerpt_cooldown_hours": value}})
+
     def test_unavailable_embeds_must_be_video_ids(self):
         for values in ("ABCDEFGHIJK", ["/watch?v=ABCDEFGHIJK"], [None], ["abc"], ["apple:112244"]):
             with self.subTest(values=values), self.assertRaises(ValueError):
@@ -344,6 +349,247 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertIsNone((await self.on_air())["station_fallback"])
         self.assertIsNone(self.store.listener_interval(self.seg["id"]))
 
+    def excerpt(self, onset, *, signal=False):
+        started = onset if signal else onset - 4
+        clip = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=12,
+                                          audio_file="air-edit.mp3", now=started)
+        item = self.store.start_segment(clip["id"], started)
+        self.store.record_station_play(item, "signal" if signal else "original", None, None,
+                                       original_sha256=self.source)
+        if not signal:
+            self.store.record_interlude(item["id"], onset)
+        self.store.finish_segment(item["id"], now=started + 12)
+
+    def fallback_hours(self, hours=None):
+        rules = "song_cooldown_hours = 30"
+        if hours is not None:
+            rules += f"\nfallback_excerpt_cooldown_hours = {hours}"
+        self.config_file.write_text(self.config_file.read_text().replace("one_play_per_day = true", rules))
+        self.live.reload_strict()
+
+    async def test_only_listener_fallback_may_revisit_an_older_excerpt_at_its_first_note_deadline(self):
+        self.selective()
+        self.excerpt(self.now - 18 * 3600 + 1)
+        self.reserve()
+        config = self.config_file.read_text()
+        self.fallback_hours()
+        self.assertIsNone((await self.on_air())["station_fallback"])
+        self.config_file.write_text(config)
+        self.fallback_hours(18)
+        self.assertIsNone((await self.on_air())["station_fallback"])
+        self.now += 1
+        fallback = (await self.on_air())["station_fallback"]
+        self.assertIsNotNone(fallback)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        rotation = used_in_rotation(self.store, self.live.station, None, "main", self.now, include_today=True)
+        self.assertIn(self.source, rotation.originals)
+        self.assertIn("vault:" + self.source, rotation.catalog)
+        self.assertEqual(await (await self.client.get(fallback["audio_url"])).read(), self.body)
+        self.assertEqual(self.store.listener_interval(self.seg["id"]), (self.source, self.digest))
+        self.store.finish_segment(self.seg["id"], now=self.now + 190)
+        self.now += 24 * 3600
+        self.reserve(self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id="ZYXWVUTSRQP",
+                                                 duration=190, now=self.now))
+        self.assertIsNone((await self.on_air())["station_fallback"])
+
+    async def test_shorter_fallback_rest_never_reuses_todays_excerpt_even_without_daily_song_limits(self):
+        self.selective()
+        self.fallback_hours(0)
+        self.excerpt(self.now - 2 * 3600)
+        self.reserve()
+        self.assertIsNone((await self.on_air())["station_fallback"])
+
+    async def test_a_signal_keeps_its_normal_rest_even_when_an_excerpt_is_eligible(self):
+        self.selective()
+        self.fallback_hours(12)
+        self.excerpt(self.now - 21 * 3600)
+        self.excerpt(self.now - 19 * 3600, signal=True)
+        self.reserve()
+        self.assertIsNone((await self.on_air())["station_fallback"])
+
+    async def test_full_track_keeps_its_rest_after_a_short_station_edit(self):
+        self.selective()
+        self.fallback_hours(12)
+        self.excerpt(self.now - 21 * 3600)
+        started = self.now - 19 * 3600
+        track = "vault:" + self.source
+        self.store.upsert_track(track_id=track, source=TrackSource.VAULT, artist="하늘", title="첫눈", seconds=20)
+        song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=track, duration=20, now=started)
+        self.store.start_segment(song["id"], started)
+        self.store.finish_segment(song["id"], now=started + 20)
+        self.reserve()
+        self.assertIsNone((await self.on_air())["station_fallback"])
+
+    def two_fallbacks(self):
+        self.selective()
+        self.fallback_hours(12)
+        self.excerpt(self.now - 18 * 3600)
+        self.reserve()
+        audio = b"X" * len(self.body)
+        second = dict(self.approved, key="e" * 64, digest=hashlib.sha256(audio).hexdigest(), title="가을", music_after=10)
+        file = master_path(self.folder, second["digest"], True)
+        file.write_bytes(audio)
+        file.chmod(0o600)
+        self.catalog.write_text(json.dumps([self.approved, second]))
+        return second, file
+
+    async def test_fresh_approved_listener_master_precedes_an_eligible_old_excerpt(self):
+        second, file = self.two_fallbacks()
+        for index, rows in enumerate(([self.approved, second], [second, self.approved])):
+            self.catalog.write_text(json.dumps(rows))
+            if index:
+                # Changing the approval file withdraws the first URL before a rescan.
+                self.assertIsNone((await self.on_air()).get("station_fallback"))
+            self.assertEqual((await self.on_air())["station_fallback"]["title"], second["title"])
+        file.write_bytes(b"unavailable")
+        self.assertIsNone((await self.on_air()).get("station_fallback"))
+        old = (await self.on_air())["station_fallback"]
+        self.assertEqual(old["title"], self.approved["title"])
+        track = "vault:" + self.source
+        self.store.upsert_track(track_id=track, source=TrackSource.VAULT, artist="하늘", title="첫눈", seconds=20)
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=track, duration=20, now=self.now)
+        self.assertEqual((await self.client.get(old["audio_url"])).status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+
+    async def test_late_listener_gets_a_fitting_credit_before_issue_then_keeps_the_range(self):
+        fresh, _ = self.two_fallbacks()
+        first = (await self.on_air())["station_fallback"]
+        self.assertEqual(first["title"], fresh["title"])
+        self.now += 180  # Ten seconds left, exactly the length of the first introduction.
+        alt = (await self.on_air())["station_fallback"]
+        self.assertEqual(alt["title"], self.approved["title"])
+        self.assertEqual((await self.client.get(first["audio_url"])).status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        url = alt["audio_url"]
+        self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-127"})).status, 206)
+        self.now += 7
+        self.assertEqual((await self.on_air())["station_fallback"], alt)
+        self.assertEqual((await self.client.get(url, headers={"Range": "bytes=128-255"})).status, 206)
+
+    async def test_recovered_fresh_recording_wins_before_first_listener_get(self):
+        fresh, file = self.two_fallbacks()
+        source = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        old = (await self.on_air())["station_fallback"]
+        self.assertEqual(old["title"], self.approved["title"])
+        file.write_bytes(source)
+        self.assertEqual((await self.client.get(old["audio_url"])).status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_a_slow_second_choice_get_does_not_hold_the_scheduled_song_snapshot(self):
+        import threading
+        fresh, file = self.two_fallbacks()
+        source = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        alt = (await self.on_air())["station_fallback"]
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+
+        def rescan(*args):
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(5):
+                raise TimeoutError("Catalog did not resume")
+            return station_interval(*args)
+
+        with patch("listening.station_interval", rescan):
+            task = asyncio.create_task(self.client.get(alt["audio_url"]))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                snap = await asyncio.wait_for(self.on_air(), timeout=2)
+                self.assertEqual(snap["track"]["id"], SONG)
+                self.assertEqual(snap["station_fallback"], alt)
+                file.write_bytes(source)
+            finally:
+                release.set()
+                result = await task
+        self.assertEqual(result.status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_a_slow_snapshot_cannot_authorize_an_old_choice_or_restore_its_url(self):
+        await self.slow_second_choice_snapshot(readable=True)
+
+    async def test_a_failed_old_file_check_cannot_evict_a_recovered_choice(self):
+        await self.slow_second_choice_snapshot(readable=False)
+
+    async def slow_second_choice_snapshot(self, *, readable):
+        import threading
+        from listening import Interval
+        fresh, file = self.two_fallbacks()
+        source = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        alt = (await self.on_air())["station_fallback"]
+        read = Interval.read_slice
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+
+        def delayed(item, start, end):
+            if item.original == self.source and end == 0:
+                loop.call_soon_threadsafe(entered.set)
+                if not release.wait(5):
+                    raise TimeoutError("Snapshot did not resume")
+                if not readable:
+                    return None
+            return read(item, start, end)
+
+        with patch.object(Interval, "read_slice", delayed):
+            pending = asyncio.create_task(self.on_air())
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                file.write_bytes(source)
+                response = await asyncio.wait_for(self.client.get(alt["audio_url"]), timeout=2)
+                self.assertEqual(response.status, 404)
+                # The earlier snapshot still holds the old file. New callers
+                # must use the fresh choice without joining that read.
+                retry = await asyncio.wait_for(self.client.get(alt["audio_url"]), timeout=2)
+                self.assertEqual(retry.status, 404)
+                newer = await asyncio.wait_for(self.on_air(), timeout=2)
+                self.assertEqual(newer["station_fallback"]["title"], fresh["title"])
+            finally:
+                release.set()
+                pending_result = await pending
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual(pending_result["station_fallback"]["title"], fresh["title"])
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_releasing_a_fresh_master_during_the_first_read_resets_the_second_choice(self):
+        fresh, _ = self.two_fallbacks()
+        tid = "vault:" + fresh["key"]
+        self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="나무", title=fresh["title"], seconds=20)
+        booked = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
+        alt = (await self.on_air())["station_fallback"]
+        self.assertEqual(alt["title"], self.approved["title"])
+        result = await self.change_during_range(
+            alt["audio_url"], lambda: self.store.finish_segment(booked["id"], SegmentStatus.CANCELLED, self.now))
+        self.assertEqual(result.status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_fresh_file_restored_during_the_first_bytes_wins_before_issue(self):
+        fresh, file = self.two_fallbacks()
+        good = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        alt = (await self.on_air())["station_fallback"]
+        self.assertEqual(alt["title"], self.approved["title"])
+        result = await self.change_during_range(alt["audio_url"], lambda: file.write_bytes(good))
+        self.assertEqual(result.status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_cancelling_an_unrelated_booking_does_not_revoke_the_only_playable_choice(self):
+        _, file = self.two_fallbacks()
+        file.write_bytes(b"unavailable")
+        other = "vault:" + "d" * 64
+        self.store.upsert_track(track_id=other, source=TrackSource.VAULT, artist="나무", title="여름", seconds=20)
+        booked = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=other, duration=20, now=self.now)
+        alt = (await self.on_air())["station_fallback"]
+        result = await self.change_during_range(
+            alt["audio_url"], lambda: self.store.finish_segment(booked["id"], SegmentStatus.CANCELLED, self.now))
+        self.assertEqual(result.status, 206)
+        self.assertEqual(await result.read(), self.body[:128])
+        self.assertEqual(self.store.listener_interval(self.seg["id"]), (self.source, self.digest))
+
     async def test_listener_fallback_keeps_the_same_master_out_of_both_days_during_a_midnight_notice(self):
         self.selective()
         _, midnight = self.live.station.broadcast_day(self.now)
@@ -524,12 +770,9 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
             finally:
                 release.set()
 
-    async def during_fallback_get(self, *, same):
+    async def change_during_range(self, url, change):
         import threading
         from listening import Interval
-        self.selective()
-        self.reserve()
-        url = (await self.on_air())["station_fallback"]["audio_url"]
         read = Interval.read_slice
         loop = asyncio.get_running_loop()
         entered = asyncio.Event()
@@ -546,13 +789,23 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
             task = asyncio.create_task(self.client.get(url, headers={"Range": "bytes=0-127"}))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=5)
-                source = self.source if same else "d" * 64
-                tid = f"vault:{source}"
-                self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="하늘", title="비", seconds=20)
-                self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
+                change()
             finally:
                 release.set()
             return await task
+
+    async def during_fallback_get(self, *, same):
+        self.selective()
+        self.reserve()
+        url = (await self.on_air())["station_fallback"]["audio_url"]
+
+        def book():
+            source = self.source if same else "d" * 64
+            tid = f"vault:{source}"
+            self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="하늘", title="비", seconds=20)
+            self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
+
+        return await self.change_during_range(url, book)
 
     async def test_listener_fallback_unrelated_booking_does_not_break_the_first_read(self):
         r = await self.during_fallback_get(same=False)

@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS station_plays (
     original_sha256 TEXT,
     UNIQUE(channel, slot)
 );
+CREATE INDEX IF NOT EXISTS idx_station_signal ON station_plays(channel, segment_id) WHERE category='signal';
 
 CREATE TABLE IF NOT EXISTS interludes (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
@@ -920,7 +921,7 @@ class RadioStore:
         # Reserve from delivery through the end of the announcement, including
         # both station days if the first music crosses local midnight.
         return {row[0] for row in self.db.execute(
-            """SELECT l.original_sha256 FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
+            """SELECT l.original_sha256 FROM listener_intervals l CROSS JOIN segments s ON s.id=l.segment_id
                WHERE l.music_at>=? AND l.issued_at<? AND s.channel=?""", (since, until, channel),
         )}
 
@@ -2172,25 +2173,29 @@ class RadioStore:
                SELECT l.music_at FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
                WHERE s.channel=? AND l.music_at>=? AND l.music_at<?
                UNION
-               SELECT s.started_at FROM segments s JOIN station_plays p ON p.segment_id=s.id
-               WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
+               SELECT s.started_at FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
+               WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
                  AND p.category='signal'
                ORDER BY 1""", (channel, since, until) * 4,
         )]
 
-    def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
+    def station_music_since(self, channel: str, since: float, until: float, now: float, *,
+                            excerpt_since: float | None = None) -> list[tuple[str, str | None]]:
+        # Start from the music indexes. A long-running station has many more
+        # notices and voice segments than excerpts in either rotation window.
         rows = self.db.execute(
-            """SELECT DISTINCT s.audio_file, p.original_sha256 FROM interludes i
-               JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
+            """SELECT s.audio_file, p.original_sha256 FROM interludes i
+               CROSS JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
                WHERE i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at AND s.channel=?
                  AND (s.status!='playing' OR i.music_at<=? OR s.id=(
                      SELECT json_extract(value,'$[0]') FROM meta WHERE key=?))
                  AND p.category='original' AND s.started_at IS NOT NULL
                UNION
-               SELECT s.audio_file, p.original_sha256 FROM segments s JOIN station_plays p ON p.segment_id=s.id
-               WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
+               SELECT s.audio_file, p.original_sha256 FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
+               WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
                  AND p.category='signal'""",
-            (since, until, channel, now, f"heard_song:{channel}", channel, since, until),
+            (since if excerpt_since is None else excerpt_since, until, channel, now,
+             f"heard_song:{channel}", channel, since, until),
         )
         return [(r[0], r[1]) for r in rows]
 

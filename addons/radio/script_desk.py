@@ -555,6 +555,8 @@ class ScriptDesk:
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 if before_revision is None and row["state"] in (State.REVIEW, State.CHANGES):
+                    if station.station_music == "on_failure" and not copy.get("request_id"):
+                        detail["allow_station_music"] = copy.get("allow_station_music") is True
                     detail["airplay"] = airplay.selections(
                         self.store, station, row["channel"], float(self.air.clock()), [song], review=True,
                     )[song["id"]]

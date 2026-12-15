@@ -56,8 +56,15 @@ type keeper_path_rest = {
   release_basis <json name="releaseBasis"> : string nullable;
 }
 
+type json <ocaml module="Yojson.Safe" t="t"> = abstract
+
+type streak_count = json wrap <ocaml t="int"
+  wrap="(function `Int i -> i | _ ->
+    raise (Atdgen_runtime.Oj_run.Error \"turnFailureStreak.count must be a JSON integer\"))"
+  unwrap="(fun i -> `Int i)">
+
 type keeper_turn_failure_streak = {
-  streak_count <json name="count"> : int;
+  streak_count <json name="count"> : streak_count;
   streak_since <json name="since"> : float nullable;
 }
 

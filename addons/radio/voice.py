@@ -845,6 +845,9 @@ class VoiceSynthesizer:
                 if self.dialogue_model in (DialogueModel.FLASH, DialogueModel.TURBO):
                     # Pin both synthesis and the cache key to a single voices.json snapshot.
                     selected_id = self._voice_id_for(speaker)
+                    # Recheck the turn after resolving the mapping on this worker.
+                    # An operator edit can land between admission and this lookup.
+                    yield None
                     alias = (alias, selected_id)
                 key = identity("radio-speaker-plan", self.supertonic_voice, alias,
                                self.route.version if self.route else None, key)
@@ -988,6 +991,14 @@ class DialogueVoices:
                 )
             routes.append(self.clients[key])
         return tuple(routes)
+
+    def mapped_voices(self, speaker: str, profile: SpeechProfile | None,
+                      timing: SpeechTiming) -> tuple[str | None, ...]:
+        """Resolve only the mappings used by this turn's explicit provider chain."""
+        if not profile or not profile.models:
+            return ()
+        return tuple(client._voice_id_for(speaker) for client in self._routes(speaker, profile, timing)
+                     if client.dialogue_model in (DialogueModel.FLASH, DialogueModel.TURBO))
 
     async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
                          timing: SpeechTiming = SpeechTiming.NORMAL,

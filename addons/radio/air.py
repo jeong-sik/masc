@@ -2550,9 +2550,19 @@ class AirEngine:
         """Check the speaker's plan even if it was absent when the default provider started."""
         original = station.speech.get(speaker)
 
+        def selected_voices():
+            if isinstance(renderer, DialogueVoices):
+                return renderer.mapped_voices(speaker, original, timing or SpeechTiming.NORMAL)
+            return ()
+
+        # A voice alias can be remapped without touching the speaker's TOML table.
+        selected = selected_voices()
+
         def same_plan():
-            return (not self._shutting_down and self.config.station.speech.get(speaker) == original
-                    and not self.config.last_error)
+            current = self.config.station
+            return (not self._shutting_down and not self.config.last_error
+                    and current.language == station.language and current.speech.get(speaker) == original
+                    and selected_voices() == selected)
 
         def current():
             return same_plan() and eligible()

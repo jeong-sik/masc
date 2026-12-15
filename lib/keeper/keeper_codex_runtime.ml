@@ -1107,6 +1107,12 @@ let failed_before_turn_start = function
      the client died during initialize, account/read or thread/start, before
      any complete turn/start frame was written (#59302). *)
   | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ } -> true
+  (* A protocol or RPC failure is only pre-turn when the caller has not
+     written turn/start yet; the fence at the call site ([turn_start_written])
+     is what proves nothing was sent. The same failure after turn/start stays
+     dispatched because that fence fails. *)
+  | Runtime_codex_app_server.Protocol_error _
+  | Runtime_codex_app_server.Rpc_error _ -> true
   | Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }
   | Runtime_codex_app_server.Process_exited { turn_accepted = true; _ }
   | Runtime_codex_app_server.Turn_input_write_failed _
@@ -1114,8 +1120,6 @@ let failed_before_turn_start = function
   | Runtime_codex_app_server.Account_read_failed _
   | Runtime_codex_app_server.Invalid_config _
   | Runtime_codex_app_server.Spawn_refused _
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Rpc_error _
   | Runtime_codex_app_server.Subscription_required _
   | Runtime_codex_app_server.Unsupported_server_request _
   | Runtime_codex_app_server.Context_window_exceeded _
@@ -2011,6 +2015,11 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
           account/read and the first thread request will be reverted here
           too, so a PR adding one must read this arm alongside it. *)
        observe_failed_dispatch ~observe_transport_uncertain error;
+       (* No thread request was transmitted, so no turn/start can have been
+          written: signal the same never-sent witness the turn-start fence
+          records for a setup refusal, or the attempt still reads as
+          dispatched even though the session was reverted as pre-dispatch. *)
+       if not !turn_start_written then on_input_never_sent ();
        if Runtime_codex_app_server.refused_for_spent_usage error
        then
          read_usage_after_quota_refusal

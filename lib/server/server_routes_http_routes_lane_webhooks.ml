@@ -28,6 +28,9 @@ let receive request reqd =
           | Ok (Ingress.Event_retained {event_id;acceptance}) ->
               let status = match acceptance with Lane_webhook_ingress_store.Retained -> "retained" | Already_retained -> "already_retained" in
               reply request reqd `Accepted (`Assoc ["event_id",`String event_id;"state",`String status])
+          | Ok (Ingress.Slack_acknowledged _ | Ingress.Slack_ssl_check) ->
+              H.Response.bytes ~status:`OK ~content_type:"text/plain; charset=utf-8"
+                ~headers:["cache-control","no-store"] "" reqd
           | Ok (Ingress.Challenge_response challenge_json) ->
               reply request reqd `OK challenge_json
           | Error Ingress.Binding_not_found -> failure request reqd `Not_found "webhook binding unavailable"
@@ -46,6 +49,8 @@ let read state _caller request reqd =
   let read_event event_id raw =
     let event_id = Uri.pct_decode event_id in
     match Lane_webhook_ingress_store.authorized_body ~config ~operator ~can_read_keeper ~event_id with
+    | Ok (Some (row,body)) when raw && Lane_webhook_wire.slack_form ~protocol:row.origin.protocol ~body ->
+        failure request reqd `Not_found "use decoded Slack receipt"
     | Ok (Some (_,body)) when raw -> H.Response.bytes ~content_type:"application/json"
         ~headers:["cache-control","no-store";"x-content-type-options","nosniff"] body reqd
     | Ok (Some (row,body)) ->

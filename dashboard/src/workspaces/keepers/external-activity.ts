@@ -162,6 +162,7 @@ export async function fetchWebhookReceipt(
     if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') return null
     throw new Error(result.error.message || '수신 영수증을 불러오지 못했습니다.')
   }
+  if (result.value.eventId !== receiptId) throw new Error('요청한 수신 기록과 응답이 일치하지 않습니다.')
   return result.value
 }
 

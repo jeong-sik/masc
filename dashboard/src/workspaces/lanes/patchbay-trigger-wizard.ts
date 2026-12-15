@@ -98,7 +98,7 @@ import {
   type WebhookTunnelStatus,
 } from '../runtime/addon-webhooks'
 import { fetchWebhookReceipt, type WebhookReceiptEvidence } from '../keepers/external-activity'
-import { formatPayloadPreview } from './patchbay-trigger-logs'
+import { formatPayloadPreview, WebhookOutput } from '../keepers/connector-webhook-output'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
@@ -1770,8 +1770,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         keyError,
         wireOutcome,
       })
-      if (keyProvisioned && isUrlTokenOutbound(params.direction, params.protocol)) {
-        // Host approval key is never needed on Step 3 for URL-token outbound webhooks; clear immediately.
+      if (keyProvisioned && (providerKeyPending || isUrlTokenOutbound(params.direction, params.protocol))) {
+        // Provider setup and automatic registration only use the host copy.
+        // Keep a failed write available for the explicit retry action.
         clearTransientFields()
       }
 
@@ -1940,6 +1941,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setEphemeralSecret(trimmed)
+      setFillSecretInCmd(false)
       setSecretProvided(true)
       setReplaceSecretInput('')
       setReplaceSecretVisible(false)
@@ -2040,11 +2042,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         : await provisionInstallationWebhookKey(req)
       if (!stillActive()) return
       if (res.ok) {
-        if (isUrlTokenOutbound(completion.direction, completion.protocol)) {
+        if (completion.providerKeyPending || isUrlTokenOutbound(completion.direction, completion.protocol)) {
           clearTransientFields()
         }
         setCompletion((cur) => cur === null ? null : { ...cur, keyProvisioned: true, keyCanRetry: false, keyError: null })
-        pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
+        if (completion.providerKeyPending) {
+          pushShellToast('임시 키를 저장했습니다. 서비스에서 발급한 키를 등록하세요.', 'info')
+        } else {
+          pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
+        }
         onRefreshAllRef.current()
       } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
         const fatal = res.error.status === 403 || res.error.status === 409 || res.error.kind === 'conflict_cas'
@@ -2396,7 +2402,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                     ? `@${target.name}`
                     : target.kind === 'group'
                       ? (selectedGroup ? groupLabel(selectedGroup) : target.id)
-                      : '잭만 생성'
+                      : null
+                  const quickLabel = quickTargetLabel ? `${action} (${quickTargetLabel})` : '수신 주소 만들기'
                   return html`
                     <div key=${choice.id} className="pb-wiz-card-shell">
                       <button
@@ -2419,14 +2426,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                             type="button"
                             className="pb-btn pb-btn--sm pb-btn--primary pb-wiz-quick-btn"
                             data-testid=${`pb-wiz-quick-${choice.id}`}
-                            aria-label=${`${choice.shortLabel} ${action} (${quickTargetLabel})`}
+                            aria-label=${`${choice.shortLabel} ${quickLabel}`}
                             disabled=${pendingPatch || missingTarget || busyStage !== null || waitingForInventory}
                             onClick=${() => void handleQuickConnect(choice)}
                           >
                             <${Zap} size=${13} aria-hidden="true" />
                             ${isQuickBusy
                               ? busyStage
-                              : `${action} (${quickTargetLabel})`}
+                              : quickLabel}
                           </button>
                         </div>
                       `}
@@ -2985,7 +2992,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   // ── Step 3: Done + Instant Test + 1-Time Copyable Command & Checklist ───────
   if (completion === null) return null
 
-  const cleanEphemeralSecret = ephemeralSecret.trim()
+  const cleanEphemeralSecret = completion.providerKeyPending ? '' : ephemeralSecret.trim()
   const rawEndpointUrl = completion.endpointPath !== null ? fullEndpointUrl(completion.endpointPath) : null
   const activePublicOrigin =
     completion.choice.source === 'webhook' && completion.direction === 'inbound'
@@ -3122,7 +3129,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         <div className="pb-wiz-status-banner" data-tone="warn" role="alert">
           <span>서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
           <div className="pb-wiz-key-btns">
-            ${completion.keyCanRetry && cleanEphemeralSecret !== '' && html`
+            ${completion.keyCanRetry && ephemeralSecret.trim() !== '' && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--primary"
@@ -3230,7 +3237,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 <${Copy} size=${12} aria-hidden="true" /> JSON 복사
               </button>
             </div>
-            <pre className="pb-receipt-pre"><code>${preview}</code></pre>
+            <${WebhookOutput} evidence=${pokeEvidence} preview=${preview} className="pb-receipt-pre" />
           </div>
         `
       })()}
@@ -3633,7 +3640,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <span className="pb-wiz-label">
               ${cleanEphemeralSecret !== ''
                 ? '서명 키 · 이 화면을 닫으면 다시 볼 수 없습니다'
-                : '서명 시크릿 관리'}
+                : completion.providerKeyPending ? '서비스에서 발급한 서명 키' : '서명 키 관리'}
             </span>
             <div className="pb-wiz-key-btns">
               ${cleanEphemeralSecret !== '' && html`
@@ -3669,7 +3676,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   }}
                 >
                   <${KeyRound} size=${13} aria-hidden="true" />
-                  ${replaceSecretOpen ? '교체 닫기' : '외부 시크릿으로 교체'}
+                  ${replaceSecretOpen ? '교체 닫기' : '서명 키 변경'}
                 </button>
               `}
             </div>
@@ -3682,7 +3689,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             >
               <span className="pb-wiz-hint">
                 ${needsWebhookKey(WEBHOOK_PROTOCOL_INFO[completion.protocol].keyMode, customSender)
-                  ? '외부 서비스에 위 수신 URL을 등록한 뒤 발급된 Signing Secret을 아래에 붙여 넣으면 즉시 덮어씁니다.'
+                  ? '서비스의 Signing Secret을 붙여 넣고 저장하세요. 기존 키를 대체합니다.'
                   : '외부 서비스에 이미 설정된 시크릿을 쓰려면 아래에 붙여 넣어 바로 교체하세요.'}
               </span>
               <div className="pb-wiz-tunnel-row">
@@ -3714,7 +3721,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   className="pb-btn pb-btn--sm pb-btn--primary"
                   data-testid="pb-wiz-replace-secret-submit"
                   disabled=${bindingWriteBusy || replaceSecretInput.trim() === ''}
-                >${replaceSecretBusy ? '교체 중...' : '시크릿 교체'}</button>
+                >${replaceSecretBusy ? '교체 중...' : '키 저장'}</button>
               </div>
               ${replaceSecretError !== null && html`
                 <div className="ap-error" role="alert" data-testid="pb-wiz-replace-secret-error">${replaceSecretError}</div>

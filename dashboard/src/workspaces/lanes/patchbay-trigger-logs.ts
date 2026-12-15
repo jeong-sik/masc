@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { formatPayloadPreview, WebhookOutput } from '../keepers/connector-webhook-output'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { Copy, FileJson, Sparkles } from 'lucide-react'
@@ -29,7 +30,6 @@ export type WebhookActivityRow = Extract<Receipt, { readonly service: 'webhook' 
 
 export type TriggerLogFilter = 'all' | 'inbound' | 'outbound' | 'errors'
 
-const MAX_PREVIEW_CHARS = 32_768
 const MAX_INITIAL_EMPTY_PAGES = 3
 const EXTERNAL_ACTIVITY_PATH = '/api/v1/external-activity'
 
@@ -104,19 +104,6 @@ function formatLogTimestamp(tsSeconds: number): { readonly display: string; read
     display: LOG_TIME_FORMATTER !== null ? LOG_TIME_FORMATTER.format(date) : date.toISOString(),
     iso: date.toISOString(),
   }
-}
-
-export function formatPayloadPreview(payload: unknown): { readonly preview: string; readonly full: string } {
-  let full: string
-  try {
-    full = JSON.stringify(payload, null, 2) ?? String(payload)
-  } catch {
-    full = String(payload)
-  }
-  const preview = full.length > MAX_PREVIEW_CHARS
-    ? `${full.slice(0, MAX_PREVIEW_CHARS)}\n… (표시 길이 제한으로 생략됨 — 전체 내용은 복사 버튼을 이용하세요)`
-    : full
-  return { preview, full }
 }
 
 async function copyText(label: string, text: string): Promise<void> {
@@ -531,7 +518,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                           <${Copy} size=${12} aria-hidden="true" /> JSON 복사
                         </button>
                       </div>
-                      <pre className="pb-receipt-pre"><code>${preview}</code></pre>
+                      <${WebhookOutput} evidence=${ev} preview=${preview} className="pb-receipt-pre" />
                     </div>
                   `
                 })()}

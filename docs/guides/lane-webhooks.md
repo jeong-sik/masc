@@ -196,7 +196,8 @@ gets one row in its queue, however many times the sender retries.
 That row names the event ID. The Keeper passes it as `webhook_event_id` to
 `masc_lane_evidence`. Authenticated HTTP readers can use
 `GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
-decoded payload. Append `/body` for the original signed bytes. Access follows
+decoded payload. Append `/body` for the original signed JSON bytes. Slack
+form receipts withhold their raw bytes, as described below. Access follows
 the installation or personal owner and the concrete wired recipients.
 
 ### Act on a delivery as its recipient
@@ -281,6 +282,34 @@ key. The adapter accepts one trailing newline in a key file. It verifies
 `svix-id`, `svix-timestamp` and `svix-signature` are also accepted as a complete
 set. Send one set per request. Outbound deliveries use the standard names.
 [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+
+## Slack commands and actions
+
+Choose Slack and switch to inbound. Supply the app's Signing Secret and
+a timestamp tolerance. Use the same public HTTPS address for the features
+enabled in the Slack app.
+
+| Slack setting | Request | Successful response |
+| --- | --- | --- |
+| Event Subscriptions | JSON URL verification | HTTP 200 with the challenge |
+| Event Subscriptions | JSON event callback | HTTP 202 with a receipt |
+| Public command URL check | Signed form with `ssl_check=1` | Empty HTTP 200 without an event |
+| [Slash Commands](https://docs.slack.dev/interactivity/implementing-slash-commands/) | Form with `command` and optional `text` | Empty HTTP 200 after retention |
+| [Interactivity & Shortcuts](https://docs.slack.dev/interactivity/handling-user-interaction/) | Form with a JSON `payload` for `block_actions`, `interactive_message`, `shortcut` or `message_action` | Empty HTTP 200 after retention |
+
+Slack signs the exact form bytes with the request timestamp. Keep the
+`application/x-www-form-urlencoded` content type when forwarding them. A
+duplicate field or mixed command and interaction is rejected. The journal
+keeps the authenticated bytes. The evidence endpoint and Keeper tools
+expose selected command, actor, team, channel and action fields. They omit
+one-use trigger IDs, callback URLs and service credentials. An explicit null
+selection or empty selection list records a deselection. Access to
+`/body` is disabled for Slack forms. Keep command text and action values
+free of secrets.
+
+Acknowledgement does not send a channel message or open a modal. Send a
+reply through a separate connection if needed. The public route must be
+fast enough for Slack's three-second acknowledgement window.
 
 ## Connecting a service
 

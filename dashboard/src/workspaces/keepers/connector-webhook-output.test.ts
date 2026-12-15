@@ -1,0 +1,86 @@
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { html } from '../../lib/html'
+import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
+
+const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload })
+
+function show(payload: unknown) {
+  return render(html`<${WebhookOutput} evidence=${slack(payload)}
+    preview=${formatPayloadPreview(payload).preview} className="ct-receipt-json" />`)
+}
+
+afterEach(cleanup)
+
+describe('verified webhook receipt presentations', () => {
+  it('keeps distinct slash command, actor and workspace identities with the original decoded JSON', () => {
+    const payload = { type: 'slash_command', command: '/status', text: 'a+b & c,d', team_id: 'T1',
+      team_domain: 'studio', channel_id: 'C1', user_name: 'Ada', user_id: 'U1' }
+    const view = show(payload)
+    const original = view.container.querySelector('details.connector-original')!
+    expect(original.hasAttribute('open')).toBe(false)
+    expect(view.getByText('/status')).toBeTruthy()
+    expect(view.getByText('a+b & c,d')).toBeTruthy()
+    expect(view.getByText('studio · T1')).toBeTruthy()
+    expect(view.getByText('Ada · U1')).toBeTruthy()
+    expect(JSON.parse(original.querySelector('pre')!.textContent!)).toEqual(payload)
+    expect(webhookResult({ protocol: 'bearer_v1', payload })).toBeNull()
+  })
+
+  it('records selected values without inventing a team or a clickable button', () => {
+    const evidence = slack({ type: 'block_actions', team: null, user: { id: 'U2', team_id: 'unrelated' },
+      channel: { id: 'C2' }, actions: [
+        { type: 'button', action_id: 'open', value: '<script>', block_id: 'approval', url: 'https://example.invalid' },
+        { type: 'multi_static_select', action_id: 'pick', selected_options: [{ value: 'one' }, { value: 'two' }] },
+      ] })
+    const result = webhookResult(evidence)
+    if (result?.kind !== 'list') throw new Error('missing actions')
+    expect(result.items.map(i => i.title)).toEqual(['open', 'pick'])
+    expect(result.items[0]?.metadata.space).toBeUndefined()
+    expect(result.items[0]?.metadata.channel).toBe('C2')
+    expect(result.items[1]?.excerpt).toBe('one · two')
+    const view = show(evidence.payload)
+    expect(view.container.querySelector('script, a[href], button[value="open"]')).toBeNull()
+    expect(view.getByText('<script>')).toBeTruthy()
+    expect(webhookResult(slack({ type: 'block_actions', actions: [{}] }))).toBeNull()
+  })
+
+  it('shows only the fields present in a shortcut receipt', () => {
+    const view = show({ type: 'shortcut', callback_id: 'review', user: { id: 'U1' } })
+    expect(view.getByText('U1')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: /review 여기서 보기/ }))
+    expect(Array.from(view.container.querySelectorAll('.connector-detail dd'), cell => cell.textContent))
+      .toEqual(['U1'])
+  })
+
+  it('distinguishes deselection from a missing selector', () => {
+    const result = webhookResult(slack({ type: 'block_actions', actions: [
+      { action_id: 'sort', selected_option: null }, { action_id: 'tags', selected_options: [] },
+      { action_id: 'next' }, { action_id: 'options', selected_options: [{}] },
+    ] }))
+    expect(result?.kind === 'list' && result.items.map(item => item.excerpt))
+      .toEqual(['선택 해제', '선택 해제', undefined, undefined])
+  })
+
+  it('uses the existing Slack message formatting and opt-in avatar loader for an event', () => {
+    const src = 'https://avatars.slack-edge.com/fixtures/portrait.png'
+    const view = show({ type: 'event_callback', team_id: 'T2', event: {
+      type: 'app_mention', channel: 'C1', user: 'U1', user_profile: { display_name: 'Ada', image_72: src },
+      text: '*배포* 완료 :white_check_mark:',
+    } })
+    expect(view.getByText('배포', { selector: 'strong' })).toBeTruthy()
+    expect(view.container.querySelector('img')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Ada 프로필 사진 불러오기' }))
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(src)
+  })
+
+  it('shows unsupported deliveries as plain JSON and leaves the full payload available for copying', () => {
+    const data = { type: 'unknown', text: '한'.repeat(40000) }
+    const formatted = formatPayloadPreview(data)
+    expect(formatted.preview.length).toBeLessThan(formatted.full.length)
+    expect(JSON.parse(formatted.full)).toEqual(data)
+    const view = show(data)
+    expect(view.container.querySelector('details.connector-original')).toBeNull()
+    expect(view.container.querySelector('pre')?.textContent).toBe(formatted.preview)
+  })
+})

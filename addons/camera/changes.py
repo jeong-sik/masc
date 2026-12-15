@@ -21,9 +21,9 @@ class ConnectionPort:
         self.key, self.port = key, port
         self.installation = key.parent.parent.name
         self.binding = key.parent.name
-        # Lane_webhook_binding.safe_component applies to both path components.
-        if (any(name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)
-                for name in (self.installation, self.binding))
+        # The installation also names a Patchbay module. Only the binding permits a dot.
+        if (not re.fullmatch(r"[A-Za-z0-9_-]+", self.installation)
+                or self.binding in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", self.binding)
                 or key.name != "signing" or key.parents[2].name != "lane-webhooks"):
             raise ValueError("Use the selected installation's own lane-webhooks key")
 

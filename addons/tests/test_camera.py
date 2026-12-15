@@ -163,12 +163,12 @@ class Changes(unittest.TestCase):
 
     def test_identifiers_match_the_hosts_webhook_components(self):
         for install, name in (("camera_2", "changes.v1"), ("camera", "Changes"),
-                              ("Camera.Studio", "active-1"), ("camera", "input_1")):
+                              ("Camera-Studio", "active-1"), ("camera", "input_1")):
             key = self.path.parents[2] / install / name / "signing"
             port = changes.ConnectionPort(key, 9000)
             self.assertEqual((port.installation, port.binding), (install, name))
         for install, name in (("..", "change"), ("a", ".."), ("camera", "a?b"),
-                              ("camera#two", "status"), ("ca m", "port")):
+                              ("camera#two", "status"), ("camera.two", "status"), ("ca m", "port")):
             with self.assertRaises(ValueError):
                 changes.ConnectionPort(self.path.parents[2] / install / name / "signing", 9000)
         with self.assertRaises(ValueError):

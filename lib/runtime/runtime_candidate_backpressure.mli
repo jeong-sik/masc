@@ -104,9 +104,14 @@ val note_unstarted_answer : candidate:candidate -> unit
 (** Keep an answer whose attempt start is unknown as the last answer. It
     clears no evidence: nothing says the evidence predates it. *)
 
+val note_candidate_success_at :
+  answered_at:float -> candidate:candidate -> started_at:float -> unit
+val note_unstarted_answer_at : answered_at:float -> candidate:candidate -> unit
+(** Use the provider result time in Unix seconds, captured before reporting. *)
+
 type answered =
   { started_at : float option
-  ; at : float  (** when the answer was recorded *)
+  ; at : float  (** when the answer was observed *)
   }
 
 val candidate_backpressure : now:float -> candidate:candidate -> candidate_backpressure option

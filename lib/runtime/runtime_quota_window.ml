@@ -16,6 +16,33 @@ type scope =
   | Official_client_home of string * string
   | Person_api_key of Authz_types.Provider_account_id.t
 
+let scope_equal left right =
+  match left, right with
+  | Provider_row a, Provider_row b
+  | Credential_env a, Credential_env b
+  | Credential_file a, Credential_file b -> String.equal a b
+  | Official_client_home (a_client, a_home), Official_client_home (b_client, b_home) ->
+    String.equal a_client b_client && String.equal a_home b_home
+  | Person_api_key a, Person_api_key b -> Authz_types.Provider_account_id.equal a b
+  | (Provider_row _ | Credential_env _ | Credential_file _
+    | Official_client_home _ | Person_api_key _), _ -> false
+;;
+
+module Scope = struct
+  type t = scope
+  let equal = scope_equal
+  let hash = Hashtbl.hash
+end
+
+(* Keep a single weak key per live account. A sibling or an in-flight
+   attempt on the old catalog can outlive the row that answered. *)
+module Keys = Weak.Make (Scope)
+module Answers = Runtime_scope_answers.Make (Scope)
+let intern =
+  let keys = Keys.create 16 in
+  let lock = Stdlib.Mutex.create () in
+  fun key -> Stdlib.Mutex.protect lock (fun () -> Keys.merge keys key)
+
 (* Two facts, not one duration. [Until] is the provider's own reset time.
    [Observed] is a spent quota that stated no reset. It rests the scope for
    the hard-quota fallback ([path_rest_sec] of [Hard_quota] without a hint,
@@ -42,6 +69,7 @@ type window =
       }
   | Observed of
       { cause : cause
+      ; noted_at : float
       ; rests_until : float
       }
 
@@ -66,6 +94,7 @@ let note_until ~scope ~cause ~resets_at =
     match Hashtbl.find_opt windows scope with
     | Some (Until { resets_at = existing; cause = _ })
       when Float.compare existing resets_at >= 0 -> ()
+    | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
     (* A stated reset is more than an observation, so it replaces one. *)
     | Some (Until _) | Some (Observed _) | None ->
       Hashtbl.replace windows scope (Until { resets_at; cause }));
@@ -85,15 +114,18 @@ let note_observed_at ~now ~scope cause =
      instant the test happens to run. A passed entry that no read has pruned
      yet names no rest, and keeping it over this observation would leave the
      scope looking available. *)
-  let observed = Observed { cause; rests_until = now +. observed_rest_sec cause } in
+  let observed = Observed { cause; noted_at = now; rests_until = now +. observed_rest_sec cause } in
   Stdlib.Mutex.protect mu (fun () ->
     match Hashtbl.find_opt windows scope, cause with
+    | _, _ when not (Answers.after_answer scope now) -> ()
     (* A stated window still ahead says more; do not weaken it. *)
     | Some (Until { resets_at; cause = _ }), (Refused _ | Usage_read)
       when Float.compare now resets_at < 0 -> ()
+    | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
+      when Float.compare now noted_at < 0 -> ()
     (* A read already answered the question a refusal asks, until its rest
        ends. *)
-    | Some (Observed { cause = Usage_read; rests_until }), Refused _
+    | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
       when Float.compare now rests_until < 0 -> ()
     | (Some (Until _) | Some (Observed _) | None), (Refused _ | Usage_read) ->
       Hashtbl.replace windows scope observed);
@@ -110,15 +142,19 @@ let note_read_without_reset ~scope = note_observed ~scope Usage_read
 let note_observed_exhausted_at ~now ~scope ~source =
   note_observed_at ~now ~scope (Refused source)
 
-let note_succeeded ~scope =
+let note_succeeded_at ~answered_at ~scope =
   Stdlib.Mutex.protect mu (fun () ->
+    Answers.remember scope answered_at;
     match Hashtbl.find_opt windows scope with
     (* Only an observation is cleared by a call getting through. A stated
        window is the provider's own answer about a time, and one success
        inside it does not make it untrue. *)
+    | Some (Observed { noted_at; _ }) when Float.compare answered_at noted_at < 0 -> ()
     | Some (Observed _) -> Hashtbl.remove windows scope
     | Some (Until _) | None -> ());
   Runtime_candidate_backpressure.notify_rest_recorded ()
+
+let note_succeeded ~scope = note_succeeded_at ~answered_at:Float.infinity ~scope
 
 (* The entry that still rests [scope] at [now], pruning one that has passed.
    Callers hold [mu]. *)
@@ -126,7 +162,7 @@ let live_entry ~scope ~now =
   match Hashtbl.find_opt windows scope with
   | None -> None
   | Some (Until { resets_at; cause = _ } as window)
-  | Some (Observed { rests_until = resets_at; cause = _ } as window) ->
+  | Some (Observed { rests_until = resets_at; _ } as window) ->
     if Float.compare now resets_at < 0
     then Some window
     else begin
@@ -172,7 +208,7 @@ let rest ~scope ~now =
     match live_entry ~scope ~now with
     | None -> None
     | Some (Until { resets_at; cause = _ }) -> Some (Reset_stated resets_at)
-    | Some (Observed { rests_until; cause = _ }) -> Some (Observed_until rests_until))
+    | Some (Observed { rests_until; _ }) -> Some (Observed_until rests_until))
 
 type spent =
   { cause : cause
@@ -184,7 +220,7 @@ let spent ~scope ~now =
     match live_entry ~scope ~now with
     | None -> None
     | Some (Until { resets_at; cause }) -> Some { cause; rest = Reset_stated resets_at }
-    | Some (Observed { rests_until; cause }) -> Some { cause; rest = Observed_until rests_until })
+    | Some (Observed { rests_until; cause; _ }) -> Some { cause; rest = Observed_until rests_until })
 
 (* Whether ordering should hold this scope back at [now]: a stated window or
    an observation whose rest has not passed. Prunes a passed entry the way
@@ -208,8 +244,8 @@ type answered_rest =
 let answered_rest ~scope ~now =
   Stdlib.Mutex.protect mu (fun () ->
     match live_entry ~scope ~now with
-    | None | Some (Observed { cause = Refused _; rests_until = _ }) -> None
-    | Some (Observed { cause = Usage_read; rests_until = _ }) -> Some Read_found_no_reset
+    | None | Some (Observed { cause = Refused _; _ }) -> None
+    | Some (Observed { cause = Usage_read; _ }) -> Some Read_found_no_reset
     | Some (Until _) -> Some Stated_reset_ahead)
 
 let demote_order ~now ~quota_scope_of candidates =
@@ -236,18 +272,6 @@ let scope_to_string = function
    holds one. *)
 let scope_id scope = Digest.to_hex (Digest.string (scope_to_string scope))
 
-let scope_equal left right =
-  match left, right with
-  | Provider_row a, Provider_row b
-  | Credential_env a, Credential_env b
-  | Credential_file a, Credential_file b -> String.equal a b
-  | Official_client_home (a_client, a_home), Official_client_home (b_client, b_home) ->
-    String.equal a_client b_client && String.equal a_home b_home
-  | Person_api_key a, Person_api_key b -> Authz_types.Provider_account_id.equal a b
-  | (Provider_row _ | Credential_env _ | Credential_file _
-    | Official_client_home _ | Person_api_key _), _ -> false
-;;
-
 let official_client_home = function
   | Official_client_home (_client, home) -> Some home
   | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> None
@@ -271,7 +295,7 @@ let owner = function
   | Person_api_key account -> Person_api_key_of account
 ;;
 
-let scope_of_person_api_key account = Person_api_key account
+let scope_of_person_api_key account = intern (Person_api_key account)
 
 let official_client_scope ~client ~env_name ~default_subdir account_home =
   let selected =
@@ -286,7 +310,7 @@ let official_client_scope ~client ~env_name ~default_subdir account_home =
           | None -> Error "HOME is absent"))
   in
   match selected with
-  | Ok path -> Official_client_home (client, path)
+  | Ok path -> intern (Official_client_home (client, path))
   | Error _ ->
     invalid_arg ("official client " ^ client ^ " has no absolute account home")
 ;;
@@ -319,21 +343,21 @@ let scope_of_acp_driver ~driver =
     | Runtime_acp_client.Muse_code | Runtime_acp_client.Grok_build -> None
   in
   match Option.bind home_opt (fun p -> Result.to_option (Runtime_account_home.of_string p)) with
-  | Some home -> Official_client_home (client, home)
-  | None -> Provider_row client
+  | Some home -> intern (Official_client_home (client, home))
+  | None -> intern (Provider_row client)
 ;;
 
-let scope_of_provider_row ~provider_id = Provider_row ("acp:" ^ provider_id)
+let scope_of_provider_row ~provider_id = intern (Provider_row ("acp:" ^ provider_id))
 
-let scope_of_key_file path = Credential_file path
+let scope_of_key_file path = intern (Credential_file path)
 
 let scope_of_credential ~provider_id (credential : Runtime_schema.credential option) =
   match credential with
-  | Some (Runtime_schema.Env key) -> Credential_env key
+  | Some (Runtime_schema.Env key) -> intern (Credential_env key)
   | Some (Runtime_schema.File path) -> scope_of_key_file path
   (* The inline carrier is the secret itself, so it cannot name a shared
      account without leaking; the row id is the narrowest honest scope. *)
-  | Some (Runtime_schema.Inline _) | None -> Provider_row provider_id
+  | Some (Runtime_schema.Inline _) | None -> intern (Provider_row provider_id)
 
 let reset_for_testing () =
-  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows)
+  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows; Answers.reset ())

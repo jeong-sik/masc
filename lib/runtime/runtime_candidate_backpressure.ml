@@ -146,8 +146,8 @@ let note_failed_attempt ~candidate ~failure ~recorded_by =
 
 let mark_attempt_started = now
 
-let note_candidate_success ~candidate ~started_at =
-  let answer = { started_at = Some started_at; at = now () } in
+let note_candidate_success_at ~answered_at ~candidate ~started_at =
+  let answer = { started_at = Some started_at; at = answered_at } in
   ignore
     (update_candidate candidate (fun observation ->
        let cleared_before =
@@ -164,10 +164,16 @@ let note_candidate_success ~candidate ~started_at =
          }));
   notify_rest_recorded ()
 
-let note_unstarted_answer ~candidate =
-  let answer = { started_at = None; at = now () } in
+let note_candidate_success ~candidate ~started_at =
+  note_candidate_success_at ~answered_at:(now ()) ~candidate ~started_at
+
+let note_unstarted_answer_at ~answered_at ~candidate =
+  let answer = { started_at = None; at = answered_at } in
   ignore (update_candidate candidate (keep_latest_answer answer));
   notify_rest_recorded ()
+
+let note_unstarted_answer ~candidate =
+  note_unstarted_answer_at ~answered_at:(now ()) ~candidate
 
 let observe_at ~now ~candidate =
   update_candidate candidate (fun current ->

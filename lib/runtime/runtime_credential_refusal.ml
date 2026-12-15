@@ -10,11 +10,19 @@ type refusal =
 let refusals : (Runtime_quota_window.scope, refusal * float) Hashtbl.t = Hashtbl.create 4
 let mu = Stdlib.Mutex.create ()
 
+module Answers = Runtime_scope_answers.Make (struct
+  type t = Runtime_quota_window.scope
+  let equal = Runtime_quota_window.scope_equal
+  let hash = Hashtbl.hash
+end)
+
 (* A refusal can decide the runtime standing the Quotas view is told about,
    so a note reports to the rest observer as the other standing stores do. *)
 let note_refused ~scope ~at refusal =
   Stdlib.Mutex.protect mu (fun () ->
     match refusal, Hashtbl.find_opt refusals scope with
+    | _, _ when not (Answers.after_answer scope at) -> ()
+    | _, Some (_, held_at) when Float.compare at held_at < 0 -> ()
     | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
     | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
     | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
@@ -22,14 +30,19 @@ let note_refused ~scope ~at refusal =
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 (* Answers are frequent; only one that removed a refusal reports. *)
-let note_answered ~scope =
+let note_answered_at ~answered_at ~scope =
   let removed =
     Stdlib.Mutex.protect mu (fun () ->
-      let held = Hashtbl.mem refusals scope in
-      if held then Hashtbl.remove refusals scope;
-      held)
+      Answers.remember scope answered_at;
+      match Hashtbl.find_opt refusals scope with
+      | Some (_, at) when Float.compare at answered_at <= 0 ->
+        Hashtbl.remove refusals scope;
+        true
+      | Some _ | None -> false)
   in
   if removed then Runtime_candidate_backpressure.notify_rest_recorded ()
+
+let note_answered ~scope = note_answered_at ~answered_at:Float.infinity ~scope
 
 let refused ~scope =
   Stdlib.Mutex.protect mu (fun () -> Hashtbl.find_opt refusals scope)
@@ -58,13 +71,16 @@ let refused_at ~scope =
   | Some (Refused_without_reason, (_ : float)) | None -> None
 
 module For_testing = struct
-  type snapshot = (Runtime_quota_window.scope * (refusal * float)) list
+  type snapshot =
+    (Runtime_quota_window.scope * (refusal * float)) list *
+    Answers.snapshot
 
   let snapshot () =
-    Stdlib.Mutex.protect mu (fun () -> List.of_seq (Hashtbl.to_seq refusals))
+    Stdlib.Mutex.protect mu (fun () -> List.of_seq (Hashtbl.to_seq refusals), Answers.snapshot ())
 
-  let restore entries =
+  let restore (entries, answers) =
     Stdlib.Mutex.protect mu (fun () ->
+      Answers.restore answers;
       Hashtbl.reset refusals;
       List.iter (fun (scope, entry) -> Hashtbl.replace refusals scope entry) entries)
 end

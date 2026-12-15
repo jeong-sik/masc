@@ -322,3 +322,78 @@ Theorem mixed_deadlines :
   L.st_state nat (view 71) = L.Unverified.
 Proof. repeat split. Qed.
 End Return.
+
+(** Credential and undated quota observations have two separate locks.
+    Both use the last answer time on a live scope, including answers with
+    no known attempt start. The candidate's clearing boundary uses the
+    start. A stated reset is a different fact, unchanged by an answer. *)
+Module Scope.
+Section Shared.
+Context {time : Type} (lt : time -> time -> bool).
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+Definition after_answer (boundary : option time) noted :=
+  match boundary with None => true | Some answered => lt answered noted end.
+Definition remember boundary t := W.extend lt boundary (Some t).
+
+Lemma remember_later b t n :
+  after_answer (remember b t) n = true ->
+  after_answer b n = true /\ lt t n = true.
+Proof.
+  destruct b as [held|]; [|simpl; intuition].
+  unfold remember, W.extend. destruct (lt t held) eqn:E; simpl; intro Later.
+  - split; [exact Later|]. exact (trans t held n E Later).
+  - destruct (cotrans t held n Later) as [Bad|H]; [congruence|auto].
+Qed.
+
+Theorem delayed_refusal before after b t n :
+  lt t n = false ->
+  after_answer (fold_left remember (before ++ t :: after) b) n = false.
+Proof.
+  intros Earlier. rewrite fold_left_app. simpl.
+  assert (Keeps : forall xs start, after_answer (fold_left remember xs start) n = true ->
+      after_answer start n = true).
+  { induction xs; simpl; intros; [assumption|].
+    apply remember_later with (t := a). apply IHxs. assumption. }
+  destruct (after_answer _ _) eqn:H; [|reflexivity].
+  apply Keeps in H. apply remember_later in H. intuition congruence.
+Qed.
+
+Definition retire (answered : time) (held : option time) :=
+  match held with
+  | Some mark => if lt answered mark then held else None
+  | None => None
+  end.
+
+(** Between comparable marks in one store the more recent one wins.
+    This part deliberately excludes probes and usage reads, which have
+    their own precedence rules. *)
+Definition record cutoff previous n :=
+  if after_answer cutoff n && W.eligible lt previous n then Some n else previous.
+
+Theorem answer_and_refusal b held t n :
+  lt t n = false ->
+  retire t (record b held n) = record (remember b t) (retire t held) n.
+Proof.
+  intro Earlier. unfold record.
+  pose proof (delayed_refusal [] [] b t n Earlier) as Block. simpl in Block.
+  rewrite Block. simpl.
+  destruct (after_answer b n) eqn:Open; [|reflexivity].
+  destruct held as [prev|]; simpl; [|rewrite Earlier; reflexivity].
+  destruct (lt n prev) eqn:H; [reflexivity|].
+  assert (P : lt t prev = false).
+  { destruct (lt t prev) eqn:X; [|reflexivity].
+    destruct (cotrans t n prev X); congruence. }
+  simpl. rewrite Earlier, P. reflexivity.
+Qed.
+
+Theorem two_stores b1 b2 before1 after1 before2 after2 t n :
+  lt t n = false ->
+  let cred := fold_left remember (before1 ++ t :: after1) b1 in
+  let quota := fold_left remember (before2 ++ t :: after2) b2 in
+  after_answer cred n = false /\ after_answer quota n = false.
+Proof. intros. split; apply delayed_refusal; assumption. Qed.
+
+End Shared.
+End Scope.

@@ -56,6 +56,10 @@ val note_answered : scope:Runtime_quota_window.scope -> unit
     describes it. It reports to the rest observer when it removed a
     refusal. *)
 
+val note_answered_at : answered_at:float -> scope:Runtime_quota_window.scope -> unit
+(** Clear only refusals observed by the time the call answered. Keep the
+    latest finite answer for this live scope to ignore delayed refusals. *)
+
 val refused : scope:Runtime_quota_window.scope -> (refusal * float) option
 (** [scope]'s last refusal with no answer since, and when it was noted. *)
 

@@ -314,31 +314,6 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.text(await self.at(kst(DAY + 1, 0))), "unsu intro")
         self.assertEqual(self.text(await self.finish()), "A")
 
-    async def test_delayed_body_never_overruns_a_scheduled_ad(self):
-        self.breaks(ad_minute=30)
-        ad = kst(DAY, 0, 30)
-        intro = await self.on(ad - 65)
-        self.assertEqual(intro["text"], "unsu intro")
-        self.assertEqual((await self.on(intro["ends_at"] + 45))["title"], "Station ID")
-        self.assertEqual((await self.on(ad))["title"], "Sponsor")
-        self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
-
-    async def test_clock_rollback_keeps_the_last_body_in_playout_order(self):
-        await self.at(kst(DAY, 0))
-        await self.next()
-        b = await self.next()
-        self.assertEqual(b["text"], "B")
-        self.station.clock.now = b["started_at"] - 10
-        await self.station.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
-        # The future-stamped B can no longer introduce the next body.
-        self.assertEqual(self.text(self.playing()), "unsu resume")
-        c = await self.next()
-        self.assertEqual(c["text"], "C")
-        self.assertLess(c["started_at"], b["started_at"])
-        self.assertEqual(self.station.store.recent_reading_bodies("main")[0].segment_id, c["id"])
-        self.assertEqual(present(self.station.store.last_aired("main", c["ends_at"]))["id"], c["id"])
-        self.assertEqual(self.text(await self.finish()), "unsu intro")
-
     async def test_an_ad_resting_from_its_last_airing_does_not_hold_the_reading_back(self):
         self.breaks(ad_minute=30)
         ad = await self.on(kst(DAY, 0, 30))

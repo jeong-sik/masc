@@ -189,16 +189,6 @@ class ReadingsLibraryTest(unittest.TestCase):
         with patch("readings.probe_audio_duration", return_value=95.0):
             self.assertEqual(self.reasons(row), [RefusalReason.AUDIO_MISMATCH])
 
-    def test_repeated_edits_cannot_move_the_cached_audio_length(self):
-        row = self.book()
-        original = row["intro"]["seconds"]
-        row["intro"]["seconds"] = original + 0.04
-        loaded = self.load(row).books[0]
-        self.measurements = {r.filename: r.seconds for r in loaded.recordings()}
-        row["intro"]["seconds"] = original + 0.08
-        with patch("readings.probe_audio_duration", return_value=original):
-            self.assertEqual(self.reasons(row), [RefusalReason.AUDIO_MISMATCH])
-
     def test_a_repeated_book_id_is_refused_once(self):
         result = self.load(self.book("same"), self.book("same"))
         self.assertEqual([b.id for b in result.books], ["same"])

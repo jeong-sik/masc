@@ -94,6 +94,8 @@ val can_stage_verdict : ('a1 -> bool) -> bool -> bool -> 'a1 list -> bool
 
 val allocation_start : int -> int -> int -> int option
 
+val creation_available : ('a1 -> bool) -> 'a1 list -> bool
+
 val claim_decision_for_status :
   ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision
 

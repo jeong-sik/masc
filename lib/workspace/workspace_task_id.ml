@@ -495,7 +495,7 @@ let event_history_max_task_id config =
       month_dirs;
     !max_id
 
-let next_task_number_r config (backlog : backlog) ~count =
+let allocate_reserved config (backlog : backlog) ~count reserved =
   let open Result.Syntax in
   let rec archive_max acc = function
     | [] -> Ok acc
@@ -509,6 +509,10 @@ let next_task_number_r config (backlog : backlog) ~count =
     let* entries = read_archive_entries_r config
       |> Result.map_error (fun detail -> "tasks-archive.json: " ^ detail) in
     let* highest = archive_max 0 entries in
+    (* A rollback or a restore can leave links to ids missing from both
+       the live snapshot and its history. They still name old work. *)
+    let highest = Workspace_goal_index.Task_id_map.fold
+        (fun id _ acc -> observe_id acc id) reserved highest in
     let highest = List.fold_left (fun acc (task : task) -> observe_id acc task.id)
         highest backlog.tasks in
     let highest = List.fold_left (fun acc receipt ->
@@ -531,6 +535,17 @@ let next_task_number_r config (backlog : backlog) ~count =
   | Task_number_out_of_range -> Error "Stored Task number exceeds the integer range"
   | (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as error ->
     Error (Printexc.to_string error)
+
+let allocate_for_creation_r config backlog ~count =
+  match Workspace_goal_index.task_id_reservations_r config with
+  | Error msg -> Error (`Registry msg)
+  | Ok reserved ->
+    allocate_reserved config backlog ~count reserved
+    |> Result.map_error (fun msg -> `Numbers msg)
+
+let next_task_number_r config backlog ~count =
+  allocate_for_creation_r config backlog ~count
+  |> Result.map_error (function `Numbers msg | `Registry msg -> msg)
 
 let next_task_number config backlog =
   match next_task_number_r config backlog ~count:1 with

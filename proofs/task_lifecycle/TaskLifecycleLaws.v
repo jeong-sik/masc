@@ -259,6 +259,25 @@ Proof. rewrite allocation_exact. lia. Qed.
 Theorem distinct_offsets first i j : i <> j -> first + i <> first + j.
 Proof. lia. Qed.
 
+(** At publication even a Task created without a Goal must not
+    inherit a reference from the existing Goal index. *)
+Definition creation_available {row : Type} (reserved : row -> bool) proposed :=
+  negb (existsb reserved proposed).
+
+Theorem creation_available_iff {row : Type} (reserved : row -> bool) proposed :
+  creation_available reserved proposed = true <->
+  forall r, In r proposed -> reserved r = false.
+Proof.
+  unfold creation_available. rewrite negb_true_iff.
+  split.
+  - intros No r Member. destruct (reserved r) eqn:E; [|reflexivity].
+    assert (existsb reserved proposed = true) by (apply existsb_exists; eauto).
+    congruence.
+  - intros Clear. destruct (existsb reserved proposed) eqn:E; [|reflexivity].
+    apply existsb_exists in E as (r & Member & Hit).
+    specialize (Clear _ Member). congruence.
+Qed.
+
 (** * Executable decision core (zero wildcard catch-alls) *)
 
 Section Core.

@@ -36,6 +36,7 @@ Print Assumptions pending_has_answer_and_retry.
 Print Assumptions rejected_can_resubmit.
 Print Assumptions pending_and_closed_exclude_active.
 Print Assumptions simultaneous_work_and_review.
+Print Assumptions creation_available_iff.
 Print Assumptions allocation_exact.
 Print Assumptions allocation_fresh_and_bounded.
 Print Assumptions distinct_offsets.
@@ -74,3 +75,6 @@ Print Assumptions Composition.Membership.missing_goal_check_control.
 Print Assumptions Composition.Membership.claim_between_reads.
 Print Assumptions Composition.Creation.published_member.
 Print Assumptions Composition.Creation.leftover_link_control.
+Print Assumptions Composition.Creation.vacant_iff.
+Print Assumptions Composition.Creation.reserved_range.
+Print Assumptions Composition.Creation.late_link_refuses.

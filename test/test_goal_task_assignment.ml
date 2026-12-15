@@ -405,15 +405,20 @@ let test_creation_after_takeover ~batch ~close_goal () =
     let goal_id = "goal-a" in
     make_goal config ~id:goal_id;
     let seed = make_unassigned_task config ~title:"seed" in
-    let create config title =
+    let create ~validated config title =
+      (* The winner acquires only the backlog and index, so the original
+         Goal owner remains valid when testing a lost backlog lease. *)
+      let batch_create = if validated then Goal_assignment.batch_add_tasks_with_contracts_result
+        else Workspace_task.batch_add_tasks_with_contracts_result in
+      let single_create = if validated then Goal_assignment.add_task_with_result
+        else Workspace_task.add_task_with_result in
       if batch then
-        match Goal_assignment.batch_add_tasks_with_contracts_result config
+        match batch_create config
                 [title,3,"",None,Some goal_id; title,3,"",None,Some goal_id] with
         | Ok created -> Ok created.task_ids
         | Error error -> Error (Workspace_task.batch_add_tasks_error_to_string error)
       else
-        match Goal_assignment.add_task_with_result config ~goal_id ~title
-                ~priority:3 ~description:"" with
+        match single_create config ~goal_id ~title ~priority:3 ~description:"" with
         | Ok created -> Ok [created.task_id]
         | Error error -> Error (Workspace_task.add_task_error_to_string error)
     in
@@ -424,10 +429,10 @@ let test_creation_after_takeover ~batch ~close_goal () =
     let result = Fun.protect ~finally:(fun () -> Atomic.set hook saved) (fun () ->
       Atomic.set hook (fun _ ~created_by:_ ~task_id ~goal_id:_ -> heard := task_id :: !heard);
       race_publication
-        (fun suspend -> after_backlog_read config suspend (fun stale -> create stale "stale"))
+        (fun suspend -> after_backlog_read config suspend (fun stale -> create ~validated:true stale "stale"))
         (fun () ->
           if close_goal then drop_goal config goal_id
-          else match create config "winner" with
+          else match create ~validated:false config "winner" with
             | Error msg -> fail msg
             | Ok ids -> winners := ids))
     in

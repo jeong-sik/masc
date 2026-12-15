@@ -139,6 +139,11 @@ let allocation_start ceiling highest count =
   then Some (Stdlib.Int.succ highest)
   else None
 
+(** val creation_available : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let creation_available reserved proposed =
+  negb (existsb reserved proposed)
+
 (** val claim_decision_for_status :
     ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision **)
 

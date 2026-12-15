@@ -570,20 +570,14 @@ let accepts_transfer owner side (transfer : State.accepted_transfer) =
     transfer.from_keeper transfer.to_keeper
 ;;
 
-let transition_belongs_to owner (receipt : State.transition_receipt) =
-  match receipt.transition with
-  | Transfer_accepted transfer -> accepts_transfer owner Outgoing transfer
-  | Cancel_accepted _ | Ack_source_terminal _ -> true
+let transition_belongs_to owner =
+  Keeper_event_queue_operation_owner.receipt ~keeper_name:(keeper_name_of_owner owner)
 ;;
 
 let projected_belongs_to owner = function
   | State.Current_receipt receipt -> transition_belongs_to owner receipt
   | State.Projected_witness witness ->
-    match witness.kind with
-    | Projected_transfer { from_keeper; to_keeper; _ } ->
-      Transfer_owner.accepts String.equal Outgoing (keeper_name_of_owner owner) from_keeper to_keeper
-    | Projected_cancel _ | Projected_fusion_terminal
-    | Projected_hitl_terminal | Projected_turn_completed -> true
+    Keeper_event_queue_operation_owner.witness ~keeper_name:(keeper_name_of_owner owner) witness
 ;;
 
 (* Bind the decoded state to its storage owner before caching it or using
@@ -597,7 +591,7 @@ let owned_state_of_yojson owner json =
           (State.transition_outbox state)
      && List.for_all (accepts_transfer owner Incoming) (State.accepted_transfer_projections state)
   then Ok state
-  else Error "event queue transfer does not belong to this Keeper"
+  else Error "event queue operation does not belong to this Keeper or source"
 ;;
 
 let read_primary_current_unlocked ?(after_read = fun () -> ()) owner =
@@ -712,7 +706,7 @@ let transition_wal_entry_of_json owner = function
               Result.bind (State.outbox_entry_of_yojson entry) (fun outbox_entry ->
                 if transition_belongs_to owner outbox_entry.receipt
                 then validate_transition_wal_row pre_state outbox_entry
-                else Error "transition WAL transfer does not belong to this Keeper"))
+                else Error "transition WAL operation does not belong to this Keeper or source"))
         | _ -> Error "transition WAL row fields are not exact")
      | Some (`String schema) ->
        Error (Printf.sprintf "unsupported transition WAL schema: %s" schema)
@@ -1918,6 +1912,8 @@ let commit_transition_unlocked_with
   | Error _ as error -> error
   | Ok (state, State.Transition_already_applied receipt) ->
     Ok (Transition_already_applied receipt, State.pending state)
+  | Ok (_, State.Transition_applied receipt) when not (transition_belongs_to owner receipt) ->
+    Error "transition does not belong to this Keeper or source"
   | Ok (_, State.Transition_applied receipt) when not (ledger_compatible receipt) ->
     Error "nonfinite transition cannot enter the reaction ledger"
   | Ok (state, State.Transition_applied receipt) ->
@@ -2056,7 +2052,7 @@ let cancel_pending_accepted_result
       ~base_path
       ~keeper_name
       ~applied_at
-      ~cancellation
+      ~(cancellation : State.accepted_cancellation)
       ()
   =
   with_locked_state
@@ -2064,6 +2060,13 @@ let cancel_pending_accepted_result
     ~keeper_name
     ~what:"pending accepted cancellation"
     (fun owner state ->
+       let open Result.Syntax in
+       let* () =
+         if Keeper_event_queue_operation_id.is_operator ~keeper_name
+              cancellation.State.operator_operation_id
+         then Ok ()
+         else Error "automatic operation cannot be claimed by cancellation"
+       in
        commit_transition_unlocked
          owner
          ~after_commit
@@ -2087,7 +2090,9 @@ let cancel_pending_if_present_result
     ~keeper_name
     ~what:"pending accepted cancellation"
     (fun owner state ->
-       if State.pending_cancellation_source_withdrawn ~cancellation state
+       if not (State.is_schedule_cancel_cancellation ~keeper_name cancellation)
+       then Error "withdrawal must name the exact scheduled admission"
+       else if State.pending_cancellation_source_withdrawn ~cancellation state
        then Ok Cancellation_source_withdrawn
        else
          commit_transition_unlocked

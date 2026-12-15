@@ -802,6 +802,14 @@ let run_fresh_request ~config ~base_path ~keeper_name request =
 ;;
 
 let run ~config ~keeper_name request =
+  let* () =
+    match request with
+    | Reprioritize _ -> Ok ()
+    | Cancel { operator_operation_id; _ } | Transfer { operator_operation_id; _ } ->
+      if Keeper_event_queue_operation_id.is_operator ~keeper_name operator_operation_id
+      then Ok ()
+      else Error "automatic operation ID is reserved"
+  in
   let base_path = config.Workspace.base_path in
   let* replay =
     replay_committed_request ~config ~base_path ~keeper_name request

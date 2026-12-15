@@ -252,20 +252,23 @@ let cancel_with_lifecycle
          (Owner_unavailable (Keeper_owner_registry.command_error_to_string error)))
 ;;
 
-let cancel_pending config ~keeper_name request =
-  let cancellation = cancellation_of_pending_request request in
-  cancel_with_lifecycle
-    config
-    ~keeper_name
-    ~replay:
-      (Keeper_event_queue_state.accepted_pending_cancellation_replay cancellation)
-    ~commit:(fun state ->
-      Keeper_paused_work_disposition_receipt.with_queue_operation
-        config ~state ~keeper_name ~operator_operation_id:cancellation.operator_operation_id
-        (fun () ->
-           Keeper_registry_event_queue.cancel_pending_accepted_result
-             ~base_path:config.Workspace.base_path
-             keeper_name
-             ~applied_at:(Time_compat.now ())
-             ~cancellation))
+let cancel_pending config ~keeper_name (request : pending_request) =
+  if not (Keeper_event_queue_operation_id.is_operator ~keeper_name request.operator_operation_id)
+  then Error (Failed {cause = Operation_conflict; reservation_release = None})
+  else
+    let cancellation = cancellation_of_pending_request request in
+    cancel_with_lifecycle
+      config
+      ~keeper_name
+      ~replay:
+        (Keeper_event_queue_state.accepted_pending_cancellation_replay cancellation)
+      ~commit:(fun state ->
+        Keeper_paused_work_disposition_receipt.with_queue_operation
+          config ~state ~keeper_name ~operator_operation_id:cancellation.operator_operation_id
+          (fun () ->
+             Keeper_registry_event_queue.cancel_pending_accepted_result
+               ~base_path:config.Workspace.base_path
+               keeper_name
+               ~applied_at:(Time_compat.now ())
+               ~cancellation))
 ;;

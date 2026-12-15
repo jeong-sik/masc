@@ -528,6 +528,9 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
   then Error "accepted transfer target Keeper must not be empty"
   else if String.equal transfer.from_keeper transfer.to_keeper
   then Error "accepted transfer source and target Keepers must differ"
+  else if not (Keeper_event_queue_operation_id.is_operator
+                 ~keeper_name:transfer.from_keeper transfer.operator_operation_id)
+  then Error "accepted transfer cannot claim an automatic operation id"
   else Ok ()
 ;;
 
@@ -597,8 +600,6 @@ let take_at_most limit xs =
   loop [] limit xs
 ;;
 
-(* schema-compat: projected_dispositions rows keep the same constructors and
-   JSON fields; only which prior receipts enter the list changed. *)
 let mark_transition_projected ~transition_id ~retain_previous state =
   let matching, remaining =
     List.partition
@@ -627,20 +628,11 @@ let mark_transition_projected ~transition_id ~retain_previous state =
       | Some _ | None -> state.projected_dispositions
     in
     let evicted_transition_ids =
-      let cleaned =
-        List.filter
-          (fun id -> not (String.equal id entry.receipt.transition_id))
-          state.evicted_transition_ids
-      in
       match state.last_transition with
       | Some receipt when not retain ->
-        let without_prev =
-          List.filter
-            (fun id -> not (String.equal id receipt.transition_id))
-            cleaned
-        in
-        take_at_most max_transition_outbox_entries (receipt.transition_id :: without_prev)
-      | Some _ | None -> cleaned
+        take_at_most max_transition_outbox_entries
+          (receipt.transition_id :: state.evicted_transition_ids)
+      | Some _ | None -> state.evicted_transition_ids
     in
     Ok
       { state with
@@ -1109,15 +1101,9 @@ let apply_pending_transition ~applied_at ~transition ~source ~pending state =
       | Some _ as served -> served
       | None -> state.last_non_immediate_served
     in
-    let evicted_transition_ids =
-      List.filter
-        (fun id -> not (String.equal id receipt.transition_id))
-        state.evicted_transition_ids
-    in
     Ok
       ( { state with
-          evicted_transition_ids
-        ; transition_outbox =
+          transition_outbox =
             state.transition_outbox @ [ { receipt; stimuli = [ source ] } ]
         ; last_non_immediate_served
         }
@@ -1162,7 +1148,11 @@ let accepted_pending_replay ~kind ~requested ~operator_operation_id ~conflict
           ~requested
           (prior_disposition_by_operation_id operator_operation_id state))
    with
-  | Keeper_event_queue_transition_laws.RD_Fresh -> Ok None
+  | Keeper_event_queue_transition_laws.RD_Fresh ->
+    if Keeper_event_queue_operation_id.is_retired
+         ~evicted_transition_ids:state.evicted_transition_ids operator_operation_id
+    then Error conflict
+    else Ok None
   | Keeper_event_queue_transition_laws.RD_Already -> (
       match prior_disposition_by_operation_id operator_operation_id state with
       | Some (Current_receipt receipt) -> Ok (Some receipt)

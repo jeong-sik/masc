@@ -779,15 +779,6 @@ let validate_state state =
           state.transition_outbox
     in
     let* () =
-      match duplicate_by Fun.id disposition_operation_ids with
-      | Some operation_id ->
-        Error
-          (Printf.sprintf
-             "duplicate durable disposition operation id: %s"
-             operation_id)
-      | None -> Ok ()
-    in
-    let* () =
       match
         (* schema-compat: existing rows carry both fields. Each sender
            allocates ids in its own queue and its own receipt directory. *)
@@ -810,35 +801,15 @@ let validate_state state =
           (Printf.sprintf
              "evicted event queue transition id ledger exceeds capacity (%d)"
              max_transition_outbox_entries)
-      else if
-        List.exists
-          (fun id -> String.equal (String.trim id) "")
-          state.evicted_transition_ids
-      then Error "evicted event queue transition id must not be empty"
       else
-        match duplicate_by Fun.id state.evicted_transition_ids with
-        | Some transition_id ->
-          Error
-            (Printf.sprintf
-               "duplicate evicted event queue transition id: %s"
-               transition_id)
-        | None ->
-          if
-            List.exists
-              (fun id ->
-                 List.exists
-                   (fun (entry : outbox_entry) ->
-                      String.equal entry.receipt.transition_id id)
-                   state.transition_outbox
-                 || List.exists
-                      (fun disposition ->
-                         String.equal (durable_transition_id disposition) id)
-                      (projected_dispositions state))
-              state.evicted_transition_ids
-          then
-            Error
-              "evicted event queue transition id duplicates an active or projected transition"
-          else Ok ()
+        let retired = List.filter_map Keeper_event_queue_operation_id.operation_of_transition
+            state.evicted_transition_ids in
+        if List.length retired <> List.length state.evicted_transition_ids
+        then Error "evicted transition must name an operation"
+        else
+          match duplicate_by Fun.id (retired @ disposition_operation_ids) with
+          | Some id -> Error ("duplicate durable or retired disposition operation id: " ^ id)
+          | None -> Ok ()
     in
     Ok state
 ;;

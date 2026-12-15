@@ -139,29 +139,9 @@ let keeper_dir config keeper_name =
     ("keeper-" ^ sha256 keeper_name)
 ;;
 
-let receipt_path_of_masc_root ~masc_root ~keeper_name ~operator_operation_id =
-  Filename.concat
-    (Filename.concat
-       (Filename.concat masc_root store_dirname)
-       ("keeper-" ^ sha256 keeper_name))
-    ("operation-" ^ sha256 operator_operation_id ^ ".json")
-;;
-
 let receipt_path config ~keeper_name ~operator_operation_id =
-  receipt_path_of_masc_root
-    ~masc_root:(Workspace.masc_dir config)
-    ~keeper_name
-    ~operator_operation_id
-;;
-
-(* #38527: the event-queue projection retention predicate only needs "can a
-   standing asker still re-ask this transition", and a receipt on disk is
-   that answer. Existence only -- no decode, no lock: the file's writer
-   committed it before the queue transition it asks about. [masc_root] is
-   [<base>/.masc], the root {!receipt_path} builds from the config. *)
-let durable_receipt_exists ~masc_root ~keeper_name ~operator_operation_id =
-  Sys.file_exists
-    (receipt_path_of_masc_root ~masc_root ~keeper_name ~operator_operation_id)
+  Filename.concat (keeper_dir config keeper_name)
+    ("operation-" ^ sha256 operator_operation_id ^ ".json")
 ;;
 
 let continuation_binding_to_yojson = function
@@ -325,7 +305,9 @@ let receipt_of_common
     }
   in
   let* () = validate receipt in
-  Ok receipt
+  if Keeper_event_queue_operation_id.is_operator ~keeper_name operator_operation_id
+  then Ok receipt
+  else Error "automatic operation cannot own a paused disposition"
 ;;
 
 let of_yojson = function
@@ -562,18 +544,22 @@ let save_if_absent (lock : keeper_lock) config receipt =
     then Ok ()
     else Error "paused-work disposition lock owner does not match receipt"
   in
-  let* existing =
-    load_confirmed lock config ~operator_operation_id:receipt.operator_operation_id
-  in
-  match existing with
-  | Some existing -> Ok (Existing existing)
-  | None ->
-    let* stored =
-      Keeper_event_queue_transition_laws.Claim.claim
-        (fun () -> queue_occupied config receipt)
-        (fun () -> save_new config receipt)
+  if not (Keeper_event_queue_operation_id.is_operator
+            ~keeper_name:receipt.keeper_name receipt.operator_operation_id)
+  then Ok Queue_conflict
+  else
+    let* existing =
+      load_confirmed lock config ~operator_operation_id:receipt.operator_operation_id
     in
-    (match stored with
-     | None -> Ok Queue_conflict
-     | Some result -> Ok result)
+    match existing with
+    | Some existing -> Ok (Existing existing)
+    | None ->
+      let* stored =
+        Keeper_event_queue_transition_laws.Claim.claim
+          (fun () -> queue_occupied config receipt)
+          (fun () -> save_new config receipt)
+      in
+      (match stored with
+       | None -> Ok Queue_conflict
+       | Some result -> Ok result)
 ;;

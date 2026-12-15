@@ -483,17 +483,36 @@ let test_damaged_sibling_replay () =
 
 let damage_recorded_arrival base_path =
   let file = Filename.concat (directory base_path) P.snapshot_filename in
-  let rec nonfinite = function
-    | `Assoc fields -> `Assoc (List.map (function
-        | "arrived_at_unix", _ -> "arrived_at_unix", `Float infinity
-        | k,v -> k,nonfinite v) fields)
-    | `List rows -> `List (List.map nonfinite rows)
-    | value -> value in
-  let original = In_channel.with_open_bin file In_channel.input_all |> Yojson.Safe.from_string in
-  let damaged = nonfinite original in
-  Alcotest.(check bool) "changed the old completion time" true (damaged <> original);
-  ok (Fs_compat.save_file_atomic file (Yojson.Safe.pretty_to_string damaged));
-  P.For_testing.reset_snapshot_cache_for_testing ()
+  let state = load base_path in
+  let row = match S.last_transition state with
+    | Some row -> row
+    | None -> Alcotest.fail "missing projected receipt" in
+  let change (source : Q.stimulus) = {source with arrived_at = infinity} in
+  let write receipt =
+    let fields = S.to_yojson state |> Yojson.Safe.Util.to_assoc in
+    let json = `Assoc (("last_transition", S.transition_receipt_to_yojson receipt)
+                       :: List.remove_assoc "last_transition" fields) in
+    ok (Fs_compat.save_file_atomic file (Yojson.Safe.pretty_to_string json));
+    P.For_testing.reset_snapshot_cache_for_testing () in
+  let damaged = match row.transition with
+    | Cancel_accepted c ->
+      {row with transition = Cancel_accepted {c with source = change c.source}}
+    | Ack_source_terminal ({source_receipt = Turn_completed; _} as a) ->
+      let source = change a.source in
+      (* Exercise both independent checks. The original turn id cannot
+         authenticate a changed source, even before the time check. *)
+      write {row with transition = Ack_source_terminal {a with source}};
+      Alcotest.(check bool) "changed arrival no longer matches the turn id" true
+        (Result.is_error (P.validate_existing_state_read_only_result ~base_path ~keeper_name));
+      let operator_operation_id =
+        Keeper_event_queue_operation_id.turn ~admitted_revision:a.source_incarnation
+          ~source_ref:(S.source_snapshot_ref source) in
+      let transition_id = "pending-source-terminal-ack:" ^ operator_operation_id in
+      { row with transition_id; event_id = "keeper-event-queue-transition:" ^ transition_id
+      ; transition = Ack_source_terminal {a with source; operator_operation_id} }
+    | Ack_source_terminal _ | Transfer_accepted _ ->
+      Alcotest.fail "unexpected fixture transition" in
+  write damaged
 
 let test_invalid_schedule_times () =
   with_workspace (fun base_path ->

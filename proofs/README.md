@@ -84,7 +84,7 @@ module paths are excluded from the run.
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 34 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
-| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 10 |
+| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 16 |
 
 ### Verification reports
 
@@ -517,22 +517,27 @@ that the next pass runs or that a stored summary is accurate.
 
 ### Queue operation ownership
 
-`QueueOperationLaws.available` applies to a new operator claim only.
-Callers resolve any recorded request first. Canonical internal turn and
-schedule ids are reserved. An eviction record blocks reuse across all
-operation kinds while it remains visible, even though it lacks the
-payload for a positive replay. The queue checks the exact source under
-its own lock. The paused-work writer prevents a concurrent first claim.
+`QueueOperationLaws.accepts` checks the issuer, action and address at
+the storage boundary. Turn completion needs the exact turn address.
+Automatic withdrawal needs a scheduled wake and the address for that
+Keeper, source digest and admission revision. Target projections use
+the sender's operation namespace. `internal_never_external` excludes
+automatic requests from external replay as well as initial admission.
+
+The HTTP and paused-work handlers check the issuer before replay. An
+external id can replay the same committed operation. For a new claim,
+`available` and `retired` also check the bounded retirement list across
+all action prefixes. `retired_iff` relies on exact id equality. A surviving
+retirement cannot by itself prove success. The paused-work writer
+serializes first claims and the queue checks the source under its lock.
 
 `keep` decides what leaves the full receipt slot as a compact witness.
-Ordinary transfers have a standing HTTP caller even without a paused
-intent. `new_claim_visible` and `transfer_visible` cover arbitrary
-subsequent displacements. The model assumes the adapter correctly
-identifies the issuer, resolves existing receipts before admission and
-preserves compact operations on disk. It cannot recover an old operation
-once all evidence of it has been discarded. The compact list grows with
-operator dispositions. Automatic withdrawals and unclaimed turn
-completions do not add entries.
+`new_claim_visible` and `transfer_visible` cover any subsequent sequence
+of displacements. Automatic withdrawals and turn completions leave
+separate ledger evidence. Only operator dispositions grow the compact
+list. These proofs assume the adapter parses the address and extracts
+the issuer correctly, and the stores retain the observations they return.
+No decision can reconstruct a request after all evidence disappears.
 
 ### Cancellation after compaction
 

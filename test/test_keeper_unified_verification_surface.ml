@@ -1239,6 +1239,12 @@ let test_incomplete_approval_authority_forbids_resolution_inference () =
     (contains_sub "read_error" unavailable_text)
 ;;
 
+(* Feedback-loop invariant (#25193): the observation frame must ride the
+   ephemeral [world_state] channel, never the persisted [user_message].
+   Under the pre-split behaviour (frame concatenated into the user message)
+   both checks below go red: the marker check because the user message
+   started with "## Current World State", and the containment check because
+   the frame text was present in the persisted channel. *)
 let test_world_state_never_in_persisted_user_message () =
   let obs = { base_observation with pending_board_events = [ sample_board_event ] } in
   let { Masc.Keeper_unified_prompt.world_state; user_message; _ } =

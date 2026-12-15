@@ -611,10 +611,6 @@ let test_workspace_detail_wrap_and_fold () =
      && Model.equal_fold_mode m_log_p1_sp.nav.detail_payload_fold
           Model.Fold_compact)
 
-(* ========================================================================= *)
-(* 4. Chrome Toast Placement Inside Card Bounds (@ego-qa #4)                 *)
-(* ========================================================================= *)
-
 let () =
   Alcotest.run "masc_tui_extreme_payload_layout"
     [

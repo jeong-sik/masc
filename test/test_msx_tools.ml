@@ -615,8 +615,8 @@ let test_load_without_media_changes_nothing () =
     check string (label ^ " keeps the machine") identity (incarnation ());
     check bool (label ^ " keeps the ledger") true (ledger = Msx_lane.ledger ());
     check int (label ^ " keeps the clock") frame (frame_of (dispatch ~base_path "masc_msx_screen" [])))
-    [
-    "a load naming only a BIOS directory", [ ("roms_dir", `String "") ]
+    [ "a load with no arguments", []
+    ; "a load naming only a BIOS directory", [ ("roms_dir", `String "") ]
     ; "a load with an empty cart", [ ("cart", `String "") ]
     ; "a load with a blank cart", [ ("cart", `String "   ") ] ]
 ;;

@@ -1,7 +1,6 @@
 (* Unit tests for the in-process gateway helpers
    added to [Channel_gate_discord_state]:
    - [keeper_for_channel] (binding lookup)
-   - [send_error] / [pp_send_error] (typed REST error wrapper)
    - [send_message] error path with [DISCORD_BOT_TOKEN] unset
    - [edit_message] error path with [DISCORD_BOT_TOKEN] unset
    - [trigger_typing] error path with [DISCORD_BOT_TOKEN] unset
@@ -34,10 +33,6 @@ let test_lookup_unbound_channel_returns_none () =
   check (result (option string) reject) "no binding => None" (Ok None)
     (State.keeper_for_channel_result
        ~channel_id:"channel-id-with-no-binding")
-
-(* ---------------------------------------------------------------- *)
-(* send_error / pp_send_error                                       *)
-(* ---------------------------------------------------------------- *)
 
 (* ---------------------------------------------------------------- *)
 (* send_message — error path                                        *)

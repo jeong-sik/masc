@@ -365,6 +365,25 @@ let test_the_readiness_json_uses_the_shared_status_words () =
    and the model at this URL answered 200 with content-length 1,624,555,275. *)
 let whisper host distribution = P.catalog ~host ~distribution P.Whisper_cli
 
+(* A fresh mac has no Homebrew, and two of the hearing steps are Homebrew
+   steps. A program that is missing or will not start fails its step: the
+   receipt must not read as success. *)
+let test_a_program_that_never_ran_fails_the_step () =
+  let brew = whisper (mac 26) P.Other in
+  let local =
+    P.catalog ~model_dir:"/somewhere/cache/whisper" ~host:(mac 26)
+      ~distribution:P.Other P.Whisper_cli
+  in
+  List.iter
+    (fun (actions, id, failure) ->
+       match P.execute ~run:(fun _ -> Error failure) (find id actions) with
+       | P.Failed {step = 1; _} -> ()
+       | _ -> failf "%s: a program that never ran must fail step 1" id)
+    [ brew, "sox_brew_install", P.Program_not_found
+    ; local, "whisper_model_download", P.Program_not_found
+    ; local, "whisper_cli_brew_install", P.Could_not_start
+    ]
+
 let test_whisper_offers_a_package_and_a_model () =
   let actions =
     P.catalog ~model_dir:"/somewhere/cache/whisper" ~host:(mac 26)
@@ -1056,6 +1075,8 @@ let () = run "prerequisite actions" ["user-selected plans",[
   "hearing on a fresh machine",[
   test_case "whisper offers a package and a model" `Quick
     test_whisper_offers_a_package_and_a_model;
+  test_case "a program that never ran fails the step" `Quick
+    test_a_program_that_never_ran_fails_the_step;
   test_case "without a directory the model is a page" `Quick
     test_without_a_directory_the_model_is_a_page_not_a_command;
   test_case "linux gets instructions rather than a guessed package" `Quick

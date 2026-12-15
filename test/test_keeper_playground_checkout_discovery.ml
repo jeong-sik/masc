@@ -390,13 +390,6 @@ let test_scan_json_separates_failure_from_emptiness () =
       (scan_state (C.scan_json (C.discover ~root:missing))))
 ;;
 
-let holds ~needle haystack =
-  let n = String.length needle
-  and h = String.length haystack in
-  let rec go i = i + n <= h && (String.sub haystack i n = needle || go (i + 1)) in
-  n = 0 || go 0
-;;
-
 let () =
   run
     "keeper_playground_checkout_discovery"

@@ -250,7 +250,9 @@ let test_error_json () =
   check bool "ok is false" false (json |> member "ok" |> to_bool);
   check string "error" "something broke" (json |> member "error" |> to_string)
 
-(* ── String conversion tests ─────────────────────────────────── *)
+let test_internal_error_does_not_carry_its_detail () =
+  check string "internal" "internal error"
+    (Gate_protocol.gate_error_to_string (Gate_protocol.Internal "details"))
 
 (* The inbound decoder reads [destination_id]; [keeper_name] is the
    non-canonical spelling it ignores when both are present, which the two cases
@@ -290,6 +292,11 @@ let () =
           test_case "rejects empty user_id" `Quick test_validate_empty_user_id;
           test_case "rejects empty idempotency_key" `Quick test_validate_empty_idempotency_key;
           test_case "keeper checked before content" `Quick test_validate_keeper_name_checked_before_content;
+        ] );
+      ( "redaction",
+        [
+          test_case "an internal error does not carry its detail" `Quick
+            test_internal_error_does_not_carry_its_detail;
         ] );
       ( "json",
         [

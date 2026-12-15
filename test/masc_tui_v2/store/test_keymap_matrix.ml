@@ -5775,7 +5775,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
 
 (* ---------- Pillar 3: Centered-Rectangle Keeper Chat UX & Korean IME Guard ---------- *)
 
-let test_pillar3_keeper_chat_empty_loading_and_korean_ime () =
+let test_pillar3_keeper_chat_korean_ime () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
   (* 3. Korean typing while unfocused in Keepers > Chat Focus Mode auto-focuses composer & inserts char (NEVER opens modals!) *)
   let m_unfocused =
@@ -10580,7 +10580,7 @@ let () =
             test_pillar2_scroll_bounds_all_surfaces;
           Alcotest.test_case
             "Pillar 3: Keeper chat Korean IME guard"
-            `Quick test_pillar3_keeper_chat_empty_loading_and_korean_ime;
+            `Quick test_pillar3_keeper_chat_korean_ime;
         ] );
       ( "wave2_parity_reachability"
       , [

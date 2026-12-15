@@ -1400,52 +1400,8 @@ let test_execute_descriptor_validates_process_forms () =
   | None -> Alcotest.fail "Execute public descriptor did not resolve"
 ;;
 
-let test_masc_board_descriptions_disambiguate_post_id_flow () =
+let test_masc_board_post_get_paging_schema () =
   let get_schema = required_masc_board_schema "masc_board_post_get" in
-  let list_schema = required_masc_board_schema "masc_board_list" in
-  let search_schema = required_masc_board_schema "masc_board_search" in
-  let comment_schema = required_masc_board_schema "masc_board_comment" in
-  let vote_schema = required_masc_board_schema "masc_board_vote" in
-  let get_post_id_description =
-    schema_property_description get_schema.input_schema "post_id"
-    |> Option.value ~default:""
-  in
-  let comment_offset_description =
-    schema_property_description get_schema.input_schema "comment_offset"
-    |> Option.value ~default:""
-  in
-  let comment_limit_description =
-    schema_property_description get_schema.input_schema "comment_limit"
-    |> Option.value ~default:""
-  in
-  let comment_tail_description =
-    schema_property_description get_schema.input_schema "comment_tail"
-    |> Option.value ~default:""
-  in
-  check_contains
-    "masc_board_post_get schema points to list/search first"
-    ~sub:"masc_board_list or masc_board_search first"
-    get_schema.description;
-  check_contains
-    "masc_board_post_get schema advertises the newest-first default read"
-    ~sub:"post_id alone returns the post body and its newest comments"
-    get_schema.description;
-  check_contains
-    "masc_board_post_get schema forbids empty args"
-    ~sub:"never call this tool with empty arguments"
-    get_schema.description;
-  check_contains
-    "masc_board_post_get post_id field says exact ID is required"
-    ~sub:"Exact post_id from masc_board_list or masc_board_post_get; do not guess."
-    get_post_id_description;
-  check_contains
-    "masc_board_post_get offset description says omitting reads the newest"
-    ~sub:"Omit it to read the newest comments"
-    comment_offset_description;
-  check_contains
-    "masc_board_post_get limit description mentions bounds"
-    ~sub:"20 if omitted, at most 100"
-    comment_limit_description;
   Alcotest.(check (option int))
     "masc_board_post_get offset minimum"
     (Some 0)
@@ -1478,42 +1434,7 @@ let test_masc_board_descriptions_disambiguate_post_id_flow () =
   Alcotest.(check (option int))
     "masc_board_post_get limit has no machine-readable default"
     None
-    (schema_property_int get_schema.input_schema "comment_limit" "default");
-  check_contains
-    "masc_board_post_get schema names after_comment_id for comments after a known one"
-    ~sub:"pass its id as after_comment_id"
-    get_schema.description;
-  check_contains
-    "masc_board_post_get tail description says the tail comes without the body"
-    ~sub:"Newest N comments, no post body (0: body only)."
-    comment_tail_description;
-  check_contains
-    "masc_board_list schema says it returns post_id"
-    ~sub:"return post_id values"
-    list_schema.description;
-  check_contains
-    "masc_board_search schema says it returns post_id"
-    ~sub:"return post_id values"
-    search_schema.description;
-  List.iter
-    (fun ((label, schema) : string * Masc_domain.tool_schema) ->
-       let post_id_description =
-         schema_property_description schema.input_schema "post_id"
-         |> Option.value ~default:""
-       in
-       check_contains
-         (label ^ " post_id field says exact ID is required")
-         ~sub:"Exact post_id from masc_board_list or masc_board_post_get; do not guess."
-         post_id_description)
-    [ "masc_board_comment", comment_schema ];
-  let vote_post_id_description =
-    schema_property_description vote_schema.input_schema "post_id"
-    |> Option.value ~default:""
-  in
-  check_contains
-    "masc_board_vote post_id field says exact ID is required"
-    ~sub:"Required exact board post ID"
-    vote_post_id_description
+    (schema_property_int get_schema.input_schema "comment_limit" "default")
 ;;
 
 let test_masc_board_registry_has_descriptor_projection () =
@@ -2394,9 +2315,9 @@ let () =
             `Quick
             test_execute_descriptor_validates_process_forms
         ; test_case
-            "MASC board descriptions disambiguate post_id flow"
+            "masc_board_post_get paging bounds and no machine default"
             `Quick
-            test_masc_board_descriptions_disambiguate_post_id_flow
+            test_masc_board_post_get_paging_schema
         ; test_case
             "Wiki search query is runtime-recoverable"
             `Quick

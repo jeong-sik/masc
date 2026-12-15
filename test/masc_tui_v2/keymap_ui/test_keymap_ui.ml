@@ -15,7 +15,6 @@ module Presenter = Masc_tui_term.Presenter
 module Keymap = Masc_tui_keymap.Keymap
 module Slash = Masc_tui_keymap.Slash
 module Layout = Masc_tui_ui.Layout
-module Typography = Masc_tui_ui.Typography
 module Card = Masc_tui_ui.Card
 module Chart = Masc_tui_ui.Chart
 module Memory_charts = Masc_tui_ui.Memory_charts
@@ -27,7 +26,6 @@ module Json_tree = Masc_tui_ui.Json_tree
 module Markdown = Masc_tui_ui.Markdown
 module Form = Masc_tui_ui.Form
 module Composer = Masc_tui_ui.Composer
-module Drafts = Masc_tui_store.Drafts
 
 let key_ev ?(ctrl = false) ?(alt = false) ?(shift = false) key : Input.key_event =
   { key; mods = { ctrl; alt; shift } }
@@ -507,8 +505,6 @@ let test_slash_37_commands () =
             (Slash.equal_parsed (Slash.Theme (Some preset)) actual)
       | Error _ -> Alcotest.fail ("expected Ok for " ^ input))
     Theme.all_presets
-
-(* --- 3. Layout & Breakpoints Tests --- *)
 
 (* --- 4. Card LRU Cache Test --- *)
 

@@ -149,9 +149,9 @@ ensure_settings() {
   local secret
   secret="$(generate_secret)"
   # This body must stay byte-equal to Sandbox_prerequisites.searxng_settings
-  # for the same key (a test pins it). No server.bind_address/port: the image
-  # execs granian, which binds from GRANIAN_HOST/GRANIAN_PORT, and those two
-  # settings only apply to a direct `python searx/webapp.py` run (#43181).
+  # for the same key. No server.bind_address/port: the image execs granian,
+  # which binds from GRANIAN_HOST/GRANIAN_PORT, and those two settings only
+  # apply to a direct `python searx/webapp.py` run (#43181).
   cat >"$settings" <<EOF
 use_default_settings: true
 

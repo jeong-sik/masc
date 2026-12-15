@@ -4127,7 +4127,7 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check string) "without runtimes falls back to #short4 (no personal handle)"
     "Claude Code #1c05"
     (Wire_runtime.human_provider_id_label ~runtimes:[] "claude_code_1c0558f0");
-  (* Round 5.5: per-model binding sub_group & localized binding labels *)
+  (* Round 5.5: per-model binding sub_group *)
   let f_bind_sonnet = mk_cfg_field "openrouter.claude-sonnet-5-5" "max-context" in
   let f_bind_quoted = mk_cfg_field {|openrouter."gpt-5.6"|} "max-concurrent" in
   let f_prov_creds = mk_cfg_field "providers.openrouter.credentials" "api_key" in
@@ -4410,7 +4410,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     mi.librarian_molt.pending_molt_kind;
   Alcotest.(check (list string)) "pending molt categories" [ "fact"; "lesson" ]
     mi.librarian_molt.pending_molt_categories;
-  (* 3. Wire_runtime provider_id + declared_reasoning_effort + @effort label *)
+  (* 3. Wire_runtime provider_id + declared_reasoning_effort *)
   let qwen =
     resolved_runtime_json ~id:"ollama_cloud.qwen3-high"
       ~provider_id:"ollama_cloud" ~provider:"Ollama Cloud" ~model:"qwen3-coder"

@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -147,15 +150,30 @@ describe('the patch flowchart on screen', () => {
     expect(stale.container.querySelector('[data-testid="pele-canvas"]')).toBeNull()
   })
 
-  it('gives each known state its own colour and leaves a line whose record is unread in the picture\'s colour', () => {
+  it('gives each known state its own colour, defined by the rack in both themes, and none to an unread record', () => {
     const inks = Object.values(FLOW_STATE_INK)
-    expect(inks.filter((ink) => ink === null)).toHaveLength(1)
     expect(FLOW_STATE_INK.unknown).toBeNull()
     const named = inks.filter((ink): ink is string => ink !== null)
+    expect(named).toHaveLength(inks.length - 1)
     expect(new Set(named).size).toBe(named.length)
-    const ink = diagramInk(HANDOFF.layout!, new Map<string, CableFlowState>([['ab', 'live'], ['back', 'unknown'], ['gone', 'warm']]))
-    expect(ink.edgeColors).toEqual(new Map([['c0', '--pb-orange']]))
-    expect(ink.counts).toEqual(new Map([['live', 1], ['unknown', 1]]))
+    // A name the page does not define would leave its line uncoloured without a word.
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'patchbay.css'), 'utf8')
+    const block = (selector: string) => {
+      const start = css.indexOf(`${selector} {`)
+      expect(start).toBeGreaterThanOrEqual(0)
+      return css.slice(start, css.indexOf('\n}', start))
+    }
+    for (const theme of [block('.pb-root'), block('[data-theme="light"] .pb-root')]) {
+      expect(named.filter((ink) => !theme.includes(`${ink}:`))).toEqual([])
+    }
+  })
+
+  it('colours the line the layout draws for a cable, whatever order the patch lists its cables in', () => {
+    // The layout draws `back` first, so it is c0 although the patch lists `ab` first.
+    const layout = { cables: [...HANDOFF.layout!.cables].reverse() }
+    const ink = diagramInk(layout, new Map<string, CableFlowState>([['ab', 'live'], ['back', 'unknown'], ['gone', 'warm']]))
+    expect(ink.edgeColors).toEqual(new Map([['c1', '--pb-orange']]))
+    expect(ink.cables).toEqual(new Map([['unknown', ['back']], ['live', ['ab']]]))
   })
 
   it('paints the rack picture with the cables\' states, and a change of state repaints it without Pele', async () => {
@@ -174,14 +192,22 @@ describe('the patch flowchart on screen', () => {
     expect(edgeStyle(svgOf(), 'c1')).toBeNull()
     const legend = view.getByTestId('pb-diagram-legend')
     expect([...legend.querySelectorAll('li')].map((li) => [li.dataset.state, li.textContent?.replace(/\s+/gu, ' ').trim()])).toEqual([
-      ['live', '최근 활동 1'],
-      ['unknown', '통과 기록 모름 1'],
+      ['live', '최근 활동 1줄: ab'],
+      ['unknown', '통과 기록 모름 1줄: back'],
     ])
 
+    // A state changes while the reader drags the picture: the repaint must not let go of the drag.
+    const stage = view.container.querySelector<HTMLDivElement>('.pc-stage')!
+    Object.defineProperties(stage, { clientWidth: { value: 200 }, clientHeight: { value: 200 } })
+    const img = view.container.querySelector<HTMLImageElement>('.pc-img')!
+    Object.defineProperties(img, { offsetWidth: { value: 600 }, offsetHeight: { value: 600 } })
+    fireEvent.pointerDown(stage, { button: 0, clientX: 100, clientY: 100, pointerId: 1 })
     view.rerender(h(RackDiagram, { ...props, states: new Map<string, CableFlowState>([['ab', 'warm'], ['back', 'unknown']]) }))
     // Pele draws out of turn; the repaint is in the same render, so the picture never goes away.
     expect(view.container.querySelector('.pc-img')).not.toBeNull()
     expect(edgeStyle(svgOf(), 'c0')).toBe('--_l:#4a8eff;stroke:#4a8eff')
+    fireEvent.pointerMove(stage, { clientX: 70, clientY: 80, pointerId: 1 })
+    expect(view.container.querySelector<HTMLElement>('.pc-transform')!.style.transform).toContain('translate3d(-30px, -20px, 0)')
     style.remove()
   })
 

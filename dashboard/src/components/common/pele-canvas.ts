@@ -176,10 +176,13 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
     [svgMarkup],
   )
 
+  // The picture's stage is on screen. A repaint swaps the picture inside it, which must not end a drag.
+  const stageShown = !loading && error === null && dataUri !== null
+
   // Non-passive smooth wheel pan & pinch-zoom on the Pele / Mermaid canvas
   useEffect(() => {
     const el = stageRef.current
-    if (!el || loading || error || !dataUri) return
+    if (!el || !stageShown) return
     let pendingZoom = zoomRef.current
     let pendingPan = panRef.current
 
@@ -248,7 +251,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
       dragRef.current = null
       setDragging(false)
     }
-  }, [dataUri, loading, error])
+  }, [stageShown])
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => {
@@ -335,7 +338,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
           다이어그램 렌더링 오류: ${error}
         </div>
       `}
-      ${!loading && !error && dataUri && html`
+      ${stageShown && html`
         <div
           ref=${stageRef}
           className=${`pc-stage ${dragging ? 'is-panning' : ''}`}

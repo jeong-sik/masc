@@ -23,7 +23,11 @@ import { useStageReading } from './patchbay-stage-reading'
 
 /**
  * The rack's colour for a line in each state. The server could not read the record of a line `unknown`, so
- * nothing is said of it and it keeps the picture's own line colour.
+ * nothing is said of it and it keeps the picture's own line colour, a grey. Every other state therefore takes a
+ * colour away from that grey: `silent` takes the rack's text colour, not its muted grey, which reads the same.
+ *
+ * On the shelf a cord's colour says its kind of signal; here a line's colour says its state. The picture has
+ * no other free mark for state: its dashes are gates and its thick lines are rejections going back.
  */
 export const FLOW_STATE_INK: Readonly<Record<CableFlowState, string | null>> = {
   live: '--pb-orange',
@@ -31,43 +35,46 @@ export const FLOW_STATE_INK: Readonly<Record<CableFlowState, string | null>> = {
   standby: '--pb-green',
   undelivered: '--pb-ochre',
   blocked: '--pb-closed',
-  silent: '--pb-muted',
+  silent: '--pb-ink',
   unknown: null,
 }
 
 /** The legend's order: what moves, then what waits, then what cannot pass, then what is not known. */
 const LEGEND_ORDER: readonly CableFlowState[] = ['live', 'warm', 'standby', 'undelivered', 'blocked', 'silent', 'unknown']
 
-/** The colour of each drawn line whose cable has a state, and how many lines each state has. */
+/** The colour of each drawn line whose cable has a state, and the cables in each state, in layout order. */
 export function diagramInk(
   layout: Pick<PatchbayRackLayout, 'cables'>,
   states: ReadonlyMap<string, CableFlowState>,
-): { readonly edgeColors: ReadonlyMap<string, string>; readonly counts: ReadonlyMap<CableFlowState, number> } {
+): { readonly edgeColors: ReadonlyMap<string, string>; readonly cables: ReadonlyMap<CableFlowState, readonly string[]> } {
   const edgeColors = new Map<string, string>()
-  const counts = new Map<CableFlowState, number>()
+  const cables = new Map<CableFlowState, string[]>()
   for (const [cableId, edgeId] of diagramEdgeIds(layout)) {
     const state = states.get(cableId)
     if (state === undefined) continue
-    counts.set(state, (counts.get(state) ?? 0) + 1)
+    cables.set(state, [...(cables.get(state) ?? []), cableId])
     const ink = FLOW_STATE_INK[state]
     if (ink !== null) edgeColors.set(edgeId, ink)
   }
-  return { edgeColors, counts }
+  return { edgeColors, cables }
 }
 
-function DiagramLegend(props: { readonly counts: ReadonlyMap<CableFlowState, number> }) {
-  if (props.counts.size === 0) return null
+/** Each state shown, its colour and its lines. The colour is for the eye; the words carry the same for anyone. */
+function DiagramLegend(props: { readonly cables: ReadonlyMap<CableFlowState, readonly string[]> }) {
+  if (props.cables.size === 0) return null
   return html`
     <ul className="pb-diagram-legend" aria-label="선 색" data-testid="pb-diagram-legend">
-      ${LEGEND_ORDER.filter((state) => props.counts.has(state)).map((state) => {
+      ${LEGEND_ORDER.flatMap((state) => {
+        const ids = props.cables.get(state)
+        if (ids === undefined) return []
         const ink = FLOW_STATE_INK[state]
-        return html`
+        return [html`
           <li key=${state} data-state=${state}>
             <span className="pb-diagram-swatch" data-ink=${ink ?? 'line'} aria-hidden="true"
               style=${{ background: ink === null ? 'var(--fg-3)' : `var(${ink})` }}></span>
-            ${cableFlowStateLabel(state)} ${props.counts.get(state)}
+            ${cableFlowStateLabel(state)} ${ids.length}줄<span className="sr-only">: ${ids.join(', ')}</span>
           </li>
-        `
+        `]
       })}
     </ul>
   `
@@ -110,7 +117,7 @@ export function PatchDiagram(props: {
           label=${`${patch.name || patch.id} 흐름 그림`}
           edgeColors=${ink?.edgeColors}
         />
-        ${ink !== null && html`<${DiagramLegend} counts=${ink.counts} />`}
+        ${ink !== null && html`<${DiagramLegend} cables=${ink.cables} />`}
       `
     }
     case 'layout_mismatch':

@@ -336,6 +336,13 @@ let publish ~directory path =
        Ok ())
 ;;
 
+let check_schema db =
+  let* versions = query db "PRAGMA user_version" [] in
+  let* journal = query db "PRAGMA journal_mode" [] in
+  if versions = [[|Data.INT 1L|]] && journal = [[|Data.TEXT "wal"|]]
+  then Ok () else Error (Corrupt "missing or unrecognized fork schema or journal mode")
+;;
+
 let open_store ~directory =
   guard (fun () ->
     let path = store_path directory in
@@ -344,10 +351,8 @@ let open_store ~directory =
     let stat = Unix.lstat path in
     let t = { path; device = stat.st_dev; inode = stat.st_ino } in
     use t ~write:true (fun db ->
-      let* versions = query db "PRAGMA user_version" [] in
-      let* journal = query db "PRAGMA journal_mode" [] in
-      if versions = [[|Data.INT 1L|]] && journal = [[|Data.TEXT "wal"|]]
-      then Ok t else Error (Corrupt "missing or unrecognized fork schema or journal mode")))
+      let* () = check_schema db in
+      Ok t))
 ;;
 
 let read t f = use t ~write:false (fun db -> transact db ~write:false f)
@@ -476,13 +481,43 @@ let pending t =
     select t db "WHERE f.pending=1 ORDER BY f.ticket" [])
 ;;
 
+let page t db ~keeper ~before ~limit =
+  let cursor = Data.opt_int64 before in
+  select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"
+    Data.[TEXT keeper; cursor; cursor; INT (Int64.of_int limit)]
+;;
+
 let history t ~keeper ~before ~limit =
   if limit <= 0 then Error (Invalid "nonpositive page size")
-  else
-    read t (fun db ->
-      let cursor = Data.opt_int64 before in
-      select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"
-        Data.[TEXT keeper; cursor; cursor; INT (Int64.of_int limit)])
+  else read t (fun db -> page t db ~keeper ~before ~limit)
+;;
+
+type snapshot =
+  { outstanding : row list
+  ; recent : row list
+  ; next_before : int64 option
+  }
+
+let inspect ~directory ~keeper ~before ~limit =
+  if limit <= 0 || limit = max_int then Error (Invalid "invalid page size")
+  else if Option.exists (fun n -> Int64.compare n 0L <= 0) before
+  then Error (Invalid "invalid ticket cursor")
+  else guard (fun () ->
+    let path = store_path directory in
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+    | stat ->
+      let t = {path;device=stat.st_dev;inode=stat.st_ino} in
+      read t (fun db ->
+        let* () = check_schema db in
+        let* outstanding = partition t db ~keeper in
+        let* rows = page t db ~keeper ~before ~limit:(limit+1) in
+        let recent,next_before =
+          if List.length rows <= limit then rows,None
+          else
+            let recent = List.take limit rows in
+            recent,Some (List.nth recent (limit-1)).ticket in
+        Ok (Some {outstanding;recent;next_before})))
 ;;
 
 let submit t ~now i =

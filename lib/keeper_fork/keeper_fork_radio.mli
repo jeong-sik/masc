@@ -40,3 +40,9 @@ val closure_evidence :
 (** A read can establish that the old invitation no longer admits a reply,
     including a handoff to the script desk. It cannot establish who sent
     a particular answer or overwrite the original outcome. *)
+
+type disposition = In_review | Recorded | Declined
+
+val disposition : Keeper_fork.invitation -> string -> disposition option
+(** Interpret an internal receipt for this invitation. A confirmed
+    recording does not establish that the station has aired it. *)

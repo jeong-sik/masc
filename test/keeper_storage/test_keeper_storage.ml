@@ -921,6 +921,24 @@ let test_s3_bucket_lifecycle_and_exchange ~base_path ~root ~path:_ =
     (Sys.file_exists cred_path)
 ;;
 
+let test_s3_request_target () =
+  let target = Masc_http_client.Pool.For_testing.path_and_query in
+  let key = "%ED%95%9C%EA%B8%80/C%2B%2B%2014%20%26%20%252F.txt" in
+  let punctuation = "%21%24%26%27%28%29%2A%2B%2C%3B%3D%3A%40" in
+  List.iter (fun (host, prefix) ->
+    let path = prefix ^ "/" ^ punctuation ^ "/" ^ key in
+    let uri = Uri.of_string ("https://" ^ host ^ path) in
+    Alcotest.(check string) "preserve object key bytes" path
+      (target ~path_encoding:`Unreserved uri);
+    Alcotest.(check string) "ordinary HTTP still uses Uri.path" (Uri.path uri)
+      (target uri))
+    [ "objects.example.test", "/bucket"; "bucket.objects.example.test", "" ];
+  let listing = "/bucket?continuation-token=M%2B3%2F%3D&prefix=a%2Bb%2F" in
+  let uri = Uri.of_string ("https://objects.example.test" ^ listing) in
+  Alcotest.(check string) "preserve pagination target" listing
+    (target ~path_encoding:`Unreserved uri)
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
@@ -939,6 +957,7 @@ let () =
           (with_workspace fs test_presets_and_checked_remove)
       ; Alcotest.test_case "discover writable external drives and Linux/XDG local fallbacks" `Quick
           (with_workspace fs test_external_drives_and_linux_fallbacks)
+      ; Alcotest.test_case "preserve S3 file names in HTTP targets" `Quick test_s3_request_target
       ; Alcotest.test_case "connect S3/R2 bucket with 0600 credentials and exchange objects" `Quick
           (with_workspace fs test_s3_bucket_lifecycle_and_exchange)
       ]

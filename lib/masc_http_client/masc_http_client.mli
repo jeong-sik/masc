@@ -48,6 +48,7 @@ val request :
   ?timeout_sec:float ->
   ?max_body_bytes:int ->
   ?resolved_addresses:Eio.Net.Ipaddr.v4v6 list ->
+  ?path_encoding:[ `Default | `Unreserved ] ->
   method_:Pool.http_method ->
   url:string ->
   headers:(string * string) list ->
@@ -57,7 +58,11 @@ val request :
 (** One buffered request through the domain's pool, with the failure kept as
     a case. Every buffered helper below is this call with [failure] turned
     into text; a caller that says a failure on a screen, or acts on its case,
-    calls this instead. *)
+    calls this instead.
+
+    [path_encoding] defaults to [`Default] for ordinary HTTP requests.
+    Use [`Unreserved] to keep punctuation escaped in object path segments.
+    The query is sent verbatim in either mode. *)
 
 val request_stream :
   retention:'body Pool.body_retention ->

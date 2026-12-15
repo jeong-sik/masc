@@ -50,7 +50,8 @@ let default_transport =
                 req.headers
             in
             Http.request ~clock ~timeout_sec:default_timeout_sec
-              ~max_body_bytes ~resolved_addresses ~method_ ~url:req.url
+              ~max_body_bytes ~resolved_addresses ~path_encoding:`Unreserved
+              ~method_ ~url:req.url
               ~headers ?body ())
   ; now = (fun () -> Ptime.of_float_s (Time_compat.now ()))
   }

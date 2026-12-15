@@ -135,12 +135,12 @@ let ensure_default_headers headers =
 (* The one typed entry point every buffered helper below goes through. The
    helpers turn [failure] into text at this boundary because their callers
    only report it; a caller that says the failure on a screen uses this. *)
-let request ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ~method_ ~url
-    ~headers ?body () =
+let request ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ~headers ?body () =
   let headers = ensure_default_headers headers in
   with_pool @@ fun pool ->
   Pool.request pool ?clock ?timeout_seconds:timeout_sec ?max_body_bytes
-    ?resolved_addresses ~method_ ~url ~headers ?body ()
+    ?resolved_addresses ?path_encoding ~method_ ~url ~headers ?body ()
   |> Result.map_error (fun error -> Request_failed error)
 
 let request_stream ~retention ~clock ~idle_timeout_sec ?header_timeout_seconds

@@ -157,6 +157,7 @@ val request :
   ?timeout_seconds:float ->
   ?max_body_bytes:int ->
   ?resolved_addresses:Eio.Net.Ipaddr.v4v6 list ->
+  ?path_encoding:[ `Default | `Unreserved ] ->
   method_:http_method ->
   url:string ->
   ?headers:(string * string) list ->
@@ -179,6 +180,9 @@ val request :
     headers. Refusal names the HTTP status and closes the partially read
     connection, without returning a partial body.
     Omission leaves response size unrestricted; a negative limit is invalid.
+
+    [`Unreserved] keeps escaped punctuation in object path segments.
+    [`Default] uses [Uri.path] as usual. Neither changes the query.
 
     [resolved_addresses] binds this request to addresses the caller resolved
     and admitted for the URI host. It uses a fresh client, tries only those
@@ -324,6 +328,7 @@ module For_testing : sig
   (** The same ownership handoff used by buffered and streaming requests. *)
   module Lease : module type of Pool_client_lease
 
+  val path_and_query : ?path_encoding:[ `Default | `Unreserved ] -> Uri.t -> string
   val request_body : string -> Piaf.Body.t
   (** The same finite request body used by buffered and streaming calls. *)
   (** The request window [request] arms, on its own: a result the work

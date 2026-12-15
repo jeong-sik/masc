@@ -259,7 +259,7 @@ let test_clone_trace_history () =
   Alcotest.(check string) "clone retains its own evidence" second (worker clone)
 ;;
 
-let test_clone_in_input_sink () =
+let test_clone_in_input_sink ~other_fiber () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let copy = ref (fun () -> ()) in
   let request : Hooks.elicitation_request = {question="pending";schema=None;timeout_s=None} in
@@ -271,11 +271,27 @@ let test_clone_in_input_sink () =
   check_pause (Agent.run ~sw agent "first");
   let pending = Option.get (Agent.pending_input agent) in
   let messages = (Agent.state agent).messages in
-  let captured = ref None in
-  copy := (fun () -> captured := Some (Agent.clone agent));
-  Alcotest.(check bool) "the response commits" true
-    (Agent.provide_input agent pending Hooks.Declined = Ok ());
-  let clone = Option.get !captured in
+  let answer () =
+    Alcotest.(check bool) "the response commits" true
+      (Agent.provide_input agent pending Hooks.Declined = Ok ()) in
+  let clone =
+    if other_fiber then (
+      let saving, start = Eio.Promise.create () in
+      let copied, release = Eio.Promise.create () in
+      copy := (fun () -> Eio.Promise.resolve start (); Eio.Promise.await copied);
+      let (), clone = Eio.Fiber.pair answer (fun () ->
+        (* The sink waits under cancellation protection. Always release it,
+           even if cloning regresses to taking the lock held by the sink. *)
+        Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) (fun () ->
+          Eio.Time.with_timeout_exn env#clock 5. (fun () ->
+            Eio.Promise.await saving;
+            Agent.clone agent))) in
+      clone)
+    else (
+      let captured = ref None in
+      copy := (fun () -> captured := Some (Agent.clone agent));
+      answer ();
+      Option.get !captured) in
   Alcotest.(check bool) "clone observed the complete pre-save state" true
     (Agent.pending_input clone = Some pending && (Agent.state clone).messages = messages);
   let later = Agent.clone agent in
@@ -357,7 +373,23 @@ let test_handoff_pause () =
   Alcotest.(check bool) "settle through the original agent" true
     (Agent.provide_input agent current Hooks.Declined = Ok ());
   Alcotest.(check int) "user message and reply belong to the caller"
-    2 (List.length (Agent.state agent).messages)
+    2 (List.length (Agent.state agent).messages);
+  let visible = ref [] in
+  on_pause := (fun () -> visible := Tool_set.names (Agent.tools agent));
+  check_pause (Agent.run_turn_stream ~sw ~on_event:ignore agent);
+  Alcotest.(check (list string)) "continuation has only persistent tools" ["added"] !visible;
+  let pending = Option.get (Agent.pending_input agent) in
+  let messages = (Agent.state agent).messages in
+  Alcotest.(check bool) "the handoff answer cannot satisfy the next wait" true
+    (Agent.provide_input agent current Hooks.Declined =
+     Error (Agent.Input_not_current Agent_input_request.Request_not_current));
+  Alcotest.(check bool) "stale answer preserves the continuation" true
+    (Agent.pending_input agent = Some pending && (Agent.state agent).messages = messages);
+  Alcotest.(check bool) "the continuation owns its new wait" true
+    (Agent.provide_input agent pending Hooks.Declined = Ok ());
+  check_pause (Agent.run_with_handoffs ~sw agent ~targets:[target "next"] "follow-up");
+  Alcotest.(check (list string)) "next input gets only the requested delegate"
+    ["added";"next"] (List.sort String.compare !visible)
 ;;
 
 let test_release_after_callback_cancellation () =
@@ -404,7 +436,10 @@ let () =
     "Agent race condition"
     [ ( "fork"
       , [ Alcotest.test_case "shared trace sink" `Quick test_clone_trace_history
-        ; Alcotest.test_case "copy during input save" `Quick test_clone_in_input_sink
+        ; Alcotest.test_case "copy in the input sink" `Quick
+            (test_clone_in_input_sink ~other_fiber:false)
+        ; Alcotest.test_case "copy from a sibling during input save" `Quick
+            (test_clone_in_input_sink ~other_fiber:true)
         ] )
     ; ( "handoff"
       , [ Alcotest.test_case "validation retires the old trace" `Quick test_handoff_rejection

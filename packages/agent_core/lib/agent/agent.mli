@@ -207,9 +207,10 @@ val create
   -> t
 
 (** Copy the conversation, including any pending input. The clone starts
-    without a lifecycle or worker trace. A clone taken from an input
-    checkpoint callback sees the conversation before that write. The caller
-    coordinates any shared checkpoint sink. *)
+    without a lifecycle or worker trace. During an input checkpoint write,
+    a clone sees the messages and pending input from before the write.
+    This also applies to callers on other fibers. The caller coordinates
+    any shared checkpoint sink. *)
 val clone : ?copy_context:bool -> t -> t
 
 (** {1 Agent Card} *)
@@ -797,7 +798,11 @@ val provide_input
 
 (** Run on the caller's continuation. Handoff targets are available only
     to this invocation. They cannot replace an eager or deferred tool.
-    Input waits, execution history and lifecycle remain on the caller. *)
+    Input waits, execution history and lifecycle remain on the caller.
+    After [InputRequired], answer on this agent with {!provide_input}.
+    Continuing with {!run_turn_stream} does not restore the targets.
+    To offer handoffs on a new input, pass the targets again to
+    [run_with_handoffs] or [run_with_handoffs_blocks]. *)
 val run_with_handoffs
   :  sw:Eio.Switch.t
   -> ?clock:_ Eio.Time.clock

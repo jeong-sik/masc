@@ -330,6 +330,45 @@ let derive_ms token_count tok_per_sec =
   | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
 ;;
 
+(* A finite, non-negative dollar amount. A negative, infinite or non-numeric
+   value is not an amount, so the field reads as absent. *)
+let parse_non_negative_cost = function
+  | `Float amount when Float.is_finite amount && amount >= 0.0 -> Some amount
+  | `Int amount when amount >= 0 -> Some (float_of_int amount)
+  | `Intlit raw ->
+    (match float_of_string_opt raw with
+     | Some amount when Float.is_finite amount && amount >= 0.0 -> Some amount
+     | Some _ | None -> None)
+  | `Float _ | `Int _ | `Null | `Bool _ | `String _ | `List _ | `Assoc _ -> None
+;;
+
+(* What an OpenAI-compatible gateway says one request spent, read from its own
+   [usage.opencode] object (OpenCode reports [billing_source], [list_cost] and,
+   for Go plans, [allowance] there). A field that is absent or not a valid
+   amount is [None]; with no usable field the whole value is [None], so a
+   record of three [None]s is never built. The amounts are kept as reported:
+   nothing is filled from a price table. *)
+let reported_gateway_spend_of_usage usage : Types.reported_gateway_spend option =
+  let open Yojson.Safe.Util in
+  match usage |> member "opencode" with
+  | `Assoc _ as opencode ->
+    let billing_source =
+      match member "billing_source" opencode with
+      | `String label when not (String.equal (String.trim label) "") ->
+        Some (Types.Gateway_billing_source.of_string label)
+      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+        None
+    in
+    let list_cost_usd = parse_non_negative_cost (member "list_cost" opencode) in
+    let allowance_usd = parse_non_negative_cost (member "allowance" opencode) in
+    if Option.is_none billing_source
+       && Option.is_none list_cost_usd
+       && Option.is_none allowance_usd
+    then None
+    else Some { Types.billing_source; list_cost_usd; allowance_usd }
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+;;
+
 (* Streaming usage objects are partial updates: an absent counter is not zero. *)
 let delta_usage_of_openai_json json : Types.delta_usage option =
   let open Yojson.Safe.Util in
@@ -401,15 +440,6 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
         member_int_fallback details [ "reasoning_tokens" ] |> clamp_opt
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
     in
-    let parse_non_negative_cost = function
-      | `Float amount when Float.is_finite amount && amount >= 0.0 -> Some amount
-      | `Int amount when amount >= 0 -> Some (float_of_int amount)
-      | `Intlit raw ->
-        (match float_of_string_opt raw with
-         | Some amount when Float.is_finite amount && amount >= 0.0 -> Some amount
-         | Some _ | None -> None)
-      | `Float _ | `Int _ | `Null | `Bool _ | `String _ | `List _ | `Assoc _ -> None
-    in
     let direct_cost = parse_non_negative_cost (member "cost" usage) in
     let cost_usd =
       (* OpenRouter BYOK responses report OpenRouter's fee (often 0.0) in
@@ -444,6 +474,7 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
       ; reasoning_tokens
       ; cache_write_lifetime = None
       ; cache_write_breakdown
+      ; gateway_spend = reported_gateway_spend_of_usage usage
       }
 ;;
 
@@ -533,6 +564,10 @@ let telemetry_of_openai_json json =
     Option.bind (delta_usage_of_openai_json json) (fun (usage : Types.delta_usage) ->
       usage.cache_write_breakdown)
   in
+  let reported_gateway_spend =
+    Option.bind (delta_usage_of_openai_json json) (fun (usage : Types.delta_usage) ->
+      usage.gateway_spend)
+  in
   let peak_memory_gb =
     first_some
       (member_float_fallback json [ "peak_memory"; "peak_memory_gb" ])
@@ -546,6 +581,7 @@ let telemetry_of_openai_json json =
     ; peak_memory_gb
     ; upstream_provider
     ; cache_write_breakdown
+    ; reported_gateway_spend
     }
 ;;
 

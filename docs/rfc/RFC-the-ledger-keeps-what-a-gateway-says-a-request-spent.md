@@ -72,16 +72,21 @@ masc는 `https://opencode.ai/zen/go/v1`을 호출한다. 문서는 `/inference` 
 캐시 토큰은 파서가 원문 값을 `inference_telemetry.reported_cache_usage`에 따로 담는다. 같은 방식을 쓴다. `api_usage`는 바꾸지 않는다.
 
 ```ocaml
-type billing_source =
-  | Free
-  | Balance
-  | Go
-  | Go_plus
-  | Byok
-  | Unrecognized_billing_source of string
+module Gateway_billing_source : sig
+  type t =
+    | Free
+    | Balance
+    | Go
+    | Go_plus
+    | Byok
+    | Unrecognized of string
+
+  val to_string : t -> string
+  val of_string : string -> t
+end
 
 type reported_gateway_spend =
-  { billing_source : billing_source option
+  { billing_source : Gateway_billing_source.t option
   ; list_cost_usd : float option
   ; allowance_usd : float option
   }
@@ -89,9 +94,11 @@ type reported_gateway_spend =
 
 `reported_gateway_spend`는 `types.ml`에서 `delta_usage`보다 앞에 정의한다. `delta_usage`가 이 타입을 담기 때문이다.
 
+변이는 `Types` 바로 아래가 아니라 중첩 모듈 `Gateway_billing_source`에 둔다. 소스 89개가 `open Types`를 쓰고, `Free`·`Go`·`Balance` 같은 짧은 이름이 그 파일들의 이름과 겹치기 때문이다(`bin/masc_cli_owner_upgrade.ml`은 `Free`를 따로 정의한다). `Reasoning_source`가 같은 방식이다.
+
 - `usage.opencode` 객체가 없거나, 있어도 인식한 필드가 하나도 없으면 값 전체가 `None`이다. 필드가 모두 `None`인 레코드는 만들지 않는다.
 - 음수, 무한대, 숫자가 아닌 값은 그 필드만 `None`이다. 지금 `cost`를 읽는 규칙과 같다.
-- `billing_source`의 글자는 게이트웨이가 보내는 이름(`free`, `balance`, `go`, `go-plus`, `byok`)이다. 글자와 변이를 오가는 함수는 이 타입과 같은 모듈에 한 쌍만 둔다(`Runtime_usage_scope`과 같은 방식). 모르는 글자는 `Unrecognized_billing_source`에 그대로 담는다. 알려진 이름은 항상 알려진 변이가 되므로 `Unrecognized_billing_source`가 알려진 이름을 담는 일은 없다.
+- `billing_source`의 글자는 게이트웨이가 보내는 이름(`free`, `balance`, `go`, `go-plus`, `byok`)이다. 글자와 변이를 오가는 함수는 이 타입과 같은 모듈에 한 쌍만 둔다(`Runtime_usage_scope`과 같은 방식). 모르는 글자는 `Unrecognized`에 그대로 담는다. 알려진 이름은 항상 알려진 변이가 되므로 `Unrecognized`가 알려진 이름을 담는 일은 없다.
 
 ### 2. 스트림과 비스트림 둘 다 읽는다
 
@@ -127,7 +134,7 @@ Agent Core 응답 하나는 usage 토큰이 있으면 `Raw_observation Per_reque
 
 장부에는 지금 요청별 사실(`response_id`, 캐시 토큰, `cache_write_lifetime`)을 `emit_cost_event`가 `Cost_ledger.to_json ~extra_fields`로 쓰고, 읽는 쪽은 `request_cache_fields_of_json`이다. 같은 방식을 쓴다. `Cost_ledger.t`에 타입 있는 필드를 더하지 않는다. 읽는 함수는 `request_cache_fields_of_json` 옆, `keeper_hooks_agent_core_cost_events.ml`에 둔다.
 
-필드 정의는 "이 요청에서 게이트웨이가 알려 준 값, 알려 주지 않았으면 `null`"이다. 키가 없는 행도 같은 뜻으로 읽는다. 이 읽기 규칙이 "옛 버전 데이터를 위한 reader 금지"에 걸리는지는 아래 「정할 것」에 둔다.
+필드 정의는 "이 요청에서 게이트웨이가 알려 준 값, 알려 주지 않았으면 `null`"이다. 키가 없는 행도 같은 뜻으로 읽는다. 이 읽기 규칙은 아래 「정한 것」의 첫 항목이다.
 
 ### 4. 읽는 곳을 함께 만든다
 
@@ -163,9 +170,11 @@ Agent Core 응답 하나는 usage 토큰이 있으면 `Raw_observation Per_reque
 - 장부: `Per_request` 행에는 값이 있고 `Resolved_*`·`Usage_scope_unavailable` 행은 `null`. AfterTurn에서 행까지 한 번 통과하는 시험을 하나 둔다.
 - 합계: 같은 턴의 `Resolved_delta`·`Resolved_attempt_delta` 행이 있어도 `allowance`가 두 번 더해지지 않는다. `billing_source`가 `null`인 행은 "allowance 없음"에 세지 않는다.
 
-## 정할 것
+## 정한 것
 
-- 키가 없는 행을 읽는 쪽이 어떻게 볼지. 지금 `cache_write_lifetime`은 키 없음을 `null`로 읽고, 캐시 토큰은 키 없음을 에러로 읽는다. 이 RFC는 (b) 키 없음을 "알려 주지 않음"으로 읽는 쪽을 제안한다. "옛 버전 데이터를 위한 reader 금지"로 보면 (a)로 간다. (a)는 `Per_request` 행이 세 키를 항상 쓰고(없으면 `null`) 키 없음을 에러로 보며, changelog에 Fresh state를 적는다.
-- Keeper별 합계를 어디에 보여 줄지. 후보는 대시보드 한도 탭(`quotas-overview.ts`), TUI 한도 탭, `masc-cost`다.
-- 합계의 시간 창. 보존 기간 안에서 몇 일로 낼지.
-- OpenRouter도 `is_byok`, `cost_details`를 준다. 이번에는 넣지 않는다.
+2026-12-15에 소유자가 아래처럼 정했다.
+
+- 키가 없는 행은 `null`로 읽는다. `cache_write_lifetime`과 같은 방식이다. 새 필드 하나 때문에 30일치 장부를 Fresh state로 비우지 않는다. 키 없음을 에러로 읽는 쪽(a)은 고르지 않았다.
+- Keeper별 합계는 대시보드 한도 탭(`quotas-overview.ts`)에 보여 준다. `usage-read` 퍼센트가 이미 거기 있어서 옆에서 비교할 수 있다. TUI 한도 탭과 `masc-cost`는 이번에 하지 않는다.
+- 합계의 시간 창은 7일이다. 보존 기간(`maintenance.jsonl_retention_days = 30`) 안이고 주간 한도와 같은 단위다.
+- OpenRouter는 이번 기록에서 뺀다. 실측이 없어서 같은 방식으로 설계하기 이르다. OpenCode로 먼저 확인한다.

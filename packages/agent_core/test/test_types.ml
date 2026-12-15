@@ -584,6 +584,7 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
   ; response_replay = None
     ; effective_context_window = Some 8192
     ; cache_write_lifetime = Some One_hour
+    ; reported_gateway_spend = None
     ; cache_write_breakdown =
         Some
           { provider_default_input_tokens = 30

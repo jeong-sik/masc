@@ -441,6 +441,78 @@ let test_events_idless_tool_identity_matches_final_response () =
   | Error _ -> Alcotest.fail "expected id-less normalized stream to finalize"
 ;;
 
+let gateway_spend_testable = Alcotest.testable pp_reported_gateway_spend ( = )
+
+(* What the OpenCode Go gateway returned for one real streaming request. *)
+let gateway_usage_json =
+  {|"usage":{"prompt_tokens":37,"completion_tokens":16,"cost":0,"opencode":{"billing_source":"go-plus","list_cost":3.03e-05,"allowance":3.636e-05}}|}
+
+let expected_gateway_spend : reported_gateway_spend =
+  { billing_source = Some Gateway_billing_source.Go_plus
+  ; list_cost_usd = Some 3.03e-05
+  ; allowance_usd = Some 3.636e-05
+  }
+
+(* The gateway puts the spend in the stop chunk or in a trailing chunk with no
+   choices; the parser must keep it from either. *)
+let test_parse_gateway_spend_in_both_chunk_shapes () =
+  let check_shape label data =
+    match OW.parse_openai_sse_chunk ~streaming_reasoning:RD.No_streaming_reasoning data with
+    | OW.Openai_chunk chunk ->
+      (match chunk.chunk_usage with
+       | Some u ->
+         Alcotest.(check (option gateway_spend_testable))
+           label (Some expected_gateway_spend) u.gateway_spend
+       | None -> Alcotest.fail (label ^ ": expected usage"))
+    | OW.Openai_done | OW.Openai_empty | OW.Openai_provider_error _
+    | OW.Openai_parse_failed _
+    | OW.Openai_undeclared_reasoning_member _
+      -> Alcotest.fail (label ^ ": expected OpenAI chunk")
+  in
+  check_shape "stop chunk"
+    ({|{"id":"c-gw","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],|}
+     ^ gateway_usage_json ^ "}");
+  check_shape "trailing usage chunk"
+    ({|{"id":"c-gw","model":"m","choices":[],|} ^ gateway_usage_json ^ "}")
+;;
+
+let test_gateway_spend_reaches_stream_telemetry () =
+  let _, state, events = idless_openai_tool_start () in
+  let acc = Acc.create_stream_acc () in
+  List.iter (Acc.accumulate_event acc) events;
+  let terminal, _ =
+    S.openai_chunk_to_events
+      state
+      { chunk_id = "gateway-chunk"
+      ; chunk_model = "model"
+      ; delta_content = None
+      ; delta_refusal = false
+      ; delta_reasoning = None
+      ; delta_reasoning_details = None
+      ; delta_tool_calls = []
+      ; delta_images = []
+      ; finish_reason = Some "tool_calls"
+      ; chunk_usage = None
+      ; chunk_timings = None
+      ; chunk_upstream_provider = None
+      }
+  in
+  List.iter (Acc.accumulate_event acc) terminal;
+  let accounting, _ =
+    S.openai_sse_parse_result_to_events state
+      (OW.parse_openai_sse_chunk ~streaming_reasoning:RD.No_streaming_reasoning
+         ({|{"choices":[],|} ^ gateway_usage_json ^ "}"))
+  in
+  List.iter (Acc.accumulate_event acc) accounting;
+  match Acc.finalize_stream_acc acc with
+  | Ok { telemetry = Some tel; _ } ->
+    Alcotest.(check (option gateway_spend_testable))
+      "the finished response's telemetry carries the gateway spend"
+      (Some expected_gateway_spend) tel.reported_gateway_spend
+  | Ok { telemetry = None; _ } -> Alcotest.fail "expected telemetry on the stream response"
+  | Error _ -> Alcotest.fail "expected the stream to finalize"
+;;
+
 let test_events_idless_tool_ids_are_unique_across_streams () =
   let first, _, _ = idless_openai_tool_start () in
   let second, _, _ = idless_openai_tool_start () in
@@ -2675,6 +2747,10 @@ let () =
         ; test_case "tool_call start" `Quick test_parse_tool_call_start
         ; test_case "tool_call args" `Quick test_parse_tool_call_args
         ; test_case "usage" `Quick test_parse_usage
+        ; test_case "gateway spend in both chunk shapes" `Quick
+            test_parse_gateway_spend_in_both_chunk_shapes
+        ; test_case "gateway spend reaches stream telemetry" `Quick
+            test_gateway_spend_reaches_stream_telemetry
         ; test_case "invalid JSON" `Quick test_parse_invalid_json
         ; test_case "empty choices" `Quick test_parse_empty_choices
         ; test_case "reasoning_content" `Quick test_parse_reasoning_chunk

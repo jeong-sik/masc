@@ -244,6 +244,7 @@ let test_acc_message_delta_with_usage () =
       ; cost_usd = None
       ; reasoning_tokens = None
       ; cache_write_lifetime = None
+              ; gateway_spend = None
               ; cache_write_breakdown = None
       }
   in
@@ -268,6 +269,7 @@ let test_acc_message_delta_with_zero_cache () =
       ; cost_usd = None
       ; reasoning_tokens = None
       ; cache_write_lifetime = None
+              ; gateway_spend = None
               ; cache_write_breakdown = None
       }
   in
@@ -580,6 +582,7 @@ let test_full_anthropic_sequence () =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = None
+              ; gateway_spend = None
               ; cache_write_breakdown = None
               }
         }
@@ -645,6 +648,7 @@ let test_full_tool_use_sequence () =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = None
+              ; gateway_spend = None
               ; cache_write_breakdown = None
               }
         }
@@ -776,6 +780,7 @@ let test_acc_message_delta_cache_update_nonzero () =
              ; cost_usd = None
              ; reasoning_tokens = None
              ; cache_write_lifetime = None
+              ; gateway_spend = None
               ; cache_write_breakdown = None
              }
        });

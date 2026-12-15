@@ -687,6 +687,40 @@ type cache_write_breakdown =
     is five minutes on Anthropic and 30 minutes on OpenAI Responses. A response
     may mix lifetimes; its components sum to [cache_creation_input_tokens]. *)
 
+(** A gateway's own label for what paid for one request. The variants are the
+    labels OpenCode documents; a label outside that list is kept as written. *)
+module Gateway_billing_source : sig
+  type t =
+    | Free
+    | Balance
+    | Go
+    | Go_plus
+    | Byok
+    | Unrecognized of string
+  [@@deriving show, yojson]
+
+  val to_string : t -> string
+  (** The gateway's label: ["free"], ["balance"], ["go"], ["go-plus"],
+      ["byok"], or an unrecognized label exactly as it arrived. *)
+
+  val of_string : string -> t
+  (** Reads a {!to_string} label back. Any label other than the five known
+      ones is [Unrecognized label], so a known label is never [Unrecognized]. *)
+end
+
+type reported_gateway_spend =
+  { billing_source : Gateway_billing_source.t option
+  ; list_cost_usd : float option
+    (** Dollars at the model's list price. *)
+  ; allowance_usd : float option
+    (** Dollars the request counted against the gateway's usage limit. Not
+        the same number as [list_cost_usd]. *)
+  }
+[@@deriving show, yojson]
+(** What a gateway says one request spent, as its usage object reported it.
+    A field the gateway left out, or reported as a negative, infinite or
+    non-numeric value, is [None]; it is never filled from a price table. *)
+
 (** Usage counts carried by a mid-stream event ([MessageDelta]). The wire
     contract is cumulative — a reported value is the latest running total
     for the whole message, never an increment — so accumulators replace the
@@ -711,6 +745,9 @@ type delta_usage =
   ; cache_write_breakdown : cache_write_breakdown option [@default None]
     (** Exact billed write counts when the wire reports them. [None] means
         absent, never zero-filled or redistributed across lifetimes. *)
+  ; gateway_spend : reported_gateway_spend option [@default None]
+    (** What the gateway says this request spent, when its usage object
+        carries it. The accumulator keeps the latest value reported. *)
   }
 [@@deriving show, yojson]
 
@@ -824,6 +861,10 @@ type inference_telemetry =
         absent cache token fields to [0]. [None] means no parser capture exists;
         [Some r] distinguishes a wire that omitted cache fields ([None]) from a
         wire that explicitly reported [0] ([Some 0]). *)
+  ; reported_gateway_spend : reported_gateway_spend option [@default None]
+    (** Captured by the raw response parser from a gateway's own usage
+        object. [None] means the response carried none; it never licenses an
+        estimate from a price table. *)
   ; reasoning_source : Reasoning_source.t option
     (** Exact replay provenance stamped by the live inference boundary. *)
   ; reasoning_prefix : Reasoning_prefix.t option

@@ -938,6 +938,44 @@ type cache_write_breakdown =
   }
 [@@deriving show, yojson]
 
+(* A gateway's own label for what paid for one request. The variants are the
+   labels OpenCode documents; a label outside that list is kept as written. *)
+module Gateway_billing_source = struct
+  type t =
+    | Free
+    | Balance
+    | Go
+    | Go_plus
+    | Byok
+    | Unrecognized of string
+  [@@deriving show, yojson]
+
+  let to_string = function
+    | Free -> "free"
+    | Balance -> "balance"
+    | Go -> "go"
+    | Go_plus -> "go-plus"
+    | Byok -> "byok"
+    | Unrecognized label -> label
+  ;;
+
+  let of_string = function
+    | "free" -> Free
+    | "balance" -> Balance
+    | "go" -> Go
+    | "go-plus" -> Go_plus
+    | "byok" -> Byok
+    | label -> Unrecognized label
+  ;;
+end
+
+type reported_gateway_spend =
+  { billing_source : Gateway_billing_source.t option
+  ; list_cost_usd : float option
+  ; allowance_usd : float option
+  }
+[@@deriving show, yojson]
+
 (** API usage from a single response *)
 (* delta_usage is declared before api_usage and inference_telemetry on purpose:
    the records share field labels, and OCaml resolves an unqualified label to
@@ -957,6 +995,8 @@ type delta_usage =
   ; cache_write_lifetime : cache_write_lifetime option [@default None]
     (** Optional provider-reported cache write TTL inferred from wire fields. *)
   ; cache_write_breakdown : cache_write_breakdown option [@default None]
+  ; gateway_spend : reported_gateway_spend option [@default None]
+    (** Optional gateway-reported spend of this request. *)
   }
 [@@deriving show, yojson]
 
@@ -978,6 +1018,7 @@ let delta_usage_of_api_usage (u : api_usage) : delta_usage =
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
   ; cache_write_breakdown = None
+  ; gateway_spend = None
   }
 ;;
 
@@ -1304,6 +1345,7 @@ type inference_telemetry =
   ; canonical_model_id : string option
   ; reported_model : reported_model option [@default None]
   ; reported_cache_usage : reported_cache_usage option [@default None]
+  ; reported_gateway_spend : reported_gateway_spend option [@default None]
   ; reasoning_source : Reasoning_source.t option
   ; reasoning_prefix : Reasoning_prefix.t option [@default None]
   ; inline_content_replay : Inline_content_replay.t option [@default None]
@@ -1339,6 +1381,7 @@ let default_inference_telemetry : inference_telemetry =
   ; canonical_model_id = None
   ; reported_model = None
   ; reported_cache_usage = None
+  ; reported_gateway_spend = None
   ; reasoning_source = None
   ; reasoning_prefix = None
   ; inline_content_replay = None

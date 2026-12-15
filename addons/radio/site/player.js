@@ -488,8 +488,10 @@
   }
 
   function embeddedRecording(track) {
-    return track?.spotify_id || track?.spotify_uri || track?.soundcloud_url
-      || (track?.source === "soundcloud" ? track.url : null);
+    const spotify = extractSpotifyId(track?.spotify_id || track?.spotify_uri);
+    if (spotify) return `sp:${spotify}`;
+    const cloud = safeSoundCloudUrl(track?.soundcloud_url || (track?.source === "soundcloud" && track.url));
+    return cloud ? `sc:${cloud}` : null;
   }
 
   // The app can offer the same card again after the deck has retired.
@@ -507,12 +509,14 @@
     // An ordinary embedded song may acquire a speech offer later. Keep
     // the station deadline while its controller waits for a fresh poll.
     const track = part.track;
-    const alternative = Array.isArray(track?.alternatives) && track.alternatives.find(embeddedRecording);
-    const widgetId = embeddedRecording(track) ?? embeddedRecording(alternative);
-    const trackId = track?.id ?? track?.apple_song ?? widgetId;
+    const alternatives = Array.isArray(track?.alternatives) ? track.alternatives : [];
+    const widgets = [track, ...alternatives].map(embeddedRecording).filter(Boolean);
+    const trackId = track?.id ?? track?.apple_song ?? widgets[0];
+    // Replacing an unused video cannot grant a retained widget a new cut.
+    const retained = heldWidget && widgets.includes(activeDeckKey);
     const same = songCut && songCut.channel === channel
-      && songCut.id === part.id && sameRecording(songCut, videos, trackId, onAir.continuity);
-    if (!same && !widgetId && !videos.length && !Array.isArray(part.station_promos)) {
+      && songCut.id === part.id && (retained || sameRecording(songCut, videos, trackId, onAir.continuity));
+    if (!same && !widgets.length && !videos.length && !Array.isArray(part.station_promos)) {
       songCut = null;
       return drift;
     }

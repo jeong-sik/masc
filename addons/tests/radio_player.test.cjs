@@ -8579,17 +8579,18 @@ test("a confirmed widget rejoins an ordinary live slot when the first definitive
 });
 
 test("a late ordinary poll cannot replay a widget beyond the cut seen by the relay", async t => {
-  for (const provider of ["spotify", "soundcloud", "spotify-alt", "soundcloud-alt"]) {
+  for (const provider of ["spotify", "soundcloud", "spotify-alt", "soundcloud-alt", "spotify-rotate", "soundcloud-rotate"]) {
     const spotifyWidget = provider.startsWith("spotify");
     for (const end of [30, 40]) {
       const r = spotifyWidget ? deferredSpotify() : soundCloudSetup();
       t.after(() => r.radio.stop());
       const song = spotifyWidget ? spotify("A") : soundCloud("first");
       const widget = song.playing.track;
-      if (provider.endsWith("-alt")) {
+      if (provider.includes("-")) {
         widget.source = provider.split("-")[0];
         r.listening.select(widget.source);
         song.playing.track = { id: "apple:123", source: "apple_music", apple_song: "123", alternatives: [widget] };
+        if (provider.endsWith("-rotate")) song.playing.track.alternatives.push(...declaredVideo("V".repeat(11)));
       }
       const poll = (elapsed, relay, cut) => r.radio.sync({ ...song, now: 100 + elapsed, continuity: relay, playing: {
         ...song.playing, elapsed, remaining: cut - elapsed, started_at: 100, ends_at: 100 + cut,
@@ -8612,6 +8613,9 @@ test("a late ordinary poll cannot replay a widget beyond the cut seen by the rel
       r.advance(18);
       poll(20, true, 30);
       r.advance(10.2);
+      if (provider.endsWith("-rotate")) {
+        song.playing.track = { ...song.playing.track, alternatives: [widget, ...declaredVideo("Y".repeat(11))] };
+      }
       poll(29.5, false, end);
       await flush();
       if (spotifyWidget) {

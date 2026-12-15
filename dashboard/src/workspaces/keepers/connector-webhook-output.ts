@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import { asRecord, asString } from '../../lib/json-coerce'
-import type { ConnectorItem, ConnectorResult, Row } from './connector-model'
+import { meta, type ConnectorItem, type ConnectorResult, type Row } from './connector-model'
 import { ConnectorOutput } from './connector-result-cards'
 import { slackMessage } from './connector-workspace'
 import type { WebhookReceiptEvidence } from './external-activity'
@@ -57,7 +57,7 @@ function slackReceipt(data: Row): ConnectorResult | null {
     if (!item) return null
     return {
       service: 'slack', operation: asString(event.type) ?? '이벤트', kind: 'list',
-      items: [{ ...item, metadata: { ...item.metadata, space: workspace } }],
+      items: [{ ...item, metadata: meta({ ...item.metadata, space: workspace }) }],
     }
   }
 
@@ -70,7 +70,7 @@ function slackReceipt(data: Row): ConnectorResult | null {
     data.channel_id ?? channel?.id ?? asRecord(data.container)?.channel_id)
   const item = (title: string, excerpt?: string, block?: string): ConnectorItem => ({
     title, kind: 'event', href: null, excerpt,
-    metadata: { space: workspace, channel: room, actor, source: block },
+    metadata: meta({ space: workspace, channel: room, actor, source: block }),
   })
   const result = (operation: string, items: ConnectorItem[]): ConnectorResult =>
     ({ service: 'slack', operation, kind: 'list', items })

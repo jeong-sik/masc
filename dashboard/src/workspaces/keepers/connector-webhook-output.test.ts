@@ -45,6 +45,14 @@ describe('verified webhook receipt presentations', () => {
     expect(webhookResult(slack({ type: 'block_actions', actions: [{}] }))).toBeNull()
   })
 
+  it('shows only the fields present in a shortcut receipt', () => {
+    const view = show({ type: 'shortcut', callback_id: 'review', user: { id: 'U1' } })
+    expect(view.getByText('U1')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: /review 여기서 보기/ }))
+    expect(Array.from(view.container.querySelectorAll('.connector-detail dd'), cell => cell.textContent))
+      .toEqual(['U1'])
+  })
+
   it('distinguishes deselection from a missing selector', () => {
     const result = webhookResult(slack({ type: 'block_actions', actions: [
       { action_id: 'sort', selected_option: null }, { action_id: 'tags', selected_options: [] },

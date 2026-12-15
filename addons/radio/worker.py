@@ -2797,24 +2797,31 @@ def _reading_revision(air: AirEngine, data_dir: Path | None):
 
 
 async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
-    """Swap in a validated reading list. Without one the reading programme airs station clips."""
-    revision = _reading_revision(air, data_dir)
-    if revision == previous:
-        return previous
-    if revision is None or data_dir is None:
-        air.readings = None
-        return None
+    """Swap in a validated reading list. Without one the reading programme airs station clips.
+
+    An unchanged file is checked again only after a failed load or when the air
+    engine finds a listed recording without its playback copy.
+    """
+    revision = None
     try:
+        revision = _reading_revision(air, data_dir)
+        if revision == previous and not air.readings_error and not air.readings_stale:
+            return previous
+        air.readings_stale = False
+        if revision is None or data_dir is None:
+            air.readings, air.readings_error = None, False
+            return None
         measurements = air.store.reading_measurements()
         replacement = await asyncio.to_thread(load_readings, data_dir, air.store.audio_dir,
                                               year=revision[-1], measurements=measurements)
+        changed = revision != _reading_revision(air, data_dir)
     except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError, sqlite3.Error) as exc:
-        # Wait for the file to change rather than probing a broken list every few seconds.
         LOG.error("Reading list unavailable (%s). The reading programme airs station clips.", type(exc).__name__)
-        air.readings = None
+        air.readings, air.readings_error = None, True
         return revision
-    if revision != _reading_revision(air, data_dir):
+    if changed:
         return previous
+    air.readings_error = False
     for refusal in replacement.refused if replacement else ():
         LOG.warning("Reading list entry %s refused: %s", refusal.book_id or refusal.position, refusal.reason.value)
     if replacement:
@@ -2830,7 +2837,7 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
 
 async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
     while True:
-        await asyncio.sleep(3)
+        await asyncio.sleep(30 if air.readings_error else 3)
         revision = await reload_readings(air, data_dir, revision)
 
 
@@ -2888,6 +2895,8 @@ async def run_station(args, sock):
             from station_service import station_link
             ready = await connections.enter_async_context(station_link(sock, args))
         if args.mode:
+            # Before the mode closes playing segments: a reading cut off by the restart reads again.
+            store.interrupt_open_readings(time.time())
             store.set_mode(PlaybackMode(args.mode))
         config = LiveConfig(
             args.data_dir,

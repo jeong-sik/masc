@@ -35,6 +35,8 @@ class ReadingEnd(StrEnum):
 
 
 READ_ENDS = frozenset({ReadingEnd.FINISHED, ReadingEnd.SKIPPED})
+# A preface cut off by a pause, stop or restart is said again. A failed one is not retried.
+PREFACE_HEARD = frozenset({ReadingEnd.FINISHED, ReadingEnd.SKIPPED, ReadingEnd.FAILED})
 
 
 def edition(book: Book) -> str:
@@ -64,7 +66,8 @@ class ReadingCue:
     edition: str
     # The body position this unit reads. A preface carries the position it introduces.
     position: int
-    # A preface airs only if the body piece after it fits as well.
+    # Airtime the cue still has to fit. A preface commits itself and its body;
+    # the body right after its own preface was committed with it (0).
     unit_seconds: float
 
 
@@ -78,20 +81,20 @@ class PreparedReading:
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 
-def _bookmark(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...]) -> tuple[int, int]:
-    """(list index, body position) of the next body piece."""
+def _bookmark(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...]) -> tuple[int, int, bool]:
+    """(list index, body position, whether the book opens afresh) of the next body piece."""
     if not bodies:
-        return 0, 0
+        return 0, 0, True
     last = bodies[0]
     index = next((i for i, b in enumerate(books) if b.id == last.book_id), None)
     if index is None:
         # The book left the list. The book now in its place comes next.
-        return (last.list_position if last.list_position < len(books) else 0), 0
+        return (last.list_position if last.list_position < len(books) else 0), 0, True
     book = books[index]
     position = last.position
     if (edition(book) != last.edition or position >= len(book.pieces)
             or book.pieces[position].sha256 != last.sha256):
-        return index, 0
+        return index, 0, True
     failed_twice = (last.end is ReadingEnd.FAILED and len(bodies) > 1
                     and bodies[1].end is ReadingEnd.FAILED
                     and (bodies[1].book_id, bodies[1].edition, bodies[1].position)
@@ -99,8 +102,9 @@ def _bookmark(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...]) -> tuple
     if last.end in READ_ENDS or failed_twice:
         position += 1
     if position >= len(book.pieces):
-        return (index + 1) % len(books), 0
-    return index, position
+        # The next book, or this one again when it is the only one.
+        return (index + 1) % len(books), 0, True
+    return index, position, False
 
 
 def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
@@ -113,15 +117,16 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
     """
     if not books:
         return None
-    index, position = _bookmark(books, bodies)
+    index, position, opens = _bookmark(books, bodies)
     book = books[index]
     body = book.pieces[position]
     ed = edition(book)
-    # Returning to the first piece after the last one opens the book again.
-    wrapped = position == 0 and previous is not None and previous.role is ReadingRole.BODY and previous.position != 0
-    # A new edition starts the book over, with its introduction.
-    continuing = previous is not None and (previous.book_id, previous.edition) == (book.id, ed) and not wrapped
-    if continuing:
-        return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
+    if previous is not None and (previous.book_id, previous.edition) == (book.id, ed):
+        if previous.role is ReadingRole.BODY:
+            if not opens:
+                return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
+        elif previous.end is None or previous.end in PREFACE_HEARD:
+            # The preface that just aired opened this unit.
+            return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, 0.0)
     role, preface = (ReadingRole.INTRO, book.intro) if position == 0 else (ReadingRole.RESUME, book.resume)
     return ReadingCue(book, index, role, preface, ed, position, preface.seconds + body.seconds)

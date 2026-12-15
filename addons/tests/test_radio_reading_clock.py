@@ -10,7 +10,9 @@ import hashlib
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 TESTS_DIR = Path(__file__).resolve().parent
 ADDONS_DIR = TESTS_DIR.parent
@@ -20,12 +22,14 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
         sys.path.insert(0, p)
 
 from air import AirEngine  # noqa: E402
-from models import ControlCommand, SegmentKind, SegmentStatus  # noqa: E402
+from models import ControlCommand, FillSource, SegmentKind, SegmentStatus  # noqa: E402
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, edition, next_cue  # noqa: E402
 from readings import Book, Piece, Readings, load_readings_document  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
+from store import RadioStore  # noqa: E402
 from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
 from voice import _atomic_write_mp3  # noqa: E402
+import worker as radio_worker  # noqa: E402
 from worker import reload_readings  # noqa: E402
 
 YEAR = 2026
@@ -114,6 +118,26 @@ class NextCueTest(unittest.TestCase):
         self.assertEqual((cue.book.id, cue.position), ("kept", 0))
         beyond = body(gone, 0, ReadingEnd.FINISHED, list_position=5)
         self.assertEqual(cue_of((kept,), (beyond,), None).book.id, "kept")
+
+    def test_a_book_of_one_piece_opens_with_its_introduction_every_time(self):
+        poem = book("poem", "Only")
+        read = body(poem, 0, ReadingEnd.FINISHED)
+        cue = cue_of((poem,), (read,), read)
+        self.assertEqual((cue.role, cue.position), (ReadingRole.INTRO, 0))
+        again = body(poem, 0, ReadingEnd.CUT)
+        self.assertEqual(cue_of((poem,), (again,), again).role, ReadingRole.BODY)
+
+    def test_a_preface_cut_off_is_said_again_and_its_body_needs_no_more_time(self):
+        b = book("unsu", "A", "B")
+        read_a = body(b, 0, ReadingEnd.FINISHED)
+        for end, role in ((ReadingEnd.CUT, ReadingRole.RESUME), (ReadingEnd.INTERRUPTED, ReadingRole.RESUME),
+                          (ReadingEnd.FINISHED, ReadingRole.BODY), (ReadingEnd.FAILED, ReadingRole.BODY)):
+            with self.subTest(end=end):
+                resume = ReadingPlay("seg-resume", "unsu", ReadingRole.RESUME, b.resume.sha256, edition(b), 1, 0, end)
+                cue = cue_of((b,), (read_a,), resume)
+                self.assertEqual((cue.role, cue.position), (role, 1))
+                if role is ReadingRole.BODY:
+                    self.assertEqual(cue.unit_seconds, 0.0)
 
     def test_a_new_unit_opens_with_resume_and_a_single_book_wraps_with_its_introduction(self):
         b = book("unsu", "A", "B")
@@ -244,14 +268,19 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_piece_that_fails_twice_in_a_row_is_passed(self):
         await self.at(kst(DAY, 0))
         a = await self.next()
-        (self.station.store.audio_dir / self.approved().books[0].pieces[1].filename).unlink()
+        copy = self.station.store.audio_dir / self.approved().books[0].pieces[1].filename
+        audio = copy.read_bytes()
         tries = []
         cur = await self.finish()
         for _ in range(4):
             if cur is None or cur["text"] != "B":
                 break
             tries.append(cur)
-            cur = await self.at(self.station.clock.now + 1)
+            copy.unlink()
+            await self.at(cur["started_at"] + 1)
+            # The worker reinstalls the copy from its master before the retry.
+            _atomic_write_mp3(copy, audio)
+            cur = await self.at(cur["started_at"] + 2)
         self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
         self.assertEqual([self.reading(t).end for t in tries], [ReadingEnd.FAILED, ReadingEnd.FAILED])
         self.assertEqual(self.text(cur), "C")
@@ -279,6 +308,31 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.text(await self.at(kst(DAY + 1, 0))), "unsu resume")
         self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
         self.assertEqual(self.text(await self.finish()), "B")
+
+    async def test_a_body_after_its_introduction_airs_even_when_the_tick_is_late(self):
+        intro = await self.on(kst(DAY, 2) - 65)
+        self.assertEqual(intro["text"], "unsu intro")
+        self.assertEqual(self.text(await self.at(intro["ends_at"] + 0.05)), "A")
+
+    async def test_an_ad_resting_from_its_last_airing_does_not_hold_the_reading_back(self):
+        self.breaks(ad_minute=30)
+        ad = await self.on(kst(DAY, 0, 30))
+        self.assertEqual(ad["title"], "Sponsor")
+        # One hour later the same ad rests (four hours between airings), so 01:30 is free.
+        intro = await self.on(kst(DAY, 1, 30) - 30)
+        self.assertEqual(intro["text"], "unsu intro")
+
+    async def test_a_preface_does_not_start_without_its_body_copy(self):
+        (self.station.store.audio_dir / self.approved().books[0].pieces[0].filename).unlink()
+        self.assertIsNone(await self.at(kst(DAY, 0)))
+        self.assertTrue(self.station.air.readings_stale)
+
+    async def test_a_list_that_is_gone_stops_the_piece_on_air(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        self.use(None)
+        self.assertIsNone(await self.at(a["started_at"] + 10))
+        self.assertEqual(self.reading(a).end, ReadingEnd.WITHDRAWN)
 
     async def test_an_hourly_ad_airs_first_and_no_unit_crosses_it(self):
         self.breaks(ad_minute=1)
@@ -393,6 +447,64 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         self.write("{broken")
         await reload_readings(air, self.station.data_dir, second)
         self.assertIsNone(air.readings)
+
+    async def test_a_missing_playback_copy_is_reinstalled_instead_of_failing(self):
+        air = self.station.air
+        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        revision = await reload_readings(air, self.station.data_dir, None)
+        self.station.clock.now = kst(DAY, 0)
+        await air.tick()
+        intro = present(self.station.store.current_segment("main"))
+        piece = present(air.readings).books[0].pieces[0]
+        (self.station.store.audio_dir / piece.filename).unlink()
+        self.station.clock.now = intro["ends_at"]
+        await air.tick()
+        # Nothing airs that receivers cannot fetch, and no failure is recorded.
+        self.assertIsNone(self.station.store.current_segment("main"))
+        self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
+        self.assertTrue(air.readings_stale)
+        self.assertEqual(await reload_readings(air, self.station.data_dir, revision), revision)
+        self.assertFalse(air.readings_stale)
+        self.station.clock.now += 1
+        await air.tick()
+        self.assertEqual(present(self.station.store.current_segment("main"))["text"], "unsu A")
+
+    async def test_a_failed_load_is_retried_without_a_file_change(self):
+        air = self.station.air
+        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        with patch("worker.load_readings", side_effect=OSError("disk")):
+            revision = await reload_readings(air, self.station.data_dir, None)
+        self.assertIsNone(air.readings)
+        self.assertTrue(air.readings_error)
+        await reload_readings(air, self.station.data_dir, revision)
+        self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
+        self.assertFalse(air.readings_error)
+
+
+class BootTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_boot_mode_keeps_a_cut_reading_interrupted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            store = RadioStore(state_dir)
+            b = book("unsu", "A")
+            seg = store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, duration=60, speaker="station",
+                                        text="A", audio_file=b.pieces[0].filename, now=1000.0)
+            started = present(store.start_segment(seg["id"], 1000.0, fill=FillSource.STATION))
+            store.record_reading_play(started, ReadingCue(b, 0, ReadingRole.BODY, b.pieces[0], edition(b), 0, 60.0))
+            store.close()
+            args = radio_worker.build_parser().parse_args([
+                "--state-dir", str(state_dir), "--no-youtube", "--web-port", "19999", "--mode", "off",
+            ])
+            fake_web = type("FakeWeb", (), {
+                "start_web_servers": staticmethod(lambda *a, **kw: (_ for _ in ()).throw(OSError("stop here"))),
+            })()
+            with patch.dict(sys.modules, {"web": fake_web}), self.assertRaises(OSError):
+                await radio_worker.serve(args)
+            store = RadioStore(state_dir)
+            try:
+                self.assertEqual(present(store.reading_play(seg["id"])).end, ReadingEnd.INTERRUPTED)
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":

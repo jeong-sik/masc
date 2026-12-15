@@ -123,7 +123,10 @@ participating Keepers through Patchbay cables.
   suggests an opportunity to prepare, without naming or inviting anyone.
   Read `radio_status(channel=…, discussion=true)` for the current brief,
   pending script, conversation and queue. The presenter and operator see
-  outstanding private invitations in `channel.preparing_panel_asks`.
+  current private routes in `channel.preparable_panelists` and outstanding
+  invitations in `channel.preparing_panel_asks`. With `can_prepare=false`,
+  wait for the route or live question. Check the queue too. A reviewed
+  question without a private route may create its invitation only on air.
   Wait for a decision and check the same thread's actual queued answer
   before preparing a follow-up. Guests use their own inbox.
   Both the channel and each inbox question with history requested carry

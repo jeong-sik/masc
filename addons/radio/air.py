@@ -1140,9 +1140,19 @@ class AirEngine:
         # cue route can carry the notice once the question airs.
         return self.prepare_panel and binding_id("panel", guest) in self.wired_outputs
 
+    def preparable_panelists(self, ch: ChannelConfig, host: str, now: float) -> list[dict]:
+        """Re-evaluate the direct routes and other programmes at the point of use."""
+        if (not self.prepare_panel or self.store.mode() != PlaybackMode.LIVE
+                or binding_id("mic", host) not in self.wired_outputs):
+            return []
+        st = self.config.station
+        busy = self._unavailable_for_relief(st, now, ch.id)
+        return [g for g in st.active_panelists(ch.id, now, exclude=host, busy=busy)
+                if self._preparation_wired(g["handle"])]
+
     def _panel_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
         """Suggest a private rehearsal during music. This never invites a guest."""
-        if not self.prepare_panel or binding_id("mic", host) not in self.wired_outputs:
+        if not self.prepare_panel:
             return {}
         st = self.config.station
         show, _, end = ch.current_show(now, st.tz())
@@ -1150,13 +1160,13 @@ class AirEngine:
             return {}
         if self.store.count_pending_requests(ch.id) or self.scripts.pending_host_script(ch.id, host, now):
             return {}
-        busy = self.busy_hosts(st, now, ch.id, include_guests=True)
-        guests = st.active_panelists(ch.id, now, exclude=host, busy=busy)
-        return {"prepare_panel": True} if any(self._preparation_wired(g["handle"]) for g in guests) else {}
+        return {"prepare_panel": True} if self.preparable_panelists(ch, host, now) else {}
 
     def question_preparing(self, ask: dict, now: float) -> bool:
-        if (not self._preparation_wired(ask["guest"]) or ask["state"] != AskState.OPEN
-                or self.store.mode() != PlaybackMode.LIVE):
+        return self._preparation_wired(ask["guest"]) and self.queued_panel_ask(ask, now)
+
+    def queued_panel_ask(self, ask: dict, now: float) -> bool:
+        if ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE:
             return False
         st = self.config.station
         try:

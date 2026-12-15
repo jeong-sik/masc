@@ -968,10 +968,14 @@ class RadioWorker:
             "script_delivery", "next_break", "pending_request_count", "now_playing",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
+        focus["preparable_panelists"] = (
+            self.air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
+        )
         focus["preparing_panel_asks"] = [
-            {"ask_id": a["id"], "thread_id": a["thread_id"], "guest": a["guest"]}
+            {"ask_id": a["id"], "thread_id": a["thread_id"], "guest": a["guest"],
+             "can_prepare": self.air.question_preparing(a, now)}
             for a in asks if controls_queue and active_host and a["host"] == active_host
-            and self.air.question_preparing(a, now)
+            and self.air.queued_panel_ask(a, now)
         ]
         return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
                 "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}

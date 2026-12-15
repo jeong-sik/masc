@@ -21,7 +21,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 ## 한 주제로 대담 이어가기
 
-음악 중에 `prepare_panel=true` 알림이 오면 `radio_status(channel=…, discussion=true)`로 회차의 기획과 최근 문답을 함께 읽습니다. 진행자는 `preparing_panel_asks`에 질문이 있으면 재차 부르지 말고 답을 기다립니다. 수락한 패널의 실제 답은 `queued`에서 같은 `thread_id`로 확인합니다. 후속 질문도 그렇게 한 번씩 준비합니다. 제안이 늦게 도착할 수 있으니 진행 중인 원고와 신청곡, 패널의 현재 출연 가능 여부를 먼저 확인하세요.
+음악 중에 `prepare_panel=true` 알림이 오면 `radio_status(channel=…, discussion=true)`로 기획과 최근 문답을 읽습니다. 진행 중인 원고와 신청곡, 예약이 있는지 살피고 미리 질문할 상대는 `channel.preparable_panelists`에서 고릅니다. `preparing_panel_asks`나 `queued`에 질문이 있으면 다시 부르지 않습니다. `can_prepare=false`면 연결이 돌아오거나 방송할 때까지 기다립니다. 수락한 패널의 실제 답은 `queued`에서 같은 `thread_id`로 확인합니다. 후속 질문도 그렇게 한 번씩 준비합니다.
 
 - 편성에 패널이 있으면 지금 출연 가능한 사람과 함께 풀 질문을 고릅니다. 자료에 담긴 사실, 서로 생각이 다른 지점, 확인이 더 필요한 대목을 구분합니다. 곡이 나가는 동안 첫 문답부터 준비하세요. `radio_speak`에 `ask_guest`와 실제로 물을 `question`을 담고 곡은 붙이지 않습니다.
 - 초대에 대한 답을 먼저 읽습니다. 준비 중인 답은 진행자가 `prepared_panel_decisions`와 같은 대담의 `queued`에서 확인합니다. 답을 기다리며 다시 묻거나 음악을 예약하지 않습니다. 받은 답에 이어 같은 `thread_id`로 한 가지씩 물어봅니다. 상대가 되물으면 진행자도 자기 생각을 먼저 꺼냅니다.

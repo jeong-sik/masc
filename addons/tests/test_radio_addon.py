@@ -1943,6 +1943,33 @@ id = "cinema" """))
         self.assertNotIn("prepare_panel", wake())
         self.assertEqual(self.store.open_panel_asks(), [])
 
+    async def test_discussion_read_rechecks_the_private_guest_route_without_losing_the_invitation(self):
+        async def read(actor):
+            reply = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+            return reply["structuredContent"]["channel"]
+
+        self.now = _kst_ts(15, 15)
+        self.air.prepare_panel = True
+        self.air.wired_outputs.remove("panel-host-b")
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ch = await read("host-a")
+        self.assertEqual({p["handle"] for p in ch["available_panelists"]}, {"host-b", "guest-c"})
+        self.assertEqual([p["handle"] for p in ch["preparable_panelists"]], ["guest-c"])
+        self.assertFalse((await read("host-b"))["preparable_panelists"])
+        turn = await self.air.speak(actor="host-a", text="어디서 들으셨어요?", consent=True, ask_guest="guest-c")
+        invitation, = (await read("host-a"))["preparing_panel_asks"]
+        self.assertTrue(invitation["can_prepare"])
+        self.air.wired_outputs.remove("panel-guest-c")
+        ch = await read("host-a")
+        self.assertFalse(ch["preparable_panelists"])
+        self.assertEqual(ch["preparing_panel_asks"], [{**invitation, "can_prepare": False}])
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": invitation["ask_id"], "consent": True, "decision": "accept", "text": "학교에서요."})
+        self.assertTrue(reply["isError"])
+        await self.finish_current()
+        self.assertEqual((await self._panel_inbox_entry(turn))["ask_id"], invitation["ask_id"])
+
     async def test_discussion_read_keeps_preparation_private_and_plays_followups_in_order(self):
         async def status(actor="host-a"):
             response = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})

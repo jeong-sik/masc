@@ -1006,6 +1006,7 @@ class RadioWorker:
         # current programme supplies the presenter and relief discussion.
         recap = self.store.panel_recap(
             ch.id, slot_start, slot_end, airtime_key=self.air._programme_key(ch, now) if show else None,
+            closed_through=int(self.store.get_meta(f"panel_closed_through:{ch.id}", "0")),
         )
         # A restart of the same slot keeps historical counts, but its old
         # conversation is no longer a cue for the presenter or their cover.

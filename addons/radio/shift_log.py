@@ -148,24 +148,40 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
 def standby_history(store, offer: dict, now: float) -> dict:
     """Latest completed presenter and cover lines in the offered slot and assignment."""
     after = _last_interruption(store.db, offer["channel"], offer["programme_key"], now)
-    params = {**offer, "now": now, "after": after}
-    # Use playout time, since a continuous channel can invite a cover in the preceding hour.
+    params = {**offer, "now": now, "after": after,
+              "tail": store.get_meta(f"playout_tail:{offer['channel']}", "[]")}
+    # A check-in identifies the last presenter start even after station
+    # notices have displaced it from the three actual starts in the tail.
+    current = store.db.execute(
+        """SELECT h.last_checkin_at FROM shifts h JOIN shift_airtime a ON a.shift_id=h.id
+           WHERE h.channel=:channel AND h.slot_start=:slot_start AND h.host=:primary_host
+             AND h.status='on_air' AND a.programme_key=:programme_key
+             AND a.seq=(SELECT MAX(seq) FROM shift_airtime WHERE channel=:channel)""", params,
+    ).fetchone()
+    params["checkin"] = current[0] if current else None
+    closure = store.db.execute(
+        """SELECT s.rowid, c.closed_at FROM channel_closures c JOIN segments s ON s.id=c.segment_id
+           WHERE c.channel=:channel ORDER BY s.rowid DESC LIMIT 1""", params,
+    ).fetchone()
+    params["closed_through"], params["closed_at"] = closure or (0, None)
+    columns = """SELECT s.text, s.started_at, s.ends_at,
+                        COALESCE((SELECT key FROM json_each(:tail) WHERE value=s.id), 3) AS tail_order
+                 FROM segments s """
+    # A clock correction can put a new check-in before a previous close.
+    # Only a line admitted after that close in the current shift qualifies.
     latest = """
              AND s.channel=:channel AND s.programme_key=:programme_key
              AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
              AND s.started_at>=:slot_start AND s.started_at<:now AND s.ends_at>s.started_at AND s.ends_at<=:now
              AND NULLIF(s.audio_file,'') IS NOT NULL
-             AND s.started_at>:after
-             AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=s.channel
-                             AND c.closed_at=s.started_at AND c.segment_id=s.id)
-           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1"""
-    host = store.db.execute(
-        """SELECT s.text, s.started_at, s.ends_at FROM segments s
-           WHERE s.speaker=:primary_host""" + latest, params,
-    ).fetchone()
+             AND s.rowid>:closed_through
+             AND (s.started_at>:after OR (s.speaker=:primary_host AND s.started_at=:checkin
+                                          AND s.started_at<=:closed_at))
+           ORDER BY tail_order, (s.speaker=:primary_host AND s.started_at=:checkin) DESC,
+                    s.started_at DESC, s.rowid DESC LIMIT 1"""
+    host = store.db.execute(columns + "WHERE s.speaker=:primary_host" + latest, params).fetchone()
     cover = store.db.execute(
-        """SELECT s.text, s.ends_at
-           FROM segments s JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
+        columns + """JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
            WHERE s.speaker=:relief_host AND TRIM(COALESCE(s.text,''))!=''
              AND o.channel=s.channel AND o.programme_key=s.programme_key
              AND o.relief_host=s.speaker AND o.primary_host=:primary_host AND o.state='accepted'""" + latest,
@@ -177,7 +193,10 @@ def standby_history(store, offer: dict, now: float) -> dict:
     if cover:
         history["previous_relief"] = {
             "text": cover["text"], "ended_at": cover["ends_at"],
-            "primary_spoke_since": host is not None and host["started_at"] >= cover["ends_at"],
+            "primary_spoke_since": host is not None and (
+                host["tail_order"] < cover["tail_order"] if host["tail_order"] != cover["tail_order"]
+                else host["started_at"] >= cover["ends_at"]
+            ),
         }
     return history
 

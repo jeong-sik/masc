@@ -558,9 +558,9 @@ type http_reply =
     }
   | Reply_verification_summary of
       (Wire_work.verification_summary, http_error) result
-  | Reply_verification_specs of {
+  | Reply_verification_rocq of {
       generation : int;
-      result : (Wire_work.verification_specs, http_error) result;
+      result : (Wire_work.verification_rocq, http_error) result;
     }
   | Reply_activity_events of
       (Wire_infra.activity_event_item list * int, http_error) result

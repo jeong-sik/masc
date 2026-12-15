@@ -1272,18 +1272,17 @@ let rocq_inspector auth_session =
   let m = on_workspace ~auth_session Nav.Work in
   { m with
     nav = { m.nav with inspector = Some (Nav.Verification_inspector "receipt") };
-    work = Work_store.set_verification_dive_tab Work_store.Verif_tab_specs m.work }
+    work = Work_store.set_verification_dive_tab Work_store.Verif_tab_rocq m.work }
 ;;
 
-let receipt : Wire_work.verification_specs =
+let receipt : Wire_work.verification_rocq =
   { updated_at = "2026-12-10T09:00:00Z";
-    external_specs = External_specs {entries = []; specs_dir = None};
-    rocq = Some (Wire_work.Rocq.Unavailable NO_REGISTRY) }
+    rocq = Wire_work.Rocq.Unavailable NO_REGISTRY }
 ;;
 
 let rocq_reads cmds =
   List.filter_map (function
-    | Cmd.Http_get {req = Cmd.Get_verification_specs {generation}; _} -> Some generation
+    | Cmd.Http_get {req = Cmd.Get_verification_rocq {generation}; _} -> Some generation
     | _ -> None) (Cmd.flatten cmds)
 ;;
 
@@ -1295,7 +1294,7 @@ let recheck m =
 ;;
 
 let complete (m : Model.t) generation result =
-  let reply = Msg.Reply_verification_specs {generation; result} in
+  let reply = Msg.Reply_verification_rocq {generation; result} in
   fst (Update.step ~now:t0 m (Msg.Http_reply {epoch = m.epoch; reply}))
 ;;
 
@@ -1308,7 +1307,7 @@ let test_rocq_visibility () =
   check (list int) "hidden tab defers source reads" [] (rocq_reads commands);
   let late = complete invalidated first (Ok receipt) in
   check bool "a late response cannot undo the hidden notice" true
-    (Observed.is_stale late.work.verification_specs);
+    (Observed.is_stale late.work.verification_rocq);
   let reopened = {late with nav = worker.nav} in
   check (list int) "return to the inspector requests a new read" [first + 1]
     (rocq_reads (View_fetches.fetches_for_current_view reopened));
@@ -1323,11 +1322,11 @@ let test_rocq_replacement () =
   let replacement, second = recheck first_read in
   let early = complete replacement first (Ok receipt) in
   check bool "the queued follow-up still owns the outstanding read" true
-    (Observed.is_loading early.work.verification_specs);
+    (Observed.is_loading early.work.verification_rocq);
   let latest = complete early second (Ok receipt) in
   let after = complete latest first (Error (Msg.Decode_error "superseded")) in
   check bool "superseded failure preserves the new result" true
-    (match after.work.verification_specs with
+    (match after.work.verification_rocq with
      | Observed.Value {data; freshness = Fresh; reading = Idle; _} -> data = receipt
      | _ -> false)
 ;;
@@ -1336,9 +1335,9 @@ let verified_receipt =
   let suite =
     Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
       ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
-  { receipt with rocq = Some (Wire_work.Rocq.Verified {
+  { receipt with rocq = Wire_work.Rocq.Verified {
       verified_at = receipt.updated_at; coqc = "Coq 8.20.1"; ocaml = "5.3.0";
-      inputs_sha256 = String.make 64 'a'; results = [suite, 3] }) }
+      inputs_sha256 = String.make 64 'a'; results = [suite, 3] } }
 ;;
 
 let test_rocq_repeated_reply () =
@@ -1349,21 +1348,21 @@ let test_rocq_repeated_reply () =
   let changed, _ = observe `Verification_rocq hidden in
   let repeated = complete changed id (Ok verified_receipt) in
   check bool "a settled reply cannot renew invalidated evidence" true
-    (Observed.is_stale repeated.work.verification_specs);
+    (Observed.is_stale repeated.work.verification_rocq);
   let failed = complete active id (Error (Msg.Decode_error "broken")) in
   let repeated = complete failed id (Ok verified_receipt) in
   check bool "a failed read cannot later install proof counts" true
-    (Observed.is_failed repeated.work.verification_specs);
+    (Observed.is_failed repeated.work.verification_rocq);
   let repeated = complete settled id (Error (Msg.Decode_error "duplicate")) in
   check bool "a settled read cannot later fail" true
-    (match repeated.work.verification_specs with
+    (match repeated.work.verification_rocq with
      | Observed.Value {data; freshness = Fresh; reading = Idle; _} -> data = verified_receipt
      | _ -> false);
   let refreshing, next = recheck settled in
   let failed = complete refreshing next (Error (Msg.Decode_error "unreadable")) in
   let replayed = complete failed next (Ok receipt) in
   check bool "a failed refresh retains the stale comparison and the error" true
-    (match replayed.work.verification_specs with
+    (match replayed.work.verification_rocq with
      | Observed.Value {data; freshness = Stale; reading = Read_failed _; _} ->
          data = verified_receipt
      | _ -> false)
@@ -1372,9 +1371,9 @@ let test_rocq_repeated_reply () =
 let test_rocq_unrequested_reply () =
   let open Alcotest in
   let idle = rocq_inspector Rbac.worker_session in
-  let answered = complete idle idle.work.verification_specs_generation (Ok verified_receipt) in
+  let answered = complete idle idle.work.verification_rocq_generation (Ok verified_receipt) in
   check bool "no reply before the first read" true
-    (match answered.work.verification_specs with Observed.Unreported -> true | _ -> false)
+    (match answered.work.verification_rocq with Observed.Unreported -> true | _ -> false)
 ;;
 
 let () =

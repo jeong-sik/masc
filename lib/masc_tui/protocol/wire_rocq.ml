@@ -1,4 +1,4 @@
-type problem = Verification_specs_graphql_t.rocq_problem =
+type problem = Verification_rocq_graphql_t.rocq_problem =
   | NO_REGISTRY
   | INVALID_REGISTRY
   | UNREADABLE_SOURCE
@@ -20,10 +20,10 @@ type t =
       ; results : (suite * int) list
       }
 
-module Wire = Verification_specs_graphql_t
+module Wire = Verification_rocq_graphql_t
 
 let ( let* ) = Result.bind
-let invalid field = Error ("inconsistent verificationSpecs.rocq." ^ field)
+let invalid field = Error ("inconsistent verificationRocq." ^ field)
 let present s =
   String.length s <= 200 && not (String.equal (String.trim s) "")
   && String.for_all (fun c -> c >= ' ' && c <= '~') s
@@ -38,7 +38,7 @@ let decode ~observed_at (input : Wire.rocq_snapshot) =
       let* suite =
         Rocq_registry.of_fields ~name:row.name ~namespace:row.namespace ~proof:row.proof
           ~extraction:row.extraction ~listed:row.listed
-        |> Result.map_error (fun () -> "invalid verificationSpecs.rocq.suites entry")
+        |> Result.map_error (fun () -> "invalid verificationRocq.suites entry")
       in
       let* results =
         match input.status, row.closed with

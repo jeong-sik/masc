@@ -2556,26 +2556,26 @@ let test_rocq_refresh_keeps_the_request_generation () =
   let sent = ref false in
   let respond ~meth ~path =
     Alcotest.(check string) "verification request" "GET" meth;
-    Alcotest.(check string) "query from the protocol" Work.verification_specs_path path;
+    Alcotest.(check string) "query from the protocol" Work.verification_rocq_path path;
     (if !sent then (Eio.Promise.resolve next (); Eio.Promise.await waiting)
      else (sent := true; Eio.Promise.resolve started (); Eio.Promise.await wait));
     200, Yojson.Safe.from_string
-      {|{"data":{"verificationSpecs":{"generatedAt":"2026-12-01T00:00:00Z","specsDir":null,
-        "entries":[],"rocq":{"status":"UNAVAILABLE","problem":"NO_REGISTRY","suites":[],
-        "verifiedAt":null,"coqc":null,"ocaml":null,"inputsSha256":null}}}}|}
+      {|{"data":{"verificationRocq":{"generatedAt":"2026-12-01T00:00:00Z",
+        "status":"UNAVAILABLE","problem":"NO_REGISTRY","suites":[],
+        "verifiedAt":null,"coqc":null,"ocaml":null,"inputsSha256":null}}}|}
   in
   with_loopback_executor ~respond @@ fun clock bus exec ->
   let epoch = (Model.initial ~auth_session:Rbac.admin_session ()).epoch in
   let fetch generation =
     Cmd_executor.execute exec
-      (Cmd.Http_get { epoch; req = Cmd.Get_verification_specs { generation } })
+      (Cmd.Http_get { epoch; req = Cmd.Get_verification_rocq { generation } })
   in
   let rec received () =
     match Ui_bus.drain bus with
     | [] -> Eio.Time.sleep clock 0.001; received ()
     | [ Ui_bus.Snapshot (_, Msg.Http_reply {
-          reply = Msg.Reply_verification_specs { generation; result = Ok {
-            rocq = Some (Work.Rocq.Unavailable NO_REGISTRY); _ } }; _ }) ] -> generation
+          reply = Msg.Reply_verification_rocq { generation; result = Ok {
+            rocq = Work.Rocq.Unavailable NO_REGISTRY; _ } }; _ }) ] -> generation
     | _ -> Alcotest.fail "expected one typed verification observation"
   in
   fetch 1;

@@ -138,10 +138,10 @@ val verification_summary :
   Model.t ->
   Model.t * Cmd.t list
 
-val verification_specs :
+val verification_rocq :
   now:Clock.Mono.t ->
   generation:int ->
-  (Wire_work.verification_specs, Msg.http_error) result ->
+  (Wire_work.verification_rocq, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

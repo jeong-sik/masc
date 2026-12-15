@@ -183,7 +183,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
               Printf.sprintf "[v] %s  %s  %s"
                 (tab_item Work_store.Verif_tab_evidence "증거" "Evidence")
                 (tab_item Work_store.Verif_tab_summary "요약" "Summary")
-                (tab_item Work_store.Verif_tab_specs "Rocq" "Rocq")
+                (tab_item Work_store.Verif_tab_rocq "Rocq" "Rocq")
             in
             ignore
               (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
@@ -234,7 +234,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
           in
           (match model.work.verification_dive_tab with
           | Work_store.Verif_tab_summary
-          | Work_store.Verif_tab_specs ->
+          | Work_store.Verif_tab_rocq ->
               draw_tab_lines ~rect:rest tab_lines
           | Work_store.Verif_tab_evidence ->
               let split_gap = if rest.h >= 10 then 1 else 0 in

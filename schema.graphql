@@ -3840,8 +3840,7 @@ type Query {
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
   verificationRuns: VerificationRunsResult!
-  verificationSpecs: VerificationSpecsSnapshot!
-  verificationTlcResults: VerificationTlcResultsSnapshot!
+  verificationRocq: VerificationRocqSnapshot!
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!
   verificationRequests(limit: Int, offset: Int, taskId: String, view: VerificationRequestsView!): VerificationRequestsResult!
@@ -5779,6 +5778,7 @@ enum VerificationRocqProblem {
 }
 
 type VerificationRocqSnapshot {
+  generatedAt: String!
   status: VerificationRocqStatus!
   problem: VerificationRocqProblem
   verifiedAt: String
@@ -5862,22 +5862,6 @@ type VerificationRunsUnavailable {
   detail: String!
 }
 
-type VerificationSpec {
-  name: String!
-  path: String!
-  category: String!
-  hasCleanCfg: Boolean!
-  hasBuggyCfg: Boolean!
-  mtime: String!
-}
-
-type VerificationSpecsSnapshot {
-  generatedAt: String!
-  specsDir: String
-  entries: [VerificationSpec!]!
-  rocq: VerificationRocqSnapshot!
-}
-
 type VerificationSummary {
   generatedAt: String!
   total: Int!
@@ -5889,33 +5873,6 @@ union VerificationSummaryResult = VerificationSummary | VerificationSummaryUnava
 
 type VerificationSummaryUnavailable {
   detail: String!
-}
-
-type VerificationTlcResult {
-  specName: String!
-  cfgName: String!
-  category: String!
-  status: VerificationTlcStatus!
-  statesExplored: Int
-  distinctStates: Int
-  diameter: Int
-  lastRunAt: String
-  violation: String
-  logPath: String
-}
-
-type VerificationTlcResultsSnapshot {
-  generatedAt: String!
-  resultsDir: String
-  entries: [VerificationTlcResult!]!
-}
-
-enum VerificationTlcStatus {
-  PASSED
-  VIOLATED
-  RUNNING
-  ERROR
-  NOT_RUN
 }
 
 enum VerificationToolDisposition {

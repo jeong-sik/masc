@@ -6953,9 +6953,9 @@ let verification_dive_tab_lines ~width (m : Model.t)
               , Option.value ~default:"-" fd.last_external_signal_reason )
             ]);
       List.rev !lines
-  | Work_store.Verif_tab_specs ->
+  | Work_store.Verif_tab_rocq ->
       let say ~ko ~en = Say.resolve m.lang (Say.make ~ko ~en) in
-      (match m.work.verification_specs with
+      (match m.work.verification_rocq with
       | Observed.Loading _ ->
           push_wrap (say ~ko:"Rocq 결과를 확인하는 중입니다." ~en:"Checking Rocq evidence…")
       | Observed.Unreported ->
@@ -6966,43 +6966,21 @@ let verification_dive_tab_lines ~width (m : Model.t)
       | Observed.Absent ->
           push_wrap ~tone:Line_warn
             (say ~ko:"서버에 검증 정보가 없습니다." ~en:"Verification data is unavailable.")
-      | Observed.Value { data = sp; freshness; _ } ->
-          push_wrap (say ~ko:"조회 " ~en:"Observed " ^ sp.updated_at);
-          (match freshness, sp.rocq with
-           | Observed.Stale, _ ->
+      | Observed.Value { data; freshness; _ } ->
+          push_wrap (say ~ko:"조회 " ~en:"Observed " ^ data.updated_at);
+          (match freshness with
+           | Observed.Stale ->
              push_wrap ~tone:Line_warn
                (say ~ko:"이전 조회 결과입니다. [r]로 다시 확인하세요."
                   ~en:"Earlier observation. Press [r] to refresh.")
-           | Fresh, None ->
-             push_wrap ~tone:Line_warn
-               (say ~ko:"서버가 Rocq 결과를 제공하지 않습니다."
-                  ~en:"No Rocq field in the server response.")
-           | Fresh, Some snapshot ->
+           | Fresh ->
              let line tone text =
                let tone = match tone with
                  | `Normal -> Line_plain | `Ok -> Line_ok
                  | `Title -> Line_section | `Warn -> Line_warn in
                push_wrap ~tone text
              in
-             Rocq_inspector.show ~lang:m.lang ~line snapshot);
-          (match sp.external_specs with
-           | Invalid_external_specs ->
-             push_wrap ~tone:Line_warn
-               (say ~ko:"외부 TLA+ 명세를 읽지 못했습니다."
-                  ~en:"Could not read external TLA+ specifications.")
-           | External_specs { entries = []; _ } -> ()
-           | External_specs { entries; _ } ->
-             push_wrap ~tone:Line_section
-               (say ~ko:"외부 TLA+ 명세" ~en:"External TLA+ specifications");
-             List.iter
-               (fun (e : Wire_work.tla_spec_entry) ->
-                 push_kv
-                   ~prefix:(Printf.sprintf "  [%s] " e.category)
-                   (Printf.sprintf "%s (clean=%s buggy=%s) · %s" e.name
-                      (if e.has_clean_cfg then "y" else "n")
-                      (if e.has_buggy_cfg then "y" else "n")
-                      e.path))
-               entries));
+             Rocq_inspector.show ~lang:m.lang ~line data.rocq));
       List.rev !lines
 
 let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :

@@ -153,47 +153,38 @@ let test_global_id_round_trips_every_node_type () =
 
 let test_rocq_projection () =
   with_workspace @@ fun ~base_path ~config ->
-  let with_env name value f =
-    let saved = Sys.getenv_opt name in
-    Unix.putenv name value;
-    Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value saved ~default:"")) f
-  in
   let root = Filename.concat base_path "src" in
   Unix.mkdir root 0o700;
   let fixture_path = Filename.concat root in
-  with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_LAUNCH_SOURCE_ROOT" (Some root) @@ fun () ->
   let open Yojson.Safe.Util in
-  let loads = ref 0 and external_reads = ref 0 and stamps = ref 0 in
+  let loads = ref 0 and clocks = ref 0 in
   let note = function
-    | "verification_specs" -> incr stamps
-    | "rocq" -> incr loads
-    | "external_specs" -> incr external_reads
+    | "verification_rocq" -> incr clocks
+    | "rocq_report" -> incr loads
     | _ -> ()
   in
   Graphql_api.For_testing.with_memo_load_observer note @@ fun () ->
-  ignore (exec_ok ~config "{ verificationSpecs { generatedAt } }" : Yojson.Safe.t);
-  Alcotest.(check int) "time alone does no external I/O" 0 !external_reads;
-  ignore (exec_ok ~config
-    "{ verificationSpecs { entries { path } } other: verificationSpecs { specsDir } }"
-    : Yojson.Safe.t);
-  Alcotest.(check int) "one clock per request across aliases" 2 !stamps;
-  Alcotest.(check int) "external fields share one scan across aliases" 1 !external_reads;
-  Alcotest.(check int) "legacy callers do no proof I/O" 0 !loads;
+  ignore (exec_ok ~config "{ verificationRocq { generatedAt } }" : Yojson.Safe.t);
+  Alcotest.(check int) "time alone avoids checkout I/O" 0 !loads;
   let read () =
     let data = exec_ok ~config
-      {|{ verificationSpecs {
-            rocq { status problem inputsSha256 verifiedAt suites { name listed closed } }
+      {|{ verificationRocq {
+            generatedAt status problem inputsSha256 verifiedAt suites { name listed closed }
           }
-          other: verificationSpecs { rocq { status } } }|}
+          other: verificationRocq { generatedAt status } }|}
       |> member "data" in
-    let result = data |> member "verificationSpecs" |> member "rocq" in
-    Alcotest.(check string) "aliases see the same answer"
-      (result |> member "status" |> to_string)
-      (data |> member "other" |> member "rocq" |> member "status" |> to_string);
+    let result = data |> member "verificationRocq" in
+    List.iter (fun key ->
+      Alcotest.(check string) ("aliases share " ^ key)
+        (result |> member key |> to_string)
+        (data |> member "other" |> member key |> to_string))
+      ["generatedAt"; "status"];
     result
   in
   let unavailable = read () in
-  Alcotest.(check int) "one inventory per request" 1 !loads;
+  Alcotest.(check int) "one clock per request across aliases" 2 !clocks;
+  Alcotest.(check int) "aliases share the checkout read" 1 !loads;
   Alcotest.(check string) "missing source" "NO_REGISTRY"
     (unavailable |> member "problem" |> to_string);
   Unix.mkdir (fixture_path "proofs") 0o700;
@@ -211,12 +202,7 @@ let test_rocq_projection () =
   Alcotest.(check string) "invalid result" "STALE" (stale |> member "status" |> to_string);
   Alcotest.(check string) "typed reason" "INVALID_REPORT" (stale |> member "problem" |> to_string);
   Alcotest.(check bool) "no false timestamp" true (stale |> member "verifiedAt" = `Null);
-  Alcotest.(check int) "read again on later requests" 3 !loads;
-  Alcotest.(check int) "proof-only queries do no external scans" 1 !external_reads;
-  ignore (exec_ok ~config
-    "{ verificationSpecs { rocq { status } entries { name } specsDir } }" : Yojson.Safe.t);
-  Alcotest.(check int) "both requested in a later read" 2 !external_reads;
-  Alcotest.(check int) "both sources refreshed" 4 !loads
+  Alcotest.(check int) "read again on later requests" 3 !loads
 ;;
 
 (* 2. Every enum type exposes every expected uppercase variant via __type. *)
@@ -839,10 +825,9 @@ let test_permission_set_narrowing_denies_reads () =
         true
         (List.length errs >= 1))
     [ ("verificationRuns", "{ verificationRuns { __typename } }")
-    ; ("verificationSpecs", "{ verificationSpecs { generatedAt } }")
+    ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
     ; ( "verificationRequests"
       , "{ verificationRequests(view: ALL) { truncated } }" )
-    ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("dashboardShell", "{ dashboardShell { source } }")
@@ -939,9 +924,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "goals"
     ; "keeperGroups"
     ; "verificationRuns"
-    ; "verificationSpecs"
+    ; "verificationRocq"
     ; "verificationRequests"
-    ; "verificationTlcResults"
     ; "goalVerificationRuns"
     ; "runtimeObservables"
     ; "dashboardShell"
@@ -2038,10 +2022,9 @@ let test_runtime_observables_query_and_coverage () =
             ("player denied on Query." ^ label)
             true (List.length errs >= 1))
         [ ("verificationRuns", "{ verificationRuns { __typename } }")
-        ; ("verificationSpecs", "{ verificationSpecs { generatedAt } }")
+        ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
         ; ( "verificationRequests"
           , "{ verificationRequests(view: ALL) { truncated } }" )
-        ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
         ; ("dashboardShell", "{ dashboardShell { source } }")

@@ -54,9 +54,7 @@ always describes when the server made the observation.
 The server uses `MASC_LAUNCH_SOURCE_ROOT` or its working directory.
 The server account needs read access to the checkout and the report.
 If the server runs from an installed bundle without those sources, select
-the matching checkout explicitly when starting it. Upgrade the server
-before using the new TUI query. Older clients can retain their current
-GraphQL selections.
+the matching checkout explicitly when starting it. Use matching server and TUI builds.
 
 In Work, open a verification request from a goal or task. Press `v`
 to cycle to Rocq. The screen shows the observation time and, for
@@ -93,22 +91,17 @@ as a whole UTC second ending in `Z`. The observation time can include a
 fraction or an offset. The client compares whole seconds without rounding
 the observation up.
 
-A legacy response that omits `rocq` can still supply external entries.
-Upgrade servers that reject the new GraphQL selection. If the external list cannot
-be decoded, the TUI can still show a complete Rocq observation with a
-separate warning. Duplicate fields, GraphQL errors and malformed proof
-evidence invalidate the response. Refresh after correcting the source.
+The TUI requires a complete `verificationRocq` result. Missing fields,
+duplicate fields, GraphQL errors and malformed proof evidence invalidate
+the response. Refresh after correcting the source.
 
 Without a pending request, use the same GraphQL field with read-state access.
 
 ```graphql
 query RocqEvidence {
-  verificationSpecs {
-    generatedAt
-    rocq {
-      status problem verifiedAt coqc ocaml inputsSha256
-      suites { name namespace proof extraction listed closed }
-    }
+  verificationRocq {
+    generatedAt status problem verifiedAt coqc ocaml inputsSha256
+    suites { name namespace proof extraction listed closed }
   }
 }
 ```
@@ -131,9 +124,8 @@ must match. Each closed count must be at least the listed count and fit
 a GraphQL integer. A report with a future timestamp or an unusable
 observation clock is stale. Both timestamps must fit RFC 3339. A server
 that cannot timestamp the request returns a GraphQL error. Every alias
-uses the same time within a request. The external directory is scanned
-only if the client requests `specsDir` or `entries`. A query that only
-selects `rocq` is independent of that scan.
+shares the observation time and report within a request. Reading only
+`generatedAt` does not access the checkout.
 
 After hashing, the reader rechecks the report, the input roster and
 file identities, then the report once more. A change to the observed
@@ -144,5 +136,4 @@ can require another read even when its bytes are identical.
 
 The checks cannot detect every change between observations. A checkout
 can change during or after a read. Use an immutable checkout
-when comparing a release candidate. External TLA+ and TLC inputs, when
-configured, have separate entries and never supply Rocq results.
+when comparing a release candidate.

@@ -1,19 +1,10 @@
-(* TUI read model for GraphQL [Query.verificationSpecs]
+(* TUI read model for GraphQL [Query.verificationRocq]
    (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [verification_specs_graphql_query.ml] and
-   [verification_specs_graphql_query.mli]. *)
-
-type verification_spec = {
-  name : string;
-  path : string;
-  category : string;
-  has_clean_cfg <json name="hasCleanCfg"> : bool;
-  has_buggy_cfg <json name="hasBuggyCfg"> : bool;
-  mtime : string;
-}
+   regenerate [verification_rocq_graphql_query.ml] and
+   [verification_rocq_graphql_query.mli]. *)
 
 type rocq_status = [
   | UNAVAILABLE <json name="UNAVAILABLE">
@@ -41,6 +32,7 @@ type rocq_suite = {
 }
 
 type rocq_snapshot = {
+  generated_at <json name="generatedAt"> : string;
   status : rocq_status;
   problem : rocq_problem nullable;
   verified_at <json name="verifiedAt"> : string nullable;
@@ -50,24 +42,6 @@ type rocq_snapshot = {
   suites : rocq_suite list;
 }
 
-type verification_specs_snapshot = {
-  generated_at <json name="generatedAt"> : string;
-  specs_dir <json name="specsDir"> : string nullable;
-  entries : verification_spec list;
-  ?rocq : rocq_snapshot option;
-}
-
-(* Decode a complete Rocq observation even if an external entry could
-   not be decoded. Both fields are mandatory on this recovery path. *)
-type rocq_observation = {
-  generated_at <json name="generatedAt"> : string;
-  rocq : rocq_snapshot;
-}
-
-type rocq_observation_root = {
-  verification_specs <json name="verificationSpecs"> : rocq_observation;
-}
-
 type query_root = {
-  verification_specs <json name="verificationSpecs"> : verification_specs_snapshot;
+  verification_rocq <json name="verificationRocq"> : rocq_snapshot;
 }

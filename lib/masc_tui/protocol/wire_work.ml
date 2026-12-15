@@ -2945,7 +2945,7 @@ let verification_evidence_path ~task_id ~verification_id =
   Verification_evidence_graphql_query.get_path ~task_id ~verification_id
 
 let verification_summary_path = Verification_summary_graphql_query.get_path
-let verification_specs_path = Verification_specs_graphql_query.get_path
+let verification_rocq_path = Verification_rocq_graphql_query.get_path
 
 type harness_verdict_decision =
   | Harness_approve
@@ -3199,25 +3199,11 @@ type verification_summary = {
   fd_observation : fd_observation;
 }
 
-type tla_spec_entry = {
-  name : string;
-  path : string;
-  category : string;
-  has_clean_cfg : bool;
-  has_buggy_cfg : bool;
-  mtime_iso : string;
-}
-
 module Rocq = Wire_rocq
 
-type external_specs =
-  | External_specs of { specs_dir : string option; entries : tla_spec_entry list }
-  | Invalid_external_specs
-
-type verification_specs = {
-  rocq : Rocq.t option;
+type verification_rocq = {
+  rocq : Rocq.t;
   updated_at : string;
-  external_specs : external_specs;
 }
 
 (* A blank text is no text: the server fills a field it has nothing to say
@@ -3388,25 +3374,7 @@ let decode_verification_summary json =
       let* fd_observation = decode_fd_observation s.fd_observation in
       Ok { updated_at = s.generated_at; total; unreadable; fd_observation }
 
-let decode_tla_spec_entry_graphql
-    (row : Verification_specs_graphql_t.verification_spec) :
-    (tla_spec_entry, string) result =
-  let name = String.trim row.name in
-  if String.equal name "" then
-    Error "verificationSpecs.entries[].name must not be blank"
-  else
-    Ok
-      {
-        name;
-        path = row.path;
-        category = row.category;
-        has_clean_cfg = row.has_clean_cfg;
-        has_buggy_cfg = row.has_buggy_cfg;
-        mtime_iso = row.mtime;
-      }
-
-(* atdgen assigns the last value of a repeated field. Reject ambiguous
-   responses before either projection can make a verification claim. *)
+(* atdgen keeps the last duplicate. Check the entire envelope first. *)
 let rec unique_verification_fields (json : Yojson.Safe.t) =
   match json with
   | `Assoc fields ->
@@ -3416,57 +3384,23 @@ let rec unique_verification_fields (json : Yojson.Safe.t) =
   | `List values -> List.for_all unique_verification_fields values
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> true
 
-let decode_verification_specs json =
-  let module Read = Verification_specs_graphql_j in
+let decode_verification_rocq json =
   let* () =
     if unique_verification_fields json then Ok ()
     else Error "duplicate verification data"
   in
-  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
-  (* ATD treats an explicit null like an omitted optional field. Only
-     legacy responses that omit the non-null Rocq selection may skip it. *)
-  let* () =
-    match required_member (member "verificationSpecs" normalized) "rocq" with
-    | Ok `Null -> Error "verificationSpecs.rocq must not be null"
-    | Ok _ | Error _ -> Ok ()
-  in
-  let encoded = Yojson.Safe.to_string normalized in
-  let read decode =
-    match decode encoded with
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* root =
+    match Verification_rocq_graphql_j.query_root_of_string (Yojson.Safe.to_string data) with
     | value -> Ok value
     | exception (Atdgen_runtime.Oj_run.Error msg | Yojson.Json_error msg) ->
-      Error ("verificationSpecs GraphQL decode failed: " ^ msg)
+        Error ("verificationRocq GraphQL decode failed: " ^ msg)
   in
-  let observed updated_at rocq external_specs =
-    let* observed_at = Time_codec.parse_rfc3339_whole_seconds updated_at
-      |> Result.map_error (fun _ -> "invalid verificationSpecs.generatedAt") in
-    let* rocq = match rocq with
-      | None -> Ok None
-      | Some snapshot -> Result.map Option.some (Rocq.decode ~observed_at snapshot)
-    in
-    let* external_specs = match external_specs, rocq with
-      | Ok data, _ -> Ok data
-      | Error _, Some _ -> Ok Invalid_external_specs
-      | Error e, None -> Error e
-    in
-    Ok { rocq; updated_at; external_specs }
-  in
-  match read Read.query_root_of_string with
-  | Ok root ->
-    let snap = root.verification_specs in
-    let external_specs =
-      let* entries =
-        decode_list "verificationSpecs.entries" decode_tla_spec_entry_graphql snap.entries
-      in
-      Ok (External_specs { specs_dir = nonblank_opt snap.specs_dir; entries })
-    in
-    observed snap.generated_at snap.rocq external_specs
-  | Error original ->
-    (match read Read.rocq_observation_root_of_string with
-     | Error _ -> Error original
-     | Ok root ->
-       let snap = root.verification_specs in
-       observed snap.generated_at (Some snap.rocq) (Error original))
+  let snapshot = root.verification_rocq in
+  let* observed_at = Time_codec.parse_rfc3339_whole_seconds snapshot.generated_at
+    |> Result.map_error (fun _ -> "invalid verificationRocq.generatedAt") in
+  let* rocq = Rocq.decode ~observed_at snapshot in
+  Ok { rocq; updated_at = snapshot.generated_at }
 
 (* ========================================================================= *)
 (* Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery     *)

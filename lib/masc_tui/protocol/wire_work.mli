@@ -37,7 +37,7 @@ val harness_health_path : string
 val verification_evidence_path :
   task_id:string -> verification_id:string -> string
 val verification_summary_path : string
-val verification_specs_path : string
+val verification_rocq_path : string
 
 (** {1 Goals (Strict [goal_phase], Legacy [status] Forbidden)} *)
 
@@ -928,25 +928,11 @@ type verification_summary = {
   fd_observation : fd_observation;
 }
 
-type tla_spec_entry = {
-  name : string;
-  path : string;
-  category : string;
-  has_clean_cfg : bool;
-  has_buggy_cfg : bool;
-  mtime_iso : string;
-}
-
 module Rocq = Wire_rocq
 
-type external_specs =
-  | External_specs of { specs_dir : string option; entries : tla_spec_entry list }
-  | Invalid_external_specs
-
-type verification_specs = {
-  rocq : Rocq.t option;
+type verification_rocq = {
+  rocq : Rocq.t;
   updated_at : string;
-  external_specs : external_specs;
 }
 
 val decode_verification_evidence :
@@ -954,10 +940,9 @@ val decode_verification_evidence :
 val decode_verification_summary :
   Yojson.Safe.t -> (verification_summary, string) result
 
-(** Only a valid Rocq observation may survive malformed external specs.
-    A legacy reply with no Rocq field still needs valid external data. *)
-val decode_verification_specs :
-  Yojson.Safe.t -> (verification_specs, string) result
+(** Require a complete, unambiguous observation, including its timestamp. *)
+val decode_verification_rocq :
+  Yojson.Safe.t -> (verification_rocq, string) result
 
 (** {1 Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery} *)
 

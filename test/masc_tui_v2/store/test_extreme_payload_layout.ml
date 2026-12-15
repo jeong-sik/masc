@@ -817,24 +817,10 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
                last_external_signal_reason = Some (String.make 120 'r');
              };
          }
-    |> Work_store.apply_verification_specs ~observed_at:t0
+    |> Work_store.apply_verification_rocq ~observed_at:t0
          {
            updated_at = "2026-12-01T12:00:00Z";
-           rocq = None;
-           external_specs = External_specs {
-             specs_dir = Some ("/very/long/path/" ^ String.make 80 'd');
-             entries =
-               [
-                 {
-                   name = "ExtremeSpec";
-                   category = "safety";
-                   has_clean_cfg = true;
-                   has_buggy_cfg = false;
-                   path = "/specs/" ^ String.make 120 't' ^ ".tla";
-                   mtime_iso = "2026-12-01T12:00:00Z";
-                 };
-               ];
-           };
+           rocq = Wire_work.Rocq.Unavailable NO_REGISTRY;
          }
   in
   List.iter
@@ -855,7 +841,7 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
     [
       Work_store.Verif_tab_evidence;
       Work_store.Verif_tab_summary;
-      Work_store.Verif_tab_specs;
+      Work_store.Verif_tab_rocq;
     ]
 
 let test_workspace_detail_wrap_and_fold () =

@@ -2,7 +2,7 @@
     its actual ATD client. Changes to the fixture span distinct requests. *)
 open Alcotest
 module Work = Masc_tui_protocol.Wire_work
-module Query = Masc_tui_protocol.Verification_specs_graphql_query
+module Query = Masc_tui_protocol.Verification_rocq_graphql_query
 module R = Work.Rocq
 
 let with_checkout f =
@@ -22,11 +22,6 @@ let with_checkout f =
   Rocq_fixture.create ~root;
   Unix.mkdir (path "artifacts") 0o700;
   Unix.mkdir (path "artifacts/rocq") 0o700;
-  Unix.mkdir (path "external") 0o700;
-  Unix.mkdir (path "external/other") 0o700;
-  List.iter (fun name -> write ("external/other/" ^ name) "MODULE External")
-    [".tla"; "  .tla"; "Valid.tla"];
-  Masc_test_deps.with_process_env "MASC_SPECS_DIR" (Some (path "external")) @@ fun () ->
   Masc_test_deps.with_process_env "MASC_LAUNCH_SOURCE_ROOT" (Some root) @@ fun () ->
   let fetch () =
     let reply = Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
@@ -43,9 +38,8 @@ let with_source f =
 ;;
 
 let read reply =
-  match Work.decode_verification_specs reply with
-  | Ok { rocq = Some observation; _ } -> observation
-  | Ok { rocq = None; _ } -> fail "selected Rocq evidence missing"
+  match Work.decode_verification_rocq reply with
+  | Ok { rocq; _ } -> rocq
   | Error reason -> fail reason
 ;;
 
@@ -108,12 +102,7 @@ let test_lifecycle () =
   (match read (fetch ()) with
    | R.Not_run [{ name = "demo"; listed = 2; _ }] -> () | _ -> fail "registry alone");
   write "artifacts/rocq/verified.json" report;
-  let both = fetch () in
-  (match Work.decode_verification_specs both with
-   | Ok { external_specs = External_specs { entries = [{ name = "Valid"; _ }]; _ }; _ } -> ()
-   | Error msg -> fail msg
-   | Ok _ -> fail "only named external modules are listed");
-  (match read both with
+  (match read (fetch ()) with
    | R.Verified { results = [suite, n]; verified_at; _ } ->
      check string "decision" "proofs/demo/Demo.v" suite.proof;
      check string "extraction" "lib/demo/demo_laws" suite.extraction;
@@ -128,71 +117,55 @@ let test_lifecycle () =
   | R.Stale (INVALID_REPORT, [_]) -> () | _ -> fail "truncated report"
 ;;
 
-let test_external_failure () =
+let test_incomplete_observation () =
   with_source @@ fun write fetch ->
   write "proofs/suites.tsv" Rocq_fixture.registry;
   write "artifacts/rocq/verified.json" report;
-  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
-                                   |> to_assoc) in
-  let change key value = (key, value) :: List.remove_assoc key snapshot in
-  let reply fields =
-    `Assoc ["data", `Assoc ["verificationSpecs", `Assoc fields]]
+  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationRocq") in
+  let fields = Yojson.Safe.Util.to_assoc snapshot in
+  let invalid label reply =
+    check bool label true (Result.is_error (Work.decode_verification_rocq reply))
   in
-  let blank = `Assoc [ "name", `String " "; "path", `String "old.tla"; "category", `String "old"
-                    ; "hasCleanCfg", `Bool false; "hasBuggyCfg", `Bool false
-                    ; "mtime", `String "2026-01-01T00:00:00Z" ] in
-  List.iter (fun fields ->
-    match Work.decode_verification_specs (reply fields) with
-    | Ok { rocq = Some (R.Verified { results = [_, 3]; _ });
-           external_specs = Invalid_external_specs; _ } -> ()
-    | Error msg -> fail msg
-    | _ -> fail "valid Rocq evidence survives malformed external specs")
-    [change "entries" (`List [blank]); change "entries" (`List [`Null]); change "specsDir" (`Int 0)];
-  let fail_closed fields =
-    check bool "do not recover malformed proof evidence" true
-      (Result.is_error (Work.decode_verification_specs (reply fields)))
-  in
-  let legacy =
-    change "generatedAt" (`String "2026-01-01T00:00:00.125+09:00")
-    |> List.remove_assoc "rocq" in
-  (match Work.decode_verification_specs (reply legacy) with
-   | Ok { rocq = None; external_specs = External_specs { entries = [_]; _ }; _ } -> ()
-   | _ -> fail "a legacy observation keeps offset precision and external entries");
-  fail_closed (change "generatedAt" (`String "not-a-time"));
-  fail_closed (change "rocq" `Null);
-  fail_closed (("rocq", `Null) :: snapshot);
-  fail_closed (("entries", `List [`Null]) ::
-    List.remove_assoc "entries" (change "rocq" (`Assoc [])))
+  let data value = `Assoc ["verificationRocq", value] in
+  let reject label value = invalid label (`Assoc ["data", data value]) in
+  invalid "no selected field" (`Assoc ["data", `Assoc []]);
+  reject "null observation" `Null;
+  reject "invalid observation clock"
+    (`Assoc (("generatedAt", `String "not-a-time") :: List.remove_assoc "generatedAt" fields));
+  reject "duplicate status" (`Assoc (("status", `String "VERIFIED") :: fields));
+  invalid "duplicate root" (`Assoc [
+    "data", `Assoc ["verificationRocq", snapshot; "verificationRocq", snapshot]]);
+  invalid "partial result with errors"
+    (`Assoc ["data", data snapshot; "errors", `List [`Assoc ["message", `String "failed"]]]);
+  List.iter (fun (name, _) ->
+    reject ("missing " ^ name) (`Assoc (List.remove_assoc name fields))) fields
 ;;
 
 let test_observed_before_whole_second () =
   with_source @@ fun write fetch ->
   write "proofs/suites.tsv" Rocq_fixture.registry;
   write "artifacts/rocq/verified.json" report;
-  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
+  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationRocq"
                                    |> to_assoc) in
-  let run = List.assoc "rocq" snapshot |> Yojson.Safe.Util.to_assoc in
   let change key value data = (key, value) :: List.remove_assoc key data in
-  let run = change "verifiedAt" (`String "2026-01-01T00:00:00Z") run in
+  let run = change "verifiedAt" (`String "2026-01-01T00:00:00Z") snapshot in
   let observe at =
-    let fields = snapshot |> change "rocq" (`Assoc run) |> change "generatedAt" (`String at) in
-    Work.decode_verification_specs (`Assoc ["data", `Assoc ["verificationSpecs", `Assoc fields]])
+    let fields = change "generatedAt" (`String at) run in
+    Work.decode_verification_rocq (`Assoc ["data", `Assoc ["verificationRocq", `Assoc fields]])
   in
   check bool "fraction before the whole second stays earlier" true
     (Result.is_error (observe "2025-12-31T23:59:59.999999999Z"));
   match observe "2026-01-01T09:00:00.000000001+09:00" with
-  | Ok { rocq = Some (R.Verified _); _ } -> ()
+  | Ok { rocq = R.Verified _; _ } -> ()
   | _ -> fail "an observation after the whole second is valid"
 ;;
 
 let test_inconsistent () =
   let malformed fields =
-    let snapshot = `Assoc
-        [ "generatedAt", `String "2026-01-01T00:00:00Z"; "specsDir", `Null
-        ; "entries", `List []; "rocq", `Assoc fields ] in
-    let reply = `Assoc ["data", `Assoc ["verificationSpecs", snapshot]] in
+    let snapshot = `Assoc (("generatedAt", `String "2026-01-01T00:00:00Z") :: fields) in
+    let reply = `Assoc ["data", `Assoc ["verificationRocq", snapshot]] in
     check bool "discard incompatible proof evidence" true
-      (Result.is_error (Work.decode_verification_specs reply))
+      (Result.is_error (Work.decode_verification_rocq reply))
   in
   let item ?(name = "demo") ?(namespace = "Demo") ?(proof = "proofs/demo/Demo.v")
       ?(extraction = "lib/demo/demo_laws") closed = `Assoc
@@ -232,7 +205,7 @@ let test_inconsistent () =
 let () =
   run "tui_graphql_rocq"
     [ "roundtrip", [ test_case "registry, result, drift, read failure" `Quick test_lifecycle
-                   ; test_case "separate external data errors" `Quick test_external_failure
+                   ; test_case "missing, duplicate or partial response" `Quick test_incomplete_observation
                    ; test_case "observation clock precision" `Quick test_observed_before_whole_second
                    ; test_case "inconsistent verification result" `Quick test_inconsistent
                    ; test_case "native change through observer SSE and authorized query" `Quick test_publication ] ]

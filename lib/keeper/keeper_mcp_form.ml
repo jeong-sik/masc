@@ -99,7 +99,10 @@ let valid_format format value =
   | "uri" -> Keeper_mcp_uri.valid value
   | "date" ->
     String.length value = 10 && Result.is_ok (Ptime.of_rfc3339 (value ^ "T00:00:00Z"))
-  | "date-time" -> Result.is_ok (Ptime.of_rfc3339 value)
+  | "date-time" ->
+    (* RFC 3339 section 5.6 permits lowercase T and Z. A numeric offset
+       must still include a colon and minutes. *)
+    Result.is_ok (Ptime.of_rfc3339 ~strict:true (String.uppercase_ascii value))
   | _ -> false
 
 let feasible_length format range =

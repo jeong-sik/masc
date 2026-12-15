@@ -88,15 +88,16 @@ let formats () =
     check bool "operator response" valid
       (Result.is_ok (Form.answer ~redact (Result.get_ok (prepare [])) reply))
   in
-  List.iter (fun addr -> check_field "email" addr false) ["a@"; "a@b..c"; "a..b@c"; "@b"; "a@-b.co"; "x@y."];
-  check_field "email" "a.b+work@site.example" true;
-  List.iter (fun uri -> check_field "uri" uri false)
-    ["https:///path"; "https://site.example:abc"; "https://[::1]junk"; "git+ssh://site:bad";
-     "1bad:example"; "a_b:example"; "%61:example"; "//missing"; "https://a/%ab%zz"; "https://a b"; "https://user:pass@site.example"];
-  List.iter (fun value -> check_field "uri" value true)
-    ["urn:test:user"; "HTTPS://[::1]:8443/path?u=a@b"; "mailto:a@b"; "file:///tmp/a"];
-  check_field "uri" "git+ssh://example.org/project" true;
-  check_field "uri" "https://site.example/q?q=%21" true;
+  (* The dashboard consumes the same protocol cases. *)
+  let open Yojson.Safe.Util in
+  Yojson.Safe.from_file "fixtures/connector-input-formats.json"
+  |> to_assoc
+  |> List.iter (fun (format, cases) ->
+      let each key valid =
+        member key cases |> to_list |> List.iter (fun v -> check_field format (to_string v) valid)
+      in
+      each "yes" true;
+      each "no" false);
   check bool "fractional limits admit integer 1" true
     (Result.is_ok (prepare {|{"type":"object","properties":{"n":{"type":"integer","minimum":0.1,"maximum":1.5}}}|}))
 

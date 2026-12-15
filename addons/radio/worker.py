@@ -1135,6 +1135,7 @@ class RadioWorker:
                 "next_break": channel_break,
                 "station_breaks_ready": calendar["ready"],
                 "station_calendar": calendar,
+                "programme_music": self.air.music.status(ch.id, show),
                 "upcoming_shifts": upcoming_shifts,
                 "next_show": next_show,
                 "show": (
@@ -3145,6 +3146,7 @@ async def station_break_loop(air, data_dir, revision):
         except Exception as exc:
             LOG.warning("Station preview unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(30 if air.breaks_error else 3)
+        await air.music.refresh()
         revision = await reload_station_breaks(air, data_dir, revision)
 
 
@@ -3271,6 +3273,7 @@ async def run_station(args, sock):
             stage_active_fn=hub.stage.has_audio,
         )
         sync_feeds(air, args.data_dir)
+        await air.music.refresh()
         revision = await reload_station_breaks(air, args.data_dir, None)
         reading_revision = await reload_readings(air, args.data_dir, None)
         air.reconcile_on_boot()

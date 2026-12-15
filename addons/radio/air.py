@@ -76,6 +76,7 @@ from reading_clock import (
     SongReady, block_closed, next_cue, plan_origin, song_words,
 )
 from readings import Book, Readings
+from programme_music import MusicKind, Opening, ProgrammeMusic
 from reserve_music import MusicReserve
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
@@ -333,6 +334,7 @@ class AirEngine:
         self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
+        self.music = ProgrammeMusic(config, store.audio_dir)
         self.breaks: StationBreaks | None = None
         # The approved reading list. Without one a reading programme airs station clips.
         self.readings: Readings | None = None
@@ -1353,7 +1355,7 @@ class AirEngine:
         # A substitute waits behind the entire queue, including an automatic song.
         if not ch.shows:
             return True
-        start = max(now, current["ends_at"]) if current else now
+        start = self.music.next_handoff(current, now)
         finish = start + self.store.reserved_seconds(ch.id) + max(1.0, duration)
         return finish + AIR_TICK_SECONDS < end if handoff else finish <= end
 
@@ -1638,7 +1640,7 @@ class AirEngine:
                 self.store.reconcile_orphaned_playing(ts)
             protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}
             library = (self.breaks.library if self.breaks else set()) | (self.readings.library if self.readings else set())
-            self.store.retire_expired_audio(now=ts, protected=protected, library=library)
+            self.store.retire_expired_audio(now=ts, protected=protected, library=library.union(self.music.library))
         if st != self._roster:
             self._reconcile_roster(st, ts)
             self._roster = st
@@ -1836,6 +1838,8 @@ class AirEngine:
         if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
             return False
         name = segment.get("audio_file")
+        if name and name.startswith("theme-"):
+            return self.music.available(name)
         if name and name.startswith(HandoverTone.PREFIX):
             return HandoverTone.available(self.store.audio_dir, name)
         if name and self.breaks and name in self.breaks.by_filename:
@@ -1932,7 +1936,7 @@ class AirEngine:
             or (not ch.shows and row is None)
         ))
         cur = self._scheduled_segment(ch, now) if active else None
-        earliest = cur["ends_at"] if cur else now
+        earliest = self.music.next_handoff(cur, now)
         first = None
         for segment in self.queued_air(ch, now, limit=100) if active else ():
             if not segment["is_panel"] or segment["kind"] != SegmentKind.VOICE:
@@ -2012,7 +2016,7 @@ class AirEngine:
             return
         end = ch.current_show(now, st.tz())[2] if ch.shows else math.inf
         current = self.current_air(ch, now)
-        cut = current["ends_at"] if current else now
+        cut = self.music.next_handoff(current, now)
         # Only walk the actual queue when the total could reach a handover.
         # A timely answer can still fit ahead of a reserved song.
         horizon = cut + self.store.reserved_seconds(ch.id)
@@ -2236,6 +2240,58 @@ class AirEngine:
                 return started, False
         return None, missed_answer
 
+    def _opening(self, ch, st, show, start, end, now, key, host):
+        if (not self.music.library or not show or show.format != SlotFormat.HOSTED or not host
+                or self.config.last_error or self.breaks_error or not self.breaks or self.breaks.suspended
+                or self.store.count_open_panel_asks(ch.id) or self.listener_has_priority(ch, now)):
+            return None
+        cue = self.music.opening(self.store, ch, show, start, end, now, self._last_tick_at)
+        if not cue:
+            return None
+        head = self.store.next_queued(ch.id)
+        if head and (head["speaker"] != host or head["is_panel"] or not self._voice_ready(head)
+                     or self.scripts.needs_previous_song(head["id"])
+                     or not self._matches_programme(head, ch, key, now)):
+            return None
+        if self._timed_spot_due(ch, st, now, end, key):
+            # A booked spot wins even with a ready presenter. A request may
+            # prevent inserting it; leave the caller's queue untouched then.
+            return self._start_station_break(ch, st, now, key, end, timed_only=True) if head else None
+        limit = min(end, self.breaks.next_timed_at(ch.id, now, st.tz()) or end)
+        if now + cue.seconds > limit or now + cue.timing.talk_at + self.store.reserved_seconds(ch.id) > end:
+            return None
+        if head:
+            limit = now + cue.timing.talk_at
+        return self.music.start(self.store, cue, now=now, until=limit, programme=key,
+                                station=st.name, opening_at=start)
+
+    def _music_exit(self, cur, ch, st, key, now, end, host):
+        cue = self.music.library.get(cur["audio_file"])
+        if not cue or not playing_at(cur, now) or cur["programme_key"] != key:
+            return
+        head = self.store.next_queued(ch.id)
+        if head:
+            if not self._matches_programme(head, ch, key, now):
+                return
+            if host and self._panel_lead(ch, st, head, host, key, now, end) > 0:
+                return
+        elif cue.kind is MusicKind.OPENING or not self.reserve.hint(self, ch.id, now):
+            return
+        cut = self.music.next_handoff(cur, now)
+        if cut < cur["ends_at"] and self.store.end_music_at(cur["id"], cut):
+            cur["ends_at"] = cut
+            self.notify_change(ch.id, "music_exit")
+
+    def _signal(self, ch, st, now, end, key, panel_lead):
+        cue = self.music.lookup(ch.id)
+        if cue is None or self.config.last_error or self.breaks_error or self.breaks.suspended:
+            return None
+        limit = min(end if ch.shows else now + cue.seconds,
+                    self.breaks.next_timed_at(ch.id, now, st.tz()) or now + cue.seconds)
+        if panel_lead:
+            limit = min(limit, now + panel_lead)
+        return self.music.start(self.store, cue, now=now, until=limit, programme=key, station=st.name)
+
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
         local_action: tuple[str, dict | None] | None = None
         buffer = self._buffer(ch.id)
@@ -2294,6 +2350,8 @@ class AirEngine:
         cur = self.store.current_segment(ch.id)
         ended_song = False
         if cur is not None:
+            if key and not stage_active and self.music.library:
+                self._music_exit(cur, ch, st, key, now, slot_end, active_host)
             elapsed = cur["ends_at"] is not None and now >= cur["ends_at"]
             ended_song = elapsed and cur["kind"] == SegmentKind.TRACK and cur["programme_key"] == key
             missing = cur["started_at"] is None or cur["ends_at"] is None or not self._audio_ready(cur)
@@ -2319,7 +2377,15 @@ class AirEngine:
                 local_action = ("stop", None)
             cur = None
 
-        if (ended_song and key and self.breaks and self.store.next_queued(ch.id)
+        if not cur and key and not stage_active and self.music.library:
+            cur = self._opening(ch, st, show, slot_start, slot_end, now, key, active_host)
+            if cur:
+                buffer.clear()
+                self._idle_since.pop(ch.id, None)
+                self.notify_change(ch.id, "segment_start")
+                if ch.id == self.local_channel:
+                    local_action = ("play", cur)
+        if (not cur and ended_song and key and self.breaks and self.store.next_queued(ch.id)
                 and not (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             # A timed notice may precede a host returning from music. Never
             # insert it between a host introduction and its song or panel reply.
@@ -3210,6 +3276,12 @@ class AirEngine:
             reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
             pending_request=pending, preferred=plan.clip if same_slot else None, reading=reading,
         )
+        if (not reading and self.music.library and (clip is None or clip.rotation.kind in {"bumper", "promo"})
+                and self.music.lookup(ch.id)):
+            # Do not invite receivers to prefetch a spoken notice that the
+            # instrumental will replace. The clock owns the final decision.
+            reel.upcoming.pop(ch.id, None)
+            return
         if ch.shows and self.handover_tone:
             clip = reel.fit_handover(clip, self.handover_tone, ch.id, st.name, boundary, slot_end, st.tz())
         self._updated_reports.discard(ch.id)
@@ -3415,8 +3487,8 @@ class AirEngine:
             if not clip:
                 clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
                                    recent_notices=self._recent_notices(ch, st, now))
-            if not clip or clip.duration > panel_lead:
-                return None
+            if clip and clip.duration > panel_lead:
+                clip = None
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now),
@@ -3434,6 +3506,10 @@ class AirEngine:
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
                                                   pending_request=self.listener_has_priority(ch, now))
+        if (not timed_only and not reading and self.music.library
+                and (clip is None or clip.rotation.kind in {"bumper", "promo"})):
+            if signal := self._signal(ch, st, now, slot_end, key, panel_lead):
+                return signal
         if ch.shows and self.handover_tone and not (panel_lead or timed_only or queued):
             clip = reel.fit_handover(clip, self.handover_tone, ch.id, st.name, now, slot_end, tz)
         if clip is None:
@@ -3586,7 +3662,7 @@ class AirEngine:
             if not playing_at(current, now):
                 current = None
         _, _, end = ch.current_show(now, self.config.station.tz())
-        start = max(now, current["ends_at"]) if current else now
+        start = self.music.next_handoff(current, now)
         reserved = self.store.reserved_seconds(ch.id)
         # Before synthesis the length is unknown. Keep the one-second
         # minimum for queued speech, but allow a possible immediate sign-off.
@@ -4840,7 +4916,7 @@ class AirEngine:
                     self.scripts.check_newsroom_available(item["id"])
             if deadline is not None or channel.shows:
                 active = self.current_air(channel, at)
-                earliest = active["ends_at"] if active else at
+                earliest = self.music.next_handoff(active, at)
                 finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, duration or 0)
                 if ((deadline is not None and finish > deadline)
                         or (channel.shows and finish > channel.current_show(at, station.tz())[2])):
@@ -5056,6 +5132,10 @@ class AirEngine:
                 "track": public_track(cur.get("track")),
                 "music_after": self.store.music_offset(cur) if cur["kind"] == SegmentKind.SPOT else None,
             }
+            if cue := self.music.library.get(cur.get("audio_file")):
+                playing["programme_music"] = {"kind": cue.kind.value, **(
+                    {"talk_at": cue.timing.talk_at} if isinstance(cue.timing, Opening)
+                    else {"beat_seconds": cue.timing.beat})}
             if bulletin := self.weather.playing(cur, ts):
                 playing["weather"] = bulletin.on_air()
             if clip := self.panel_mix.scheduled(cur, ts):

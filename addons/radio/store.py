@@ -1882,12 +1882,37 @@ class RadioStore:
     def save_station_measurements(self, lengths: dict[str, float]):
         self.set_meta("station_durations_v1", json.dumps(lengths, allow_nan=False, sort_keys=True))
 
+    def opening_available(self, channel, start, end, now, previous_tick):
+        """The first clock turn of this slot, possibly behind its timed break."""
+        stopped = self.stopped_at(channel)
+        if stopped is not None and stopped >= start:
+            return False
+        row = self.db.execute(
+            """SELECT max(p.slot=?1) AS booked,
+                      max(p.slot IS NULL OR s.status<>?2) AS occupied
+               FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=?3 AND s.started_at>=?1 AND s.started_at<?4""",
+            (start, SegmentStatus.FINISHED, channel, end),
+        ).fetchone()
+        crossed = now == start or (previous_tick is not None and previous_tick < start)
+        return not row["occupied"] and (crossed or bool(row["booked"]))
+
+    def end_music_at(self, segment_id: str, cut: float) -> bool:
+        """Commit only an earlier end of the current instrumental, never a speech."""
+        return self.db.execute(
+            """UPDATE segments SET ends_at=?
+                 WHERE id=? AND status='playing' AND started_at<=? AND ends_at>?
+                   AND id IN (SELECT segment_id FROM station_plays WHERE segment_id=?
+                               AND category IN ('opening','signal'))""",
+            (cut, segment_id, cut, cut, segment_id),
+        ).rowcount == 1
+
     def recent_station_starts(self, channel: str, *, music: bool) -> list[str]:
         rows = self.db.execute(
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
                 LEFT JOIN interludes i ON i.segment_id=s.id
                 WHERE p.channel=? AND (p.category='original')=? AND s.started_at IS NOT NULL
-                  AND p.category!='handover'
+                  AND p.category NOT IN ('handover','opening','signal')
                   AND (i.music_at IS NULL OR i.music_at<s.ends_at)
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
         ).fetchall()
@@ -1935,7 +1960,7 @@ class RadioStore:
             end = min(end, now)
         if last["category"] in ("ad", "campaign"):
             return last["prior_seconds"]
-        if last["category"] in ("bumper", "promo", "traffic", "weather"):
+        if last["category"] in ("bumper", "promo", "traffic", "weather", "signal"):
             return last["prior_seconds"] + (end - start)
         return 0.0
 

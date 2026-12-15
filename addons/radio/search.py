@@ -72,13 +72,16 @@ def _matches_label(query: str, item: dict) -> bool:
 def _suggestion_rank(query: str, item: dict) -> int:
     # Matching labels help a host choose. They never authorize a playout swap.
     if not _matches_label(query, item):
-        return 3
+        return 4
     if item.get("source") in (TrackSource.LOCAL, TrackSource.VAULT):
         return 0
-    if (item.get("source", TrackSource.YOUTUBE) == TrackSource.YOUTUBE
-            and (item.get("channel") or "").casefold() == f"{item['artist']} - Topic".casefold()):
-        return 1
-    return 2
+    if item.get("source", TrackSource.YOUTUBE) == TrackSource.YOUTUBE:
+        channel, artist = _query_label(item.get("channel") or ""), _query_label(item["artist"])
+        if channel == f"{artist} - topic":
+            return 1
+        if channel and channel == artist:
+            return 2
+    return 3
 
 
 def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
@@ -363,12 +366,9 @@ class TrackSearcher:
                 "seconds": sec,
                 "channel": clean_uploader,
             })
-        # Preserve provider order within a label group. Display names and
-        # track length cannot prove authorship or official status.
-        if mixed:
-            label = _query_label(query)
-            candidates.sort(key=lambda c: _suggestion_rank(label, c))
-        return candidates[:count]
+        # Cache the bounded provider batch. Mixed queries rank after checking
+        # the current channel's queue, which may change while we await a reply.
+        return candidates[:fetch_n if mixed else count]
 
     def _commit_youtube_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
         tracks: list[dict] = []
@@ -771,18 +771,22 @@ class TrackSearcher:
         allow_live_youtube: bool = True,
         vault: MediaVault | None = None,
         country: str = "US",
-        rotation: Callable[[], set[str]] | None = None,
+        rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
         if not q:
             return []
 
-        recently = rotation() if rotation else self.store.recently_played_track_ids(channel=channel)
+        previews: dict[str, dict] = {}
+        daily = rotation(previews) if rotation else None
+        recently = daily if daily is not None else self.store.recently_played_track_ids(channel=channel)
 
         def annotate(items):
             # A provider may just have registered a new edition of today's song.
-            used = rotation() if rotation else recently
+            used = rotation(previews) if rotation else None
+            if used is None:
+                used = self.store.recently_played_track_ids(channel) if daily is not None else recently
             return [{**tr, "recently_played": tr["id"] in used} for tr in items]
 
         # Direct YouTube URL / video ID lookup
@@ -867,9 +871,8 @@ class TrackSearcher:
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
         if mixed:
-            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault,
-                                                recently if rotation else None)
-        elif rotation:
+            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault, daily)
+        elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
             matches.sort(key=lambda row: row["id"] in recently)
             catalog = matches[:shortlist]
@@ -942,10 +945,18 @@ class TrackSearcher:
         if want_yt:
             fetch_plan.append(("youtube", _fetch_yt()))
 
+        pending_uploads: dict[str, dict] = {}
         if fetch_plan:
             fetched = await asyncio.gather(*(coro for _, coro in fetch_plan))
             for (kind, _), cands in zip(fetch_plan, fetched):
                 if not cands:
+                    continue
+                if mixed and kind == "youtube":
+                    # Ranking needs the whole batch, but refreshing an unseen
+                    # upload could invalidate a script on a different channel.
+                    pending_uploads = {cand["id"]: cand for cand in cands}
+                    previews = self.store.preview_uploads(pending_uploads)
+                    by_id.update(previews)
                     continue
                 if kind == "spotify":
                     committed = self._commit_spotify_candidates(cands, actor)
@@ -956,6 +967,7 @@ class TrackSearcher:
                 for tr in committed:
                     # A provider can refresh a partial catalog match in this same search.
                     by_id[tr["id"]] = tr
+            recently = self.store.recently_played_track_ids(channel)
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
@@ -979,12 +991,32 @@ class TrackSearcher:
                             merged.append(buckets[k][i])
                 return merged
 
-            out = []
-            for played in (False, True):
-                rows = [tr for tr in annotated if tr["recently_played"] == played]
-                out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
-                out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
-            return out[:lim]
+            def ranked(items: list[dict]) -> list[dict]:
+                out = []
+                for played in (False, True):
+                    rows = [tr for tr in items if tr["recently_played"] == played]
+                    out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
+                    out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
+                return out
+
+            selected = ranked(annotated)[:lim]
+            uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
+            if not uploads:
+                return selected
+            saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)}
+            result = []
+            for tr in selected:
+                if tr["id"] not in pending_uploads:
+                    result.append(tr)
+                elif stored := saved.get(tr["id"]):
+                    result.append({**stored, "recently_played": tr["recently_played"]})
+            # Two returned uploads can acquire matching credits together.
+            # Recheck the actual page without committing any other candidates.
+            used = rotation({}) if rotation else None
+            if used is not None and any(t["recently_played"] != (t["id"] in used) for t in result):
+                page = {t["id"]: {**t, "recently_played": t["id"] in used} for t in result}
+                return ranked([page[tid] for tid in by_id if tid in page])
+            return result
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]

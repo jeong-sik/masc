@@ -321,8 +321,17 @@ class ScriptDesk:
                 item = dict(version)
                 item["copy"] = json.loads(item.pop("copy_json"))
                 history.append(item)
-            return {**self._summary(row), "programme": json.loads(row["context_json"]),
-                    "history": history, "untrusted_content": True}
+            detail = {**self._summary(row), "programme": json.loads(row["context_json"]),
+                      "history": history, "untrusted_content": True}
+            # Show the current options beside the submitted recording. A
+            # change to station permissions must never rewrite the review.
+            copy = json.loads(row["copy_json"])
+            if song := copy.get("recording"):
+                detail["auto_sources"] = (
+                    self.store.auto_sources([song], self.air.config.approved_recordings)[song["id"]]
+                    if self._track(copy) == song else []
+                )
+            return detail
         if before_revision is not None:
             raise ValueError("before_revision requires script_id")
         if before is not None and not include_closed:
@@ -383,11 +392,12 @@ class ScriptDesk:
                 result.add(track)
         return result
 
-    def reserved_tracks(self, channel: str, now: float) -> set[str]:
+    def reserved_tracks(self, channel: str, now: float, *, previews: dict[str, dict] | None = None) -> set[str]:
         result = self.pending_tracks(channel, now)
         station = self.air.config.station
         if station.one_play_per_day:
-            return set(used_today(self.store, station, self.air.breaks, channel, now, reserved=result).catalog)
+            return set(used_today(self.store, station, self.air.breaks, channel, now,
+                                  reserved=result, previews=previews).catalog)
         return self.recording_ids(result)
 
     def song_ids(self, tracks: set[str]) -> set[str]:

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -1665,6 +1666,262 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(STATION.replace("[station]", "[station]\none_song_ahead = 1", 1))
         with self.assertRaises(ValueError):
             self.cfg_live.reload_strict()
+
+    async def test_search_and_review_report_original_auto_sources_without_switching_a_request(self):
+        self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        song = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        apple = self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                        artist="하늘", title="먼 바다", seconds=181)
+        rid = self.store.add_listener_request(listener_name="listener", query_text="바다",
+                                              track_id=song["id"], now=self.now)["id"]
+
+        async def pick():
+            results = await self.call("host-a", "radio_search", source="catalog", channel="main", query="바다")
+            return {t["id"]: t["auto_sources"] for t in results["tracks"]}
+
+        # A title, an exact duration and a separate station interval grant nothing.
+        self.assertEqual(await pick(), {song["id"]: [], apple["id"]: [], self.track["id"]: ["youtube"]})
+        ref = await self.draft(track_id=song["id"], request_id=rid)
+        grant = self.event(ref)
+        submitted = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(submitted["auto_sources"], [])
+        self.assertNotIn("auto_sources", submitted["history"][0]["copy"]["recording"])
+        self.cfg.write_text(STATION + f'\n[[recordings]]\ntracks = ["{song["id"]}", "ABCDEFGHIJK"]\n')
+        self.assertEqual((await pick())[song["id"]], ["youtube"])
+        requests = await self.call("host-a", "radio_requests", channel="main")
+        request, = requests["requests"]
+        self.assertEqual((request["track"]["id"], request["track"]["auto_sources"]), (song["id"], ["youtube"]))
+        status = await self.call("host-a", "radio_status", channel="main")
+        suggestions = {e["id"]: e["auto_sources"] for e in status["channel"]["suggested_tracks"]}
+        self.assertEqual(suggestions, await pick())
+        live = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(live["auto_sources"], ["youtube"])
+        self.assertEqual(live["history"], submitted["history"])
+        self.assertEqual(live["track_id"], song["id"])
+        self.assertFalse(self.store.queued_segments())
+        await self.review(EDITOR, decision="approve", **ref)
+        approved = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(self.store.get_segment(approved["track_segment_id"])["track_id"], song["id"])
+
+    async def test_unavailable_alternate_and_config_revocation_withdraw_the_auto_candidate(self):
+        song = self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                       artist="하늘", title="먼 바다", seconds=180)
+        ref = await self.draft(track_id=song["id"])
+        grant = self.event(ref)
+        async def review_sources():
+            return (await self.call(EDITOR, "radio_scripts", grant=grant))["auto_sources"]
+
+        # One absent catalog entry and one take a second longer than the single.
+        self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK", "otherTake01"]\n')
+        self.assertEqual(await review_sources(), [])
+        self.store.upsert_track(track_id="otherTake01", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=180)
+        self.assertEqual(await review_sources(), ["youtube"])
+        self.cfg.write_text(STATION)
+        self.assertEqual(await review_sources(), [])
+        self.assertEqual(self.store.get_track(song["id"])["seconds"], 180)
+
+    async def test_search_rechecks_roster_and_original_channel_after_provider_wait(self):
+        for config, code in [
+            (STATION.replace("host-a", "host-x"), "unauthorized_participant"),
+            (STATION.replace('id = "cinema"', 'id = "cinema"\nenabled = false'), "channel_disabled"),
+        ]:
+            with self.subTest(reason=code):
+                self.cfg.write_text(STATION)
+                async def search(*args, **kwargs):
+                    self.cfg.write_text(config)
+                    return [self.track]
+
+                with patch.object(self.worker.search, "search", side_effect=search):
+                    result = await self.call("host-a", "radio_search", channel="cinema", query="바다", rejected=True)
+                self.assertEqual(result["code"], code)
+                self.assertNotIn("tracks", result)
+
+    async def test_upload_rotation_checks_airtime_credits_before_the_first_page(self):
+        self.daily_rotation()
+        original = self.store.upsert_track(
+            track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+            artist="North Quartet", title="Last Train", seconds=184,
+        )
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", channel="main", track_id=original["id"])
+        self.now = _kst_ts(16, 15)
+        await self.air.tick()
+        self.store.upsert_track(track_id=original["id"], source=TrackSource.SPOTIFY,
+                                artist="New credits", title="New name", seconds=184)
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [
+            {"id": "ytArtist001", "artist": "NORTH QUARTET", "title": "Last Train",
+             "channel": "North Quartet - Topic", "seconds": 184},
+            {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
+             "channel": "The Label", "seconds": 187},
+        ]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            async def first():
+                songs = await self.call("host-a", "radio_search", channel="main",
+                                        query="North Quartet - Last Train", limit=1)
+                return songs["tracks"][0]
+            self.assertEqual((await first())["id"], "ytLabel0001")
+            self.assertIsNone(self.store.get_track("ytArtist001"))
+            self.now = _kst_ts(0) + 86400
+            self.assertEqual((await first())["id"], "ytArtist001")
+
+    async def test_upload_rotation_checks_a_reserved_song_before_storing_another_version(self):
+        self.daily_rotation()
+        ref = await self.draft()
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
+                  "channel": "하늘 - Topic", "seconds": 184},
+                 {"id": "ytLabel0001", "artist": "하늘", "title": "먼 바다 (Live)",
+                  "channel": "Label", "seconds": 195}]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            rows = await self.call("host-a", "radio_search", channel="main", query="하늘 - 먼 바다", limit=1)
+            self.assertEqual([t["id"] for t in rows["tracks"]], ["ytLabel0001"])
+            self.assertIsNone(self.store.get_track("ytArtist001"))
+            await self.call("host-a", "radio_script_cancel", **ref)
+            all_rows = await self.call("host-a", "radio_search", channel="main", query="하늘 - 먼 바다", limit=4)
+            self.assertTrue(all(not t["recently_played"] for t in all_rows["tracks"]))
+
+    async def test_upload_rotation_ranks_a_corrected_title_against_only_current_credits(self):
+        self.daily_rotation()
+        original = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+                                           artist="North Quartet", title="Last Train", seconds=184)
+        self.store.upsert_track(track_id="ytArtist001", source=TrackSource.YOUTUBE,
+                                artist="North Quartet", title="Last Train", seconds=184)
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", channel="main", track_id=original["id"])
+        self.now = _kst_ts(16, 15)
+        await self.air.tick()
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [{"id": "ytArtist001", "artist": "North Quartet", "title": "Last Train (Live)",
+                  "channel": "North Quartet - Topic", "seconds": 223},
+                 {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
+                  "channel": "Label", "seconds": 214}]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            rows = await self.call("host-a", "radio_search", channel="main",
+                                   query="North Quartet - Last Train (Live)", limit=1)
+        self.assertEqual([t["id"] for t in rows["tracks"]], ["ytArtist001"])
+        self.assertFalse(rows["tracks"][0]["recently_played"])
+        self.assertIsNone(self.store.get_track("ytLabel0001"))
+        await self.call("host-a", "radio_play", channel="main", track_id="ytArtist001")
+        self.assertTrue(self.air.scripts.played_today("main", "ytArtist001", self.now + 1))
+
+    async def test_upload_rotation_can_be_enabled_while_a_provider_is_answering(self):
+        await self.draft()
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+
+        async def fetch(*args, **kwargs):
+            self.daily_rotation()
+            return [{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
+                     "channel": "하늘 - Topic", "seconds": 184}]
+
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=fetch):
+            rows = await self.call("host-a", "radio_search", channel="main",
+                                   query="하늘 - 먼 바다 (Official)", limit=2)
+        self.assertTrue(any(t["id"] == "ytArtist001" and t["recently_played"] for t in rows["tracks"]))
+
+    async def test_upload_rotation_keeps_a_direct_play_and_a_declared_release_through_renaming(self):
+        self.daily_rotation()
+        self.cfg.write_text(self.cfg.read_text() + '\n[[recordings]]\ntracks = ["ABCDEFGHIJK", "ytAlias0001"]\n')
+        self.cfg_live.reload_strict()
+        self.store.upsert_track(track_id="ytAlias0001", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=181)
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        updates = {tid: {"artist": "Band", "title": "Live", "seconds": 222}
+                   for tid in (self.track["id"], "ytAlias0001")}
+        used = self.air.scripts.reserved_tracks("main", self.now, previews=updates)
+        self.assertTrue(set(updates).issubset(used))
+        self.assertEqual(self.store.get_track("ytAlias0001")["title"], "먼 바다")
+
+    async def test_upload_rotation_rechecks_the_selected_page_after_a_shared_credit_changes(self):
+        self.daily_rotation()
+        self.now = _kst_ts(1)
+        played = "ytArtist001"
+        self.store.upsert_track(track_id=played, source=TrackSource.YOUTUBE,
+                                artist="North Quartet", title="Last Train", seconds=184)
+        await self.call("host-a", "radio_play", channel="main", track_id=played)
+        self.now = _kst_ts(16, 15)
+        await self.air.tick()
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [{"id": played, "artist": "North Quartet", "title": "Last Train (Live)",
+                  "channel": "North Quartet - Topic", "seconds": 223},
+                 {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Live)",
+                  "channel": "Label", "seconds": 214}]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            rows = await self.call("host-a", "radio_search", channel="main",
+                                   query="North Quartet - Last Train (Live)", limit=2)
+        self.assertEqual([(r["id"], r["recently_played"]) for r in rows["tracks"]],
+                         [(played, True), ("ytLabel0001", True)])
+        await self.call("host-a", "radio_play", channel="main", track_id="ytLabel0001", rejected=True)
+
+    async def test_unselected_upload_cannot_cancel_another_channels_script(self):
+        ref = await self.draft()
+        first = self.event(ref)
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [
+            {"id": "ytLabel0001", "title": "아침", "channel": "하늘 - Topic", "duration": 184},
+            {"id": self.track["id"], "title": "먼 바다", "channel": "하늘 - Topic", "duration": 182},
+        ]
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
+            spawn.return_value.returncode = 0
+            spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, batch)).encode(), b"")
+            songs = await self.call("host-b", "radio_search", query="하늘 - 아침", channel="cinema", limit=1)
+        self.assertEqual([song["id"] for song in songs["tracks"]], ["ytLabel0001"])
+        await self.air.tick()
+        self.assertEqual(self.store.get_track(self.track["id"])["seconds"], 181)
+        self.assertEqual(self.air.scripts._get(ref["script_id"])["state"], "in_review")
+        self.assertEqual(self.event(ref), first)
+
+    async def test_provider_return_respects_a_changed_queue_revision(self):
+        revision = self.air.queue_revision("host-a", "main", self.now)
+        async def changed(*args, **kwargs):
+            self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, track_id=self.track["id"],
+                                       duration=181, now=self.now)
+            return [self.track]
+        with patch.object(self.worker.search, "search", side_effect=changed):
+            result = await self.call("host-a", "radio_search", channel="main", query="바다",
+                                     queue_revision=revision, rejected=True)
+        self.assertEqual(result["code"], "queue_changed")
+
+    async def test_replacing_same_size_recording_declaration_revokes_previous_sources(self):
+        self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                artist="하늘", title="먼 바다", seconds=181)
+        declaration = STATION + '\n[[recordings]]\ntracks = ["apple:112244", "ABCDEFGHIJK"]\n'
+        self.cfg.write_text(declaration)
+        async def sources():
+            result = await self.call("host-a", "radio_search", query="apple:112244", channel="main")
+            return result["tracks"][0]["auto_sources"]
+
+        self.assertEqual(await sources(), ["youtube"])
+        prev = self.cfg.stat()
+        other = self.root / "next.toml"
+        other.write_text(declaration.replace("ABCDEFGHIJK", "ZTUVWX12345"))
+        other.chmod(0o600)
+        os.utime(other, ns=(prev.st_atime_ns, prev.st_mtime_ns))
+        os.replace(other, self.cfg)
+        self.assertEqual(await sources(), [])
+
+    async def test_repeated_requests_keep_distinct_messages_and_one_catalog_choice(self):
+        song = self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        self.store.upsert_track(track_id="secondVid01", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=181)
+        self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["apple:112244", "ABCDEFGHIJK", "secondVid01"]\n')
+        for i in range(3):
+            self.store.add_listener_request(listener_name="listener", query_text=f"바다 {i}",
+                                            track_id=song["id"], now=self.now + i)
+        reply = await self.call("host-a", "radio_requests", channel="main")
+        rows = reply["requests"]
+        self.assertEqual([r["query_text"] for r in rows], ["바다 0", "바다 1", "바다 2"])
+        self.assertTrue(all(r["track"]["auto_sources"] == ["youtube"] for r in rows))
+        # A subsequent lookup cannot reuse a previous grant or stale catalog duration.
+        self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                artist="하늘", title="먼 바다", seconds=180)
+        reply = await self.call("host-a", "radio_requests", channel="main")
+        self.assertTrue(all(r["track"]["auto_sources"] == [] for r in reply["requests"]))
 
     async def test_approved_intro_cannot_announce_a_listener_song_that_will_not_fit(self):
         self.now = _kst_ts(23, 59)

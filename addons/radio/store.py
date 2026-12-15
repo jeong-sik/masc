@@ -17,7 +17,7 @@ Patchbay outbox:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
 import logging
@@ -37,6 +37,7 @@ from models import (
     NewsroomStatus,
     PlaybackMode,
     ReactionKind,
+    Recording,
     RequestStatus,
     SegmentKind,
     SegmentStatus,
@@ -1023,6 +1024,64 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
         return self._row_to_track(row)
 
+    def preview_uploads(self, uploads: dict[str, dict]) -> dict[str, dict]:
+        """Rank uploads with the metadata upsert_track can actually commit."""
+        choices = {tid: {**t, "source": TrackSource.YOUTUBE} for tid, t in uploads.items()}
+        rows = self.db.execute(
+            """SELECT t.*, EXISTS (
+                     SELECT 1 FROM segments WHERE track_id=t.id AND status IN ('queued', 'playing')
+                   ) AS in_use
+               FROM tracks t WHERE t.id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(list(uploads)),),
+        )
+        for row in rows:
+            tid = row["id"]
+            if row["in_use"]:
+                # The queue on any channel pins the full version of this track.
+                choices[tid] = {k: row[k] for k in ("id", "source", "artist", "title", "seconds", "channel")}
+            elif not choices[tid].get("channel"):
+                choices[tid]["channel"] = row["channel"]
+        return choices
+
+    def tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
+        if not ids:
+            return {}
+        rows = self.db.execute(
+            "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),),
+        )
+        return {row["id"]: self._row_to_track(row) for row in rows}
+
+    def _recording_sets(self, tracks: list[dict], groups: tuple[Recording, ...]):
+        """Resolve each declaration once, at catalog length even during a clipped slot."""
+        wanted = {t["id"]: t.get("seconds") for t in tracks}
+        relevant = [g for g in groups if not wanted.keys().isdisjoint(g.tracks)]
+        catalog = self.tracks_by_id([tid for g in relevant for tid in g.tracks])
+        for group in relevant:
+            lengths = {}
+            for tid in group.tracks:
+                if member := catalog.get(tid):
+                    lengths.setdefault(member["seconds"], []).append((member, group.local_sha256.get(tid)))
+            for seconds, takes in lengths.items():
+                ids = [t["id"] for t, _ in takes if wanted.get(t["id"]) == seconds]
+                if ids:
+                    yield ids, takes
+
+    def other_recordings(
+        self, track: dict, groups: tuple[Recording, ...],
+    ) -> Iterator[tuple[dict, str | None]]:
+        for _, takes in self._recording_sets([track], groups):
+            yield from (pair for pair in takes if pair[0]["id"] != track["id"])
+
+    def auto_sources(self, tracks: list[dict], groups: tuple[Recording, ...]) -> dict[str, list[str]]:
+        """Original sources Automatic can try on a receiver with no connected service."""
+        direct = (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)
+        result = {t["id"]: [t["source"]] if t["source"] in direct else [] for t in tracks}
+        for ids, takes in self._recording_sets(tracks, groups):
+            sources = dict.fromkeys(t["source"] for t, _ in takes if t["source"] in direct)
+            for tid in ids:
+                result[tid].extend(src for src in sources if src not in result[tid])
+        return result
+
     def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,
                     exclude: set[str] | None = None) -> list[dict]:
         lim = max(1, min(int(limit), 200))
@@ -1770,14 +1829,34 @@ class RadioStore:
         )
         return ids.union(r[0] for r in rows)
 
-    def aired_tracks(self, channel: str, since: float, until: float) -> set[str]:
+    def used_uploads(self, channel: str, since: float, until: float, used: set[str],
+                     uploads: dict[str, dict]) -> set[str]:
+        """Check previews independently against today's credits without publishing any of them."""
+        credits = {tid: [t["artist"], t["title"]] for tid, t in uploads.items()}
+        matches = self.db.execute(
+            """WITH taken(artist,title) AS (
+                   SELECT t.artist, t.title FROM json_each(?) ids JOIN tracks t ON t.id=ids.value
+                   UNION ALL
+                   SELECT c.artist, c.title FROM segments s JOIN track_air_credits c ON c.segment_id=s.id
+                   WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
+                     AND s.started_at<s.ends_at
+               )
+               SELECT DISTINCT u.key FROM json_each(?) u JOIN taken
+                 ON taken.artist=json_extract(u.value,'$[0]') COLLATE NOCASE
+                AND taken.title=json_extract(u.value,'$[1]') COLLATE NOCASE
+               WHERE taken.artist<>'' AND taken.title<>''""",
+            (json.dumps(sorted(used)), channel, since, until, json.dumps(credits)),
+        )
+        return {r[0] for r in matches}
+
+    def aired_tracks(self, channel: str, since: float, until: float, *, replacing: str | None = None) -> set[str]:
         """All aired IDs plus releases matching the credits at the actual start."""
         rows = self.db.execute(
             """SELECT s.track_id, t.id FROM segments s
                LEFT JOIN track_air_credits c ON c.segment_id=s.id
-               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE AND t.title=c.title COLLATE NOCASE
+               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE AND t.title=c.title COLLATE NOCASE AND t.id IS NOT ?
                WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
-                 AND s.started_at<s.ends_at""", (channel, since, until),
+                 AND s.started_at<s.ends_at""", (replacing, channel, since, until),
         )
         return {track_id for row in rows for track_id in row if track_id}
 
@@ -2414,12 +2493,8 @@ class RadioStore:
                 ORDER BY queued_segment_id IS NOT NULL, created_at ASC LIMIT ?""",
             params,
         ).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["track"] = self.get_track(d["track_id"]) if d.get("track_id") else None
-            out.append(d)
-        return out
+        tracks = self.tracks_by_id([row["track_id"] for row in rows if row["track_id"]])
+        return [{**row, "track": tracks.get(row["track_id"])} for row in rows]
 
     def has_pending_request(self, channel: str, segment_id: str) -> bool:
         return self.db.execute(

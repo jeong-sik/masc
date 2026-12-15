@@ -204,6 +204,18 @@ let test_candle_ledger_live_roundtrip () =
             ; confirmed_at = t_confirmed
             }
       }
+    ; { Candle_event.at = t_confirmed
+      ; body =
+          Candle_event.Candidates_fenced
+            { goal_id = "goal-unattr"
+            ; request_id = "req-1"
+            ; verification_run_id = "run-1"
+            ; tasks = []
+            ; candidate_task_ids = []
+            ; candidate_keepers = []
+            ; candidate_task_keepers = []
+            }
+      }
     ; { Candle_event.at = candle_time "2026-09-29T06:07:00Z"
       ; body =
           Candle_event.Unattributed
@@ -224,7 +236,7 @@ let test_candle_ledger_live_roundtrip () =
   in
   Alcotest.(check bool) "ledger_state is Ledger_present" true
     (ledger.ledger_state = Wire_work.Ledger_present);
-  Alcotest.(check int) "total_events" 7 ledger.total_events;
+  Alcotest.(check int) "total_events" 8 ledger.total_events;
   Alcotest.(check string) "policy enabled" "enabled" ledger.policy_configuration;
   Alcotest.(check string) "issued_milli preserves 64-bit"
     (string_of_int big_grant) ledger.issued_milli;
@@ -241,7 +253,7 @@ let test_candle_ledger_live_roundtrip () =
     alpha.balance_milli;
   Alcotest.(check (list string)) "alpha owned_items" [ item_id ]
     alpha.owned_items;
-  Alcotest.(check int) "recent_events count" 7 (List.length ledger.recent_events);
+  Alcotest.(check int) "recent_events count" 8 (List.length ledger.recent_events);
   (* 3. Limit clamping via Wire_work.candle_ledger_path ~limit:2 *)
   let limited_json =
     exec_get_path ~config ~caller:(worker_caller ())

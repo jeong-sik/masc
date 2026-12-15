@@ -1619,8 +1619,9 @@ class AirEngine:
                     and self._question_can_air(ch, line, now))
 
     def inbox_history(self, ask: dict, now: float, *, preparing: bool,
-                      limit: int = THREAD_HISTORY_TURNS) -> list[dict]:
-        history = self.store.aired_thread_history(ask["channel"], ask["thread_id"], limit)
+                      limit: int = THREAD_HISTORY_TURNS, voices_only: bool = False) -> list[dict]:
+        history = self.store.aired_thread_history(ask["channel"], ask["thread_id"], limit,
+                                                  voices_only=voices_only)
         if not preparing:
             return history
         # The addressed guest has already seen these questions and supplied

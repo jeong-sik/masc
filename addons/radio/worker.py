@@ -1452,13 +1452,17 @@ class RadioWorker:
                     ask["channel"], actor, source["programme_key"], now, guest_thread=ask["thread_id"],
                 )):
                     entry["last_script_edit"] = edit
-                history = self.air.inbox_history(ask, now, preparing=preparing)
+                history = self.air.inbox_history(ask, now, preparing=preparing, voices_only=ask_id is not None)
                 entry["thread_history"] = [keeper_segment(s) for s in history]
-                entry["panel_opening"] = self.store.panel_opening(ask["channel"], ask["thread_id"])
+                # A just-finished pair must not enter this invitation twice as
+                # both recent speech and a new summary of the same segments.
+                represented = tuple(s["id"] for s in history) if ask_id is not None else ()
+                entry["panel_opening"] = self.store.panel_opening(
+                    ask["channel"], ask["thread_id"], represented=represented)
                 entry["previous_exchange"] = self.store.previous_panel_answer(
                     channel=ask["channel"], programme=source["programme_key"], thread_id=ask["thread_id"],
                     host=ask["host"], guest=ask["guest"], before_turn=ask["turn_index"],
-                    prompt=None, words=source["text"],
+                    prompt=None, words=source["text"], represented=represented,
                 )
             items.append(entry)
         if ask_id is not None:

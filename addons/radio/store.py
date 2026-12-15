@@ -2938,7 +2938,7 @@ class RadioStore:
     def previous_panel_answer(self, *, channel: str, thread_id: str, host: str, guest: str,
                               prompt: str | None, words: str, programme: str | None = None,
                               ask_id: str | None = None, before_turn: int | None = None,
-                              answer: str | None = None) -> dict | None:
+                              answer: str | None = None, represented: tuple[str, ...] = ()) -> dict | None:
         """Find a completed exchange beyond the recent conversation window.
 
         An editor can use the private prompt or reopen a pinned question by ID.
@@ -2960,11 +2960,14 @@ class RadioStore:
                  AND (a.prompt=:prompt OR q.text=:words OR r.text=:answer)
                  AND (a.id=:ask OR (:ask IS NULL AND q.programme_key=:programme))
                  AND a.state='answered' AND r.started_at>=q.started_at
+                 AND NOT (q.id IN (SELECT value FROM json_each(:represented))
+                      AND r.id IN (SELECT value FROM json_each(:represented)))
                  AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
                  AND q.text IS NOT NULL AND r.text IS NOT NULL
                ORDER BY a.turn_index DESC LIMIT 1""",
             dict(channel=channel, thread=thread_id, host=host, guest=guest, prompt=prompt,
-                 words=words, programme=programme, ask=ask_id, before_turn=before_turn, answer=answer),
+                 words=words, programme=programme, ask=ask_id, before_turn=before_turn, answer=answer,
+                 represented=json.dumps(represented)),
         ).fetchone()
         return dict(row) if row else None
 
@@ -3141,7 +3144,7 @@ class RadioStore:
                WHERE p.ask_id=? AND s.status IN ('playing','finished')""", (ask_id,),
         ).fetchone() is not None
 
-    def panel_opening(self, channel: str, thread_id: str) -> dict | None:
+    def panel_opening(self, channel: str, thread_id: str, *, represented: tuple[str, ...] = ()) -> dict | None:
         """Keep the original exchange available as the recent conversation moves on."""
         row = self.db.execute(
             f"""SELECT a.thread_id, a.host, a.guest, q.text AS question, r.text AS answer
@@ -3154,13 +3157,14 @@ class RadioStore:
                             ORDER BY turn_index LIMIT 1)
                   AND q.status='finished' AND r.status='finished'
                   AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at)
+                  AND NOT (q.id IN (SELECT value FROM json_each(?3)) AND r.id IN (SELECT value FROM json_each(?3)))
                   AND q.text IS NOT NULL AND r.text IS NOT NULL
                   AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL""",
-            (channel, thread_id),
+            (channel, thread_id, json.dumps(represented)),
         ).fetchone()
         return dict(row) if row else None
 
-    def aired_thread_history(self, channel: str, thread_id: str, limit: int) -> list[dict]:
+    def aired_thread_history(self, channel: str, thread_id: str, limit: int, *, voices_only: bool = False) -> list[dict]:
         # A fresh conversation rarely fills the history window. Look up that
         # thread directly to avoid scanning every programme on this channel.
         # A turn cut off on air (skipped) or whose audio never played (failed)
@@ -3170,10 +3174,10 @@ class RadioStore:
             """
             SELECT * FROM segments INDEXED BY idx_segments_thread
             WHERE thread_id = ? AND channel = ? AND started_at IS NOT NULL
-              AND status IN (?, ?)
+              AND status IN (?, ?) AND (?=0 OR kind='voice')
             ORDER BY start_seq DESC, started_at DESC, rowid DESC LIMIT ?
             """,
-            (thread_id, channel, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, limit),
+            (thread_id, channel, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, voices_only, limit),
         ).fetchall()
         return [self._row_to_segment(r) for r in reversed(rows)]
 

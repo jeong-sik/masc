@@ -2299,10 +2299,11 @@ id = "cinema" """))
         self.assertLessEqual(len(radio_mcp.frame_bytes(frame)), limit)
         self.assertEqual(frame["result"]["structuredContent"], one)
 
-    async def _live_fork(self):
-        turn = await self.ask_before_music()
+    async def _live_fork(self, turn=None):
+        if turn is None:
+            turn = await self.ask_before_music()
         ask = turn["panel_ask"]["ask_id"]
-        sig, = [row for row in self.store.due_signals(self.now, limit=50)
+        sig, = [row for row in self.store.due_signals(self.now, limit=50, prepare_panel=self.air.prepare_panel)
                 if row["kind"] == SignalKind.PANEL_ASK and json.loads(row["payload_json"])["ask_id"] == ask]
         self.assertTrue(self.store.begin_signal_delivery(sig))
         grant = webhook_event_id("radio", sig["binding"], sig["id"])
@@ -2319,6 +2320,33 @@ id = "cinema" """))
         result = await self.worker.call("lane_call", reply)
         self.assertFalse(result["isError"], result)
         self.assertEqual(result["structuredContent"]["state"], "answered")
+
+    async def test_fork_keeps_all_recent_voices_when_music_starts(self):
+        self.disable_auto_dj()
+        first = await self.ask_without_track()
+        turn = first
+        for i in range(THREAD_HISTORY_TURNS // 2 + 1):
+            await self.answer_panel(turn)
+            await self.finish_current()
+            await self.finish_current()
+            if i < THREAD_HISTORY_TURNS // 2:
+                turn = await self._prepared_followup(first, question=f"Another subject {i}?")
+        live = await self.ask_before_music(thread_id=first["panel_ask"]["thread_id"])
+        reply = await self._live_fork(live)
+        await self.finish_current()
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+
+    async def test_fork_keeps_a_prepared_question_when_a_recent_pair_becomes_recallable(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.answer_panel(first)
+        turn = await self._prepared_followup(first, question=first["voice_segment"]["text"])
+        await self.finish_current()
+        reply = await self._live_fork(turn)
+        await self.finish_current()
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
 
     async def test_fork_accepts_normal_question_finish_during_synthesis(self):
         reply = await self._live_fork()

@@ -186,7 +186,8 @@ function event(row: Row): ConnectorItem | null {
       guests: guests.map(guest => guest.name).join(', '),
     }),
     bodyText: asString(row.description),
-    bodyFormat: /<[a-z][^>]*>/i.test(asString(row.description) ?? '') ? 'html' : undefined,
+    // A plain invitation can put its meeting URL in <https://…>.
+    bodyFormat: /<(?!https?:\/\/)[a-z][^>]*>/i.test(asString(row.description) ?? '') ? 'html' : undefined,
     agenda: {
       ...when, time: unset ? when.time + ' · 종료 미정' : when.time,
       guests, documents, omitted, meet: meeting(row),

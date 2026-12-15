@@ -2171,7 +2171,11 @@ class RadioStore:
                UNION
                SELECT l.music_at FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
                WHERE s.channel=? AND l.music_at>=? AND l.music_at<?
-               ORDER BY 1""", (channel, since, until, channel, since, until, channel, since, until),
+               UNION
+               SELECT s.started_at FROM segments s JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
+                 AND p.category='signal'
+               ORDER BY 1""", (channel, since, until) * 4,
         )]
 
     def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
@@ -2181,8 +2185,12 @@ class RadioStore:
                WHERE i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at AND s.channel=?
                  AND (s.status!='playing' OR i.music_at<=? OR s.id=(
                      SELECT json_extract(value,'$[0]') FROM meta WHERE key=?))
-                 AND p.category='original' AND s.started_at IS NOT NULL""",
-            (since, until, channel, now, f"heard_song:{channel}"),
+                 AND p.category='original' AND s.started_at IS NOT NULL
+               UNION
+               SELECT s.audio_file, p.original_sha256 FROM segments s JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
+                 AND p.category='signal'""",
+            (since, until, channel, now, f"heard_song:{channel}", channel, since, until),
         )
         return [(r[0], r[1]) for r in rows]
 
@@ -2196,6 +2204,22 @@ class RadioStore:
         ).fetchone()
         return (row[0], row[1]) if row else None
 
+    def credit_signal_masters(self, verified: dict[str, str]) -> None:
+        """Recognise legacy plays by a verified cue filename, which includes its master hash."""
+        if not verified:
+            return
+        rows = self.db.execute(
+            """SELECT s.id, s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
+               WHERE p.category='signal' AND p.original_sha256 IS NULL AND s.channel=p.channel"""
+        )
+        credits = [(verified[name], segment) for segment, name in rows if name in verified]
+        if credits:
+            with self.transaction():
+                self.db.executemany(
+                    """UPDATE station_plays SET original_sha256=? WHERE segment_id=?
+                       AND category='signal' AND original_sha256 IS NULL""", credits,
+                )
+
     def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None,
                             *, original_sha256: str | None = None):
         self.db.execute(
@@ -2205,9 +2229,13 @@ class RadioStore:
         )
 
     def issued_music(self, segment_id: str) -> tuple[float, str | None] | None:
+        """Issued onset and master. Signals have no spoken introduction."""
         row = self.db.execute(
-            """SELECT i.music_at, p.original_sha256 FROM interludes i JOIN station_plays p USING(segment_id)
-               WHERE i.segment_id=? AND p.category='original'""", (segment_id,),
+            """SELECT CASE p.category WHEN 'signal' THEN s.started_at ELSE i.music_at END, p.original_sha256
+               FROM station_plays p JOIN segments s ON s.id=p.segment_id
+               LEFT JOIN interludes i ON i.segment_id=p.segment_id
+               WHERE p.segment_id=? AND ((p.category='original' AND i.music_at IS NOT NULL)
+                                     OR (p.category='signal' AND s.started_at IS NOT NULL))""", (segment_id,),
         ).fetchone()
         return (row[0], row[1]) if row else None
 

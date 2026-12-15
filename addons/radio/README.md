@@ -536,6 +536,24 @@ a slot. Check `radio_status` → `channel.programme_music` after the station rel
 manifest or losing validation returns the station to its usual rotation. Readings and the standalone
 outage receiver retain their own programming.
 
+Several `[[signal]]` entries on one channel form an ordered list of alternatives.
+Each needs its own approved master. A duplicate digest on that channel invalidates
+the manifest. `channel.programme_music.signal` describes the primary assignment.
+Use `channel.now_playing` for the current recording. Without rotation limits the
+primary signal may repeat. With `one_play_per_day` or `song_cooldown_hours` the
+clock takes the first eligible signal and falls back to the usual notice reel
+when all are resting.
+
+Signal audio starts on its first beat. Even a partial play counts if the clock
+advanced. The master digest links each play to the same recording in announced
+station music and in listener alternatives under `station_music = "on_failure"`.
+When loading the manifest the clock
+also credits older signal plays whose exact cached filename matches a verified
+entry. The filename incorporates the approved digest. The clock never infers
+identity from a title. While waiting for a panel response or the host's return
+to that conversation, the clock skips signals that share a master with a song
+on the station break reel. A dedicated cue can still hand off on the next beat.
+
 ## Live handover and station breaks
 
 One installation owns the shared station clock. Each enabled channel has its own

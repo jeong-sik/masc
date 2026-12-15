@@ -334,7 +334,7 @@ class AirEngine:
         self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
-        self.music = ProgrammeMusic(config, store.audio_dir)
+        self.music = ProgrammeMusic(config, store)
         self.breaks: StationBreaks | None = None
         # The approved reading list. Without one a reading programme airs station clips.
         self.readings: Readings | None = None
@@ -2297,7 +2297,7 @@ class AirEngine:
                 or self.config.last_error or self.breaks_error or not self.breaks or self.breaks.suspended
                 or self._stop_grace(self.store.stopped_at(ch.id), st, now)):
             return None
-        cue = self.music.opening(self.store, ch, show, start, end, now, self._programme_tick_at.get(ch.id))
+        cue = self.music.opening(ch, show, start, end, now, self._programme_tick_at.get(ch.id))
         if not cue:
             return None
         # Retire the previous occurrence before weighing the new host's
@@ -2326,7 +2326,7 @@ class AirEngine:
             return None
         if head:
             limit = now + cue.timing.talk_at
-        return self.music.start(self.store, cue, now=now, until=limit, programme=key,
+        return self.music.start(cue, now=now, until=limit, programme=key,
                                 station=st.name, opening_at=start)
 
     def _music_exit(self, cur, ch, st, key, now, end, host):
@@ -2364,12 +2364,32 @@ class AirEngine:
                 return current["ends_at"] <= at
         return False
 
-    def _signal(self, ch, st, now, end, key, panel_lead):
+    def _available_signal(self, ch, st, now, programme, *, preparing=False):
         cue = self.music.lookup(ch.id)
-        if cue is None or self.config.last_error or self.breaks_error or self.breaks.suspended:
+        if not cue:
+            return None
+        if st.limits_song_repeats:
+            used = used_in_rotation(self.store, st, self.breaks, ch.id, now,
+                                    reserved=self.pending_music(ch.id, now)).originals
+        else:
+            used = self.store.listener_originals_since(ch.id, *st.broadcast_day(now))
+        # A dedicated bed can yield on the next beat. Relabelling one of
+        # the station's songs as a signal cannot put it inside a discussion.
+        if self.breaks and (preparing or self.store.count_open_panel_asks(ch.id)
+                            or self.store.panel_pickup_pending(ch.id, programme)):
+            used = used.union(clip.original_sha256 for clip in self.breaks.music if clip.original_sha256)
+        if cue.sha256 in used or cue.filename in used:
+            return self.music.lookup(ch.id, excluded=used)
+        return cue
+
+    def _signal(self, ch, st, now, end, key, panel_lead):
+        if self.config.last_error or self.breaks_error or self.breaks.suspended:
+            return None
+        cue = self._available_signal(ch, st, now, key, preparing=panel_lead > 0)
+        if cue is None:
             return None
         limit = self._music_deadline(ch, st, now, end, cue, panel_lead)
-        return self.music.start(self.store, cue, now=now, until=limit, programme=key, station=st.name)
+        return self.music.start(cue, now=now, until=limit, programme=key, station=st.name)
 
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
         local_action: tuple[str, dict | None] | None = None
@@ -2451,8 +2471,10 @@ class AirEngine:
         # Only a live clock sample beyond the first note proves that the song
         # aired. A later clock rollback must not erase that evidence on skip.
         intro = self._station_intros.get(ch.id)
+        cue = self.music.library.get(cur["audio_file"]) if cur else None
         if (cur and self._heard_songs.get(ch.id) != cur["id"] and playing_at(cur, now)
-                and (cur["kind"] == SegmentKind.TRACK or (intro and intro[0] == cur["id"]))
+                and (cur["kind"] == SegmentKind.TRACK or (intro and intro[0] == cur["id"])
+                     or (cue and cue.kind is MusicKind.SIGNAL))
                 and self.store.observe_song(cur, now)):
             self._heard_songs[ch.id] = cur["id"]
 
@@ -3365,7 +3387,7 @@ class AirEngine:
             pending_request=pending, preferred=plan.clip if same_slot else None, reading=reading,
         )
         if (not reading and self.music.library and (clip is None or clip.rotation.kind in {"bumper", "promo"})
-                and self.music.lookup(ch.id)):
+                and self._available_signal(ch, st, boundary, key)):
             # Do not invite receivers to prefetch a spoken notice that the
             # instrumental will replace. The clock owns the final decision.
             reel.upcoming.pop(ch.id, None)

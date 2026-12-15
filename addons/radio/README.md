@@ -251,6 +251,11 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   boundary. Tracks can end at that boundary. `idle_spot_delay_seconds` still
   applies on a fresh channel or after STOP. With no eligible audio, the channel
   stays idle and continues to signal the host.
+- `readings.json` (`chmod 600`, optional) with its masters in `readings/`: the
+  books a reading programme reads. `scripts/prepare-radio-readings.py` writes
+  `readings.next.json`; listen to it, then rename it to `readings.json`. The
+  worker checks for a replacement every three seconds. A book that breaks the
+  rights, source or length rules is refused and the others still load.
 - `library.json` (`chmod 600`, optional): Initial seed tracks across YouTube,
   Spotify, Apple Music, and SoundCloud imported into the shared catalog.
 - `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for
@@ -467,6 +472,19 @@ book, and the preview and `radio_shifts list` show `format: "reading"` with a
 null `host`. Booking or accepting that slot is refused, and listeners cannot
 send requests during it. A booking made before the slot became a reading no
 longer applies, even if the title and hours stayed the same.
+
+With books in `readings.json`, the reading programme reads them in list order.
+Each unit opens with the book's introduction, or its resume line after anything
+else aired, then reads one piece. A unit starts only if it ends before the
+programme and before the next hourly ad or campaign; short station notices fill
+the rest. Between pieces the station airs no excerpt music and no weather.
+The bookmark follows what aired. A piece that finished, or that the operator
+skipped, is read. A piece cut by the end of the programme, a pause, a stop, a
+restart or its book leaving the list is read again; a removed book stops at
+once. A piece whose audio fails twice in a row is passed. A new edition (other
+pieces or another order) starts that book again. Without a valid list the
+programme airs station clips. The weekly audio cleanup keeps the playback copies
+of listed books.
 
 In `radio_status`, the presenter's own `my_active_shift.pending_script` is
 the first outstanding host draft for the current programme, or null. It

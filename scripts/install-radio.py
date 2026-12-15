@@ -57,6 +57,8 @@ PACKAGE_FILES = (
     "patchbay_signal.py",
     "public_receiver.py",
     "radio_mcp.py",
+    "reading_clock.py",
+    "readings.py",
     "receiver_breaks.py",
     "say_live.py",
     "search.py",

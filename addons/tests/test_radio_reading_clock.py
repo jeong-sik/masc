@@ -1,0 +1,374 @@
+"""The station reads a book in its reading programme (RFC #59600 PR 3a).
+
+Book pieces air back to back. The bookmark comes from what actually aired:
+a piece that finished or that the operator skipped is read, anything cut off
+reads again, and a piece that failed twice in a row is passed.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import sys
+import unittest
+
+TESTS_DIR = Path(__file__).resolve().parent
+ADDONS_DIR = TESTS_DIR.parent
+RADIO_DIR = ADDONS_DIR / "radio"
+for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from air import AirEngine  # noqa: E402
+from models import ControlCommand, SegmentStatus  # noqa: E402
+from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, edition, next_cue  # noqa: E402
+from readings import Book, Piece, Readings, load_readings_document  # noqa: E402
+from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
+from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
+from voice import _atomic_write_mp3  # noqa: E402
+from worker import reload_readings  # noqa: E402
+
+YEAR = 2026
+DAY = 15  # 2026-12-15, inside the 00-02 reading programme from 00:00 KST
+
+
+def present[T](value: T | None) -> T:
+    if value is None:
+        raise AssertionError("expected a value")
+    return value
+
+
+def cue_of(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...], previous: ReadingPlay | None) -> ReadingCue:
+    return present(next_cue(books, bodies, previous))
+
+
+def piece(name: str, seconds: float = 60.0) -> Piece:
+    return Piece(hashlib.sha256(name.encode()).hexdigest(), seconds, name)
+
+
+def book(book_id: str, *names: str, seconds: float = 60.0) -> Book:
+    return Book(book_id, book_id.title(), "Author", 1900, "https://example.org", None,
+                piece(f"{book_id} intro", 5), piece(f"{book_id} resume", 4),
+                tuple(piece(n, seconds) for n in names))
+
+
+def body(b: Book, position: int, end: ReadingEnd | None, *, list_position: int = 0,
+         ed: str | None = None) -> ReadingPlay:
+    return ReadingPlay(f"seg-{b.id}-{position}-{end}", b.id, ReadingRole.BODY, b.pieces[position].sha256,
+                       ed or edition(b), position, list_position, end)
+
+
+def opened(b: Book, role: ReadingRole = ReadingRole.INTRO) -> ReadingPlay:
+    return ReadingPlay(f"seg-{b.id}-{role}", b.id, role, b.intro.sha256, edition(b), 0, 0, ReadingEnd.FINISHED)
+
+
+class NextCueTest(unittest.TestCase):
+    def test_a_fresh_channel_opens_the_first_book_with_its_introduction(self):
+        first = book("unsu", "A", "B")
+        cue = cue_of((first, book("other", "X")), (), None)
+        self.assertEqual((cue.book.id, cue.role, cue.piece, cue.position), ("unsu", ReadingRole.INTRO, first.intro, 0))
+        self.assertEqual(cue.unit_seconds, first.intro.seconds + first.pieces[0].seconds)
+        after = cue_of((first,), (), opened(first))
+        self.assertEqual((after.role, after.piece), (ReadingRole.BODY, first.pieces[0]))
+
+    def test_only_a_finished_or_skipped_piece_counts_as_read(self):
+        b = book("unsu", "A", "B", "C")
+        for end, position in ((ReadingEnd.FINISHED, 2), (ReadingEnd.SKIPPED, 2), (ReadingEnd.CUT, 1),
+                              (ReadingEnd.INTERRUPTED, 1), (ReadingEnd.WITHDRAWN, 1), (ReadingEnd.FAILED, 1)):
+            with self.subTest(end=end):
+                last = body(b, 1, end)
+                cue = cue_of((b,), (last,), last)
+                self.assertEqual((cue.role, cue.position), (ReadingRole.BODY, position))
+
+    def test_a_piece_that_failed_twice_in_a_row_is_passed(self):
+        b = book("unsu", "A", "B", "C")
+        twice = (body(b, 1, ReadingEnd.FAILED), body(b, 1, ReadingEnd.FAILED))
+        self.assertEqual(cue_of((b,), twice, twice[0]).position, 2)
+        apart = (body(b, 1, ReadingEnd.FAILED), body(b, 0, ReadingEnd.FAILED))
+        self.assertEqual(cue_of((b,), apart, apart[0]).position, 1)
+
+    def test_the_edition_decides_where_the_book_resumes(self):
+        same = book("unsu", "A", "C", "B")
+        read_a = body(same, 0, ReadingEnd.FINISHED)
+        self.assertEqual(cue_of((same,), (read_a,), read_a).piece.text, "C")
+        reordered = book("unsu", "A", "B", "C")
+        stale = body(reordered, 0, ReadingEnd.FINISHED, ed=edition(same))
+        cue = cue_of((reordered,), (stale,), stale)
+        self.assertEqual((cue.role, cue.position, reordered.pieces[cue.position].text), (ReadingRole.INTRO, 0, "A"))
+        repeated = book("unsu", "A", "B", "A", "C")
+        second_a = body(repeated, 2, ReadingEnd.FINISHED)
+        self.assertEqual(cue_of((repeated,), (second_a,), second_a).piece.text, "C")
+
+    def test_the_end_of_a_book_opens_the_next_and_the_last_returns_to_the_first(self):
+        first, second = book("first", "A", "B"), book("second", "X")
+        end_first = body(first, 1, ReadingEnd.FINISHED)
+        cue = cue_of((first, second), (end_first,), end_first)
+        self.assertEqual((cue.book.id, cue.role), ("second", ReadingRole.INTRO))
+        end_second = body(second, 0, ReadingEnd.FINISHED, list_position=1)
+        self.assertEqual(cue_of((first, second), (end_second,), end_second).book.id, "first")
+
+    def test_a_book_taken_off_the_list_hands_its_place_to_the_next(self):
+        gone, kept = book("gone", "A", "B"), book("kept", "X")
+        last = body(gone, 0, ReadingEnd.WITHDRAWN, list_position=1)
+        cue = cue_of((book("head", "H"), kept), (last,), None)
+        self.assertEqual((cue.book.id, cue.position), ("kept", 0))
+        beyond = body(gone, 0, ReadingEnd.FINISHED, list_position=5)
+        self.assertEqual(cue_of((kept,), (beyond,), None).book.id, "kept")
+
+    def test_a_new_unit_opens_with_resume_and_a_single_book_wraps_with_its_introduction(self):
+        b = book("unsu", "A", "B")
+        read_a = body(b, 0, ReadingEnd.FINISHED)
+        cue = cue_of((b,), (read_a,), None)
+        self.assertEqual((cue.role, cue.piece, cue.position), (ReadingRole.RESUME, b.resume, 1))
+        read_b = body(b, 1, ReadingEnd.FINISHED)
+        wrap = cue_of((b,), (read_b,), read_b)
+        self.assertEqual((wrap.role, wrap.position), (ReadingRole.INTRO, 0))
+
+
+class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.station = Station(self, "reading", kst(DAY, 0))
+        self.measurements: dict[str, float] = {}
+        (self.station.data_dir / "readings").mkdir(mode=0o700)
+        self.use(self.library(("unsu", [("A", 60), ("B", 70), ("C", 50)])))
+
+    def recording(self, text: str, seconds: float) -> dict:
+        data = b"ID3" + text.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        _atomic_write_mp3(self.station.data_dir / "readings" / f"{digest}.mp3", data)
+        self.measurements[f"reading-{digest}.mp3"] = float(seconds)
+        return {"sha256": digest, "seconds": seconds, "text": text}
+
+    def library(self, *books: tuple[str, list[tuple[str, float]]]) -> Readings:
+        rows = [{
+            "id": book_id, "title": book_id.title(), "author": "Hyeon Jin-geon", "author_died": 1943,
+            "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
+            "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
+            "pieces": [self.recording(text, seconds) for text, seconds in pieces],
+        } for book_id, pieces in books]
+        return load_readings_document({"version": 1, "books": rows}, self.station.data_dir,
+                                      self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
+
+    def use(self, readings: Readings | None):
+        self.readings = readings
+        self.station.air.readings = readings
+
+    async def at(self, ts: float) -> dict | None:
+        self.station.clock.now = ts
+        await self.station.air.tick()
+        return self.playing()
+
+    def playing(self) -> dict | None:
+        return self.station.store.current_segment("main")
+
+    async def finish(self) -> dict | None:
+        return await self.at(present(self.playing())["ends_at"])
+
+    def text(self, seg: dict | None) -> str | None:
+        return seg["text"] if seg else None
+
+    def reading(self, seg: dict | None) -> ReadingPlay:
+        return present(self.station.store.reading_play(present(seg)["id"]))
+
+    def approved(self) -> Readings:
+        return present(self.readings)
+
+    async def on(self, ts: float) -> dict:
+        return present(await self.at(ts))
+
+    async def next(self) -> dict:
+        return present(await self.finish())
+
+    def breaks(self, *, ad_minute: int | None = None) -> StationBreaks:
+        clips = [
+            StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
+            StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
+        ]
+        if ad_minute is not None:
+            clips.append(StationClip("Sponsor", "Sponsor message", "station-ad.mp3", 12, None,
+                                     Rotation("ad", start=kst(DAY, 0), end=kst(DAY, 23), minute=ad_minute)))
+        for clip in clips:
+            (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
+        reel = StationBreaks(self.station.store.audio_dir, clips)
+        self.station.air.breaks = reel
+        return reel
+
+    async def test_the_programme_reads_the_introduction_then_the_pieces_in_order(self):
+        intro = await self.on(kst(DAY, 0))
+        self.assertEqual((intro["text"], intro["title"], intro["speaker_name"]),
+                         ("unsu intro", "Unsu — Hyeon Jin-geon", "Night Station"))
+        self.assertEqual(self.reading(intro).role, ReadingRole.INTRO)
+        aired = [self.text(await self.finish()) for _ in range(3)]
+        self.assertEqual(aired, ["A", "B", "C"])
+        self.assertEqual(self.reading(self.playing()).position, 2)
+
+    async def test_an_operator_skip_passes_a_piece_and_a_pause_reads_it_again(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        await self.station.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
+        self.assertEqual(self.reading(a).end, ReadingEnd.SKIPPED)
+        b = present(self.playing())
+        self.assertEqual(b["text"], "B")
+        await self.station.air.control(actor=None, command=ControlCommand.PAUSE, channel="main",
+                                       now=b["started_at"] + 20)
+        self.assertEqual(self.reading(b).end, ReadingEnd.CUT)
+        await self.station.air.control(actor=None, command=ControlCommand.RESUME, channel="main",
+                                       now=b["started_at"] + 30)
+        self.assertEqual(self.text(self.playing()), "B")
+
+    async def test_a_restart_reads_the_cut_piece_again_even_after_its_end(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        restarted = await self.restart(a["started_at"] + 130)
+        self.assertEqual(self.reading(a).end, ReadingEnd.INTERRUPTED)
+        self.assertEqual(present(self.station.store.get_segment(a["id"]))["status"], SegmentStatus.SKIPPED)
+        self.assertEqual(self.text(restarted), "A")
+
+    async def test_a_restart_after_a_finished_piece_moves_on(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        b = await self.next()
+        self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
+        self.assertEqual(self.text(await self.restart(b["started_at"] + 1)), "B")
+        self.assertEqual(self.reading(b).end, ReadingEnd.INTERRUPTED)
+
+    async def restart(self, ts: float) -> dict | None:
+        st = self.station
+        st.clock.now = ts
+        st.air = AirEngine(st.store, st.config, FakeVoice(st.store.audio_dir), clock=st.clock)
+        st.air.readings = self.approved()
+        st.air.reconcile_on_boot()
+        await st.air.tick()
+        return self.playing()
+
+    async def test_a_piece_that_fails_twice_in_a_row_is_passed(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        (self.station.store.audio_dir / self.approved().books[0].pieces[1].filename).unlink()
+        tries = []
+        cur = await self.finish()
+        while cur is not None and cur["text"] == "B":
+            tries.append(cur)
+            cur = await self.at(self.station.clock.now + 1)
+        self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
+        self.assertEqual([self.reading(t).end for t in tries], [ReadingEnd.FAILED, ReadingEnd.FAILED])
+        self.assertEqual(self.text(cur), "C")
+
+    async def test_a_unit_that_cannot_finish_before_the_programme_ends_does_not_start(self):
+        self.assertIsNone(await self.at(kst(DAY, 1, 59) + 10))
+        self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
+
+    async def test_an_hourly_ad_airs_first_and_no_unit_crosses_it(self):
+        self.breaks(ad_minute=1)
+        # The introduction and A need 65 seconds; only 60 remain before 00:01.
+        first = await self.on(kst(DAY, 0))
+        self.assertEqual(first["title"], "Station ID")
+        self.assertIsNone(self.station.store.reading_play(first["id"]))
+        ad = await self.on(kst(DAY, 0, 1))
+        self.assertEqual(ad["title"], "Sponsor")
+        self.assertEqual(self.text(await self.finish()), "unsu intro")
+
+    async def test_between_readings_the_station_airs_no_music(self):
+        self.breaks()
+        self.use(self.library(("unsu", [("Long", 110)])))
+        # The introduction and the piece need 115 seconds; 90 remain.
+        cur = await self.on(kst(DAY, 1, 58) + 30)
+        self.assertEqual(cur["title"], "Station ID")
+        for _ in range(5):
+            cur = await self.finish()
+            if cur is None:
+                break
+            self.assertNotEqual(cur["title"], "Our music")
+
+    async def test_a_book_taken_off_the_list_stops_mid_piece(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        self.use(self.library(("other", [("X", 60)])))
+        cur = await self.at(a["started_at"] + 10)
+        self.assertEqual(self.reading(a).end, ReadingEnd.WITHDRAWN)
+        self.assertEqual(self.text(cur), "other intro")
+
+    async def test_receivers_buffer_the_next_piece_and_the_boundary_airs_that_id(self):
+        await self.at(kst(DAY, 0))
+        a = await self.next()
+        st = self.station.config.station
+        ch = st.channel("main")
+        await self.at(a["ends_at"] - 10)
+        hint = present(self.station.air.next_station_voice(ch, st, self.station.clock.now, a))
+        self.assertEqual(hint[1], self.approved().books[0].pieces[1].filename)
+        b = await self.on(a["ends_at"])
+        self.assertEqual((b["id"], b["text"]), (hint[0], "B"))
+        # A list change withdraws the hint.
+        await self.at(b["ends_at"] - 10)
+        self.assertIsNotNone(self.station.air.next_station_voice(ch, st, self.station.clock.now, b))
+        self.use(self.library(("other", [("X", 60)])))
+        self.assertIsNone(self.station.air.next_station_voice(ch, st, self.station.clock.now, b))
+
+    async def test_without_a_list_the_programme_airs_station_clips(self):
+        self.breaks()
+        self.use(None)
+        cur = await self.on(kst(DAY, 0))
+        self.assertIn(cur["title"], {"Station ID", "Our music"})
+        self.assertIsNone(self.station.store.reading_play(cur["id"]))
+
+    async def test_a_hosted_programme_never_reads(self):
+        self.station.clock.now = kst(DAY, 18)
+        await self.station.air.tick()
+        self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
+        self.assertIsNone(self.station.store.last_aired("main"))
+
+    async def test_the_weekly_cleanup_keeps_the_reading_library(self):
+        later = kst(DAY, 0) + 9 * 24 * 3600
+        names = sorted(self.approved().library)
+        for name in names:
+            os.utime(self.station.store.audio_dir / name, (kst(DAY, 0), kst(DAY, 0)))
+        stale = self.station.store.audio_dir / "voice_old.mp3"
+        stale.write_bytes(b"ID3")
+        os.utime(stale, (kst(DAY, 0), kst(DAY, 0)))
+        self.station.clock.now = later
+        await self.station.air.tick()
+        self.assertFalse(stale.exists())
+        self.assertTrue(all((self.station.store.audio_dir / n).exists() for n in names))
+
+
+class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.station = Station(self, "reading", kst(DAY, 0))
+        (self.station.data_dir / "readings").mkdir(mode=0o700)
+
+    def write(self, payload: str):
+        index = self.station.data_dir / "readings.json"
+        index.write_text(payload, encoding="utf-8")
+        index.chmod(0o600)
+
+    def entry(self, book_id: str) -> str:
+        rows = []
+        for text in (f"{book_id} intro", f"{book_id} resume", f"{book_id} A"):
+            data = b"ID3" + text.encode()
+            digest = hashlib.sha256(data).hexdigest()
+            _atomic_write_mp3(self.station.data_dir / "readings" / f"{digest}.mp3", data)
+            rows.append(f'{{"sha256": "{digest}", "seconds": 30, "text": "{text}"}}')
+        self.station.store.save_reading_measurements(
+            {**self.station.store.reading_measurements(),
+             **{f"reading-{r.split(chr(34))[3]}.mp3": 30.0 for r in rows}})
+        return (f'{{"id": "{book_id}", "title": "T", "author": "Hyeon Jin-geon", "author_died": 1943, '
+                f'"source_url": "https://ko.wikisource.org/wiki/x", "translation": null, '
+                f'"intro": {rows[0]}, "resume": {rows[1]}, "pieces": [{rows[2]}]}}')
+
+    async def test_the_worker_loads_replaces_and_drops_the_list(self):
+        air = self.station.air
+        self.assertIsNone(await reload_readings(air, self.station.data_dir, None))
+        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        first = await reload_readings(air, self.station.data_dir, None)
+        self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
+        self.assertEqual(await reload_readings(air, self.station.data_dir, first), first)
+        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}, {self.entry("other")}]}}')
+        second = await reload_readings(air, self.station.data_dir, first)
+        self.assertEqual([b.id for b in present(air.readings).books], ["unsu", "other"])
+        self.write("{broken")
+        await reload_readings(air, self.station.data_dir, second)
+        self.assertIsNone(air.readings)
+
+
+if __name__ == "__main__":
+    unittest.main()

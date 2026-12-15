@@ -1038,10 +1038,15 @@ class TrackSearcher:
             # from the unexamined catalog. A rejected ID cannot enter the page again.
             seen = set(by_id)
             while True:
-                missing = await check_files(matches, list(by_id.values()))
+                rows = list(by_id.values())
+                missing = await check_files(matches, rows)
                 lost = by_id.keys() & missing
                 if not lost:
-                    break
+                    # A service track stays listed when its alternate file disappears.
+                    # Refill if it lost the automatic playback that earned its place.
+                    current = prefer_auto(rows) if missing and preferred and prefer_auto else None
+                    if current is None or (preferred & by_id.keys()) <= current:
+                        break
                 for tid in lost:
                     del by_id[tid]
                 seen.update(missing)

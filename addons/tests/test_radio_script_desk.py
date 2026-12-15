@@ -2400,6 +2400,38 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "prefer_auto_sources"):
             self.cfg_live.reload_strict()
 
+    async def test_automatic_file_loss_demotes_a_service_recording_before_the_cutoff(self):
+        search = self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_youtube=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.store.upsert_track(track_id="ytRecord001", source=TrackSource.YOUTUBE,
+                                artist="소나기", title="새벽", seconds=181, now=self.now)
+        paths = []
+        for i in (1, 2):
+            path = self.root / f"take{i}.mp3"
+            path.write_bytes(b"original")
+            path.chmod(0o600)
+            paths.append(path)
+            tid, apple = "local:" + str(i) * 64, f"apple:12345{i}"
+            self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                    artist="하늘", title=f"원본{i}", seconds=181)
+            self.store.upsert_track(track_id=apple, source=TrackSource.APPLE_MUSIC,
+                                    artist="소나기", title=f"녹음{i}", seconds=181, now=self.now + i)
+            pin = hashlib.sha256(path.read_bytes()).hexdigest()
+            cfg += (f'\n[[recordings]]\ntracks = ["{apple}", "{tid}"]\n'
+                    f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
+        self.cfg.write_text(cfg)
+        catalog = search._mixed_catalog
+
+        async def disappear(*args, **kw):
+            rows = await catalog(*args, **kw)
+            for path in paths:
+                path.unlink(missing_ok=True)
+            return rows
+
+        with patch.object(search, "_mixed_catalog", side_effect=disappear):
+            page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
+        self.assertEqual([row["id"] for row in page["tracks"]], ["ytRecord001"])
+
     async def test_automatic_file_is_live_in_requests_and_review_without_rewriting_copy(self):
         self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_live_network=False)
         master = self.root / "take.mp3"

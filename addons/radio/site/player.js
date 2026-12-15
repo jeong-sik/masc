@@ -94,8 +94,8 @@
   let ytBlockTimer = null;
   let ytBufferWatch = null;
   let ytBufferPause = null;
-  let ytRetrySegId = null;
-  let ytRetryCount = 0;
+  let ytPlayedSeq = null;
+  let ytRetry = null;
 
   let spApiPromise = null;
   let spApiUnavailable = false;
@@ -741,8 +741,7 @@
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
-    ytRetrySegId = null;
-    ytRetryCount = 0;
+    ytRetry = null;
     stopVoice();
     stopTrackDecks();
     if (hearBtn) hearBtn.hidden = true;
@@ -874,17 +873,17 @@
     // A provider error can invalidate a recording even when the listener muted it.
     if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube"
         || !activeSegId || retryPlayer(mySeq)) return;
-    // Bound both initialization and playback retries for a slot without a backup.
-    if (ytRetrySegId !== activeSegId) {
-      ytRetrySegId = activeSegId;
-      ytRetryCount = 0;
-    }
-    if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || ytRetryCount >= 1)) {
+    const retried = ytRetry?.channel === activeChannelId && ytRetry.id === activeSegId;
+    if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
       return;
     }
-    if (!musicSilent() && ytRetryCount < 1) {
-      ytRetryCount += 1;
+    if (!musicSilent() && !retried) {
+      // A mid-play HTML5 failure can leave the iframe unusable. Let the
+      // next station snapshot replace it at the live clock, once per slot.
+      const replace = errorCode === 5 && ytPlayedSeq === mySeq;
+      ytRetry = { channel: activeChannelId, id: activeSegId, replace };
+      if (replace) ytLoadKey = null;
       activeDeckKey = null;
       activeSegId = null;
       activeKind = null;
@@ -994,9 +993,8 @@
             settled = true;
             window.clearTimeout(initTimer);
             ytPlayer = p;
-            // A completed initialization leaves one retry for loading this song.
-            ytRetrySegId = null;
-            ytRetryCount = 0;
+            // The replacement is itself the song's one playback retry.
+            if (!ytRetry?.replace) ytRetry = null;
             applyVolume();
             resolve(p);
           },
@@ -1043,6 +1041,7 @@
               ytBlockTimer = null;
             }
             if (ytPlaying) {
+              ytPlayedSeq = ytLoadSeq;
               gestureSeq = null;
               if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
                 hearBtn.hidden = false;
@@ -2669,8 +2668,7 @@
           }
           return;
         }
-        ytRetrySegId = null;
-        ytRetryCount = 0;
+        ytRetry = null;
         activeSegId = null;
         activeKind = null;
         activeSource = null;

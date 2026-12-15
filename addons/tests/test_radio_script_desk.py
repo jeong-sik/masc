@@ -2022,6 +2022,115 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.cfg_live.reload_strict()
 
+    async def test_mix_prefers_an_accessible_take_before_cutting_the_first_page(self):
+        self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        for index in range(5):
+            manual = self.store.upsert_track(
+                track_id="spotify:track:" + str(index) * 22, source=TrackSource.SPOTIFY,
+                artist="하늘", title="먼 바다", seconds=181,
+            )
+
+        async def first(query="하늘", source="all"):
+            page = await self.call("host-a", "radio_search", channel="main", source=source,
+                                   query=query, limit=1)
+            return page["tracks"][0]
+
+        self.assertEqual((await first())["source"], "spotify")
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1))
+        self.cfg_live.reload_strict()
+        for query in ("하늘", "하늘 - 먼 바다"):
+            self.assertEqual((await first(query))["id"], self.track["id"])
+        self.assertEqual((await first(source="spotify"))["source"], "spotify")
+        self.assertEqual((await first(source="catalog"))["source"], "spotify")
+        self.assertEqual((await first(manual["id"]))["id"], manual["id"])
+        status = await self.call("host-a", "radio_status", channel="main")
+        self.assertTrue(status["channel"]["prefer_auto_sources"])
+        self.assertEqual(status["channel"]["suggested_tracks"][0]["id"], self.track["id"])
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_auto_preference_rechecks_approved_sources_after_live_discovery(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK"]\n')
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181)
+
+        async def discover(*args, **kwargs):
+            self.cfg.write_text(cfg)
+            return [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
+                    for tid in ("liveTake001", "liveTake002")]
+
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=discover):
+            result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
+        chosen, = result["tracks"]
+        self.assertEqual((chosen["id"], chosen["auto_sources"]), ("liveTake001", ["youtube"]))
+        self.assertIsNone(self.store.get_track("liveTake002"))
+
+    async def test_auto_preference_accounts_for_an_upload_changing_length_on_this_page(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK"]\n')
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181)
+        batch = [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
+                 for tid in ("ABCDEFGHIJK", "liveTake002", "liveTake003")]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=2)
+        self.assertEqual([(t["id"], t["auto_sources"]) for t in result["tracks"]],
+                         [("ABCDEFGHIJK", ["youtube"]), ("liveTake002", ["youtube"])])
+        self.assertIsNone(self.store.get_track("liveTake003"))
+
+    async def test_auto_preference_uses_only_uploads_returned_on_the_page(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181)
+        self.store.upsert_track(track_id="spotify:track:" + "C" * 22, source=TrackSource.SPOTIFY,
+                                artist="소나기", title="새벽", seconds=181)
+
+        async def search_page(tid, title, seconds, limit):
+            self.cfg.write_text(cfg + f'\n[[recordings]]\ntracks = ["apple:123456", "{tid}"]\n')
+            batch = [{"id": tid, "artist": "소나기", "title": title, "channel": "음반사", "seconds": seconds}]
+            with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+                result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽",
+                                         limit=limit)
+            return {t["id"]: t["auto_sources"] for t in result["tracks"]}
+
+        # The partial match will not be stored, so the existing grant still stands.
+        self.assertEqual(await search_page("ABCDEFGHIJK", "새벽 (Live)", 185, 1),
+                         {"apple:123456": ["youtube"]})
+        self.assertEqual(self.store.get_track("ABCDEFGHIJK")["seconds"], 181)
+        # The returned upload creates a new grant. Reconsider the entire catalog page.
+        self.assertEqual(await search_page("liveTake001", "새벽", 181, 2),
+                         {"apple:123456": ["youtube"], "liveTake001": ["youtube"]})
+
+    async def test_auto_preference_respects_label_rotation_and_verified_equivalents(self):
+        self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.daily_rotation()
+        cfg = self.cfg.read_text().replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.cfg.write_text(cfg)
+        self.cfg_live.reload_strict()
+        exact = self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                        artist="하늘", title="먼 바다 (Live)", seconds=200)
+
+        async def first(query):
+            page = await self.call("host-a", "radio_search", channel="main", query=query, limit=1)
+            return page["tracks"][0]
+
+        self.assertEqual((await first("하늘 - 먼 바다 (Live)"))["id"], exact["id"])
+        await self.draft()
+        self.assertEqual((await first("하늘"))["id"], exact["id"])
+        self.store.upsert_track(track_id="anotherTake", source=TrackSource.YOUTUBE,
+                                artist="공연장", title="라이브 실황", seconds=200)
+        self.store.upsert_track(track_id="spotify:track:" + "B" * 22, source=TrackSource.SPOTIFY,
+                                artist="하늘", title="파란 새", seconds=190)
+        self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "anotherTake"]\n')
+        chosen = await first("하늘")
+        self.assertEqual((chosen["id"], chosen["auto_sources"]), (exact["id"], ["youtube"]))
+        self.cfg.write_text(cfg.replace("prefer_auto_sources = true", "prefer_auto_sources = 1"))
+        with self.assertRaisesRegex(ValueError, "prefer_auto_sources"):
+            self.cfg_live.reload_strict()
+
     async def test_search_and_review_report_original_auto_sources_without_switching_a_request(self):
         self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
         song = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,

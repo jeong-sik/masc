@@ -736,10 +736,12 @@ class TrackSearcher:
     async def _mixed_catalog(
         self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,
         excluded: set[str] | None = None,
+        preferred: set[str] | None = None,
     ) -> list[dict]:
         """Verify station audio before truncating. Keep vault DB reads on their owning thread."""
         await asyncio.to_thread(rows.sort, key=lambda row: (
             bool(excluded and row["id"] in excluded), _suggestion_rank(label, row),
+            preferred is not None and row["id"] not in preferred,
         ))
         kept = []
         for row in rows:
@@ -772,6 +774,7 @@ class TrackSearcher:
         vault: MediaVault | None = None,
         country: str = "US",
         rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
+        prefer_auto: Callable[[list[dict]], set[str] | None] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -871,7 +874,13 @@ class TrackSearcher:
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
         if mixed:
-            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault, daily)
+            matches = self.store.matching_tracks(q)
+            # A playable recording can already be below the catalog cutoff.
+            # Resolve grants here, before the sort moves to a different thread.
+            preferred = prefer_auto(matches) if prefer_auto else None
+            catalog = await self._mixed_catalog(
+                matches, norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
+            )
         elif daily is not None:
             matches = self.store.matching_tracks(q, source=src_filter)
             matches.sort(key=lambda row: row["id"] in recently)
@@ -991,32 +1000,50 @@ class TrackSearcher:
                             merged.append(buckets[k][i])
                 return merged
 
-            def ranked(items: list[dict]) -> list[dict]:
+            def ranked(items: list[dict], preferred: set[str] | None) -> list[dict]:
                 out = []
                 for played in (False, True):
                     rows = [tr for tr in items if tr["recently_played"] == played]
-                    out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
-                    out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
+                    for exact in (True, False):
+                        group = _interleave([tr for tr in rows if _matches_label(norm_q, tr) == exact])
+                        if preferred:
+                            group.sort(key=lambda tr: tr["id"] not in preferred)
+                        out.extend(group)
                 return out
 
-            selected = ranked(annotated)[:lim]
-            uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
-            if not uploads:
+            # Both station policy and recording declarations can change during discovery.
+            preferred = prefer_auto(annotated) if prefer_auto else None
+            selected = ranked(annotated, preferred)[:lim]
+            if not pending_uploads:
                 return selected
-            saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)}
-            result = []
-            for tr in selected:
-                if tr["id"] not in pending_uploads:
-                    result.append(tr)
-                elif stored := saved.get(tr["id"]):
-                    result.append({**stored, "recently_played": tr["recently_played"]})
-            # Two returned uploads can acquire matching credits together.
-            # Recheck the actual page without committing any other candidates.
+            uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
+            if not uploads and preferred is None:
+                return selected
+            saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)} if uploads else {}
+
+            # Only returned uploads can change catalog grants. Keep each saved
+            # upload on the page and refill the other slots from the catalog.
+            # A preview that was not saved must neither grant nor revoke a source.
             used = rotation({}) if rotation else None
-            if used is not None and any(t["recently_played"] != (t["id"] in used) for t in result):
-                page = {t["id"]: {**t, "recently_played": t["id"] in used} for t in result}
-                return ranked([page[tid] for tid in by_id if tid in page])
-            return result
+            pool = []
+            candidates = annotated if preferred is not None else selected
+            for tr in candidates:
+                tid = tr["id"]
+                if tid in pending_uploads and tid not in saved:
+                    continue
+                played = tid in used if used is not None else tr["recently_played"]
+                pool.append({**saved.get(tid, tr), "recently_played": played})
+            if preferred is not None and prefer_auto is not None:
+                ordered = ranked(pool, prefer_auto(pool))
+                others = [tr["id"] for tr in ordered if tr["id"] not in saved]
+                page = set(saved).union(others[:lim - len(saved)])
+                return [tr for tr in ordered if tr["id"] in page]
+
+            # Two returned uploads can acquire matching credits together.
+            if used is not None and any(t["recently_played"] != (t["id"] in used) for t in selected):
+                page = {t["id"]: t for t in pool}
+                return ranked([page[tid] for tid in by_id if tid in page], None)
+            return pool
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]

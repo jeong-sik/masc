@@ -1080,8 +1080,17 @@ class RadioStore:
         """Original sources Automatic can try on a receiver with no connected service."""
         direct = (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)
         result = {t["id"]: [t["source"]] if t["source"] in direct else [] for t in tracks}
+        if not groups:
+            return result
+        # Mixed search can preview an upload at a different length. Its old
+        # catalog row cannot safely back another result if the upload is saved.
+        # Uncommitted uploads never confer a new recording grant.
+        lengths = {t["id"]: t.get("seconds") for t in tracks}
         for ids, takes in self._recording_sets(tracks, groups):
-            sources = dict.fromkeys(t["source"] for t, _ in takes if t["source"] in direct)
+            sources = dict.fromkeys(
+                t["source"] for t, _ in takes
+                if t["source"] in direct and lengths.get(t["id"], t["seconds"]) == t["seconds"]
+            )
             for tid in ids:
                 result[tid].extend(src for src in sources if src not in result[tid])
         return result

@@ -867,6 +867,7 @@ class StationConfig:
     script_delivery: Delivery = Delivery.AD_LIB
     review_repeated_questions: bool = False
     station_music: bool = True
+    prefer_auto_sources: bool = False
     one_play_per_day: bool = False
     repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
@@ -1253,7 +1254,7 @@ class StationConfig:
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "review_repeated_questions",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
-            "repeat_break_music",
+            "repeat_break_music", "prefer_auto_sources",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1321,6 +1322,9 @@ class StationConfig:
         station_music = st.get("station_music", True)
         if type(station_music) is not bool:
             raise ValueError("station_music must be a boolean")
+        prefer_auto_sources = st.get("prefer_auto_sources", False)
+        if type(prefer_auto_sources) is not bool:
+            raise ValueError("prefer_auto_sources must be a boolean")
         one_play_per_day = st.get("one_play_per_day", False)
         if type(one_play_per_day) is not bool:
             raise ValueError("one_play_per_day must be a boolean")
@@ -1412,7 +1416,7 @@ class StationConfig:
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
             review_repeated_questions=review_repeats,
-            station_music=station_music, one_play_per_day=one_play_per_day,
+            station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
             repeat_break_music=repeat_break_music, recordings=recordings,
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,

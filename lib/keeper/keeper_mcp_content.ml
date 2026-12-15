@@ -328,7 +328,9 @@ let project (result : Mcp_client.tool_result) =
       let classify marked = function
         | Keeper_mcp_view.Text, text when not marked && restates_structured ~structured text ->
             true, (Keeper_mcp_view.Structured, text)
-        | pair -> marked, pair in
+        | ((Keeper_mcp_view.Text | Resource | Resource_link | Structured | Media | Omitted), _)
+            as pair -> marked, pair
+      in
       let _, texts = List.fold_left_map classify false texts in
       texts, blocks
     | Some structured ->

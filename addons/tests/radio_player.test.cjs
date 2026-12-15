@@ -7421,6 +7421,32 @@ test("picking a player starts on the selection gesture and an open guide leaves 
   radio.stop();
 });
 
+test("the spoken and visible guides name the one-tap control and the automatic player in both languages", () => {
+  for (const locale of ["ko-KR", "en-US"]) {
+    const { el, panel, voices, spoken, radio } = listenerPanel();
+    voices.push({ lang: locale, localService: true });
+    panel.configure(locale);
+    el["listen-help"].click();
+    const lines = el["listen-steps"].children.map(item => item.textContent);
+    const automatic = el["player-options"].children.find(button => button.dataset.player === "auto");
+    assert.ok(lines[0].includes(el.tune.textContent));
+    assert.ok(lines[1].includes(el["player-caption"].textContent));
+    assert.ok(lines[1].includes(automatic.textContent));
+    el["read-guide"].click();
+    for (const [i, text] of lines.entries()) {
+      assert.equal(spoken[i].text, text);
+      spoken[i].onend();
+    }
+    assert.equal(spoken.length, lines.length);
+    assert.equal(radio.isTuned(), false);
+    el["preferred-player"].click();
+    automatic.click();
+    assert.equal(radio.isTuned(), true);
+    assert.equal(automatic.getAttribute("aria-pressed"), "true");
+    radio.stop();
+  }
+});
+
 test("the guide uses the station's local voice, honors volume and yields to tuning", () => {
   const { el, panel, radio, voices, events, spoken } = listenerPanel();
   el["listen-help"].click();

@@ -276,6 +276,12 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
 ### Listen without opening a provider for each song
 
 Tap **Tune In** once to follow speech and tracks on the current channel.
+Apple Music is optional. New listeners start on **Automatic**. To return to it
+after choosing a service, tap **Player → Automatic**. **Station audio** gives
+station recordings priority when available. If **Automatic** still shows a
+sign-in screen, try **Player → Station audio**. Some station recordings require
+that choice. A song may still need an external player, a tap or a sign-in.
+Speech resumes automatically.
 To start with a preferred source, tap **Player**, then choose a player.
 **How to listen** opens a short guide. Before tuning in, use **Read aloud**
 when an appropriate local voice is available and the receiver is audible.

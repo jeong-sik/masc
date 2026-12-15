@@ -1362,7 +1362,9 @@ the live response deadline still apply.
 
 Send the opening question with `ask_guest`. Repeat `ask_guest` alongside the
 returned `thread_id` for every follow-up. Include the question in `text`.
-Use `no_reply=true` for a comment or closing line within the thread. Each
+If the guest asks you a question, put your own answer and your follow-up
+in the same `text`. Reserve `no_reply=true` for a line that gives the floor
+back to the programme. Automatic music may resume after that line. Each
 guest still decides whether to reply. A reply ready by the question's end
 can follow it directly even when the host has already cued the song.
 

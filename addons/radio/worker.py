@@ -141,9 +141,10 @@ TOOL_SPECS = {
     ),
     "radio_script_revise": (
         "Original author only. Respond to changes_requested with fresh consent and the full spoken wording. "
+        "Set drop_invitation=true to remove this draft's guest and private question while keeping the thread. "
         "You can also revise the private break_note for the same song.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
-                "listen_for": {**STR, "maxLength": 180}, "break_note": BREAK_NOTE},
+                "listen_for": {**STR, "maxLength": 180}, "break_note": BREAK_NOTE, "drop_invitation": BOOL},
                ("script_id", "revision", "text", "consent")),
     ),
     "radio_script_cancel": (
@@ -1889,6 +1890,7 @@ class RadioWorker:
                     require_bool(args["consent"], "consent"),
                     require_str(args["listen_for"], "listen_for", max_len=180) if "listen_for" in args else None,
                     break_note=break_note,
+                    drop_invitation=require_bool(args.get("drop_invitation", False), "drop_invitation"),
                 )
             else:
                 result = self.air.scripts.cancel(actor, sid, revision)

@@ -1398,6 +1398,11 @@ authorize a review. No editor name or group membership belongs in station data.
    `decision="revise"` plus specific `feedback` and optional `suggestion`,
    or `decision="approve"`. The host reconsents to the changed wording via
    `radio_script_revise`. Each revision gets a new Patchbay event.
+   If a draft question has become a closing line, the author can add
+   `drop_invitation=true` to that revision. Resubmit the complete spoken
+   text and consent even if only the invitation changed. The new version
+   keeps the conversation and clears the proposed guest and private question.
+   It still needs approval. This action cannot retract a previous invitation.
 5. Approval commits the exact wording, track and playout references in one
    transaction. The air engine rechecks programme, recording and request at
    the front of the queue, including after a restart. The panel invitation

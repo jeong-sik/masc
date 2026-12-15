@@ -11,6 +11,7 @@ import shutil
 import stat
 
 from protocol import stable_id
+from models import SignalKind
 
 BINDING_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -87,9 +88,13 @@ async def deliver(
         for field in ("slot_start", "slot_end"):
             if type(context.get(field)) is int:
                 payload[field] = context[field]
-        if context.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
-                                     "calendar_review", "news_review", "news_unavailable"):
-            payload["reason"] = context["reason"]
+        reason = context.get("reason")
+        # Existing fill calls can be retried across an upgrade. Keep their
+        # signed bytes unchanged and describe the fill only on the new reminder.
+        if (reason in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
+                       "calendar_review", "news_review", "news_unavailable")
+                or (kind == SignalKind.BREAK_REMINDER and reason == "station_fill")):
+            payload["reason"] = reason
     body = json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
     try:
         key = signing_key(workspace, installation, binding)

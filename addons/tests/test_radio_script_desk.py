@@ -14,7 +14,7 @@ from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SignalKind, TrackSource
-from patchbay_signal import event_id
+from patchbay_signal import event_id, signing_key
 from search import TrackSearcher
 from store import RadioStore
 from worker import RadioWorker, deliver_signal, pump_signals_once
@@ -467,6 +467,89 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         wake, = [s for s in self.store.due_signals(self.now, limit=50)
                  if s["kind"] == SignalKind.BREAK_DUE and json.loads(s["payload_json"])["channel"] == "main"]
         return wake
+
+    async def start_unanswered_fill(self, *, reminder=60):
+        self.cfg.write_text(STATION.replace("[station]", f"[station]\nbreak_reminder_seconds = {reminder}"))
+        self.cfg_live.reload_strict()
+        self.air.wired_outputs.update({"mic-host-a", "return-host-a"})
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+        ref, _ = await self.pending_during_station_music()
+        for sig in self.store.due_signals(self.now):
+            if sig["kind"] == SignalKind.SHIFT_START:
+                self.store.mark_signal_delivered(sig["id"], "webhook:opening", self.now)
+        self.retain_review(ref)
+        await self.air.tick()
+        call = self.host_call()
+        self.assertEqual((call["binding"], call["return_binding"]), ("mic-host-a", None))
+        return call
+
+    async def next_station_clip(self):
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        return [s for s in self.store.due_signals(self.now, limit=50)
+                if s["kind"] == SignalKind.BREAK_REMINDER and json.loads(s["payload_json"])["channel"] == "main"]
+
+    async def test_unanswered_station_fill_reminds_once_on_the_presenter_return_route(self):
+        call = await self.start_unanswered_fill()
+        # The receipt can lag the initial call. The second boundary is 73s
+        # after creating the call but only 53s after it reached Patchbay.
+        self.now += 20
+        self.store.mark_signal_delivered(call["id"], "webhook:received", self.now)
+        self.assertEqual(await self.next_station_clip(), [])
+        self.assertEqual(await self.next_station_clip(), [])
+        reminder, = await self.next_station_clip()
+        self.assertEqual(reminder["return_binding"], "return-host-a")
+        self.assertEqual(json.loads(reminder["payload_json"])["reason"], "station_fill")
+        clip = self.store.current_segment("main")
+        signing_key(self.root, "radio", "return-host-a", create=True)
+        receipt = event_id("radio", "return-host-a", reminder["id"])
+        body = json.dumps({"state": "retained", "event_id": receipt}).encode()
+        send = AsyncMock(returncode=0)
+        send.communicate.return_value = (body + b"\n202", b"")
+        with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=send) as request:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertTrue(request.call_args.args[-1].endswith("/radio/return-host-a"))
+        config = send.communicate.call_args.args[0].decode()
+        message = json.loads(json.loads(config.split("data-binary = ")[1]))
+        self.assertEqual(message["delivery_id"], reminder["id"])
+        payload = json.loads(reminder["payload_json"])
+        self.assertEqual(message["payload"], {
+            "kind": SignalKind.BREAK_REMINDER, "reason": "station_fill", "channel": "main",
+            "slot_start": payload["slot_start"], "slot_end": payload["slot_end"],
+        })
+        self.assertEqual(self.store.current_segment("main")["id"], clip["id"])
+        for _ in range(5):
+            self.assertEqual(await self.next_station_clip(), [])
+            self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+
+    async def test_disabling_reminders_leaves_the_first_station_fill_call_and_relief_intact(self):
+        call = await self.start_unanswered_fill(reminder=0)
+        self.store.mark_signal_delivered(call["id"], "webhook:received", self.now)
+        for _ in range(5):
+            self.assertEqual(await self.next_station_clip(), [])
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        self.assertTrue(self.store.open_standby_offers(channel="main", active_at=self.now))
+
+    async def test_station_reminder_rechecks_a_returning_presenter_before_dispatch(self):
+        call = await self.start_unanswered_fill(reminder=20)
+        self.store.mark_signal_delivered(call["id"], "webhook:received", self.now)
+        reminder, = await self.next_station_clip()
+        await self.call("host-a", "radio_speak", channel="main", text="Back with you.",
+                        consent=True, delivery="ad_lib")
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", reminder)
+        send.assert_not_called()
+        self.assertFalse(self.store.signal_pending(reminder["id"]))
+
+    async def test_stale_station_reminder_never_follows_the_host_past_signoff(self):
+        call = await self.start_unanswered_fill(reminder=20)
+        self.store.mark_signal_delivered(call["id"], "webhook:received", self.now)
+        reminder, = await self.next_station_clip()
+        self.now = json.loads(reminder["payload_json"])["slot_end"]
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", reminder)
+        send.assert_not_called()
+        self.assertFalse(self.store.signal_pending(reminder["id"]))
 
     async def test_receipt_mid_fill_recovers_one_host_call_across_restart(self):
         self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])

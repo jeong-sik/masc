@@ -3779,11 +3779,12 @@ class RadioStore:
             (signal_id,),
         ).fetchone() is not None
 
-    def needs_fill_call(self, signal_id: str, channel: str, host: str, programme: str) -> bool:
-        """An expired notice may still need coverage until a later track call reaches this presenter."""
-        return self.db.execute(
-            """SELECT 1 FROM signals AS notice
-               WHERE notice.id=? AND notice.delivered_at IS NULL AND notice.kind=?
+    def next_fill_call(self, signal_id: str, channel: str, host: str, programme: str,
+                       *, now: float, reminder_seconds: int) -> SignalKind | None:
+        """Replace a missed clip cue or remind the presenter once after actual delivery."""
+        notice = self.db.execute(
+            """SELECT notice.kind, notice.delivered_at FROM signals AS notice
+               WHERE notice.id=? AND notice.kind IN (?, ?)
                  AND json_extract(notice.payload_json, '$.reason')='station_fill'
                  AND NOT EXISTS (
                      SELECT 1 FROM signals AS cue
@@ -3792,8 +3793,20 @@ class RadioStore:
                        AND json_extract(cue.payload_json, '$.programme_key')=?
                        AND json_extract(cue.payload_json, '$.track_segment_id') IS NOT NULL
                  )""",
-            (signal_id, SignalKind.BREAK_DUE.value, f"break:{channel}:{host}", programme),
-        ).fetchone() is not None
+            (signal_id, SignalKind.BREAK_DUE.value, SignalKind.BREAK_REMINDER.value,
+             f"break:{channel}:{host}", programme),
+        ).fetchone()
+        if notice is None:
+            return None
+        kind = SignalKind(notice["kind"])
+        if kind == SignalKind.BREAK_REMINDER and not reminder_seconds:
+            return None
+        received = notice["delivered_at"]
+        if received is None:
+            return kind
+        if kind == SignalKind.BREAK_DUE and reminder_seconds > 0 and now >= received + reminder_seconds:
+            return SignalKind.BREAK_REMINDER
+        return None
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():

@@ -41,6 +41,15 @@ let lookup_for_base_path ~base_path ~keeper_name =
   | Some owner -> Owner_projection (Keeper_owner.projection owner)
 ;;
 
+let observe_for_base_path ~base_path ~keeper_name =
+  let key = key_for_base_path ~base_path ~keeper_name in
+  let get () = Owner_map.find_opt key (Atomic.get owners) in
+  Option.map (fun owner () ->
+    match get () with
+    | Some live when live == owner -> Owner_projection (Keeper_owner.projection live)
+    | Some _ | None -> Owner_absent) (get ())
+;;
+
 let lookup ~base_path ~keeper_name =
   lookup_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) ~keeper_name
 ;;

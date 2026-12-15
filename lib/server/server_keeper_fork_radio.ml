@@ -137,8 +137,7 @@ let same_host ~base_path (original : Access.t) (row : Store.row) =
                     && live.profile.tool_deny = original.profile.tool_deny
                     && live.profile.skill_names = original.profile.skill_names)
       "Keeper lane or tool authority changed" in
-  Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name:row.input.keeper ()
-  |> Result.map_error (fun _ -> "Keeper is changing roles")
+  check (original.same_owner ()) "Keeper lifecycle changed during the invitation"
 ;;
 
 let before_rpc ~base_path original row () =

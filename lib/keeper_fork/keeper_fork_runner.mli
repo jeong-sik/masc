@@ -22,14 +22,18 @@ type preflight = Wait_for_station | Prepared of (Store.row -> plan)
 
 type io = { run : 'a. (unit -> 'a) -> 'a }
 
+type owner = { trace : string; current : unit -> bool }
+(** [current] is a non-yielding check of the captured, uninterrupted
+    lifecycle generation, not merely equality of trace IDs. *)
+
 type hooks =
   { now : unit -> float
   ; io : io
   ; slots : keeper:string -> int
-  ; active_trace : keeper:string -> string option
+  ; active_owner : keeper:string -> owner option
   ; capture : Store.row -> capture
-  ; panel : Store.row -> preflight
-  ; prepare : Store.row -> plan
+  ; panel : owner:owner -> Store.row -> preflight
+  ; prepare : owner:owner -> Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
   ; error : keeper:string option -> string -> unit
@@ -51,11 +55,12 @@ type hooks =
 
 type t
 
-val start : ?sleep:(float -> unit) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
+val start : ?sleep:(float -> unit) -> ?monotonic_ns:(unit -> int64) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
 (** Invoke once for a workspace, after previous writers have exited. The
     server switch owns the supervisor. It must outlive tool invocations.
-    [sleep] is the scheduler clock for a displaced question. The default
-    uses Eio's monotonic clock. It never times out a worker RPC. *)
+    [sleep] and [monotonic_ns] must use the same elapsed time scale.
+    They govern only a displaced question's priority, never the lifetime
+    of the worker or its RPC. *)
 val signal : t -> unit
 (** Request discovery after ordinary intake, cancellation or owner changes.
     These hints coalesce and do not retry a deferred station. *)

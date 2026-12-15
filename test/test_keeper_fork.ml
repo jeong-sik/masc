@@ -186,11 +186,13 @@ let damage db reopen path =
 module Runner = Keeper_fork_runner
 module Promise = Eio.Promise
 
+let owner trace : Runner.owner = {trace;current=(fun () -> true)}
+
 let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
-    slots = (fun ~keeper:_ -> slots); active_trace = (fun ~keeper:_ -> Some "lifetime");
+    slots = (fun ~keeper:_ -> slots); active_owner = (fun ~keeper:_ -> Some (owner "lifetime"));
     capture = (fun _ -> failwith "unexpected delivery");
-    panel = (fun _ -> Runner.Prepared prepare); prepare; deliver; observe = (fun _ -> None);
+    panel = (fun ~owner:_ _ -> Runner.Prepared prepare); prepare=(fun ~owner:_ -> prepare); deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
 ;;
 
@@ -231,7 +233,7 @@ let retired_hold db _ _ =
   Eio_main.run (fun _ ->
     Eio.Switch.run (fun sw ->
       ignore (Runner.start ~sw db { (hooks ~slots:2 ~prepare ~deliver) with
-        active_trace=(fun ~keeper:_ -> Some "next"); observe });
+        active_owner=(fun ~keeper:_ -> Some (owner "next")); observe });
       Promise.await done_));
   check "only new work was prepared" (List.rev !started = [independent.id; next.id]);
   check "only current results delivered" (not (List.mem old.id !returned));
@@ -383,6 +385,54 @@ let damaged_partition db _ path =
       Promise.await delivered));
   check "damaged partition still holds the next ticket" ((find db tail.id).phase = Waiting);
   check "independent keeper finishes" (ok (S.pending_for db ~keeper:"b") = [])
+;;
+
+let transient_partition ~defer db _ path =
+  let question = create db (invitation "episode" "first") in
+  let other = create db (input "independent") in
+  let tail = create db (input "later") in
+  let enter,started = Promise.create () and armed,go = Promise.create () in
+  let restored,repair = Promise.create () and completed,finish = Promise.create () in
+  let checks = ref 0 and timers = ref 0 and done_ = ref 0 and order = ref [] in
+  let sleep _ = incr timers; Eio.Fiber.await_cancel () in
+  let prepare (r:S.row) =
+    order := r.id :: !order;
+    if r.id = other.id then (Promise.resolve started ();Promise.await armed);
+    Runner.Proposal (draft "ok") in
+  let panel ~owner:_ _ =
+    incr checks;
+    if !checks = 1 then (
+      Promise.await enter;
+      hide_record path question;
+      Promise.resolve go ();
+      if defer then Runner.Wait_for_station
+      else Runner.Prepared (fun _ -> Alcotest.fail "first payload cannot run"))
+    else Runner.Prepared prepare in
+  let deliver _ ~receipt =
+    incr done_;
+    if !done_ = (if defer then 2 else 3) then Promise.resolve finish ();
+    Ok receipt in
+  let error ~keeper:name why =
+    if name = Some keeper && not (Promise.is_resolved restored) then (
+      let handle = Sqlite3.db_open path in
+      Sqlite3.Rc.check (Sqlite3.exec handle
+          (Printf.sprintf "UPDATE forks SET pending=1 WHERE ticket=%Ld" question.ticket));
+      check "restored test index" (Sqlite3.changes handle = 1 && Sqlite3.db_close handle);
+      Promise.resolve repair ())
+    else Alcotest.fail why
+  in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      let runner = Runner.start ~sleep ~sw db {(hooks ~slots:1 ~prepare ~deliver) with panel;error} in
+      Promise.await restored;
+      Runner.signal runner;
+      Promise.await completed)));
+  if defer then (
+    check "unrelated signal cannot retry an unready station" (!checks = 1);
+    check "later work can still run" (List.rev !order = [other.id;tail.id]))
+  else (
+    check "priority survives an unreadable partition" (!checks = 2 && !timers = 1);
+    check "fresh confirmation beats later work" (List.rev !order = [other.id;question.id;tail.id]))
 ;;
 
 let damaged_observation db _ path =
@@ -575,7 +625,7 @@ let revoked_capture db _ _ =
   Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
     Eio.Switch.run (fun sw ->
       ignore (Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with
-        capture; active_trace=(fun ~keeper:_ -> !current)});
+        capture; active_owner=(fun ~keeper:_ -> Option.map owner !current)});
       Promise.await returned;
       Eio.Fiber.yield ())));
   let after = find db original.id in
@@ -603,7 +653,7 @@ let restart_readiness db reopen _ =
     if row.id = personal.id || row.input.keeper <> keeper then Runner.Proposal (draft "independent")
     else Runner.Authorized_effect (draft "answer",fun _ -> incr sends; Runner.Confirmed "done")
   in
-  let panel _ =
+  let panel ~owner:_ _ =
     incr attempts;
     if !attempts = 1 then (Promise.resolve deferred (); Runner.Wait_for_station)
     else Runner.Prepared prepare
@@ -613,10 +663,10 @@ let restart_readiness db reopen _ =
     else if r.id = pending.id then Promise.resolve finish ();
     Ok receipt
   in
-  let active_trace ~keeper:_ = if !owner_ready then Some "lifetime" else None in
+  let active_owner ~keeper:_ = if !owner_ready then Some (owner "lifetime") else None in
   Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
     Eio.Switch.run (fun sw ->
-      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture;active_trace;panel} in
+      let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture;active_owner;panel} in
       Eio.Fiber.yield ();
       owner_ready := true; Runner.pulse runner;
       Promise.await first;
@@ -716,6 +766,8 @@ let () =
   Alcotest.run "keeper fork" [
     "isolation", [case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
+                  case "priority survives a failed scan" (transient_partition ~defer:false);
+                  case "deferred read survives a failed scan" (transient_partition ~defer:true);
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];
     "supervisor", [case "retired unresolved conversation" retired_hold;

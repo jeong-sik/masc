@@ -137,8 +137,8 @@ let test_effect review_required model reply expected db =
   let deliver (row : S.row) ~receipt = Eio.Promise.resolve resolve row; Ok receipt in
   let hooks : R.hooks = {
     now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 2);
-    active_trace=(fun ~keeper:_ -> Some "life"); capture=(fun _ -> fail "unexpected capture");
-    panel=(fun _ -> R.Prepared prepare);prepare; deliver;
+    active_owner=(fun ~keeper:_ -> Some {trace="life";current=(fun () -> true)}); capture=(fun _ -> fail "unexpected capture");
+    panel=(fun ~owner:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare); deliver;
     observe=(fun _ -> None); error=(fun ~keeper:_ detail -> fail detail)} in
   let completed = Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->

@@ -120,16 +120,16 @@ confirmation eventually arrives.
 
 After an asynchronous reservation check, `model_admission` requires the
 same active owner and station. A revoked reservation stays untouched.
-A different owner or station requires fresh validation. The adapter
-compares lifecycle epochs as well as the current trace.
+A different owner or station requires fresh validation. The adapter must
+compare lifecycle epochs as well as the current trace.
 
 `next_grace` only increases a displaced ticket's opportunity after a
 completed check. In whole ticks, it keeps the larger of its previous
-allowance and one plus the latest observed duration. For the same ticket
+allowance and one plus the latest observed duration. Within one uninterrupted history of the same ticket
 and revision, if checks are bounded by B ticks and its initial allowance
 is at most B + 1, the number of losses due to its own expired allowance
 plus that initial allowance is at most B + 1. Other losses do not lower
-the allowance. The adapter measures elapsed monotonic time from before
+the allowance. The adapter must measure elapsed monotonic time from before
 arming the timer. This bound assumes timer expiry implies that at least
 the allotted interval has elapsed. It does not guarantee service before
 an invitation expires. A slot, a responsive station, an active owner and

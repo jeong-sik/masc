@@ -76,16 +76,16 @@ let batch db =
 
 let hooks ~slots ~deliver : R.hooks =
   let prepare (row : S.row) = proposal row.id in
-  { now=Unix.gettimeofday;slots=(fun ~keeper:_ -> slots);active_trace=(fun ~keeper:_ -> Some trace)
-  ; io={run=(fun f -> f ())};prepare;panel=(fun _ -> Prepared prepare)
+  { now=Unix.gettimeofday;slots=(fun ~keeper:_ -> slots);active_owner=(fun ~keeper:_ -> Some {trace;current=(fun () -> true)})
+  ; io={run=(fun f -> f ())};prepare=(fun ~owner:_ -> prepare);panel=(fun ~owner:_ _ -> Prepared prepare)
   ; capture=(fun _ -> failwith "unexpected source");deliver;observe=(fun _ -> None)
   ; error=(fun ~keeper:_ detail -> Format.eprintf "%s@." detail) }
 ;;
 
-let serve ?sleep db hooks f =
+let serve ?sleep ?monotonic_ns db hooks f =
   Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
-      Eio.Switch.run (fun sw -> f (R.start ?sleep ~sw db hooks))))
+      Eio.Switch.run (fun sw -> f (R.start ?sleep ?monotonic_ns ~sw db hooks))))
 ;;
 
 let slow_preflight db =
@@ -94,7 +94,7 @@ let slow_preflight db =
   let main = add db (thought "personal") in
   let read,become_ready = P.create () and done_,finish = P.create () in
   let seen = ref [] in
-  let panel (row : S.row) =
+  let panel ~owner:_ (row : S.row) =
     if row.id = a.id then P.await read;
     R.Prepared (fun running -> proposal running.id)
   in
@@ -148,7 +148,7 @@ let suspended_conversation db =
     | _ -> Alcotest.fail "expected a panel" in
   let third = add db second_thread in
   let seen = ref [] and done_,finish = P.create () in
-  let panel (r:S.row) =
+  let panel ~owner:_ (r:S.row) =
     seen := r.id :: !seen;
     if r.id = first.id then R.Wait_for_station
     else R.Prepared (fun running -> proposal running.id) in
@@ -165,7 +165,7 @@ let superseded_read ~changed db =
   let reading,begun = P.create () and released,allow = P.create () in
   let done_,finish = P.create () in
   let reads = ref 0 and ran = ref [] in
-  let panel _ =
+  let panel ~owner:_ _ =
     incr reads;
     let generation = !reads in
     if generation = 1 then (P.resolve begun (); P.await released);
@@ -183,24 +183,25 @@ let superseded_read ~changed db =
     (Option.is_some (Option.get (ok (S.get db ~keeper ~id:waiting.id))).joined)
 ;;
 
-let paused_read db =
+let paused_read ~combined db =
   ignore (add db (question "paused"));
   let reading,begun = P.create () and released,allow = P.create () in
   let paused,observed = P.create () and done_,finish = P.create () in
-  let active = ref true and reads = ref 0 and entered = ref [] in
-  let active_trace ~keeper:_ =
-    if !active then Some trace else (ignore (P.try_resolve observed () : bool);None) in
-  let panel _ =
+  let active = ref true and seq = ref 0 and reads = ref 0 and entered = ref [] in
+  let active_owner ~keeper:_ =
+    let initial = !seq in
+    if !active then Some R.{trace;current=(fun () -> !active && initial = !seq)} else (ignore (P.try_resolve observed () : bool);None) in
+  let panel ~owner:_ _ =
     incr reads;
     let attempt = !reads in
     if attempt = 1 then (P.resolve begun (); P.await released);
     R.Prepared (fun r -> entered := attempt :: !entered;proposal r.id) in
   let deliver _ ~receipt = P.resolve finish (); Ok receipt in
-  serve db {(hooks ~slots:1 ~deliver) with panel;active_trace} (fun runner ->
+  serve db {(hooks ~slots:1 ~deliver) with panel;active_owner} (fun runner ->
     P.await reading;
-    active := false; R.signal runner;
-    P.await paused;
-    active := true; R.signal runner;
+    active := false; incr seq; R.signal runner;
+    if not combined then P.await paused;
+    active := true; incr seq; R.signal runner;
     Eio.Fiber.yield ();
     P.resolve allow ();
     P.await done_);
@@ -222,8 +223,34 @@ let interrupted_grant db =
     require "cancellation survives racing claim" (row.phase = Ready Cancelled);
     P.resolve finish ();Ok receipt in
   let prepare (row:S.row) = incr calls;proposal row.id in
-  serve db {(hooks ~slots:1 ~deliver) with prepare;io={run}} (fun _ -> P.await done_);
+  serve db {(hooks ~slots:1 ~deliver) with prepare=(fun ~owner:_ -> prepare);io={run}} (fun _ -> P.await done_);
   require "no model on a cancelled reservation" (!stopped && !calls = 0)
+;;
+
+let replaced_during_grant ~after db =
+  let ticket = add db (question "same-trace") in
+  let done_,finish = P.create () and calls = ref [] and epoch = ref 0 in
+  let running_reads = ref 0 and preflights = ref 0 in
+  let active_owner ~keeper:_ =
+    let initial = !epoch in Some R.{trace;current=(fun () -> !epoch = initial)} in
+  let run f =
+    let result = f () in
+    let row = Option.get (ok (S.get db ~keeper ~id:ticket.id)) in
+    if row.phase = Running then (
+      incr running_reads;
+      (* After the claim transaction or after the final SQLite admission
+         read, before the caller can inspect its result. *)
+      if !running_reads = after then incr epoch);
+    result in
+  let panel ~owner:_ _ =
+    incr preflights;
+    let attempt = !preflights in
+    R.Prepared (fun r -> calls := attempt :: !calls; proposal r.id) in
+  let deliver (r:S.row) ~receipt =
+    require "rebuilt a lost reservation" (Option.exists (fun (c:S.claims) -> c.count = 2) r.claims);
+    P.resolve finish ();Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel;active_owner;io={run}} (fun _ -> P.await done_);
+  require "owner replaced during async SQLite read" (!epoch = 1 && !calls = [2])
 ;;
 
 let displaced ~slow db =
@@ -233,7 +260,7 @@ let displaced ~slow db =
   let started,enter = P.create () and answered,ready = P.create () in
   let later,second = P.create () and done_,finish = P.create () in
   let checked = ref 0 and runs = ref [] and delivered = ref 0 and outdated = ref false in
-  let panel _ =
+  let panel ~owner:_ _ =
     incr checked;
     match !checked with
     | 1 ->
@@ -254,7 +281,7 @@ let displaced ~slow db =
     incr delivered;
     if !delivered = 3 then P.resolve finish ();
     Ok receipt in
-  serve db {(hooks ~slots:1 ~deliver) with panel;prepare} (fun _ -> P.await done_);
+  serve db {(hooks ~slots:1 ~deliver) with panel;prepare=(fun ~owner:_ -> prepare)} (fun _ -> P.await done_);
   require "first payload discarded before model" (not !outdated && !checked > 1);
   let expected = if slow then [first.id;other.id;question.id] else [first.id;question.id;other.id] in
   require "fast rechecks get one turn and slow ones cannot occupy it" (List.rev !runs = expected)
@@ -276,7 +303,7 @@ let repeated_contention db =
     started := row.id :: !started;
     if not (Queue.is_empty waiters) then P.resolve (Queue.take waiters) ();
     proposal row.id in
-  let panel _ =
+  let panel ~owner:_ _ =
     incr reads;
     if !reads <= 3 then (
       let ready,release = P.create () in
@@ -288,11 +315,47 @@ let repeated_contention db =
     incr delivered;
     if !delivered = count+1 then P.resolve finish ();
     Ok receipt in
-  serve ~sleep db {(hooks ~slots:1 ~deliver) with prepare;panel} (fun _ -> P.await finished);
+  serve ~sleep db {(hooks ~slots:1 ~deliver) with prepare=(fun ~owner:_ -> prepare);panel} (fun _ -> P.await finished);
   require "a delayed question does not wait for the queue to empty"
     (List.nth (List.rev !started) 3 = panelist.id);
   require "observed displacement increases the next opportunity"
     (match List.rev !alarms with a::b::c::_ -> a<b && b<c | _ -> false)
+;;
+
+let longer_than_one_second db =
+  let panelist = add db (question "slow-station") in
+  let count = 6 in
+  ignore (List.init count (fun n -> add db (thought (string_of_int n))));
+  let ns = ref 0L and required = 1_180_000_000L and protected = ref false in
+  let waiters = Queue.create () and started = ref [] in
+  let finished,finish = P.create () and completed = ref 0 in
+  let expired = ref 0 and cleaned = ref 0 in
+  let sleep duration =
+    if duration *. 1e9 < Int64.to_float required then (incr expired; Eio.Fiber.yield ())
+    else (
+      protected := true;
+      Fun.protect ~finally:(fun () -> incr cleaned) Eio.Fiber.await_cancel) in
+  let prepare (row:S.row) =
+    started := row.id :: !started;
+    if not (Queue.is_empty waiters) then P.resolve (Queue.take waiters) ();
+    proposal row.id in
+  let panel ~owner:_ _ =
+    if not !protected then (
+      let ready,release = P.create () in
+      Queue.add release waiters;
+      P.await ready);
+    ns := Int64.add !ns required;
+    R.Prepared prepare in
+  let deliver _ ~receipt =
+    incr completed;
+    if !completed = count+1 then P.resolve finish ();
+    Ok receipt in
+  serve ~sleep ~monotonic_ns:(fun () -> !ns) db
+    {(hooks ~slots:1 ~deliver) with prepare=(fun ~owner:_ -> prepare);panel} (fun _ ->
+      P.await finished;
+      require "timer is retired before shutdown" (!cleaned = 1));
+  require "the last completed read sets the next opportunity"
+    (!expired = 0 && List.nth (List.rev !started) 1 = panelist.id)
 ;;
 
 let observation_after_ack db =
@@ -338,7 +401,7 @@ let concurrent_observation db =
     if r.id = original.id then (P.resolve entered ();P.await observed)
     else P.resolve finish ();
     Ok receipt in
-  serve db {(hooks ~slots:1 ~deliver) with panel=(fun _ -> R.Prepared prepare);observe}
+  serve db {(hooks ~slots:1 ~deliver) with panel=(fun ~owner:_ _ -> R.Prepared prepare);observe}
     (fun _ -> P.await done_);
   let latest = Option.get (ok (S.get db ~keeper ~id:original.id)) in
   require "updated evidence and joined receipt" (not (S.held latest) && Option.is_some latest.joined);
@@ -356,7 +419,7 @@ let read_limit db =
   ignore (List.init count add_station);
   let active = ref 0 and high = ref 0 and seen = ref 0 in
   let started,entered = P.create () and released,allow = P.create () and done_,finish = P.create () in
-  let panel _ =
+  let panel ~owner:_ _ =
     incr active;high := max !active !high;
     if !active = 2 then ignore (P.try_resolve entered () : bool);
     P.await released;
@@ -418,9 +481,13 @@ let () =
                       case "other installations retain their read" (superseded_read ~changed:false);
                       case "fresh check when a slot opens" (displaced ~slow:false);
                       case "unresponsive recheck releases capacity" (displaced ~slow:true);
-                      case "same owner returned after a pause" paused_read;
+                      case "same owner returned after a pause" (paused_read ~combined:false);
+                      case "coalesced pause and resume" (paused_read ~combined:true);
+                      case "owner replaced while claiming" (replaced_during_grant ~after:1);
+                      case "owner replaced after final read" (replaced_during_grant ~after:2);
                       case "cancel before model dispatch" interrupted_grant;
                       case "repeated displacement" repeated_contention;
+                      case "slow responsive station keeps its place" longer_than_one_second;
                       case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
                       case "distinct installations have a read budget" read_limit;

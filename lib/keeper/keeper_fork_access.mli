@@ -4,6 +4,7 @@ type t = private
   { meta : Keeper_meta_contract.keeper_meta
   ; profile : Keeper_types_profile.keeper_profile_defaults
   ; lane : Keeper_lane.Id.t
+  ; same_owner : unit -> bool
   ; trace : string
   ; route : string
   ; policy : Keeper_fork_policy.t
@@ -11,6 +12,11 @@ type t = private
   }
 
 val current_entry : base_path:string -> keeper:string -> (Keeper_registry.registry_entry, string) result
+val observe_owner : base_path:string -> keeper:string ->
+  (Keeper_registry.registry_entry * (unit -> bool), string) result
+(** Check an active operator and retain a non-yielding check for the
+    original lifetime and uninterrupted lifecycle generation. *)
+
 val current_trace : base_path:string -> keeper:string -> (string, string) result
 (** Requires a live, active operator Keeper. Result delivery stays available
     after the operator stops new starts. *)

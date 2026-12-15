@@ -151,6 +151,12 @@ val current_owner_entry : base_path:string -> string -> registry_entry option
 (** A healthy registration and its live, non-stopping Owner must agree on
     Keeper name and trace before projecting the Owner metadata onto the lane. *)
 
+val observe_current_owner :
+  base_path:string -> string -> (registry_entry * (unit -> registry_entry option)) option
+(** Return a healthy registration and a non-yielding reader for the exact
+    same Owner, lane, lifetime and transition sequence. An intervening
+    pause and resume invalidate the reader even on the same trace. *)
+
 val get_for_base_path : base_path:Registry_base_path.t -> string -> registry_entry option
 
 (** The sizes owner of a registered keeper

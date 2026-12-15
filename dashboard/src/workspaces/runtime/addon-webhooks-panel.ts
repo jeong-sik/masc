@@ -154,6 +154,14 @@ function initialDraft(
 }
 
 export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
+  const { inventory } = props
+  // Identical binding names can refer to a new owner, port or protocol after
+  // a reload. Keep drafts across refreshes only for the same declaration.
+  const revision = JSON.stringify([props.installationId, inventory?.sourcePath, inventory?.sourceRevision])
+  return html`<${WebhookEditor} key=${revision} ...${props} />`
+}
+
+function WebhookEditor(props: AddonWebhooksPanelProps) {
   const { inventory, ports } = props
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed')
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -268,6 +276,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     setPokeError(null)
     try {
       const res = await pokeInboundWebhook({
+        expectedSourceRevision: inventory.sourceRevision,
         installationId: inventory.installationId,
         bindingId: binding.id,
         payload: parsedPayload,

@@ -38,8 +38,10 @@ val keeper_subject : string -> (string, error) result
     while its owner was disabled is read once the owner is active again. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
 val resolve_inbound_authorized : config:Workspace.config -> installation_id:string -> binding_id:string ->
-  allow_keeper:(string -> bool) -> ([ `Authorized of inbound | `Forbidden ], error) result
-(** Like [resolve_inbound], but verifies [allow_keeper] for personal [Keeper]
+  expected_source_revision:string option -> allow_keeper:(string -> bool) ->
+  ([ `Authorized of inbound | `Forbidden | `Declaration_changed ], error) result
+(** Check the caller's declaration revision, when supplied, on the very
+    snapshot used to resolve the binding. Verify [allow_keeper] for personal [Keeper]
     connections before reading or decoding any signing secret from disk. *)
 val read_inbound_secret_for_remote_registration :
   config:Workspace.config ->

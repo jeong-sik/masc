@@ -2098,6 +2098,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setPokeError(null)
     try {
       const res = await pokeInboundWebhook({
+        expectedSourceRevision: completion.sourceRevision,
         installationId: completion.installationId,
         bindingId: completion.bindingId,
         payload: {

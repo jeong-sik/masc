@@ -609,9 +609,15 @@ let test_installation_http_provision_and_inventory () =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
                       ~headers:without_csrf ~body:poke_body in
                   check int "admin poke without CSRF is refused" 403 no_csrf_poke_status;
-                  let poke_status, poke_resp =
+                  let send_at revision =
+                    let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string poke_body) in
+                    let body = Yojson.Safe.to_string (`Assoc (("expected_source_revision",revision)::fields)) in
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
-                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body:poke_body in
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body
+                  in
+                  check int "test triggers reject stale declarations" 409 (fst (send_at (`String "older")));
+                  check int "explicit null cannot disable revision checking" 400 (fst (send_at `Null));
+                  let poke_status, poke_resp = send_at (`String declaration.source_revision) in
                   check int "admin poke admits durable signed receipt" 202 poke_status;
                   let poke_json = Yojson.Safe.from_string (response_body poke_resp) in
                   let poke_event_id = Yojson.Safe.Util.(poke_json |> member "event_id" |> to_string) in
@@ -640,7 +646,7 @@ let test_installation_http_provision_and_inventory () =
                     |> String.concat "\n" in
                   write (Filename.concat directory "keeper.toml") keeper_source;
                   (match
-                     Lane_webhook_ingress.poke
+                     Lane_webhook_ingress.poke ~expected_source_revision:None
                        ~config:(Workspace.default_config base_path)
                        ~installation_id:"keeper-inst"
                        ~binding_id:"receive"
@@ -671,7 +677,7 @@ let test_installation_http_provision_and_inventory () =
                     |> Result.map_error Lane_webhook_grant.error_to_string |> ok
                   in
                   let gh_receipt, _ =
-                    Lane_webhook_ingress.poke
+                    Lane_webhook_ingress.poke ~expected_source_revision:None
                       ~config:(Workspace.default_config base_path)
                       ~installation_id:"gh-inst"
                       ~binding_id:"receive"

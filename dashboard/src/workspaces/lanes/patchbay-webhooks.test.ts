@@ -746,6 +746,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(pokeBodies).toHaveLength(1)
     expect(pokeBodies[0]?.installation_id).toBe('webhook')
     expect(pokeBodies[0]?.binding_id).toBe('udp-in')
+    expect(pokeBodies[0]?.expected_source_revision).toBe(freshRevision)
     expect(view.getByTestId('pb-wiz-poke-receipt').textContent).toContain('poke-wiz-1')
 
     // Inline receipt payload inspection right inside Wizard Step 3.

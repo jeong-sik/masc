@@ -470,6 +470,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     setEditError(null)
     try {
       const res = await pokeInboundWebhook({
+        expectedSourceRevision: picked.sourceRevision,
         installationId: picked.installationId,
         bindingId,
         payload: { trigger_kind: kind, source: 'patchbay_signal_hub' },

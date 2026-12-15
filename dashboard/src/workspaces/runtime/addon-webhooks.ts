@@ -193,6 +193,7 @@ export interface ProvisionWebhookKeyReceipt {
 }
 
 export interface PokeWebhookRequest {
+  readonly expectedSourceRevision: string
   readonly installationId: string
   readonly bindingId: string
   readonly payload?: unknown
@@ -1161,6 +1162,7 @@ export function pokeInboundWebhook(
   return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, {
     installation_id: req.installationId,
     binding_id: req.bindingId,
+    expected_source_revision: req.expectedSourceRevision,
     ...(req.payload !== undefined ? { payload: req.payload } : {}),
   }, {
     decode: (raw) => decodePokeReceipt(raw, `POST ${WEBHOOK_POKE_PATH}`),

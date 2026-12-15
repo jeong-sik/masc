@@ -36,6 +36,7 @@ let receive request reqd =
           | Error Ingress.Binding_not_found -> failure request reqd `Not_found "webhook binding unavailable"
           | Error Authentication_failed -> failure request reqd `Unauthorized "invalid webhook signature"
           | Error (Invalid_payload _) -> failure request reqd `Bad_request "invalid signed webhook payload"
+          | Error Declaration_changed -> failure request reqd `Conflict "webhook declaration changed"
           | Error Delivery_conflict -> failure request reqd `Conflict "delivery ID already identifies another receipt"
           | Error Service_unavailable -> failure request reqd `Service_unavailable "webhook unavailable")
   | _,Some _ -> failure request reqd `Not_found "unknown webhook route"
@@ -485,18 +486,22 @@ let parse_poke_body body =
     | `Assoc fields ->
         let names = List.map fst fields in
         let unique = List.length names = List.length (List.sort_uniq String.compare names) in
-        let allowed = ["installation_id"; "binding_id"; "payload"] in
+        let allowed = ["installation_id"; "binding_id"; "expected_source_revision"; "payload"] in
         if not unique || List.exists (fun k -> not (List.mem k allowed)) names then
-          Error "expected installation_id, binding_id and optional payload"
+          Error "expected installation_id, binding_id and optional expected_source_revision and payload"
         else
           let* installation_id = text fields "installation_id" in
           let* binding_id = text fields "binding_id" in
+          let* expected_source_revision =
+            if List.mem_assoc "expected_source_revision" fields then
+              Result.map Option.some (text fields "expected_source_revision")
+            else Ok None in
           let payload =
             match List.assoc_opt "payload" fields with
             | None | Some `Null -> default_payload
             | Some value -> value
           in
-          Ok (installation_id, binding_id, payload)
+          Ok (installation_id, binding_id, expected_source_revision, payload)
     | _ -> Error "poke request requires a JSON object"
   with Yojson.Json_error _ -> Error "invalid poke request JSON"
 
@@ -513,10 +518,10 @@ let poke_inbound_webhook state _actor request reqd =
       match parse_poke_body body with
       | Error reason ->
           respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
-      | Ok (installation_id, binding_id, payload) ->
+      | Ok (installation_id, binding_id, expected_source_revision, payload) ->
           let config = Mcp_server.workspace_config state in
           match
-            Ingress.poke ~config ~installation_id ~binding_id
+            Ingress.poke ~config ~installation_id ~binding_id ~expected_source_revision
               ~can_trigger_keeper:can_mutate_keeper ~payload
           with
           | Ok ({ event_id; acceptance }, delivery_id) ->
@@ -540,6 +545,9 @@ let poke_inbound_webhook state _actor request reqd =
           | Error (Invalid_payload detail) ->
               respond_no_store ~status:`Bad_request request reqd
                 (`Assoc ["error", `String detail])
+          | Error Declaration_changed ->
+              respond_no_store ~status:`Conflict request reqd
+                (`Assoc ["error", `String "webhook declaration changed"])
           | Error Delivery_conflict ->
               respond_no_store ~status:`Conflict request reqd
                 (`Assoc ["error", `String "delivery conflict"])

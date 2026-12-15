@@ -655,6 +655,30 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(view.queryByTestId('webhook-key-form-incoming')).toBeNull()
   })
 
+  it('preserves a draft for the current revision but never reuses keys or confirmation for a replacement binding', () => {
+    const edit = vi.fn()
+    const panel = (revision: string) => html`<${AddonWebhooksPanel}
+      fileName="webhook.toml" installationId="webhook" runId="default" ports=${null}
+      inventory=${sampleInventory({ sourceRevision: revision })} inventoryState="ready"
+      inventoryError=${null} lockedReason=${null} onEditDeclaration=${edit}
+      onRefreshInventory=${vi.fn()} onCredentialProvisioned=${vi.fn()} />`
+    const view = render(panel('revision-a'))
+    fireEvent.click(view.getByTestId('webhook-key-btn-incoming'))
+    fireEvent.click(view.getByTestId('webhook-key-generate-incoming'))
+    const current = () => (view.getByLabelText('incoming 서명 키') as HTMLInputElement).value
+    const key = current()
+    expect(key).toMatch(/^whsec_/)
+    view.rerender(panel('revision-a'))
+    expect(current()).toBe(key)
+    view.rerender(panel('revision-b'))
+    expect(view.queryByTestId('webhook-key-form-incoming')).toBeNull()
+    fireEvent.click(view.getByTestId('webhook-remove-btn-incoming'))
+    expect(view.getByTestId('webhook-remove-confirm-incoming')).toBeTruthy()
+    view.rerender(panel('revision-c'))
+    expect(view.queryByTestId('webhook-remove-confirm-incoming')).toBeNull()
+    expect(edit).not.toHaveBeenCalled()
+  })
+
   it('AddonDeclarationCard rejects stale replace/remove via optimistic CAS and marks missing/incomplete inventory as error', async () => {
     const rev1 = 'a'.repeat(64)
     const rev2 = 'b'.repeat(64)
@@ -738,6 +762,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     await vi.waitFor(() => expect(view.getByTestId('addon-webhook-incomplete-banner')).not.toBeNull())
     await vi.waitFor(() => expect(view.getByTestId('webhook-remove-btn-incoming')).not.toBeNull())
 
+    expect(calls.filter(url => url.startsWith('GET /api/v1/lane-addons/webhooks'))).toHaveLength(1)
     // Simulate concurrent edit changing declaration revision before remove confirm.
     declarationRev = rev2
     inventoryDeclarations = []
@@ -1047,6 +1072,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(posted).toHaveLength(1)
     expect(posted[0]?.installation_id).toBe('signal-hub')
     expect(posted[0]?.binding_id).toBe('udp-in')
+    expect(posted[0]?.expected_source_revision).toBe(sampleInventory().sourceRevision)
     const receiptRow = view.getByTestId('webhook-poke-receipt-udp-in')
     expect(receiptRow.textContent).toContain('evt-poke-42')
     expect(receiptRow.textContent).toContain('신호 접수')

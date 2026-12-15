@@ -377,7 +377,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const effectiveInstallationId = props.installationId ?? seen?.document.installationId ?? null
 
   useEffect(() => {
-    if (!showWebhooks || effectiveInstallationId === null) {
+    // The panel cannot render before the selected document arrives. Starting
+    // its inventory early also schedules a second read when seenRevision lands,
+    // which can replace the binding between selection and confirmation.
+    if (!showWebhooks || effectiveInstallationId === null || seenRevision === null) {
       setWebhookInventory(null)
       setWebhookInventoryComplete(true)
       setWebhookInventoryState('idle')

@@ -1258,6 +1258,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setCanvasPokeBusyKey(pokeKey)
     try {
       const res = await pokeInboundWebhook({
+        expectedSourceRevision: decl.sourceRevision,
         installationId: decl.installationId,
         bindingId: binding.id,
         payload: { trigger_kind: signalTransportForBinding(binding)?.id ?? binding.port, source: 'patchbay_canvas' },

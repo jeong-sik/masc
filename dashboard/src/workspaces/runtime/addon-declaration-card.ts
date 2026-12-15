@@ -33,12 +33,11 @@ import {
   isRecordChange,
   recordRowsOf,
   requestEditedText,
-  type DeclarationEditChange,
   type InputCandidate,
   type InputChange,
 } from './addon-inputs'
 import { AddonInputsSection, AddonRecordsSection } from './addon-inputs-section'
-import { fetchLaneAddonWebhooks, type WebhookDeclarationInventory } from './addon-webhooks'
+import { changedWebhookNotice, fetchLaneAddonWebhooks, matchesWebhookSource, type WebhookDeclarationInventory, type WebhookEditorChange } from './addon-webhooks'
 import { AddonWebhooksPanel } from './addon-webhooks-panel'
 import type { RackVisibility, RunMove } from './addon-rack'
 
@@ -377,7 +376,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const effectiveInstallationId = props.installationId ?? seen?.document.installationId ?? null
 
   useEffect(() => {
-    if (!showWebhooks || effectiveInstallationId === null) {
+    // The panel cannot render before the selected document arrives. Starting
+    // its inventory early also schedules a second read when seenRevision lands,
+    // which can replace the binding between selection and confirmation.
+    if (!showWebhooks || effectiveInstallationId === null || seenRevision === null) {
       setWebhookInventory(null)
       setWebhookInventoryComplete(true)
       setWebhookInventoryState('idle')
@@ -421,24 +423,18 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }, [showWebhooks, effectiveInstallationId, seenRevision, props.lateSaves, webhookReloadSeq])
 
   const editDeclarationStructured = async (
-    change: DeclarationEditChange,
-    expectedSourceRevision: string | null = null,
+    change: WebhookEditorChange,
+    expectedSourceRevision: string,
   ): Promise<boolean> => {
     let saved = false
     await during(async () => {
       const document = await fetchDocument('edit')
       if (document === null) return
       follow(document)
-      if (
-        (change.kind === 'replace_webhook' || change.kind === 'remove_webhook')
-        && expectedSourceRevision !== null
-        && document.sourceRevision !== expectedSourceRevision
-      ) {
+      if (!webhookInventory || expectedSourceRevision !== webhookInventory.sourceRevision
+        || !matchesWebhookSource(document, webhookInventory)) {
         setWebhookReloadSeq((n) => n + 1)
-        setNotice({
-          tone: 'err',
-          text: `파일이 그사이 바뀌어서 Webhook ${change.webhookId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.`,
-        })
+        setNotice({ tone: 'err', text: changedWebhookNotice(change) })
         return
       }
       const edited = await requestEditedText(document.sourceText, change)

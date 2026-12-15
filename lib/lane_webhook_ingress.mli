@@ -2,7 +2,7 @@
     Signature verification precedes any persistence or Patchbay publication. *)
 type error =
   | Binding_not_found | Authentication_failed | Invalid_payload of string
-  | Delivery_conflict | Service_unavailable
+  | Delivery_conflict | Declaration_changed | Service_unavailable
 
 type receipt = { event_id : string; acceptance : Lane_webhook_ingress_store.acceptance }
 type http_receipt =
@@ -17,7 +17,8 @@ val accept_http : config:Workspace.config -> installation_id:string -> binding_i
 (** Like [accept], and responds to authenticated Slack [url_verification]
     challenges without writing a source receipt to the inbox. *)
 val poke : config:Workspace.config -> installation_id:string -> binding_id:string ->
-  can_trigger_keeper:(string -> bool) -> payload:Yojson.Safe.t -> (receipt * string, error) result
+  expected_source_revision:string option -> can_trigger_keeper:(string -> bool) ->
+  payload:Yojson.Safe.t -> (receipt * string, error) result
 (** Operator-authorized direct trigger for a ready inbound binding. Checks
     [can_trigger_keeper] for personal Keeper bindings, admits a durable receipt
     matching the binding's wire payload format, and immediately offers it to

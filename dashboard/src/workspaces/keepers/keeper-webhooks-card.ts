@@ -25,6 +25,7 @@ import {
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   webhookGuide,
   webhookKeyPrompt,
+  webhookSelectionKey,
   type KeeperWebhookConnection,
   type KeeperWebhooksPayload,
 } from '../runtime/addon-webhooks'
@@ -46,6 +47,10 @@ async function copyText(label: string, text: string): Promise<void> {
     // Fall through to manual copy notice.
   }
   pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
+}
+
+function keyTarget(keeper: string, conn: KeeperWebhookConnection) {
+  return JSON.stringify([keeper, webhookSelectionKey(conn), conn.bindingId])
 }
 
 export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
@@ -147,7 +152,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
   useEffect(() => {
     if (activeKey === null) return
-    const activeConn = payload?.connections.find((c) => `${c.installationId}:${c.bindingId}` === activeKey)
+    const activeConn = payload?.connections.find((c) => keyTarget(keeperName, c) === activeKey)
     const canApproveActive = activeConn !== undefined
       && activeConn.canProvision
       && activeConn.enabled
@@ -155,7 +160,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
     if (!canApproveActive) {
       closeKeyDrawer()
     }
-  }, [activeKey, payload, closeKeyDrawer])
+  }, [activeKey, payload, keeperName, closeKeyDrawer])
 
   if (!canManage) return null
 
@@ -166,7 +171,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
   const handleSubmitKey = async (conn: KeeperWebhookConnection, event: SyntheticEvent) => {
     event.preventDefault()
-    if (keyBusy) return
+    if (keyBusy || activeKey !== keyTarget(keeperName, conn) || !conn.canProvision || !conn.enabled || !conn.operatorAuthority) return
     const validationErr = validateWebhookKey(conn.protocol, keyInput)
     if (validationErr !== null) {
       setKeyError(validationErr)
@@ -290,7 +295,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
               const protoInfo = webhookGuide(conn.protocol, conn.direction)
               const prompt = webhookKeyPrompt(protoInfo.keyMode)
               const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[conn.credentialStatus]
-              const isOpen = activeKey === rowKey
+              const isOpen = activeKey === keyTarget(keeperName, conn)
               const canApproveNow = conn.canProvision && conn.enabled && conn.operatorAuthority
               const keyValidation = keyInput !== '' ? validateWebhookKey(conn.protocol, keyInput) : null
               const fullUrl = conn.endpointPath !== null ? fullEndpointUrl(conn.endpointPath) : null
@@ -347,7 +352,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                         onClick=${() => {
                           if (isOpen) closeKeyDrawer()
                           else {
-                            setActiveKey(rowKey)
+                            setActiveKey(keyTarget(keeperName, conn))
                             setKeyInput('')
                             setKeyVisible(false)
                             setKeyGenerated(false)

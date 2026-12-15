@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { WebhookReceiptRow } from '../keepers/connector-webhook-receipt'
+import { useDeliverySummaries, WebhookReceiptRow } from '../keepers/connector-webhook-receipt'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { FileJson, Sparkles } from 'lucide-react'
@@ -113,7 +113,9 @@ export interface PatchbayTriggerLogsPanelProps {
 export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
   const { installationIds, defaultInstallationId, refreshSeq, onOpenWizard } = props
 
-  const [rows, setRows] = useState<readonly WebhookActivityRow[]>([])
+  const [listed, setRows] = useState<readonly WebhookActivityRow[]>([])
+  const { latest, remember } = useDeliverySummaries()
+  const rows = useMemo(() => listed.map(row => row.kind === 'webhook_in' ? latest(row) : row), [listed, latest])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [scannedRawCount, setScannedRawCount] = useState(0)
   const [lastRawTs, setLastRawTs] = useState<number | null>(null)
@@ -425,7 +427,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                 </div>
 
                 ${canInspect && html`
-                  <${WebhookReceiptRow} key=${row.receiptId} receipt=${row} surface="logs" expanded=${isOpen} />`}
+                  <${WebhookReceiptRow} key=${row.receiptId} receipt=${row} surface="logs" remember=${remember} expanded=${isOpen} />`}
               </li>
             `
           })}

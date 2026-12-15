@@ -124,23 +124,29 @@ let owner ~config (d:Lane_addon_config.declaration) =
 let resolve_inbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_inbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
-let resolve_inbound_authorized ~config ~installation_id ~binding_id ~allow_keeper =
+let resolve_inbound_authorized ~config ~installation_id ~binding_id ~expected_source_revision ~allow_keeper =
   let* declaration = load ~config ~installation_id in
-  make_inbound_authorized ~allow_keeper ~declaration ~owner:(owner ~config declaration)
-    ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
+  match expected_source_revision with
+  | Some revision when not (String.equal revision declaration.source_revision) ->
+      Ok `Declaration_changed
+  | None | Some _ ->
+      let+ resolved =
+        make_inbound_authorized ~allow_keeper ~declaration ~owner:(owner ~config declaration)
+          ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
+      in
+      match resolved with
+      | `Forbidden -> `Forbidden
+      | `Authorized inbound -> `Authorized inbound
 let read_inbound_secret_for_remote_registration
     ~config ~installation_id ~binding_id ~expected_source_revision ~allow_keeper =
-  let* declaration = load ~config ~installation_id in
-  if not (String.equal expected_source_revision declaration.source_revision)
-  then Ok `Declaration_changed
-  else
-    let+ resolved =
-      make_inbound_authorized ~allow_keeper ~declaration ~owner:(owner ~config declaration)
-        ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
-    in
-    match resolved with
-    | `Forbidden -> `Forbidden
-    | `Authorized inbound -> `Authorized (inbound, inbound.key)
+  let+ resolved =
+    resolve_inbound_authorized ~config ~installation_id ~binding_id
+      ~expected_source_revision:(Some expected_source_revision) ~allow_keeper
+  in
+  match resolved with
+  | `Declaration_changed -> `Declaration_changed
+  | `Forbidden -> `Forbidden
+  | `Authorized inbound -> `Authorized (inbound, inbound.key)
 let resolve_outbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_outbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id

@@ -10,24 +10,45 @@ type Surface = 'timeline' | 'logs'
 
 interface Props {
   readonly receipt: Inbound
+  readonly remember: (key: string, delivery: WebhookDelivery) => void
   readonly surface: Surface
   readonly expanded: boolean
   readonly byOccurrence?: boolean
 }
 
-// This component is keyed by the receipt ID in both lists. Only its summary
-// survives collapse. Unmount the body and cancel the read as soon as it closes.
-export function WebhookReceiptRow({ receipt, surface, expanded, byOccurrence }: Props) {
-  const [latest, setLatest] = useState<WebhookDelivery>()
-  const remember = useCallback((next: WebhookDelivery) => setLatest(old => old && old.count > next.count ? old : next), [])
-  const listed = receipt.delivery
-  const delivery = latest && (!listed || latest.count > listed.count) ? latest : listed
+// The owner of each list remounts on account or reader changes. Remember
+// summaries only within that list, keyed by the original receipt, never by
+// the selected clock, a display label, or an externally supplied event ID.
+function receiptKey(row: Inbound) {
+  return JSON.stringify([currentSessionEpoch(), row.id, row.receiptId, row.installation, row.label, row.keeper, row.ts])
+}
+
+export function useDeliverySummaries() {
+  const [updates, setUpdates] = useState<ReadonlyMap<string, WebhookDelivery>>(() => new Map())
+  const remember = useCallback((key: string, next: WebhookDelivery) => setUpdates(old => {
+    const prior = old.get(key)
+    if (prior && prior.count >= next.count) return old
+    return new Map(old).set(key, next)
+  }), [])
+  const latest = useCallback((row: Inbound) => {
+    const found = updates.get(receiptKey(row))
+    return found && (!row.delivery || found.count > row.delivery.count) ? { ...row, delivery: found } : row
+  }, [updates])
+  return { remember, latest }
+}
+
+export function WebhookReceiptRow({ receipt, surface, expanded, byOccurrence, remember }: Props) {
+  const delivery = receipt.delivery
+  const key = receiptKey(receipt)
+  const onDelivery = useCallback((next: WebhookDelivery) => remember(key, next), [remember, key])
   return html`
     ${delivery && html`<${DeliverySummary} delivery=${delivery} byOccurrence=${byOccurrence} showSource=${surface === 'logs'} />`}
-    ${expanded && receipt.receiptId && html`<${ReceiptBody} receipt=${receipt} surface=${surface} onDelivery=${remember}
-      key=${listed?.count} minimum=${delivery?.count} />`}
+    ${expanded && receipt.receiptId && html`<${ReceiptBody} receipt=${receipt} surface=${surface} onDelivery=${onDelivery}
+      minimum=${delivery?.count} />`}
   `
 }
+
+const HISTORY_UNAVAILABLE = '최신 수신 이력을 확인할 수 없습니다. 다시 열어 주세요.'
 
 function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'receipt' | 'surface'> & {
   readonly onDelivery: (value: WebhookDelivery) => void
@@ -59,10 +80,13 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
   if (result === null) return html`<div className=${box} role="status">Webhook 수신 원문을 불러오는 중…</div>`
   if (typeof result === 'string' || (result.delivery && result.delivery.count < (minimum ?? 1))) {
     return html`<div className=${logs ? 'ap-error' : 'ct-receipt-body ct-receipt-error'} role="alert">
-      ${typeof result === 'string' ? result : '최신 수신 이력을 확인할 수 없습니다. 다시 열어 주세요.'}
+      ${typeof result === 'string' ? result : HISTORY_UNAVAILABLE}
     </div>`
   }
   return html`<div className=${box} data-testid=${logs ? 'pb-log-receipt-body-' + receipt.id : undefined}>
+    ${!result.delivery && (minimum ?? 1) > 1 && html`<div role="alert">
+      ${HISTORY_UNAVAILABLE}
+    </div>`}
     <${WebhookOutput} evidence=${result} className=${logs ? 'pb-receipt-pre' : 'ct-receipt-json'} />
   </div>`
 }

@@ -14,9 +14,10 @@ import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
 import { providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { onEventClock, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { onEventClock, receiptRow, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
+import { useDeliverySummaries } from './connector-webhook-receipt'
 import './connector-timeline.css'
 
 const choicesByFlow = [
@@ -93,7 +94,7 @@ function useExpandedRows() {
     else next.add(id)
     return next
   })
-  return [openRows, toggleRow] as const
+  return [openRows, toggleRow, setOpenRows] as const
 }
 
 export function ConnectorTimeline(props: TimelineProps) {
@@ -114,7 +115,7 @@ interface TimelineViewProps extends TimelineProps {
   readonly setCompact: (compact: boolean) => void
 }
 
-function TimelineView({ target, sources, rows: loaded, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+function TimelineView({ target, sources, rows: initialRows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook, personal, summaries, decisions, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
@@ -126,6 +127,12 @@ function TimelineView({ target, sources, rows: loaded, renderResult, notice, bus
   const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
   const [scale, setScale] = useState<TimeScale>(() => preferences?.view.scale ?? 'minute')
   const [timeBasis, setTimeBasis] = useState(() => preferences?.view.clock ?? 'received')
+  const { latest, remember } = useDeliverySummaries()
+  const loaded = useMemo(() => initialRows.map(row => {
+    if (row.flow !== 'in' || row.receipt.kind !== 'webhook_in') return row
+    const next = latest(row.receipt)
+    return next === row.receipt ? row : receiptRow(next)
+  }), [initialRows, latest])
   const hasEventTimes = loaded.some(r => r.flow === 'in' && r.receipt.kind === 'webhook_in'
     && r.receipt.delivery?.cloudEvent?.occurredAt != null)
   const received = useMemo(() => timeBasis === 'occurred' ? loaded.map(onEventClock) : loaded, [loaded, timeBasis])
@@ -157,6 +164,7 @@ function TimelineView({ target, sources, rows: loaded, renderResult, notice, bus
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
   const [expanded, toggleRow] = useExpandedRows()
+  const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
   const [beforeWaiting, setBeforeWaiting] = useState<TimelineFilters | null>(null)
   const waiting = useMemo(() => received.filter(row => row.outcome === 'waiting').length, [received])
   const bar = useRef<HTMLDivElement>(null)
@@ -337,6 +345,12 @@ function TimelineView({ target, sources, rows: loaded, renderResult, notice, bus
   const selectionKey = work.active ? work.choice?.key : null
   const shown = useMemo(() => matching.slice(0, limit), [matching, limit])
   useLayoutEffect(() => setLimit(batch), [selectionKey])
+  useEffect(() => {
+    if (!openReceipts.size) return
+    const visible = new Set(shown.map(row => row.id))
+    const kept = [...openReceipts].filter(id => visible.has(id))
+    if (kept.length !== openReceipts.size) setOpenReceipts(new Set(kept))
+  }, [shown, openReceipts, setOpenReceipts])
   const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; group?: string | null; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
   useEffect(() => {
     const prior = lastChoice.current
@@ -425,7 +439,9 @@ function TimelineView({ target, sources, rows: loaded, renderResult, notice, bus
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
-    byOccurrence=${timeBasis === 'occurred'} inKeeperColumn=${mode === 'keeper'} open=${expanded.has(row.id)} toggle=${toggleRow} />`
+    byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
+    open=${row.flow === 'in' ? openReceipts.has(row.id) : expanded.has(row.id)}
+    toggle=${row.flow === 'in' ? toggleReceipt : toggleRow} />`
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${() => setLimit(n => n + batch)}>
     더 보기 · ${remaining}건 남음
   </button>`

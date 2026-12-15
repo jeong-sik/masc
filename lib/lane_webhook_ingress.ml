@@ -4,7 +4,7 @@ module S = Lane_webhook_ingress_store
 
 type error =
   | Binding_not_found | Authentication_failed | Invalid_payload of string
-  | Delivery_conflict | Service_unavailable
+  | Delivery_conflict | Declaration_changed | Service_unavailable
 type receipt = { event_id : string; acceptance : S.acceptance }
 type http_receipt =
   | Event_retained of receipt
@@ -125,18 +125,19 @@ let accept_http ~config ~installation_id ~binding_id ~headers ~body =
   accept_resolved_http ~allow_challenge:true ~resolve ~after_commit:(offer ~config) ~config
     ~now:(Time_compat.now ()) ~headers ~body
 
-let poke ~config ~installation_id ~binding_id ~can_trigger_keeper ~payload =
+let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_trigger_keeper ~payload =
   let* _ =
     Lane_addon_json.canonical payload
     |> Result.map_error (fun detail -> Invalid_payload detail)
   in
   let resolve () =
     match
-      B.resolve_inbound_authorized ~config ~installation_id ~binding_id
+      B.resolve_inbound_authorized ~config ~installation_id ~binding_id ~expected_source_revision
         ~allow_keeper:can_trigger_keeper
     with
     | Ok (`Authorized inbound) -> Ok inbound
     | Ok `Forbidden -> Error Authentication_failed
+    | Ok `Declaration_changed -> Error Declaration_changed
     | Error err -> Error (binding_error err)
   in
   let* selected = resolve () in

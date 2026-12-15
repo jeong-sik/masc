@@ -119,6 +119,22 @@ const snapshotWithWebhook: PatchbaySnapshot = {
   unresolvedKeepers: [],
 }
 
+// A successful declaration save is followed by a real inventory refresh.
+// Returning the default 404 here tells the rack the installation is gone.
+function savedUdpInventory(revision: string) {
+  return jsonResponse({ complete: true, declarations: [{
+    installation_id: 'webhook', run_id: 'ops', package_id: 'webhook', file_name: 'webhook.toml',
+    source_path: multiPortWebhookDecl.sourcePath, source_revision: revision, enabled: true,
+    operator_authority: true, forbids_binding_sources: true, forbids_binding_records: true,
+    available_outputs: ['udp'], available_actions: [], bindings: [{
+      id: 'udp-in', direction: 'inbound', port: 'udp', identity: { kind: 'installation' },
+      protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/webhook/udp-in',
+      patchbay_jack: 'addon:ops/webhook.out.udp', secret_name: 'udp-in_key',
+      timestamp_tolerance_seconds: null, credential_status: 'ready', can_provision: true,
+    }],
+  }] })
+}
+
 function makeStubTransport(): PatchbayTransport {
   return {
     loadSnapshot: vi.fn(async () => ok(snapshotWithWebhook)),
@@ -339,6 +355,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       ],
     }
 
+    let revision = signalDecl.sourceRevision
     const editCalls: Record<string, unknown>[] = []
     const pokeCalls: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -348,7 +365,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           file_name: 'signal-hub.toml',
           source_path: '/cfg/lane-addons/signal-hub.toml',
           source_text: 'id = "signal-hub"\nrun_id = "ops"\noperator_authority = true\n',
-          source_revision: 'a'.repeat(64),
+          source_revision: revision,
           installation_id: 'signal-hub',
           enabled: true,
           run_id: 'ops',
@@ -438,6 +455,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       expect((view.getByTestId('pb-sig-add-udp') as HTMLButtonElement).disabled).toBe(false)
     })
 
+    // The signal shortcut must also compare the inventory revision, even
+    // if a background read already found a newer document at the same path.
+    revision = 'c'.repeat(64)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-sig-add-udp')) })
+    expect(editCalls).toHaveLength(0)
+    expect(view.container.textContent).toContain('파일이 그사이 바뀌어서 Webhook udp-in')
+    revision = signalDecl.sourceRevision
     // Add UDP Patchbay jack in 1 click.
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-sig-add-udp'))
@@ -587,7 +611,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(choice.example).toBe('apps_script')
   })
 
-  it('runs the full 3-step Wizard inside PatchbayRack: declaration save + key provision + real auto-cable + instant poke + secret wipe', async () => {
+  it.each(['saved', 'rollback', 'deleted'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
     const savedRevisions: string[] = []
     const provisionedBodies: Record<string, unknown>[] = []
     const pokeBodies: Record<string, unknown>[] = []
@@ -595,6 +619,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/webhooks') {
+        if (savedState === 'deleted') return jsonResponse({ complete: true, declarations: [] })
+        return savedUdpInventory(savedState === 'rollback' ? multiPortWebhookDecl.sourceRevision : freshRevision)
+      }
       if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
         return jsonResponse({
           file_name: 'webhook.toml',
@@ -729,6 +757,14 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(savedTomls[0]).toContain('from = "addon:ops/webhook.out.udp"')
     expect(savedTomls[0]).toContain('to = "keeper:maker.in.inbox"')
 
+    if (savedState !== 'saved') {
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-fill-secret')).toBeNull()
+      expect(view.container.textContent).toContain('연결 설정이나 권한이 바뀌었습니다')
+      expect(pokeBodies).toHaveLength(0)
+      return
+    }
+
     // Step 3: Completion banner, safe placeholder default, opt-in secret fill, instant poke, and wipe.
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결 & 저장 완료')
@@ -746,6 +782,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(pokeBodies).toHaveLength(1)
     expect(pokeBodies[0]?.installation_id).toBe('webhook')
     expect(pokeBodies[0]?.binding_id).toBe('udp-in')
+    expect(pokeBodies[0]?.expected_source_revision).toBe(freshRevision)
     expect(view.getByTestId('pb-wiz-poke-receipt').textContent).toContain('poke-wiz-1')
 
     // Inline receipt payload inspection right inside Wizard Step 3.
@@ -767,7 +804,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain(generatedKey)
   })
 
-  it('auto-creates a signal-hub installation from package-catalog when declarations are empty, and handles outbound Discord + key retry honestly', async () => {
+  it.each([200, 409, 413, 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
     const calls: string[] = []
     let keyAttempts = 0
 
@@ -810,6 +847,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         if (keyAttempts === 1) {
           return jsonResponse({ error: 'temporary keystore lock' }, 503)
         }
+        if (retryStatus === 409 || retryStatus === 413) return jsonResponse({ error: 'refused' }, retryStatus)
         return jsonResponse({ state: 'provisioned', installation_id: 'webhook-hub', binding_id: 'alert-discord' })
       }
       return jsonResponse({}, 404)
@@ -821,16 +859,18 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       return { state: 'saved', patchName: 'trigger-flow', patchEnabled: false, fromJack, toJack }
     })
 
-    const view = render(html`
+    const wizard = (id: number, complete: boolean) => html`
       <${PatchbayTriggerWizard}
         declarations=${[]}
         keepers=${['maker']}
         groups=${[{ id: 'ops', name: 'Ops Team' }]}
         onSelectInstallation=${vi.fn()}
-        onRefreshAll=${vi.fn()}
+        inventoryRead=${{ id, complete }}
+        onRefreshAll=${() => 2}
         onWireCable=${onWireCable}
       />
-    `)
+    `
+    const view = render(wizard(0, true))
 
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wiz-choice-wh-discord'))
@@ -864,7 +904,20 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('서명 키 등록이 필요합니다')
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('temporary keystore lock')
 
-    // Retry key registration succeeds cleanly.
+    if (retryStatus === 'removed') {
+      // Neither an older list nor an incomplete response rules out our new binding.
+      view.rerender(wizard(1, true))
+      expect(view.queryByTestId('pb-trigger-wizard-done')).not.toBeNull()
+      view.rerender(wizard(2, false))
+      expect(view.queryByTestId('pb-trigger-wizard-done')).not.toBeNull()
+      view.rerender(wizard(3, true))
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).not.toContain('secret-token')
+      expect(keyAttempts).toBe(1)
+      return
+    }
+
+    // Retry the key once without creating a second cable.
     const retryBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('서명 키 다시 저장'),
     )
@@ -873,6 +926,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       fireEvent.click(retryBtn!)
     })
     expect(keyAttempts).toBe(2)
+    if (retryStatus === 409 || retryStatus === 413) {
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).toContain(retryStatus === 413 ? '키 길이' : '연결 설정이나 권한이 바뀌었습니다')
+      expect(wiredCalls).toHaveLength(1)
+      return
+    }
     expect(view.queryByText('서명 키 다시 저장')).toBeNull()
     expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
@@ -1769,6 +1828,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/webhooks') return savedUdpInventory(freshRevision)
       if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
         return jsonResponse({
           file_name: 'webhook.toml',
@@ -2511,7 +2571,23 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(driftDrawer.queryByTestId('pb-log-load-more')).toBeNull()
   })
 
-  it('keeps CREATE_NEW_INSTALLATION and reconcile notice when selected installation disappears while another exists', async () => {
+  it.each(['sourcePath', 'sourceRevision'])('resets transient wizard input after the selected %s changes under the same installation', async field => {
+    const wizard = (decl: WebhookDeclarationInventory) => html`
+      <${PatchbayTriggerWizard} declarations=${[decl]} preferredInstallationId="webhook" initialChoiceId="wh-github"
+        keepers=${[]} groups=${[]} loading=${false} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />`
+    const view = render(wizard(multiPortWebhookDecl))
+    const secret = () => view.getByTestId('pb-wiz-secret') as HTMLInputElement
+    fireEvent.input(secret(), { target: { value: 'private-wizard-key' } })
+    view.rerender(wizard({ ...multiPortWebhookDecl }))
+    expect(secret().value).toBe('private-wizard-key')
+    view.rerender(wizard({ ...multiPortWebhookDecl, [field]: 'changed' }))
+    await vi.waitFor(() => expect(view.getByTestId('pb-wiz-search')).toBeTruthy())
+    expect(view.container.textContent).toContain('선택한 모듈이 바뀌어')
+    fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github'))
+    expect(secret().value).not.toBe('private-wizard-key')
+  })
+
+  it.each([true, false])('reconciles a missing selected installation only after an authoritative list (complete=%s)', async complete => {
     const secondDecl: WebhookDeclarationInventory = {
       ...multiPortWebhookDecl,
       installationId: 'webhook-secondary',
@@ -2536,22 +2612,33 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Initially picked multiPortWebhookDecl ("webhook").
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/webhook.out.github_event')
 
+    fireEvent.input(view.getByTestId('pb-wiz-secret'), { target: { value: 'private-removed-secret' } })
     // Remove "webhook" while "webhook-secondary" remains -> must stay on fresh module creation with notice, never silently jump to webhook-secondary.
-    view.rerender(html`
+    const refreshed = (loading: boolean) => html`
       <${PatchbayTriggerWizard}
         declarations=${[secondDecl]}
-        loading=${false}
+        loading=${loading}
+        inventoryRead=${{ id: 2, complete }}
         keepers=${['maker']}
         groups=${[]}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
-    `)
+    `
+    view.rerender(refreshed(true))
+    expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).toBe('private-removed-secret')
+    view.rerender(refreshed(false))
+    if (!complete) {
+      expect(view.queryByTestId('pb-trigger-wizard-step2')).toBeNull()
+      expect(view.container.textContent).toContain('목록을 일부만')
+      return
+    }
     await vi.waitFor(() => {
       expect(view.container.textContent).toContain('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     })
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
     expect(view.getByTestId('pb-wiz-route-preview').textContent).not.toContain('webhook-secondary')
+    expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).not.toBe('private-removed-secret')
   })
 
   it.each([
@@ -2674,7 +2761,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const drawer = (ids: string[]) => html`
       <${PatchbayWebhooksDrawer}
         open=${true} initialTab="wizard" keepers=${['review.in.ops']} loading=${false} error=${null}
-        declarations=${[{ ...multiPortWebhookDecl, bindings: ids.map(git) }]}
+        declarations=${[{ ...multiPortWebhookDecl, sourceRevision: (ids.length > 1 ? 'b' : 'a').repeat(64), bindings: ids.map(git) }]}
         selectedInstallationId="webhook" onSelectInstallation=${vi.fn()} onClose=${vi.fn()} onRefreshAll=${vi.fn()}
         onWireCable=${async (fromJack: string, toJack: string) => ({ state: 'draft_added', patchName: 'demo', fromJack, toJack })}
       />
@@ -2987,7 +3074,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-quick-wh-github').textContent).toContain('@bob')
   })
 
-  it('supports 1-click quick connect on Step 1 with preferredKeeper, inline secret replace, and inline patch activation', async () => {
+  it.each(['success', 'first', 'activate', 'replace', 'signal', 'too-large', 'correct-key'])('checks the selected declaration through the wizard (%s)', async conflict => {
     const provisionedKeys: string[] = []
     const submittedPorts: string[] = []
     const baseDoc = {
@@ -3006,7 +3093,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) {
-        return jsonResponse(baseDoc)
+        return jsonResponse(submittedPorts.length
+          ? { ...baseDoc, source_revision: conflict === 'activate' ? 'rev-3' : 'rev-2' } : baseDoc)
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         const { change } = JSON.parse(String(init?.body))
@@ -3027,6 +3115,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           binding_id: string
         }
         provisionedKeys.push(`${body.expected_source_revision}:${body.key}`)
+        if (conflict === 'too-large' || (conflict === 'correct-key' && provisionedKeys.length === 2)) {
+          return jsonResponse({ error: 'too large' }, 413)
+        }
+        if (conflict === 'first' || conflict === 'signal' || (conflict === 'replace' && provisionedKeys.length > 1)) {
+          return jsonResponse({ error: 'webhook declaration changed' }, 409)
+        }
         return jsonResponse({
           state: 'provisioned',
           installation_id: body.installation_id,
@@ -3037,6 +3131,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }) as typeof fetch
 
     const wired: Array<{ fromJack: string; toJack: string }> = []
+    const onRefresh = vi.fn()
+    const onSignalConfigured = vi.fn()
     const onActivatePatch = vi.fn(async () => ({ ok: true as const, patchName: 'ops-flow', patchEnabled: true }))
     const view = render(html`
       <${PatchbayTriggerWizard}
@@ -3048,7 +3144,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         groups=${[]}
         activePatchName="ops-flow"
         onSelectInstallation=${vi.fn()}
-        onRefreshAll=${vi.fn()}
+        onRefreshAll=${onRefresh} onSignalConfigured=${onSignalConfigured}
         onWireCable=${async (fromJack: string, toJack: string) => {
           wired.push({ fromJack, toJack })
           return { state: 'saved', patchName: 'ops-flow', patchEnabled: false, fromJack, toJack }
@@ -3067,7 +3163,19 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(quickBtn.textContent).toContain('@bob')
 
     // Click 1 inside wizard -> skips Step 2 and finishes in Step 3 wired directly to @bob.
-    await act(async () => { fireEvent.click(quickBtn) })
+    if (conflict === 'signal') {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+      await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    } else await act(async () => { fireEvent.click(quickBtn) })
+    if (conflict === 'first' || conflict === 'signal' || conflict === 'too-large') {
+      expect(provisionedKeys).toHaveLength(1)
+      expect(onRefresh).toHaveBeenCalledTimes(1)
+      expect(wired).toHaveLength(0)
+      expect(onSignalConfigured).not.toHaveBeenCalled()
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).toContain(conflict === 'too-large' ? '키 길이' : '연결 설정이나 권한이 바뀌었습니다')
+      return
+    }
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     // The existing GitHub output belongs to another binding. Both the
     // edited declaration and the new cable must use the same free port.
@@ -3080,6 +3188,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Wire banner offers 1-click patch activation because patchEnabled was false.
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-activate-patch')) })
+    if (conflict === 'activate') {
+      expect(onActivatePatch).not.toHaveBeenCalled()
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      return
+    }
     expect(onActivatePatch).toHaveBeenCalledTimes(1)
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('ok')
 
@@ -3091,6 +3204,17 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
     expect(provisionedKeys).toHaveLength(2)
     expect(provisionedKeys[1]).toBe('rev-2:gh_vendor_secret_123456')
+    if (conflict === 'replace') {
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).not.toContain('gh_vendor_secret_123456')
+    } else if (conflict === 'correct-key') {
+      expect(view.container.textContent).toContain('키 길이')
+      fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'new-corrected-key' } })
+      await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
+      expect(provisionedKeys[2]).toBe('rev-2:new-corrected-key')
+      expect(view.container.textContent).not.toContain('키 길이')
+      expect(wired).toHaveLength(1)
+    }
   })
 
   it('ends a quick Apps Script connection with code to paste, holding the new token only when asked', async () => {

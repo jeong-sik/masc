@@ -258,7 +258,10 @@ let rest runtime_id =
     ~source:Provider_quota_refused ~resets_at:(Unix.gettimeofday () +. rest_s)
 ;;
 
-let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_keepers_move () =
+(* The fiber the server runs, on a fresh runtime with one running operator
+   Keeper, [alpha], on the default assignment. [before_install] runs before
+   the fiber reads its first list. *)
+let with_fiber ?(before_install = fun () -> ()) f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -296,15 +299,17 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
           | (Some _ | None), (Some _ | None) -> ())
         ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
+        before_install ();
+        let told = Eio.Stream.create max_int in
         Eio.Switch.run @@ fun sw ->
-        Server_provider_rest_broadcast.install ~sw ~clock ~config;
-        let expect_notice label =
-          match
-            Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take notices))
-          with
-          | Ok () -> ()
-          | Error `Timeout -> failf "%s: no alerts notice" label
+        Server_provider_rest_broadcast.install ~sw ~clock ~config
+          ~tell_operator:(Eio.Stream.add told);
+        let take label stream ~what =
+          match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take stream)) with
+          | Ok value -> value
+          | Error `Timeout -> failf "%s: no %s" label what
         in
+        let expect_notice label = take label notices ~what:"alerts notice" in
         let expect_quiet label =
           match
             Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take notices))
@@ -312,26 +317,66 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
           | Ok () -> failf "%s: an alerts notice" label
           | Error `Timeout -> ()
         in
-        let walks = list (triple string string (list string)) in
-        rest own_id;
-        expect_quiet "the spare candidate can still be called";
-        check walks "nothing to tell while the spare answers" []
-          (assignments_with_nothing_to_call ~config);
-        rest spare_id;
-        expect_notice "every candidate rests";
-        check walks "the assignment the Keeper walks, released first by its own candidate"
-          [ own_id, own_id, [ "alpha" ] ]
-          (assignments_with_nothing_to_call ~config);
-        Runtime_candidate_backpressure.notify_rest_recorded ();
-        expect_quiet "the same list read again";
-        (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:elsewhere_id () with
-         | Ok (_ : Runtime.config_commit_receipt) -> ()
-         | Error detail -> failf "moving the default: %s" detail);
-        expect_notice "the commit that moves the Keeper";
-        check bool "the old assignment still rests" true
-          (Runtime_quota_window.is_exhausted ~scope:(scope_of own_id) ~now:(Unix.gettimeofday ()));
-        check walks "the Keeper's new walk can be called" []
-          (assignments_with_nothing_to_call ~config)))
+        let expect_told label = take label told ~what:"desktop notice" in
+        f ~config ~path ~expect_notice ~expect_quiet ~expect_told ~told))
+;;
+
+(* What the operator's desktop is told, without the release, which two rests
+   written a moment apart can order either way. *)
+let alert_name = function
+  | Server_runtime_alerts.Account_needs_person { scope_id; cause } ->
+    Printf.sprintf "account %s %s" scope_id (cause_name cause)
+  | No_callable_candidate
+      { assignment_id; keepers; release_at = (_ : float); release_runtime_id = (_ : string) } ->
+    Printf.sprintf "assignment %s [%s]" assignment_id (String.concat "," keepers)
+;;
+
+let change_name = function
+  | Server_runtime_alerts.Open_at_start alerts ->
+    "open at start: " ^ String.concat "; " (List.map alert_name alerts)
+  | Raised alert -> "raised: " ^ alert_name alert
+  | Cleared alert -> "cleared: " ^ alert_name alert
+;;
+
+let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_keepers_move () =
+  with_fiber @@ fun ~config ~path ~expect_notice ~expect_quiet ~expect_told ~told ->
+  let walks = list (triple string string (list string)) in
+  rest own_id;
+  expect_quiet "the spare candidate can still be called";
+  check walks "nothing to tell while the spare answers" []
+    (assignments_with_nothing_to_call ~config);
+  rest spare_id;
+  expect_notice "every candidate rests";
+  check walks "the assignment the Keeper walks, released first by its own candidate"
+    [ own_id, own_id, [ "alpha" ] ]
+    (assignments_with_nothing_to_call ~config);
+  check string "the operator is told" ("raised: assignment " ^ own_id ^ " [alpha]")
+    (change_name (expect_told "every candidate rests"));
+  Runtime_candidate_backpressure.notify_rest_recorded ();
+  expect_quiet "the same list read again";
+  (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:elsewhere_id () with
+   | Ok (_ : Runtime.config_commit_receipt) -> ()
+   | Error detail -> failf "moving the default: %s" detail);
+  expect_notice "the commit that moves the Keeper";
+  check string "the operator is told it cleared" ("cleared: assignment " ^ own_id ^ " [alpha]")
+    (change_name (expect_told "the commit that moves the Keeper"));
+  check bool "the old assignment still rests" true
+    (Runtime_quota_window.is_exhausted ~scope:(scope_of own_id) ~now:(Unix.gettimeofday ()));
+  check walks "the Keeper's new walk can be called" []
+    (assignments_with_nothing_to_call ~config);
+  check int "nothing else is told" 0 (Eio.Stream.length told)
+;;
+
+(* A server that starts while a walk already rests tells it once, together,
+   and a start tells nothing as cleared. *)
+let test_the_first_read_since_start_tells_what_already_holds_once () =
+  with_fiber ~before_install:(fun () -> rest own_id; rest spare_id)
+  @@ fun ~config:_ ~path:_ ~expect_notice:_ ~expect_quiet ~expect_told ~told ->
+  check string "what held at the start" ("open at start: assignment " ^ own_id ^ " [alpha]")
+    (change_name (expect_told "the start"));
+  Runtime_candidate_backpressure.notify_rest_recorded ();
+  expect_quiet "the same list read again";
+  check int "nothing else is told" 0 (Eio.Stream.length told)
 ;;
 
 let () =
@@ -356,6 +401,8 @@ let () =
             "an assignment alerts while nothing can be called and stops when its Keepers move"
             `Quick
             test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_keepers_move
+        ; test_case "the first read since the start tells what already holds, once" `Quick
+            test_the_first_read_since_start_tells_what_already_holds_once
         ] )
     ]
 ;;

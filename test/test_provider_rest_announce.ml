@@ -123,7 +123,7 @@ let test_moved_rests_announce_their_keepers () =
         ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
         Eio.Switch.run @@ fun sw ->
-        Server_provider_rest_broadcast.install ~sw ~clock ~config;
+        Server_provider_rest_broadcast.install ~sw ~clock ~config ~tell_operator:ignore;
         let expect_row label =
           match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
           | Ok name -> check string label "alpha" name

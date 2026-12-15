@@ -492,7 +492,8 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   in
   let config = Mcp_server.workspace_config state in
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
-  Server_provider_rest_broadcast.install ~sw ~clock ~config;
+  Server_provider_rest_broadcast.install ~sw ~clock ~config
+    ~tell_operator:Server_runtime_alerts.tell_operator;
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
   Runtime_metrics_history.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;

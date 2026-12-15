@@ -150,8 +150,9 @@ def pages(path):
     return CLIENT.pages(path)
 
 
-def scope_snapshot(repo, selected, head):
-    return STACKS.snapshot(repo, selected, head, get=read)
+def scope_snapshot(repo, selected, head, *, armed=None):
+    return STACKS.snapshot(repo, selected, head, get=read, armed=armed,
+                           opened=lambda: open_pulls(repo))
 
 
 def stable_reads(action):
@@ -180,14 +181,17 @@ def pull(repo, number):
 
 
 def top_pull(repo, number):
+    return select_top(repo, number)[0]
+
+
+def select_top(repo, number):
     seed = pull(repo, number)
-    stack = seed.get('stack')
+    stack, live, opened = STACKS.membership(repo, seed, get=read, opened=lambda: open_pulls(repo))
     if stack is None:
-        return seed
-    live = read(f'repos/{repo}/stacks/{stack["number"]}')
+        return seed, None
     # Include a closed, unmerged top as a blocker. Never silently merge just
     # the lower open portion of a stack whose top was closed.
-    for member in reversed(live['pull_requests']):
+    for position, member in enumerate(reversed(live['pull_requests'])):
         # The listing dates each merged layer, so only a layer it does not
         # call merged is read. Reading every layer cost one request per layer
         # in every run that woke for a stack that had already landed: 86 for
@@ -196,7 +200,13 @@ def top_pull(repo, number):
             continue
         current = pull(repo, member['number'])
         if current['merged'] is not True:
-            return current
+            expected = dict(stack, position=stack['size'] - position)
+            if (not STACKS.same_pull(current, member) or
+                    current.get('stack') not in (None, expected)):
+                raise Hold('top pull request changed while reading stack')
+            # A closed trigger had no open-list row. Read the top in full
+            # in that case, otherwise reuse this validated listing once.
+            return dict(current, stack=expected), live if opened else None
     raise Hold('the stack has already merged')
 
 
@@ -241,45 +251,45 @@ def reservation_reads(repo, number, seen):
     """
     current = pull(repo, number)
     seen[number] = current
-    stack = current.get('stack')
+
+    stack, live, opened = STACKS.membership(repo, current, get=read, armed=seen,
+                                             opened=lambda: open_pulls(repo))
     if stack is not None:
-        live = read(f'repos/{repo}/stacks/{stack["number"]}')
+        # A closed event can still name a stack with open reservations.
         members = {member['number'] for member in live['pull_requests']}
-        # One walk of the open list carries each member's state and
-        # reservation, so the cost does not grow with the number of layers.
-        # `disable_reservation` acts only on an open pull request, so a
-        # merged or closed layer that the list omits needs no read at all.
-        opened = pages(f'repos/{repo}/pulls?state=open&per_page=100')
-        return None, [row for row in opened if row['number'] in members]
+        rows = opened.values() if opened else open_pulls(repo)
+        return None, [seen.get(row['number'], row) for row in rows if row['number'] in members]
     if (current['state'] != 'open' or current['draft'] is not False or
             current['base']['ref'] != 'main' or current['head']['ref'].startswith('release/')):
-        return None, [current]
+        return None, [seen[number]]
     require_server_reviews(repo)
     selected, _, head = REVIEWS.pr_identity(current)
-    before = scope_snapshot(repo, selected, head)
+    before = scope_snapshot(repo, selected, head, armed=seen)
     if before['stack'] is not None or before['scope'][0]['identity']['base']['ref'] != 'main':
         raise Hold('merge scope changed before enabling auto-merge')
-    if scope_snapshot(repo, selected, head) != before:
-        raise Hold('PR identity changed before enabling auto-merge')
     # The token that arms a reservation can also land workflow files (#55517),
     # so GitHub's refusal of the arming is not counted on. Never arm such a
     # pull request, and drop a reservation made earlier; `prepare` then names
     # the file for the human merge path.
     if workflow_files(repo, selected):
-        return None, [current]
+        return None, [seen[number]]
     # A reservation lets GitHub merge on the required checks alone, and a
     # skipped type-check satisfies them. Do not make one, and drop one made
     # earlier, unless the type-check lets this scope merge now; `prepare`
     # then reports why.
     if type_check_hold(repo, head, current['base']['ref']) is not None:
-        return None, [current]
+        return None, [seen[number]]
     # GitHub's branch ruleset enforces the approval count, not open change
     # requests. Do not arm, and drop any earlier reservation, while any
     # account's latest formal review is CHANGES_REQUESTED or ambiguous;
     # `prepare` then emits the hold reason.
     if open_change_request_hold(repo, current) is not None:
-        return None, [current]
-    return (current, selected, head), []
+        return None, [seen[number]]
+    # A new layer does not change the bottom head. Recheck membership
+    # after the file, type-check and review reads, immediately before arming.
+    if scope_snapshot(repo, selected, head, armed=seen) != before:
+        raise Hold('PR identity changed before enabling auto-merge')
+    return (seen[number], selected, head), []
 
 
 def auto_merge_default(repo, number, arm=True):
@@ -340,7 +350,28 @@ def auto_merge_default(repo, number, arm=True):
         attempt = subprocess.run(['gh', 'pr', 'merge', str(selected), '--repo', repo,
                                   '--auto', '--squash', '--match-head-commit', head],
                                  capture_output=True, text=True, check=False)
+    return confirm_reservation(repo, current, attempt)
+
+
+def confirm_reservation(repo, current, attempt):
+    """A matching head does not prevent a new layer during arming."""
+    selected = current['number']
     after = pull(repo, selected)
+    if not after['merged'] and after.get('auto_merge') is not None:
+        try:
+            rows = stable_reads(lambda: open_pulls(repo))
+            if not any(row['number'] == selected and row.get('auto_merge') is not None
+                       for row in rows):
+                # The reservation may have landed or been cancelled while
+                # the open list was being read. Only the PR tells which.
+                after = pull(repo, selected)
+            if not after['merged'] and after.get('auto_merge') is not None:
+                stack, _, _ = STACKS.membership(repo, after, get=read, opened=lambda: rows)
+                if stack is not None or not STACKS.same_pull(current, after):
+                    raise Hold('PR identity changed while enabling auto-merge')
+        except (ValueError, KeyError, TypeError, OSError):
+            disable_reservation(repo, after)
+            raise
     if after['merged'] is True:
         return {'status': 'merged', 'pr': selected, 'merge_commit_sha': after['merge_commit_sha']}
     if after.get('auto_merge') is None:
@@ -419,14 +450,20 @@ def layers_outside(repo, top, lower):
 
 def prepare_reads(repo, number):
     require_server_reviews(repo)
-    top = top_pull(repo, number)
+    top, live = select_top(repo, number)
     selected, _, head = REVIEWS.pr_identity(top)
     if top['state'] != 'open' or top['draft'] is not False or top['merged'] is not False:
         raise Hold(f'#{selected} is not open and ready')
     # The rows are the scope's own read of each member, so review evidence
     # needs no second read of a layer; the closing snapshot below still
     # refuses a head that moved in between.
-    before, rows = STACKS.read_scope(repo, selected, head, get=read)
+    if live is None:
+        before, rows = STACKS.read_scope(repo, selected, head, get=read,
+                                         opened=lambda: open_pulls(repo))
+    else:
+        before, rows = STACKS.freeze_scope(top, top['stack'], live)
+    if top.get('stack') != before['stack'] or number not in before['members']:
+        raise Hold('stack membership changed while selecting the top')
     selected_identity = next(member['identity'] for member in before['scope']
                              if member['number'] == selected)
     destination = (before['stack']['base']['ref'] if before['stack'] else

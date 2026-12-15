@@ -32,12 +32,16 @@ layer by layer.
 
 ```bash
 gh api repos/OWNER/REPO/pulls/NUMBER \
-  --jq '{number, state, draft, head: .head.sha, base: .base, stack}'
-# If stack is present, use stack.number (not stack.id):
+  --jq '{number, state, draft, head: [.head.ref, .head.sha], base: [.base.ref, .base.sha], stack}'
+# A detail response can omit stack even for a member. Find the exact PR
+# number in the open list and compare both refs and SHAs with the detail.
+gh api --paginate 'repos/OWNER/REPO/pulls?state=open&per_page=100' \
+  --jq '.[] | select(.number == NUMBER) | {number, head: [.head.ref, .head.sha], base: [.base.ref, .base.sha], stack}'
+# For a listed stack use stack.number (not stack.id):
 gh api repos/OWNER/REPO/stacks/STACK_NUMBER
 ```
 
-The PR's `stack` reports membership, position, size and stack base. The
+The list row's `stack` reports membership, position, size and stack base. The
 [Stacks endpoint](https://docs.github.com/en/rest/pulls/stacks) returns ordered
 `pull_requests`.
 

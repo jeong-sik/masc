@@ -73,6 +73,8 @@ class FakeGitHub:
         # task-4046: the freeze skip leaves its reason as a pull request comment.
         self.comments = []
         self.list_page_size = 100
+        self.omit_detail_stack = False
+        self.open_rows = None
         self.merge_returncode = 0
         self.hook = lambda path, count: None
         self.rules = [{'type': 'pull_request', 'parameters': {
@@ -151,6 +153,8 @@ class FakeGitHub:
             assert query['state'] == 'open' and query['per_page'] == '100', path
             page = int(query.get('page', '1'))
             opened = [row for _, row in sorted(self.pulls.items()) if row['state'] == 'open']
+            if self.open_rows is not None:
+                opened = self.open_rows
             value = opened[(page - 1) * self.list_page_size:page * self.list_page_size]
             if page * self.list_page_size < len(opened):
                 link = ('\nLink: <https://api.github.com/' + PREFIX + '/pulls?state=open'
@@ -160,6 +164,8 @@ class FakeGitHub:
             number = int(suffix[0])
             if len(suffix) == 1:
                 value = self.pulls[number]
+                if self.omit_detail_stack:
+                    value = {key: item for key, item in value.items() if key != 'stack'}
             else:
                 assert suffix[1] == 'reviews?per_page=100', path
                 value = self.reviews[number]
@@ -198,6 +204,197 @@ class FakeGitHub:
 
     def __exit__(self, *args):
         return self.patches.__exit__(*args)
+
+
+class NativeStackDiscovery(unittest.TestCase):
+    """Individual REST answers omitted stack on both layers of #59839."""
+
+    def test_both_entry_points_select_the_whole_stack_across_pages(self):
+        for start in (101, 102):
+            with self.subTest(start=start), FakeGitHub(['open', 'open']) as github:
+                github.omit_detail_stack = True
+                github.list_page_size = 1
+                selected, head, scope = MERGE.prepare(REPO, start)
+                self.assertEqual((selected, head), (102, sha(102)))
+                self.assertEqual(scope['stack']['number'], 900)
+                self.assertEqual(scope['members'], [101, 102])
+                with self.assertRaisesRegex(ValueError, 'not the top'):
+                    MERGE.scope_snapshot(REPO, 101, sha(101))
+
+    def test_a_native_bottom_never_gets_an_individual_reservation(self):
+        with FakeGitHub(['open', 'open']) as github:
+            github.omit_detail_stack = True
+            github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+            self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+            self.assertEqual(github.mutations, [
+                ['gh', 'pr', 'merge', '101', '--repo', REPO, '--disable-auto']])
+
+    def test_recovered_scope_keeps_the_review_and_type_check_gates(self):
+        for issue in ('review', 'type-check', 'draft'):
+            with self.subTest(issue=issue), FakeGitHub(['open', 'open']) as github:
+                github.omit_detail_stack = True
+                if issue == 'review':
+                    github.reviews[102] = []
+                elif issue == 'type-check':
+                    github.type_checks[sha(102)] = [type_check(1, sha(102), 'failure')]
+                else:
+                    github.pulls[102]['draft'] = True
+                    github.stack['pull_requests'][1]['draft'] = True
+                with self.assertRaises(MERGE.Hold):
+                    MERGE.prepare(REPO, 101)
+                self.assertEqual(github.mutations, [])
+
+    def test_stale_or_ambiguous_list_never_falls_back_to_solo(self):
+        for issue in ('missing', 'duplicate', 'head', 'base', 'other layer', 'position', 'stack id'):
+            with self.subTest(issue=issue), FakeGitHub(['open', 'open']) as github:
+                github.omit_detail_stack = True
+                rows = json.loads(json.dumps(list(github.pulls.values())))
+                if issue == 'missing':
+                    rows.pop(0)
+                elif issue == 'duplicate':
+                    rows.append(rows[0])
+                elif issue in ('head', 'base'):
+                    rows[0][issue]['sha'] = sha(8)
+                elif issue == 'other layer':
+                    rows[1]['head']['sha'] = sha(8)
+                elif issue == 'position':
+                    rows[0]['stack']['position'] = 2
+                else:
+                    rows[0]['stack']['id'] = 42
+                github.open_rows = rows
+                with self.assertRaises(ValueError):
+                    MERGE.prepare(REPO, 101)
+                with self.assertRaises(ValueError):
+                    MERGE.auto_merge_default(REPO, 101)
+                self.assertEqual(github.mutations, [])
+
+    def test_a_stack_formed_during_review_prevents_standalone_arming(self):
+        with FakeGitHub() as github:
+            github.omit_detail_stack = True
+
+            def attach(path, count):
+                if path.endswith('/101/reviews?per_page=100'):
+                    native = FakeGitHub(['open', 'open'])
+                    github.stack, github.pulls = native.stack, native.pulls
+
+            github.hook = attach
+            with self.assertRaises(ValueError):
+                MERGE.auto_merge_default(REPO, 101)
+            self.assertEqual(github.mutations, [])
+
+    def test_after_arming_a_late_native_stack_loses_the_reservation(self):
+        with FakeGitHub() as github:
+            github.omit_detail_stack = True
+
+            def attach(path, count):
+                if path == PREFIX + '/pulls/101' and github.mutations:
+                    native = FakeGitHub(['open', 'open'])
+                    native.pulls[101]['auto_merge'] = github.pulls[101]['auto_merge']
+                    github.stack, github.pulls = native.stack, native.pulls
+
+            github.hook = attach
+            with self.assertRaises(ValueError):
+                MERGE.auto_merge_default(REPO, 101)
+            self.assertEqual(len(github.mutations), 2)
+            self.assertIn('--disable-auto', github.mutations[-1])
+            self.assertIsNone(github.pulls[101]['auto_merge'])
+
+    def test_an_upper_listing_can_contradict_an_apparently_standalone_bottom(self):
+        with FakeGitHub(['open', 'open']) as github:
+            github.omit_detail_stack = True
+            del github.pulls[101]['stack']
+            with self.assertRaises(ValueError):
+                MERGE.auto_merge_default(REPO, 101)
+            self.assertIn(PREFIX + '/stacks/900', github.counts)
+            self.assertEqual(github.mutations, [])
+
+    def test_a_separate_stack_based_on_a_branch_does_not_make_it_a_member(self):
+        with FakeGitHub(['open', 'open']) as github:
+            github.omit_detail_stack = True
+            del github.pulls[101]['stack']
+            github.pulls[102]['stack'].update(position=1, size=1)
+            github.stack['pull_requests'].pop(0)
+            github.stack['base']['ref'] = 'layer-101'
+            github.pulls[102]['stack']['base']['ref'] = 'layer-101'
+            selected, _, scope = MERGE.prepare(REPO, 101)
+            self.assertEqual((selected, scope['stack']), (101, None))
+
+    def test_disarm_observed_reservations_even_if_the_stack_changed(self):
+        for issue in ('upper changed', 'detail moved', 'reservation missing in list'):
+            with self.subTest(issue=issue), FakeGitHub(['open', 'open']) as github:
+                github.omit_detail_stack = True
+                github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+                if issue == 'detail moved':
+                    def move(path, count):
+                        if path.startswith(PREFIX + '/pulls?'):
+                            github.pulls[102]['head']['sha'] = sha(999)
+                    github.hook = move
+                    with self.assertRaises(ValueError):
+                        MERGE.auto_merge_default(REPO, 102)
+                elif issue == 'upper changed':
+                    github.stack['pull_requests'][1]['head']['sha'] = sha(999)
+                    with self.assertRaises(ValueError):
+                        MERGE.auto_merge_default(REPO, 102)
+                else:
+                    github.open_rows = [dict(row, auto_merge=None) for row in github.pulls.values()]
+                    self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+                self.assertEqual(github.mutations, [
+                    ['gh', 'pr', 'merge', '101', '--repo', REPO, '--disable-auto']])
+
+    def test_merged_or_cancelled_between_arming_and_list_readback(self):
+        for merged in (True, False):
+            with self.subTest(merged=merged), FakeGitHub() as github:
+                def settle(path, count):
+                    if path.startswith(PREFIX + '/pulls?') and github.mutations:
+                        github.pulls[101].update(auto_merge=None, merged=merged,
+                                                state='closed' if merged else 'open',
+                                                merge_commit_sha=sha(999) if merged else None)
+
+                github.hook = settle
+                if merged:
+                    result = MERGE.auto_merge_default(REPO, 101)
+                    self.assertEqual(result['merge_commit_sha'], sha(999))
+                else:
+                    with self.assertRaises(ValueError):
+                        MERGE.auto_merge_default(REPO, 101)
+                self.assertEqual(len(github.mutations), 1)
+
+    def test_disarm_if_the_list_first_shows_a_reservation(self):
+        for when in ('draft', 'blocked', 'new stack', 'missing lower metadata'):
+            native = when == 'missing lower metadata'
+            with self.subTest(when=when), FakeGitHub(['open', 'open'] if native else None) as github:
+                github.omit_detail_stack = True
+                if when == 'draft':
+                    github.pulls[101]['draft'] = True
+                if when == 'blocked':
+                    github.reviews[101] = [review(1, state='CHANGES_REQUESTED')]
+                if native:
+                    del github.pulls[101]['stack']
+
+                def reserve(path, count):
+                    if when == 'new stack':
+                        if not path.endswith('/101/reviews?per_page=100'):
+                            return
+                        other = FakeGitHub(['open', 'open'])
+                        github.stack, github.pulls = other.stack, other.pulls
+                    elif not path.startswith(PREFIX + '/pulls?'):
+                        return
+                    github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+
+                github.hook = reserve
+                if native or when == 'new stack':
+                    with self.assertRaises(ValueError):
+                        MERGE.auto_merge_default(REPO, 102 if native else 101)
+                else:
+                    self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+                self.assertEqual(github.mutations, [
+                    ['gh', 'pr', 'merge', '101', '--repo', REPO, '--disable-auto']])
+
+    def test_a_matching_standalone_row_needs_no_stack_field(self):
+        with FakeGitHub() as github:
+            del github.pulls[101]['stack']
+            selected, _, scope = MERGE.prepare(REPO, 101)
+            self.assertEqual((selected, scope['stack']), (101, None))
 
 
 class AutomaticMergeAdmission(unittest.TestCase):
@@ -262,7 +459,12 @@ class AutomaticMergeAdmission(unittest.TestCase):
     def test_a_layer_that_merged_after_the_listing_is_passed_over(self):
         with FakeGitHub(['open', 'open']) as github:
             assert github.stack is not None
-            github.pulls[102].update(state='closed', merged=True)
+            # The layer merges after both open and stack listings, just
+            # before its individual read.
+            def merge_top(path, count):
+                if path == PREFIX + '/pulls/102':
+                    github.pulls[102].update(state='closed', merged=True)
+            github.hook = merge_top
             top = MERGE.top_pull(REPO, 101)
         self.assertEqual(top['number'], 101)
 
@@ -273,6 +475,9 @@ class AutomaticMergeAdmission(unittest.TestCase):
         lower = {path: count for path, count in github.counts.items()
                  if path in {PREFIX + f'/pulls/{number}' for number in (101, 102, 103)}}
         self.assertEqual(lower, {})
+        # One discovery and one fresh snapshot after all review reads.
+        self.assertEqual(github.counts[PREFIX + '/stacks/900'], 2)
+        self.assertEqual(github.counts[PREFIX + '/pulls?state=open&per_page=100'], 2)
         # Each unmerged layer's reviews: once for evidence, once to see that
         # they did not change during admission. A merged layer has none read.
         self.assertEqual({number: github.counts.get(PREFIX + f'/pulls/{number}/reviews?per_page=100', 0)
@@ -281,6 +486,7 @@ class AutomaticMergeAdmission(unittest.TestCase):
     def test_a_lower_layer_is_judged_at_the_head_the_listing_gives(self):
         with FakeGitHub(['open', 'open']) as github:
             assert github.stack is not None
+            github.pulls[101]['head']['sha'] = sha(9001)
             github.stack['pull_requests'][0]['head']['sha'] = sha(9001)
             with self.assertRaisesRegex(MERGE.Hold, '#101 has 0/1 current-head account approvals'):
                 MERGE.prepare(REPO, 102)
@@ -288,6 +494,7 @@ class AutomaticMergeAdmission(unittest.TestCase):
     def test_a_draft_lower_layer_in_the_listing_holds_the_stack(self):
         with FakeGitHub(['open', 'open']) as github:
             assert github.stack is not None
+            github.pulls[101]['draft'] = True
             github.stack['pull_requests'][0]['draft'] = True
             with self.assertRaisesRegex(MERGE.Hold, '#101 is not open and ready'):
                 MERGE.prepare(REPO, 102)
@@ -312,7 +519,7 @@ class AutomaticMergeAdmission(unittest.TestCase):
         for changed in ('head', 'membership', 'review'):
             with self.subTest(changed=changed), FakeGitHub(['open', 'open']) as github:
                 def change(path, count):
-                    if changed == 'membership' and path == PREFIX + '/stacks/900' and count == 3:
+                    if changed == 'membership' and path == PREFIX + '/stacks/900' and count == 2:
                         assert github.stack is not None
                         github.stack['pull_requests'].append(
                             {'number': 103, 'state': 'open', 'head': {'sha': sha(103)}})

@@ -749,7 +749,8 @@ line. On restart the block counts from the programme's last song.
 A presenter's programme reads from the same list once nobody but the station
 has aired anything for `reading_after_silence_seconds` (under `[station]`,
 default 300), counted from the start of the slot. It does not start a piece
-while a listener's request waits or a panel question is open. Calls to the
+while a listener's request waits, a panel question is open or the station is
+waiting for the presenter to respond to a guest. Calls to the
 presenter and standby offers go out as for station clips; the block's song
 sends no script or break cue. When the presenter's next item is queued, the
 piece on air finishes first. A line or approved script in the presenter's

@@ -2932,7 +2932,7 @@ class AirEngine:
         stop_grace = self._stop_grace(stopped, st, now)
         started_fill = False
         notice_wait = False
-        books = self._reading_books(ch, st, show, slot_start, now)
+        books = self._reading_books(ch, st, show, slot_start, key, now)
         if (books and not has_queued and cur is None and not stop_grace and not has_open_panel
                 and not self._timed_spot_due(ch, st, now, slot_end, key)):
             cur = (self._start_song_break(ch, st, now, key, slot_end, books)
@@ -3297,7 +3297,7 @@ class AirEngine:
     # ---- Readings (RFC #59600) ----
 
     def _reading_books(self, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, slot_start: int,
-                       now: float) -> tuple[Book, ...]:
+                       key: str, now: float) -> tuple[Book, ...]:
         """The books the station reads now. None leaves the slot to station clips.
 
         A reading programme reads throughout. A presenter's programme reads once
@@ -3310,7 +3310,8 @@ class AirEngine:
             return self.readings.books
         last = self.store.last_presenter_output(ch.id, slot_start)
         quiet_since = slot_start if last is None else last
-        if now - quiet_since < st.reading_after_silence_seconds or self.listener_has_priority(ch, now):
+        if (now - quiet_since < st.reading_after_silence_seconds or self.listener_has_priority(ch, now)
+                or self.store.panel_pickup_pending(ch.id, key)):
             return ()
         return self.readings.books
 

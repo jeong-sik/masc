@@ -129,6 +129,34 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.at(voice["ends_at"] + QUIET - 1))
         self.assertEqual(self.text(await self.at(voice["ends_at"] + QUIET)), "unsu intro")
 
+    async def _guest_signoff(self, station_settings: str = "") -> float:
+        path = self.station.data_dir / "station.toml"
+        path.write_text(path.read_text().replace("[station]\n", f"[station]\n{station_settings}\n", 1)
+                        .replace("[participants]\n", '[participants]\npanelists = ["guest-c"]\n')
+                        .replace('title = "Evening Talk"', 'title = "Evening Talk"\npanelists = ["guest-c"]'))
+        self.station.config.reload_strict()
+        self.station.air.wired_outputs.update({"mic-host-a", "panel-guest-c"})
+        self.presenter_song()
+        ask = await self.station.air.speak(actor="host-a", channel="main", text="What do you hear?",
+                                           consent=True, ask_guest="guest-c")
+        answer = await self.station.keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["panel_ask"]["ask_id"], "decision": "accept", "consent": True, "text": "The bass.",
+        })
+        self.assertFalse(answer["isError"], answer)
+        reply = await self.next()
+        self.assertEqual(reply["speaker"], "guest-c")
+        signoff = reply["ends_at"]
+        await self.at(signoff)
+        return signoff
+
+    async def test_an_unanswered_pickup_keeps_the_reading_block_off_air(self):
+        signoff = await self._guest_signoff()
+        self.assertIsNone(await self.at(signoff + QUIET))
+        await self.speak()
+        host = present(await self.at(signoff + QUIET))
+        self.assertEqual(host["speaker"], "host-a")
+        self.assertEqual(self.text(await self.at(host["ends_at"] + QUIET)), "unsu intro")
+
     async def test_a_waiting_listener_request_holds_the_reading(self):
         self.station.store.add_listener_request(
             channel="main", listener_name="Min", query_text="Ryuichi Sakamoto", now=OPEN + 60,

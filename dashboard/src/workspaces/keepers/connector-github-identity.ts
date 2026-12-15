@@ -143,20 +143,26 @@ export function githubCommentLink(row: Row, parents: readonly Row[], args: Row |
   const links = browserLinks(row).filter(value => asString(value)).map(discussion)
   const resource = discussion(row.url)
   if (resource) links.push(resource)
-  const target = links[0]
+  const target = links.find(link => link?.href && new URL(link.href).hash) ?? links[0]
   const repo = urlSlug(row.url)
   if (!target?.href || !githubRepository(args, [row, ...parents], repo ? [target.repo, repo] : [target.repo])) return null
   if (![args, row, ...parents].every(source => matchesThread(source, target.kind, target.number))) return null
   const api = serviceLink(row.url, 'api.github.com')
   const comment = api && /^\/repos\/[\w.-]+\/[\w.-]+\/(?:(issues|pulls)\/comments|pulls\/([1-9]\d*)\/reviews)\/([1-9]\d*)\/?$/.exec(new URL(api).pathname)
+  let anchor: string | undefined
   if (comment) {
     const [, kind, pull, id] = comment
     if (kind !== 'issues' && (target.kind !== 'pull_request' || !sameNumber(pull, target.number))) return null
     const prefix = kind === 'issues' ? '#issuecomment-' : kind === 'pulls' ? '#discussion_r' : '#pullrequestreview-'
-    for (const link of links) {
-      const hash = link?.href && new URL(link.href).hash
-      if (hash && hash !== prefix + id) return null
-    }
+    anchor = prefix + id
+  }
+  // Only the comment's own URLs refer to the same anchor. A parent can
+  // point to a different comment in the same thread.
+  for (const link of links) {
+    const hash = link?.href && new URL(link.href).hash
+    if (!hash) continue
+    if (anchor && hash !== anchor) return null
+    anchor = hash
   }
   for (const raw of parents.flatMap(discussionLinks)) {
     if (asString(raw)) links.push(discussion(raw))

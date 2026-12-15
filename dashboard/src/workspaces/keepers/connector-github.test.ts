@@ -153,6 +153,17 @@ describe('Recorded GitHub results', () => {
     expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([href])
   })
 
+  it('does not link a comment to a different anchor on the same pull request', () => {
+    const href = pull + '#discussion_r42'
+    const view = show('fetch_pr_comments', { comments: [
+      { body: 'Conflicting anchors', url: href, _links: { html: { href: pull + '#discussion_r43' } } },
+      { body: 'Matching anchors', url: href, _links: { html: { href } } },
+      { body: 'Thread and comment', url: pull + '#discussion_r45', html_url: pull },
+    ] }, { pull_number: 7 })
+    expect(view.getByText('Conflicting anchors')).toBeTruthy()
+    expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([href, pull + '#discussion_r45'])
+  })
+
   it('keeps browser anchors on the recorded comment or review of the same PR', () => {
     const entry = (path: string, anchor: string) => ({
       body: 'Review', url: api + path, _links: { html: { href: pull + anchor } },

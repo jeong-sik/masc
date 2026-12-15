@@ -2592,6 +2592,7 @@ let run_without_lifecycle
       ~response_clock
       ~continuation_channel
       ~on_guidance_prepared
+      ~on_input_never_sent
       ~result_scope
       ~capacity_bytes
       ~unbounded_capacity_bytes
@@ -2720,6 +2721,12 @@ let run_without_lifecycle
             ~field:Prompt_names.keeper_antigravity_native_none)
   in
   let* () = on_guidance_prepared () in
+  let before_send =
+    Keeper_request_source.before_fork_write input_source on_guidance_prepared
+    |> Option.map (fun check () ->
+        match check () with
+        | Ok () -> Ok ()
+        | Error _ as denied -> on_input_never_sent (); denied) in
   let* () =
     match official_client_continuation with
     | None -> Ok ()
@@ -3236,6 +3243,7 @@ let run_without_lifecycle
             Acp.new_session
               entry.client
               ~cwd:entry.acp_cwd
+              ?before_send
               ?system_prompt_append:sys_append
               ~mcp_server:entry.mcp_server
               ~additional_directories:skills_dirs
@@ -3506,8 +3514,12 @@ let run_without_lifecycle
         if resumed then Host.Held_by_client_session
         else Host.Whole_input_transmitted transmitted_messages
       in
-      results.record_delivery transmitted;
-      on_transmitted_model_input transmitted;
+      let record_input () =
+        results.record_delivery transmitted;
+        on_transmitted_model_input transmitted in
+      let on_prompt_sent = match before_send with
+        | None -> record_input (); None
+        | Some _ -> Some record_input in
       (* Under Native_full, built-in CLI tools can perform side effects outside
          MASC's host handlers before a crash or timeout, so fence same-turn
          retry immediately prior to dispatch. *)
@@ -3558,6 +3570,8 @@ let run_without_lifecycle
                 let res =
                   Acp.prompt
                     entry.client
+                    ?before_send
+                    ?on_prompt_sent
                     ~session_id
                     ~blocks:prompt_blocks
                     ~permission_policy
@@ -4369,6 +4383,7 @@ let run
          ; on_results_ready
          ; response_clock
          ; effect_cell
+         ; on_input_never_sent
          ; _
          } ->
        let observe_effect_attempted () =
@@ -4432,6 +4447,7 @@ let run
              ~response_clock
              ~continuation_channel
              ~on_guidance_prepared
+             ~on_input_never_sent
              ~result_scope
              ~capacity_bytes
              ~unbounded_capacity_bytes:unbounded_start_capacity_bytes

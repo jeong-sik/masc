@@ -78,7 +78,9 @@ let live_descriptors ~config ~keeper_name ~exports ~one_destination =
   let show (d : Keeper_tool_descriptor.t) =
     match Tool_schemas_fork.find_definition d.internal_name with
     | None -> true
-    | Some {action=Start; _} -> available && Option.exists (fun slots -> slots > 0) (Lazy.force enrollment)
+    | Some {action=Start; _} ->
+      available && Option.exists (fun slots -> slots > 0) (Lazy.force enrollment)
+      && Option.is_some (Keeper_isolated_runtime.fork_route ~keeper_name)
     | Some {action=(Status | Cancel); _} -> available && Option.is_some (Lazy.force enrollment)
   in
   List.filter show (Keeper_tool_descriptor.all_descriptors ())

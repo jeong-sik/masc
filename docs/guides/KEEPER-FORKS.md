@@ -89,7 +89,9 @@ radio = ["panel-music-sensei", "return-music-sensei"]
   this tool posture. It uses the Keeper's assigned lane and account rules,
   including eligible fallback candidates. Enrollment does not guarantee an
   available account, model capacity, or that a given model will follow the
-  decision format.
+  decision format. A Keeper without any eligible candidate keeps status
+  and cancellation for existing proposals. The engine excludes new starts
+  from its tool surface and rechecks the route when capturing new work.
 
 **Pausing forks leaves the station running.** New invitations may reach
 the ordinary queue while paused. A previously claimed invitation stays
@@ -111,6 +113,19 @@ of the broadcast.
 | Model | A disposable workspace receives persona guidance and the explicit material. There is no parent transcript, open checkpoint, tool set or recursive fork authority. The adapter rechecks ownership, route, policy and the exact reservation before dispatch and retries. |
 | Station decision | The worker verifies the original guest, event, question and revision. The host validates a closed decision shape. After recording intent it checks authority again inside the worker dispatch boundary. Only the original station can confirm the outcome. |
 | Join | The parent receives a reference with a fork ID, receipt and destination. The original owner and trace must match. The result includes the subject, original task reference when known, settlement sequence, provenance and outcome. |
+
+A fork checks permission again when a client or provider has waited. Claude
+Code checks before spawn with its system guidance and again after encoding
+the user message. ACP checks at the writer lock for a new session and for
+the prompt. Agent Core checks at the HTTP POST boundary, including token
+count and cache creation. If the provider needs a shared account claim,
+the worker rechecks after recovering previous settlements and before
+starting the claim. The claim itself can take time. After that handoff,
+a successful grant commits the send. Each check compares the effective
+candidate bindings for the original Keeper. Changing a binding under the
+same lane name invalidates the walk. The first refusal closes this model walk, including retries on another
+candidate. A fresh reservation can start a new walk. None of these checks
+recall material already released to a client or provider.
 
 The station uses its ordinary approval and voice pipeline. A recorded
 question can reach its guest before it airs. A model can

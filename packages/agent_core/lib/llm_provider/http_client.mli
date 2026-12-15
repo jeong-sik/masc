@@ -7,6 +7,18 @@
     @stability Internal
     @since 0.93.1 *)
 
+val with_post_guard : (unit -> (unit, string) result) -> (unit -> 'a) -> 'a
+(** Recheck the caller's authority after connection setup, before any
+    per-request account claim and before POST dispatch. The guard applies to
+    this Eio fiber and inherited children, including token counts, cache
+    creation and retries. Nesting retains outer guards. A refusal is a local
+    [AcceptRejected]. A successful account claim commits this send. *)
+
+val check_post_guard : unit -> (unit, string) result
+(** A shared admission authority can be delayed settling older requests.
+    Call again after those waits and before applying for a new grant.
+    This does not acquire an account or affect outstanding settlements. *)
+
 val is_success_status : int -> bool
 (** Whether the actual HTTP status is in the 200--299 success class, including
     codes that the HTTP library does not name individually. *)

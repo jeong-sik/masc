@@ -78,8 +78,8 @@ let capture ~base_path ~keeper =
   if Policy.slots policy ~keeper <= 0 then Error "forks disabled for this Keeper"
   else
     let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
-    let* route = Meta.runtime_route_of_keeper_name keeper
-      |> Option.to_result ~none:"Keeper has no assigned runtime" in
+    let* route = Keeper_isolated_runtime.fork_route ~keeper_name:keeper
+      |> Option.to_result ~none:"no assigned model supports isolated work without tools" in
     let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
     if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;policy;basis}
     else Error "lifecycle changed while capturing the Keeper"

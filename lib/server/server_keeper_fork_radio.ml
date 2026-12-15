@@ -190,9 +190,6 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
     | Some d when Policy.allows_panel policy ~keeper ~installation:d.origin.installation_id
                     ~output:d.origin.output_id ->
       let* host = Access.capture ~base_path ~keeper in
-      let* () = check
-          (Keeper_turn_driver.can_run_fork ~keeper_name:keeper ~runtime_id:host.route)
-          "no candidate for an isolated radio answer" in
       (* A named installation can still be starting when Patchbay
          replays its event. Retain only the opaque address. A present
          but disallowed tool surface still refuses the admission. *)

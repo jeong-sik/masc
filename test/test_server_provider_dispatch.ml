@@ -305,6 +305,42 @@ let worker_recovery () = workers @@ fun ~left ~right ~post ~outstanding ~left_ro
   check int "confirmed terminals leave no worker rows" 0 (left_rows ());
   check int "one physical send per fresh call" 2 !deliveries
 
+let local_guard_after_recovery () =
+  Eio_main.run (fun _ -> workers @@ fun ~left ~right:_ ~post ~outstanding ~left_rows ->
+    let first = left ~post:(fun op body ->
+      match op with Worker.Claim -> post op body | Settle -> Error "lost terminal") in
+    ignore (ok (Gate.claim first) : unit);
+    Gate.terminal (Some first) ~evidence:{|{"done":true,"done_reason":"stop"}|};
+    check int "old settlement awaits recovery" 1 (left_rows ());
+    let valid = ref true and claims = ref 0 in
+    let next = left ~post:(fun op body ->
+      (match op with Worker.Settle -> valid := false | Claim -> incr claims);
+      post op body) in
+    let allowed () = if !valid then Ok () else Error "retired" in
+    let answer = Llm_provider.Http_client.with_post_guard allowed (fun () ->
+      Gate.claim next) in
+    check bool "permission changed while recovering" true (answer = Error (Gate.Denied "retired"));
+    check int "no new claim" 0 !claims;
+    check int "old settlement finished" 0 (outstanding ());
+    check int "no unused intent" 0 (left_rows ());
+    let interrupted = left ~post in
+    (match Llm_provider.Http_client.with_post_guard (fun () -> raise Exit)
+        (fun () -> Gate.claim interrupted) with
+     | exception Exit -> ()
+     | Ok () | Error _ -> fail "authority exception swallowed");
+    check int "no admission after interrupted observation" 0 (outstanding ());
+    check int "interrupted intent removed" 0 (left_rows ());
+    let waiting, entered = Eio.Promise.create () in
+    let cancelled = left ~post in
+    Eio.Fiber.first
+      (fun () ->
+        let block () = Eio.Promise.resolve entered (); Eio.Fiber.await_cancel () in
+        ignore (Llm_provider.Http_client.with_post_guard block (fun () -> Gate.claim cancelled));
+        fail "cancelled admission returned")
+      (fun () -> Eio.Promise.await waiting);
+    check int "no grant after cancellation" 0 (outstanding ());
+    check int "cancelled intent removed" 0 (left_rows ()))
+
 let worker_ambiguous_claims () =
   List.iter (fun alter -> workers @@ fun ~left ~right ~post ~outstanding ~left_rows ->
     let altered op body = match post op body with
@@ -338,5 +374,6 @@ let () =
      test_case "missing and replaced ledger" `Quick ledger_identity;
      test_case "same authority stale grant, settlement or delegation" `Quick restore_same_authority;
      test_case "witness failure rolls back the grant" `Quick refused_witness_write];
-     "workers", [test_case "two worker roots and terminal recovery" `Quick worker_recovery;
+     "workers", [test_case "recheck after delayed settlement" `Quick local_guard_after_recovery;
+                 test_case "two worker roots and terminal recovery" `Quick worker_recovery;
                  test_case "ambiguous or mismatched grant stays occupied" `Quick worker_ambiguous_claims]]

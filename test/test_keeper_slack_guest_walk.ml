@@ -458,11 +458,45 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         check bool "revoked after workspace creation" true
           (run revoked = Error Keeper_fork_runner.Revalidate_before_model);
         check bool "client never receives the revoked request" false (exists cwd_marker);
-        let draft = match run (fun () -> Ok ()) with
+        (* The fixture writes the marker before replying to initialize and
+           .prompt only after it has read the user message. *)
+        let revoke_during_init () =
+          if exists cwd_marker then Error Keeper_fork_runner.Revalidate_before_model else Ok () in
+        check bool "revoked during client initialization" true
+          (run revoke_during_init = Error Keeper_fork_runner.Revalidate_before_model);
+        check bool "client did initialize" true (exists cwd_marker);
+        check bool "no user input reached the client" false (exists (cwd_marker ^ ".prompt"));
+        check bool "retired client removed" false (exists (planted_folder ~cwd_marker));
+        check bool "retired workspace gone" false (exists (folder :> string));
+        Sys.remove cwd_marker;
+        (* Replace the binding under the same runtime id while the
+           initial client is waiting for its first question. *)
+        let publish command =
+          let config_path = Option.get (Runtime.config_path ()) in
+          Out_channel.with_open_bin config_path (fun ch -> output_string ch (claude_runtime_toml command));
+          match Runtime.init_default ~config_path with Ok () -> () | Error why -> fail why in
+        let changed = ref false in
+        let other = fixture_script ~config_dir ~cwd_marker:(cwd_marker ^ ".other") Exit_before_initialize in
+        Fun.protect ~finally:(fun () -> Sys.remove other; publish cli_path) (fun () ->
+          let replace_binding () =
+            if exists cwd_marker && not !changed then (publish other; changed := true);
+            Ok () in
+          check bool "unchanged route name cannot authorize a retired binding" true
+            (run replace_binding = Error Keeper_fork_runner.Revalidate_before_model);
+          check bool "binding changed during client startup" true !changed;
+          check bool "old client never saw a user line" false (exists (cwd_marker ^ ".prompt"));
+          check bool "the old walk cannot try the replacement" false (exists (cwd_marker ^ ".other")));
+        Sys.remove cwd_marker;
+        let unchanged = ref false in
+        let reload_same () =
+          if exists cwd_marker && not !unchanged then (publish cli_path; unchanged := true);
+          Ok () in
+        let draft = match run reload_same with
           | Ok draft -> draft
           | Error (Rejected reason) -> fail reason
           | Error (Revalidate_before_model | Reservation_released | Reservation_unavailable _) ->
             fail "unexpected invalidation" in
+        check bool "an identical binding can finish after reload" true !unchanged;
         check string "result only" "FORK ANSWER" draft.text;
         check string "runtime that answered" "claude.claude" draft.runtime;
         check bool "parent stores unchanged" true (before = snapshot ());
@@ -541,6 +575,8 @@ let test_fork_replay_and_delivery () =
           refused (call "keeper_fork" original);
           enroll 2;
           refused (call ~origin:"retired" "keeper_fork" original);
+          check (option string) "the isolated candidate keeps the assigned route"
+            (Some "claude.claude") (Keeper_isolated_runtime.fork_route ~keeper_name:keeper);
           let first = success (call "keeper_fork" original) in
           let id = J.(first |> member "fork_id" |> to_string) in
           let exact = `Assoc ["fork_id", `String id] in
@@ -972,6 +1008,8 @@ let test_a_client_saving_in_the_server_home_is_refused () =
         Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
         let outcome, started_by_the_walk =
           with_runtime ~toml ~cli_path:command (fun env ->
+            check (option string) "a server-home-only lane cannot start a fork"
+              None (Keeper_isolated_runtime.fork_route ~keeper_name:host_name);
             let outcome = run_walk ~base_path ~config_dir ~runtime_id:"kimi.kimi" () in
             let started_by_the_walk = exists started in
             (* The host's own turn on the same client. The script exits at

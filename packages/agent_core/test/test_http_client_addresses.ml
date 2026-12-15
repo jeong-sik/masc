@@ -56,6 +56,62 @@ let check_success = function
   | Ok response -> Alcotest.(check string) "response body" "one response" response.Http_client.body
   | Error _ -> Alcotest.fail "expected a successful HTTP request"
 
+(* Lose the grant while this request is waiting. The same cache and
+   endpoint remain available to an independent caller. *)
+let test_post_guard = with_runtime (fun env sw ->
+  let healthy, requests = start_server ~sw ~net:env#net () in
+  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let ready = ref true and attempts = ref 0 and claims = ref 0 in
+  let net = routed_net ~net:env#net ~addresses:[healthy]
+      ~connect:(fun ~sw address -> Eio.Net.connect ~sw env#net address) in
+  let url = "http://provider.test/request" in
+  let config = Provider_config.make ~kind:OpenAI_compat ~model_id:"fixture"
+      ~base_url:"http://provider.test" ~request_path:"/request" ~api_key:"local"
+      ~max_concurrent_requests:1 () in
+  let guard () =
+    incr attempts;
+    if !ready then Ok () else Error "retired" in
+  let claim () = incr claims; Ok () in
+  let module Counts = Http_request_observer.Dispatch_counts in
+  let counts = Counts.create () in
+  let denied () =
+    Http_request_observer.with_dispatch_counter counts (fun () ->
+      (* A nested check cannot remove the enclosing refusal. *)
+      Http_client.with_post_guard (fun () -> Ok ()) (fun () ->
+        Provider_admission.with_admission ~config (fun () ->
+          (match post ~cache net with
+           | Error (Http_client.Before_dispatch_error (AcceptRejected {reason="retired"})) -> ()
+           | _ -> Alcotest.fail "count or generation body escaped after waiting");
+          (match Http_client.post_sync ~sw ~cache ~net ~url ~headers:[] ~body:"cache" () with
+           | Error (Http_client.AcceptRejected {reason="retired"}) -> ()
+           | _ -> Alcotest.fail "cache request escaped");
+          match Http_client.with_post_stream ~before_send:claim ~net ~cache ~url
+                  ~headers:[] ~body:"model" ~f:(fun ~pre_header_elapsed_s:_ _ -> ()) () with
+          | Error (Http_client.AcceptRejected {reason="retired"}) -> ()
+          | _ -> Alcotest.fail "stream escaped"))) in
+  let blocked =
+    Provider_admission.with_admission ~config (fun () ->
+      let pending = Http_client.with_post_guard guard (fun () ->
+        Eio.Fiber.fork_promise ~sw denied) in
+      let rec queued () =
+        match Provider_admission.snapshot_for ~config with
+        | Some snapshot when snapshot.queue_length = 1 -> ()
+        | None | Some _ -> Eio.Fiber.yield (); queued () in
+      queued ();
+      Alcotest.(check int) "no early authorization" 0 !attempts;
+      check_success (post ~cache net);
+      ready := false;
+      pending)
+  in
+  Eio.Promise.await_exn blocked;
+  Alcotest.(check int) "each connected attempt checked" 3 !attempts;
+  Alcotest.(check int) "no shared claim" 0 !claims;
+  Alcotest.(check int) "no dispatch" 0 (Counts.snapshot counts).dispatched;
+  Alcotest.(check int) "only sibling sent" 1 !requests;
+  Http_client.with_post_guard (fun () -> Ok ()) (fun () ->
+    check_success (post ~cache net));
+  Alcotest.(check int) "independent request still works" 2 !requests)
+
 let test_refused_then_healthy = with_runtime (fun env sw ->
   let healthy, requests = start_server ~sw ~net:env#net () in
   let dead = Eio.Net.listen ~sw ~backlog:1 env#net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
@@ -333,7 +389,8 @@ let test_last_eio_failure_kind =
 
 let () = Alcotest.run "HTTP resolved addresses"
     ["connection ownership",
-     [Alcotest.test_case "owner cancelled during connect" `Quick (test_cache_owner_cancellation Pending);
+     [Alcotest.test_case "check after admission, before POST and account claim" `Quick test_post_guard;
+      Alcotest.test_case "owner cancelled during connect" `Quick (test_cache_owner_cancellation Pending);
       Alcotest.test_case "owner cancelled after TCP acquisition" `Quick (test_cache_owner_cancellation Connected);
       Alcotest.test_case "owner cancelled with parked connection" `Quick (test_cache_owner_cancellation Parked);
       Alcotest.test_case "stop between body reads ends as the stop" `Quick test_stop_between_body_reads;

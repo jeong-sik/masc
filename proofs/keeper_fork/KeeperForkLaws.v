@@ -655,6 +655,53 @@ Theorem released_untouched owner station :
   model_admission false owner station = Released.
 Proof. reflexivity. Qed.
 
+(** Keep the first refusal for this isolated model walk. The next
+    observation is delayed until the adapter reaches the protected send.
+    A provider reconnect or a different candidate shares the same history. *)
+Section Request.
+Context {reason : Type}.
+
+Definition before_request (previous : option reason) (check : unit -> option reason) :=
+  match previous with
+  | Some why => Some why
+  | None => check tt
+  end.
+
+Theorem before_request_iff previous check :
+  before_request previous check = None <-> previous = None /\ check tt = None.
+Proof. destruct previous; simpl; intuition discriminate. Qed.
+
+Theorem refusal_persists why checks :
+  fold_left before_request checks (Some why) = Some why.
+Proof.
+  induction checks; simpl; auto.
+Qed.
+
+Theorem all_checks_required checks :
+  fold_left before_request checks None = None <->
+    Forall (fun check => check tt = None) checks.
+Proof.
+  induction checks as [|check rest IH]; simpl.
+  - split; auto.
+  - destruct (check tt) as [why|] eqn:E.
+    + rewrite refusal_persists.
+      split; [discriminate | intro H; inversion H; congruence].
+    + rewrite IH. split; [intro; constructor; assumption | intro H; inversion H; assumption].
+Qed.
+End Request.
+
+Theorem request_after_wait previous reserved owner station :
+  before_request previous (fun _ =>
+    match model_admission reserved owner station with
+    | Run => None
+    | denial => Some denial
+    end) = None <->
+  previous = None /\ reserved = true /\ owner = true /\ station = true.
+Proof.
+  rewrite before_request_iff, <- admit_only_current.
+  destruct (model_admission reserved owner station); simpl; intuition discriminate.
+Qed.
+
 (** A successfully validated question lost the last seat. Remember
     only its revision and a finite opportunity for the next check.
     [elapsed] counts complete monotonic intervals starting immediately

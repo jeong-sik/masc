@@ -949,40 +949,6 @@ let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
             "official-client continuation runtime no longer runs an official client"))
 ;;
 
-(* A sessionless guest or fork walk is isolated by its base path and name, which do not
-   reach a client that saves its sessions in the server's own home: the
-   guest's words would stay there after the walk. Claude Code saves nothing
-   of a sessionless input, Codex refuses [Native_none] first, and Agent Core
-   keeps no vendor session. *)
-let isolated_sessions_stay_in_server_home
-    (input_source : Keeper_request_source.t)
-    (execution : Runtime_execution.t)
-  =
-  match input_source, execution with
-  | Keeper_request_source.Sessionless (Slack_guest | Fork_snapshot), Runtime_execution.Acp { driver; _ } ->
-    (match Runtime_acp_client.session_home driver with
-     | Runtime_acp_client.Server_home -> true
-     | Runtime_acp_client.Home_of_the_host | Runtime_acp_client.Home_from_the_caller -> false)
-  | ( Keeper_request_source.Sessionless (Slack_guest | Fork_snapshot)
-    , ( Runtime_execution.Agent_core _ | Runtime_execution.Codex_app_server _
-      | Runtime_execution.Claude_code _ ) )
-  | Keeper_request_source.(Keeper_history _ | Sessionless Completion_review), _ -> false
-;;
-
-let can_run_fork ~keeper_name ~runtime_id =
-  match Runtime.resolve_assignment runtime_id with
-  | `Missing | `Unavailable _ -> false
-  | `Lane lane ->
-    Runtime_lane.ordered_candidates_for ~keeper_name lane
-    |> List.exists (fun id ->
-      match Runtime.get_runtime_by_id id with
-      | None -> false
-      | Some candidate ->
-        let execution = candidate.Runtime_instance.execution in
-        Runtime_execution.supports_native_none execution
-        && not (isolated_sessions_stay_in_server_home (Sessionless Fork_snapshot) execution))
-;;
-
 let lane_should_retry
     ~is_last
     ~allow_retry
@@ -3256,7 +3222,7 @@ let run_named
            && not (Runtime_execution.supports_native_none runtime.Runtime_instance.execution) then
           Error (Keeper_required_tools.to_core_error
             {runtime_id=attempt_runtime_id;reason=Native_tools_cannot_be_disabled})
-        else if isolated_sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
+        else if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
         then
           Error (Keeper_official_client_session_refusal.core_error
             Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
@@ -4450,15 +4416,18 @@ let run_named
                Keeper_attempt_dispatch.Rejected_before_dispatch
            | Ok () ->
           Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-          let provider_result, checkpoint_after, _success_sample =
+          let send ?on_reconnect_admission () =
             Keeper_turn_driver_try_provider.run_try_provider_with_truncation_recovery
-              ?on_reconnect_admission:(match input_source with
-                | Keeper_request_source.Sessionless Fork_snapshot -> Some on_guidance_prepared
-                | Sessionless (Slack_guest | Completion_review) | Keeper_history _ -> None)
-              ?on_memory_capacity_refusal
+              ?on_reconnect_admission ?on_memory_capacity_refusal
               ?continuation_checkpoint:
                 (if continue_from_checkpoint then agent_core_checkpoint else None)
-              try_provider_ctx candidate
+              try_provider_ctx candidate in
+          let provider_result, checkpoint_after, _success_sample =
+            match Keeper_request_source.before_fork_write input_source on_guidance_prepared with
+            | None -> send ()
+            | Some authorize ->
+              Llm_provider.Http_client.with_post_guard authorize
+                (send ~on_reconnect_admission:on_guidance_prepared)
           in
           let { Keeper_attempt_checkpoint.turn_result; checkpoint_after } =
             Keeper_attempt_checkpoint.project ?checkpoint_after
@@ -4483,17 +4452,10 @@ let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
   let module Walk = Keeper_isolated_walk in
   (* Fall through a model outage, never an authority change. No later
      candidate may resurrect a snapshot refused by an earlier check. *)
-  let refused = ref None in
-  let on_checkpoint_prepared () =
-    match !refused with
-    | Some error -> Error error
-    | None ->
-      match recheck () with
-      | Ok () -> Ok ()
-      | Error detail ->
-        let error = Agent_core.Error.(Config (InvalidConfig {field="fork.authority";detail})) in
-        refused := Some error;
-        Error error in
+  let on_checkpoint_prepared =
+    Keeper_fork_runner.request_guard (fun () ->
+      recheck () |> Result.map_error (fun detail ->
+        Agent_core.Error.(Config (InvalidConfig {field="fork.authority";detail})))) in
   let base_path = Walk.canonical_walk_base workspace in
   let keeper_name = Walk.throwaway_keeper_name Fork (Walk.resolved_walk_base workspace) in
   Eio.Switch.run ~name:"keeper-fork" (fun sw ->

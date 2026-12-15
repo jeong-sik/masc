@@ -73,6 +73,16 @@ let bind_with ~post config ~account =
        | Error _ -> Log.Runtime.warn "Could not remove an unused dispatch intent");
       Error reason
     in
+    (* Recovery must settle past calls even when this request lost
+       authority while waiting. No claim for this new intent has left. *)
+    let* () =
+      match Llm_provider.Http_client.check_post_guard () with
+      | Ok () -> Ok ()
+      | Error why -> Eio.Cancel.protect (fun () -> decline (Gate.Denied why))
+      | exception exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        Eio.Cancel.protect (fun () -> ignore (decline (Gate.Denied "admission interrupted")));
+        Printexc.raise_with_backtrace exn bt in
     match post Claim (fields (("key_sha256",digest call.key) :: binding)) with
     | Ok (201, body) when same body fresh ->
       Ok (fun ~evidence ->

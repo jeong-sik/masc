@@ -42,8 +42,19 @@ let execute ~workspace ~recheck ~system_prompt (input : Fork.input) =
      admission decision only when our check actually stopped that attempt.
      Failures during workspace cleanup remain permanent. *)
   let blocked = ref None in
+  let snapshot () = Runtime.keeper_dispatch_snapshot ~keeper_name:input.keeper in
+  let original = snapshot () in
+  let authorized () =
+    (* The lane name can stay the same while an account, endpoint or
+       candidate changes. Read the original owner's published assignment
+       after the yielding checks. An unrelated edit keeps the same cells. *)
+    let* () = recheck () in
+    let revision = Runtime.catalogue_revision () in
+    if Runtime.same_keeper_dispatch original (snapshot ())
+       && revision = Runtime.catalogue_revision ()
+    then Ok () else Error Runner.Revalidate_before_model in
   let check () =
-    match recheck () with
+    match authorized () with
     | Ok () -> Ok ()
     | Error why ->
       blocked := Some why;

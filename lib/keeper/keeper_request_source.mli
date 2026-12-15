@@ -27,3 +27,8 @@ type t =
 val trace_id : t -> string option
 (** [None] only for a {!sessionless} input, which has no durable Keeper history or
     Librarian boundary. *)
+
+val before_fork_write :
+  t -> (unit -> (unit, 'error) result) -> (unit -> (unit, string) result) option
+(** Fork admission is repeatable. Ordinary checkpoint admission is one-shot
+    and must not be called again by a transport. Keep the refusal private. *)

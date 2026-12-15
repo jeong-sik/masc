@@ -81,6 +81,8 @@ for line in sys.stdin:
         sys.stdin.read()
         stamp("closed")
         break
+    if scenario == "fork" and method in ("initialize", "session/new", "session/prompt"):
+        stamp(method)
     if scenario == "recover":
         if method in ("initialize", "session/resume", "session/load", "session/new", "session/prompt"):
             stamp(method)
@@ -178,6 +180,7 @@ let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
 ;;
 
 let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
+      ?input_source ?on_guidance_prepared ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture host_switch =
   let config : Runtime_execution.acp_client =
@@ -211,7 +214,9 @@ let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
           (Masc_test_deps.host_account
              (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity))
         ~configured_reasoning_effort:None
-        ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
+        ~input_source:(Option.value input_source
+           ~default:(Keeper_request_source.Keeper_history { trace_id = keeper_name }))
+        ?on_guidance_prepared
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
         ~history_front:Keeper_turn_history.starts_whole
@@ -228,7 +233,7 @@ let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
         ?on_official_client_tool_boundary
         ~initial_messages:[]
         ~model_input_projection:None
-        ~on_transmitted_model_input:ignore
+        ~on_transmitted_model_input
         ~hooks:None
         ~context_injector:None
         ~context:(match tools with [] -> None | _ :: _ -> Some (Agent_core.Context.create ()))
@@ -366,6 +371,47 @@ let events marker =
   |> List.map (fun line -> Scanf.sscanf line "%s %f" (fun name at -> name, at))
 ;;
 
+let test_cancelled_admission () =
+  let module C = Runtime_acp_client in
+  let unwrap = function Ok v -> v | Error why -> fail (C.error_to_string why) in
+  with_keeper "cancelled-fork" (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let clock = env#clock in
+      let proc_mgr = C.foreground_process_mgr ~clock () in
+      let config =
+        { (C.default_config ~driver:Antigravity ~cwd:base_path) with cli_path="python3"
+        ; args=[script; cwd_marker; "keep"; "fork"] } in
+      let client = unwrap (C.start ~fs:env#fs ~sw ~clock ~proc_mgr ~config
+          ~native_posture:Runtime_native_tools.Native_none ()) in
+      let session = unwrap (C.new_session client ~cwd:base_path ()) in
+      let writes = ref 0 in
+      let prompt before_send =
+        C.prompt client ~session_id:session.session_id ~blocks:[Text_block "fixture"]
+          ~before_send ~on_prompt_sent:(fun () -> incr writes) () in
+      (* Even a non-cancellable observation may return after cancellation.
+         It cannot turn a cancelled wait into a write. *)
+      let waiting, entered = Eio.Promise.create () and finish, resume = Eio.Promise.create () in
+      let delayed () =
+        Eio.Cancel.protect (fun () ->
+          Eio.Promise.resolve entered ();
+          Eio.Promise.await finish);
+        Ok () in
+      Eio.Fiber.first
+        (fun () -> ignore (prompt delayed); fail "cancelled admission returned")
+        (fun () -> Eio.Promise.await waiting; Eio.Promise.resolve resume ());
+      check int "no prompt was sent" 0 !writes;
+      check (list string) "only session setup reached the client"
+        ["initialize"; "session/new"] (List.map fst (events cwd_marker));
+      (match prompt (fun () -> raise Exit) with
+       | exception Exit -> ()
+       | Ok _ | Error _ -> fail "observation failure lost");
+      ignore (unwrap (prompt (fun () -> Ok ())));
+      check int "lock can still admit a new prompt" 1 !writes;
+      check (list string) "only one prompt"
+        ["initialize"; "session/new"; "session/prompt"] (List.map fst (events cwd_marker));
+      C.close client)))
+;;
+
 let selected_time (outcome : Keeper_official_client_attempt.outcome) =
   match outcome.provider_returned_at with
   | Some at -> at
@@ -397,6 +443,37 @@ let test_setup_refusal host_switch scenario () =
         check bool "selected between the refusal and cleanup" true
           (before <= at && at <= after)
       | _ -> fail "missing refusal or close marker"))
+;;
+
+(* Revoke either while initializing or while opening the session.
+   The child records each frame before sending its response. *)
+let test_fork_admission host_switch after_open () =
+  let keeper_name = "fork-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let revoked = ref false in
+      let on_guidance_prepared () =
+        if exists (if after_open then cwd_marker else cwd_marker ^ ".events") then (
+          revoked := true;
+          Error (Agent_core.Error.Internal "fixture revoked"))
+        else Ok () in
+      let check_attempt (outcome : Keeper_official_client_attempt.outcome) =
+        check bool "admission checked after initialization" true !revoked;
+        check bool "no prompt result" true (Result.is_error outcome.result);
+        check bool "explicit pre-dispatch evidence" true
+          (Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+           = Keeper_attempt_dispatch.Rejected_before_dispatch) in
+      let closed =
+        run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+          ~posture:Runtime_native_tools.Native_none ~scenario:"fork"
+          ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
+          ~on_guidance_prepared ~check_attempt
+          ~on_transmitted_model_input:(fun _ -> fail "refused prompt counted as sent") host_switch
+      in
+      check string "disposable client closed" "closed" (outcome_label closed);
+      check (list string) "no writes after refusal"
+        (if after_open then ["initialize"; "session/new"] else ["initialize"])
+        (List.map fst (events cwd_marker))))
 ;;
 
 let test_recovered_session host_switch () =
@@ -488,10 +565,15 @@ let () =
                 (test_setup_refusal host_switch "initialize")
             ; test_case "session refusal precedes eviction" `Quick
                 (test_setup_refusal host_switch "session/new")
+            ; test_case "recheck fork before session guidance" `Quick
+                (test_fork_admission host_switch false)
+            ; test_case "recheck fork after opening the session" `Quick
+                (test_fork_admission host_switch true)
             ; test_case "fresh prompt replaces resume and load errors" `Quick
                 (test_recovered_session host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
-     @ [ "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
+     @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
+       ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
                      test_stop_precedes_cancelled_result ] ])
 ;;

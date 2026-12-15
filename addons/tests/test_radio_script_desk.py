@@ -2019,6 +2019,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                          [("ABCDEFGHIJK", ["youtube"]), ("liveTake002", ["youtube"])])
         self.assertIsNone(self.store.get_track("liveTake003"))
 
+    async def test_auto_preference_uses_only_uploads_returned_on_the_page(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true", 1)
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181)
+        self.store.upsert_track(track_id="spotify:track:" + "C" * 22, source=TrackSource.SPOTIFY,
+                                artist="소나기", title="새벽", seconds=181)
+
+        async def search_page(tid, title, seconds, limit):
+            self.cfg.write_text(cfg + f'\n[[recordings]]\ntracks = ["apple:123456", "{tid}"]\n')
+            batch = [{"id": tid, "artist": "소나기", "title": title, "channel": "음반사", "seconds": seconds}]
+            with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+                result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽",
+                                         limit=limit)
+            return {t["id"]: t["auto_sources"] for t in result["tracks"]}
+
+        # The partial match will not be stored, so the existing grant still stands.
+        self.assertEqual(await search_page("ABCDEFGHIJK", "새벽 (Live)", 185, 1),
+                         {"apple:123456": ["youtube"]})
+        self.assertEqual(self.store.get_track("ABCDEFGHIJK")["seconds"], 181)
+        # The returned upload creates a new grant. Reconsider the entire catalog page.
+        self.assertEqual(await search_page("liveTake001", "새벽", 181, 2),
+                         {"apple:123456": ["youtube"], "liveTake001": ["youtube"]})
+
     async def test_auto_preference_respects_label_rotation_and_verified_equivalents(self):
         self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
         self.daily_rotation()

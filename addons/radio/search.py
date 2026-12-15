@@ -1012,29 +1012,38 @@ class TrackSearcher:
                 return out
 
             # Both station policy and recording declarations can change during discovery.
-            selected = ranked(annotated, prefer_auto(annotated) if prefer_auto else None)[:lim]
-            uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
-            if not uploads:
+            preferred = prefer_auto(annotated) if prefer_auto else None
+            selected = ranked(annotated, preferred)[:lim]
+            if not pending_uploads:
                 return selected
-            saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)}
-            result = []
-            for tr in selected:
-                if tr["id"] not in pending_uploads:
-                    result.append(tr)
-                elif stored := saved.get(tr["id"]):
-                    result.append({**stored, "recently_played": tr["recently_played"]})
-            # Two returned uploads can acquire matching credits together.
-            # Recheck the actual page without committing any other candidates.
+            uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
+            if not uploads and preferred is None:
+                return selected
+            saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)} if uploads else {}
+
+            # Only returned uploads can change catalog grants. Keep each saved
+            # upload on the page and refill the other slots from the catalog.
+            # A preview that was not saved must neither grant nor revoke a source.
             used = rotation({}) if rotation else None
-            rotation_changed = used is not None and any(
-                t["recently_played"] != (t["id"] in used) for t in result
-            )
-            current = prefer_auto(result) if prefer_auto else None
-            if rotation_changed or current is not None:
-                page = {t["id"]: {**t, "recently_played": t["id"] in used} if used is not None else t
-                        for t in result}
-                return ranked([page[tid] for tid in by_id if tid in page], current)
-            return result
+            pool = []
+            candidates = annotated if preferred is not None else selected
+            for tr in candidates:
+                tid = tr["id"]
+                if tid in pending_uploads and tid not in saved:
+                    continue
+                played = tid in used if used is not None else tr["recently_played"]
+                pool.append({**saved.get(tid, tr), "recently_played": played})
+            if preferred is not None and prefer_auto is not None:
+                ordered = ranked(pool, prefer_auto(pool))
+                others = [tr["id"] for tr in ordered if tr["id"] not in saved]
+                page = set(saved).union(others[:lim - len(saved)])
+                return [tr for tr in ordered if tr["id"] in page]
+
+            # Two returned uploads can acquire matching credits together.
+            if used is not None and any(t["recently_played"] != (t["id"] in used) for t in selected):
+                page = {t["id"]: t for t in pool}
+                return ranked([page[tid] for tid in by_id if tid in page], None)
+            return pool
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]

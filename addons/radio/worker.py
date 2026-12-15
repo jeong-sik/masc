@@ -1930,9 +1930,10 @@ class RadioWorker:
                     return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()), previews=previews)
 
                 def prefer_auto(rows: list[dict]) -> set[str] | None:
-                    if not self.config.station.prefer_auto_sources:
+                    station = self.config.station
+                    if not station.prefer_auto_sources:
                         return None
-                    sources = self.store.auto_sources(rows, self.config.approved_recordings)
+                    sources = self.store.auto_sources(rows, () if self.config.last_error else station.recordings)
                     return {tid for tid, options in sources.items() if options}
 
                 tracks = await self.search.search(

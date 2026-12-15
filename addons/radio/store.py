@@ -1080,6 +1080,8 @@ class RadioStore:
         """Original sources Automatic can try on a receiver with no connected service."""
         direct = (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)
         result = {t["id"]: [t["source"]] if t["source"] in direct else [] for t in tracks}
+        if not groups:
+            return result
         # Mixed search can preview an upload at a different length. Its old
         # catalog row cannot safely back another result if the upload is saved.
         # Uncommitted uploads never confer a new recording grant.

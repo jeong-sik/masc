@@ -804,8 +804,14 @@ class ScriptDesk:
                 raise ValueError("Only the author may revise a script")
             copy = json.loads(row["copy_json"])
             words = spoken(text, 480 if "newsroom" in copy or "panel_reply" in copy else 600)
-            if backchannel := copy.get("panel_reply", {}).get("backchannel"):
-                Backchannel.parse(backchannel, words)
+            if reply := copy.get("panel_reply"):
+                if reply["backchannel"] is not None:
+                    Backchannel.parse(reply["backchannel"], words)
+                # A prior answer can arrive while the author is rewriting.
+                # Keep both the earlier and newly available dependencies.
+                ask = self.store.get_panel_ask(reply["ask_id"])
+                sources = self.air.private_reply_sources(ask, now)
+                reply["sources"] = list(dict.fromkeys([*reply["sources"], *sources]))
             if "{song}" in words or "{previous_song}" in words:
                 raise ValueError("Write out the spoken artist and title in the revision")
             cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]

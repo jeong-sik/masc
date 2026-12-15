@@ -1389,6 +1389,13 @@ class AirEngine:
             history.append(current)
         return history[-limit:]
 
+    def private_reply_sources(self, ask: dict, now: float) -> tuple[str, ...]:
+        """Unpublished answers the guest could have read at this revision."""
+        if ask["turn_index"] <= 1:
+            return ()
+        return tuple(s["id"] for s in self.inbox_history(ask, now, preparing=True)
+                     if s["is_panel"] and s["started_at"] is None)
+
     def question_live(self, ask: dict, now: float) -> bool:
         st = self.config.station
         if self.store.mode() != PlaybackMode.LIVE or ask["state"] != AskState.OPEN:
@@ -3843,10 +3850,7 @@ class AirEngine:
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
         # Freeze only the private answers this guest could see at submission.
         # A late answer or a retry can have a different playout order.
-        sources = ()
-        if preparing and ask["turn_index"] > 1:
-            sources = tuple(s["id"] for s in self.inbox_history(ask, ts, preparing=True)
-                            if s["is_panel"] and s["started_at"] is None)
+        sources = self.private_reply_sources(ask, ts) if preparing and approval is None else ()
         # The invitation, not a later change of station settings or clock phase,
         # decides whether a guest may go directly to recording.
         if review_id := ask["reply_review_id"]:

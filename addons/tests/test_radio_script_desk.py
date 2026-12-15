@@ -5293,6 +5293,31 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["audio_file"], "station-theme.mp3")
 
+    async def test_revised_answer_inherits_a_newly_available_private_turn(self):
+        first = await self.review_invitation()
+        second = await self.draft(track_id=None, ask_guest="guest-c", thread_id=first["thread_id"],
+                                  text="그렇다면 쉬는 날에도 그래요?")
+        question = await self.review(EDITOR, **second, decision="approve", feedback="평일과 쉬는 날을 비교합니다.")
+        inbox = (await self.call("guest-c", "radio_inbox", include_history=True))["questions"]
+        followup, = (q for q in inbox if q["ask_id"] != first["ask_id"])
+        revision = await self.answer_draft(followup, text="쉴 때도 그래요.")
+        await self.review(EDITOR, **revision, decision="revise", feedback="무슨 소리를 말하는지 분명히 해주세요.")
+        first_ref = await self.answer_draft(first, text="저한테 북소리는 퇴근 신호예요.")
+        answer = await self.review(EDITOR, **first_ref, decision="approve", feedback="북소리의 의미를 짚습니다.")
+        second_entry, = (await self.call("guest-c", "radio_inbox", include_history=True))["questions"]
+        history = second_entry["thread_history"]
+        self.assertEqual(history[-2]["id"], answer["voice_segment_id"])
+        await self.call("guest-c", "radio_script_revise", **revision, consent=True,
+                        text="아까 말한 퇴근 신호, 주말에도 들려요.")
+        updated = await self.review(EDITOR, script_id=revision["script_id"], revision=2, decision="approve",
+                                    feedback="쉬는 날에도 같은 신호로 들립니다.")
+        self.assertEqual((await self.next_daily_item())["text"], first["host_text"])
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=first["ask_id"])
+        await self.next_daily_item()
+        for sid in (updated["voice_segment_id"], question["voice_segment_id"]):
+            self.assertIsNone(self.store.get_segment(sid)["started_at"])
+        self.assertFalse(self.store.queued_segments("main"))
+
     async def test_answer_rewrite_must_leave_room_for_the_consented_backchannel(self):
         self.air.dialogue_voice = self.voice
         ask = await self.review_invitation()

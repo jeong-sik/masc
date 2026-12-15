@@ -716,6 +716,7 @@ type config =
   ; models : model_spec list
   ; bindings : binding list
   ; default_runtime_id : string option
+  ; spare_lane_id : string option
   ; keeper_assignments : (string * string) list
     (** [\[runtime.assignments\]] — keeper name → a declared [\[runtime.lanes\]]
         name or a runtime id ["provider.model"]. A lane name is resolved first,

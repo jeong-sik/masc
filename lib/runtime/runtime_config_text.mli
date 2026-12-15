@@ -26,6 +26,7 @@ val remove_egress_allow_text :
 type route_reference =
   | Keeper_assignment of string  (** [\[runtime.assignments\].<keeper>] *)
   | Default_runtime  (** [\[runtime\].default] *)
+  | Spare_lane  (** [\[runtime\].spare] *)
   | Fusion_seat of
       { preset : string
       ; seat : Fusion_policy.seat_kind

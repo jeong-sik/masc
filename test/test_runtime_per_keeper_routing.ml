@@ -5004,6 +5004,74 @@ let test_a_lane_named_after_its_head_still_wins () =
       (candidates_of lanes "openai.gpt")
 ;;
 
+(* [runtime].spare names the conversation lane an operator Keeper turn walks
+   after its own route. *)
+let runtime_config_with_spare spare =
+  Printf.sprintf
+    {|
+[runtime]
+default = "runpod_mtp.qwen"
+spare = %S
+
+[runtime.lanes.reserve]
+candidates = ["openai.gpt", "openai.small"]
+|}
+    spare
+  ^ lane_fixture_bindings
+;;
+
+(* An id no conversation lane has is refused when the file is read, and the
+   refusal says which kind of id it is. *)
+let test_a_spare_naming_no_lane_is_refused () =
+  List.iter
+    (fun (spare, expected) ->
+       with_temp_dir "runtime-spare-lane" @@ fun dir ->
+       let path = Filename.concat dir "runtime.toml" in
+       write_file path (runtime_config_with_spare spare);
+       match Runtime.load_list ~config_path:path with
+       | Error (Runtime_config_error.Spare_lane_refused { lane_id; refusal }) ->
+         Alcotest.(check string) "the refusal names the spare" spare lane_id;
+         if refusal <> expected
+         then Alcotest.failf "spare = %S was refused for another reason" spare
+       | Error failure ->
+         Alcotest.failf "spare = %S failed elsewhere: %s" spare
+           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+       | Ok _ -> Alcotest.failf "spare = %S loaded" spare)
+    Runtime_config_error.
+      [ "nowhere", Spare_not_declared
+      ; "verifier_exact", Spare_names_exact_lane
+      ; "openai.gpt", Spare_names_runtime
+      ]
+;;
+
+let spare_lane_now () =
+  match (Runtime.dashboard_runtime_resolved_snapshot ()).Runtime.rs_spare_lane with
+  | None -> Alcotest.fail "no spare lane is loaded"
+  | Some lane -> Runtime_lane.id lane, Runtime_lane.ordered_candidates lane
+;;
+
+let test_a_rename_carries_the_spare_too () =
+  with_runtime_text (runtime_config_with_spare "reserve") (fun path ->
+    Alcotest.(check (pair string (list string)))
+      "the spare is the declared lane"
+      ("reserve", [ "openai.gpt"; "openai.small" ])
+      (spare_lane_now ());
+    Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"reserve"
+      ~new_lane_id:"overflow" ()
+    |> lane_write_ok "rename the spare's lane";
+    Alcotest.(check (pair string (list string)))
+      "the spare follows the lane"
+      ("overflow", [ "openai.gpt"; "openai.small" ])
+      (spare_lane_now ()))
+;;
+
+(* No assignment names [reserve], so only the spare can hold the removal. *)
+let test_the_lane_the_spare_names_is_not_removed () =
+  with_runtime_text (runtime_config_with_spare "reserve") (fun path ->
+    lane_write_refused "remove the spare's lane" ~path ~names:[] (fun () ->
+      Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"reserve" ()))
+;;
+
 let () =
   (match Llm_provider.Model_catalog.load_default () with
    | Error msg -> Alcotest.failf "packaged AGENT_CORE models.toml should load: %s" msg
@@ -5470,6 +5538,16 @@ let () =
             "a lane named after its head still wins over that runtime"
             `Quick
             test_a_lane_named_after_its_head_still_wins
+        ] )
+    ; ( "spare lane"
+      , [ Alcotest.test_case
+            "a spare naming no conversation lane is refused at load"
+            `Quick
+            test_a_spare_naming_no_lane_is_refused
+        ; Alcotest.test_case "a lane rename carries the spare" `Quick
+            test_a_rename_carries_the_spare_too
+        ; Alcotest.test_case "the lane the spare names is not removed" `Quick
+            test_the_lane_the_spare_names_is_not_removed
         ] )
     ]
 ;;

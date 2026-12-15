@@ -98,11 +98,27 @@ type exact_lane_cli_slot_unservable =
     channel is also refused when its runtime id appears in [slots];
     catalog-only [slots] ids remain catalog-owned. *)
 
+(** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
+    The spare is looked up among the declared [\[runtime.lanes\]] first, so
+    each case below is an id no conversation lane has. *)
+type spare_lane_refusal =
+  | Spare_not_declared
+  | Spare_names_exact_lane
+      (** An exact-output lane's id. Those lanes serve one-shot exact walks,
+          never a Keeper turn. *)
+  | Spare_names_runtime
+      (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
+          so its candidates and their order are written in one place. *)
+
 type load_failure =
   | Toml_unparsable of Runtime_toml.parse_error list
   | Undeclared_bindings of (string * drop_reason) list
   | Default_runtime_absent
   | Default_runtime_unresolved of resolution_failure
+  | Spare_lane_refused of
+      { lane_id : string
+      ; refusal : spare_lane_refusal
+      }
   | Reference_unresolved of
       { site : string
       ; shape : reference_shape

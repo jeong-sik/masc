@@ -244,13 +244,15 @@ let update_runtime_scalar_text content ~key ~runtime_id =
 
 (* A place in runtime.toml that names a lane. [resolve_assignment] reads a lane
    before a runtime of the same id, and each of these is resolved that way: a
-   keeper's route is its assignment or, without one, the default, and a Fusion
-   run resolves each seat when it reaches it. [\[runtime.media\]] overrides and
+   keeper's route is its assignment or, without one, the default, an operator
+   Keeper's turn walks the spare after its route, and a Fusion run resolves
+   each seat when it reaches it. [\[runtime.media\]] overrides and
    [verifier_exact] slots name runtimes only and never reach a lane, so they
    are not here. *)
 type route_reference =
   | Keeper_assignment of string
   | Default_runtime
+  | Spare_lane
   | Fusion_seat of
       { preset : string
       ; seat : Fusion_policy.seat_kind
@@ -259,6 +261,7 @@ type route_reference =
 let route_reference_to_string = function
   | Keeper_assignment keeper_name -> Printf.sprintf "[%s].%s" assignments_table keeper_name
   | Default_runtime -> "[runtime].default, which every keeper without an assignment walks"
+  | Spare_lane -> "[runtime].spare, which operator keeper turns walk after their own route"
   | Fusion_seat { preset; seat } ->
     Printf.sprintf "[%s.%s].%s" fusion_presets_table preset (Fusion_policy.seat_kind_key seat)
 ;;
@@ -386,6 +389,9 @@ let route_references (config : Runtime_schema.config) seats =
   @ (match config.default_runtime_id with
      | Some id -> [ Default_runtime, id ]
      | None -> [])
+  @ (match config.spare_lane_id with
+     | Some id -> [ Spare_lane, id ]
+     | None -> [])
   @ List.map
       (fun (preset, seat, route) -> Fusion_seat { preset; seat }, String.trim route)
       seats
@@ -434,7 +440,7 @@ let rename_fusion_seats text toml references ~lane_id ~new_lane_id =
     List.filter_map
       (function
         | Fusion_seat { preset; _ } -> Some preset
-        | Keeper_assignment _ | Default_runtime -> None)
+        | Keeper_assignment _ | Default_runtime | Spare_lane -> None)
       references
   in
   match seat_presets with

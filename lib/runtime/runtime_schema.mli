@@ -650,6 +650,11 @@ type config =
   ; models : model_spec list
   ; bindings : binding list
   ; default_runtime_id : string option
+  ; spare_lane_id : string option
+    (** [\[runtime\].spare] — a declared [\[runtime.lanes\]] lane whose
+        candidates an operator Keeper turn walks after its own assignment's.
+        Absent, no turn walks past its assignment. An id no conversation lane
+        has is rejected at load. *)
   ; keeper_assignments : (string * string) list
     (** [\[runtime.assignments\]] — keeper name → runtime id ["provider.model"].
         Sole SSOT for keeper-to-runtime assignment. A

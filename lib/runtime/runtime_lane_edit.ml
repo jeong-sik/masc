@@ -151,8 +151,9 @@ let plan_create ~content config ~lane_id ~runtime_ids =
   else Text.write_lane_candidates ~content ~lane_id ~runtime_ids |> closed_edit
 
 (* A lane shadows a runtime of the same id. Its table, assignments, default
-   route and Fusion seats must move together, never as separate writes. The
-   text editor's refusal precedes reference reads, which may themselves fail. *)
+   route, spare and Fusion seats must move together, never as separate writes.
+   The text editor's refusal precedes reference reads, which may themselves
+   fail. *)
 let plan_rename ~content config ~lane_id ~new_lane_id =
   if not (Text.lane_is_declared config lane_id) then Error (Lane_absent lane_id)
   else if Text.lane_is_declared config new_lane_id then Error (Lane_exists new_lane_id)
@@ -173,6 +174,9 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
           |> reference_edit
         | Text.Default_runtime ->
           Text.update_runtime_scalar_text text ~key:"default" ~runtime_id:(Some new_lane_id)
+          |> closed_edit
+        | Text.Spare_lane ->
+          Text.update_runtime_scalar_text text ~key:"spare" ~runtime_id:(Some new_lane_id)
           |> closed_edit
         | Text.Fusion_seat _ -> Ok text
       in

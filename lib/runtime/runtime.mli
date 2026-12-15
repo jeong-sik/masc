@@ -666,6 +666,8 @@ val keeper_assignments : unit -> (string * string) list
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
+  ; rs_spare_lane : Runtime_lane.t option
+      (** [\[runtime\].spare], resolved to the declared lane it names. *)
   ; rs_default_runtime : t option
   ; rs_runtimes : t list
   ; rs_assignments : (string * string) list

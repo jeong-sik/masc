@@ -557,6 +557,7 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 실제로 읽은 멘트 전문이 일치하고 둘의 발화가 모두 끝났다면, 즉흥 질문도 `in_review`로 접수됩니다.
 `repeat_of_ask_id`는 직전 일치 기록을 가리킵니다. 검수자는 `radio_scripts`의
 `history[0].copy.previous_exchange`에서 당시 실제 문답을 읽고 다시 물을 이유가 있는지 판단합니다.
+패널이 답변을 철회하면 검수 이력에서도 답변이 사라집니다. 검수 중인 원고를 그대로 다시 보내면 기존 원고가 반환됩니다.
 패널에게 따로 보내는 `question`을 바꾸려면 기존 원고를 철회하고 새로 제출하세요.
 다시 물을 때도 승인된 질문이 나가면 패널이 새롭게 응답합니다.
 

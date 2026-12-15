@@ -187,6 +187,15 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         other = await self.call("host-a", "radio_speak", **speech)
         self.assertNotEqual(other["panel_ask"]["thread_id"], original)
 
+    async def test_another_panelist_can_answer_the_same_question_in_the_thread(self):
+        self.now = _kst_ts(14)
+        self.enable_repeat_review()
+        self.air.wired_outputs.add("panel-host-b")
+        speech, _, _ = await self.aired_panel_pair()
+        direct = await self.call("host-a", "radio_speak", **{**speech, "ask_guest": "host-b"})
+        self.assertEqual(direct["panel_ask"]["guest"], "host-b")
+        self.assertEqual(direct["panel_ask"]["thread_id"], speech["thread_id"])
+
     async def test_reply_still_playing_is_not_a_completed_answer(self):
         self.enable_repeat_review()
         speech, _, _ = await self.aired_panel_pair(finish=False)
@@ -206,6 +215,69 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.store.audio_dir.iterdir()), files)
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertFalse(self.store.queued_segments())
+
+    async def test_retry_of_pending_callback_reuses_the_live_revision_and_event(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair()
+        first = await self.call("host-a", "radio_speak", **speech)
+        retry = await self.call("host-a", "radio_speak", **speech)
+        self.assertEqual(retry, first)
+        ref = {k: first[k] for k in ("script_id", "revision")}
+        returned = await self.review(EDITOR, **ref, decision="revise", feedback="발소리의 방향을 물어보세요.")
+        self.assertEqual(await self.call("host-a", "radio_speak", **speech), returned)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
+
+    async def test_withdrawal_removes_earlier_evidence_even_if_the_thread_has_advanced(self):
+        self.enable_repeat_review()
+        speech, prior, answer = await self.aired_panel_pair()
+        draft = await self.call("host-a", "radio_speak", **speech)
+        ref = {k: draft[k] for k in ("script_id", "revision")}
+        await self.review(EDITOR, **ref, decision="revise", feedback="앞선 질문을 다시 꺼낸 이유를 밝혀 주세요.")
+        revision = await self.call("host-a", "radio_script_revise", **ref, consent=True,
+                                   text="다시 본 뒤에도 첫 장면의 소리가 남았나요?")
+        event = self.event(revision)
+        await self.call("host-a", "radio_speak", **{**speech, "question": "다음 장면은요?", "text": "다음 장면은요?"})
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=prior)
+        for who in ("host-a", None):
+            item = await self.call(who, "radio_scripts", script_id=draft["script_id"])
+            self.assertNotIn(answer, json.dumps(item, ensure_ascii=False))
+        stored = self.store.db.execute("SELECT copy_json FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchall()
+        self.assertTrue(all(answer not in row[0] for row in stored))
+        await self.call(EDITOR, "radio_scripts", script_id=draft["script_id"], grant=event, rejected=True)
+        await self.air.tick()
+        item = await self.call("host-a", "radio_scripts", script_id=draft["script_id"])
+        self.assertEqual(item["state"], "cancelled")
+
+    async def test_withdrawal_before_the_approved_callback_starts_retires_its_invitation(self):
+        self.enable_repeat_review()
+        speech, prior, _ = await self.aired_panel_pair()
+        draft = await self.call("host-a", "radio_speak", **speech)
+        ref = {k: draft[k] for k in ("script_id", "revision")}
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(item["voice_status"], "queued")
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=prior)
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(item["voice_segment_id"])["status"], "cancelled")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+
+    async def test_skipping_a_later_turn_frees_the_desk_for_the_next_programme_line(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair()
+        draft = await self.call("host-a", "radio_speak", **speech)
+        later = await self.call("host-a", "radio_speak", **{**speech, "question": "다음 장면은요?", "text": "다음 장면은요?"})
+        following = await self.draft(text="이어서 다른 이야기를 해 볼게요.", track_id=None)
+        self.assertIsNone(self.event(following))
+        self.now = self.store.current_segment()["ends_at"] + 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], later["voice_segment"]["id"])
+        await self.call(None, "radio_control", command="skip", channel="main")
+        await self.air.tick()
+        item = await self.call("host-a", "radio_scripts", script_id=draft["script_id"])
+        self.assertEqual(item["state"], "cancelled")
+        self.assertIsNotNone(self.event(following))
+        await self.review(EDITOR, **following, decision="approve")
 
     def main_wakes(self):
         kinds = {SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER}

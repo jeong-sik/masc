@@ -268,8 +268,8 @@ class ScriptDesk:
         out["delivery"] = self._delivery(row)
         copy = json.loads(row["copy_json"])
         out["track_id"] = copy["track_id"]
-        if "previous_exchange" in copy:
-            out["repeat_of_ask_id"] = copy["previous_exchange"]["ask_id"]
+        if "repeat_of_ask_id" in copy:
+            out["repeat_of_ask_id"] = copy["repeat_of_ask_id"]
         if "newsroom" in copy:
             out["newsroom_item_id"] = copy["newsroom"].get("id")
             if not out["newsroom_item_id"] and row["voice_segment_id"]:
@@ -321,7 +321,11 @@ class ScriptDesk:
             history = []
             for version in versions:
                 item = dict(version)
-                item["copy"] = json.loads(item.pop("copy_json"))
+                copy = item["copy"] = json.loads(item.pop("copy_json"))
+                if "repeat_of_ask_id" in copy:
+                    # Never persist a second copy of a retractable guest answer.
+                    if previous := self.previous_exchange(row["author"], row["channel"], copy):
+                        copy["previous_exchange"] = previous
                 history.append(item)
             detail = {**self._summary(row), "programme": json.loads(row["context_json"]),
                       "history": history, "untrusted_content": True}
@@ -470,17 +474,19 @@ class ScriptDesk:
             copy["newsroom"]["created_at"] = now
         return self.submit(author, item["channel"], copy, None, now)
 
-    def previous_exchange(self, author: str | None, channel: str, copy: dict, now: float) -> dict | None:
+    def previous_exchange(self, author: str | None, channel: str, copy: dict,
+                          now: float | None = None) -> dict | None:
         if not (author and copy.get("thread_id") and copy["ask_guest"]):
             return None
-        station = self.air.config.station
-        if not station.review_repeated_questions:
-            return None
-        programme = self.air._programme_key(station.channel(channel), now)
-        if programme is None:
-            return None
+        reference = copy.get("repeat_of_ask_id")
+        programme = None
+        if reference is None:
+            station = self.air.config.station
+            if now is None or not station.review_repeated_questions:
+                return None
+            programme = self.air._programme_key(station.channel(channel), now)
         return self.store.previous_panel_answer(
-            channel=channel, programme=programme, thread_id=copy["thread_id"],
+            channel=channel, programme=programme, ask_id=reference, thread_id=copy["thread_id"],
             host=author, guest=copy["ask_guest"], prompt=copy["question"] or copy["text"], words=copy["text"],
         )
 
@@ -490,6 +496,12 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
+            version = {**copy, "recording": _recording(track)}
+            if "repeat_of_ask_id" in copy:
+                for pending in self._host_copies(channel, programme=programme, host=author):
+                    if (json.loads(pending["copy_json"]) == version
+                            and not self._stale_reason(pending, version, now)):
+                        return self._summary(dict(pending))
             station = self.air.config.station
             if track and (station.one_play_per_day or
                           (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE)):
@@ -511,7 +523,7 @@ class ScriptDesk:
                    revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
                 (script_id, channel, author, programme, json.dumps(context), State.REVIEW),
             )
-            self._version(script_id, 1, {**copy, "recording": _recording(track)}, now)
+            self._version(script_id, 1, version, now)
             row = self._get(script_id)
             if self._first(programme) == script_id:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
@@ -568,9 +580,9 @@ class ScriptDesk:
             if note is not None:
                 copy["break_note"] = note
             updated_copy = {**copy, "text": words, "listen_for": cue}
-            updated_copy.pop("previous_exchange", None)
+            updated_copy.pop("repeat_of_ask_id", None)
             if previous := self.previous_exchange(actor, row["channel"], updated_copy, now):
-                updated_copy["previous_exchange"] = previous
+                updated_copy["repeat_of_ask_id"] = previous["ask_id"]
             self._version(script_id, revision + 1, updated_copy, now)
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))
@@ -697,6 +709,16 @@ class ScriptDesk:
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
         if not self._current(row, now):
             return "programme_changed"
+        # thread_current can itself check a queued question's script. Check
+        # the thread here only until the desk hands off to the playout queue.
+        pending = row["state"] in (State.REVIEW, State.CHANGES)
+        if pending and copy.get("thread_id"):
+            channel = self.air.config.station.channel(row["channel"])
+            if not self.air.thread_current(copy["thread_id"], channel, now):
+                return "panel_exchange_changed"
+        if ("repeat_of_ask_id" in copy and (pending or row["started_at"] is None)
+                and not self.previous_exchange(row["author"], row["channel"], copy)):
+            return "panel_exchange_changed"
         if "newsroom" in copy:
             item = self._news_item(copy["newsroom"], row["script_id"])
             if not item:
@@ -956,7 +978,7 @@ class ScriptDesk:
         recording = copy.pop("recording")
         copy.pop("break_note", None)  # Private to the author and the reviewing desk.
         copy.pop("previous_segment_id", None)
-        copy.pop("previous_exchange", None)
+        copy.pop("repeat_of_ask_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:

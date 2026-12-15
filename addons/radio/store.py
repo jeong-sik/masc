@@ -2210,11 +2210,13 @@ class RadioStore:
             expired.append(item)
         return expired
 
-    def previous_panel_answer(self, *, channel: str, programme: str, thread_id: str,
-                              host: str, guest: str, prompt: str, words: str) -> dict | None:
+    def previous_panel_answer(self, *, channel: str, thread_id: str, host: str, guest: str,
+                              prompt: str, words: str, programme: str | None = None,
+                              ask_id: str | None = None) -> dict | None:
         """Look up an exact addressed question beyond the recent conversation window.
 
-        The prompt is private. Evidence for the desk is the pair that actually aired.
+        Match new copy within its programme. Reopen an existing reference by
+        ID only, never substituting a different answer after a withdrawal.
         """
         row = self.db.execute(
             """SELECT a.id AS ask_id, a.turn_index, q.text AS question, r.text AS answer,
@@ -2222,17 +2224,19 @@ class RadioStore:
                FROM panel_asks a
                JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
                  AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.is_panel=0
-                 AND q.kind='voice' AND q.status='finished' AND q.programme_key=?
+                 AND q.kind='voice' AND q.status='finished'
                JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
                  AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
                  AND r.kind='voice' AND r.status='finished' AND r.programme_key=q.programme_key
-               WHERE a.channel=? AND a.thread_id=? AND a.host=? AND a.guest=?
-                 AND (a.prompt=? OR q.text=?)
+               WHERE a.channel=:channel AND a.thread_id=:thread AND a.host=:host AND a.guest=:guest
+                 AND (a.prompt=:prompt OR q.text=:words)
+                 AND (a.id=:ask OR (:ask IS NULL AND q.programme_key=:programme))
                  AND a.state='answered' AND r.started_at>=q.started_at
                  AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
                  AND q.text IS NOT NULL AND r.text IS NOT NULL
                ORDER BY a.turn_index DESC LIMIT 1""",
-            (programme, channel, thread_id, host, guest, prompt, words),
+            dict(channel=channel, thread=thread_id, host=host, guest=guest, prompt=prompt,
+                 words=words, programme=programme, ask=ask_id),
         ).fetchone()
         return dict(row) if row else None
 

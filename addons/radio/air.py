@@ -2684,7 +2684,7 @@ class AirEngine:
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
             if previous := self.scripts.previous_exchange(actor, ch.id, copy, at):
-                copy["previous_exchange"] = previous
+                copy["repeat_of_ask_id"] = previous["ask_id"]
             elif delivery != Delivery.SCRIPTED:
                 return None
             if track:

@@ -1365,7 +1365,9 @@ authorize a review. No editor name or group membership belongs in station data.
    the same guest, host, thread and programme. Both voices must have finished.
    The desk reads the latest matching pair in
    `history[0].copy.previous_exchange` and decides whether a callback adds
-   something new. A changed guest question needs a new submission. An
+   something new. The draft stores only the earlier ask ID. Withdrawing
+   an answer removes it from review history. Resending identical pending
+   copy returns the same draft. A changed guest question needs a new submission. An
    approved callback gets its own invitation and requires a fresh answer.
 
    For a scripted song introduction, put the verified performer, title and

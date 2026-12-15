@@ -699,7 +699,7 @@ let test_native_fusion_report_is_readable_after_detach () =
     if package.id = "generic-package" then output
     else fusion_package package ~binding ~sources in
   with_fixture ~produce_package (fun clock config root directory received _stopped ->
-    with_environment "MASC_BASE_PATH" root (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
       let reset_board () = Board_dispatch.reset_for_test (); Board.reset_global_for_test () in
       reset_board ();
       Fun.protect ~finally:reset_board (fun () ->

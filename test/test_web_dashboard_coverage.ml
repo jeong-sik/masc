@@ -114,15 +114,11 @@ let test_runtime_base_path_is_not_an_assets_root () =
   let base_root = make_temp_dashboard_root "base" "dashboard-from-base-path" in
   Fun.protect
     (fun () ->
-      with_env
-        [
-          ("MASC_ASSETS_DIR", "");
-          ("MASC_BASE_PATH", base_root);
-        ]
-        (fun () ->
+      with_env [ ("MASC_ASSETS_DIR", "") ] (fun () ->
+        Masc_test_deps.with_workspace base_root (fun () ->
           check bool "the base path is not searched" false
             (Option.equal String.equal (Web_dashboard.assets_root ())
-               (Some (Filename.concat base_root "assets")))))
+               (Some (Filename.concat base_root "assets"))))))
     ~finally:(fun () -> cleanup_temp_dashboard_root base_root)
 ;;
 let test_bound_worktree_assets_override_valid_common_assets () =

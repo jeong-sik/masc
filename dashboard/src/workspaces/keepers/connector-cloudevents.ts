@@ -1,3 +1,4 @@
+import { formatDisplayJson } from '../../lib/display-json'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { recordedChanges } from './connector-changes'
@@ -28,13 +29,13 @@ function content(event: Row, mime: string): Content {
   if (obj) {
     const fields = Object.entries(obj).filter(([key]) => !isSecretJsonKey(key) && !isSecretJsonValue(key))
     if (fields.length && fields.length <= 16 && fields.every(([key, v]) =>
-      key.trim() && key.length <= 128 && isSheetCell(v) && String(v).length <= 256)) {
+      key.trim() && key.length <= 128 && (isSheetCell(v) || typeof v === 'bigint') && String(v).length <= 256)) {
       return { properties: fields.map(([name, value]) => ({
         name, values: [{ text: value === '' ? '""' : String(value) }],
       })) }
     }
   }
-  const source = typeof data === 'string' ? data : JSON.stringify(data, null, 2)
+  const source = typeof data === 'string' ? data : formatDisplayJson(data)
   return source && source.length <= 8_192
     ? { preview: { kind: 'code', source } }
     : { excerpt: '데이터는 수신 JSON에서 확인하세요.' }

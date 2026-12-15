@@ -10,8 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { DeliverySummary } from '../keepers/connector-webhook-delivery'
-import { WebhookOutput } from '../keepers/connector-webhook-output'
+import { WebhookReceiptRow } from '../keepers/connector-webhook-receipt'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { FileJson, Sparkles } from 'lucide-react'
@@ -21,9 +20,7 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   ACTIVITY_DETAIL_LABELS,
   decodeActivity,
-  fetchWebhookReceipt,
   type Receipt,
-  type WebhookReceiptEvidence,
 } from '../keepers/external-activity'
 
 export type WebhookActivityRow = Extract<Receipt, { readonly service: 'webhook' }>
@@ -113,12 +110,6 @@ export interface PatchbayTriggerLogsPanelProps {
   readonly onOpenWizard?: () => void
 }
 
-type ReceiptDrawerState =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'loading'; readonly rowId: string }
-  | { readonly kind: 'loaded'; readonly rowId: string; readonly evidence: WebhookReceiptEvidence }
-  | { readonly kind: 'error'; readonly rowId: string; readonly message: string }
-
 export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
   const { installationIds, defaultInstallationId, refreshSeq, onOpenWizard } = props
 
@@ -133,7 +124,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
 
   const [filter, setFilter] = useState<TriggerLogFilter>('all')
   const [installScope, setInstallScope] = useState<string>(defaultInstallationId ?? '')
-  const [receiptState, setReceiptState] = useState<ReceiptDrawerState>({ kind: 'idle' })
+  const [openRow, setOpenRow] = useState<string | null>(null)
 
   useEffect(() => {
     setInstallScope(defaultInstallationId ?? '')
@@ -143,8 +134,6 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
   const listAbortRef = useRef<AbortController | null>(null)
   const listGenRef = useRef(0)
   const listInFlightRef = useRef<'idle' | 'first' | 'more'>('idle')
-  const receiptAbortRef = useRef<AbortController | null>(null)
-  const receiptGenRef = useRef(0)
 
   // Keep latest pagination state in refs so loadMore never reads stale closures.
   const paginationRef = useRef({ nextCursor, lastRawTs, seenRawIds, scannedRawCount })
@@ -155,17 +144,9 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
     return () => {
       mountedRef.current = false
       listAbortRef.current?.abort()
-      receiptAbortRef.current?.abort()
       listGenRef.current += 1
-      receiptGenRef.current += 1
       listInFlightRef.current = 'idle'
     }
-  }, [])
-
-  const clearReceipt = useCallback(() => {
-    receiptAbortRef.current?.abort()
-    receiptGenRef.current += 1
-    setReceiptState({ kind: 'idle' })
   }, [])
 
   const loadFirstPage = useCallback(async () => {
@@ -305,40 +286,6 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
     }
   }
 
-  const handleToggleReceipt = async (row: WebhookActivityRow) => {
-    if (row.kind !== 'webhook_in' || row.receiptId === null) return
-    if (receiptState.kind !== 'idle' && receiptState.rowId === row.id) {
-      clearReceipt()
-      return
-    }
-    receiptAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    receiptAbortRef.current = ctrl
-    const gen = ++receiptGenRef.current
-    const startEpoch = currentSessionEpoch()
-    setReceiptState({ kind: 'loading', rowId: row.id })
-    try {
-      const evidence = await fetchWebhookReceipt(row.receiptId, ctrl.signal)
-      if (!mountedRef.current || ctrl.signal.aborted || receiptGenRef.current !== gen || !isEpochCurrent(startEpoch)) {
-        return
-      }
-      if (evidence === null) {
-        setReceiptState({ kind: 'idle' })
-        return
-      }
-      setReceiptState({ kind: 'loaded', rowId: row.id, evidence })
-    } catch (err) {
-      if (!mountedRef.current || ctrl.signal.aborted || receiptGenRef.current !== gen || !isEpochCurrent(startEpoch)) {
-        return
-      }
-      setReceiptState({
-        kind: 'error',
-        rowId: row.id,
-        message: err instanceof Error ? err.message : '수신 원문을 불러오지 못했습니다.',
-      })
-    }
-  }
-
   const availableInstalls = useMemo(() => {
     const set = new Set<string>(installationIds)
     for (const row of rows) set.add(row.installation)
@@ -358,11 +305,8 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
 
   // Drop or abort any receipt preview whose row disappeared after refresh or filter change.
   useEffect(() => {
-    if (receiptState.kind === 'idle') return
-    if (!visibleRows.some((r) => r.id === receiptState.rowId)) {
-      clearReceipt()
-    }
-  }, [visibleRows, receiptState, clearReceipt])
+    if (openRow && !visibleRows.some(r => r.id === openRow)) setOpenRow(null)
+  }, [visibleRows, openRow])
 
   const counts = useMemo(() => ({
     all: scopedRows.length,
@@ -449,7 +393,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
             const status = describeWebhookActivityRow(row)
             const detailLabel = row.detail !== null ? ACTIVITY_DETAIL_LABELS[row.detail] : null
             const canInspect = row.kind === 'webhook_in' && row.receiptId !== null
-            const isOpen = receiptState.kind !== 'idle' && receiptState.rowId === row.id
+            const isOpen = openRow === row.id
             const formattedTs = formatLogTimestamp(row.ts)
             return html`
               <li key=${row.id} className="pb-log-row" data-testid=${`pb-log-row-${row.id}`}>
@@ -471,7 +415,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                         className="pb-btn pb-btn--sm pb-btn--quiet"
                         data-testid=${`pb-log-receipt-btn-${row.id}`}
                         aria-expanded=${isOpen}
-                        onClick=${() => void handleToggleReceipt(row)}
+                        onClick=${() => setOpenRow(isOpen ? null : row.id)}
                       >
                         <${FileJson} size=${13} aria-hidden="true" />
                         ${isOpen ? '내용 닫기' : '내용 보기'}
@@ -480,19 +424,8 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                   </div>
                 </div>
 
-                ${row.kind === 'webhook_in' && row.delivery && html`<${DeliverySummary} delivery=${row.delivery} showSource />`}
-                ${isOpen && receiptState.kind === 'loading' && html`
-                  <div className="pb-log-receipt-box" role="status">수신 원문을 불러오는 중...</div>
-                `}
-
-                ${isOpen && receiptState.kind === 'error' && html`
-                  <div className="ap-error" role="alert">${receiptState.message}</div>
-                `}
-
-                ${isOpen && receiptState.kind === 'loaded' && html`
-                  <div className="pb-log-receipt-box" data-testid=${`pb-log-receipt-body-${row.id}`}>
-                    <${WebhookOutput} evidence=${receiptState.evidence} className="pb-receipt-pre" />
-                  </div>`}
+                ${canInspect && html`
+                  <${WebhookReceiptRow} key=${row.receiptId} receipt=${row} surface="logs" expanded=${isOpen} />`}
               </li>
             `
           })}

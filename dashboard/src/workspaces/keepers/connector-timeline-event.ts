@@ -9,10 +9,9 @@ import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
-import { ACTIVITY_DETAIL_LABELS, fetchWebhookReceipt, type WebhookReceiptEvidence } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS } from './external-activity'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
-import { DeliverySummary } from './connector-webhook-delivery'
-import { WebhookOutput } from './connector-webhook-output'
+import { WebhookReceiptRow } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
 
 export const outcomes = {
@@ -55,39 +54,6 @@ const TimelineBody = memo(function TimelineBody({ row, renderResult }: {
   </div>`
 })
 
-const WebhookReceiptPanel = memo(function WebhookReceiptPanel({ receiptId }: { readonly receiptId: string }) {
-  const [state, setState] = useState<
-    | { readonly kind: 'loading' }
-    | { readonly kind: 'loaded'; readonly data: WebhookReceiptEvidence }
-    | { readonly kind: 'error'; readonly message: string }
-  >({ kind: 'loading' })
-  useEffect(() => {
-    const controller = new AbortController()
-    setState({ kind: 'loading' })
-    void fetchWebhookReceipt(receiptId, controller.signal).then(
-      data => {
-        if (!controller.signal.aborted && data !== null) setState({ kind: 'loaded', data })
-      },
-      err => {
-        if (!controller.signal.aborted) {
-          setState({ kind: 'error', message: err instanceof Error ? err.message : '원문을 불러오지 못했습니다.' })
-        }
-      },
-    )
-    return () => controller.abort()
-  }, [receiptId])
-
-  if (state.kind === 'loading') {
-    return html`<div className="ct-receipt-body" role="status">Webhook 수신 원문을 불러오는 중…</div>`
-  }
-  if (state.kind === 'error') {
-    return html`<div className="ct-receipt-body ct-receipt-error" role="alert">${state.message}</div>`
-  }
-  return html`<div className="ct-receipt-body">
-    <${WebhookOutput} evidence=${state.data} className="ct-receipt-json" />
-  </div>`
-})
-
 interface EventProps {
   row: TimelineRow
   services: ReadonlyMap<string, string>
@@ -112,7 +78,6 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const keeper = rowKeeper(row)
   const keeperLabel = keeper !== null ? names?.get(keeper) ?? keeper : null
   const receipt = row.flow === 'in' || row.flow === 'out' ? row.receipt : null
-  const delivery = receipt?.kind === 'webhook_in' ? receipt.delivery : undefined
   const label = connection.providerLabel
   const settings = personal ? null : row.flow === 'tool' && isOperatorKeeper(row.source.ownership)
     ? keeperToolsPath(row.source.name, connection.providerId)
@@ -200,7 +165,6 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
         ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
       </div>
-      ${delivery && html`<${DeliverySummary} delivery=${delivery} byOccurrence=${byOccurrence} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`
@@ -209,9 +173,9 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           <code><bdi>${row.from}</bdi></code> → <code><bdi>${row.to}</bdi></code>
         </div>`}
       ${row.flow === 'tool' && !row.summary && (!compact || open) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
-      ${receipt?.service === 'webhook' && receipt.receiptId && open && html`
-        <${WebhookReceiptPanel} key=${receipt.receiptId} receiptId=${receipt.receiptId} />
-      `}
+      ${receipt?.kind === 'webhook_in' && receipt.receiptId && html`
+        <${WebhookReceiptRow} key=${receipt.receiptId} receipt=${receipt} surface="timeline"
+          byOccurrence=${byOccurrence} expanded=${open} />`}
     </article>
   `
 }

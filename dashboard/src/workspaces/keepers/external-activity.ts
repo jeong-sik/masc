@@ -4,6 +4,7 @@ import { currentSessionEpoch } from '../../core/auth'
 import { apiGet } from '../../core/transport'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isCloudEventProtocol } from '../runtime/webhook-protocols'
+import { parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
 import { sanitizeConnectorLabel } from './keepers-api'
 
@@ -221,7 +222,8 @@ export async function fetchWebhookReceipt(
   const result = await apiGet(path, {
     signal,
     timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-    decode: decodeWebhookReceiptEvidence,
+    bodyFormat: 'text',
+    decode: raw => typeof raw === 'string' ? decodeWebhookReceiptEvidence(parseDisplayJson(raw)) : invalid(),
   })
   if (!result.ok) {
     if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') return null

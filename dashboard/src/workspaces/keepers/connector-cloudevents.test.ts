@@ -6,7 +6,8 @@ import { decodeActivity, decodeWebhookReceiptEvidence } from './external-activit
 import { onEventClock, receiptRow, timelineOptions } from './connector-timeline-model'
 import { rememberedScope, useTimelinePreferences } from './connector-timeline-preferences'
 import { ConnectorTimeline } from './connector-timeline'
-import { WebhookOutput, webhookResult } from './connector-webhook-output'
+import { WebhookReceiptRow } from './connector-webhook-receipt'
+import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
 
 const key = 'a'.repeat(64)
 const source = '/team/orders'
@@ -115,6 +116,49 @@ describe('scoped delivery summaries and details', () => {
     expect(text).not.toContain('private')
     expect(JSON.parse(text).data.api_key).toBe('[REDACTED]')
     expect(webhookResult({ ...evidence, protocol: 'bearer_v1' })).toBeNull()
+  })
+
+  it('masks embedded callbacks recursively, leaving the original object untouched', () => {
+    const nested = { response_url: 'private', trigger_id: 'private', response_urls: [{ url: 'private' }] }
+    const payload = { ...raw.payload, data: { notices: [{ more: [nested] }] } }
+    const { full } = formatPayloadPreview(payload)
+    expect(nested.trigger_id).toBe('private')
+    expect(full).not.toContain('private')
+    expect(JSON.parse(full).data.notices[0].more[0].response_url).toBe('[REDACTED]')
+    const rendered = webhookResult(decodeWebhookReceiptEvidence({ ...raw, payload }))
+    expect(JSON.stringify(rendered)).not.toContain('private')
+  })
+
+  it.each(['timeline', 'logs'])('updates one %s receipt and retains only the refreshed summary after close', async surface => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const body = JSON.stringify({ ...raw, payload: { ...raw.payload,
+      data: { order_id: 'BIG', quoted: '9223372036854775807', password: 'BIG', response_url: 'private' },
+    } }).replaceAll('"BIG"', '9223372036854775807')
+    const fetch = vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetch)
+    const listed = rows({ ...receipt, delivery: { ...delivery, last_at: 7201, count: 2 } })[0]!.receipt
+    const show = (expanded: boolean) => html`<${WebhookReceiptRow}
+      receipt=${listed} surface=${surface} expanded=${expanded} />`
+    const view = render(show(false))
+    expect(view.container.textContent).toContain('총 2회 수신')
+    expect(fetch).not.toHaveBeenCalled()
+    view.rerender(show(true))
+    await waitFor(() => expect(view.container.querySelectorAll('.wh-receipts li')).toHaveLength(3))
+    expect(view.container.textContent).not.toContain('총 2회 수신')
+    expect(view.container.textContent).toContain('총 3회 수신')
+    expect(view.container.querySelector('.ck-fields')?.textContent).toContain('9223372036854775807')
+    fireEvent.click(view.getByRole('button', { name: 'JSON 복사' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const copied = writeText.mock.calls[0]?.[0]
+    expect(copied).toContain('"order_id": 9223372036854775807')
+    expect(copied).toContain('"quoted": "9223372036854775807"')
+    expect(copied).toContain('"password": "[REDACTED]"')
+    expect(copied).not.toContain('private')
+    view.rerender(show(false))
+    expect(view.container.textContent).toContain('총 3회 수신')
+    expect(view.container.textContent).not.toContain('order_id')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('renders explicit Markdown, patch and opaque bytes without executing an extension or fetching a schema', () => {

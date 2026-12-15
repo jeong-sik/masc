@@ -5,6 +5,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { isCloudEventProtocol, WEBHOOK_PROTOCOL_INFO, type WebhookProtocol } from '../runtime/webhook-protocols'
 import { cloudEventResult } from './connector-cloudevents'
 import { DeliveryHistory } from './connector-webhook-delivery'
+import { formatDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { meta, type ConnectorItem, type ConnectorResult, type Row } from './connector-model'
@@ -16,19 +17,30 @@ const MAX_PREVIEW_CHARS = 32_768
 
 // Cards, JSON and the clipboard must all use the same masked values.
 // A callback address or a signed CloudEvents source can itself grant access.
+function maskCallbacks(value: unknown) {
+  if (Array.isArray(value)) {
+    value.forEach(maskCallbacks)
+    return
+  }
+  const obj = asRecord(value)
+  if (!obj) return
+  if (obj.specversion === '1.0') {
+    for (const key of ['source', 'dataschema', 'subject', 'id', 'type']) {
+      const attr = obj[key]
+      if (typeof attr === 'string' && /[?#]|\/\/[^/]*@/.test(attr)) obj[key] = '[REDACTED]'
+    }
+  }
+  for (const [key, child] of Object.entries(obj)) {
+    if (/^(?:response_?urls?|trigger_?id)$/i.test(key)) obj[key] = '[REDACTED]'
+    else maskCallbacks(child)
+  }
+}
+
 function maskedPayload(payload: unknown): unknown {
   try {
     const safe = redactJsonValue(payload)
-    const obj = asRecord(safe)
-    if (!obj) return safe
-    for (const key of ['source', 'dataschema', 'subject', 'id', 'type']) {
-      const value = obj[key]
-      if (typeof value === 'string' && /[?#]|\/\/[^/]*@/.test(value) && obj.specversion === '1.0') obj[key] = '[REDACTED]'
-    }
-    for (const key of ['response_url', 'response_urls', 'trigger_id']) {
-      if (Object.hasOwn(obj, key)) obj[key] = '[REDACTED]'
-    }
-    return obj
+    maskCallbacks(safe)
+    return safe
   } catch { return '[REDACTED]' }
 }
 
@@ -36,7 +48,7 @@ export function formatPayloadPreview(payload: unknown) {
   const value = maskedPayload(payload)
   let full: string
   try {
-    full = JSON.stringify(value, null, 2) ?? String(value)
+    full = formatDisplayJson(value) ?? String(value)
   } catch {
     full = '[REDACTED]'
   }

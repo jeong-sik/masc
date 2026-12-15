@@ -30,6 +30,7 @@ let schedule = { kind = "SCHEDULE"; name = Some "radio-clock"; addon = None }
 let addon = { kind = "ADDON"; name = None; addon = Some ("run-1", "inst-1") }
 let tool = { kind = "TOOL"; name = Some "masc_transition"; addon = None }
 let pick = { kind = "UTILITY"; name = Some "pick"; addon = None }
+let imp_guest = { kind = "WALK"; name = Some "imp-guest"; addon = None }
 
 type out_row = {
   out_jack : string;
@@ -84,6 +85,9 @@ let out_rows =
     out_row "tool:masc_transition.out.failed" tool "TOOL_FAILED";
     out_row "utility:pick.out.fire" pick "UTILITY_FIRE";
     out_row "utility:pick.out.branch:yes" pick "SWITCH_BRANCH" ~argument:"yes";
+    out_row "walk:imp-guest.out.answered" imp_guest "WALK_ANSWERED";
+    out_row "walk:imp-guest.out.blocked" imp_guest "WALK_BLOCKED";
+    out_row "walk:imp-guest.out.failed" imp_guest "WALK_FAILED";
   ]
 
 type in_row = {
@@ -109,6 +113,7 @@ let in_rows =
     in_row "addon:run-1/inst-1.in.act:send" addon "ADDON_ACT"
       ~argument:"send";
     in_row "utility:pick.in.trigger" pick "UTILITY_TRIGGER";
+    in_row "walk:imp-guest.in.run" imp_guest "WALK_RUN";
   ]
 
 let parse_out raw =

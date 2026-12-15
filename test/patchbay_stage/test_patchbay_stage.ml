@@ -669,6 +669,7 @@ let test_task_created_is_offered_where_task_submitted_is () =
 
 
       FC.Mod_utility (slug_exn "u");
+      FC.Mod_walk (slug_exn "w");
     ]
   in
   List.iter
@@ -897,6 +898,179 @@ let test_utilities_validation () =
         (String.concat "; " (List.map FC.jack_error_to_string errs)))
 
 (* ------------------------------------------------------------------------- *)
+(* 9b. walk:<id> jacks (RFC a-patch-cable-runs-a-named-keeper-walk §3.5)    *)
+(* ------------------------------------------------------------------------- *)
+
+let jack_errors_to_string errs =
+  String.concat "; " (List.map FC.jack_error_to_string errs)
+
+let test_walk_jacks () =
+  let imp = slug_exn "imp-guest" in
+  let walks = [ imp ] in
+  Alcotest.(check string)
+    "walk address roundtrip" "walk:imp-guest"
+    (FC.module_addr_to_string (addr_exn "walk:imp-guest"));
+  List.iter
+    (fun raw ->
+      match FC.parse_module_addr raw with
+      | Error _ -> ()
+      | Ok a ->
+          Alcotest.failf "expected walk address '%s' to be rejected, got %s"
+            raw (FC.module_addr_to_string a))
+    [ "walk:"; "walk:BadUpper"; "walk:bad--hyphen"; "walk:a/b" ];
+  (* Each walk end parses, prints back, passes once declared, and carries no
+     ref until the walk answer store adds one. *)
+  List.iter
+    (fun raw ->
+      let j = out_exn raw in
+      Alcotest.(check string) ("out roundtrip " ^ raw) raw (FC.out_jack_to_string j);
+      (match FC.validate_out_jack ~walks j with
+      | Ok () -> ()
+      | Error errs ->
+          Alcotest.failf "declared walk out jack %s: %s" raw
+            (jack_errors_to_string errs));
+      Alcotest.(check (list string))
+        ("walk end carries no ref yet: " ^ raw)
+        []
+        (List.map FC.payload_ref_kind_to_string
+           (FC.produced_ref_kinds j.FC.port)))
+    [
+      "walk:imp-guest.out.answered";
+      "walk:imp-guest.out.blocked";
+      "walk:imp-guest.out.failed";
+    ];
+  let run = in_exn "walk:imp-guest.in.run" in
+  Alcotest.(check string)
+    "in roundtrip" "walk:imp-guest.in.run" (FC.in_jack_to_string run);
+  (match FC.validate_in_jack ~walks run with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "declared walk in.run: %s" (jack_errors_to_string errs));
+  (* A walk the patch does not declare resolves nowhere. *)
+  (match FC.validate_in_jack run with
+  | Error [ FC.Undeclared_walk { walk_id = "imp-guest" } ] -> ()
+  | Ok () -> Alcotest.fail "undeclared walk in.run must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_walk, got %s"
+        (jack_errors_to_string errs));
+  (match
+     FC.validate_out_jack ~walks:[ slug_exn "other" ]
+       (out_exn "walk:imp-guest.out.answered")
+   with
+  | Error [ FC.Undeclared_walk { walk_id = "imp-guest" } ] -> ()
+  | Ok () -> Alcotest.fail "undeclared walk out.answered must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_walk, got %s"
+        (jack_errors_to_string errs));
+  (* A walk port on any other module is refused. *)
+  List.iter
+    (fun raw ->
+      match FC.parse_out_jack raw with
+      | Error _ -> ()
+      | Ok j ->
+          Alcotest.failf "expected '%s' to fail, got %s" raw
+            (FC.out_jack_to_string j))
+    [ "fusion:f.out.answered"; "keeper:k.out.answered"; "utility:u.out.blocked" ];
+  List.iter
+    (fun raw ->
+      match FC.parse_in_jack raw with
+      | Error _ -> ()
+      | Ok j ->
+          Alcotest.failf "expected '%s' to fail, got %s" raw
+            (FC.in_jack_to_string j))
+    [ "keeper:k.in.run"; "fusion:f.in.run"; "addon:r/x.in.run" ];
+  (match
+     FC.validate_out_jack ~walks
+       { FC.owner = FC.Mod_fusion (slug_exn "f"); port = FC.Out_walk_answered }
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () | Error _ -> Alcotest.fail "fusion must refuse out.answered");
+  (match
+     FC.validate_in_jack ~walks
+       { FC.target = FC.Mod_keeper "k"; port = FC.In_walk_run }
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () | Error _ -> Alcotest.fail "keeper must refuse in.run");
+  (* Any other port on a walk is refused, declared or not. *)
+  List.iter
+    (fun raw ->
+      match FC.parse_out_jack raw with
+      | Error _ -> ()
+      | Ok j ->
+          Alcotest.failf "expected '%s' to fail, got %s" raw
+            (FC.out_jack_to_string j))
+    [ "walk:imp-guest.out.all"; "walk:imp-guest.out.turn_closed";
+      "walk:imp-guest.out.fire" ];
+  List.iter
+    (fun raw ->
+      match FC.parse_in_jack raw with
+      | Error _ -> ()
+      | Ok j ->
+          Alcotest.failf "expected '%s' to fail, got %s" raw
+            (FC.in_jack_to_string j))
+    [ "walk:imp-guest.in.inbox"; "walk:imp-guest.in.trigger" ];
+  (match
+     FC.validate_out_jack ~walks
+       { FC.owner = FC.Mod_walk imp; port = FC.Out_turn_closed }
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () | Error _ -> Alcotest.fail "walk must refuse out.turn_closed");
+  (match
+     FC.validate_in_jack { FC.target = FC.Mod_walk imp; port = FC.In_keeper_inbox }
+   with
+  | Error [ FC.Incompatible_module_port _; FC.Undeclared_walk { walk_id = "imp-guest" } ]
+    ->
+      ()
+  | Ok () | Error _ ->
+      Alcotest.fail "undeclared walk with in.inbox must report both errors");
+  (* Running a walk acts on the event, so it takes an operator patch and a
+     pointer to read. *)
+  Alcotest.(check bool)
+    "in.run requires operator authority" true
+    (FC.requires_operator_authority_in_port FC.In_walk_run);
+  (match
+     FC.validate_cable_payload_refs (out_exn "keeper:k.out.turn_closed") run
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "turn_closed -> walk in.run: %s" (FC.jack_error_to_string err));
+  (match FC.validate_cable_payload_refs (out_exn "group:g.out.all_idle") run with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () | Error _ -> Alcotest.fail "all_idle -> walk in.run must be refused");
+  (* A walk runs no Keeper turn the patch can see, so a cycle through walks
+     alone fires with no turn in between. *)
+  (match FC.cycle_boundary_of_addr (FC.Mod_walk imp) with
+  | FC.Turnless_async -> ()
+  | FC.Turn_bearing | FC.Combinational_zero_delay ->
+      Alcotest.fail "a walk is a turnless async boundary");
+  let w1 = FC.Mod_walk (slug_exn "w1") in
+  let w2 = FC.Mod_walk (slug_exn "w2") in
+  (match
+     FC.validate_turnless_cycles
+       [ { patch_id = "p1"; edges = [ (w1, w2); (w2, w1) ] } ]
+   with
+  | Error [ FC.Turnless_async_cycle { patch_ids; path } ] ->
+      Alcotest.(check (list string)) "walk cycle names its patch" [ "p1" ]
+        patch_ids;
+      Alcotest.(check (list string))
+        "walk cycle witness"
+        [ "walk:w1"; "walk:w2"; "walk:w1" ]
+        path
+  | Ok () | Error _ -> Alcotest.fail "expected walk Turnless_async_cycle");
+  (* The same walk id in two patches names two walks. *)
+  match
+    FC.validate_turnless_cycles
+      [
+        { patch_id = "p1"; edges = [ (w1, w2) ] };
+        { patch_id = "p2"; edges = [ (w2, w1) ] };
+      ]
+  with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "walks in different patches are isolated: %s"
+        (String.concat "; " (List.map FC.cycle_error_to_string errs))
+
+(* ------------------------------------------------------------------------- *)
 (* 10. Boundary layouts, blank title round-trip, & [patch].mounted TOML      *)
 (* ------------------------------------------------------------------------- *)
 
@@ -1088,6 +1262,7 @@ let () =
             `Quick test_task_created_is_offered_where_task_submitted_is;
           Alcotest.test_case "?utilities jack validation" `Quick
             test_utilities_validation;
+          Alcotest.test_case "walk:<id> jacks" `Quick test_walk_jacks;
         ] );
       ( "bay_layout",
         [

@@ -65,7 +65,8 @@ let addon_named (addr : FC.module_addr) =
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_tool _
-  | FC.Mod_utility _ ->
+  | FC.Mod_utility _
+  | FC.Mod_walk _ ->
       None
 
 (* An example names add-ons that a person installs before using it. Each

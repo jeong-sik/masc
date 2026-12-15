@@ -1472,6 +1472,32 @@ let test_patchbay_toml_strict_rejections () =
     "[patch]\nname = \"x\"\n[[bays]]\nid = \"b1\"\nmodules = [\"keeper:a\"]\n[[bays]]\nid = \"b2\"\nmodules = [\"keeper:a\"]\n";
   expect_schema "bays is a plain table"
     "[patch]\nname = \"x\"\n[bays]\nid = \"b\"\n";
+  (* No patch declares a walk until [[walks]] lands, so a walk card and a
+     walk cable are both refused. *)
+  expect_schema "a mounted walk the patch does not declare"
+    "[patch]\nname = \"x\"\nmounted = [\"walk:imp-guest\"]\n";
+  expect_schema "a bay walk the patch does not declare"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"b\"\nmodules = [\"walk:imp-guest\"]\n";
+  expect_schema "a walk cable in a patch without operator authority"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"walk:imp-guest.in.run\"\n";
+  (match
+     Patchbay_toml.parse_toml ~id:"p1"
+       "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"walk:imp-guest.in.run\"\n"
+   with
+  | Error
+      (Patchbay_toml.Invalid_graph
+        [
+          Patchbay_signal.Invalid_jack
+            {
+              cable_id = "c";
+              error = Patchbay_first_class.Undeclared_walk { walk_id = "imp-guest" };
+            };
+        ]) ->
+      ()
+  | Error other ->
+      Alcotest.failf "a cable into an undeclared walk: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a cable into an undeclared walk was accepted");
   (* The keys a patch already had stay readable next to the new ones. *)
   (match
      Patchbay_toml.parse_toml ~id:"p1"

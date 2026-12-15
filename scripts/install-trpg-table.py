@@ -173,7 +173,8 @@ def install(args: argparse.Namespace, addons: Path) -> int:
 
     files = package.package_files(addons)
     manifest = packages / package.digest_of(files) / "lane.toml"
-    players = [slug(player, "--player") for player in args.player]
+    # A Keeper named twice gets one cable: the host refuses a patch with a duplicate cable id.
+    players = list(dict.fromkeys(slug(player, "--player") for player in args.player))
     run_id = INSTALLATION if args.run_id is None else slug(args.run_id, "--run-id")
     refused: list[str] = []
     if existing is None:

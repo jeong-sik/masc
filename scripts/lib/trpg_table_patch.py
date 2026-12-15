@@ -42,8 +42,9 @@ def is_own_patch(text: str, run_id: str) -> bool:
     except tomllib.TOMLDecodeError:
         return False
     head, cables = parsed.get("patch"), parsed.get("cables")
-    if not isinstance(head, dict) or head.get("name") != PATCH_NAME or set(head) - {"name", "enabled"} \
-            or not isinstance(cables, list):
+    # Anything else in the file, a utilities table for one, is someone's addition.
+    if set(parsed) != {"patch", "cables"} or not isinstance(head, dict) or head.get("name") != PATCH_NAME \
+            or set(head) - {"name", "enabled"} or not isinstance(cables, list):
         return False
     return all(isinstance(cable, dict) and set(cable) == CABLE_KEYS and cable["from"] == scene_jack(run_id)
                and isinstance(cable["to"], str) and (name := keeper_of(cable["to"])) is not None

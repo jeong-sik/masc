@@ -79,6 +79,25 @@ class Install(InstallCase):
         self.assertEqual((plan.returncode, plan.stderr), (0, ""))
         self.assertEqual(plan.stdout.count('from = "addon:table/trpg-table.out.scene"'), 1)
 
+    def test_a_keeper_named_twice_gets_one_cable(self):
+        self.keeper("brin")
+        result = self.run_script("--player", "brin", "--player", "brin", "--write")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = (self.config / "patches" / "trpg-table.toml").read_text(encoding="utf-8")
+        self.assertEqual((text.count("[[cables]]"), text.count('id = "scene-to-brin"')), (1, 1))
+        self.assertEqual(self.run_script("--player", "brin").returncode, 0)
+
+    def test_a_table_someone_added_to_the_patch_is_not_dropped(self):
+        self.keeper("brin")
+        self.assertEqual(self.run_script("--player", "brin", "--write").returncode, 0)
+        patch = self.config / "patches" / "trpg-table.toml"
+        patch.write_text(patch.read_text(encoding="utf-8")
+                         + '\n[utilities]\nid = "gate"\nkind = "gate"\ngate = "true"\n', encoding="utf-8")
+        result = self.run_script("--player", "brin", "--write")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Refusing to replace a patch that differs from this plan", result.stderr)
+        self.assertIn('[utilities]', patch.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     import unittest

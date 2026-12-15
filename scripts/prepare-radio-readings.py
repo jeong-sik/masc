@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Record public-domain books once, in pieces the public receiver can prefetch, for review.
+
+The plan is a JSON list of books. Each entry has the book fields of
+readings.json, a `text_file` (UTF-8, relative to the plan) and the spoken
+`intro` and `resume` lines. Every book's rights, names and text are checked
+before any character is billed.
+
+The result is written to readings.next.json: every approved book from
+readings.json, with a planned book of the same id replacing it in place and
+new books added at the end. An operator listens to it and replaces
+readings.json to approve it. A book is removed by editing readings.json.
+"""
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import time
+import unicodedata
+
+HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
+sys.path.insert(0, str(HERE))
+from models import MAX_CONFIG_BYTES, StationConfig, directory, identity, read_private_file, spoken
+from readings import (
+    INDEX_NAME, MASTERS_DIR, NOTICE_TEXT_MAX_CHARS, PIECE_MAX_SECONDS, PIECE_TEXT_MAX_CHARS,
+    READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, check_names, check_rights, load_readings_document,
+    split_pieces,
+)
+from spot_mix import probe_audio_duration
+from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
+
+BOOK_FIELDS = ("id", "title", "author", "author_died", "source_url", "translation")
+PLAN_KEYS = frozenset({*BOOK_FIELDS, "text_file", "intro", "resume"})
+SPEAKER = "station"
+
+
+class Budget:
+    """Characters the voice service may still bill in this run."""
+
+    def __init__(self, limit: int):
+        self.left = limit
+
+    def spend(self, text: str):
+        if len(text) > self.left:
+            raise SystemExit(f"Stopping: {len(text)} more characters would pass --max-characters")
+        self.left -= len(text)
+
+
+@dataclass(frozen=True, slots=True)
+class Takes:
+    """Every billed recording, kept by what was read and how, so a rerun bills nothing twice."""
+
+    folder: Path
+    voice_id: str
+    model: str
+    language: str
+
+    def path(self, text: str) -> Path:
+        return self.folder / f"{identity('radio-reading-take-v1', self.voice_id, self.model, self.language, text)}.mp3"
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedBook:
+    row: dict
+    intro: str
+    resume: str
+    pieces: tuple[str, ...]
+
+    def texts(self) -> tuple[str, ...]:
+        return (self.intro, self.resume, *self.pieces)
+
+
+def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str, ...]]:
+    """Use the same split for a cached take during planning and recording."""
+    seconds = probe_audio_duration(ffmpeg, take)
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        raise SystemExit(f"Cannot measure take {take.name}")
+    if seconds > PIECE_MAX_SECONDS:
+        try:
+            halves = split_pieces(text, low=1, high=math.ceil(len(text) / 2))
+        except ValueError:
+            halves = ()
+        if len(halves) < 2:
+            raise SystemExit(f"A {seconds:.0f}s take cannot be cut at a sentence or a space")
+        return seconds, halves
+    return seconds, ()
+
+
+def record(voice: VoiceSynthesizer, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
+           budget: Budget) -> list[dict]:
+    """Record one text. A take too long to prefetch is cut in two and both halves are recorded."""
+    take = takes.path(text)
+    if not take.is_file():
+        budget.spend(text)
+        started = time.monotonic()
+        # ElevenLabs only. Another engine would read the book in a different voice.
+        if not voice._synth_elevenlabs_sync(SPEAKER, text, take, takes.language):
+            raise SystemExit("ElevenLabs did not record a piece; readings use no other voice. The failed request "
+                             "may already be billed. Run again later: finished takes are kept.")
+        print(f"  recorded {len(text)} characters in {time.monotonic() - started:.1f}s", flush=True)
+    seconds, halves = measured_take(take, text, ffmpeg)
+    if halves:
+        print(f"  {seconds:.0f}s is too long to prefetch; recording it in {len(halves)} parts", flush=True)
+        return [p for half in halves
+                for p in record(voice, half, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)]
+    data = read_private_file(take, max_bytes=MAX_MP3_BYTES)
+    digest = hashlib.sha256(data).hexdigest()
+    _atomic_write_mp3(masters / f"{digest}.mp3", data)
+    return [{"sha256": digest, "seconds": seconds, "text": text}]
+
+
+def review_copy(path: Path) -> bytes | None:
+    try:
+        return read_private_file(path)
+    except FileNotFoundError:
+        return None
+
+
+def publish(path: Path, value: dict, *, before_replace: Callable[[], None]):
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".readings-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(value, out, ensure_ascii=False, indent=2)
+            out.flush()
+            if os.fstat(out.fileno()).st_size > MAX_CONFIG_BYTES:
+                raise SystemExit("Prepared readings exceed the worker's configuration size limit")
+            os.fsync(out.fileno())
+        # Lock a stable inode: the index itself is replaced by each publisher.
+        lock = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise SystemExit("Another station editor is publishing. Review the current files and retry.") from exc
+            before_replace()
+            os.replace(temp, path)
+        finally:
+            os.close(lock)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def plan_book(row: object, base: Path, year: int) -> PlannedBook:
+    """Everything the loader would refuse, found before a character is billed."""
+    if not isinstance(row, dict) or set(row) != PLAN_KEYS:
+        raise SystemExit(f"Each plan entry needs exactly: {', '.join(sorted(PLAN_KEYS))}")
+    try:
+        check_rights(row, year)
+        check_names(row)
+    except BookRefused as exc:
+        raise SystemExit(f"{row.get('id')}: {exc}") from None
+    # A BOM or a decomposed (NFD) file would otherwise change what spoken() and the packing see.
+    text = unicodedata.normalize("NFC", (base / row["text_file"]).read_text(encoding="utf-8-sig"))
+    try:
+        intro = spoken(row["intro"], NOTICE_TEXT_MAX_CHARS)
+        resume = spoken(row["resume"], NOTICE_TEXT_MAX_CHARS)
+        pieces = tuple(spoken(p, PIECE_TEXT_MAX_CHARS) for p in split_pieces(text))
+    except ValueError as exc:
+        raise SystemExit(f"{row['id']}: {exc}") from None
+    if not pieces:
+        raise SystemExit(f"{row['id']}: the text file is empty")
+    return PlannedBook(row, intro, resume, pieces)
+
+
+def approved_books(root: Path, previous: bytes | None, year: int, ffmpeg: str) -> list[dict]:
+    """The approved library the candidate keeps. A refused approved book stops the run before billing."""
+    if previous is None:
+        return []
+    approved = json.loads(previous)
+    with tempfile.TemporaryDirectory() as scratch:
+        result = load_readings_document(approved, root, Path(scratch), year=year, ffmpeg=ffmpeg)
+    if result.refused:
+        raise SystemExit(f"Fix {INDEX_NAME} first: " + "; ".join(r.detail for r in result.refused))
+    return approved["books"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--max-characters", type=int, required=True,
+                        help="Stop before the voice service bills more than this many characters")
+    parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="Check the plan and count characters only")
+    args = parser.parse_args()
+    root = args.data_dir
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        raise SystemExit("ffmpeg and ffprobe required")
+    # The station clock decides the year, as it does on air.
+    station = StationConfig.load(root / "station.toml")
+    year = datetime.now(station.tz()).year
+    active, staged = root / INDEX_NAME, root / STAGED_INDEX_NAME
+    previous, reviewing = review_copy(active), review_copy(staged)
+    approved = approved_books(root, previous, year, ffmpeg)
+
+    plan = json.loads(read_private_file(args.plan))
+    if not isinstance(plan, list) or not plan:
+        raise SystemExit("The plan must be a non-empty list of books")
+    books = [plan_book(row, args.plan.parent, year) for row in plan]
+    planned_ids = [b.row["id"] for b in books]
+    if len(set(planned_ids)) != len(planned_ids):
+        raise SystemExit("A book id appears twice in the plan")
+    approved_ids = [row["id"] for row in approved]
+    print(f"Keeping {len(set(approved_ids) - set(planned_ids))} approved books; replacing "
+          f"{sorted(set(approved_ids) & set(planned_ids))}; adding {[i for i in planned_ids if i not in approved_ids]}",
+          flush=True)
+    if reviewing is not None:
+        unapproved = [b.get("id") for b in json.loads(reviewing).get("books", [])
+                      if b.get("id") not in {*approved_ids, *planned_ids}]
+        if unapproved:
+            print(f"The new {STAGED_INDEX_NAME} drops these unapproved books: {unapproved}", flush=True)
+
+    masters = directory(root / MASTERS_DIR)
+    takes_dir = directory(masters / "takes")
+    voice = VoiceSynthesizer(takes_dir, voices_path=root / "voices.json",
+                             elevenlabs_key_file=args.elevenlabs_key_file, ffmpeg=ffmpeg)
+    voice_id = voice._voice_id_for(SPEAKER)
+    if not voice_id:
+        raise SystemExit(f"voices.json names no voice for {SPEAKER}")
+    takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+    counted: set[Path] = set()
+
+    def new_characters(text: str) -> int:
+        take = takes.path(text)
+        if take in counted:
+            return 0
+        counted.add(take)
+        if not take.is_file():
+            return len(text)
+        _, parts = measured_take(take, text, ffmpeg)
+        return sum(new_characters(part) for part in parts)
+
+    needed = 0
+    for book in books:
+        new = sum(new_characters(t) for t in book.texts())
+        needed += new
+        print(f"{book.row['id']}: {len(book.pieces)} pieces, {new} new characters", flush=True)
+    print(f"Total new characters: {needed} (limit {args.max_characters})", flush=True)
+    if needed > args.max_characters:
+        raise SystemExit("Raise --max-characters or record fewer books")
+    if args.dry_run:
+        return
+
+    if not voice._elevenlabs_key():
+        raise SystemExit("No ElevenLabs key; readings use no other voice")
+    budget = Budget(args.max_characters)
+    entries: dict[str, dict] = {}
+    for book in books:
+        def one(text):
+            return record(voice, text, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)
+        intro, resume = one(book.intro), one(book.resume)
+        if len(intro) != 1 or len(resume) != 1:
+            raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
+        entry = {k: book.row[k] for k in BOOK_FIELDS}
+        entry.update(intro=intro[0], resume=resume[0], pieces=[p for t in book.pieces for p in one(t)])
+        entries[entry["id"]] = entry
+        print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
+
+    merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
+    candidate = {"version": READINGS_VERSION, "books": merged}
+    with tempfile.TemporaryDirectory() as scratch:
+        result = load_readings_document(candidate, root, Path(scratch), year=year, ffmpeg=ffmpeg)
+    if result.refused:
+        raise SystemExit("Refused after recording: " + "; ".join(r.detail for r in result.refused))
+
+    def recheck():
+        # A recording run is long. Neither the approved library nor a candidate
+        # under review may change underneath it.
+        if review_copy(active) != previous:
+            raise SystemExit(f"{INDEX_NAME} changed during preparation. Review the current files and retry.")
+        if review_copy(staged) != reviewing:
+            raise SystemExit("A different candidate is ready. Review the current files and retry.")
+
+    publish(staged, candidate, before_replace=recheck)
+    print(f"Wrote {STAGED_INDEX_NAME}. Listen, then replace {INDEX_NAME} to approve.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascPatchbayLoop Require Import PatchbayLoopLaws.
+From MascPatchbayLoop Require Composition.
 
 Print Assumptions a_filtered_cable_hears_no_turn.
 Print Assumptions a_module_end_passes_only_its_own_pointer.
@@ -15,3 +16,19 @@ Print Assumptions reached_from_sound.
 Print Assumptions reached_from_complete.
 Print Assumptions no_delivery_leads_back_no_loop.
 Print Assumptions withholding_breaks_every_loop_through_a_turn.
+Print Assumptions hold_iff.
+Print Assumptions Composition.Routing.same_source.
+Print Assumptions Composition.Routing.one_address.
+Print Assumptions Composition.Routing.edge_iff.
+Print Assumptions Composition.Routing.group_wake.
+Print Assumptions Composition.Routing.no_carry.
+Print Assumptions Composition.Routing.withheld_iff.
+Print Assumptions Composition.Routing.delivered_cannot_return.
+Print Assumptions Composition.Routing.self_wake.
+Print Assumptions Composition.Routing.duplicate_control.
+Print Assumptions Recipients.allowed_iff.
+Print Assumptions Recipients.targets_iff.
+Print Assumptions Recipients.short.
+Print Assumptions Composition.Routing.live_targets_iff.
+Print Assumptions Composition.Routing.group_authority.
+Print Assumptions Composition.Routing.mixed_control.

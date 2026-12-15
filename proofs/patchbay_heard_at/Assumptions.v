@@ -11,3 +11,6 @@ Print Assumptions specific_goal_and_sub_board_always_expand_to_wildcard.
 Print Assumptions keeper_source_expands_groups_exactly_on_close_or_approval.
 Print Assumptions tasks_and_verifier_expand_keeper_groups_exactly_with_keeper.
 Print Assumptions heard_enumerations_complete_and_nodup.
+Print Assumptions Roster.member_iff.
+Print Assumptions Roster.once.
+Print Assumptions Roster.first_row.

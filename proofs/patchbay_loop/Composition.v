@@ -1,0 +1,225 @@
+(** One Keeper turn, under the same roster snapshot for hearing, graph
+    construction and routing. The graph conservatively includes group idle
+    events and every possible group receiver. A presence in the graph is
+    not a promise that a gate will open or a receiver will run. *)
+From Coq Require Import List Bool.
+From MascPatchbayHeardAt Require PatchbayHeardAtLaws.
+From MascPatchbayLoop Require PatchbayLoopLaws.
+Import ListNotations.
+Module H := PatchbayHeardAtLaws.
+Module R := H.Roster.
+Module L := PatchbayLoopLaws.
+
+Module Routing.
+Section Roster.
+Context {Group Row : Type}.
+Variable group : Row -> Group.
+Variable same : Group -> Group -> bool.
+Variable contains : Row -> bool.
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+Variable rows : list Row.
+
+(** The implicit direct address is the Keeper itself. [groups] is the
+    ordered extra part of Patchbay_signal.heard_at for that Keeper. *)
+Definition groups :=
+  match H.heard_decide H.SK_Keeper H.FK_Turn_closed false with
+  | H.HS_Source_and_groups => R.groups group same contains rows
+  | _ => []
+  end.
+
+Definition at_group g :=
+  match R.lookup group same g rows with
+  | Some roster => contains roster
+  | None => false
+  end.
+
+Theorem same_source g : In g groups <-> at_group g = true.
+Proof.
+  unfold groups, at_group. cbn [H.heard_decide].
+  rewrite R.member_iff by assumption.
+  destruct (R.lookup _ _ _ _) as [row|].
+  - split; [intros [x [E C]]; congruence|]. intro C. exists row. auto.
+  - split; [intros [x [E _]]|]; discriminate.
+Qed.
+
+Theorem one_address : NoDup groups.
+Proof. apply R.once. exact exact. Qed.
+
+(** Candidate edges for one receiver and one patch/cable label. A way can
+    traverse utilities. The adapter supplies the combined filters and the
+    exact match of delivery label and target in the eligible set (see
+    [live_targets_iff]). The first jack either names
+    this Keeper or a group. Other first jacks cannot hear its turn end. *)
+Record way := cable {
+  owner : option Group;
+  observed : L.heard;
+  starts : L.started;
+  excludes : bool;
+  actor : bool;
+  labelled : bool
+}.
+
+Definition listens w :=
+  match owner w with None => True | Some g => In g groups end.
+
+Definition passes w :=
+  L.continues L.W_Turn (observed w) false (starts w) (excludes w) (actor w).
+
+Definition edge w :=
+  let source := match owner w with None => true | Some g => at_group g end in
+  source && labelled w && passes w.
+
+Theorem edge_iff w :
+  edge w = true <-> listens w /\ labelled w = true /\ passes w = true.
+Proof.
+  unfold edge, listens. rewrite !andb_true_iff.
+  destruct (owner w); [rewrite same_source|]; tauto.
+Qed.
+
+(** [out.all] on a group also represents the idle event, which names no
+    actor. Even when that over-approximates a particular delivery, every
+    actual unfiltered, actor-eligible group wake is included. *)
+Theorem group_wake g port wake exclude self :
+  In g groups -> (port = L.OP_All \/ port = L.OP_Turn_closed) ->
+  wake <> L.WK_Carry -> (exclude && self) = false ->
+  edge (cable (Some g) (L.hears L.OK_Group port L.FL_None)
+    (L.starts L.IP_Keeper_inbox wake) exclude self true) = true.
+Proof.
+  intros Source Port Live Keep. rewrite edge_iff. split; [exact Source|].
+  split; [reflexivity|].
+  destruct Port as [->| ->]; destruct wake; try contradiction;
+    destruct exclude, self; try discriminate; reflexivity.
+Qed.
+
+Theorem no_carry g port f exclude self label :
+  edge (cable (Some g) (L.hears L.OK_Group port f)
+    (L.starts L.IP_Group L.WK_Carry) exclude self label) = false.
+Proof.
+  unfold edge, passes, L.continues. simpl.
+  now rewrite !andb_false_r.
+Qed.
+
+Section Live.
+Context {Keeper : Type}.
+Variable authority : bool.
+Variables restricted actor_is : Keeper -> bool.
+Variable port : L.out_kind.
+Variable wake : L.wake_kind.
+Variable exclude : bool.
+Variable enough : list Keeper -> bool.
+Variable required : nat.
+Hypothesis threshold : forall ys, enough ys = true <-> required <= length ys.
+
+Definition can_receive k := L.Recipients.allowed authority (fun _ => restricted k).
+Definition turns k :=
+  L.continues L.W_Turn (L.hears L.OK_Group port L.FL_None) false
+    (L.starts L.IP_Group wake) exclude (actor_is k).
+
+(** The receiver-side restriction cannot erase the membership of a
+    sender. A group jack can still be the source of a different cable. *)
+Definition live_targets g members :=
+  if at_group g then L.Recipients.targets can_receive turns enough members else [].
+
+Theorem live_targets_iff g members k :
+  In k (live_targets g members) <->
+  In g groups /\ In k members /\ (authority = true \/ restricted k = false) /\
+  turns k = true /\ required <= length (L.Recipients.eligible can_receive turns members).
+Proof.
+  unfold live_targets. rewrite same_source.
+  destruct (at_group g); [|simpl; intuition discriminate].
+  rewrite L.Recipients.targets_iff, threshold.
+  unfold can_receive. rewrite L.Recipients.allowed_iff. tauto.
+Qed.
+
+Theorem group_authority g members k :
+  In k (live_targets g members) ->
+  authority = false -> restricted k = false /\ In g groups.
+Proof. rewrite live_targets_iff. intuition congruence. Qed.
+End Live.
+
+Section Graph.
+Context {Node : Type}.
+Variable equal : Node -> Node -> bool.
+Hypothesis identity : forall a b, equal a b = true <-> a = b.
+Variable succ : Node -> list Node.
+Variable nodes : list Node.
+Hypothesis closed : forall x y, In x nodes -> In y (succ x) -> In y nodes.
+
+Definition withheld ways origin target :=
+  L.hold Node equal (existsb edge ways) origin
+    (fun _ => L.reached_from Node equal succ nodes target).
+
+Theorem withheld_iff ways origin target :
+  In target nodes ->
+  withheld ways origin target = true <->
+  (exists w, In w ways /\ listens w /\ labelled w = true /\ passes w = true) /\
+  L.reach Node (L.delivers Node succ) target origin.
+Proof.
+  intro Destination. unfold withheld.
+  rewrite (L.hold_iff Node equal identity succ nodes _ _ _ Destination closed).
+  rewrite existsb_exists. split.
+  - intros [[w [InWays Yes]] Back]. apply edge_iff in Yes. eauto 6.
+  - intros [[w [InWays Yes]] Back]. apply edge_iff in Yes. eauto 6.
+Qed.
+
+(** Any path of actual later deliveries is also a path in this graph.
+    Withholding happens before different cables' wakes are coalesced. *)
+Theorem delivered_cannot_return ways origin target w (later : Node -> Node -> Prop) :
+  In target nodes -> In w ways -> listens w -> labelled w = true -> passes w = true ->
+  (forall x y, later x y -> In y (succ x)) ->
+  withheld ways origin target = false ->
+  ~ L.reach Node later target origin.
+Proof.
+  intros InNodes Cable Heard Label Continues Subset Sent Back.
+  assert (Return : L.reach Node (L.delivers Node succ) target origin).
+  { eapply L.reach_mono; [|exact Back]. exact Subset. }
+  assert (Withhold : withheld ways origin target = true).
+  { apply withheld_iff; [assumption|]. eauto 8. }
+  congruence.
+Qed.
+
+Theorem self_wake g port wake ways origin :
+  In g groups -> In origin nodes ->
+  (port = L.OP_All \/ port = L.OP_Turn_closed) ->
+  wake <> L.WK_Carry ->
+  In (cable (Some g) (L.hears L.OK_Group port L.FL_None)
+       (L.starts L.IP_Keeper_inbox wake) false true true) ways ->
+  withheld ways origin origin = true.
+Proof.
+  intros Heard NodeHere Port Start Way.
+  pose proof (group_wake g port wake false true Heard Port Start eq_refl) as Found.
+  apply edge_iff in Found. apply withheld_iff; [assumption|].
+  split; [eauto|apply L.reach_refl].
+Qed.
+End Graph.
+End Roster.
+
+(** Two rows of the same group and one Keeper. A match in a later row
+    used to ring the cable even when the graph used an earlier nonmatch. *)
+Definition group_of (_ : bool) := tt.
+Definition unit_eq (_ _ : unit) := true.
+Definition member (b : bool) := b.
+Definition loop_way := cable (Some tt) L.H_Turn_end L.S_Turn false true true.
+Definition self rows :=
+  withheld group_of unit_eq member rows Bool.eqb (fun _ => [true]) [true]
+    [loop_way] true true.
+
+Theorem duplicate_control :
+  groups group_of unit_eq member [false;true] = [] /\
+  at_group group_of unit_eq member [false;true] tt = false /\
+  self [false;true] = false /\
+  groups group_of unit_eq member [true;false;true] = [tt] /\
+  self [true;false;true] = true /\
+  In tt (map group_of (filter member [false;true])).
+Proof. repeat split; simpl; auto. Qed.
+
+Definition pair (declared : bool) :=
+  live_targets group_of unit_eq member [true] declared (fun b : bool => b)
+    (fun _ => false) L.OP_Turn_closed L.WK_Now false
+    (fun xs => Nat.leb 2 (length xs)) tt [false;true].
+
+Theorem mixed_control :
+  pair false = [] /\ pair true = [false;true] /\
+  groups group_of unit_eq member [true] = [tt].
+Proof. repeat split; reflexivity. Qed.
+End Routing.

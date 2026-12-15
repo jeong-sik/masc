@@ -7,8 +7,8 @@
 
     Outside the Rocq proof boundary (in
     [lib/patchbay/patchbay_signal.ml]):
-    - Module-address parsing ([keeper_and_group_addrs]) and the actual
-      group roster ([groups_of_keeper]), address-list deduplication, and
+    - Module-address parsing ([keeper_and_group_addrs]) and the roster data,
+      the membership test within one row, address-list deduplication, and
       trigger-envelope construction. *)
 
 From Coq Require Import List Bool.
@@ -195,3 +195,65 @@ Proof.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
 Qed.
+
+(** The engine uses the first roster row naming a group for delivery,
+    dispatch and the loop graph. Hearing must agree with that choice even
+    when two caller-supplied rows disagree. Keep the first group order. *)
+Module Roster.
+Section Rows.
+Context {Row Group : Type}.
+Variable group : Row -> Group.
+Variable same : Group -> Group -> bool.
+Variable contains : Row -> bool.
+
+Fixpoint lookup (wanted : Group) (rows : list Row) : option Row :=
+  match rows with
+  | [] => None
+  | row :: rest => if same wanted (group row) then Some row else lookup wanted rest
+  end.
+
+Fixpoint groups (rows : list Row) : list Group :=
+  match rows with
+  | [] => []
+  | row :: rest =>
+    let name := group row in
+    let tail := filter (fun g => negb (same g name)) (groups rest) in
+    if contains row then name :: tail else tail
+  end.
+
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+
+Theorem member_iff rows wanted :
+  In wanted (groups rows) <->
+  exists row, lookup wanted rows = Some row /\ contains row = true.
+Proof.
+  induction rows as [|r rows IH]; simpl.
+  - split; [tauto|intros [? [E _]]; discriminate].
+  - destruct (same wanted (group r)) eqn:Name.
+    + assert (Id := proj1 (exact _ _) Name).
+      destruct (contains r) eqn:Hit; simpl; rewrite filter_In, Name; simpl.
+      * split; [intros; exists r; auto|intros; auto].
+      * split; [intuition discriminate|]. intros [x [E H]]. congruence.
+    + assert (Other : wanted <> group r) by (rewrite <- exact; congruence).
+      destruct (contains r); simpl; rewrite filter_In, Name, IH; simpl; intuition congruence.
+Qed.
+
+Theorem once rows : NoDup (groups rows).
+Proof.
+  induction rows as [|r rows IH]; simpl; [constructor|].
+  destruct (contains r).
+  - constructor.
+    + rewrite filter_In. intros [_ Kept].
+      rewrite (proj2 (exact _ _) eq_refl) in Kept. discriminate.
+    + now apply NoDup_filter.
+  - now apply NoDup_filter.
+Qed.
+
+Theorem first_row row rows :
+  In (group row) (groups (row :: rows)) <-> contains row = true.
+Proof.
+  rewrite member_iff. simpl. rewrite (proj2 (exact _ _) eq_refl).
+  split; [intros [x [E H]]; congruence|]. intro H. exists row. auto.
+Qed.
+End Rows.
+End Roster.

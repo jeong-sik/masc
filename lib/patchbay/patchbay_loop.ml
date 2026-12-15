@@ -308,6 +308,7 @@ type wired = {
   w_completes : string option;
   w_started : Laws.started;
   w_work : receiver list;
+  w_can_wake : (string -> bool) option;
 }
 
 (* One delivery: the cable that makes it and the work it starts, by number. *)
@@ -330,10 +331,10 @@ type t = {
   reached : int list option array;
 }
 
-let read ~members patches =
+let build ~members patches =
   let wired =
     List.concat_map
-      (fun (patch : patch) ->
+      (fun ((patch : patch), can_wake) ->
         List.map
           (fun (way : way_in) ->
             let w_heard, w_completes = heard_on way in
@@ -346,6 +347,7 @@ let read ~members patches =
               w_completes;
               w_started;
               w_work = started_work ~members way.delivering w_started;
+              w_can_wake = can_wake;
             })
           (ways_in patch))
       patches
@@ -389,14 +391,24 @@ let read ~members patches =
     let follow kind ~same_action ~is_actor cables =
       List.concat_map
         (fun w ->
-          List.filter_map
-            (fun next ->
-              if
-                Laws.continues kind w.w_heard (same_action w) w.w_started
-                  w.w_cable.exclude_actor (is_actor next)
-              then Some (w, next)
-              else None)
-            w.w_work)
+          let admit = function
+            | Turn name -> Option.fold ~none:true ~some:(fun f -> f name) w.w_can_wake
+            | Action _ | Refresh _ | Deliberation _ -> true
+          in
+          let continues next =
+            Laws.continues kind w.w_heard (same_action w) w.w_started
+              w.w_cable.exclude_actor (is_actor next)
+          in
+          let enough targets =
+            match w.w_can_wake, w.w_cable.to_jack.port with
+            | Some _, FC.In_group_quorum required -> List.length targets >= required
+            | None, FC.In_group_quorum _
+            | _, (FC.In_keeper_inbox | FC.In_group_broadcast | FC.In_group_dispatch_one
+                 | FC.In_group_route_owner | FC.In_addon_act _ | FC.In_addon_refresh
+                 | FC.In_fusion_deliberate | FC.In_utility_trigger) -> true
+          in
+          Laws.Recipients.targets admit continues enough w.w_work
+          |> List.map (fun next -> w, next))
         cables
     in
     (* An add-on's event and a Fusion's end name nobody who made them. *)
@@ -474,6 +486,12 @@ let read ~members patches =
     reached = Array.make count None;
   }
 
+let read ~members patches =
+  build ~members (List.map (fun patch -> patch, None) patches)
+
+let read_for_routing ~members patches =
+  build ~members (List.map (fun (patch, allowed) -> patch, Some allowed) patches)
+
 (* The work [start] leads to, [start] among it. [t.all] holds every number
    and [t.targets] names only numbers, which is what
    [Laws.reached_from]'s completeness asks. *)
@@ -501,13 +519,15 @@ let leads_back t ended ~patch_id ~cable_id receiver =
           match Receivers.find_opt (Turn name) t.ids with
           | None -> false
           | Some turn ->
-              List.exists
-                (fun e ->
-                  Int.equal e.e_target target
-                  && String.equal e.e_patch_id patch_id
-                  && String.equal e.e_cable_id cable_id)
-                t.out.(turn)
-              && List.exists (Int.equal turn) (reached t target))
+              let edge =
+                List.exists
+                  (fun e ->
+                    Int.equal e.e_target target
+                    && String.equal e.e_patch_id patch_id
+                    && String.equal e.e_cable_id cable_id)
+                  t.out.(turn)
+              in
+              Laws.hold Int.equal edge turn (fun () -> reached t target))
         ended_turns
 
 type step = {

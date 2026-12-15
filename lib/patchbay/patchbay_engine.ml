@@ -141,34 +141,21 @@ let dedup_roster_members members =
   in
   loop [] [] members
 
+module Roster = Patchbay_heard_at_laws.Roster
+
+let group_of_row (r : group_roster) = r.group_id
+
 let find_roster rosters group_id =
-  match
-    List.find_opt
-      (fun (r : group_roster) ->
-        Patchbay_first_class.equal_slug r.group_id group_id)
-      rosters
-  with
+  match Roster.lookup group_of_row Patchbay_first_class.equal_slug group_id rosters with
   | Some r -> dedup_roster_members r.members
   | None -> []
 
+(* Hearing and loop detection must agree about the first row of a group.
+   A later membership cannot add a source that the return graph omits. *)
 let groups_of_keeper rosters keeper_name =
-  let rec loop seen acc = function
-    | [] -> List.rev acc
-    | (r : group_roster) :: rest ->
-        let in_group =
-          List.exists
-            (fun (name, _) -> String.equal name keeper_name)
-            r.members
-        in
-        if
-          in_group
-          && not (List.exists (Patchbay_first_class.equal_slug r.group_id) seen)
-        then
-          loop (r.group_id :: seen) (r.group_id :: acc) rest
-        else
-          loop seen acc rest
-  in
-  loop [] [] rosters
+  Roster.groups group_of_row Patchbay_first_class.equal_slug
+    (fun r -> List.exists (fun (name, _) -> String.equal name keeper_name) r.members)
+    rosters
 
 let heard_at ~rosters (envelope : Patchbay_signal.trigger_envelope) =
   Patchbay_signal.heard_at
@@ -475,6 +462,10 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(took = fun (_ : string) -> false)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
+  let can_wake (patch : Patchbay_toml.patch_doc) name =
+    Patchbay_loop_laws.Recipients.allowed patch.operator_authority
+      (fun () -> operator_patch_only name)
+  in
   let raw_enabled =
     List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
   in
@@ -562,7 +553,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             in
             if excluded then []
             else if
-              operator_patch_only keeper_name && not patch.operator_authority
+              not (can_wake patch keeper_name)
             then [ withheld_from keeper_name ]
             else [ wake_for keeper_name ]
         | Patchbay_first_class.In_group_dispatch_one
@@ -583,7 +574,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             (members, [])
           else
             List.partition
-              (fun (name, _) -> not (operator_patch_only name))
+              (fun (name, _) -> can_wake patch name)
               members
         in
         let eligible =
@@ -960,15 +951,14 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
      only when such an event has a delivery to make. *)
   let loops =
     lazy
-      (Patchbay_loop.read
+      (Patchbay_loop.read_for_routing
          ~members:(fun group -> List.map fst (find_roster rosters group))
          (List.map
             (fun (patch : Patchbay_toml.patch_doc) ->
-              {
-                Patchbay_loop.patch_id = patch.id;
-                utilities = patch.utilities;
-                cables = patch.cables;
-              })
+              ( { Patchbay_loop.patch_id = patch.id;
+                  utilities = patch.utilities;
+                  cables = patch.cables },
+                can_wake patch ))
             enabled_patches))
   in
   let keep_back_loops effects =

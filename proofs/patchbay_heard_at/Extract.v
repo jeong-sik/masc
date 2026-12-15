@@ -13,4 +13,6 @@ Extraction "patchbay_heard_at_laws.ml"
   all_source_kinds
   all_fact_classes
   all_heard_shapes
-  heard_decide.
+  heard_decide
+  Roster.lookup
+  Roster.groups.

@@ -132,6 +132,52 @@ let reverse ~base_path ~open_db ~child:_ =
   check "producer recorded both queue acknowledgements" (stored (S.pending db) = [])
 ;;
 
+let late_confirmation ~base_path ~open_db ~child:_ =
+  let db = open_db () in
+  let guest = { (request "episode") with
+    source=Panel {installation="fm";output="panel-host";event="offer";channel_id="a";
+                  thread="show";ask="one";revision="r1"} } in
+  ignore (stored (S.submit db ~now:1. guest));
+  let running = Option.get (stored (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
+  let draft : F.draft = {text="response";runtime="fixture";input_tokens=None;output_tokens=None} in
+  let sent = stored (S.change db ~now:3. running (Begin_effect (draft,Authorized))) in
+  let result = stored (S.change db ~now:4. sent (Outcome_unknown "no station receipt")) in
+  let admitted,queued = P.create () and retired,resume = P.create () in
+  let deliveries = ref 0 in
+  let deliver (r:S.row) ~receipt =
+    incr deliveries;
+    check "one original publication" (enqueue ~base_path r ~receipt = Enqueued);
+    P.resolve queued ();
+    P.await retired;
+    check "publication revision is now old" (r.revision < (load db r.id).revision);
+    Ok receipt in
+  let prepare _ = Alcotest.fail "a station attempt may not be replayed" in
+  run db ~prepare ~deliver (fun () ->
+    P.await admitted;
+    let selection = match entries ~base_path with
+      | [entry] -> entry | _ -> Alcotest.fail "one pending result expected" in
+    ignore (require (Queue.terminalize_pending_turn_completed_result
+        ~base_path ~keeper_name:keeper ~selection ~applied_at:5. ()));
+    let projected = ref 0 in
+    let append_before_retire _ _ = incr projected;Ok () in
+    ignore (require (Queue.project_transition_outbox_result ~base_path ~keeper_name:keeper
+        ~append_before_retire ~retain_previous:(fun _ -> false)));
+    check "queue already consumed the pocket" (!projected = 1 && entries ~base_path = []);
+    let closed = stored (S.confirm_closed db ~now:6. result "station closed invitation") in
+    check "readback closes the destination only" (not (S.held closed) && closed.joined = None);
+    P.resolve resume ();
+    let rec accepted () =
+      if (load db result.id).joined = None then (Eio.Fiber.yield ();accepted ()) in
+    accepted ());
+  let db = open_db () in
+  let joined = load db result.id in
+  check "one delivery, immutable result" (!deliveries = 1 && joined.settled = result.settled
+    && S.receipt joined = S.receipt result && not (S.held joined));
+  match joined.phase with
+  | Joined (Uncertain _) -> ()
+  | _ -> Alcotest.fail "a delayed parent ACK cannot certify a station decision"
+;;
+
 let crash_exit = 47
 
 (* Model an actual process loss at the asymmetric commit boundary. *)
@@ -200,6 +246,7 @@ let () = match Array.to_list Sys.argv with
   let case name f = Alcotest.test_case name `Quick (with_workspace f) in
   Alcotest.run "keeper fork timeline"
     ["parent", [case "independent admission before earlier sibling" reverse;
+                case "late confirmation after outbox retirement" late_confirmation;
                 case "producer restart with pending parent" (lost_ack ~consumed:false);
                 case "producer restart after consumption" (lost_ack ~consumed:true)]]
 ;;

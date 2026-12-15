@@ -158,12 +158,12 @@ let test_group_toml_check_tables () =
   let harness = String.make 64 'a' in
   let toml =
     Printf.sprintf
-      "[group]\nname = \"Page desk\"\n\n[check.page]\nrunner = \"web-checker\"\nharness_sha256 = \"%s\"\nargv = [\"sh\", \"-c\", \"\", \"tar -xf harness.tar\"]\nsteps = [\"schema\", \" render \"]\n\n[check.links]\nargv = [\"sh\", \"harness/links.sh\"]\nsteps = [\"links\"]\n"
+      "[group]\nname = \"Page desk\"\n\n[check.page]\nrunner = \"web-checker\"\nharness_sha256 = \"%s\"\ntimeout_sec = 600\nargv = [\"sh\", \"-c\", \"\", \"tar -xf harness.tar\"]\nsteps = [\"schema\", \" render \"]\n\n[check.links]\nargv = [\"sh\", \"harness/links.sh\"]\nsteps = [\"links\"]\n"
       harness
   in
   let view (c : Keeper_group_check.t) =
     ( Patchbay_first_class.slug_to_string c.name,
-      (c.runner, c.harness_sha256, c.argv, c.steps) )
+      (c.runner, c.harness_sha256, c.timeout_sec, c.argv, c.steps) )
   in
   let checks_of toml =
     match Keeper_group_config.parse_toml ~id toml with
@@ -177,19 +177,21 @@ let test_group_toml_check_tables () =
       list
         (pair string
            (pair (option string)
-              (pair (option string) (pair (list string) (list string))))))
+              (pair (option string)
+                 (pair (option int) (pair (list string) (list string)))))))
   in
-  let unpair (name, (runner, harness, argv, steps)) =
-    (name, (runner, (harness, (argv, steps))))
+  let unpair (name, (runner, harness, timeout, argv, steps)) =
+    (name, (runner, (harness, (timeout, (argv, steps)))))
   in
   let expected =
     [
       ( "page",
         ( Some "web-checker",
           Some harness,
+          Some 600,
           [ "sh"; "-c"; ""; "tar -xf harness.tar" ],
           [ "schema"; "render" ] ) );
-      ("links", (None, None, [ "sh"; "harness/links.sh" ], [ "links" ]));
+      ("links", (None, None, None, [ "sh"; "harness/links.sh" ], [ "links" ]));
     ]
   in
   Alcotest.check definition
@@ -225,7 +227,7 @@ let test_group_toml_check_tables () =
       let dated =
         match
           Keeper_group_check.make ~name:"2024-12-15" ~runner:None
-            ~harness_sha256:None ~argv:[ "sh" ] ~steps:[ "render" ]
+            ~harness_sha256:None ~timeout_sec:None ~argv:[ "sh" ] ~steps:[ "render" ]
         with
         | Ok check -> check
         | Error reason -> Alcotest.failf "a date-shaped name is a group id: %s" reason
@@ -256,6 +258,7 @@ let test_group_toml_check_tables () =
       let raw_word =
         match
           Keeper_group_check.make ~name:"page" ~runner:None ~harness_sha256:None
+            ~timeout_sec:None
             ~argv:[ "sh"; not_utf8 ] ~steps:[ "render" ]
         with
         | Ok check -> check
@@ -317,6 +320,15 @@ let test_group_toml_check_tables () =
        ^ argv ^ steps));
   expect_schema "a harness that is not a string"
     (table (runner ^ "harness_sha256 = 1\n" ^ argv ^ steps));
+  expect_schema "a zero time limit" (table (runner ^ "timeout_sec = 0\n" ^ argv ^ steps));
+  expect_schema "a negative time limit"
+    (table (runner ^ "timeout_sec = -5\n" ^ argv ^ steps));
+  expect_schema "a time limit past the GraphQL Int range"
+    (table (runner ^ "timeout_sec = 2147483648\n" ^ argv ^ steps));
+  expect_schema "a time limit written as a string"
+    (table (runner ^ "timeout_sec = \"600\"\n" ^ argv ^ steps));
+  expect_schema "a time limit written as a float"
+    (table (runner ^ "timeout_sec = 1.5\n" ^ argv ^ steps));
   expect_schema "a definition that is not a table" "[check]\npage = 1\n";
   expect_schema_toml "[check] that is not a table"
     "check = 1\n[group]\nname = \"A\"\n"

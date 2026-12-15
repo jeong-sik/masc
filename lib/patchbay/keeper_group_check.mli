@@ -1,9 +1,9 @@
 (** One named check a Keeper group defines, [[check.<name>]] in its group file
     (RFC a-production-template-brings-qualified-desks-and-typed-checks D3).
 
-    The four fields are the whole definition: which checker box runs it,
-    which harness bundle from the blob store it unpacks, the command, and the
-    failure steps it may report. A member picks a definition by name; it does
+    The five fields are the whole definition: which checker box runs it,
+    which harness bundle from the blob store it unpacks, how long it may run,
+    the command, and the failure steps it may report. A member picks a definition by name; it does
     not pick the command or the harness.
 
     The type is private so a value always holds what {!make} checked: a
@@ -22,6 +22,11 @@ type t = private {
       (** The harness bundle's 64 lowercase hex SHA-256. [None] when the file
           names none, as a template ships it: the definition then cannot run,
           and the run says so instead of filling the place with a blank. *)
+  timeout_sec : int option;
+      (** Seconds after which masc cuts the run, from 1 to the largest
+          GraphQL [Int] (2147483647): the exec shim
+          runs nothing without a limit. [None] when the file names none; the
+          run then refuses instead of picking a limit for the operator. *)
   argv : string list;
       (** The command, as given. Not empty, and its first word is not blank.
           The other words are kept exactly, blank ones included. *)
@@ -34,6 +39,7 @@ val make :
   name:string ->
   runner:string option ->
   harness_sha256:string option ->
+  timeout_sec:int option ->
   argv:string list ->
   steps:string list ->
   (t, string) result

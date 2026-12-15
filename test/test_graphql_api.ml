@@ -8419,12 +8419,13 @@ let test_patchbay_save_keeper_group_checks () =
   in
   let harness = String.make 64 'b' in
   let check ?(name = "page") ?(steps = [ "schema"; "render" ]) ?(runner = Some "web-checker")
-      ?(harness = Some harness) () =
+      ?(harness = Some harness) ?(timeout = Some 600) () =
     let optional = function Some v -> `String v | None -> `Null in
     `Assoc
       [ ("name", `String name)
       ; ("runner", optional runner)
       ; ("harnessSha256", optional harness)
+      ; ("timeoutSec", match timeout with Some s -> `Int s | None -> `Null)
       ; ("argv", `List [ `String "sh"; `String "harness/check.sh" ])
       ; ("steps", `List (List.map (fun s -> `String s) steps))
       ]
@@ -8446,7 +8447,7 @@ let test_patchbay_save_keeper_group_checks () =
   let optional_string = function `Null -> None | value -> Some (gql_string value) in
   let stored () =
     exec_ok ~config ~caller:admin
-      "{ patchbay { groups { id checks { name runner harnessSha256 argv steps } } } }"
+      "{ patchbay { groups { id checks { name runner harnessSha256 timeoutSec argv steps } } } }"
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups"
     |> gql_list
     |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
@@ -8455,29 +8456,40 @@ let test_patchbay_save_keeper_group_checks () =
            ( gql_string (gql_member "name" c),
              ( optional_string (gql_member "runner" c),
                ( optional_string (gql_member "harnessSha256" c),
-                 ( List.map gql_string (gql_list (gql_member "argv" c)),
-                   List.map gql_string (gql_list (gql_member "steps" c)) ) ) ) ))
+                 ( (match gql_member "timeoutSec" c with
+                    | `Null -> None
+                    | seconds -> Some (gql_int seconds)),
+                   ( List.map gql_string (gql_list (gql_member "argv" c)),
+                     List.map gql_string (gql_list (gql_member "steps" c)) ) ) ) ) ))
   in
   let definitions =
     Alcotest.(
       list
         (pair string
            (pair (option string)
-              (pair (option string) (pair (list string) (list string))))))
+              (pair (option string)
+                 (pair (option int) (pair (list string) (list string)))))))
   in
   let page =
     ( "page",
       ( Some "web-checker",
-        (Some harness, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ])) ) )
+        (Some harness, (Some 600, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ]))) ) )
   in
-  let links = ("links", (None, (None, ([ "sh"; "harness/check.sh" ], [ "links" ])))) in
+  let links =
+    ("links", (None, (None, (None, ([ "sh"; "harness/check.sh" ], [ "links" ])))))
+  in
   let typename result = gql_string (gql_member "__typename" result) in
   Alcotest.(check string)
     "two definitions are accepted" "SaveKeeperGroupSuccess"
     (typename
-       (save (Some [ check (); check ~name:"links" ~steps:[ "links" ] ~runner:None ~harness:None () ])));
+       (save
+          (Some
+             [ check ();
+               check ~name:"links" ~steps:[ "links" ] ~runner:None ~harness:None ~timeout:None ()
+             ])));
   Alcotest.check definitions
-    "the group reads back both in order, the one with no box or harness as null" [ page; links ]
+    "the group reads back both in order, the one with no box, harness or limit as null"
+    [ page; links ]
     (stored ());
   let refused = save (Some [ check ~steps:[] () ]) in
   Alcotest.(check string)
@@ -8486,6 +8498,9 @@ let test_patchbay_save_keeper_group_checks () =
   Alcotest.(check string)
     "the refusal names the table" "[check.page].steps must name at least one step"
     (gql_string (gql_member "reason" refused));
+  Alcotest.(check string)
+    "a zero time limit is refused" "[check.page].timeout_sec must be at least 1 second, got 0"
+    (gql_string (gql_member "reason" (save (Some [ check ~timeout:(Some 0) () ]))));
   Alcotest.(check string)
     "a check named twice is refused" "[check.page] is defined twice"
     (gql_string (gql_member "reason" (save (Some [ check (); check () ]))));

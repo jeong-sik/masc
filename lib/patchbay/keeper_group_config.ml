@@ -71,6 +71,24 @@ let expect_string ~field = function
            (Printf.sprintf "%s must be a string, got %s" field
               (toml_value_kind other)))
 
+let expect_integer ~field = function
+  | Otoml.TomlInteger value -> Ok value
+  | ( Otoml.TomlString _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlArray _
+    | Otoml.TomlTable _
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "%s must be an integer, got %s" field
+              (toml_value_kind other)))
+
 (* One list of ids, such as [[group].goals]: each entry trimmed, non-blank and
    named once. [field] is the key as a message names it, [noun] one entry. *)
 let validate_id_list ~field ~noun raw_ids =
@@ -193,13 +211,16 @@ let parse_check_fields ~name entries =
     expect_id_list ~field:(table ^ "." ^ key) ~validate:Result.ok value
   in
   let duplicate key = Error (Invalid_schema (Printf.sprintf "duplicate key %s.%s" table key)) in
-  let rec walk runner harness argv steps = function
+  let rec walk runner harness timeout argv steps = function
     | [] -> (
         match (argv, steps) with
         | None, _ -> Error (Invalid_schema (Printf.sprintf "missing required key %s.argv" table))
         | _, None -> Error (Invalid_schema (Printf.sprintf "missing required key %s.steps" table))
         | Some argv, Some steps -> (
-            match Keeper_group_check.make ~name ~runner ~harness_sha256:harness ~argv ~steps with
+            match
+              Keeper_group_check.make ~name ~runner ~harness_sha256:harness
+                ~timeout_sec:timeout ~argv ~steps
+            with
             | Ok check -> Ok check
             | Error reason -> Error (Invalid_schema reason)))
     | (key, value) :: rest -> (
@@ -209,33 +230,40 @@ let parse_check_fields ~name entries =
             | Some _ -> duplicate key
             | None -> (
                 match expect_string ~field:(table ^ ".runner") value with
-                | Ok v -> walk (Some v) harness argv steps rest
+                | Ok v -> walk (Some v) harness timeout argv steps rest
                 | Error _ as err -> err))
         | "harness_sha256" -> (
             match harness with
             | Some _ -> duplicate key
             | None -> (
                 match expect_string ~field:(table ^ ".harness_sha256") value with
-                | Ok v -> walk runner (Some v) argv steps rest
+                | Ok v -> walk runner (Some v) timeout argv steps rest
+                | Error _ as err -> err))
+        | "timeout_sec" -> (
+            match timeout with
+            | Some _ -> duplicate key
+            | None -> (
+                match expect_integer ~field:(table ^ ".timeout_sec") value with
+                | Ok v -> walk runner harness (Some v) argv steps rest
                 | Error _ as err -> err))
         | "argv" -> (
             match argv with
             | Some _ -> duplicate key
             | None -> (
                 match strings ~key value with
-                | Ok v -> walk runner harness (Some v) steps rest
+                | Ok v -> walk runner harness timeout (Some v) steps rest
                 | Error _ as err -> err))
         | "steps" -> (
             match steps with
             | Some _ -> duplicate key
             | None -> (
                 match strings ~key value with
-                | Ok v -> walk runner harness argv (Some v) rest
+                | Ok v -> walk runner harness timeout argv (Some v) rest
                 | Error _ as err -> err))
         | unknown ->
             Error (Invalid_schema (Printf.sprintf "unknown key '%s' in %s" unknown table)))
   in
-  walk None None None None entries
+  walk None None None None None entries
 
 (* RFC production-template D3: [[check.<name>]] tables, kept in file order.
    TOML itself refuses a table written twice; {!Keeper_group_check.validate_list}
@@ -429,10 +457,16 @@ let render_check (check : Keeper_group_check.t) =
     | None -> ""
     | Some value -> Printf.sprintf "%s = %s\n" key (quote_toml_string value)
   in
-  Printf.sprintf "\n[check.%s]\n%s%sargv = [%s]\nsteps = [%s]\n"
+  let timeout =
+    match check.timeout_sec with
+    | None -> ""
+    | Some seconds -> Printf.sprintf "timeout_sec = %d\n" seconds
+  in
+  Printf.sprintf "\n[check.%s]\n%s%s%sargv = [%s]\nsteps = [%s]\n"
     (quote_toml_string (FC.slug_to_string check.name))
     (optional "runner" check.runner)
     (optional "harness_sha256" check.harness_sha256)
+    timeout
     (render_id_list check.argv)
     (render_id_list check.steps)
 

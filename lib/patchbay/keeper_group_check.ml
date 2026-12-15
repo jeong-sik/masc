@@ -4,6 +4,7 @@ type t = {
   name : FC.slug;
   runner : string option;
   harness_sha256 : string option;
+  timeout_sec : int option;
   argv : string list;
   steps : string list;
 }
@@ -26,6 +27,20 @@ let validate_harness ~table = function
         (Printf.sprintf
            "%s.harness_sha256 %S is not a SHA-256 (64 lowercase hex characters)"
            table digest)
+
+(* GraphQL [Int] is a signed 32-bit integer, and the dashboard reads the
+   definition back through it: a larger limit would not survive the trip. *)
+let max_timeout_sec = Int32.to_int Int32.max_int
+
+let validate_timeout ~table = function
+  | None -> Ok None
+  | Some seconds when seconds < 1 ->
+      Error (Printf.sprintf "%s.timeout_sec must be at least 1 second, got %d" table seconds)
+  | Some seconds when seconds > max_timeout_sec ->
+      Error
+        (Printf.sprintf "%s.timeout_sec must be at most %d seconds, got %d" table
+           max_timeout_sec seconds)
+  | Some _ as timeout -> Ok timeout
 
 let validate_argv ~table = function
   | [] -> Error (Printf.sprintf "%s.argv must not be empty" table)
@@ -52,7 +67,7 @@ let validate_steps ~table raw_steps =
   in
   loop [] raw_steps
 
-let make ~name ~runner ~harness_sha256 ~argv ~steps =
+let make ~name ~runner ~harness_sha256 ~timeout_sec ~argv ~steps =
   let table = Printf.sprintf "[check.%s]" name in
   let* name =
     FC.validate_slug name
@@ -60,9 +75,10 @@ let make ~name ~runner ~harness_sha256 ~argv ~steps =
   in
   let* runner = validate_runner ~table runner in
   let* harness_sha256 = validate_harness ~table harness_sha256 in
+  let* timeout_sec = validate_timeout ~table timeout_sec in
   let* argv = validate_argv ~table argv in
   let* steps = validate_steps ~table steps in
-  Ok { name; runner; harness_sha256; argv; steps }
+  Ok { name; runner; harness_sha256; timeout_sec; argv; steps }
 
 let validate_list checks =
   let rec loop seen = function

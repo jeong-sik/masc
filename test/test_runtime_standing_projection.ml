@@ -206,6 +206,27 @@ let test_a_wait_under_a_second_ends_with_the_providers_time () =
     (row ~now:noted_at ());
   check_standing "at its end" "unverified" (row ~now:ends ())
 
+let test_a_later_floor_keeps_the_provider_expiry () =
+  with_runtime @@ fun runtime _ ->
+  let candidate = runtime.Runtime_instance.candidate_backpressure in
+  let floor = Keeper_turn_driver.rate_limit_rest_sec ~retry_after:None in
+  let now = Unix.gettimeofday () in
+  let hard = now +. floor /. 2. and release = now +. floor in
+  Backpressure.note_rate_limit_at ~candidate ~noted_at:now ~retry_after:(Some (floor /. 2.));
+  Backpressure.note_rate_limit_at ~candidate ~noted_at:now ~retry_after:None;
+  let check_at now stated wake =
+    let json = row ~now () in
+    check_standing "the local floor lasts longer" ~cause:"rate"
+      ~until:release ~until_by:"masc" "deferred" json;
+    check (option (float 0.)) "raw provider expiry" stated
+      Yojson.Safe.Util.(json |> member "rate_limit_resets_at" |> to_number_option);
+    check (option (float 0.)) "next visible change" (Some wake)
+      (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now)
+  in
+  check_at now (Some hard) hard;
+  check_at hard None release;
+  check_standing "both elapsed" "unverified" (row ~now:release ())
+
 let test_a_wait_without_a_hint_defers_until_the_floor () =
   with_runtime @@ fun runtime _ ->
   let candidate = runtime.Runtime_instance.candidate_backpressure in
@@ -307,6 +328,8 @@ let () =
             test_a_stated_wait_defers_until_it_ends
         ; test_case "a wait under a second ends with the provider's time" `Quick
             test_a_wait_under_a_second_ends_with_the_providers_time
+        ; test_case "a longer floor preserves the provider expiry and both wake times" `Quick
+            test_a_later_floor_keeps_the_provider_expiry
         ; test_case "a wait without a hint defers until the floor" `Quick
             test_a_wait_without_a_hint_defers_until_the_floor
         ; test_case "an undated refusal blocks the account" `Quick

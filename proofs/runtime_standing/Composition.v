@@ -1,0 +1,324 @@
+(** From the Keeper's provider return to the next walk and the
+    account view. The producer supplies a start from the same host
+    clock as the failure, and a CAS retry uses the original stamp. *)
+From Coq Require Import List Bool Sorted.
+From MascRuntimeStanding Require RuntimeStandingLaws.
+From MascTurnPhase Require Composition.
+Import ListNotations.
+Module L := RuntimeStandingLaws.
+Module W := L.Publication.
+Module H := L.Waits.
+Module T := MascTurnPhase.Composition.
+Module D := T.Provider.
+
+Module Return.
+Section Candidate.
+Context {time recorder : Type} (lt : time -> time -> bool).
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+Definition wait := (time * time)%type.
+Definition stamp : wait -> time := fst.
+Definition deadline : wait -> time := snd.
+Definition provider (w : wait) := L.Build_rate_limit time (stamp w) (Some (deadline w)).
+Definition insert n (retry : option time) held :=
+  let active := H.active lt deadline n held in
+  match retry with
+  | Some until => H.add lt stamp deadline (n, until) active
+  | None => active
+  end.
+
+Record state := {
+  boundary : option time;
+  facts : L.cell time recorder;
+  waits : list wait
+}.
+
+Inductive event :=
+| Result (kind : D.result) (started ended : time)
+| Unstarted (ended : time)
+| Failure (noted : time) (reason : L.attempt_failure) (owner : recorder)
+| Limit (noted : time) (retry_ends : option time)
+| Read (now : time).
+
+(** The successful result and checkpoint cases carry the provider turn
+    witness in [Keeper_turn_driver.run_result_answered]. The input stop
+    and typed input error do not. The audit's Done alone cannot tell. *)
+Definition start e :=
+  match e with
+  | Result r s _ => if D.needs_input r then None else Some s
+  | _ => None
+  end.
+
+Definition publish (x : state) noted (write : L.cell time recorder -> L.cell time recorder)
+    (hold : list wait -> list wait) :=
+  if W.eligible lt x.(boundary) noted then
+    {| boundary := x.(boundary); facts := write x.(facts); waits := hold x.(waits) |}
+  else x.
+
+Definition step x e :=
+  match e with
+  | Result r s t =>
+    if D.needs_input r then x else
+    {| boundary := W.extend lt x.(boundary) (Some s);
+       facts := L.note_answered time lt recorder (Some s) t x.(facts);
+       waits := H.clear lt stamp s x.(waits) |}
+  | Unstarted t =>
+    {| boundary := x.(boundary);
+       facts := L.note_answered time lt recorder None t x.(facts); waits := x.(waits) |}
+  | Failure n reason owner =>
+    publish x n (L.note_failed_attempt time lt recorder n reason owner) id
+  | Limit n retry => publish x n (L.note_rate_limit time lt recorder n retry) (insert n retry)
+  | Read now =>
+    {| boundary := x.(boundary); facts := L.observe time lt recorder now x.(facts);
+       waits := H.active lt deadline now x.(waits) |}
+  end.
+
+Definition run := fold_left step.
+
+Theorem provider_result x intervals r s t :
+  let next := step x (Result r s t) in
+  T.G.follows T.F.init_composite
+    (D.audit (T.K.Phase_executable T.K.Running) intervals r) (D.outcome r) /\
+  T.F.ocaml_composite_safety_inv (D.outcome r) /\
+  (D.needs_input r = true -> D.deferred r = true /\ next = x) /\
+  (D.needs_input r = false ->
+    next.(boundary) = W.extend lt x.(boundary) (Some s) /\
+    L.c_success time recorder next.(facts) =
+      W.latest lt (L.an_at time) (L.Build_answered time (Some s) t)
+          (L.c_success time recorder x.(facts))).
+Proof.
+  intro next. destruct (D.close_running intervals r) as [A [_ [I _]]].
+  split; [exact A|]. split; [exact I|].
+  split.
+  - destruct r; simpl; intuition discriminate.
+  - intro N. unfold next, step. rewrite N. split; [reflexivity|].
+    apply W.success_projection.
+Qed.
+
+Theorem input_preserves_even_when_done x s t :
+  D.outcome D.Answer = D.outcome D.AwaitInput /\
+  step x (Result D.AwaitInput s t) = x /\
+  step x (Result D.InputError s t) = x /\
+  step x (Result D.Checkpoint s t) = step x (Result D.Answer s t).
+Proof. repeat split. Qed.
+
+Theorem boundary_of_run events x :
+  boundary (run events x) = fold_left (W.extend lt) (map start events) (boundary x).
+Proof.
+  revert x. induction events as [|e rest IH]; intro x; [reflexivity|].
+  change (boundary (run rest (step x e)) =
+          fold_left (W.extend lt) (map start rest) (W.extend lt (boundary x) (start e))).
+  rewrite IH. f_equal. destruct x as [b c held].
+  destruct e as [r s t|t|n reason owner|n retry|now]; simpl.
+  - destruct r, b; reflexivity.
+  - destruct b; reflexivity.
+  - unfold publish; simpl. destruct b; destruct (W.eligible _ _ _); reflexivity.
+  - unfold publish; simpl. destruct b; destruct (W.eligible _ _ _); reflexivity.
+  - destruct b; reflexivity.
+Qed.
+
+(** The guard surrounds the entire producer update, including the
+    separate list of binding provider waits. No stalled writer can add
+    back a cleared observation after an arbitrary suffix of other CASes. *)
+Theorem delayed_write x before after r s t n write hold :
+  D.needs_input r = false -> lt n s = true ->
+  let current := run (before ++ Result r s t :: after) x in
+  publish current n write hold = current.
+Proof.
+  intros Answer Earlier current. unfold publish, current.
+  rewrite boundary_of_run, map_app. simpl. unfold start at 1. rewrite Answer.
+  rewrite (W.older_stays_cleared lt trans cotrans _ _ _ s n Earlier). reflexivity.
+Qed.
+
+Lemma failure_before_answer c n reason owner s t :
+  lt n s = true ->
+  L.note_answered time lt recorder (Some s) t
+    (L.note_failed_attempt time lt recorder n reason owner c) =
+  L.note_answered time lt recorder (Some s) t c.
+Proof.
+  intro Old. destruct c as [rate [held|] answer].
+  - unfold L.note_failed_attempt; simpl.
+    destruct (lt n (L.fa_noted_at _ _ held)) eqn:E; [reflexivity|].
+    destruct (cotrans n (L.fa_noted_at _ _ held) s Old) as [Bad|H]; [congruence|].
+    unfold L.note_answered, L.clear_before_answered_attempt; simpl. rewrite Old, H. reflexivity.
+  - unfold L.note_answered, L.clear_before_answered_attempt, L.note_failed_attempt; simpl.
+    rewrite Old. reflexivity.
+Qed.
+
+Theorem publication_order x r s t n reason owner :
+  D.needs_input r = false -> lt n s = true ->
+  let reply := Result r s t in
+  let mark := Failure n reason owner in
+  step (step x mark) reply = step (step x reply) mark /\
+  step (step x reply) mark = step x reply.
+Proof.
+  intros Answer Earlier reply mark.
+  assert (Delayed : step (step x reply) mark = step x reply).
+  { exact (delayed_write x [] [] r s t n
+             (L.note_failed_attempt time lt recorder n reason owner) id Answer Earlier). }
+  rewrite Delayed. split; [|reflexivity].
+  unfold reply, mark, step, publish. rewrite Answer.
+  destruct (W.eligible lt (boundary x) n); [|reflexivity].
+  cbn [boundary facts]. rewrite failure_before_answer by assumption. reflexivity.
+Qed.
+
+Theorem late_rate_limit x before after r s t n retry :
+  D.needs_input r = false -> lt n s = true ->
+  let current := run (before ++ Result r s t :: after) x in
+  step current (Limit n retry) = current.
+Proof.
+  intros Answer Earlier current. exact (delayed_write x before after r s t n
+    (L.note_rate_limit time lt recorder n retry) (insert n retry) Answer Earlier).
+Qed.
+
+Definition effective now x :=
+  let seen := step x (Read now) in
+  let cell := seen.(facts) in
+  L.Build_cell time recorder
+    (H.project provider seen.(waits) (L.c_rate time recorder cell))
+    (L.c_failed time recorder cell) (L.c_success time recorder cell).
+
+Context (same : recorder -> recorder -> bool) (rest : L.rate_limit time -> time).
+Definition displayed now x :=
+  let seen := step x (Read now) in
+  let cell := seen.(facts) in
+  let floor_end r :=
+    match L.rl_retry_ends time r with
+    | Some _ => None
+    | None => Some (rest r)
+    end in
+  L.Build_cell time recorder
+    (H.display lt deadline provider floor_end seen.(waits) (L.c_rate time recorder cell))
+    (L.c_failed time recorder cell) (L.c_success time recorder cell).
+Definition screen now account scope x :=
+  L.runtime_standing time lt recorder rest now account scope (displayed now x).
+Definition order now scope walk x :=
+  L.demotion_at time lt recorder same rest now walk scope (effective now x).
+
+Theorem late_failure_preserves_views x before after r s t n reason owner
+    now account scope walk prefix suffix :
+  D.needs_input r = false -> lt n s = true ->
+  let current := run (before ++ Result r s t :: after) x in
+  let next := step current (Failure n reason owner) in
+  let summary := fun y => L.account_standing time lt now account scope
+      (prefix ++ screen now account scope y :: suffix) in
+  order now scope walk next = order now scope walk current /\
+  screen now account scope next = screen now account scope current /\
+  summary next = summary current.
+Proof.
+  intros Answer Earlier current next summary.
+  assert (E : next = current).
+  { exact (delayed_write x before after r s t n
+      (L.note_failed_attempt time lt recorder n reason owner) id Answer Earlier). }
+  rewrite E. repeat split.
+Qed.
+
+(** A control on the concrete boundary. With a single healthy account,
+    the same delayed write can make both views Blocked precisely when
+    its stamp is at or beyond the start. A fresh walk by its recorder
+    keeps its place even then. *)
+Definition initial := {| boundary := None; facts := L.empty_cell time recorder; waits := [] |}.
+Definition ordered x := H.ordered lt stamp deadline x.(waits).
+Lemma step_ordered x e : ordered x -> ordered (step x e).
+Proof.
+  unfold ordered. intro Ord. destruct e as [r s t|t|n reason owner|n retry|now].
+  - simpl. destruct (D.needs_input r); [assumption|]. apply H.clear_ordered. exact Ord.
+  - exact Ord.
+  - simpl. unfold publish. destruct (W.eligible lt (boundary x) n); exact Ord.
+  - simpl. unfold publish. destruct (W.eligible lt (boundary x) n); [|assumption].
+    cbn [waits]. unfold insert. destruct retry.
+    + apply H.add_ordered; [assumption|]. apply H.active_ordered. exact Ord.
+    + apply H.active_ordered. exact Ord.
+  - apply H.active_ordered. exact Ord.
+Qed.
+
+Theorem run_ordered events :
+  ordered (run events initial).
+Proof.
+  assert (All : forall es x, ordered x -> ordered (run es x)).
+  { induction es as [|e tail IH]; intros x Hx; [exact Hx|].
+    apply IH. apply step_ordered. exact Hx. }
+  apply All. constructor.
+Qed.
+
+Theorem wait_projection events now :
+  let x := run events initial in
+  Exists (fun w => lt now (deadline w) = true) x.(waits) ->
+  exists first others,
+    x.(waits) = first :: others /\ lt now (deadline first) = true /\
+    Forall (fun other => lt (deadline other) (deadline first) = true) others /\
+    L.c_rate time recorder (effective now x) = Some (provider first).
+Proof.
+  intros x Known. pose proof (run_ordered events) as Ord. fold x in Ord.
+  unfold ordered in Ord. apply (proj2 (H.active_iff lt stamp deadline trans _ _ Ord)) in Known.
+  destruct (H.active lt deadline now (waits x)) as [|first others] eqn:E; [congruence|].
+  destruct (H.head_latest lt stamp deadline _ _ _ _ Ord E) as [Live Head].
+  exists first, others. unfold effective. cbn [step waits facts]. rewrite E.
+  unfold H.active in E. destruct (waits x) as [|w ws]; [discriminate|].
+  destruct (lt now (deadline w)); [|discriminate]. repeat split; assumption.
+Qed.
+
+Definition singleton now x :=
+  option_map (L.st_state time)
+    (L.account_standing time lt now L.no_account_facts None
+      [screen now L.no_account_facts None x]).
+
+Theorem answered_then_failed r s t n reason owner walker now :
+  D.needs_input r = false ->
+  let done := step initial (Result r s t) in
+  let delayed := step done (Failure n reason owner) in
+  let classification := if lt n s then L.Verified else L.Blocked in
+  L.st_state time (screen now L.no_account_facts None delayed) = classification /\
+  singleton now delayed = Some classification /\
+  order now None (L.Fresh_walk_by recorder walker) delayed =
+    if lt n s || same walker owner then L.Not_demoted else L.Failed_without_rest.
+Proof.
+  intros Answer done delayed classification.
+  unfold delayed, done, step, classification. rewrite Answer.
+  unfold publish, initial, W.eligible, W.extend; cbn [boundary facts].
+  destruct (lt n s), (same walker owner) eqn:E;
+    unfold singleton, screen, order, L.demotion_at, L.failed_attempt_demotion;
+    simpl; try rewrite E; repeat split.
+Qed.
+
+Theorem input_cannot_clear_a_failure r s t n reason owner now :
+  D.needs_input r = true ->
+  let failed := step initial (Failure n reason owner) in
+  singleton now (step failed (Result r s t)) = Some L.Blocked.
+Proof. intros Input failed. unfold step. rewrite Input. reflexivity. Qed.
+
+End Candidate.
+(** The latest 429 has expired. An earlier, longer wait still
+    determines the display and the next candidate's position. *)
+Theorem overlapping_deadlines :
+  let x := @step nat unit Nat.ltb
+     (step Nat.ltb initial (Limit 10 (Some 310))) (Limit 11 (Some 13)) in
+  let deadline_of r := match L.rl_retry_ends nat r with Some n => n | None => 0 end in
+  L.c_rate nat unit (facts (step Nat.ltb x (Read 14))) = None /\
+  L.c_rate nat unit (effective Nat.ltb 14 x) =
+    Some (L.Build_rate_limit nat 10 (Some 310)) /\
+  singleton Nat.ltb deadline_of 14 x = Some L.Deferred /\
+  order Nat.ltb (fun _ _ => true) deadline_of 14 None (L.Every_mark_demotes unit) x =
+    L.Told_to_rest /\
+  singleton Nat.ltb deadline_of 310 x = Some L.Unverified.
+Proof. repeat split. Qed.
+
+(** A local floor can outlast the provider's hard hold. The first
+    refresh still removes the raw provider time, then the floor. *)
+Theorem mixed_deadlines :
+  let x := @step nat unit Nat.ltb
+     (step Nat.ltb initial (Limit 10 (Some 20))) (Limit 11 None) in
+  let rest r := match L.rl_retry_ends nat r with
+                | Some n => n | None => L.rl_noted_at nat r + 60 end in
+  let view now := screen Nat.ltb rest now L.no_account_facts None x in
+  let wake now := L.next_change nat Nat.ltb unit rest now None (effective Nat.ltb now x) in
+  L.st_until nat (view 12) = Some (71, L.By_masc) /\
+  L.c_rate nat unit (effective Nat.ltb 12 x) =
+    Some (L.Build_rate_limit nat 10 (Some 20)) /\
+  wake 12 = Some 20 /\
+  L.st_until nat (view 20) = Some (71, L.By_masc) /\
+  wake 20 = Some 71 /\ wake 71 = None /\
+  L.st_state nat (view 71) = L.Unverified.
+Proof. repeat split. Qed.
+End Return.

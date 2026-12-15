@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option
 
 val fst : ('a1 * 'a2) -> 'a1
@@ -157,3 +159,32 @@ val earlier : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 option
 val next_change :
   ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
   option -> ('a1, 'a2) cell -> 'a1 option
+
+module Publication :
+ sig
+  val eligible : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool
+
+  val extend : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 option
+
+  val latest :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a2 -> 'a2 option -> 'a2 option
+ end
+
+module Waits :
+ sig
+  val add :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a1) -> 'a2 -> 'a2 list
+    -> 'a2 list
+
+  val active :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list -> 'a2 list
+
+  val clear :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list -> 'a2 list
+
+  val project : ('a1 -> 'a2) -> 'a1 list -> 'a2 option -> 'a2 option
+
+  val display :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a3) -> ('a3 -> 'a1
+    option) -> 'a2 list -> 'a3 option -> 'a3 option
+ end

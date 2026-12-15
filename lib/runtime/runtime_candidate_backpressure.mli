@@ -74,14 +74,22 @@ val note_rate_limit : candidate:candidate -> retry_after:float option -> unit
 
 val note_rate_limit_at :
   noted_at:float -> candidate:candidate -> retry_after:float option -> unit
-(** As {!note_rate_limit}, with the time the refusal was observed. *)
+(** As {!note_rate_limit}, with the time the refusal was observed.
+    Nonfinite observation times are ignored. *)
 
 val note_failed_attempt :
   candidate:candidate -> failure:attempt_failure -> recorded_by:recorder -> unit
 (** Record that this attempted runtime failed without answering, seen by the
-    walk of [recorded_by]. It carries no time: it holds until the candidate
-    answers. The recorder's next cycle attempts the candidate again, which
-    renews or clears it; other walks keep it behind. *)
+    walk of [recorded_by]. A failure has no expiry. Its observation time
+    must survive the latest clearing boundary, even on a publication retry.
+    The recorder can try it in place on the next cycle. Other walks demote it. *)
+
+val note_failed_attempt_at :
+  noted_at:float -> candidate:candidate -> failure:attempt_failure -> recorded_by:recorder -> unit
+(** As {!note_failed_attempt}, using the time the failure was observed.
+    Use the same host clock as {!mark_attempt_started}. A failure at the
+    exact start of a successful attempt survives. Nonfinite observation
+    times are ignored. *)
 
 val mark_attempt_started : unit -> float
 (** Capture host wall time before executing a candidate attempt. *)
@@ -117,8 +125,14 @@ val rate_limits : now:float -> candidate:candidate -> rate_limit list
 val standing_evidence :
   now:float -> candidate:candidate -> candidate_backpressure * answered option
 (** {!candidate_backpressure} and the last answer, read in one step. The
-    Quotas standing reads it; the walks do not. Process memory only: after a
-    restart there is no last answer. *)
+    dashboard tracks the provider expiry even when a later local floor
+    controls the displayed release. Process memory only. *)
+
+val display_evidence :
+  now:float -> candidate:candidate -> rest_sec:(retry_after:float option -> float) ->
+  candidate_backpressure * answered option
+(** Same read, choosing the later of a provider wait and a local floor.
+    A tie keeps the provider. The chosen evidence is for reporting only. *)
 
 val install_rest_observer : (unit -> unit) -> unit
 (** Install a process-local callback notified whenever candidate backpressure,

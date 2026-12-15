@@ -38,4 +38,6 @@ Extraction "runtime_standing_laws.ml"
   is_state
   account_standing
   earlier
-  next_change.
+  next_change
+  Publication.eligible Publication.extend Publication.latest
+  Waits.add Waits.active Waits.clear Waits.project Waits.display.

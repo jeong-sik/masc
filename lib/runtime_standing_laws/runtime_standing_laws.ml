@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option **)
 
 let option_map f = function
@@ -424,3 +430,95 @@ let next_change time_lt rate_rest_end now s c =
   earlier time_lt
     (option_map (fun s0 -> s0.sr_until) (scope_rest_at time_lt now s))
     (option_map fst (rate_rest_at time_lt rate_rest_end now c))
+
+module Publication =
+ struct
+  (** val eligible : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool **)
+
+  let eligible lt cleared noted =
+    match cleared with
+    | Some start -> negb (lt noted start)
+    | None -> true
+
+  (** val extend :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 option **)
+
+  let extend lt cleared started =
+    match cleared with
+    | Some held ->
+      (match started with
+       | Some current -> if lt current held then cleared else started
+       | None -> cleared)
+    | None -> started
+
+  (** val latest :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a2 -> 'a2 option -> 'a2 option **)
+
+  let latest lt at_time new0 held = match held with
+  | Some old -> if lt (at_time new0) (at_time old) then held else Some new0
+  | None -> Some new0
+ end
+
+module Waits =
+ struct
+  (** val add :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a1) -> 'a2 -> 'a2 list
+      -> 'a2 list **)
+
+  let add lt stamp deadline =
+    let rec add0 incoming held = match held with
+    | [] -> incoming :: []
+    | first :: rest ->
+      if lt (stamp incoming) (stamp first)
+      then if lt (deadline first) (deadline incoming)
+           then incoming :: held
+           else held
+      else if lt (deadline incoming) (deadline first)
+           then if lt (stamp first) (stamp incoming)
+                then first :: (add0 incoming rest)
+                else held
+           else add0 incoming rest
+    in add0
+
+  (** val active :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list -> 'a2 list **)
+
+  let active lt deadline now held = match held with
+  | [] -> []
+  | first :: _ -> if lt now (deadline first) then held else []
+
+  (** val clear :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list -> 'a2 list **)
+
+  let clear lt stamp =
+    let rec clear0 started held = match held with
+    | [] -> []
+    | first :: rest ->
+      if lt (stamp first) started then clear0 started rest else held
+    in clear0
+
+  (** val project : ('a1 -> 'a2) -> 'a1 list -> 'a2 option -> 'a2 option **)
+
+  let project convert held fallback =
+    match held with
+    | [] -> fallback
+    | first :: _ -> Some (convert first)
+
+  (** val display :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a3) -> ('a3 -> 'a1
+      option) -> 'a2 list -> 'a3 option -> 'a3 option **)
+
+  let display lt deadline convert floor_end held fallback =
+    match held with
+    | [] -> project convert held fallback
+    | first :: _ ->
+      (match fallback with
+       | Some recent ->
+         (match floor_end recent with
+          | Some until ->
+            if lt (deadline first) until
+            then Some recent
+            else Some (convert first)
+          | None -> Some (convert first))
+       | None -> project convert held fallback)
+ end

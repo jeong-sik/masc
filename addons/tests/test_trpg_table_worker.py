@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 
-SERVER = Path(__file__).resolve().parents[1] / "trpg-table" / "server.py"
+PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+SERVER = PACKAGE / "server.py"
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result"}
 CONTEXT = {"instance_id": "trpg-table-1", "incarnation": "trpg-table-1"}
 SCORES = {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}
@@ -26,10 +29,10 @@ DEADLINE_SECONDS = 20
 
 
 class Worker:
-    def __init__(self, state: Path):
-        self.process = subprocess.Popen([sys.executable, str(SERVER), "--state", str(state)],
+    def __init__(self, state: Path, server: Path = SERVER):
+        self.process = subprocess.Popen([sys.executable, str(server), "--state", str(state)],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                        text=True)
+                                        text=True, env={**os.environ, "PYTHONPATH": str(PACKAGE.parent)})
         self.watchdog = threading.Timer(DEADLINE_SECONDS, self.process.kill)
         # A worker that dies on start must not hold the suite for the deadline.
         self.watchdog.daemon = True
@@ -47,8 +50,9 @@ class Worker:
     def rpc(self, method: str, params: dict) -> dict:
         self.next_id += 1
         assert self.process.stdin and self.process.stdout
+        # Escaped, as the host sends it: a lone surrogate in a test travels as its escape.
         self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.next_id, "method": method,
-                                             "params": params}, ensure_ascii=False) + "\n")
+                                             "params": params}) + "\n")
         self.process.stdin.flush()
         response = json.loads(self.process.stdout.readline())
         assert response["id"] == self.next_id, response
@@ -122,7 +126,8 @@ class OverStdio(unittest.TestCase):
                          "no campaign is open at this table")
         opened = self.worker.act("open-1", OPEN)
         self.assertEqual(opened["status"], "confirmed")
-        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 1))
+        # after the open the table shows its characters and its status
+        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 2))
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
@@ -151,7 +156,11 @@ class OverStdio(unittest.TestCase):
         self.assertTrue(resolution["request_id"].endswith("-2-1"))
         self.assertFalse(self.worker.deliver(ask_id, {"status": "answered"}))
         lanes = self.worker.lanes(self.worker.observe())
-        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene"])
+        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/table"])
+        status = lanes["trpg/table"][0]["fields"]
+        # Every seat has declared round 1 and its resolution is asked for.
+        self.assertEqual((status["round"], status["waiting_for"], status["ended"], status["narration_pending"]),
+                         (1, [], None, True))
         self.assertEqual([(r["kind"], r["fields"]["round"]) for r in lanes["trpg/scene"]], [("value", 1)])
         self.assertEqual([(r["kind"], r["fields"]["seat"]) for r in lanes["trpg/declarations"]],
                          [("event", "brin"), ("event", "me")])
@@ -162,7 +171,9 @@ class OverStdio(unittest.TestCase):
         before = self.worker.requests()
         exported = self.worker.act("export-1", {"kind": "export"})
         log = base64.b64decode(exported["output"]["artifacts"][0]["data_base64"]).decode("utf-8")
-        self.assertEqual([json.loads(line)["kind"] for line in log.split("\n") if line], ["campaign_opened", "narration_requested"])
+        # One line holds every event of one write.
+        self.assertEqual([[event["kind"] for event in json.loads(line)["events"]] for line in log.split("\n") if line],
+                         [["campaign_opened", "narration_requested"]])
         self.worker.close()
         again = Worker(self.state)
         self.addCleanup(again.close)
@@ -184,6 +195,81 @@ class OverStdio(unittest.TestCase):
         unknown = self.worker.call("lane_nothing", {})
         self.assertTrue(unknown["isError"])
         self.assertEqual(self.worker.rpc("no/such/method", {})["error"]["code"], -32601)
+
+    def scene(self) -> str:
+        """Open the campaign, narrate the first scene, and name its question."""
+        opened = self.worker.act("open-1", OPEN)
+        narration, = self.worker.requests()
+        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        return f"ask-{opened['result']['campaign']}-1"
+
+    def narrow(self, max_reply_bytes: int) -> Path:
+        """The worker of a copy of this package whose replies must fit [max_reply_bytes]."""
+        copy = self.state / "narrow"
+        shutil.copytree(PACKAGE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        manifest = copy / "lane.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+            "max_reply_bytes = 4194304", f"max_reply_bytes = {max_reply_bytes}"), encoding="utf-8")
+        return copy / "server.py"
+
+    def test_a_declaration_with_text_the_log_cannot_keep_is_refused_and_the_worker_lives(self):
+        ask_id = self.scene()
+        # The round does not close on this declaration: kiri and the operator still owe one.
+        refused = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "d-1", "action": {
+            "kind": "declare", "seat": "brin", "intent": "문을 \ud800 찬다", "ability": "str"}})["structuredContent"]
+        self.assertEqual(refused["status"], "failed_before_effect")
+        # The reply cannot carry it either, so the refusal names the reply.
+        self.assertIn("valid UTF-8", refused["result"]["reason"])
+        self.assertNotIn("trpg/declarations", self.worker.lanes(self.worker.observe()))
+        self.assertEqual([r["request_id"] for r in self.worker.requests()], [ask_id])
+        declared = self.worker.act("d-2", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
+        self.assertEqual(declared["status"], "confirmed")
+
+    def test_a_narration_with_text_the_log_cannot_keep_goes_to_the_operator_once(self):
+        self.worker.act("open-1", OPEN)
+        narration, = self.worker.requests()
+        bad = {"status": "answered", "output": {**SCENE, "narration": "축축한 \ud800 감옥"}}
+        self.assertEqual(self.worker.deliver(narration["request_id"], bad), True)
+        # Before, every delivery of the same result failed again and the host brought it for ever.
+        self.assertFalse(self.worker.deliver(narration["request_id"], bad))
+        decision, = self.worker.requests()
+        self.assertEqual(decision["kind"], "ask")
+        self.assertIn("text the log cannot keep", decision["questions"][0]["prompt"])
+
+    def test_a_log_that_cannot_be_read_is_an_error_reply_and_the_worker_lives(self):
+        self.worker.act("open-1", OPEN)
+        path = self.state / "trpg-table" / "log.jsonl"
+        path.write_text(path.read_text(encoding="utf-8") + '{"kind": "future_event"}\n', encoding="utf-8")
+        for name, arguments in (("lane_observe", {"context": CONTEXT, "binding": {"sources": []}, "sources": []}),
+                                ("lane_host_requests", {})):
+            reply = self.worker.call(name, arguments)
+            self.assertEqual(reply["isError"], True)
+            self.assertTrue(reply["content"][0]["text"].startswith("the table's log cannot be read: line 2 of "),
+                            reply["content"][0]["text"])
+        refused = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "d-1", "action": {
+            "kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"}})["structuredContent"]
+        self.assertEqual((refused["status"], refused["output"]), ("failed_before_effect", {"rows": [], "coverage": []}))
+        self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+
+    def test_a_reply_too_large_for_the_frame_is_refused_before_anything_is_written(self):
+        narrow = Worker(self.state, self.narrow(400))
+        self.addCleanup(narrow.close)
+        refused = narrow.call("lane_act", {"context": CONTEXT, "request_id": "open-1", "action": OPEN})["structuredContent"]
+        self.assertEqual((refused["status"], refused["result"]["reason"]),
+                         ("failed_before_effect", "the reply would exceed max_reply_bytes; nothing was written"))
+        self.assertFalse((self.state / "trpg-table" / "log.jsonl").exists())
+
+    def test_a_host_request_that_does_not_fit_is_an_error_and_not_an_empty_list(self):
+        # 7000 bytes let the narration request through and stop the operator's question after a long scene.
+        narrow = Worker(self.state, self.narrow(7000))
+        self.addCleanup(narrow.close)
+        self.assertEqual(narrow.act("open-1", OPEN)["status"], "confirmed")
+        narration, = narrow.requests()
+        assert narrow.deliver(narration["request_id"], {"status": "answered", "output": {
+            **SCENE, "situation": "긴 복도다. " * 400}})
+        reply = narrow.call("lane_host_requests", {})
+        self.assertEqual((reply["isError"], reply["content"][0]["text"]),
+                         (True, "a host request does not fit the frame of 7000 bytes"))
 
 
 if __name__ == "__main__":

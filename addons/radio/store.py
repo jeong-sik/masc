@@ -273,7 +273,7 @@ CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
 -- Keep the evidence out of the invitation and public thread payloads.
 CREATE TABLE IF NOT EXISTS panel_returns (
     ask_id TEXT PRIMARY KEY REFERENCES panel_asks(id) ON DELETE CASCADE,
-    track_segment_id TEXT NOT NULL REFERENCES segments(id) ON DELETE CASCADE
+    track_segment_id TEXT NOT NULL UNIQUE REFERENCES segments(id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 
 -- Only pending, private references between a guest's own recordings.
@@ -3017,18 +3017,26 @@ class RadioStore:
         end = self.preceding_reply_end(ask, programme, admitted)
         if end is None:
             return
+        # Choose the last track first. A different thread or an earlier
+        # claim cannot cause the search to revive an older song.
         self.db.execute(
-            """INSERT INTO panel_returns(ask_id, track_segment_id)
-               SELECT ?, s.id FROM segments s
+            """WITH latest AS (
+                   SELECT * FROM segments
+                   WHERE channel=? AND programme_key=? AND kind='track'
+                     AND started_at BETWEEN ? AND ?
+                   ORDER BY started_at DESC, rowid DESC LIMIT 1
+               )
+               INSERT INTO panel_returns(ask_id, track_segment_id)
+               SELECT ?, s.id FROM latest s
                JOIN track_intros t ON t.track_segment_id=s.id
                JOIN segments i ON i.id=t.intro_segment_id AND i.channel=s.channel
                  AND i.programme_key=s.programme_key AND i.speaker=s.speaker
-               WHERE s.channel=? AND s.programme_key=? AND s.speaker=?
-                 AND s.kind='track' AND s.track_id IS NOT NULL AND s.status IN ('playing','finished')
-                 AND s.started_at BETWEEN ? AND ? AND i.kind='voice' AND i.is_panel=0
-                 AND i.status='finished' AND i.started_at>=? AND i.ends_at<=s.started_at
-               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
-            (ask["id"], ask["channel"], programme, ask["host"], end, admitted, end),
+               WHERE s.speaker=? AND s.track_id IS NOT NULL AND s.status IN ('playing','finished')
+                 AND i.thread_id IS s.thread_id AND (i.thread_id IS NULL OR i.thread_id=?)
+                 AND i.kind='voice' AND i.is_panel=0 AND i.status='finished'
+                 AND i.started_at>=? AND i.ends_at<=s.started_at
+               ON CONFLICT(track_segment_id) DO NOTHING""",
+            (ask["channel"], programme, end, admitted, ask["id"], ask["host"], ask["thread_id"], end),
         )
 
     def panel_return_active(self, ask_id: str) -> bool:

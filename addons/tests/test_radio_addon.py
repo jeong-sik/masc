@@ -7293,6 +7293,56 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual((await self.finish_current())["title"], "Campaign")
         self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
 
+    async def _song_between_discussions(self, *, threaded):
+        self._buffer_discussion(80, idle=32)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\nbuffer_panel_after_song = true", 1))
+        self.config.reload_strict()
+        older = await self.ask_without_track()
+        await self.answer_panel(older)
+        await self.air.speak(actor="host-a", thread_id=older["panel_ask"]["thread_id"],
+                             text="그 얘기는 다시 하죠.", consent=True, no_reply=True)
+        for _ in range(3):
+            await self.finish_current()
+        recent = await self.ask_without_track()
+        await self.answer_panel(recent)
+        thread = recent["panel_ask"]["thread_id"]
+        if not threaded:
+            await self.air.speak(actor="host-a", text="잠깐 쉬어갈게요.", thread_id=thread,
+                                 consent=True, no_reply=True)
+        await self.air.speak(actor="host-a", thread_id=thread if threaded else None, consent=True,
+                             text="다음은 {song}입니다.", track_id=self.track["id"])
+        for _ in range(4 if threaded else 5):
+            await self.finish_current()
+        playing = self.store.current_segment()
+        self.assertEqual(playing["kind"], "track")
+        self.now = playing["ends_at"] - 10
+        return older, recent
+
+    async def test_panel_return_cannot_take_music_introduced_in_another_discussion(self):
+        older, _ = await self._song_between_discussions(threaded=True)
+        turn = await self._prepared_followup(older)
+        await self.answer_panel(turn)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_panel_return_one_unthreaded_song_cannot_hold_two_discussions(self):
+        older, recent = await self._song_between_discussions(threaded=False)
+        turn = await self._prepared_followup(recent)
+        await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        end = await self.air.speak(actor="host-a", consent=True, text="그런 뜻이군요.", no_reply=True,
+                                   thread_id=recent["panel_ask"]["thread_id"])
+        for _ in range(3):
+            await self.finish_current()
+        self.assertEqual(self.store.current_segment()["id"], end["voice_segment"]["id"])
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        other = await self._prepared_followup(older)
+        await self.answer_panel(other)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], other["voice_segment"]["id"])
+
     async def test_panel_return_rejects_non_boolean_policy(self):
         revision = self.config.station.revision
         for enabled in (False, True):

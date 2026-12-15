@@ -2348,6 +2348,25 @@ let test_retirement_cancel_withdraws_the_wake_a_failed_turn_left_pending () =
       (Schedule_domain.schedule_status_to_string stored.status)
 ;;
 
+let batch_wake ~schedule_id ~occurrence_id : Keeper_event_queue.stimulus =
+  let wake : Keeper_event_queue.scheduled_wake =
+    { occurrence_id
+    ; schedule_instance_id = schedule_id ^ "-instance"
+    ; schedule_id
+    ; due_at = 201.0
+    ; payload_digest = occurrence_id ^ "-digest"
+    ; title = None
+    ; message = "batched wake"
+    ; result_delivery = None
+    }
+  in
+  { post_id = occurrence_id
+  ; urgency = Keeper_event_queue.Normal
+  ; arrived_at = wake.due_at
+  ; payload = Keeper_event_queue.Schedule_due wake
+  }
+;;
+
 (* The same two wakes can be withdrawn before or after the dispatch check. *)
 let with_two_schedule_wakes test =
   with_workspace
@@ -2355,24 +2374,6 @@ let with_two_schedule_wakes test =
   let keeper_name = "schedule-keeper" in
   let base_path = config.Workspace_utils.base_path in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
-  let wake ~schedule_id ~occurrence_id : Keeper_event_queue.stimulus =
-    let wake : Keeper_event_queue.scheduled_wake =
-      { occurrence_id
-      ; schedule_instance_id = schedule_id ^ "-instance"
-      ; schedule_id
-      ; due_at = 201.0
-      ; payload_digest = occurrence_id ^ "-digest"
-      ; title = None
-      ; message = "batched wake"
-      ; result_delivery = None
-      }
-    in
-    { post_id = occurrence_id
-    ; urgency = Keeper_event_queue.Normal
-    ; arrived_at = wake.due_at
-    ; payload = Keeper_event_queue.Schedule_due wake
-    }
-  in
   List.iter
     (fun stimulus ->
        match
@@ -2387,8 +2388,8 @@ let with_two_schedule_wakes test =
        | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
          fail (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
        | Keeper_registry_event_queue.Stimulus_storage_error detail -> fail detail)
-    [ wake ~schedule_id:"cancelled-schedule" ~occurrence_id:"cancelled-occurrence"
-    ; wake ~schedule_id:"kept-schedule" ~occurrence_id:"kept-occurrence"
+    [ batch_wake ~schedule_id:"cancelled-schedule" ~occurrence_id:"cancelled-occurrence"
+    ; batch_wake ~schedule_id:"kept-schedule" ~occurrence_id:"kept-occurrence"
     ];
   let selections =
     match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name with
@@ -2518,38 +2519,40 @@ let test_withdrawal_after_dispatch_keeps_the_next_boundary () =
   run List.rev
 ;;
 
-let test_turn_batch_fences_reinserted_schedule () =
+let test_turn_batch_fences_reprioritized_schedule () =
   let module Queue = Keeper_registry_event_queue in
   let module Loop = Keeper_heartbeat_loop in
   let run stale_first =
     with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
-    let cancelled (s : Keeper_event_queue_state.pending_selection) =
+    let changed (s : Keeper_event_queue_state.pending_selection) =
       String.equal s.source.post_id "cancelled-occurrence"
     in
     let stale, sibling =
-      match List.partition cancelled selections with
+      match List.partition changed selections with
       | [ stale ], [ sibling ] -> stale, sibling
       | _ -> fail "expected the selected pair"
     in
-    cancel_one_wake ~base_path ~keeper_name;
-    (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name stale.source with
-     | Queue.Stimulus_enqueued -> ()
-     | Queue.Stimulus_already_present -> fail "withdrawn occurrence still pending"
-     | Queue.Stimulus_shutdown_reserved operation -> fail (Queue.shutdown_reserved_detail operation)
-     | Queue.Stimulus_storage_error detail -> fail detail);
     let pending () =
       Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
       match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name with
       | Ok entries -> entries
       | Error detail -> fail detail
     in
-    let replacement = List.find cancelled (pending ()) in
-    check bool "the same bytes have new authority" true
-      (stale.source = replacement.source && stale.admitted_revision <> replacement.admitted_revision);
+    let change selection urgency =
+      match Queue.reprioritize_pending_result ~base_path keeper_name ~selection ~urgency with
+      | Error detail -> fail detail
+      | Ok _ -> List.find changed (pending ())
+    in
+    (* A priority round trip changes only the incarnation. *)
+    let elevated = change stale Keeper_event_queue.Immediate in
+    let replacement = change elevated Keeper_event_queue.Normal in
+    check bool "only the generation changed" true
+      (not (Int64.equal stale.admitted_revision replacement.admitted_revision)
+       && { stale with admitted_revision = replacement.admitted_revision } = replacement);
     let finish = complete_turn ~base_path ~keeper_name ~applied_at:203.0 in
     let complete selection =
       let result = finish selection in
-      if cancelled selection then check bool "stale selection refused" true (Result.is_error result)
+      if changed selection then check bool "stale selection refused" true (Result.is_error result)
       else check_turn_acked "sibling was acknowledged" result;
       Some (Loop.turn_terminal_settlement ~label:"turn completion" result)
     in
@@ -2565,7 +2568,29 @@ let test_turn_batch_fences_reinserted_schedule () =
      | Ok _ -> fail "no exact replay for the sibling"
      | Error detail -> fail detail);
     check_turn_acked "replacement owns its own terminal" (finish replacement);
-    check bool "the new selection is complete" true (List.is_empty (pending ()))
+    check bool "the new selection is complete" true (List.is_empty (pending ()));
+    let later = batch_wake ~schedule_id:"another-schedule" ~occurrence_id:"later-occurrence" in
+    (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name later with
+     | Queue.Stimulus_enqueued -> ()
+     | Queue.Stimulus_already_present -> fail "the next occurrence must be fresh"
+     | Queue.Stimulus_shutdown_reserved op -> fail (Queue.shutdown_reserved_detail op)
+     | Queue.Stimulus_storage_error detail -> fail detail);
+    let third = match pending () with [ one ] -> one | _ -> fail "expected one pending" in
+    check_turn_acked "a later occurrence can displace the receipt" (finish third);
+    check bool "all three occurrences retired" true (List.is_empty (pending ()));
+    (match Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name with
+     | Error detail -> fail detail
+     | Ok state -> check int "projection drained" 0
+         (List.length (Keeper_event_queue_state.transition_outbox state)));
+    List.iter
+      (fun (selection : Keeper_event_queue_state.pending_selection) ->
+         match Server_schedule_consumers.resolve_keeper_wake_occurrence
+                 ~base_path ~keeper_name ~stimulus_id:selection.source.post_id with
+         | Ok (Server_schedule_consumers.Terminal_completed_at (owner, _, _)) ->
+           check string "resolution after displacement" keeper_name owner
+         | Error detail -> fail detail
+         | Ok _ -> fail "lost a completed occurrence after displacement")
+      [ replacement; sibling; third ]
   in
   run true;
   run false
@@ -6087,7 +6112,7 @@ let () =
         ; test_case "a mid-turn withdrawal preserves the boundary in either batch order" `Quick
             test_withdrawal_after_dispatch_keeps_the_next_boundary
         ; test_case "a replacement fences one receipt without suppressing a sibling" `Quick
-            test_turn_batch_fences_reinserted_schedule
+            test_turn_batch_fences_reprioritized_schedule
         ; test_case "only confirmed receipts can serve a schedule" `Quick
             test_schedule_receipts_and_incomplete_terminals
         ; test_case "withdrawal skips an entry a turn settled first" `Quick

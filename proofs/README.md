@@ -1310,12 +1310,16 @@ route must complete ledger projection. A committed receipt with a
 failed follow-up releases that selection without proving service.
 
 `Terminal.gone_iff` distinguishes a withdrawn selection from a conflicting
-one. `Terminal.siblings` models an old selection after an identical
-reinsertion. Its generation has changed. A successful sibling keeps
+one. `Terminal.siblings` models a stale selection after the priority
+changes and returns to its original value. Only the generation has
+changed. A successful sibling keeps
 its receipt in either order, and the batch stays incomplete.
 `Terminal.displaced` covers absence without an operation receipt.
 The [schedule tests](../test/test_schedule_consumer_dispatch.ml)
-exercise both orders against the persisted queue.
+exercise both orders, then complete another wake and read all three
+receipts after displacement. `Terminal.committed_then_replayed`
+reuses the original key and event. Given a retained disposition,
+only an exact match followed by successful projection proves service.
 
 The observations are per owner-locked transaction. The proof assumes
 canonical admitted selections, honest counts, accurate comparisons of

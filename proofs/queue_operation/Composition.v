@@ -275,14 +275,16 @@ Record read := Read {
   identities : Q.count_class;
   actual : Event;
   requested : Event;
-  same_entry : bool;
+  (** Structural selection equality and comparison of first admission
+      clocks, in addition to the exact source checked by [matches]. *)
+  metadata_equal : bool;
   addresses : Q.count_class;
   same_generation : bool
 }.
 
 Definition matches r := O.Snapshot.exact fields clocks same finite (actual r) (requested r).
 Definition validate r :=
-  Q.validate_decide (identities r) (matches r && same_entry r) (matches r).
+  Q.validate_decide (identities r) (matches r && metadata_equal r) (matches r).
 Definition fresh r :=
   match validate r with
   | Q.PV_Not_present => Gone
@@ -306,16 +308,16 @@ Definition prepare r :=
 
 Definition eligible r :=
   prior r = Q.PD_None /\ ~ In (key r) (evicted r) /\
-  identities r = Q.CC_One /\ same_entry r = true /\
+  identities r = Q.CC_One /\ metadata_equal r = true /\
   finite (actual r) = true /\ finite (requested r) = true /\
   fields (actual r) (requested r) = true /\ clocks (actual r) = clocks (requested r) /\
   addresses r = Q.CC_One /\ same_generation r = true.
 
 Lemma valid r :
   validate r = Q.PV_Exact <->
-  identities r = Q.CC_One /\ matches r = true /\ same_entry r = true.
+  identities r = Q.CC_One /\ matches r = true /\ metadata_equal r = true.
 Proof.
-  unfold validate. destruct (identities r), (matches r), (same_entry r);
+  unfold validate. destruct (identities r), (matches r), (metadata_equal r);
     cbn; intuition discriminate.
 Qed.
 
@@ -341,7 +343,7 @@ Theorem gone_iff r : prepare r = Gone <->
 Proof.
   unfold prepare, fresh, validate. destruct (prior r); try (cbn; intuition discriminate).
   destruct (identities r); try (cbn; intuition discriminate).
-  destruct (matches r), (same_entry r); cbn; try (intuition discriminate).
+  destruct (matches r), (metadata_equal r); cbn; try (intuition discriminate).
   destruct (O.retired eqb (key r) (evicted r)),
     (Q.selection_decide (addresses r) (same_generation r)); intuition discriminate.
 Qed.
@@ -359,7 +361,9 @@ Qed.
 
 (** [None] covers a missing continuation or an unavailable transaction.
     A successful replay skips the WAL and still crosses ledger projection.
-    A fresh commit must also finish checkpoint, compaction and publication. *)
+    [persisted] describes the transition WAL and the initial follow-up.
+    [projected] covers the ledger append, checkpoint and WAL retirement.
+    Failure there does not undo a committed transition. *)
 Record attempt := Attempt {
   inspected : option read;
   persisted : commit;
@@ -430,7 +434,7 @@ Proof.
 Qed.
 
 Theorem replaced_selection r persistence ledger :
-  prior r = Q.PD_None -> identities r = Q.CC_One -> same_entry r = false ->
+  prior r = Q.PD_None -> identities r = Q.CC_One -> metadata_equal r = false ->
   prepare r = Reject /\
   terminal (Attempt (Some r) persistence ledger) = R.Retained.
 Proof.
@@ -444,7 +448,7 @@ Qed.
 (** A good sibling still has a receipt in either order. Treating the
     stale member as withdrawn instead would wrongly release the batch. *)
 Theorem siblings r sibling :
-  prior r = Q.PD_None -> identities r = Q.CC_One -> same_entry r = false ->
+  prior r = Q.PD_None -> identities r = Q.CC_One -> metadata_equal r = false ->
   evidence sibling ->
   let stale := Row S.Schedule false (Attempt (Some r) Projectable true) in
   let good := Row S.Schedule false sibling in
@@ -463,14 +467,30 @@ Proof.
   rewrite E, T. repeat split; reflexivity.
 Qed.
 
-Theorem committed_then_replayed original recovered :
-  eligible original -> replayable recovered ->
+(** A retry uses the same generation-bound operation key and event.
+    The storage lookup may find the current or the projected receipt,
+    or a conflicting disposition. Retention is an explicit premise. *)
+Definition retry original now (lookup : Id -> Event -> Q.prior_disposition_kind) :=
+  Read (key original) (evicted now) (lookup (key original) (requested original))
+       (identities now) (actual now) (requested original)
+       (metadata_equal now) (addresses now) (same_generation now).
+
+Theorem committed_then_replayed original now (lookup : Id -> Event -> Q.prior_disposition_kind) :
+  eligible original ->
+  lookup (key original) (requested original) <> Q.PD_None ->
+  let r := retry original now lookup in
   terminal (Attempt (Some original) Followup_failed true) = R.Followup_failed /\
-  terminal (Attempt (Some recovered) No_receipt false) = R.Followup_failed /\
-  terminal (Attempt (Some recovered) No_receipt true) = R.Confirmed.
+  (terminal (Attempt (Some r) No_receipt true) = R.Confirmed <->
+     replayable r) /\
+  (terminal (Attempt (Some r) No_receipt false) = R.Followup_failed <->
+     replayable r) /\
+  (~replayable r -> prepare r = Reject).
 Proof.
-  intros Before After. apply writes_iff in Before. apply replay_iff in After.
-  cbn [terminal inspected]. rewrite Before, After. repeat split; reflexivity.
+  intros Before Seen. apply writes_iff in Before.
+  cbn [terminal inspected]. rewrite Before. split; [reflexivity|].
+  unfold retry, replayable, prepare. cbn [prior].
+  destruct (lookup (key original) (requested original));
+    cbn [Q.replay_decide visible projected]; intuition discriminate.
 Qed.
 
 Theorem displaced r :

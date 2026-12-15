@@ -242,7 +242,9 @@ type operation_executor =
   operation_execution
 (** One Owner-owned child execution. The executor must not cache an operation
     body before [claim]: [claim] is the mailbox-linearized Queued-to-Running
-    boundary and returns the latest edited input. *)
+    boundary and returns the latest edited input. The callback belongs to
+    this child only and can return at most one row. Stop, interrupt or
+    return closes it before switch teardown. A later child gets its own. *)
 
 type operation_runner =
   { ready : keeper_name:string -> bool
@@ -700,6 +702,8 @@ val cancel_queued_operation
 
 val batch_operations : t -> Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result
 val claim_next_operation : t -> (Chat_operation.t option, error) result
+(** Manual claim on a free Owner. When a child holds the slot only that
+    chat executor's [claim] callback can take the next operation. *)
 
 val succeed_running_operation
   :  t

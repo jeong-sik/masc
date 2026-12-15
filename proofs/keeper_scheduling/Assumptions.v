@@ -1,4 +1,5 @@
 From MascKeeperScheduling Require Import KeeperSchedulingLaws.
+From MascKeeperScheduling Require Composition.
 
 Print Assumptions all_enumerations_complete_and_nodup.
 Print Assumptions slot_selection_refines_pick_and_laws.
@@ -24,3 +25,14 @@ Print Assumptions krq_safety_invariant_unbounded.
 Print Assumptions bug_krq_missed_wake_and_now_waits_and_unraised_turn.
 Print Assumptions bug_krq_claim_one_source_and_one_turn_per_tick.
 Print Assumptions bug_krq_periodic_skips_carry_and_interval_past_cap.
+Print Assumptions Permit.access_iff.
+Print Assumptions Permit.refuses_replacement.
+Print Assumptions Composition.Handoff.reserved_iff.
+Print Assumptions Composition.Handoff.current_row.
+Print Assumptions Composition.Handoff.from_selection.
+Print Assumptions Composition.Handoff.one_claim.
+Print Assumptions Composition.Handoff.retired.
+Print Assumptions Composition.Handoff.answered_turn.
+Print Assumptions Composition.Handoff.rechecked.
+Print Assumptions Permit.during_iff.
+Print Assumptions Composition.Handoff.revoked.

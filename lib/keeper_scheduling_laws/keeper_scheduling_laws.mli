@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 type slot_line =
 | Sl_chat
 | Sl_autonomous
@@ -49,3 +53,15 @@ val all_carrier_switch_decisions : carrier_switch_decision list
 
 val decide_carrier_switch :
   carrier_form -> bool -> bool -> carrier_switch_decision
+
+module Permit :
+ sig
+  type 'token holder =
+  | Free
+  | Reserved of 'token
+  | Busy
+
+  val during : 'a1 -> bool -> bool -> 'a1 holder
+
+  val access : ('a1 -> 'a1 -> bool) -> 'a1 holder -> 'a1 option -> bool
+ end

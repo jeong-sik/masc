@@ -2390,6 +2390,7 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
   Eio.Switch.run @@ fun sw ->
   let owner_p, resolve_owner = Eio.Promise.create () in
   let settled, resolve_settled = Eio.Promise.create () in
+  let replay, resolve_replay = Eio.Promise.create () in
   let attempts = ref [] in
   let source = `Assoc ["kind", `String "keeper"; "asked_by", `String "requester"] in
   let input = `Assoc ["message", `String "finish the original task";
@@ -2414,6 +2415,7 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
     | None ->
       ignore (owner_ok (Owner.defer_direct_runtime_retry owner
         ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest ~continuation));
+      Eio.Promise.resolve resolve_replay (claim ());
       Owner.Operation_deferred
     | Some observed ->
       check bool "frozen alternate runtime survives" true
@@ -2433,6 +2435,8 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
   Eio.Promise.resolve resolve_owner owner;
   let id = operation_id "kmsg-direct-runtime-resume" in
   ignore (owner_ok (Owner.submit_operation owner ~operation_id:id ~source ~input));
+  check bool "a deferred child cannot reclaim its own continuation" true
+    (owner_ok (Eio.Promise.await replay) = None);
   Eio.Promise.await settled;
   check int "deferred and completed children" 2 (List.length !attempts);
   check bool "both children claim the same original operation" true
@@ -2444,6 +2448,48 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
     check string "alternate result owns completion" "alternate-runtime-completed" outcome_ref
   | Chat_operation.Queued | Chat_operation.Running _ | Chat_operation.Failed _ | Chat_operation.Cancelled _ ->
     fail "same direct operation did not complete"
+;;
+
+let test_only_current_chat_child_can_claim use_retired =
+  Eio_main.run @@ fun _ -> Eio.Switch.run @@ fun sw ->
+  let old_claim = ref None in
+  let started, start = Eio.Promise.create () in
+  let release, resume = Eio.Promise.create () in
+  let execute ~sw:_ ~keeper_name:_ ~claim =
+    (match !old_claim with
+     | None -> old_claim := Some claim
+     | Some _ -> Eio.Promise.resolve start (); Eio.Promise.await release);
+    match claim () with
+    | Ok (Some _) -> Owner.Operation_succeeded {outcome_ref="current-chat-child"}
+    | Ok None | Error _ ->
+      Owner.Operation_failed {kind=Chat_operation.No_queued_operation;
+        detail="lost the selected row";outcome_ref=None}
+  in
+  let name = if use_retired then "retired-chat-child" else "manual-chat-claim" in
+  let owner =
+    start_owner_with_executor ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok in
+  let submit label =
+    let id = operation_id label in
+    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+      ~input:(operation_input label) |> owner_ok |> ignore;
+    id in
+  let first = submit "kmsg-owner-first-executor" in
+  ignore (await_terminal owner first 1_000);
+  let second = submit "kmsg-owner-second-executor" in
+  Eio.Promise.await started;
+  let outside = if use_retired then (Option.get !old_claim) ()
+    else Owner.claim_next_operation owner in
+  let before = Owner.operation_projection owner in
+  Eio.Promise.resolve resume ();
+  check bool "outside claim refused" true (owner_ok outside = None);
+  check bool "no row left running for the wrong child" true
+    (before.running_operation_id = None && before.has_claimable_queued);
+  let settled = await_terminal owner second 1_000 in
+  check bool "selected child completed the original" true
+    (match settled.state with Chat_operation.Succeeded _ -> true | _ -> false)
 ;;
 
 let test_operation_executor_claims_latest_input_and_drains_fifo () =
@@ -7937,6 +7983,75 @@ let operator_next_turn_goes_to_chat name run_next =
     (List.rev !order)
 ;;
 
+let test_run_next_revokes_an_unspent_claim () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let clock = Eio.Stdenv.clock env in
+  let started, start = Eio.Promise.create () in
+  let after_interrupt, resume = Eio.Promise.create () in
+  let attempted, record_attempt = Eio.Promise.create () in
+  let first = ref true and order = ref [] in
+  let execute ~sw:_ ~keeper_name:_ ~claim =
+    if !first then (
+      first := false;
+      Eio.Cancel.protect (fun () ->
+        Eio.Promise.resolve start ();
+        Eio.Promise.await after_interrupt;
+        Eio.Promise.resolve record_attempt (claim ()));
+      Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
+        detail="interrupted before claim";outcome_ref=None})
+    else (
+      let row : Chat_operation.t = Option.get (owner_ok (claim ())) in
+      order := Chat_operation.Operation_id.to_string row.operation_id :: !order;
+      Owner.Operation_succeeded {outcome_ref="live-chat-child"})
+  in
+  let name = "slot-revoke" in
+  let owner = start_owner_with_executor ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok in
+  submit_message owner "kmsg-previous";
+  within ~clock "first child starts" (fun () -> Eio.Promise.await started);
+  let observed = Owner.Observed_turn {interrupt_token=observed_token owner} in
+  submit_message owner "kmsg-promoted";
+  (match owner_ok (Owner.run_next_operation owner
+                    ~operation_id:(operation_id "kmsg-promoted") ~observed:(Some observed)) with
+   | Owner.Run_next_applied {signalled=true;interrupt_error=None} -> ()
+   | Owner.Run_next_applied _ | Owner.Run_next_paused -> fail "run-next failed to signal");
+  Eio.Promise.resolve resume ();
+  let retired = within ~clock "protected request answered" (fun () -> Eio.Promise.await attempted) in
+  check bool "a signalled executor cannot take the promoted operation" true
+    (owner_ok retired = None);
+  ignore (await_terminal owner (operation_id "kmsg-previous") 1_000);
+  check (list string) "live children receive the priority and the original"
+    ["kmsg-promoted";"kmsg-previous"] (List.rev !order)
+;;
+
+let test_teardown_cannot_claim_work () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let attempted, record_attempt = Eio.Promise.create () in
+  let first = ref true in
+  let execute ~sw ~keeper_name:_ ~claim =
+    if !first then (
+      first := false;
+      Eio.Switch.on_release sw (fun () -> Eio.Promise.resolve record_attempt (claim ()));
+      Owner.Operation_succeeded {outcome_ref="unclaimed"})
+    else (
+      ignore (Option.get (owner_ok (claim ())));
+      Owner.Operation_succeeded {outcome_ref="claimed"})
+  in
+  let name = "teardown-claim" in
+  let owner = start_owner_with_executor ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok in
+  submit_message owner "kmsg-teardown";
+  let result = within ~clock:env#clock "release hook" (fun () -> Eio.Promise.await attempted) in
+  check bool "returning without a claim closes it before release" true (owner_ok result = None);
+  match (await_terminal owner (operation_id "kmsg-teardown") 1_000).state with
+  | Chat_operation.Succeeded {outcome_ref;_} -> check string "live execution" "claimed" outcome_ref
+  | Chat_operation.Queued | Running _ | Failed _ | Cancelled _ -> fail "live executor did not finish"
+;;
+
 let test_run_next_gives_chat_the_next_turn () =
   operator_next_turn_goes_to_chat "slot-run-next" (fun owner target ->
     submit_message owner "kmsg-operator";
@@ -9014,6 +9129,10 @@ let () =
             "run-next gives chat the next turn"
             `Quick
             test_run_next_gives_chat_the_next_turn
+        ; test_case "run-next revokes a protected claim before signaling" `Quick
+            test_run_next_revokes_an_unspent_claim
+        ; test_case "switch teardown cannot claim an operation" `Quick
+            test_teardown_cannot_claim_work
         ; test_case
             "interrupting message gives chat the next turn"
             `Quick
@@ -9078,6 +9197,10 @@ let () =
             "health observer failure is isolated"
             `Quick
             test_health_state_change_observer_failure_is_isolated
+        ; test_case "a retired chat child cannot claim a later slot" `Quick
+            (fun () -> test_only_current_chat_child_can_claim true)
+        ; test_case "a manual claim cannot bypass a selected chat child" `Quick
+            (fun () -> test_only_current_chat_child_can_claim false)
         ; test_case
             "operation executor claims latest input and drains FIFO"
             `Quick

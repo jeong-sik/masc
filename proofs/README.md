@@ -50,12 +50,12 @@ module paths are excluded from the run.
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 74 |
-| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 17 |
+| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 18 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
-| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 27 |
+| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 35 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
@@ -161,6 +161,15 @@ reason. Its Turn FSM reaches `Done`. A typed input error reaching
 `Cancelled_input_required`. Both are deferred in `Keeper_unified_turn`.
 The FSM receipt records the call. Accepting a reply requires its own
 checkpoint evidence.
+
+[Pairing](turn_phase/Composition.v) first matches completions to
+outstanding calls within the scoped bus. Journal events match on
+the same tool, run and invocation node. Non-journal events match on
+the same tool and the live invocation object shared by the producer.
+An unrelated completion stays visible as an integrity error and cannot
+release a wait. The final drain closes delivery under the publisher
+lock. The proof assumes faithful keys and counts per invocation,
+and relates their sum to the state used for the terminal audit.
 
 [Drain](turn_phase/Composition.v) connects an arbitrary list of tool
 events to the same admitted turn. A call crossing from zero and a

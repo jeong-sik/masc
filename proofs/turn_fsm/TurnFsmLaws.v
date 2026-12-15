@@ -1430,8 +1430,8 @@ Qed.
 
 
 (** One consumed call/completion changes the audit state only at zero.
-    A completion at zero leaves the counter alone. The separate event
-    tracker remains responsible for reporting a missing call. *)
+    An unmatched return is reported by the tracker and never
+    decrements the aggregate count. *)
 Module ToolBus.
 Inductive event := Called | Completed.
 Inductive edge := Enter_awaiting | Leave_awaiting.
@@ -1444,6 +1444,26 @@ Definition advance (pending : nat) (e : event) : nat * option edge :=
   | Completed, S O => (0, Some Leave_awaiting)
   | Completed, S (S n) => (S n, None)
   end.
+
+(** The first counter belongs to one invocation. Only a completion
+    for an outstanding call may reach the aggregate counter. *)
+Definition correlate (local : nat) (e : event) : nat * option event :=
+  match e, local with
+  | Called, _ => (S local, Some Called)
+  | Completed, O => (0, None)
+  | Completed, S n => (n, Some Completed)
+  end.
+
+Theorem correlate_frame local others e :
+  let '(next, forwarded) := correlate local e in
+  (forwarded = None <-> e = Completed /\ local = 0) /\
+  (match forwarded with
+   | Some event => fst (advance (local + others) event)
+   | None => local + others
+   end = next + others).
+Proof.
+  destruct e, local as [|[|n]], others; simpl; intuition congruence.
+Qed.
 
 Definition waiting (pending : nat) :=
   match pending with O => false | S _ => true end.

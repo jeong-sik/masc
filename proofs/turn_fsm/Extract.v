@@ -19,5 +19,6 @@ Extraction "turn_fsm_laws.ml"
   is_active
   is_terminal
   classify_transition
+  ToolBus.correlate
   ToolBus.advance
   ToolBus.waiting.

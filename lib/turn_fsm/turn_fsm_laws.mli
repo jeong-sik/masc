@@ -92,5 +92,7 @@ module ToolBus :
 
   val advance : int -> event -> int * edge option
 
+  val correlate : int -> event -> int * event option
+
   val waiting : int -> bool
  end

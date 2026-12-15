@@ -30,6 +30,8 @@ val drain
 
 val integrity_error : t -> Agent_core.Error.t option
 val tool_completed_count : t -> int
+val dropped : t -> int
+(** Cumulative subscription losses observed through the latest drain. *)
 
 (** Current pending-tool count. [> 0] ⇔ the turn FSM is in
     [Awaiting_tool_result] — the count is the authoritative FSM value (see
@@ -55,6 +57,7 @@ module For_testing : sig
     { summary : Keeper_turn_runtime_budget.turn_event_bus_summary
     ; tracker : Keeper_unified_turn_types.turn_tool_event_tracker
     ; pending_tool_count : int
+    ; dropped : int
     }
 
   type drain_cancel_state =
@@ -64,8 +67,6 @@ module For_testing : sig
 
   val record_fsm_tool_transitions
     :  keeper_name:string
-    -> turn_id:int
-    -> int
     -> Agent_core.Event_bus.event list
     -> int * fsm_transition list
 

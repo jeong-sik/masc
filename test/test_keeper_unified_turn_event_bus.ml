@@ -20,51 +20,100 @@ let dummy_event payload =
   }
 ;;
 
-let invocation name =
-  Agent_core.Tool_contract.Invocation.create
-    ~tool_use_id:name
-    ~turn:0
-    ~completion:Agent_core.Tool_contract.Continue_after_success
-    ~schedule:
-      { planned_index = 0
-      ; batch_index = 0
-      ; batch_size = 1
-      ; execution_mode = Agent_core.Tool_contract.Serial
-      }
+module Contract = Agent_core.Tool_contract
+
+let invocation ?(run_id = "run") ?(journal = true) id =
+  let make = if journal then
+    let occurrence = Contract.Occurrence.of_strings ~run_id ~node_id:id |> Result.get_ok in
+    Contract.Invocation.of_occurrence occurrence
+  else Contract.Invocation.create in
+  make ~tool_use_id:"same-use" ~turn:0 ~completion:Contract.Continue_after_success
+    ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = Contract.Serial }
 ;;
 
-let tool_called name =
-  dummy_event
-    (Agent_core.Event_bus.ToolCalled
-       { invocation = invocation name
-       ; agent_name = "a"
-       ; tool_name = name
-       ; input = `Null
-       })
+let tool_called ?inv name =
+  let invocation = match inv with None -> invocation name | Some i -> i in
+  dummy_event (Agent_core.Event_bus.ToolCalled
+    { invocation; agent_name = "a"; tool_name = name; input = `Null })
 ;;
 
-let tool_completed name =
-  dummy_event
-    (Agent_core.Event_bus.ToolCompleted
-       { invocation = invocation name
-       ; agent_name = "a"
-       ; tool_name = name
-       ; output = Ok { Agent_core.Types.content = "done"; content_blocks = None; _meta = None }
-       })
+let tool_completed ?inv ?(success = true) name =
+  let invocation = match inv with None -> invocation name | Some i -> i in
+  let output : Llm_provider.Types.tool_result =
+    if success then Ok { content = "done"; content_blocks = None; _meta = None }
+    else Error { message = "failed"; recoverable = false; error_class = None }
+  in
+  dummy_event (Agent_core.Event_bus.ToolCompleted
+    { invocation; agent_name = "a"; tool_name = name; output })
+;;
+
+let test_correlate_call mode () =
+  Eio_main.run @@ fun _ ->
+  let path = Filename.temp_file "keeper-match-fsm-" ".jsonl" in
+  let key = "MASC_KEEPER_TRANSITION_LOG" in
+  let previous = Sys.getenv_opt key in
+  Unix.putenv key path;
+  Fun.protect ~finally:(fun () ->
+    (match previous with Some value -> Unix.putenv key value | None -> Unix.unsetenv key);
+    Sys.remove path) @@ fun () ->
+  let bus = Agent_core.Event_bus.create () in
+  let scope = Scope.create ~keeper_turn_id:111 ~keeper_name:"a" in
+  let publish = Agent_core.Event_bus.publish (Scope.bus bus ~scope) in
+  let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope () in
+  let journal = mode <> `Live in
+  let first = invocation ~journal "A" in
+  let other = match mode with
+    | `Other_run -> invocation ~run_id:"other" "A"
+    | `Live -> invocation ~journal:false "A"
+    | `Same_name | `Overflow -> invocation "B" in
+  publish (tool_called ~inv:first "lookup");
+  ignore (EB.drain t);
+  if mode = `Overflow then (
+    publish (tool_completed ~inv:first "lookup");
+    publish (tool_called ~inv:other "another"));
+  publish (tool_completed ~inv:other (if mode = `Overflow then "another" else "lookup"));
+  if mode = `Overflow then (
+    for i = 1 to 127 do
+      let name = Printf.sprintf "paired-%d" i in
+      publish (tool_called name);
+      publish (tool_completed name)
+    done;
+    publish (dummy_event (Agent_core.Event_bus.Custom ("tail", `Null))));
+  ignore (EB.drain t);
+  check int "only A is still in flight" 1 (EB.pending_tool_count t);
+  check bool "orphan retained as evidence" true (Option.is_some (EB.integrity_error t));
+  check int "all observed completions" (if mode = `Overflow then 128 else 1)
+    (EB.tool_completed_count t);
+  if mode = `Overflow then (
+    EB.unsubscribe ~stop:Masc.Keeper_turn_fsm.Input_request t;
+    check int "both crossed events were dropped" 2 (EB.dropped t);
+    check int "stopped with A outstanding" 1 (EB.pending_tool_count t);
+    let transition line =
+      let json = Yojson.Safe.Util.member "turn_fsm_transition" (Yojson.Safe.from_string line) in
+      match Masc.Keeper_transition_audit.turn_fsm_transition_of_json json with
+      | Error e -> fail e
+      | Ok row -> row.turn_fsm_prev_state,
+          Masc.Keeper_transition_audit.fsm_action_to_string row.turn_fsm_action in
+    check (list (pair string string)) "no synthetic return before input request"
+      ["streaming", "StreamYieldsTool"; "awaiting_tool", "InputRequired"]
+      (List.map transition (In_channel.with_open_text path In_channel.input_lines)))
+  else (
+    let matching = if journal then invocation "A" else first in
+    publish (tool_completed ~success:false ~inv:matching "lookup");
+    EB.unsubscribe t;
+    check int "failed matching return releases the call" 0 (EB.pending_tool_count t))
 ;;
 
 let test_record_fsm_tool_transitions_counts_and_transitions () =
   let open EB.For_testing in
   let count, transitions =
-    record_fsm_tool_transitions ~keeper_name:"k" ~turn_id:1 0 []
+    record_fsm_tool_transitions ~keeper_name:"k" []
   in
   check int "empty events keep count" 0 count;
   check (list (of_pp (fun _ _ -> ()))) "empty events no transitions" [] transitions;
   let count, transitions =
     record_fsm_tool_transitions
       ~keeper_name:"k"
-      ~turn_id:1
-      0
       [ tool_called "a"; tool_called "b"; tool_completed "a"; tool_completed "b" ]
   in
   check int "balanced calls keep count" 0 count;
@@ -76,8 +125,6 @@ let test_record_fsm_tool_transitions_counts_and_transitions () =
   let count, transitions =
     record_fsm_tool_transitions
       ~keeper_name:"k"
-      ~turn_id:1
-      0
       [ tool_called "a"; tool_called "b"; tool_completed "a" ]
   in
   check int "one pending remains" 1 count;
@@ -92,8 +139,8 @@ let test_record_fsm_tool_transitions_counts_and_transitions () =
 let test_record_fsm_tool_transitions_is_pure () =
   let open EB.For_testing in
   let events = [ tool_called "a"; tool_completed "a" ] in
-  let c1, _ = record_fsm_tool_transitions ~keeper_name:"k" ~turn_id:1 0 events in
-  let c2, _ = record_fsm_tool_transitions ~keeper_name:"k" ~turn_id:1 0 events in
+  let c1, _ = record_fsm_tool_transitions ~keeper_name:"k" events in
+  let c2, _ = record_fsm_tool_transitions ~keeper_name:"k" events in
   check int "repeated call same count" c1 c2
 ;;
 
@@ -158,8 +205,6 @@ let test_state_pending_count_integrity_under_concurrent_updates () =
           let _ =
             record_fsm_tool_transitions
               ~keeper_name:"k"
-              ~turn_id:1
-              0
               [ tool_called "x"; tool_completed "x" ]
           in
           ()
@@ -507,7 +552,11 @@ let () =
   Alcotest.run
     "keeper-unified-turn-event-bus"
     [ ( "record-fsm-tool-transitions"
-      , [ test_case "counts and transitions" `Quick
+      , [ test_case "unrelated completion after bounded loss" `Quick (test_correlate_call `Overflow)
+        ; test_case "different occurrence with same tool name" `Quick (test_correlate_call `Same_name)
+        ; test_case "same node in another run" `Quick (test_correlate_call `Other_run)
+        ; test_case "live invocation identity" `Quick (test_correlate_call `Live)
+        ; test_case "counts and transitions" `Quick
             test_record_fsm_tool_transitions_counts_and_transitions
         ; test_case "pure/idempotent" `Quick test_record_fsm_tool_transitions_is_pure
         ] )

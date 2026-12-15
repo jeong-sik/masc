@@ -456,6 +456,16 @@ module ToolBus =
          n0)
        pending)
 
+  (** val correlate : int -> event -> int * event option **)
+
+  let correlate local = function
+  | Called -> ((Stdlib.Int.succ local), (Some Called))
+  | Completed ->
+    ((fun z s n -> if n = 0 then z () else s (n - 1))
+       (fun _ -> (0, None))
+       (fun n -> (n, (Some Completed)))
+       local)
+
   (** val waiting : int -> bool **)
 
   let waiting pending =

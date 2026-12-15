@@ -166,6 +166,14 @@ val turn_tool_event_integrity_error :
   turn_tool_event_tracker -> Agent_core.Error.t option
 val turn_tool_completed_count : turn_tool_event_tracker -> int
 
+(** Only a call or a matched completion advances the aggregate FSM.
+    All completions remain counted for diagnostics. *)
+val record_turn_tool_event :
+  keeper_name:string ->
+  turn_tool_event_tracker ->
+  Agent_core.Event_bus.event ->
+  turn_tool_event_tracker * Turn_fsm_laws.ToolBus.event option
+
 (** Drive the tracker over a batch of [Agent_core.Event_bus.event]s,
     matching [ToolCalled] <-> [ToolCompleted] pairs and recording integrity
     violations. Returns the updated tracker. *)

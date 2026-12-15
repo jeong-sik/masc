@@ -11,6 +11,7 @@ type event_bus_state =
   { summary : Keeper_turn_runtime_budget.turn_event_bus_summary
   ; tracker : Keeper_unified_turn_types.turn_tool_event_tracker
   ; pending_tool_count : int
+  ; dropped : int
   }
 
 (** Lifecycle state of the background drain fiber's cancellation handle.
@@ -78,6 +79,7 @@ let create ?event_bus ?(on_pending_count_change = fun _ -> ()) ~keeper_name ~sco
         { summary = Keeper_turn_runtime_budget.empty_turn_event_bus_summary
         ; tracker = Keeper_unified_turn_types.create_turn_tool_event_tracker ()
         ; pending_tool_count = 0
+        ; dropped = 0
         }
   ; on_pending_count_change
   }
@@ -95,32 +97,22 @@ type fsm_transition = Tool_bus.edge =
   | Enter_awaiting
   | Leave_awaiting
 
-(* Compute the new pending-tool count and any Streaming⇄Awaiting_tool_result
-   FSM transitions implied by [events]. The transitions are returned as a list
-   so the caller can emit them only after the new count has been committed
-   atomically with the rest of the event-bus state. *)
-let record_fsm_tool_transitions ~keeper_name ~turn_id old_count events =
-  let count = ref old_count in
-  let transitions = ref [] in
-  let advance event =
-    let next, edge = Tool_bus.advance !count event in
-    count := next;
-    Option.iter (fun e -> transitions := e :: !transitions) edge
+(* The tracker and aggregate must consume the same ordered stream. A
+   completion without a matching invocation cannot release a different
+   tool's wait, including when overflow leaves only a suffix. *)
+let track ~keeper_name tracker count events =
+  let tracker, count, edges =
+    List.fold_left (fun (tracker, count, edges) event ->
+      let tracker, forwarded =
+        Keeper_unified_turn_types.record_turn_tool_event ~keeper_name tracker event in
+      match forwarded with
+      | None -> tracker, count, edges
+      | Some message ->
+        let count, edge = Tool_bus.advance count message in
+        tracker, count, (match edge with None -> edges | Some next -> next :: edges))
+      (tracker, count, []) events
   in
-  List.iter
-    (fun (evt : Agent_core.Event_bus.event) ->
-       match evt.payload with
-       | Agent_core.Event_bus.ToolCalled _ -> advance Tool_bus.Called
-       | Agent_core.Event_bus.ToolCompleted _ -> advance Tool_bus.Completed
-       | Agent_core.Event_bus.AgentStarted _ | Agent_core.Event_bus.AgentCompleted _
-       | Agent_core.Event_bus.AgentYielded _ | Agent_core.Event_bus.AgentInputRequired _
-       | Agent_core.Event_bus.AgentFailed _ | Agent_core.Event_bus.AgentCancelled _ | Agent_core.Event_bus.TurnStarted _
-       | Agent_core.Event_bus.TurnReady _ | Agent_core.Event_bus.TurnCompleted _
-       | Agent_core.Event_bus.HandoffRequested _ | Agent_core.Event_bus.HandoffCompleted _
-       | Agent_core.Event_bus.ElicitationCompleted _ | Agent_core.Event_bus.ToolApprovalCompleted _
-       | Agent_core.Event_bus.InferenceTelemetry _ | Agent_core.Event_bus.Custom (_, _) -> ())
-    events;
-  !count, List.rev !transitions
+  tracker, count, List.rev edges
 ;;
 
 let emit_fsm_transition ~keeper_name ~turn_id ~pending_count transition =
@@ -163,7 +155,7 @@ let emit_fsm_transition ~keeper_name ~turn_id ~pending_count transition =
       ~to_state:Keeper_turn_fsm.Streaming
 ;;
 
-let drain ?(site = "unspecified") t =
+let drain_batch ~site ~closing t =
   (* Serialize dequeue and state-fold under [Cross_context_mutex.with_durable_lock].
      This is Eio-safe across [Runtime_event_bus.drain]'s internal mutex yield,
      works from non-Eio domains/tests, and defers Eio cancellation until the
@@ -171,10 +163,16 @@ let drain ?(site = "unspecified") t =
      reorder [ToolCompleted] ahead of [ToolCalled] or drop dequeued events. *)
   let new_summary, count_changed =
     Cross_context_mutex.with_durable_lock t.drain_mutex (fun () ->
-      let events =
+      let { Runtime_event_bus.events; overflow_loss } =
         match Atomic.get t.event_bus_subscription with
-        | Subscribed { event_bus_sub; _ } -> Runtime_event_bus.drain event_bus_sub
-        | No_event_bus -> []
+        | No_event_bus -> { events = []; overflow_loss = Runtime_event_bus.Nothing_dropped }
+        | Subscribed { event_bus; event_bus_sub } ->
+          if closing then (
+            let batch =
+              Runtime_event_bus.unsubscribe_and_drain_reporting_drops event_bus event_bus_sub in
+            Atomic.set t.event_bus_subscription No_event_bus;
+            batch)
+          else Runtime_event_bus.drain_reporting_drops event_bus_sub
       in
       let outcome = if events = [] then "empty" else "drained" in
       Otel_metric_store.inc_counter
@@ -182,19 +180,11 @@ let drain ?(site = "unspecified") t =
         ~labels:[ "site", site; "outcome", outcome ]
         ();
       let old = Atomic.get t.state in
-      let new_pending_tool_count, transitions =
-        record_fsm_tool_transitions
-          ~keeper_name:t.keeper_name
-          ~turn_id:t.turn_id
-          old.pending_tool_count
-          events
-      in
-      let new_tracker =
-        Keeper_unified_turn_types.record_turn_tool_events
-          ~keeper_name:t.keeper_name
-          old.tracker
-          events
-      in
+      let new_tracker, new_pending_tool_count, transitions =
+        track ~keeper_name:t.keeper_name old.tracker old.pending_tool_count events in
+      let dropped = match overflow_loss with
+        | Runtime_event_bus.Nothing_dropped -> old.dropped
+        | Runtime_event_bus.Dropped count -> old.dropped + count in
       let new_summary =
         Keeper_turn_runtime_budget.merge_turn_event_bus_summary
           old.summary
@@ -204,6 +194,7 @@ let drain ?(site = "unspecified") t =
         { summary = new_summary
         ; tracker = new_tracker
         ; pending_tool_count = new_pending_tool_count
+        ; dropped
         }
       in
       Atomic.set t.state new_state;
@@ -221,6 +212,9 @@ let drain ?(site = "unspecified") t =
   if count_changed then t.on_pending_count_change (Atomic.get t.state).pending_tool_count;
   new_summary
 ;;
+
+let drain ?(site = "unspecified") t = drain_batch ~site ~closing:false t
+let dropped t = (Atomic.get t.state).dropped
 
 (* Keep the recursion outside the cycle's exception handler. Calling [loop]
    from inside [try ... with] retains one handler frame per poll and is not a
@@ -349,11 +343,10 @@ let unsubscribe ?stop t =
    | None -> ()
    | Some done_p ->
      Eio.Cancel.protect (fun () -> Eio.Promise.await done_p));
-  ignore (drain ~site:"unsubscribe_final" t);
-  (match Atomic.exchange t.event_bus_subscription No_event_bus with
-  | Subscribed { event_bus; event_bus_sub } ->
-    Runtime_event_bus.unsubscribe event_bus event_bus_sub
-  | No_event_bus -> ());
+  (* The subscription closes under the producer's delivery lock. A
+     producer finishing concurrently cannot publish into a discarded
+     tail between a last poll and the close. *)
+  ignore (drain_batch ~site:"unsubscribe_final" ~closing:true t);
   (* No worker can now advance the tool state. In particular a completion
      still queued at cancellation precedes the terminal audit row. *)
   Option.iter
@@ -369,6 +362,7 @@ module For_testing = struct
     { summary : Keeper_turn_runtime_budget.turn_event_bus_summary
     ; tracker : Keeper_unified_turn_types.turn_tool_event_tracker
     ; pending_tool_count : int
+    ; dropped : int
     }
 
   type nonrec drain_cancel_state = drain_cancel_state =
@@ -376,7 +370,11 @@ module For_testing = struct
     | Active of Eio.Cancel.t
     | Closed
 
-  let record_fsm_tool_transitions = record_fsm_tool_transitions
+  let record_fsm_tool_transitions ~keeper_name events =
+    let initial = Keeper_unified_turn_types.create_turn_tool_event_tracker () in
+    let _, count, transitions = track ~keeper_name initial 0 events in
+    count, transitions
+  ;;
 
   (** Test-only read accessor. *)
   let get_state t = Atomic.get t.state

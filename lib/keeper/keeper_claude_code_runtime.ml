@@ -1284,8 +1284,27 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
     (* A signed-out home cannot take this input. Check it after the host
        has validated the hook result, before projecting history or loading
        retained results. Only the current attempt owns this admission. *)
+    (* A launch that gets no masc tool (a runtime without tool support) gets
+       no declared server either. *)
+    let* mcp_servers =
+      match host_dynamic_tools with
+      | [] -> Ok []
+      | _ :: _ ->
+        (match
+           Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+             ~base_path
+             keeper_name
+         with
+         | Ok defaults -> Ok defaults.mcp_servers
+         | Error load_error ->
+           Error
+             (config_error
+                ~field:"keeper.tools.mcp_servers"
+                (Keeper_types_profile.keeper_toml_load_error_to_string load_error)))
+    in
     let process_config : Runtime_claude_code.config =
       { cli_path = config.cli_path
+      ; mcp_servers
       ; cwd = base_path
       ; model = config.model
       ; native = native_posture
@@ -1814,7 +1833,11 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
         let task_binding = match on_native_task_observation, on_child_content_observation with
           | None, None -> None
           | Some _, _ | _, Some _ -> Some (Keeper_claude_task_binding.create ()) in
-        let built_ins = Runtime_native_tools.claude_code_built_ins native_posture in
+        let built_ins =
+          Runtime_native_tools.claude_code_built_ins
+            ~mcp_resources:(process_config.mcp_servers <> [])
+            native_posture
+        in
         let streamed_user_text = ref false in
         let on_input_observation
             (observation : Runtime_claude_input_attribution.observation) =

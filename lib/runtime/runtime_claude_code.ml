@@ -48,6 +48,7 @@ type config =
   ; output_schema : Yojson.Safe.t option
   ; autocompact_window : autocompact_window option
   ; git_author_environment : (string * string) list
+  ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
 let default_admission_timeout_s = Runtime_timeout_budget.claude_default_admission_timeout_s
@@ -55,7 +56,28 @@ let default_admission_timeout_s = Runtime_timeout_budget.claude_default_admissio
 let stderr_chunk_bytes = 4096
 let stderr_tail_bytes = 4096
 let max_wire_line_bytes = 8 * 1024 * 1024
-let mcp_server_name = "masc"
+let mcp_server_name = Runtime_external_mcp_server.masc_server_name
+
+(* The launch names every server it wants ([--strict-mcp-config]), so one the
+   client reports as signed out or failed is a declared tool set the model does
+   not have this turn. The sign-in lives in the account home, so a lane that
+   moves to another account can lose it. *)
+let warn_unconnected_mcp_servers fields =
+  let report = function
+    | `Assoc server ->
+      (match List.assoc_opt "name" server, List.assoc_opt "status" server with
+       | Some (`String name), Some (`String (("failed" | "needs-auth") as status)) ->
+         Log.Runtime_agent.warn
+           "Claude Code reports MCP server %s as %s; its tools are absent this turn"
+           name
+           status
+       | _ -> ())
+    | _ -> ()
+  in
+  match List.assoc_opt "mcp_servers" fields with
+  | Some (`List servers) -> List.iter report servers
+  | Some _ | None -> ()
+;;
 
 let default_config ~cwd =
   { cli_path = "claude"
@@ -67,6 +89,7 @@ let default_config ~cwd =
   ; output_schema = None
   ; autocompact_window = None
   ; git_author_environment = []
+  ; mcp_servers = []
   }
 ;;
 
@@ -3200,6 +3223,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
        other system frames remain informational. *)
     let* subtype = optional_string "system message" "subtype" fields in
     (match subtype with
+     | Some "init" -> warn_unconnected_mcp_servers fields
      | Some "compact_boundary" -> emit_stream_event on_stream_event Conversation_compacted
      | Some "api_retry" ->
          (match Runtime_claude_api_retry.decode ~expected_session_id (`Assoc fields) with
@@ -3266,8 +3290,8 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
    [mcp_status]: without the two flags (and with [--setting-sources=])
    [mcp_status] listed the account's claude.ai connectors, and with
    [{"mcpServers":{}}] and [--strict-mcp-config] it listed none. *)
-let mcp_config tools =
-  let servers =
+let mcp_config ~declared tools =
+  let masc =
     match tools with
     | [] -> []
     | _ :: _ ->
@@ -3275,8 +3299,22 @@ let mcp_config tools =
         , `Assoc [ "type", `String "sdk"; "name", `String mcp_server_name ] )
       ]
   in
-  Yojson.Safe.to_string (`Assoc [ "mcpServers", `Assoc servers ])
+  let remote server =
+    ( Runtime_external_mcp_server.name server
+    , `Assoc
+        [ "type", `String "http"
+        ; "url", `String (Runtime_external_mcp_server.url server)
+        ] )
+  in
+  Yojson.Safe.to_string
+    (`Assoc [ "mcpServers", `Assoc (masc @ List.map remote declared) ])
 ;;
+
+(* Every tool of one declared server. [dontAsk] refuses anything unlisted. *)
+let declared_server_tools server =
+  Printf.sprintf "mcp__%s__*" (Runtime_external_mcp_server.name server)
+;;
+
 
 (* Claude Code's CLI ladder is low/medium/high/xhigh/max. The canonical
    vocabulary also serves other runtimes, so its unsupported endpoints must
@@ -3331,7 +3369,11 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
        ([Keeper_official_client_host.resume_prompt]), which is sound only while
        the session keeps the system prompt it recorded at its first launch. *)
     @ [ "--system-prompt-snapshot"; "on" ]
-    @ [ "--tools"; Runtime_native_tools.claude_code_tools_arg config.native ]
+    @ [ "--tools"
+      ; Runtime_native_tools.claude_code_tools_arg
+          ~mcp_resources:(config.mcp_servers <> [])
+          config.native
+      ]
     @ ((* [Native_read] pre-approves its built-in read tools alongside the
           MCP tools so [dontAsk] never has a prompt to suppress.
           [Native_full] enables the whole built-in set via [--tools default],
@@ -3344,7 +3386,16 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
          | Runtime_native_tools.Native_none
          | Runtime_native_tools.Native_full -> []
        in
-       match native_allowed @ List.map allowed_tool_name dynamic_tools with
+       let declared_allowed =
+         match config.mcp_servers with
+         | [] -> []
+         | servers ->
+           Runtime_native_tools.claude_code_resource_read_tool_name
+           :: List.map declared_server_tools servers
+       in
+       match
+         native_allowed @ List.map allowed_tool_name dynamic_tools @ declared_allowed
+       with
        | [] -> []
        | allowed -> [ "--allowedTools"; String.concat "," allowed ])
     @ (match config.model with
@@ -3365,7 +3416,10 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
           still names the launch: the result frames carry it. *)
        | Start_unsaved -> [ "--session-id=" ^ session_id; "--no-session-persistence" ]
        | Resume { session_id } -> [ "--resume=" ^ session_id ])
-    @ [ "--mcp-config"; mcp_config dynamic_tools; "--strict-mcp-config" ]
+    @ [ "--mcp-config"
+      ; mcp_config ~declared:config.mcp_servers dynamic_tools
+      ; "--strict-mcp-config"
+      ]
     @ [ Runtime_native_tools.claude_setting_sources_arg ]
     @ prompt_notation_args prompt_notations
     @ reasoning_args

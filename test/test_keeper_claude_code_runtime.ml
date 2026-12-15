@@ -441,6 +441,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
     ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
     ?on_refused_model_input
     ?(system_prompt = "pre-dispatch fixture system prompt")
+    ?keeper_toml_tail
     ?on_request_attribution ?official_client_continuation ?session_id ?input_source ?accept ~base_path ~cli_path ~goal () =
   let input_source = match input_source with
     | Some input_source -> input_source
@@ -448,6 +449,13 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
         { trace_id = Option.value session_id ~default:fixture_trace_with_no_completed_turn } in
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "claude-fixture";
+  Option.iter
+    (fun tail ->
+       let path =
+         Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "claude-fixture"
+       in
+       Fs_compat.save_file path (Fs_compat.load_file path ^ tail))
+    keeper_toml_tail;
   let runtime_snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
@@ -2038,6 +2046,12 @@ let test_keeper_adds_no_break_across_a_masc_tool_row () =
 (* A runtime without tool support gets no masc tool, and still an empty,
    strict MCP set: otherwise the client loads the servers and claude.ai
    connectors of its account into the turn. *)
+let declared_figma_url = "https://mcp.figma.com/mcp"
+
+let declared_figma_toml =
+  Printf.sprintf "\n[keeper.tools.mcp_servers]\nfigma = %S\n" declared_figma_url
+;;
+
 let test_tools_support_false_passes_an_empty_strict_mcp_set () =
   let base_path = temp_workspace () in
   let argv_marker = Filename.concat base_path "no-mcp-argv.jsonl" in
@@ -2064,6 +2078,7 @@ let test_tools_support_false_passes_an_empty_strict_mcp_set () =
              run_keeper_turn
                ~tools:[ tool ]
                ~tools_support:false
+               ~keeper_toml_tail:declared_figma_toml
                ~base_path
                ~cli_path
                ~goal:"NO_MCP"
@@ -2098,6 +2113,72 @@ let test_tools_support_false_passes_an_empty_strict_mcp_set () =
                   Yojson.Safe.equal
                     (`Assoc [])
                     (Yojson.Safe.Util.member "mcpServers" (Yojson.Safe.from_string value)))))
+;;
+
+(* A server the Keeper declares is launched next to masc's own, with its tools
+   and the resource reader allowed. *)
+let test_declared_mcp_server_joins_the_launch () =
+  let base_path = temp_workspace () in
+  let argv_marker = Filename.concat base_path "declared-mcp-argv.jsonl" in
+  let tool =
+    Agent_core.Tool.create
+      ~name:"masc_probe"
+      ~description:"Probe"
+      ~parameters:[]
+      (fun _ ->
+        Ok { Agent_core.Types.content = "ok"; content_blocks = None; _meta = None })
+  in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture
+         ~argv_marker
+         [ Emit (assistant ~turn_id:"turn-declared-mcp" "MASC_CLAUDE_DECLARED")
+         ; Emit (result ~turn_id:"turn-declared-mcp" "MASC_CLAUDE_DECLARED")
+         ]
+         (fun cli_path ->
+           match
+             run_keeper_turn
+               ~tools:[ tool ]
+               ~keeper_toml_tail:declared_figma_toml
+               ~base_path
+               ~cli_path
+               ~goal:"DECLARED"
+               ()
+           with
+           | Error error -> fail (Agent_core.Error.to_string error)
+           | Ok _ ->
+             let argv =
+               match In_channel.with_open_bin argv_marker In_channel.input_lines with
+               | [ line ] ->
+                 Yojson.Safe.from_string line
+                 |> Yojson.Safe.Util.to_list
+                 |> List.map Yojson.Safe.Util.to_string
+               | lines -> failf "expected one turn launch, saw %d" (List.length lines)
+             in
+             let rec flag key = function
+               | name :: value :: _ when String.equal name key -> value
+               | _ :: rest -> flag key rest
+               | [] -> failf "launch has no %s" key
+             in
+             let listed key = String.split_on_char ',' (flag key argv) in
+             check bool "resource reader is available" true
+               (List.mem "ReadMcpResourceTool" (listed "--tools"));
+             check bool "the server's tools are allowed" true
+               (List.mem "mcp__figma__*" (listed "--allowedTools"));
+             check bool "the resource reader is allowed" true
+               (List.mem "ReadMcpResourceTool" (listed "--allowedTools"));
+             let servers =
+               flag "--mcp-config" argv
+               |> Yojson.Safe.from_string
+               |> Yojson.Safe.Util.member "mcpServers"
+             in
+             check bool "the declared server is an HTTP server at its URL" true
+               (Yojson.Safe.equal
+                  (`Assoc [ "type", `String "http"; "url", `String declared_figma_url ])
+                  (Yojson.Safe.Util.member "figma" servers));
+             check bool "masc's own server stays" true
+               (Yojson.Safe.Util.member "masc" servers <> `Null)))
 ;;
 
 (* A sessionless input keeps no transcript in the account home and is never
@@ -6340,17 +6421,30 @@ let test_every_posture_names_the_schema_lookup () =
     string
     "none carries the lookup alone"
     "ToolSearch"
-    (Runtime_native_tools.claude_code_tools_arg Runtime_native_tools.Native_none);
+    (Runtime_native_tools.claude_code_tools_arg
+       ~mcp_resources:false
+       Runtime_native_tools.Native_none);
   check
     string
     "read carries it after the read set"
     "Read,Glob,Grep,ToolSearch"
-    (Runtime_native_tools.claude_code_tools_arg Runtime_native_tools.Native_read);
+    (Runtime_native_tools.claude_code_tools_arg
+       ~mcp_resources:false
+       Runtime_native_tools.Native_read);
+  check
+    string
+    "a declared server adds the resource reader"
+    "ToolSearch,ReadMcpResourceTool"
+    (Runtime_native_tools.claude_code_tools_arg
+       ~mcp_resources:true
+       Runtime_native_tools.Native_none);
   check
     string
     "full is the whole built-in set, which already carries it"
     "default"
-    (Runtime_native_tools.claude_code_tools_arg Runtime_native_tools.Native_full)
+    (Runtime_native_tools.claude_code_tools_arg
+       ~mcp_resources:false
+       Runtime_native_tools.Native_full)
 ;;
 
 (* A Claude Code client that exited, or whose stdout reached EOF,
@@ -8167,6 +8261,10 @@ let () =
             "tools-support false passes an empty strict MCP set"
             `Quick
             test_tools_support_false_passes_an_empty_strict_mcp_set
+        ; test_case
+            "a declared MCP server joins the launch"
+            `Quick
+            test_declared_mcp_server_joins_the_launch
         ; test_case
             "a sessionless input starts unsaved and never resumes"
             `Quick

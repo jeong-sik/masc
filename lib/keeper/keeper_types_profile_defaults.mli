@@ -47,6 +47,11 @@ type keeper_profile_defaults = {
           so unlike [skill_names] this is a plain list. The capability
           surface drops the descriptor entirely: the tool is neither listed
           to the model nor present in the turn's dispatch bundle. *)
+  mcp_servers : Runtime_external_mcp_server.t list;
+      (** Remote MCP servers this keeper's official client connects to next to
+          masc's own, from [[keeper.tools.mcp_servers]]. Only Claude Code turns
+          launch them today. Their calls do not pass through masc tool handlers
+          or the Gate. *)
   meter : bool option;
       (** [Some true] puts the Keeper's meter line ({!Prompt_block_id.Meter})
           on every Agent Core request of its turns. [None] and [Some false]

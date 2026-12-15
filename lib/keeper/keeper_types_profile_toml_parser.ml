@@ -66,6 +66,18 @@ let keeper_toml_field_names = List.map fst keeper_toml_fields
 
 let canonical_keeper_toml_key_names = keeper_toml_field_names
 
+(* The one table whose keys an operator chooses: each is a server name. A
+   misspelled table name does not start with this and is still unknown. *)
+let mcp_server_key_prefix = "keeper.tools.mcp_servers."
+
+let declared_mcp_server_name key =
+  if String.starts_with key ~prefix:mcp_server_key_prefix
+  then (
+    let start = String.length mcp_server_key_prefix in
+    Some (String.sub key start (String.length key - start)))
+  else None
+;;
+
 (** One current-key detector shared by profile loading and config audit. *)
 let detect_unknown_keeper_toml_keys (doc : Keeper_toml_loader.toml_doc) =
   let known =
@@ -73,7 +85,8 @@ let detect_unknown_keeper_toml_keys (doc : Keeper_toml_loader.toml_doc) =
   in
   doc
   |> List.map fst
-  |> List.filter (fun key -> not (List.mem key known))
+  |> List.filter (fun key ->
+    (not (List.mem key known)) && Option.is_none (declared_mcp_server_name key))
   |> dedupe_keep_order
 
 let toml_value_kind = function
@@ -200,6 +213,26 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
   (* Unlike [tools.attached_allow], absent and explicit [] mean the same thing
      here -- deny nothing -- so a plain list carries no lost distinction. *)
   let tool_deny = strs "tools.deny" |> dedupe_keep_order in
+  let* mcp_servers =
+    List.fold_left
+      (fun declared (key, value) ->
+         let* declared = declared in
+         match declared_mcp_server_name key, value with
+         | None, _ -> Ok declared
+         | Some name, Keeper_toml_loader.Toml_string url ->
+           (match Runtime_external_mcp_server.declare ~name ~url with
+            | Ok server -> Ok (server :: declared)
+            | Error detail -> Error (Printf.sprintf "invalid %s: %s" key detail))
+         | Some _, other ->
+           Error
+             (Printf.sprintf
+                "%s must be a TOML string, got %s"
+                key
+                (toml_value_kind other)))
+      (Ok [])
+      doc
+    |> Result.map List.rev
+  in
   let* () = validate_known_keeper_field_types doc in
   let* sandbox_profile =
     closed "sandbox_profile" sandbox_profile_of_string ~invalid:(fun raw ->
@@ -369,6 +402,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       skill_names;
       attached_tool_allow;
       tool_deny;
+      mcp_servers;
       meter = bool_ "meter";
     }
 

@@ -523,6 +523,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
        declared window changes nothing the probe measures. *)
     ; autocompact_window = None
     ; git_author_environment = []
+    ; mcp_servers = []
                }
              in
              let reasoning_effort =

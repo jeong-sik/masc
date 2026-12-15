@@ -49,6 +49,10 @@ type keeper_profile_defaults = {
      bundle. Composition skills still gate through [skill_names]; this axis is
      for the ordinary built-ins that have no other per-keeper selection. *)
   tool_deny : string list;
+  (* Remote MCP servers this keeper's official client connects to next to
+     masc's own, from [[keeper.tools.mcp_servers]]. Their calls do not pass
+     through masc tool handlers or the Gate. *)
+  mcp_servers : Runtime_external_mcp_server.t list;
   (* [Some true] puts the meter line on every Agent Core request. *)
   meter : bool option;
 }
@@ -80,6 +84,7 @@ let empty_keeper_profile_defaults =
     skill_names = None;
     attached_tool_allow = None;
     tool_deny = [];
+    mcp_servers = [];
     meter = None;
   }
 ;;

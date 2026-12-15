@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascToolDispatch Require Import ToolDispatchLaws.
+From MascToolDispatch Require Composition.
 
 Print Assumptions enumerations_complete_and_nodup.
 Print Assumptions outcome_of_option_exact_iff_and_surjective.
@@ -18,3 +19,14 @@ Print Assumptions bug_continuation_correlation_and_decision_bypass_refuted.
 Print Assumptions continuation_correlation_cycle_liveness.
 Print Assumptions turn_evidence_chain_safety_unbounded.
 Print Assumptions bug_turn_evidence_missing_leg_refuted.
+Print Assumptions selected_dispatch.
+Print Assumptions Composition.Registered.projection.
+Print Assumptions Composition.Registered.route.
+Print Assumptions Composition.Registered.tagged_iff.
+Print Assumptions Composition.Registered.prepared_request.
+Print Assumptions Composition.Registered.ownership_and_verdict.
+Print Assumptions Composition.Registered.raw_fallthrough_control.
+Print Assumptions Composition.Registered.mcp_projection.
+Print Assumptions Composition.Registered.mcp_transition.
+Print Assumptions Composition.Registered.mcp_authority.
+Print Assumptions Composition.Registered.mcp_refused.

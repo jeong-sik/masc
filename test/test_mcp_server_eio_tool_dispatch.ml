@@ -107,6 +107,56 @@ let test_execute_tool_tag_dispatch_respects_pre_hooks () =
       Alcotest.(check string) "blocked message returned" "blocked-by-pre-hook"
         ((Tool_result.message hook_result)))
 
+let test_mod_task_commits_only_prepared_input () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Mcp_eio.set_net (Eio.Stdenv.net env);
+  Mcp_eio.set_clock (Eio.Stdenv.clock env);
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> Tool_dispatch.clear_hooks (); cleanup_dir base_path)
+  @@ fun () ->
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let config = Mcp_server.workspace_config state in
+  let agent_name = "task-owner" in
+  let module W = Masc.Workspace in
+  ignore (W.init config ~agent_name:(Some agent_name));
+  List.iter (fun title ->
+    ignore (W.add_task config ~title ~priority:1 ~description:""))
+    ["raw"; "prepared"];
+  let args id = `Assoc ["task_id", `String id; "action", `String "claim"] in
+  let transition () =
+    Mcp_eio.execute_tool_eio ~sw ~clock:(Eio.Stdenv.clock env)
+      ~workspace_scope:(Mcp_server.workspace_scope state)
+      ~bearer:(admin_principal ~agent_name ()) state ~name:"masc_transition"
+      ~arguments:(args "task-001") in
+  let task id = List.find (fun (row : Masc_domain.task) -> String.equal row.id id)
+    (W.read_backlog config).tasks in
+  let initial = W.read_backlog config in
+  Tool_dispatch.clear_hooks ();
+  Tool_dispatch.register_pre_hook (fun ~schema:_ ~name ~args:_ ->
+    if String.equal name "masc_transition" then Tool_dispatch.Proceed (args "task-002")
+    else Tool_dispatch.Pass);
+  let refuse = ref true in
+  Tool_dispatch.register_pre_hook (fun ~schema:_ ~name ~args:_ ->
+    if !refuse && String.equal name "masc_transition" then
+      Tool_dispatch.Reject (Tool_result.error ~tool_name:name ~start_time:(Tool_timing.start ())
+        ~failure_class:Tool_result.Workflow_rejection "refused")
+    else Tool_dispatch.Pass);
+  let blocked = transition () in
+  Alcotest.(check bool) "blocked by the hook" true
+    (Tool_result.failure_class blocked = Some Tool_result.Workflow_rejection);
+  Alcotest.(check int) "no committed change" initial.version (W.read_backlog config).version;
+  refuse := false;
+  let accepted = transition () in
+  Alcotest.(check bool) (Tool_result.message accepted) true (Tool_result.is_success accepted);
+  Alcotest.(check bool) "untouched raw task" true
+    ((task "task-001").task_status = Masc_domain.Todo);
+  match (task "task-002").task_status with
+  | Masc_domain.Claimed { assignee; _ } ->
+    Alcotest.(check string) "transport actor" agent_name assignee
+  | _ -> Alcotest.fail "prepared task was not claimed"
+
 let test_tool_call_heartbeats () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -214,6 +264,7 @@ let () =
           ( "execute tag dispatch respects pre-hooks",
             `Quick,
             test_execute_tool_tag_dispatch_respects_pre_hooks );
+          ( "Mod_task commits only prepared input", `Quick, test_mod_task_commits_only_prepared_input );
           ( "tool call heartbeats",
             `Quick,
             test_tool_call_heartbeats );

@@ -54,6 +54,13 @@ let rec run_pre_hook_chain eval_hook current_args = function
    | Hook_proceed next_args -> run_pre_hook_chain eval_hook next_args rest
    | Hook_reject err -> ((Some err), current_args))
 
+(** val select_handler : 'a1 option -> 'a1 -> 'a1 **)
+
+let select_handler direct tag =
+  match direct with
+  | Some h -> h
+  | None -> tag
+
 (** val execute_dispatch_core :
     ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1
     -> 'a2) option -> 'a2 option * dispatch_outcome **)

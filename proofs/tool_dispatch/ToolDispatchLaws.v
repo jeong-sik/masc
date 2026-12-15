@@ -94,6 +94,12 @@ Fixpoint run_pre_hook_chain {A R H : Type}
     end
   end.
 
+(** A Keeper call for a registered tag has a total handler, even if
+    there is no directly registered implementation. Select a function
+    before running hooks, without evaluating either handler. *)
+Definition select_handler {H : Type} (direct : option H) (tag : H) : H :=
+  match direct with Some h => h | None => tag end.
+
 Definition execute_dispatch_core {A R H : Type}
     (eval_hook : H -> A -> pre_hook_decision A R)
     (hooks : list H)
@@ -111,6 +117,20 @@ Definition execute_dispatch_core {A R H : Type}
     end
   in
   (res, outcome_of_option res).
+
+Theorem selected_dispatch {A R H : Type}
+    (check : H -> A -> pre_hook_decision A R)
+    hooks initial (direct : option (A -> R)) tagged :
+  execute_dispatch_core check hooks initial (Some (select_handler direct tagged)) =
+  (Some (match run_pre_hook_chain check initial hooks with
+         | (Some refusal, _) => refusal
+         | (None, prepared) =>
+           match direct with Some run => run prepared | None => tagged prepared end
+         end), Outcome_handled).
+Proof.
+  unfold execute_dispatch_core. destruct (run_pre_hook_chain _ _ _) as [[r|] prepared];
+    destruct direct; reflexivity.
+Qed.
 
 (** * 2. Core theorems on extracted functions (Theorems 1-7) *)
 

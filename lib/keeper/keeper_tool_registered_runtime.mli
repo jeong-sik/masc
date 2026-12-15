@@ -1,8 +1,8 @@
 (** Runtime adapter for registered backend tools available to keeper turns.
 
-    [handle_masc_tool_with_outcome] is gone from this interface: its only
-    callers were this module's own fallthrough arms, and exporting it invited
-    a second dispatch of effects the entry point had already run. *)
+    One route consumes the prepared arguments. A tag handler resolves its
+    Keeper in [config.base_path]. A refusal or lost result cannot cause
+    another dispatch. *)
 
 val handle_registered_tool_with_outcome :
   config:Workspace.config ->

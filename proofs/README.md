@@ -60,7 +60,7 @@ module paths are excluded from the run.
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
 | `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 23 |
-| `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 15 |
+| `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 26 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 35 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
@@ -435,6 +435,34 @@ local HTTP. The linearization point for prompt and operator resets is the
 publication guard. Registry snapshots last until the next pass. OCaml map
 operations, provider behavior, physical identity, I/O, briefing content
 and Eio synchronization are outside the extracted kernel.
+
+### Dispatch and task transitions
+
+[Registered](tool_dispatch/Composition.v) covers two consumers of
+`Tool_dispatch_laws.run_pre_hook_chain`.
+
+* The Keeper Wiki descriptor selects a direct implementation or a
+  registered module tag. The token and tag come from the same lookup.
+  The selected function receives the prepared arguments on acceptance.
+  The Agent Core bridge delivers the result to dispatch observers once,
+  including on refusal. A missing span result cannot request a replay.
+  This assumes the span wrapper itself calls the body once.
+* The MCP executor routes `masc_transition` to `Mod_task`. After endpoint
+  admission, `Mcp_server_eio_execute.dispatch_by_tag` runs the hooks,
+  judges access on their output and passes those arguments to
+  `Task.Tool.dispatch`. The actor comes from the authenticated context.
+  `Registered.mcp_transition` characterizes arrival at a lifecycle
+  decision for that Task. `mcp_authority` rules out taking over a held
+  Task and marking unfinished work done by an agent action. The ordinary
+  Keeper Task descriptor calls `dispatch_for_keeper` separately.
+
+The proof assumes registration, identity conversion, request decoding
+and row lookup reflect the inputs. It ends at the decision before the
+durable write. `raw_fallthrough_control` shows how replaying the raw
+payload would select a different Task. `test_mcp_server_eio_tool_dispatch`
+checks the committed rows. `test_keeper_wiki_dispatch` exercises the
+Wiki descriptor and outer observation. `test_keeper_registered_dispatch`
+isolates the route, registry, hooks, span and tag callback.
 
 ### Dashboard cache claims
 

@@ -15,5 +15,6 @@ Extraction "tool_dispatch_laws.ml"
   all_tool_surfaces
   classify_tool_surface
   sample_pre_hook_decisions
+  select_handler
   run_pre_hook_chain
   execute_dispatch_core.

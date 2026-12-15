@@ -28,6 +28,8 @@ val run_pre_hook_chain :
   ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a1 -> 'a3 list -> 'a2
   option * 'a1
 
+val select_handler : 'a1 option -> 'a1 -> 'a1
+
 val execute_dispatch_core :
   ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1 ->
   'a2) option -> 'a2 option * dispatch_outcome

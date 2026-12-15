@@ -1,0 +1,76 @@
+module Meta = Keeper_meta_contract
+module Policy = Keeper_fork_policy
+
+type t =
+  { meta : Meta.keeper_meta
+  ; trace : string
+  ; route : string
+  ; policy : Policy.t
+  ; basis : string option
+  }
+
+let ( let* ) = Result.bind
+
+let active ~base_path ~keeper =
+  let* () =
+    match Runtime_account_access.engine_keeper_admission keeper with
+    | Registered_operator_keeper -> Ok ()
+    | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain ->
+      Error "fork requires an active operator Keeper"
+  in
+  match Keeper_registry.get ~base_path keeper,
+        Keeper_owner_projection.lookup ~base_path ~keeper_name:keeper with
+  | Some {phase=Running; meta=entry; fiber_stop; _},
+    Owner_projection {meta=Some meta; stopping=false}
+    when not (Atomic.get fiber_stop)
+         && String.equal meta.name keeper && String.equal entry.name keeper
+         && Keeper_id.Trace_id.equal entry.runtime.trace_id meta.runtime.trace_id ->
+    let state = Keeper_lifecycle_admission.state ~paused:meta.paused ~latched_reason:meta.latched_reason in
+    (match Keeper_lifecycle_admission.admit_autonomous state with
+     | Autonomous_admitted -> Ok meta
+     | Autonomous_denied why -> Error (Keeper_lifecycle_admission.autonomous_denial_to_wire why))
+  | (None | Some {phase=(Running | Offline | Draining | Paused | Stopped | Crashed | Restarting); _}),
+    (Owner_absent | Owner_projection _) -> Error "Keeper owner absent, inactive or changing"
+;;
+
+let trace (meta : Meta.keeper_meta) = Keeper_id.Trace_id.to_string meta.runtime.trace_id
+
+let current_trace ~base_path ~keeper =
+  active ~base_path ~keeper |> Result.map trace
+;;
+
+let capture ~base_path ~keeper =
+  let* policy = Policy.load ~base_path in
+  if Policy.slots policy ~keeper <= 0 then Error "forks disabled for this Keeper"
+  else
+    let* profile = Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+        ~base_path keeper |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string in
+    let* owner = active ~base_path ~keeper in
+    let* meta = Meta.effective_meta_of_profile_defaults profile owner in
+    let* () =
+      if Meta.effective_masc_tools_enabled meta then Ok () else Error "Keeper tools disabled" in
+    let* route = Meta.runtime_route_of_keeper_name keeper
+      |> Option.to_result ~none:"Keeper has no assigned runtime" in
+    let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
+    Ok {meta;trace=trace meta;route;policy;basis}
+;;
+
+let recheck ~base_path (snapshot : Keeper_fork.input) =
+  let keeper = snapshot.keeper in
+  let* live = capture ~base_path ~keeper in
+  if not (String.equal live.trace snapshot.trace) then Error "Keeper lifetime changed"
+  else if not (String.equal live.route snapshot.route) then Error "Keeper assignment changed"
+  else if not (String.equal live.meta.instructions snapshot.persona) then Error "Keeper profile changed"
+  else
+    match snapshot.source with
+    | Thought _ -> Ok live
+    | Panel p when Policy.allows_panel live.policy ~keeper
+                      ~installation:p.installation ~output:p.output -> Ok live
+    | Panel _ -> Error "panel enrollment changed"
+;;
+
+let input host ~parent ~subject ~context ~source : Keeper_fork.input =
+  { keeper=host.meta.name; trace=host.trace; route=host.route; persona=host.meta.instructions
+  ; task=Option.map Keeper_id.Task_id.to_string host.meta.current_task_id
+  ; parent; subject; context; source; basis=host.basis }
+;;

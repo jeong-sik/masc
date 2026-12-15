@@ -466,7 +466,7 @@ let test_fork_delivery_protects_one_source () =
       let keeper = keeper_name and trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
       let hooks : Runner.hooks =
         { now = Unix.gettimeofday; io = {run = (fun f -> f ())}
-        ; slots = (fun ~keeper:_ -> 0); enabled = (fun ~keeper:_ -> false)
+        ; slots = (fun ~keeper:_ -> 0); active_trace = (fun ~keeper:_ -> None)
         ; prepare = (fun _ -> fail "no running forks expected")
         ; deliver = (fun _ ~receipt:_ -> fail "manual delivery only")
         ; observe = (fun _ -> None); error = (fun ~keeper:_ detail -> fail detail) } in

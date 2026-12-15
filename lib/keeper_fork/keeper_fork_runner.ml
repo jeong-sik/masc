@@ -16,7 +16,7 @@ type hooks =
   { now : unit -> float
   ; io : io
   ; slots : keeper:string -> int
-  ; enabled : keeper:string -> bool
+  ; active_trace : keeper:string -> string option
   ; prepare : Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
@@ -162,8 +162,9 @@ let launch t ~sw ~keeper table key value f =
 
 let rec fill t ~sw live keeper =
   Eio.Switch.check sw;
-  if t.hooks.enabled ~keeper then (
+  if Option.is_some (t.hooks.active_trace ~keeper) then (
     let slots = t.hooks.slots ~keeper in
+    if slots > 0 then
     let now = t.hooks.now () in
     match t.hooks.io.run (fun () -> Store.claim t.store ~keeper ~slots ~now) with
     | Error error -> report t ~keeper (Store.describe error)
@@ -189,7 +190,8 @@ let reconcile t ~sw live (r : Store.row) =
      | None ->
        if finish t r (Writer_exited "writer exited before settlement") then pulse t)
   | Ready _ | Joined _ ->
-    if Store.held r && not (Hashtbl.mem live.observing r.id) && t.hooks.enabled ~keeper
+    if Store.held r && not (Hashtbl.mem live.observing r.id)
+       && Option.equal String.equal (t.hooks.active_trace ~keeper) (Some r.input.trace)
     then launch t ~sw ~keeper live.observing r.id () (fun () -> observe t r)
   | Waiting -> ()
 ;;
@@ -199,12 +201,14 @@ let discover_keeper t ~sw live keeper =
   | Error error -> report t ~keeper (Store.describe error)
   | Ok rows ->
     List.iter (fun r -> protect t ~keeper (fun () -> reconcile t ~sw live r)) rows;
-    (* Earliest ready result per Keeper. An unconfirmed delivery cannot
-       be overtaken. Other Keepers remain independent. *)
-    (match Store.ready_in_order rows with
+    (* An old lifetime cannot enter the current Keeper's mailbox or hold
+       back its receipts. A delivery in the same lifetime remains ordered. *)
+    let current = t.hooks.active_trace ~keeper in
+    let visible (row : Store.row) = Option.equal String.equal current (Some row.input.trace) in
+    (match Store.ready_in_order (List.filter visible rows) with
      | [] -> ()
      | r :: _ ->
-       if not (Hashtbl.mem live.delivering keeper) && t.hooks.enabled ~keeper then
+       if not (Hashtbl.mem live.delivering keeper) then
          launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
     if List.exists (fun (r : Store.row) -> r.phase = Waiting) rows then fill t ~sw live keeper
 ;;

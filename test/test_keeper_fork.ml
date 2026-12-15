@@ -180,9 +180,30 @@ module Promise = Eio.Promise
 
 let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
-    slots = (fun ~keeper:_ -> slots); enabled = (fun ~keeper:_ -> true);
+    slots = (fun ~keeper:_ -> slots); active_trace = (fun ~keeper:_ -> Some "lifetime");
     prepare; deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
+;;
+
+let retired_trace db _ _ =
+  let retired = create db { (input "earlier") with trace="retired" } in
+  let current = create db (input "current") in
+  ignore (step db retired Cancel);
+  ignore (step db current Cancel);
+  let confirmed, confirm = Promise.create () in
+  let delivered = ref [] in
+  let deliver (r : S.row) ~receipt =
+    delivered := r.id :: !delivered;
+    ignore (Promise.try_resolve confirm () : bool);
+    Ok receipt
+  in
+  let prepare _ = Alcotest.fail "zero slots cannot start work" in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db (hooks ~slots:0 ~prepare ~deliver));
+      Promise.await confirmed));
+  check "only current lifetime returned" (!delivered = [current.id]);
+  check "old outcome remains durable" ((find db retired.id).phase = Ready Cancelled)
 ;;
 
 let parallel db _ _ =
@@ -367,7 +388,8 @@ let () =
                   case "unresolved retirement must match journal" damaged_observation;
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];
-    "supervisor", [case "parallel hold and serial dependency" parallel;
+    "supervisor", [case "retired lifetime does not block the current owner" retired_trace;
+                   case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];
     "journal", [case "panel source across lifetimes" panel_replay;

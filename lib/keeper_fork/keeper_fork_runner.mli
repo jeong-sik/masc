@@ -19,7 +19,7 @@ type hooks =
   { now : unit -> float
   ; io : io
   ; slots : keeper:string -> int
-  ; enabled : keeper:string -> bool
+  ; active_trace : keeper:string -> string option
   ; prepare : Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option

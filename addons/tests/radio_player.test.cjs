@@ -638,6 +638,117 @@ test("a run of station breaks cannot turn a tuned listener into a late join for 
   }
 });
 
+test("a relay notice at the end of a delayed voice waits for the last words already playing", async () => {
+  for (const is_panel of [false, true]) {
+    const r = receiver();
+    let refreshes = 0;
+    r.radio.setOnTrackEnded(() => { ++refreshes; });
+    r.radio.sync(bridge(98));
+    r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128, is_panel }));
+    await flush();
+    r.advance(4);
+    r.decodes.shift()(speech(28));
+    await flush();
+    assert.ok(r.starts[0].offset < 1);
+    const line = r.starts[0].source;
+    r.advance(18);
+    assert.equal(r.radio.sync(bridge(130, "late")), "deferred");
+    r.advance(5);
+    assert.equal(r.radio.sync({ ...station(135, null), continuity: true }), "deferred");
+    await flush();
+    assert.equal(r.decodes.length, 0);
+    assert.ok(!line.stopped);
+    r.advance(4);
+    line.onended();
+    assert.equal(refreshes, 1, "request the current programme instead of starting the stale relay");
+    r.radio.sync(station(139, song(11)));
+    assert.deepEqual(r.audio.plays, [11]);
+    r.radio.stop();
+  }
+});
+
+test("a late relay retires a previously confirmed successor without interrupting the current line", async () => {
+  for (const next of [null, song(1), { ...voice(12, 1), id: "guest", audio_url: "/voice/answer001.mp3" }]) {
+    let refreshes = 0;
+    const handoffs = [];
+    let reply;
+    const r = timedReceiver({ fetch: async (url, { signal }) => {
+      if (url === "/voice/answer001.mp3") reply = signal;
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
+    } });
+    r.radio.setOnTrackEnded(() => { ++refreshes; });
+    r.radio.setOnHandoff(data => handoffs.push(data));
+    r.radio.sync(station(99, null));
+    r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128 }));
+    await flush();
+    r.decodes.shift()(speech(28));
+    await flush();
+    r.advance(21);
+    assert.equal(r.radio.sync(station(129, next, "intro")), "deferred");
+    await flush();
+    const armed = [...r.timers.keys()];
+    assert.ok(armed.length);
+    r.advance(1);
+    assert.equal(r.radio.sync(bridge(130)), "deferred");
+    assert.ok(armed.every(timer => !r.timers.has(timer)));
+    if (next?.kind === "voice") assert.equal(reply?.aborted, true);
+    const line = r.starts[0].source;
+    assert.ok(!line.stopped);
+    r.advance(6);
+    line.onended();
+    for (const decode of r.decodes) decode(speech(12));
+    await flush();
+    assert.equal(refreshes, 1);
+    assert.equal(r.starts.length, 1);
+    assert.deepEqual(handoffs, []);
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
+  }
+});
+
+test("a relay cannot hold a voice across a cut, stop, channel change or new live tune", async t => {
+  for (const action of ["withdraw", "switch", "stop", "return", "off", "early", "muted",
+    "relay song", "original", "confirmed", "finished reply"]) {
+    await t.test(action, async () => {
+      const r = receiver();
+      r.radio.sync(station(99, null));
+      r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128 }));
+      await flush();
+      r.decodes.shift()(speech(28));
+      await flush();
+      r.advance(action === "early" ? 12 : 21);
+      const src = r.starts[0].source;
+      if (action === "return") r.radio.onVisible();
+      if (action === "muted") r.mixer.toggleMute("host");
+      if (action === "early") r.radio.sync(bridge(120));
+      else if (action === "switch") r.radio.sync(bridge(129, "other", "cinema"));
+      else if (action === "off") r.radio.sync({ ...station(129, null), state: "off_schedule", continuity: true });
+      else if (action === "relay song") r.radio.sync({ ...station(129, song(1)), continuity: true });
+      else if (action === "original") {
+        const data = bridge(129);
+        data.playing.music_after = 4;
+        r.radio.sync(data);
+      } else {
+        r.radio.sync(bridge(129));
+        if (action === "stop") r.radio.stop();
+        if (action === "withdraw") r.radio.sync(station(130, null));
+        if (action === "confirmed" || action === "finished reply") {
+          const finished = action === "confirmed" ? ["intro"] : ["guest", "intro"];
+          assert.equal(r.radio.sync(station(130, song(2), finished)), "deferred");
+          assert.ok(!src.stopped);
+          r.advance(5);
+          src.onended();
+          assert.deepEqual(r.audio.plays, [7]);
+          r.radio.stop();
+          return;
+        }
+      }
+      assert.ok(src.stopped);
+      r.radio.stop();
+    });
+  }
+});
+
 test("a second station break can recover an unheard voice, without replaying a started one", async () => {
   for (const heard of ["pending", "playing", "ended"]) {
     const r = receiver();

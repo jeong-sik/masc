@@ -367,11 +367,35 @@
     turn.timer = window.setTimeout(() => finishHandoff(turn), Math.ceil(remaining) + 100);
   }
 
+  function holdThroughRelay(turn, data) {
+    // A timeout can bring a short notice instead of an authoritative poll.
+    // Only finish words already audible past their advertised slot.
+    const line = lastSyncOnAir?.playing;
+    const filling = (data.state === "waiting" && !data.playing)
+      || (data.state === "live" && data.playing?.kind === "spot" && data.playing.music_after == null);
+    if (!filling || awaitingFirstSnapshot || lastSyncOnAir?.continuity
+        || line?.kind !== "voice" || line.id !== turn.id || !Number.isFinite(line.ends_at)
+        || !Number.isFinite(data.now) || data.now < line.ends_at
+        || !voiceSource || !voiceClock || mixer?.gain(voiceClock.bus) === 0
+        || !(audioCtx.currentTime > voiceClock.first
+          && audioCtx.currentTime < voiceClock.end)) return false;
+    // Discard any intervening handoff, including a pending guest download.
+    // Only a fresh origin response can authorise the next item. Without
+    // one the source's own ended event requests a new poll.
+    if (turn.timer) window.clearTimeout(turn.timer);
+    turn.timer = null;
+    turn.next?.download?.controller.abort();
+    turn.next = null;
+    turn.relay = true;
+    return true;
+  }
+
   function holdForVoice(data, drift, observedDrift) {
     const turn = continuousVoice;
     if (!turn || !data || data.channel?.id !== turn.channel
         || !["live", "waiting", "off_schedule"].includes(data.state)
         || audioCtx?.state !== "running" || outputSilent()) return false;
+    if (data.continuity) return holdThroughRelay(turn, data);
     const snapshot = { data, received: performance.now(), drift, observedDrift };
     const previous = turn.next;
     const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
@@ -381,7 +405,9 @@
       previous.after = snapshot;
       return true;
     }
-    if (last !== turn.id) return false;
+    // A short reply may itself have finished during the relay. Both ends
+    // are certified, but the retired reply must not play from stale data.
+    if (last !== turn.id && !(turn.relay && before === turn.id)) return false;
     // A delayed announcement may still have music left after its slot.
     // Protect the words only. Keep a successor already buffered for handoff.
     if (!previous && turn.musicAt != null && audioCtx.currentTime >= turn.musicAt) return false;

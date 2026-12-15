@@ -2908,11 +2908,17 @@ frequency = "FM 98.7"
         latest, original = (version["copy"] for version in current["history"])
         self.assertEqual(original["listen_for"], cue)
         self.assertEqual(latest, {**original, "listen_for": None})
-        await self.review(EDITOR, **ref, decision="approve", feedback="소개와 녹음이 맞습니다.")
+        approved = await self.review(EDITOR, **ref, decision="approve", feedback="소개와 녹음이 맞습니다.")
         self.assertEqual(self.voice.calls, [("host-a", REVISION)])
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.assertEqual(self.store.current_segment("main")["id"], approved["voice_segment_id"])
         song = await self.next_daily_item()
+        self.assertEqual(song["id"], approved["track_segment_id"])
         self.assertEqual(song["track_id"], self.track["id"])
         self.assertIsNone(song["text"])
+        self.assertFalse(self.voice.calls)
         self.assertNotIn(cue, json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
 
     async def test_listen_for_omission_keeps_the_cue_and_a_replacement_updates_it(self):
@@ -2947,6 +2953,14 @@ frequency = "FM 98.7"
         await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
         await self.call("host-a", "radio_script_revise", **ref, text=REVISION,
                         consent=True, drop_listen_for=True, rejected=True)
+
+    async def test_listen_for_removal_requires_an_existing_cue_even_with_a_song(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION,
+                        consent=True, drop_listen_for=True, rejected=True)
+        updated = await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        self.assertEqual(updated["revision"], 2)
 
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
         ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")

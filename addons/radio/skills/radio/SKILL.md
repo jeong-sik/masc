@@ -131,7 +131,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 >
 > 패널　그땐 제가 먼저 전화하죠. “몇 시에 와?”
 >
-> 진행자　친구가 와 주면 좋긴 한 거네요. 뭐가 제일 미안한데요?
+> 진행자　그럼 아까는 뭐가 그렇게 마음에 걸렸어요?
 >
 > 패널　언제 끝날지 모르니까요. “오전에 두 시간 비는데 갈까?” 그러면 딱 책만 부탁하겠어요.
 

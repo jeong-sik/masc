@@ -20,8 +20,9 @@ function when(seconds: number) {
   return Number.isFinite(time.getTime()) ? format.format(time) : '시각 미기록'
 }
 
-function Question({ question: q, response, update, readonly }: {
+function Question({ question: q, context, response, update, readonly }: {
   question: TimelineAsk['questions'][number]
+  context?: TimelineAsk['context']
   response?: Answer
   update: (next?: Answer) => void
   readonly: boolean
@@ -31,6 +32,7 @@ function Question({ question: q, response, update, readonly }: {
   const multiple = q.mode === 'MULTI'
   return html`<fieldset className="ct-question">
     <legend>${q.header} <small>${multiple ? '복수 선택' : '단일 선택'}</small></legend>
+    ${context && html`<${MarkdownContent} class="ct-context" text=${context} />`}
     <${MarkdownContent} text=${q.prompt} class="ct-prose" />
     <div className="ct-answers">
       ${q.choices.map(c => {
@@ -80,8 +82,9 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
     return [{ question_id: q.questionId, response }]
   })
   const body = html`<div className="ct-questions">
-    ${ask.context && html`<${MarkdownContent} class="ct-context" text=${ask.context} />`}
+    ${ask.questions.length > 1 && ask.context && html`<${MarkdownContent} class="ct-context" text=${ask.context} />`}
     ${ask.questions.map(q => html`<${Question} key=${q.questionId} question=${q} readonly=${!writable}
+      context=${ask.questions.length === 1 ? ask.context : undefined}
       response=${res.__typename === 'KeeperAskOpen' ? replies.get(q.questionId) : undefined}
       update=${(next?: Answer) => controls.answer(row.id, ask.askedAt, q.questionId, next)} />`)}
   </div>`
@@ -94,7 +97,7 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
         ask=${ask} personal=${controls.personal} />`}
     </details>`
   }
-  return html`<fieldset disabled=${!controls.fresh(row) || controls.sending !== null}>
+  return html`<fieldset className="ct-decision-form" disabled=${!controls.fresh(row) || controls.sending !== null}>
     ${body}
     ${writable && html`<div className="ct-submit">
       <span>
@@ -135,7 +138,7 @@ function Approval({ row, controls }: Props) {
   const tool = decision.kind === 'approval' ? decision.item : null
   const brief = gate?.summary_status.status === 'available' ? gate.summary_status.summary : null
   const input = decision.kind === 'gate' ? decision.inputSource : decision.item.args
-  return html`<div>
+  return html`<div className="ct-decision-form">
     ${gate && html`<strong>${gate.phase === 'queued' && row.outcome === 'waiting'
       ? '관리자 승인 필요' : approvalPhaseView(gate.phase).detail}</strong>`}
     ${tool && html`<small>응답 기한 · ${when(tool.askedAt + tool.timeoutSec)}</small>`}
@@ -148,12 +151,14 @@ function Approval({ row, controls }: Props) {
       ${gate && html`<label>거절 사유
         <input type="text" placeholder="거절 시 필수" value=${reason}
           onChange=${(e: ChangeEvent<HTMLInputElement>) => controls.setGateReason(row, e.currentTarget.value)} /></label>`}
-      <button type="button" data-action="deny" disabled=${!!gate && !reason.trim()}
-        onClick=${() => void controls.submit(row, gate ? { kind: 'gate', decision: 'reject', reason: reason.trim() }
-          : { kind: 'approval', decision: 'deny' })}><${X} size=${15} aria-hidden="true" />거절</button>
-      <button type="button" data-action="allow"
-        onClick=${() => void controls.submit(row, { kind: decision.kind, decision: 'approve' })}>
-        <${CheckCircle2} size=${15} aria-hidden="true" />이번만 승인</button>
+      <div className="ct-approval-actions">
+        <button type="button" data-action="deny" disabled=${!!gate && !reason.trim()}
+          onClick=${() => void controls.submit(row, gate ? { kind: 'gate', decision: 'reject', reason: reason.trim() }
+            : { kind: 'approval', decision: 'deny' })}><${X} size=${15} aria-hidden="true" />거절</button>
+        <button type="button" data-action="allow"
+          onClick=${() => void controls.submit(row, { kind: decision.kind, decision: 'approve' })}>
+          <${CheckCircle2} size=${15} aria-hidden="true" />이번만 승인</button>
+      </div>
     </fieldset>`}
   </div>`
 }
@@ -174,8 +179,8 @@ export function DecisionPanel({ row, controls }: Props) {
       : html`<${Approval} row=${row} controls=${controls} />`}
     <div className="ct-decision-meta">
       ${row.outcome === 'waiting' && !controls.canWrite(row) && html`<span>읽기 전용</span>`}
-      ${taskId && html`<a href=${'#' + entityPath(ROUTE.workTasks, taskId)}>Task 열기</a>`}
-      ${goalId && html`<a href=${'#' + entityPath(ROUTE.workGoals, goalId)}>Goal 열기</a>`}
+      ${taskId && html`<a data-scope="task" href=${'#' + entityPath(ROUTE.workTasks, taskId)}>Task 열기</a>`}
+      ${goalId && html`<a data-scope="goal" href=${'#' + entityPath(ROUTE.workGoals, goalId)}>Goal 열기</a>`}
       <code>${row.requestId}</code>
       ${row.outcome === 'waiting' && html`<a href=${'#' + inbox}>Inbox <${ChevronRight} size=${13} aria-hidden="true" /></a>`}
     </div>

@@ -113,11 +113,13 @@
 .ct-grid-events { border-bottom: 1px solid var(--ct-rule); }
 .ct-grid-events .ct-axis { font-weight: 570; padding-top: 19px; }
 .ct-grid-events .ct-axis::after {
-  content: ''; position: absolute; inset-inline-end: 0; top: 27px;
-  width: 6px; height: 1px; background: currentColor;
+  content: ''; position: absolute; inset-inline-end: -3px; top: 25px;
+  width: 6px; height: 6px; background: var(--line-2);
+  border-radius: 50%; box-shadow: 0 0 0 3px var(--bg-1);
 }
+.ct-grid-events:is(:hover,:focus-within) .ct-axis::after { background: var(--info-fg); }
 .ct-grid-events:focus-within > .ct-axis, .ct-grid-events:hover > .ct-axis { color: var(--info-fg); background: var(--ct-wash); }
-.ct-cell { min-width: 0; padding-inline: clamp(12px, 1.3cqi, 22px); }
+.ct-cell { grid-row: 1; min-width: 0; padding-inline: clamp(12px, 1.3cqi, 22px); }
 .ct-cell .ct-row {
   display: block;
   padding-block: 10px;
@@ -126,7 +128,7 @@
 }
 .ct-cell .ct-row + .ct-row { border-block-start: 1px solid var(--ct-rule); }
 .ct-cell .ct-row:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
-.ct-cell .ct-line { gap: 3px 8px; font-size: var(--fs-13); padding-block: 3px; }
+.ct-cell .ct-line { gap: 3px 8px; font-size: var(--fs-13); padding-block: 3px; container: ct-line / inline-size; }
 .ct-cell .ct-line .ct-status { flex: none; gap: 4px; }
 .ct-cell .ct-line .ct-settings { width: 28px; min-height: 28px; }
 .ct-cell .ct-line button.ct-service { gap: 5px; }
@@ -144,10 +146,33 @@
 .ct-cell .ct-line .ct-service { font-size: var(--fs-14); }
 .ct-cell .ct-content { margin-bottom: var(--sp-2); }
 .ct-cell .ct-line > *, .ct-cell .ct-content > * { max-width: 100%; min-width: 0; }
+/* Adjacent requests share a header row. Absorb small differences before the
+   actions, but keep the answer close even beside a long form or an open diff. */
+@container connector-feed (min-width: 46rem) {
+  .ct-grid-events[data-paired] { grid-template-rows: auto 1fr; }
+  .ct-grid-events[data-paired] > .ct-axis { grid-row: 1 / -1; }
+  .ct-grid-events[data-paired] :is(.ct-cell, .ct-row) {
+    display: grid;
+    grid-row: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+  }
+  .ct-grid-events[data-paired] .ct-line { grid-row: 1; align-self: start; }
+  .ct-grid-events[data-paired] .ct-decision { grid-area: 2 / 1; display: flex; flex-direction: column; }
+  .ct-grid-events[data-paired] .ct-decision-form { display: contents; }
+  .ct-grid-events[data-paired] .ct-decision:has(.ct-decision-form > .ct-submit)::after {
+    content: ''; order: 1; flex: 1 0 auto; max-block-size: 5rem;
+  }
+  .ct-grid-events[data-paired] .ct-decision-form > .ct-submit { order: 2; }
+  .ct-grid-events[data-paired] .ct-decision-meta { order: 3; }
+}
+@container ct-line (max-width: 22rem) {
+  .ct-cell .ct-row .ct-line .ct-service { font-size: var(--fs-13); }
+  .ct-cell .ct-row .ct-review-origin { font-size: 0; gap: 0; }
+}
 .ct-column-scroll > .ct-next { position: sticky; left: 12px; }
 @container connector-feed (max-width: 46rem) {
   .ct-cell .ct-row .ct-line { column-gap: 6px; }
-  .ct-cell .ct-row .ct-line .ct-service { font-size: var(--fs-13); }
   .ct-column-info > span:nth-child(2) { display: none; }
   .ct-column-info { padding-bottom: 5px; }
   .ct-comparison { --ct-axis: 4rem; --ct-column: clamp(14rem, calc(100cqw - 4.25rem), 21rem); }

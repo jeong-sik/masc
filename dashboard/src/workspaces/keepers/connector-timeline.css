@@ -154,6 +154,10 @@
 .ct-line .ct-keeper { gap: 1px; font-size: var(--fs-13); color: var(--info-fg); }
 .ct-line .ct-operation { font-weight: 570; }
 .ct-line .ct-go, .ct-line small { font-size: var(--fs-12); color: var(--ct-muted); }
+.ct-line .ct-chat svg, .ct-row:has(.ct-questions) .ct-operation { display: none; }
+.ct-line .ct-status .ct-chat { width: 28px; justify-content: center; }
+.ct-line .ct-status .ct-chat span { display: none; }
+.ct-line .ct-status .ct-chat svg { display: block; }
 .ct-webhook-link {
   display: inline-flex;
   align-items: center;
@@ -528,6 +532,11 @@
 @container connector-feed (min-width: 60rem) {
   .ct-view[data-focused="true"] .ct-controls { display: flex; align-items: center; gap: var(--sp-3); }
   .ct-view[data-focused="true"] .ct-title { flex: 1; margin-bottom: 0; }
+}
+@container connector-feed (60rem <= width < 69rem) {
+  .ct-view[data-focused="true"] .ct-title { gap: 4px; }
+  .ct-view[data-focused="true"] .ct-title h2 { font-size: var(--fs-16); }
+  .ct-view[data-focused="true"] .ct-title button { padding-inline: 6px; }
 }
 @media (max-height: 720px) {
   .ct-view:not([data-layout="stream"]) .ct-controls { position: relative; }

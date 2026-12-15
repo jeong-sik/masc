@@ -242,6 +242,8 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
             const gap = tick.start !== null && previous?.start != null
               ? Math.abs(tick.start - previous.start) / 1000 - intervals[scale] : 0
             const dayChanged = tick.day !== previous?.day
+            const paired = tick.cells.size > 1 && Array.from(tick.cells.values()).every(items =>
+              items.length === 1 && items[0]?.flow === 'decision' && items[0].outcome === 'waiting')
             return html`<div key=${tick.wall + '/' + tick.offset} className="ct-tick">
               ${(dayChanged || gap > 0) && html`<div className="ct-grid-divider">
                 <div>
@@ -249,7 +251,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
                   ${gap > 0 && html`<span>⋯ ${elapsedLabel(gap)} 간격</span>`}
                 </div>
               </div>`}
-              <div className="ct-grid-row ct-grid-events">
+              <div className="ct-grid-row ct-grid-events" data-paired=${paired || undefined}>
                 <span className="ct-axis" title=${dated ? 'UTC' + offsetLabel(tick.offset!) : undefined}>
                   ${dated ? clock.format(tick.wall!) : '—'}
                   ${showOffsets && dated && html`<br /><small>${offsetLabel(tick.offset!)}</small>`}
@@ -257,7 +259,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
                 </span>
                 ${Array.from(tick.cells, ([position, items]) => html`<div key=${columns[position - 2]!.id}
                   className="ct-cell" data-lane=${position} role="group" aria-label=${columns[position - 2]!.label}
-                  style=${{ gridColumn: position, gridRow: 1 }}>
+                  style=${{ gridColumn: position }}>
                   ${items.map(render)}
                 </div>`)}
               </div>

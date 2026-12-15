@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { ArrowUpRight, Cable, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, CircleDot, Clock3, Link2Off, ListTodo, Search, Target } from 'lucide-react'
+import { ArrowUpRight, Cable, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, CircleDot, Clock3, Link2Off, ListTodo, Search, Tags, Target } from 'lucide-react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -40,6 +40,7 @@ export function useConnectorWork(active: boolean, rows: readonly TimelineRow[], 
   const [selected, pick] = useState<WorkRef | null>(() => workTarget(target))
   const [kind, setKind] = useState<WorkKind | null>(() => selected?.kind ?? null)
   const [query, setQuery] = useState('')
+  const [references, setReferences] = useState(false)
   const linked = workTarget(target)
   const routeKey = linked && workKey(linked.kind, linked.id)
   const [lastRoute, setLastRoute] = useState(routeKey)
@@ -77,6 +78,7 @@ export function useConnectorWork(active: boolean, rows: readonly TimelineRow[], 
   }
   return {
     ...index, active, current, selectKind, choose, selected, query, setQuery, choices, choice, loading, stale, partial,
+    references, setReferences,
     link: workLink(selected ?? choice),
     rows: active ? choice?.rows ?? empty : rows,
   }
@@ -200,6 +202,8 @@ function WorkSummary({ work, names }: { work: WorkSelection; names?: ReadonlyMap
     <div className="ct-work-title">
       <${icons[item.kind]} aria-hidden="true" size=${18} />
       <h3 title=${item.title}><bdi>${item.title}</bdi></h3>
+      <button className="ct-references" type="button" aria-pressed=${work.references} title="참조 정보" aria-label="참조 정보"
+        onClick=${() => work.setReferences(!work.references)}><${Tags} size=${15} aria-hidden="true" /></button>
       ${link && html`<a href=${'#' + link}>${workKinds[item.kind]} 열기 <${ArrowUpRight} size=${14} /></a>`}
       ${i >= 0 && choices.length > 1 && html`
         <span>${i + 1} / ${choices.length}</span>
@@ -245,7 +249,8 @@ export function WorkTimeline({ work, personal, names, children }: {
     const scroll = detail.current?.querySelector('.ct-work-stream, .ct-column-scroll')
     if (scroll) { scroll.scrollTop = 0; scroll.scrollLeft = 0 }
   }, [work.choice?.key])
-  return html`<div className="ct-work" data-expanded=${!item || expanded}>
+  return html`<div className="ct-work" data-expanded=${!item || expanded} data-kind=${item?.kind}
+    data-references=${work.references} data-single-goal=${item?.kind === 'task' && item.related.size === 1}>
     ${item && html`<button className="ct-work-toggle" type="button" aria-expanded=${expanded}
       aria-label=${'작업 선택 및 상세 ' + (expanded ? '접기' : '펼치기') + ' · ' + item.rows.length + '건 · 응답 대기 ' + item.waiting + '건 · ' + workKinds[item.kind] + ' · ' + item.title}
       onClick=${() => setExpanded(!expanded)}>

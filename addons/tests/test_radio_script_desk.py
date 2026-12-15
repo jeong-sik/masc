@@ -1955,6 +1955,262 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.event(waiting))
         self.assertEqual(self.air.scripts._get(waiting["script_id"])["state"], "cancelled")
 
+    def solo_script_wakes(self):
+        return [(s, p) for s in self.store.due_signals(self.now, limit=50)
+                if s["kind"] == SignalKind.BREAK_DUE and (p := json.loads(s["payload_json"])).get("voice_segment_id")]
+
+    def steer_presenter(self):
+        self.air.wired_outputs.update({"mic-host-a", "return-host-a"})
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+
+    async def solo_opening(self, *, steer=True, continuous=False, **args):
+        self.daily_rotation()
+        if continuous:
+            self.cfg.write_text(self.cfg.read_text().split("[[channels.shows]]", 1)[0])
+            self.cfg_live.reload_strict()
+        if steer:
+            self.steer_presenter()
+        await self.air.tick()
+        for event in self.store.due_signals(self.now, limit=50):
+            self.store.mark_signal_delivered(event["id"], "webhook:opening", self.now)
+        ref = await self.draft(text="한쪽 양말만 신고도 아침이 시작될까요?", track_id=None, **args)
+        self.assertEqual(self.solo_script_wakes(), [])
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        line = self.store.current_segment()
+        self.assertEqual(line["id"], approved["voice_segment_id"])
+        return line
+
+    async def test_solo_followup_voice_hands_the_next_script_to_the_live_presenter(self):
+        line = await self.solo_opening()
+        (event, payload), = self.solo_script_wakes()
+        self.assertEqual(payload["reason"], "prepare_script")
+        self.assertEqual(payload["voice_segment_id"], line["id"])
+        self.assertNotIn("track_segment_id", payload)
+        self.assertNotIn(line["text"], event["payload_json"])
+        self.assertEqual((event["binding"], event["return_binding"]), ("mic-host-a", "return-host-a"))
+        self.assertLess(event["created_at"], line["ends_at"])
+        self.assertTrue(self.air.return_ready(event, payload, self.now))
+        self.assertTrue(self.air.signal_current(event, payload, self.now))
+        state = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+        self.assertEqual(state["now_playing"]["text"], line["text"])
+        self.assertFalse(state["next_break"]["script_ready"])
+        self.assertFalse(state["next_break"].get("song_reserved"))
+        self.now += 1
+        following = await self.draft(text="아니요. 저는 신발 끈을 묶어야 마음이 놓여요.", track_id=None)
+        self.assertFalse(self.air.return_ready(event, payload, self.now))
+        self.assertFalse(self.air.signal_current(event, payload, self.now))
+        self.assertEqual(self.solo_script_wakes(), [])
+        await self.air.tick()
+        self.assertEqual(self.solo_script_wakes(), [])
+        self.assertIsNone(self.store.next_queued("main"))
+        await self.review(EDITOR, **following, decision="approve")
+        self.assertEqual(self.solo_script_wakes(), [])
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        next_line = await self.next_daily_item()
+        self.assertEqual(next_line["started_at"], line["ends_at"])
+        self.assertIn("신발 끈", next_line["text"])
+        self.assertNotEqual(self.solo_script_wakes()[0][0]["id"], event["id"])
+
+    async def solo_review_during_delivery(self, receipt):
+        await self.solo_opening()
+        (event, _), = self.solo_script_wakes()
+        ref = {}
+
+        async def send(*args, **kwargs):
+            if args[4] == event["id"]:
+                self.now += 1
+                ref.update(await self.draft(text="다음은 처음 출근하는 길이에요.", track_id=None))
+                self.assertFalse(self.store.signal_pending(event["id"]))
+                return receipt, False
+            return "other", False
+
+        with patch("worker.deliver", side_effect=send):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.now += 1
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.air.tick()
+        return event
+
+    async def test_solo_followup_late_receipt_survives_a_cancelled_review(self):
+        event = await self.solo_review_during_delivery("received")
+        with patch("worker.deliver", return_value=("duplicate", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
+        row = self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (event["id"],)).fetchone()
+        self.assertEqual(row["receipt_id"], "received")
+
+    async def test_solo_followup_late_failure_keeps_backoff_across_a_cancelled_review(self):
+        event = await self.solo_review_during_delivery(None)
+        self.assertEqual(self.solo_script_wakes(), [])
+        self.now += 1
+        (retry, _), = self.solo_script_wakes()
+        self.assertEqual((retry["id"], retry["attempts"]), (event["id"], 1))
+        with patch("worker.deliver", return_value=("received", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        attempts = [call for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual([call.kwargs.get("retry") for call in attempts], [True])
+
+    async def test_solo_followup_checks_a_late_call_even_before_the_next_tick(self):
+        line = await self.solo_opening()
+        (event, payload), = self.solo_script_wakes()
+        for when in [line["started_at"] - 1, line["ends_at"]]:
+            self.assertFalse(self.air.return_ready(event, payload, when))
+            self.assertFalse(self.air.signal_current(event, payload, when))
+        self.air.stage_active_fn = lambda channel, now: channel == "main"
+        self.assertFalse(self.air.return_ready(event, payload, self.now))
+        self.air.stage_active_fn = None
+        self.assertFalse(self.air.signal_current(event, {**payload, "voice_segment_id": "wrong"}, self.now))
+        self.assertFalse(self.air.return_ready(event, {**payload, "channel": "cinema"}, self.now))
+        self.assertFalse(self.air.signal_current(event, {**payload, "shift_id": "expired"}, self.now))
+        self.assertFalse(self.air.signal_current(event, {**payload, "host": "host-b"}, self.now))
+
+    async def check_continuous_followup(self, *, steer):
+        self.now = _kst_ts(14, 59) + 57
+        line = await self.solo_opening(steer=steer, continuous=True)
+        (event, _), = self.solo_script_wakes()
+        self.now += 3.1
+        self.assertLess(self.now, line["ends_at"])
+        # The delivery loop wakes before the hourly row is created.
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        dest = [call.args[3] for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual(dest, ["return-host-a" if steer else "cue"])
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def test_solo_followup_continues_across_an_hour_on_the_presenter_return(self):
+        await self.check_continuous_followup(steer=True)
+
+    async def test_solo_followup_continues_across_an_hour_on_the_shared_cue(self):
+        await self.check_continuous_followup(steer=False)
+
+    async def test_solo_followup_once_per_voice_after_adding_a_dedicated_mic_at_restart(self):
+        line = await self.solo_opening(steer=False)
+        (event, payload), = self.solo_script_wakes()
+        self.assertIsNone(event["return_binding"])
+        self.assertTrue(self.air.signal_current(event, payload, self.now))
+        self.store.mark_signal_delivered(event["id"], "receipt", self.now)
+        self.now += 1
+        await self.air.tick()
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.steer_presenter()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        self.assertEqual(self.solo_script_wakes(), [])
+        self.assertEqual(self.store.db.execute(
+            "SELECT count(*) FROM signals WHERE json_extract(payload_json, '$.voice_segment_id')=? "
+            "AND kind=?", (line["id"], SignalKind.BREAK_DUE)).fetchone()[0], 1)
+
+    async def test_solo_followup_never_talks_over_a_guest(self):
+        await self.solo_opening(ask_guest="guest-c")
+        self.assertTrue(self.store.open_panel_asks(channel="main"))
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def solo_during_recording(self, *, steer, fail):
+        self.now = _kst_ts(14, 59) + 57
+        await self.solo_opening(steer=steer, continuous=fail)
+        (event, _), = self.solo_script_wakes()
+        original = self.voice.synthesize
+
+        async def render(*args, **kwargs):
+            self.now += 3.1  # The continuous show crosses the hour during recording.
+            with patch("worker.deliver", return_value=("duplicate", False)) as send:
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
+            self.assertTrue(self.store.signal_pending(event["id"]))
+            return (None, 0.0) if fail else await original(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", render):
+            await self.call("host-a", "radio_speak", channel="main", delivery="ad_lib", consent=True,
+                            text="양말을 찾아 침대 아래까지 들여다봤어요.", rejected=fail)
+        self.now += 1
+        with patch("worker.deliver", return_value=("received", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        sent = [call.args[4] for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual(sent, [event["id"]] if fail else [])
+        self.assertFalse(self.store.signal_pending(event["id"]))
+
+    async def test_solo_followup_waits_for_an_ad_lib_in_the_booth(self):
+        await self.solo_during_recording(steer=True, fail=False)
+
+    async def test_solo_followup_returns_if_the_ad_lib_fails(self):
+        await self.solo_during_recording(steer=False, fail=True)
+
+    async def test_solo_followup_yields_to_shift_closing(self):
+        self.now = _kst_ts(23, 59)
+        await self.solo_opening()
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def test_solo_followup_waits_for_a_new_listener_and_never_prepares_the_reply(self):
+        self.daily_rotation()
+        self.steer_presenter()
+        await self.air.tick()
+        ref = await self.draft(track_id=None, text="여러분의 아침은 어떤가요?")
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        (event, payload), = self.solo_script_wakes()
+        self.now += 1
+        req = self.store.add_listener_request(
+            channel="main", listener_name="Listener", query_text="첫차", note="야간 근무를 마쳤어요.", now=self.now)
+        self.assertFalse(self.air.signal_current(event, payload, self.now))
+        self.assertFalse(self.air.return_ready(event, payload, self.now))
+        reply = await self.draft(track_id=None, request_id=req["id"], text="마침 두 분 다 같은 버스를 타시겠네요.")
+        await self.review(EDITOR, **reply, decision="approve")
+        self.assertIsNotNone(await self.next_daily_item())
+        self.assertEqual(self.store.get_listener_request(req["id"])["status"], RequestStatus.REPLIED)
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def test_solo_followup_leaves_the_introduced_recording_next(self):
+        self.daily_rotation()
+        self.steer_presenter()
+        await self.air.tick()
+        ref = await self.draft()
+        result = await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], result["voice_segment_id"])
+        self.assertEqual(self.solo_script_wakes(), [])
+        self.assertFalse(self.store.standalone_voice(result["voice_segment_id"]))
+        song = await self.next_daily_item()
+        self.assertEqual(song["id"], result["track_segment_id"])
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def test_solo_followup_leaves_the_hosts_bulletin_to_the_newsroom(self):
+        key = self.wire_story()
+        self.steer_presenter()
+        ref = await self.call("host-a", "radio_newsroom", action="resolve", item_id=key,
+                              consent=True, air_now=True, verified_source=True, spoken_text="공연장 소식입니다.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=1, decision="approve")
+        await self.air.tick()
+        self.assertTrue(self.air.public_on_air("main")["playing"]["is_newsroom"])
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def test_solo_followup_rechecks_current_voice_before_delivery(self):
+        line = await self.solo_opening()
+        (event, payload), = self.solo_script_wakes()
+        self.now = line["ends_at"]
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
+        self.assertFalse(self.store.signal_pending(event["id"]))
+        self.assertFalse(self.air.receipt_current(event))
+
+    async def test_solo_followup_sends_only_on_the_presenters_original_return(self):
+        await self.solo_opening()
+        (event, payload), = self.solo_script_wakes()
+        self.air.wired_outputs.remove("return-host-a")
+        self.assertIsNone(self.air.return_ready(event, payload, self.now))
+        self.air.wired_outputs.add("return-host-a")
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        dest = [call.args[3] for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual(dest, ["return-host-a"])
+        self.assertFalse(self.store.signal_pending(event["id"]))
+
     async def test_review_retires_an_unsent_request_to_prepare_the_next_script(self):
         other = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
                                         artist="DJ", title="Autumn", seconds=181)
@@ -2453,7 +2709,14 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.now = track["ends_at"]
         await self.restart_filling(self.air.wired_outputs)
         self.assertEqual(self.store.current_segment("main")["id"], queued["voice_segment_id"])
-        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        # The old song's pre-break call is over. Only the new spoken
+        # segment may ask for preparation, without starting a relief clock.
+        self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
+        (_, payload), = self.solo_script_wakes()
+        self.assertEqual(payload["reason"], "prepare_script")
+        self.assertEqual(payload["voice_segment_id"], queued["voice_segment_id"])
+        self.assertNotIn("track_segment_id", payload)
+        self.assertNotIn("main", self.air._host_silent_since)
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
     async def test_dismissing_the_hosts_unheard_bulletin_preserves_the_pre_break_deadline(self):

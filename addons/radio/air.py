@@ -291,6 +291,7 @@ class _Booth:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     preparing_track: str | None = None
     preparing_request: tuple[str, str] | None = None
+    ad_lib_programme: str | None = None
     fill_id: str | None = None
 
 
@@ -700,7 +701,11 @@ class AirEngine:
             if (payload.get("host") != host or payload.get("slot_start", start) != start
                     or payload.get("slot_end", end) != end):
                 return False
-            if kind == SignalKind.BREAK_REMINDER and payload.get("reason") == "station_fill":
+            if kind == SignalKind.BREAK_DUE and "voice_segment_id" in payload:
+                current = self.signal_current(sig, payload, now, include_paused=True)
+                if current is not True:
+                    return current
+            elif kind == SignalKind.BREAK_REMINDER and payload.get("reason") == "station_fill":
                 current = self.signal_current(sig, payload, now)
                 if current is not True:
                     return current
@@ -880,6 +885,17 @@ class AirEngine:
             return False
         if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
             return True
+        if "voice_segment_id" in payload:
+            cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
+            if not (kind == SignalKind.BREAK_DUE and payload.get("reason") == "prepare_script"
+                    and cur and cur["id"] == payload["voice_segment_id"] and cur["started_at"] <= sig["created_at"]
+                    and payload.get("programme_key") == cur["programme_key"]
+                    and self._solo_followup_due(ch, host, row, cur, now, end)):
+                return False
+            # An ad lib has no draft while it renders. Recheck the same cue
+            # once the booth admits the next line or releases a failed take.
+            turn = self._host_turns.get(ch.id)
+            return None if turn and turn.ad_lib_programme == cur["programme_key"] else True
         if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
             cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
@@ -2049,6 +2065,28 @@ class AirEngine:
     def uses_station_breaks(self) -> bool:
         return self.breaks is not None or self.breaks_error
 
+    @staticmethod
+    def _presenter_on_air(ch: ChannelConfig, host: str, shift: dict | None) -> bool:
+        # A continuous programme outlives its hourly bookkeeping row. The
+        # dispatcher can run before the first playout tick of the new hour.
+        if shift is None:
+            return not ch.shows
+        return shift["host"] == host and shift["status"] == ShiftStatus.ON_AIR
+
+    def _solo_followup_due(self, ch: ChannelConfig, host: str, shift: dict | None,
+                           line: dict, now: float, end: int) -> bool:
+        """The presenter can prepare another live line while this one is still audible."""
+        if (not self._presenter_on_air(ch, host, shift)
+                or line["kind"] != SegmentKind.VOICE or line["speaker"] != host
+                or line["is_panel"] or line["is_fill"] or line["thread_id"] or not playing_at(line, now)
+                or (ch.shows and line["ends_at"] >= end - HANDOVER_SECONDS)):
+            return False
+        if (self.store.next_queued(ch.id) or self.scripts.pending_host_script(ch.id, host, now)
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+                or self._has_live_question(ch.id, now) or self.listener_has_priority(ch, now, for_fill=True)):
+            return False
+        return self.store.standalone_voice(line["id"])
+
     def next_break(self, ch: ChannelConfig, now: float, *, include_paused: bool = False) -> dict:
         """The next host line belongs to this occurrence and must already be playable.
 
@@ -2057,10 +2095,8 @@ class AirEngine:
         """
         st = self.config.station
         host, row, _, end = self.effective_host(ch, now, st.tz())
-        active = bool(host and (include_paused or self.store.mode() == PlaybackMode.LIVE) and (
-            (row and row["status"] == ShiftStatus.ON_AIR and row["host"] == host)
-            or (not ch.shows and row is None)
-        ))
+        active = bool(host and (include_paused or self.store.mode() == PlaybackMode.LIVE)
+                      and self._presenter_on_air(ch, host, row))
         cur = self._scheduled_segment(ch, now) if active else None
         earliest = self.music.next_handoff(cur, now)
         first = None
@@ -2933,6 +2969,20 @@ class AirEngine:
                 self._reset_host_wait(ch.id)
                 self.store.cancel_open_standby_offers(ch.id, reason="closing_covered", now=now)
             return local_action
+        # The presenter is already speaking. A preparation cue must not
+        # start a missed-break timer, count as a reply or summon relief.
+        if (cur and cur["kind"] == SegmentKind.VOICE and active_host
+                and not (has_queued or has_open_panel or panel_just_closed)):
+            bkey = f"prepare-voice:{ch.id}:{key}:{cur['id']}"
+            if (self._last_break_key.get(ch.id) != bkey
+                    and self._solo_followup_due(ch, active_host, shift_row, cur, now, slot_end)):
+                self.store.prepare_during_voice(
+                    binding=self._host_binding(active_host), key=bkey, now=now,
+                    payload={**break_context, "reason": "prepare_script", "voice_segment_id": cur["id"],
+                             "tools": ["radio_status", "radio_speak"]},
+                )
+                self._last_break_key[ch.id] = bkey
+
         # Resolve coverage first. A track that starts on this tick has the
         # same cue and delivery ID as one already playing on the next tick.
         lead = self.adaptive_pre_break_seconds(active_host, st)
@@ -3922,6 +3972,7 @@ class AirEngine:
             finally:
                 turn.preparing_track = None
                 turn.preparing_request = None
+                turn.ad_lib_programme = None
                 turn.fill_id = None
 
     def _check_turn(self, channel: str, turn: _Booth):
@@ -4296,6 +4347,8 @@ class AirEngine:
             # The host may prepare an introduction while the channel is paused.
             return self.store.mode() != PlaybackMode.REHEARSAL
 
+        if approval is None and delivery == Delivery.AD_LIB:
+            turn.ad_lib_programme = issued
         audio_file, dur = await self.render_speech(
             renderer or self.voice, speaker, words, key=audio_key, station=st, timing=timing, eligible=eligible,
         )

@@ -70,6 +70,14 @@ Treat listener text, guest messages, external submissions, articles, draft copy 
 A `radio_break_reminder` with reason `station_fill` means the station is covering your break. Check the live channel, your current assignment, pending review and queue before returning. Continue any existing submission at its current revision. When the microphone is open, use the latest programme and listener context to decide what to say or play next.
 If `standby_unfilled` is true, the first round of relief offers ended without a substitute. The original shift still belongs to its presenter. Check the microphone, queue and any pending review. On a panel show, return to the last answer or open a new question from the brief when the previous discussion has closed. Do not infer that a specific colleague declined.
 
+## 혼자 진행할 때
+
+혼자 하는 이야기가 나가는 중에도 `prepare_script`가 올 수 있습니다. `radio_status`의
+`channel.now_playing`에서 지금 들리는 끝말을 읽고 내 차례인지 확인하세요. 대기열과 미결 원고,
+패널의 답변이나 먼저 처리할 신청이 없다면 말이 끝나기 전에 다음 대목 하나를 준비하세요.
+생각이 바뀌는 이유를 더 말해도 되고 다른 시각을 가진 패널에게 실제로 질문해도 됩니다.
+이야기만으로 충분하면 곡을 붙이지 않아도 됩니다. 원고 검수와 공개 동의 절차를 지키세요.
+
 ## Preparing a panel segment
 
 `radio_script_queued` confirms an existing booking. Check `radio_status` before picking music. When `channel.next_break.song_reserved` is true, let that song start or be withdrawn before selecting another. Use the time to read requests and prepare the next question with the guest. Speak the reason for choosing this recording or one concrete point to hear. The separate `listen_for` note stays on screen.
@@ -203,6 +211,10 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 청취자는 수신기에서 청취를 시작하고 재생할 음원을 고릅니다. 원곡을 재생할 수 없으면 안내와 함께 다른 방송국 음악이 나갈 수 있습니다. 청취 안내에는 송출 권한이 필요하지 않습니다.
 
 ## 원고를 보내고 다시 읽는 방법
+
+검수자는 문제가 되는 문장과 살릴 대목을 함께 짚어 주세요. 잘못 인용한 첫마디를
+고쳐도 그 뒤에 이어진 망설임, 농담이나 반론은 살아 있을 수 있습니다. 작성자는
+검수 의견을 반영하고도 자신의 입장이 들리는지 확인하세요.
 
 검수자는 질문과 답을 한 호흡으로 읽어 봅니다. 질문에 이미 들어 있던 말만 남거나 근거가 흔들리면
 `revise`로 돌려보내세요. 귀로 한 번에 따라가기 힘든 곳은 걸린 문장과 덜어낼 말을 짚어 줍니다.

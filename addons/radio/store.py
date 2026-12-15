@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS track_intros (
     track_segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
 );
+CREATE INDEX IF NOT EXISTS idx_track_intros_voice ON track_intros(intro_segment_id);
 
 CREATE TABLE IF NOT EXISTS station_plays (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
@@ -4810,6 +4811,14 @@ class RadioStore:
                LIMIT 1""", (segment_id,),
         ).fetchone() is not None
 
+    def standalone_voice(self, segment_id: str) -> bool:
+        """Exclude paired introductions and replies even after their original duty ends."""
+        return self.segment_role(segment_id) is None and self.db.execute(
+            """SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM track_intros WHERE intro_segment_id=?1)
+               AND NOT EXISTS (SELECT 1 FROM listener_requests WHERE reply_segment_id=?1)
+               AND NOT EXISTS (SELECT 1 FROM panel_asks WHERE ask_segment_id=?1)""", (segment_id,),
+        ).fetchone() is not None
+
     def segment_role(self, segment_id: str) -> str | None:
         if not isinstance(segment_id, str) or not segment_id:
             return None
@@ -4829,6 +4838,19 @@ class RadioStore:
     @staticmethod
     def _signal_id(binding: str, kind: SignalKind, dedup_key: str) -> str:
         return identity("radio-sig-v2", binding, kind.value, dedup_key)
+
+    def prepare_during_voice(self, binding: str, payload: dict, key: str, now: float):
+        """A reinstall may swap the shared cue and a dedicated microphone mid-sentence."""
+        kind = SignalKind.BREAK_DUE
+        other = binding_id("mic", payload["host"]) if binding == "cue" else "cue"
+        with self.transaction():
+            if self.db.execute("SELECT 1 FROM signals WHERE id=?",
+                               (self._signal_id(other, kind, key),)).fetchone():
+                return
+            self.enqueue_signal(
+                binding=binding, kind=kind, payload=payload, dedup_key=key,
+                coalesce_key=f"break:{payload['channel']}:{payload['host']}", now=now,
+            )
 
     def prepare_incoming_shift(self, payload: dict, now: float):
         # A cover can release the slot between ticks. Consult the actual
@@ -4934,6 +4956,15 @@ class RadioStore:
                                 dedup_key=f"ask:{payload['ask_id']}", now=now)
         return True
 
+    # These calls can resume after a script review. Match the original
+    # payload both when accepting late results and when restoring a retry.
+    _RESUMABLE_BREAK_SQL = f"""(
+        json_extract(signals.payload_json,'$.reason')='station_fill'
+        OR (signals.kind='{SignalKind.BREAK_DUE.value}'
+            AND json_extract(signals.payload_json,'$.reason')='prepare_script'
+            AND json_type(signals.payload_json,'$.voice_segment_id')='text')
+    )"""
+
     def enqueue_signal(
         self,
         *,
@@ -4974,13 +5005,13 @@ class RadioStore:
             private_ask = kind == SignalKind.PANEL_ASK and binding != "cue"
             live_base = 0 if private_ask and not payload.get("prepare") else None
             cur = self.db.execute(
-                """
+                f"""
                 INSERT INTO signals(
                     id, binding, kind, priority, coalesce_key, payload_json,
                     created_at, attempts, next_attempt_at, reserved, live_retry_base
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET terminal_error=NULL,
-                    next_attempt_at=CASE WHEN json_extract(signals.payload_json,'$.reason')='station_fill'
+                    next_attempt_at=CASE WHEN {self._RESUMABLE_BREAK_SQL}
                         THEN max(signals.next_attempt_at,excluded.next_attempt_at)
                         ELSE excluded.next_attempt_at END
                 WHERE delivered_at IS NULL AND terminal_error=?
@@ -5249,14 +5280,14 @@ class RadioStore:
             return SignalKind.BREAK_REMINDER, notice["binding"]
         return None
 
-    # Suspending an unanswered fill during review does not recall a request
+    # Suspending a fill or solo cue during review does not recall a request
     # already on the wire. Only that delivery can settle its own ID. A
     # withdrawn review invitation or guest request remains closed. Settle
     # a superseded preparation only if its original outcome is definitive.
-    _SETTLE_SIGNAL = """
+    _SETTLE_SIGNAL = f"""
         WHERE id=? AND delivered_at IS NULL AND (terminal_error IS NULL OR (
             terminal_error='primary_returned' AND kind IN (?, ?)
-            AND json_extract(payload_json,'$.reason')='station_fill')
+            AND {_RESUMABLE_BREAK_SQL})
             OR (terminal_error='superseded' AND kind=?))
     """
 

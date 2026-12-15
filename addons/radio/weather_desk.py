@@ -44,9 +44,11 @@ class Edition:
         # takes a listener's coordinates or invokes a synthesizer on demand.
         urls = {}
         variants = {}
+        prefix = hashlib.sha256(audio.prefix)
         for city, (_, suffix) in audio.endings.items():
-            digest = hashlib.sha256(audio.prefix + suffix).hexdigest()
-            name = f"weather-{digest}.mp3"
+            voice = prefix.copy()
+            voice.update(suffix)
+            name = f"weather-{voice.hexdigest()}.mp3"
             urls[city] = "/voice/" + name
             variants[name] = suffix
         return cls(report, audio, urls, variants)
@@ -76,7 +78,9 @@ class WeatherDesk:
         self.home: Path | None = None
         self.channels = frozenset()
         self.latest: Edition | None = None
-        self.previous: Edition | None = None
+        # Adjacent observation hours overlap. A national-only cut can
+        # already be playing on another channel when the closing arrives.
+        self.cuts: dict[str, Edition] = {}
         self.next_check = 0.0
 
     def configure(self, channels: frozenset[str]):
@@ -84,7 +88,8 @@ class WeatherDesk:
             self.channels = channels
             self.next_check = 0.0
             if not channels:
-                self.latest = self.previous = None
+                self.latest = None
+                self.cuts.clear()
 
     def _reconcile(self):
         if self.home is not None:
@@ -104,10 +109,9 @@ class WeatherDesk:
     def playing(self, segment: dict, now: float) -> Edition | None:
         if segment["channel"] not in self.channels:
             return None
-        for edition in (self.latest, self.previous):
-            if (edition and segment.get("audio_file") == edition.audio.clip.filename
-                    and edition.current(now)):
-                return edition
+        edition = self.cuts.get(segment.get("audio_file"))
+        if edition and edition.current(now):
+            return edition
         return None
 
     def fill(self, store, channel: str, now: float, remaining: float | None):
@@ -130,11 +134,9 @@ class WeatherDesk:
             return None
         return clip
 
-    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=prepare):
+    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None):
         self.home = home
         now = air.clock()
-        if self.previous and not self.previous.current(now):
-            self.previous = None
         self._reconcile()
         if now < self.next_check or not self.channels or air.store.mode() != PlaybackMode.LIVE:
             return
@@ -152,17 +154,40 @@ class WeatherDesk:
         def eligible():
             self._reconcile()
             return (report.observed <= air.clock() < report.expires and air.store.mode() == PlaybackMode.LIVE
-                    and self.channels == requested)
+                    and not self.channels.isdisjoint(requested) and air.breaks and not air.breaks.suspended
+                    and (self.latest is None or self.latest.report.observed <= report.observed))
+
+        def publish(audio):
+            if not audio or not eligible():
+                return
+            # More endings never advance the station clock or displace the
+            # previous hour's still-playing voice. Keep each published set
+            # immutable for receivers which already started the segment.
+            same = (self.latest and self.latest.report.observed == report.observed
+                    and self.latest.audio.clip.filename == audio.clip.filename)
+            if same and self.latest.audio.endings.keys() >= audio.endings.keys():
+                return
+            # Retire cuts by the new observation, independent of wall-clock
+            # jumps between fetches. A 75-minute validity period spans at most
+            # two hourly editions. Reads still check the actual time.
+            self.cuts = {name: cut for name, cut in self.cuts.items()
+                         if report.observed < cut.report.expires}
+            self.latest = Edition.build(report, audio)
+            self.cuts[audio.clip.filename] = self.latest
+            self.next_check = report.observed + 3600
+            for channel in self.channels:
+                if same:
+                    air.notify_change(channel, "weather")
+                else:
+                    air.report_ready(channel, "weather")
 
         if not eligible():
             return
-        audio = await render(air.voice, report, eligible)
-        if not eligible() or not audio:
-            return
-        self.previous, self.latest = self.latest, Edition.build(report, audio)
-        self.next_check = report.observed + 3600
-        for channel in self.channels:
-            air.report_ready(channel, "weather")
+        if render is None:
+            audio = await prepare(air.voice, report, eligible, publish=publish)
+        else:
+            audio = await render(air.voice, report, eligible)
+        publish(audio)
 
 
 async def weather_loop(air, home):

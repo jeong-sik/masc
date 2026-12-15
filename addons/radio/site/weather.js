@@ -121,6 +121,17 @@
   function configure(report) {
     const next = report && JSON.stringify(report);
     if (report && data && next === revision) return;
+    // A regional recording can finish while the permission prompt is open.
+    // The coordinates and station list still belong to the same observation.
+    if (data && report?.observed_at && data.observed_at === report.observed_at &&
+        report.expires_at === data.expires_at && report.expires_at * 1000 > Date.now() &&
+        data.readings.length === report.readings.length &&
+        data.readings.every((r, i) => r.id === report.readings[i].id)) {
+      revision = next;
+      data = report;
+      display(status.textContent);
+      return;
+    }
     revision = next;
     clearTimeout(expires);
     version += 1;
@@ -149,7 +160,8 @@
     }
     // Changing a preference does not restart the sentence already in progress.
     if (!selectedAtStart || selectedAtStart.id !== item.id || selectedAtStart.channel !== item.channel) {
-      selectedAtStart = { id: item.id, channel: item.channel, code: chosen };
+      const code = item.weather.endings?.[chosen] ? chosen : "";
+      selectedAtStart = { id: item.id, channel: item.channel, code };
     }
     if (national.has(item)) return;
     const city = item.weather.endings?.[selectedAtStart.code];

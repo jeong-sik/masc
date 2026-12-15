@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
+from itertools import zip_longest
 import json
 import logging
 from pathlib import Path
@@ -16,7 +17,7 @@ from models import read_private_file
 from spot_mix import probe_audio_duration
 from station_breaks import StationClip, Rotation
 from voice import MAX_MP3_BYTES, _atomic_write_mp3
-from weather_kma import Report, clock_word
+from weather_kma import AREAS, Report, clock_word
 
 LOG = logging.getLogger("radio.weather")
 
@@ -42,10 +43,27 @@ def _encode(ffmpeg: str, source: bytes) -> bytes:
     return result.stdout
 
 
-async def _endings(voice, report: Report):
+def _jobs(report: Report):
+    # Visit one station per area before returning for another. Rotate the
+    # remaining observations each hour without knowing listeners' locations.
+    regions = [[n for n in area if n in report.readings] for area in AREAS]
+    lead = [n for group in zip_longest(*regions) for n in group if n is not None]
+    others = sorted(set(report.readings) - set(lead))
+    start = report.observed // 3600 % len(others) if others else 0
+    order = lead + others[start:] + others[:start]
+    return {0: report.closing(), **{n: report.readings[n].local() for n in order}}
+
+
+async def _endings(voice, report: Report, eligible, progress):
     if not voice.voice_python or not voice.voice_model_dir:
         return b"", {}
-    jobs = {0: report.closing(), **{k: r.local() for k, r in report.readings.items()}}
+    jobs = _jobs(report)
+    # Do not hold up the next hourly source check for a local recording.
+    budget = report.observed + 3600 - time.time()
+    if budget <= 0:
+        return b"", {}
+    due = time.monotonic() + budget
+    first = min(due, time.monotonic() + 60)
     with tempfile.TemporaryDirectory() as temp:
         # Run the model once for the whole edition. No user activity can
         # start additional speech synthesis. Don't lose completed cities
@@ -53,12 +71,36 @@ async def _endings(voice, report: Report):
         child = await asyncio.create_subprocess_exec(
             voice.voice_python, "-B", str(Path(__file__).with_name("weather_voice.py")),
             "--model", str(voice.voice_model_dir), "--ffmpeg", voice.ffmpeg, "--output", temp,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:
-            budget = min(15 * 60, max(0, report.expires - time.time() - 60))
-            await asyncio.wait_for(child.communicate(json.dumps(jobs).encode()), budget)
+            child.stdin.write(json.dumps(jobs).encode())
+            child.stdin.close()
+            # Start national playout once the first group is ready, or
+            # after a minute even when the local engine is still loading.
+            updates = 0
+            while eligible() and time.monotonic() < due:
+                try:
+                    # Recheck withdrawal even if the model stops making progress.
+                    left = (first or due) - time.monotonic()
+                    line = await asyncio.wait_for(child.stdout.readline(), min(15, left))
+                except TimeoutError:
+                    if first is None or time.monotonic() < first:
+                        continue
+                else:
+                    if not line:
+                        break
+                    if line.strip() != b"0":
+                        updates += 1
+                    if updates < len(AREAS) and (not first or time.monotonic() < first):
+                        continue
+                await progress(Path(temp), jobs)
+                first = None
+                updates = 0
+            if not eligible():
+                return b"", {}
+            await asyncio.wait_for(child.wait(), min(15, due - time.monotonic()))
             if child.returncode:
                 LOG.warning("Local weather synthesis exited early (%s)", child.returncode)
         except TimeoutError:
@@ -104,17 +146,41 @@ def _voices(voice, report: Report, national: str, closing: bytes, endings: dict)
     return ObservationAudio(clip, lead, prefix, endings)
 
 
-async def prepare(voice, report: Report, eligible):
+async def prepare(voice, report: Report, eligible, *, publish=None):
     filename, _ = await voice.synthesize(
         "station", report.national(), language="ko", key=f"kma-{report.observed}", eligible=eligible,
     )
     if not filename or not eligible():
         return None
+    primary = None
+    has_closing = False
+
+    async def edition(closing, endings):
+        nonlocal primary, has_closing
+        # Reuse the exact mastered audio and duration as new cities arrive.
+        if primary is None or (closing and not has_closing):
+            primary = await asyncio.to_thread(_voices, voice, report, filename, closing, endings)
+            has_closing = bool(closing)
+        return replace(primary, endings=endings)
+
+    async def progress(root, jobs):
+        if publish is None or not eligible():
+            return
+        try:
+            closing, endings = await asyncio.to_thread(_read_closings, root, jobs)
+        except (OSError, ValueError):
+            if primary is not None:
+                return
+            closing, endings = b"", {}
+        audio = await edition(closing, endings)
+        if eligible():
+            publish(audio)
+
     try:
-        closing, endings = await _endings(voice, report)
+        closing, endings = await _endings(voice, report, eligible, progress)
     except (ValueError, OSError, subprocess.SubprocessError):
         LOG.warning("Regional weather voices unavailable. Keeping the national report.")
         closing, endings = b"", {}
     if not eligible():
         return None
-    return await asyncio.to_thread(_voices, voice, report, filename, closing, endings)
+    return await edition(closing, endings)

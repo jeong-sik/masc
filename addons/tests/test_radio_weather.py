@@ -1,12 +1,15 @@
 """A station clocks the weather once, even if nobody opens the player."""
+import asyncio
+from dataclasses import replace
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
@@ -17,6 +20,7 @@ from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from voice_buffer import VoiceBuffer
+import weather_audio
 from weather_audio import ObservationAudio
 from weather_desk import enabled_channels
 from weather_kma import KST, VALID_FOR, parse_observations, temperature
@@ -130,6 +134,194 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
 
     async def update(self):
         await self.desk.refresh(self.air, self.home, fetch=self.fetch, render=self.render)
+
+    async def test_national_report_can_air_before_the_last_local_recording(self):
+        ready = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def phased(voice, report, eligible, *, publish):
+            audio = self.make_voice(voice, report, eligible)
+            publish(audio)
+            ready.set()
+            await finish.wait()
+            return replace(audio, endings={**audio.endings, "159": (report.readings[159].local(), b"seaside")})
+
+        with patch("weather_desk.prepare", phased):
+            task = asyncio.create_task(self.desk.refresh(self.air, self.home, fetch=self.fetch))
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=3)
+                await self.air.tick()
+                first = self.air.public_on_air("main")["playing"]
+                self.assertIn("108", first["weather"]["endings"])
+                self.assertNotIn("159", first["weather"]["endings"])
+            finally:
+                finish.set()
+                await task
+        second = self.air.public_on_air("main")["playing"]
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(first["ends_at"], second["ends_at"])
+        self.assertIn("159", second["weather"]["endings"])
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+
+    async def test_a_change_to_a_second_channel_keeps_preparing_the_first(self):
+        for before, after in [(["main"], ["main", "cinema"]), (["main", "cinema"], ["main"])]:
+            with self.subTest(after=after):
+                self.desk.configure(frozenset())
+                settings = self.home / "weather.json"
+                settings.write_text(json.dumps({"version": 1, "channels": before}))
+
+                async def phased(voice, report, eligible, *, publish):
+                    audio = self.make_voice(voice, report, eligible)
+                    publish(audio)
+                    settings.write_text(json.dumps({"version": 1, "channels": after}))
+                    if eligible():
+                        return replace(audio, endings={**audio.endings, "159": (report.readings[159].local(), b"seaside")})
+                    return None
+
+                with patch("weather_desk.prepare", phased):
+                    await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+                    self.now += 15
+                    await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+                self.assertEqual(self.desk.channels, frozenset(after))
+                readings = self.desk.catalog("main", self.now)["readings"]
+                self.assertEqual({r["id"] for r in readings if r["audio"]}, {108, 159})
+                if "cinema" not in after:
+                    self.assertIsNone(self.desk.catalog("cinema", self.now))
+
+    async def test_slow_closing_keeps_both_earlier_audio_cuts_until_they_expire(self):
+        await self.update()
+        self.now = AT + 3658
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.fetch.return_value = table(15)
+        self.now += 2
+        short = {"channel": "main", "audio_file": "weather-national.mp3"}
+
+        async def stalled(voice, report, eligible, *, publish):
+            audio = self.make_voice(voice, report, eligible)
+            first = replace(audio.clip, filename=short["audio_file"], duration=13)
+            publish(replace(audio, clip=first, endings={}))
+            self.now += 8
+            return audio
+
+        with patch("weather_desk.prepare", stalled):
+            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        still = self.air.public_on_air("main")["playing"]
+        self.assertEqual(still["id"], current["id"])
+        self.assertEqual(still["weather"], current["weather"])
+        self.assertEqual(self.desk.playing(short, self.now).on_air()["endings"], {})
+        self.assertEqual(self.desk.catalog("main", self.now)["observed_at"], AT + 3600)
+        before = self.now
+        self.now = AT + VALID_FOR
+        await self.update()
+        self.now = before
+        self.assertEqual(self.air.public_on_air("main")["playing"]["weather"], current["weather"])
+        self.assertIsNone(self.desk.playing(short, AT + 3600 + VALID_FOR))
+        self.desk.configure(frozenset())
+        self.desk.configure(frozenset({"main"}))
+        self.assertIsNone(self.desk.playing(short, self.now))
+
+    async def test_clock_correction_hides_unobserved_cuts_without_forgetting_their_audio(self):
+        self.now = AT + 20
+        await self.update()
+        self.now = AT - 1
+        await self.update()
+        self.assertFalse(self.desk.catalog("main", self.now)["readings"])
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now = AT + 1
+        await self.update()
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertEqual(current["weather"]["endings"]["108"]["audio_url"], self.desk.latest.alternatives["108"])
+
+    async def test_clock_returns_from_expiry_without_a_replacement_edition(self):
+        await self.update()
+        self.now = AT + VALID_FOR
+        self.fetch.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            await self.update()
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now = AT + 1
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertEqual(current["weather"]["observed_at"], AT)
+
+    async def test_disabled_weather_cannot_reappear_when_a_late_region_finishes(self):
+        async def withdrawn(voice, report, eligible, *, publish):
+            audio = self.make_voice(voice, report, eligible)
+            publish(audio)
+            self.assertIsNotNone(self.desk.catalog("main", self.now))
+            (self.home / "weather.json").unlink()
+            publish(audio)
+            return audio
+
+        with patch("weather_desk.prepare", withdrawn):
+            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        self.assertIsNone(self.desk.catalog("main", self.now))
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+
+    async def test_local_recordings_publish_in_batches_without_mastering_the_intro_again(self):
+        report = parse_observations(table(), AT)
+        voice = Mock(synthesize=AsyncMock(return_value=("intro.mp3", 10)))
+        primary = self.make_voice(None, report, lambda: True)
+        child = Mock(returncode=0, wait=AsyncMock())
+        pages = []
+
+        async def spawn(*args, **kwargs):
+            folder = Path(args[-1])
+            jobs = iter(weather_audio._jobs(report))
+
+            async def next_line():
+                code = next(jobs, None)
+                if code is None:
+                    return b""
+                if code == 101:
+                    self.assertEqual(len(pages), 1)
+                    self.assertIn("108", pages[0].endings)
+                    self.assertNotIn("101", pages[0].endings)
+                (folder / f"{code}.mp3").write_bytes(bytes(86831))
+                return f"{code}\n".encode()
+            child.stdout.readline = next_line
+            return child
+
+        with (patch("weather_audio.asyncio.create_subprocess_exec", spawn),
+              patch("weather_audio._voices", return_value=primary) as master,
+              patch("weather_audio.time", wraps=time) as timer):
+            timer.time.return_value = AT + 20
+            final = await weather_audio.prepare(voice, report, lambda: True, publish=pages.append)
+        master.assert_called_once()
+        voice.synthesize.assert_awaited_once()
+        self.assertEqual(set(final.endings), set(map(str, report.readings)))
+        self.assertNotIn("101", pages[0].endings)
+        self.assertEqual(pages[0].clip, final.clip)
+
+    async def test_late_or_withdrawn_reading_never_starts_another_batch(self):
+        report = parse_observations(table(), AT)
+        voice = Mock(synthesize=AsyncMock(return_value=("intro.mp3", 10)))
+        child = Mock(returncode=None, wait=AsyncMock())
+        started = asyncio.Event()
+
+        async def waiting():
+            started.set()
+            await asyncio.Event().wait()
+
+        child.stdout.readline = waiting
+        with (patch("weather_audio.asyncio.create_subprocess_exec", return_value=child) as spawn,
+              patch("weather_audio.time", wraps=time) as timer):
+            timer.time.return_value = AT + 3601
+            closing = await weather_audio._endings(voice, report, lambda: True, AsyncMock())
+            self.assertEqual(closing, (b"", {}))
+            spawn.assert_not_awaited()
+            timer.time.return_value = AT + 20
+            task = asyncio.create_task(weather_audio.prepare(voice, report, lambda: True))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        child.kill.assert_called_once()
+        child.wait.assert_awaited_once()
 
     async def test_no_external_calls_without_opt_in_or_live_playout(self):
         self.db.set_mode(PlaybackMode.REHEARSAL, now=self.now)

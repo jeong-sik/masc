@@ -943,7 +943,10 @@ audio URL can identify the selected weather station to the server.
 
 The station voice reads the national observations. With the configured
 offline Supertonic model and FFmpeg, the station prepares alternate endings
-on one clock. A listener can hear a local observation after the national
+on one clock. It starts with one observation from each region and publishes
+more as they finish. After a minute of local processing, the national voice
+can enter rotation even if the first group is incomplete. Processing stops
+at the next observation hour. A listener can hear a local observation after the national
 report. The shared ending airs when a location is missing or its audio is
 unavailable. A change during a report applies to the following report.
 

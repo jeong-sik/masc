@@ -91,6 +91,22 @@ test("one user action finds the closest reported station and stores only its cod
   assert.equal(page.values.size, 0);
 });
 
+test("a newly rendered local ending never restarts a national bulletin", () => {
+  const page = listener("159");
+  const first = page.air(7, snap => { delete snap.playing.weather.endings["159"]; });
+  assert.equal(first.audio_url, url(0));
+  assert.equal(page.air(7).audio_url, url(0));
+  assert.equal(page.air(8).audio_url, url(159));
+});
+
+test("more local voices for the same observations keep an ongoing location lookup", () => {
+  const page = listener();
+  page.locate();
+  page.configure({ ...catalog, readings: cities.map(city => ({ ...city, audio: true })) });
+  page.requests[0].ok({ coords: { latitude: 35.11, longitude: 129.02 } });
+  assert.equal(page.air(8).audio_url, url(159));
+});
+
 test("manual choice and channel switch cancel late GPS answers", () => {
   const page = listener();
   page.locate();

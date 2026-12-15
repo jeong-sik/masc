@@ -41,7 +41,7 @@ let with_temp_base f =
          (Unix.getpid ())
          (Random.bits ()))
   in
-  with_env Env_config_core.base_path_env_key base_path f
+  Masc_test_deps.with_workspace base_path f
 ;;
 
 let with_temp_toml content f =
@@ -559,7 +559,7 @@ let test_start_without_transport_publishes_configured_policy () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "all";
   with_config_root base_path @@ fun () ->
-  with_env Env_config_core.base_path_env_key base_path @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
@@ -598,7 +598,7 @@ let test_start_without_token_preserves_policy_error () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "mention_ony";
   with_config_root base_path @@ fun () ->
-  with_env Env_config_core.base_path_env_key base_path @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
   let previous_connector = Env_config_slack.connector_state () in
@@ -665,7 +665,7 @@ let test_user_only_round_trips_through_the_param () =
    clearing an override must expose the configured policy again. *)
 let test_status_follows_param_set_clear_and_failed_audit () =
   with_temp_dir @@ fun base_path ->
-  with_env Env_config_core.base_path_env_key base_path (fun () ->
+  Masc_test_deps.with_workspace base_path (fun () ->
     with_clean_override (fun () ->
       Connector_trigger_params.set_slack_configured Gw.Mention_or_thread;
       let key = Runtime_params.key Connector_trigger_params.slack in
@@ -1042,7 +1042,7 @@ let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
 let test_stdio_discovery_settles_without_a_socket () =
   with_temp_dir @@ fun base_path ->
   with_config_root base_path @@ fun () ->
-  with_env Env_config_core.base_path_env_key base_path @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->
   let previous = Env_config_slack.connector_state () in

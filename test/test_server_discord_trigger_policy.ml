@@ -283,7 +283,7 @@ let discord_message ~message_id =
 
 let test_durable_accept_precedes_delivery_handoff () =
   with_temp_dir @@ fun base_dir ->
-  with_env Env_config_core.base_path_env_key base_dir @@ fun () ->
+  Masc_test_deps.with_workspace base_dir @@ fun () ->
   with_env "MASC_DISCORD_BINDING_STORE_PATH"
     (Filename.concat base_dir "bindings.json")
   @@ fun () ->
@@ -440,7 +440,7 @@ let with_bound_luna ?thread_id ?rows f =
   write_file
     (Filename.concat keeper_dir (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata))
     (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
-  with_env Env_config_core.base_path_env_key base_dir @@ fun () ->
+  Masc_test_deps.with_workspace base_dir @@ fun () ->
   with_env "MASC_DISCORD_BINDING_STORE_PATH"
     (Filename.concat base_dir "bindings.json")
   @@ fun () ->
@@ -1281,7 +1281,7 @@ let test_start_without_token_publishes_configured_policy () =
   write_file (Filename.concat base_path "runtime.toml")
     "[discord]\ntrigger_policy = \"all\"\n";
   with_config_root base_path @@ fun () ->
-  with_env Env_config_core.base_path_env_key base_path @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
   Fun.protect
@@ -1348,7 +1348,7 @@ let test_user_only_round_trips_through_the_param () =
    clearing an override must expose the configured policy again. *)
 let test_status_follows_param_set_clear_and_failed_audit () =
   with_temp_dir @@ fun base_path ->
-  with_env Env_config_core.base_path_env_key base_path (fun () ->
+  Masc_test_deps.with_workspace base_path (fun () ->
     with_clean_override (fun () ->
       Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
       let key = Runtime_params.key Connector_trigger_params.discord in

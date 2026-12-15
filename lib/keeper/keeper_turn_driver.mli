@@ -773,10 +773,12 @@ val can_run_fork : keeper_name:string -> runtime_id:string -> bool
 
 val run_fork :
   workspace:Keeper_isolated_walk.resolved_walk_base ->
+  recheck:(unit -> (unit, string) result) ->
   owner:string -> runtime_id:string -> system_prompt:string -> goal:string ->
   (named_run_result, Agent_core.Error.t) result
 (** A fresh session under the disposable name derived from [workspace].
-    The caller supplies no agent, tool surface, history or continuation. *)
+    The caller supplies no agent, tool surface, history or continuation.
+    Recheck authority on every candidate before entering the client. *)
 
 module For_testing : sig
   val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool

@@ -80,7 +80,7 @@ type live =
   ; observing : (string * string, unit) Hashtbl.t
   ; capturing : (station, unit) Hashtbl.t
   ; querying : (station, unit) Hashtbl.t
-  ; prepared : (string, Store.row * (Store.row -> plan)) Hashtbl.t
+  ; prepared : (string, int * Store.row * (Store.row -> plan)) Hashtbl.t
   ; deferred : (string, int) Hashtbl.t
   }
 
@@ -88,9 +88,8 @@ let deferred t live (r : Store.row) =
   Hashtbl.find_opt live.deferred r.id = Some (Atomic.get t.generation)
 ;;
 
-let defer t live generation (r : Store.row) =
-  Hashtbl.replace live.deferred r.id generation;
-  generation <> Atomic.get t.generation
+let defer live generation (r : Store.row) =
+  Hashtbl.replace live.deferred r.id generation
 ;;
 
 (* Only this supervisor launches children. Mark a key before launch and
@@ -104,6 +103,18 @@ let reservation table =
         (Hashtbl.mem seen key) (Hashtbl.mem table key) in
     if available then Hashtbl.add seen key ();
     available
+;;
+
+(* Each read stage gets capacity for one candidate per slot plus one
+   lookahead. A single slow installation cannot monopolize the reads
+   of a one-slot Keeper. A station still has at most one read per stage. *)
+let read_reservation ~keeper ~owner table =
+  let reserve = reservation table in
+  let active = ref (Hashtbl.fold (fun key _ count ->
+      if String.equal keeper (owner key) then count + 1 else count) table 0) in
+  fun ~slots key ->
+    if !active > slots || not (reserve key) then false
+    else (incr active; true)
 ;;
 
 let report t ?keeper detail =
@@ -183,7 +194,11 @@ let deliver t (r : Store.row) =
       | exception exn -> Error (Printexc.to_string exn)
     in
     (match result with
-     | Ok proof when String.equal receipt proof -> finish t r (Acknowledge proof)
+     | Ok proof when String.equal receipt proof ->
+       let now = t.hooks.now () in
+       (match t.hooks.io.run (fun () -> Store.accept_receipt t.store ~now r proof) with
+        | Ok _ -> true
+        | Error error -> write_error t r error)
      | Ok _ | Error _ ->
        let detail = match result with
          | Ok _ -> Store.describe Receipt_mismatch
@@ -222,10 +237,12 @@ let fill t ~sw live ~keeper ~trace ~slots ~blocked candidates =
       Store.claim_pass t.store ~keeper ~trace ~slots ~now ~blocked ~prepared) with
   | Error error -> report t ~keeper (Store.describe error)
   | Ok claimed ->
+    (* A preflight is single use. A ready question displaced by an
+       earlier ticket must be re-read when there is room. *)
+    List.iter (fun (r : Store.row) -> Hashtbl.remove live.prepared r.id) prepared;
     List.iter (fun (r : Store.row) ->
       let run = Hashtbl.find jobs r.id in
       let stopped, stop = Eio.Promise.create () in
-      Hashtbl.remove live.prepared r.id;
       launch t ~sw ~keeper live.writers r.id (r,stop) (fun () -> compute t run r stopped))
       claimed
 ;;
@@ -238,7 +255,7 @@ let read_question t ~sw live ~reserve ~installation (r : Store.row) =
       let generation = Atomic.get t.generation in
       if not (current t r) then false
       else match t.hooks.capture r with
-        | Not_available -> defer t live generation r
+        | Not_available -> defer live generation r; true
         | Refusal reason -> finish t r (Refused reason)
         | Question (invitation,context) ->
           if current t r then finish t r (Capture (invitation,context))
@@ -256,9 +273,14 @@ let preflight t ~sw live ~reserve ~installation (r : Store.row) =
       let generation = Atomic.get t.generation in
       if not (current t r) then false
       else match t.hooks.panel r with
-        | Wait_for_station -> defer t live generation r
+        | Wait_for_station ->
+          (* This conversation is known. Revisit the installation for
+             another conversation while the deferred one stays asleep. *)
+          defer live generation r;
+          true
         | Prepared run ->
-          Hashtbl.replace live.prepared r.id (r,run);
+          if generation = Atomic.get t.generation then
+            Hashtbl.replace live.prepared r.id (generation,r,run);
           true)
 ;;
 
@@ -272,7 +294,7 @@ let inspect_hold t ~sw live ~reserve ~installation (r : Store.row) =
       else (
         (* Check each old destination once per readiness generation. The
            next scan can inspect another key on that station. *)
-        ignore (defer t live generation r : bool);
+        defer live generation r;
         true))
 ;;
 
@@ -290,8 +312,11 @@ let reconcile t live ~absent (r : Store.row) =
 ;;
 
 let discover_keeper t ~sw live ~present keeper =
-  let can_capture = reservation live.capturing and can_deliver = reservation live.delivering in
-  let can_read = reservation live.querying and can_observe = reservation live.observing in
+  let station (k,_,_) = k in
+  let can_deliver = reservation live.delivering in
+  let capture = read_reservation ~keeper ~owner:station live.capturing in
+  let query = read_reservation ~keeper ~owner:station live.querying in
+  let observe = read_reservation ~keeper ~owner:fst live.observing in
   let starting = Hashtbl.copy live.writers in
   let absent id = Keeper_fork_laws.may_launch
       (Hashtbl.mem starting id) (Hashtbl.mem live.writers id) in
@@ -327,8 +352,8 @@ let discover_keeper t ~sw live ~present keeper =
         if Store.held r || Keeper_fork_laws.occupied r.phase || not (absent r.id) then
           blocked := Keeper_fork.resource r.input :: !blocked;
         match r.input.source with
-        | Panel p when Store.held r && (Option.is_some r.joined || not (visible r)) ->
-          inspect_hold t ~sw live ~reserve:can_observe ~installation:p.installation r
+        | Panel p when Store.held r ->
+          inspect_hold t ~sw live ~reserve:(observe ~slots) ~installation:p.installation r
         | Panel _ | Panel_delivery _ | Thought _ -> ()) rows;
       let candidates = ref [] and prepared = ref 0 in
       let consider (r : Store.row) =
@@ -340,22 +365,23 @@ let discover_keeper t ~sw live ~present keeper =
           | Thought _ -> candidates := (r,t.hooks.prepare) :: !candidates
           | Panel p ->
             (match Hashtbl.find_opt live.prepared r.id with
-             | Some (prior,run) when Int64.equal prior.revision r.revision ->
+             | Some (generation,prior,run)
+               when generation = Atomic.get t.generation && Int64.equal prior.revision r.revision ->
                incr prepared;
                candidates := (prior,run) :: !candidates
              | None | Some _ ->
                Hashtbl.remove live.prepared r.id;
-               if !prepared < slots then preflight t ~sw live ~reserve:can_read
+               if !prepared < slots then preflight t ~sw live ~reserve:(query ~slots)
                    ~installation:p.installation r)
           | Panel_delivery _ -> ())
       in
       if slots <= 0 then
-        List.iter (fun (r : Store.row) -> Hashtbl.remove live.prepared r.id) mine
-      else List.iter (fun (r : Store.row) ->
+        List.iter (fun (r : Store.row) -> Hashtbl.remove live.prepared r.id) mine;
+      if slots > 0 then List.iter (fun (r : Store.row) ->
         match r.input.source,r.phase with
         | Panel_delivery p, Awaiting_snapshot when not (Hashtbl.mem stations p.installation) ->
           Hashtbl.add stations p.installation ();
-          read_question t ~sw live ~reserve:can_capture ~installation:p.installation r
+          read_question t ~sw live ~reserve:(capture ~slots) ~installation:p.installation r
         | (Thought _ | Panel _ | Panel_delivery _), Waiting -> consider r
         | (Thought _ | Panel _ | Panel_delivery _),
           (Awaiting_snapshot | Running | Stopping | Dispatching _ | Ready _ | Joined _) -> ()) mine;

@@ -412,9 +412,10 @@ let cancellation_isolation db _ _ =
     else if r.id = second.id then Runner.Authorized_effect (draft "panel", fun _ -> local_cancel ())
     else Runner.Proposal (draft "next")
   in
-  let done_, finish = Promise.create () in
+  let done_, finish = Promise.create () and remaining = ref [first.id; second.id; third.id] in
   let deliver (r : S.row) ~receipt =
-    if r.id = third.id then Promise.resolve finish ();
+    remaining := List.filter ((<>) r.id) !remaining;
+    if !remaining = [] then Promise.resolve finish ();
     Ok receipt
   in
   Eio_main.run (fun _ ->

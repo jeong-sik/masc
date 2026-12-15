@@ -139,6 +139,103 @@ let interleaving db =
   require "one exact handoff in settlement order" (List.rev !arrivals = expected)
 ;;
 
+let suspended_conversation db =
+  let first = add db (question "one") in
+  let second = add db (question "two") in
+  let independent = question "other" in
+  let second_thread = match independent.source with
+    | Panel p -> {independent with source=Panel {p with thread="another"}}
+    | _ -> Alcotest.fail "expected a panel" in
+  let third = add db second_thread in
+  let seen = ref [] and done_,finish = P.create () in
+  let panel (r:S.row) =
+    seen := r.id :: !seen;
+    if r.id = first.id then R.Wait_for_station
+    else R.Prepared (fun running -> proposal running.id) in
+  let deliver (row:S.row) ~receipt =
+    require "only the other thread is ready" (row.id = third.id);
+    P.resolve finish ();Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel} (fun _ -> P.await done_);
+  require "does not retry first or skip to second" (List.rev !seen = [first.id;third.id]);
+  require "second still waits" ((Option.get (ok (S.get db ~keeper ~id:second.id))).phase = Waiting)
+;;
+
+let superseded_read db =
+  let waiting = add db (question "authority") in
+  let reading,begun = P.create () and released,allow = P.create () in
+  let done_,finish = P.create () in
+  let reads = ref 0 and ran = ref [] in
+  let panel _ =
+    incr reads;
+    let generation = !reads in
+    if generation = 1 then (P.resolve begun (); P.await released);
+    R.Prepared (fun r -> ran := generation :: !ran; proposal r.id)
+  in
+  let deliver _ ~receipt = P.resolve finish ();Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel} (fun runner ->
+    P.await reading;
+    R.pulse runner;
+    P.resolve allow ();
+    P.await done_);
+  require "superseded answer never reaches the model" (!ran = [2]);
+  require "original ticket still settles"
+    (Option.is_some (Option.get (ok (S.get db ~keeper ~id:waiting.id))).joined)
+;;
+
+let concurrent_observation db =
+  ignore (add db (question "one"));
+  let row = Option.get (ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
+  let step r c = ok (S.change db ~now:3. r c) in
+  let draft : F.draft = {text="answer";runtime="test";input_tokens=None;output_tokens=None} in
+  let intent = step row (Begin_effect (draft, Authorized)) in
+  let original = step intent (Outcome_unknown "disconnected") in
+  let sibling = add db (question "two") in
+  let blocked,entered = P.create () and observed,continues = P.create () in
+  let done_,finish = P.create () and deliveries = ref [] in
+  let prepare (r:S.row) = P.resolve continues ();proposal r.id in
+  let observe _ = P.await blocked;Some "the station closed the first invitation" in
+  let deliver (r:S.row) ~receipt =
+    deliveries := r.id :: !deliveries;
+    if r.id = original.id then (P.resolve entered ();P.await observed)
+    else P.resolve finish ();
+    Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel=(fun _ -> R.Prepared prepare);observe}
+    (fun _ -> P.await done_);
+  let latest = Option.get (ok (S.get db ~keeper ~id:original.id)) in
+  require "updated evidence and joined receipt" (not (S.held latest) && Option.is_some latest.joined);
+  require "identity survives the intervening observation" (S.receipt latest = S.receipt original);
+  require "neither answer was sent twice" (List.rev !deliveries = [original.id;sibling.id])
+;;
+
+let read_limit db =
+  let add_station i =
+    let q = question (string_of_int i) in
+    match q.source with
+    | Panel p -> add db {q with source=Panel {p with installation="station-"^p.ask}}
+    | _ -> Alcotest.fail "expected panel" in
+  let count = 8 in
+  ignore (List.init count add_station);
+  let active = ref 0 and high = ref 0 and seen = ref 0 in
+  let started,entered = P.create () and released,allow = P.create () and done_,finish = P.create () in
+  let panel _ =
+    incr active;high := max !active !high;
+    if !active = 2 then ignore (P.try_resolve entered () : bool);
+    P.await released;
+    decr active;
+    R.Prepared (fun r -> proposal r.id) in
+  let deliver _ ~receipt =
+    incr seen;
+    if !seen = count then P.resolve finish ();
+    Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel} (fun _ ->
+    P.await started;
+    Eio.Fiber.yield ();
+    P.resolve allow ();
+    P.await done_);
+  require "one occupied read and one lookahead across installations" (!high = 2);
+  require "no installation was stranded" (!seen = count)
+;;
+
 let observation_budget db =
   let unknown = add db (question "uncertain") in
   let before = Option.get (ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
@@ -177,5 +274,9 @@ let () =
                     case "one atomic pass" batch]
     ; "supervision", [case "second read takes no slot" slow_preflight;
                       case "old reads cannot re-deliver" interleaving;
+                      case "other sealed conversation at the same station" suspended_conversation;
+                      case "owner changes while reading" superseded_read;
+                      case "one receipt during closure" concurrent_observation;
+                      case "distinct installations have a read budget" read_limit;
                       case "check each destination once per pulse" observation_budget] ]
 ;;

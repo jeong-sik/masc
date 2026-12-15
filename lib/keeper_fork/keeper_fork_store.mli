@@ -90,6 +90,10 @@ type change =
     resource without changing the original uncertain outcome. *)
 
 val change : t -> now:float -> row -> change -> (row, error) result
+val accept_receipt : t -> now:float -> row -> string -> (row, error) result
+(** Acknowledgement of the original settlement survives an intervening
+    readback of the destination. Recheck the exact receipt under the
+    current revision without delivering it a second time. *)
 val request_cancel : t -> now:float -> row -> (row, error) result
 (** A stop belongs to the immutable invocation. Re-read under the writer
     lock so a concurrent start can be stopped and a lost stop receipt is

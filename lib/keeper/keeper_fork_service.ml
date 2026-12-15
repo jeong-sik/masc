@@ -7,7 +7,7 @@ module Policy = Keeper_fork_policy
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
   ; capture : Store.row -> Runner.capture
-  ; prepare : Store.row -> compute:(unit -> (Keeper_fork.draft, string) result) -> Runner.preflight
+  ; prepare : Store.row -> compute:(authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, string) result) -> Runner.preflight
   ; observe : Store.row -> string option
   }
 
@@ -52,15 +52,17 @@ let deliver ~base_path (row : Store.row) ~receipt =
   | Claimed _ -> .
 ;;
 
-let compute ~base_path (row : Store.row) () =
-  let recheck () = Access.recheck ~base_path row.input |> Result.map ignore in
+let compute ~base_path (row : Store.row) ~authorize =
+  let recheck () =
+    let* _ = Access.recheck ~base_path row.input in
+    authorize () in
   Keeper_fork_walk.run ~base_path ~recheck row.input
 ;;
 
 let prepare ~base_path (row : Store.row) =
   match row.input.source with
   | Thought _ ->
-    (match compute ~base_path row () with
+    (match compute ~base_path row ~authorize:(fun () -> Ok ()) with
      | Ok draft -> Runner.Proposal draft
      | Error why -> Runner.Failed why)
   | Panel _ | Panel_delivery _ -> Runner.Failed "a panel requires a verified question"

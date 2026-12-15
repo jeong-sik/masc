@@ -4476,12 +4476,25 @@ let run_named
     attempt_candidates)
 
 
-let run_fork ~workspace ~owner ~runtime_id ~system_prompt ~goal =
+let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
   let module Walk = Keeper_isolated_walk in
+  (* Fall through a model outage, never an authority change. No later
+     candidate may resurrect a snapshot refused by an earlier check. *)
+  let refused = ref None in
+  let on_checkpoint_prepared () =
+    match !refused with
+    | Some error -> Error error
+    | None ->
+      match recheck () with
+      | Ok () -> Ok ()
+      | Error detail ->
+        let error = Agent_core.Error.(Config (InvalidConfig {field="fork.authority";detail})) in
+        refused := Some error;
+        Error error in
   let base_path = Walk.canonical_walk_base workspace in
   let keeper_name = Walk.throwaway_keeper_name Fork (Walk.resolved_walk_base workspace) in
   Eio.Switch.run ~name:"keeper-fork" (fun sw ->
-    run_named ~runtime_id ~keeper_name ~walk_owner:(Fork_walk {keeper_name=owner})
+    run_named ~runtime_id ~keeper_name ~walk_owner:(Fork_walk {keeper_name=owner}) ~on_checkpoint_prepared
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
       ~system_prompt ~masc_enabled:false ~agent_core_tools:[]

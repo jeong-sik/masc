@@ -257,9 +257,18 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
     | Error (Refused why | Unknown why) -> Runner.Prepared (fun _ -> Runner.Failed why)
     | Ok payload ->
       Runner.Prepared (fun running ->
-        match same_host ~base_path:config.base_path original running with
-        | Error why -> Runner.Failed why
-        | Ok () -> Radio.prepare d.wire running ~read:(fun () -> Ok payload) ~compute ~send)
+        (* A preflight may have waited behind another branch. Rebind
+           its authority after the disposable workspace exists and before
+           any question leaves for the model. This is a local check. *)
+        let authorize () =
+          let* current = restore ~config running in
+          let visible = (exports ~config ~keeper current).exports in
+          let* () = check (current.origin = d.origin
+                            && List.exists ((==) reader) visible && List.exists ((==) writer) visible)
+              "invitation authority changed before model dispatch" in
+          same_host ~base_path:config.base_path original running in
+        Radio.prepare d.wire running ~read:(fun () -> Ok payload)
+          ~compute:(fun () -> compute ~authorize) ~send)
 ;;
 
 let observe ~(config : Workspace.config) (row : Store.row) =

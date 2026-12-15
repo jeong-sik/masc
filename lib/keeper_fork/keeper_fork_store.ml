@@ -557,6 +557,15 @@ let change t ~now observed update =
     append db ~now ~expected:observed.revision r (Update update))
 ;;
 
+let accept_receipt t ~now observed proof =
+  let matches r = Option.equal String.equal (receipt r) (Some proof) in
+  if not (matches observed) then Error Receipt_mismatch
+  else with_current t observed ~same_input:true (fun db r ->
+    if not (matches r) then Error Receipt_mismatch
+    else if Option.is_some r.joined then Ok r
+    else append db ~now ~expected:r.revision r (Update (Acknowledge proof)))
+;;
+
 let request_cancel t ~now observed =
   (* Cancellation targets the original admission even if a station
      supplied the question or a writer acquired a slot in the meantime. *)

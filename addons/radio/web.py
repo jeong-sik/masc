@@ -717,6 +717,9 @@ def build_app(
                         current[key] = interval.public()
                     elif checks.checking(config.data_dir, live_slot):
                         current["station_music_pending"] = True
+        if spotify_active and spotify is not None and cid == air.local_channel:
+            if ended := spotify.ended_native_attempt():
+                payload["soloist_ended"] = ended
         voice_buffer.describe(cid, payload)
         return web.json_response(payload)
 

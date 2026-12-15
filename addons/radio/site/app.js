@@ -1565,7 +1565,10 @@
   window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, undefined, extra));
   refreshAll();
   window.setInterval(() => {
-    if (!sseOpen || !lastOnAir || latestSnapshot?.data?.continuity
+    // The device can exit without a station change. Check the first native
+    // start on the next normal tick, then let regular snapshots follow it.
+    const checkDevice = !onAirAbort && window.RadioPlayer?.takeSoloistCheck?.();
+    if (checkDevice || !sseOpen || !lastOnAir || latestSnapshot?.data?.continuity
         || onAirFailures > 0 || (Date.now() - lastOnAirReceivedAt) >= 10000) {
       return refreshOnAir();
     }

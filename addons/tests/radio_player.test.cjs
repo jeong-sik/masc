@@ -1113,6 +1113,250 @@ test("muting the music cancels an old controller and only the live song can resu
   assert.equal(events.at(-1)[0], "pause");
 });
 
+function nativeReceiver({ rejectRetry = false, lostRetry = false } = {}) {
+  const display = { "listening-status": {}, "np-title": {}, "np-kind": {}, "np-text": {} };
+  const calls = [];
+  const events = {};
+  const r = receiver({ addEventListener(name, fn) { events[name] = fn; }, fetch: async (path, options) => {
+    calls.push(path);
+    if (path.startsWith("/voice/")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
+    if (rejectRetry && calls.length === 2) return { ok: false };
+    if (lostRetry && calls.length === 2) return { ok: true, async json() { throw new TypeError("lost response"); } };
+    if (lostRetry && path === "/spotify/sync" && calls.length === 3) return { ok: false };
+    const uri = JSON.parse(options.body).uri;
+    const attempt_id = "attempt-" + calls.length;
+    return { ok: true, json: async () => ({ synced: true, mode: "native", uri, attempt_id }) };
+  } }, { display });
+  r.radio.setCapabilities({ spotify_soloist: true, local_channel: "main" });
+  return { ...r, calls, events };
+}
+
+test("a Soloist exit releases the official card without replaying the song on return", async () => {
+  const r = nativeReceiver();
+  const idle = r.signal();
+  const stage = r.elements["spotify-stage"];
+  const status = r.elements["listening-status"];
+  r.radio.sync(spotify("A"));
+  await flush();
+  const before = status.textContent;
+  const [card] = r.spotifyFrame.children;
+  assert.ok(stage.inert && card);
+  assert.notEqual(r.signal(), idle);
+  assert.equal(r.radio.takeSoloistCheck(), true);
+  assert.equal(r.radio.takeSoloistCheck(), false);
+  r.radio.sync({ ...spotify("A"), soloist_ended: "other" });
+  assert.equal(stage.inert, true);
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(stage.inert, false);
+  assert.ok(!stage.hidden && r.elements["spotify-sync-btn"].hidden);
+  assert.equal(r.signal(), idle);
+  assert.ok(!status.hidden && status.textContent !== before);
+  r.radio.onVisible();
+  r.radio.sync(spotify("A"));
+  await flush();
+  assert.equal(r.spotifyFrame.children[0], card);
+  assert.equal(r.radio.takeSoloistCheck(), false);
+  assert.deepEqual(r.calls, ["/spotify/sync"]);
+  r.radio.sync({ state: "live", playing: voice(12, 1) });
+  await flush();
+  assert.equal(r.spotifyFrame.children.length, 0);
+  assert.deepEqual(r.calls, ["/spotify/sync", "/voice/voice_sample01.mp3"]);
+  assert.equal(r.decodes.length, 1);
+});
+
+test("a confirmed Soloist exit survives automatic recovery until the listener asks to retry", async () => {
+  for (const action of ["music", "silent", "mute", "volume", "reconnect", "cache", "refresh"]) {
+    const r = nativeReceiver();
+    r.radio.sync(spotify("A"));
+    await flush();
+    if (action === "silent") r.mixer.setLevel("music", 0);
+    r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+    const card = r.spotifyFrame.children[0];
+    if (action === "music") r.mixer.setLevel("music", 0);
+    if (["music", "silent"].includes(action)) r.mixer.setLevel("music", 1);
+    if (action === "mute") { r.radio.toggleMute(); r.radio.toggleMute(); }
+    if (action === "volume") { r.radio.setVolume(0); r.radio.setVolume(90); }
+    if (action === "reconnect") r.radio.stop();
+    if (action === "cache") {
+      r.events.pagehide({ persisted: true });
+      r.events.pageshow({ persisted: true });
+    }
+    r.radio.sync(spotify("A"), 0, { force: true });
+    await flush();
+    assert.deepEqual(r.calls, ["/spotify/sync"], action);
+    assert.ok(r.radio.soloistEnded("A") && r.spotifyFrame.children.length === 1, action);
+    assert.equal(r.elements["spotify-stage"].inert, false, action);
+    if (action === "refresh") assert.equal(r.spotifyFrame.children[0], card);
+    if (action === "cache") {
+      r.radio.toggleTune();
+      r.radio.toggleTune();
+      r.radio.sync(spotify("A"));
+    } else r.listening.select("spotify");
+    await flush();
+    assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"], action);
+    assert.ok(r.elements["spotify-stage"].inert && !r.radio.soloistEnded("A"), action);
+  }
+});
+
+test("a Soloist exit only suppresses the exact local slot and URI including stage playback", async () => {
+  const r = nativeReceiver();
+  const stage = { id: "A", spotify_uri: "spotify:track:" + "A".repeat(22), elapsed: 1, duration: 120 };
+  const data = { state: "live", stage, channel: { id: "main" } };
+  r.radio.sync(data);
+  await flush();
+  r.radio.sync({ ...data, soloist_ended: "attempt-1" });
+  r.radio.sync({ ...data }, 0, { force: true });
+  await flush();
+  assert.equal(r.elements["spotify-stage"].inert, false);
+  assert.deepEqual(r.calls, ["/spotify/sync"]);
+  r.radio.sync(spotify("A"));
+  await flush();
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-2" });
+  r.radio.sync(track("B", { spotify_id: "A".repeat(22) }));
+  await flush();
+  r.radio.sync({ ...track("B", { spotify_id: "A".repeat(22) }), soloist_ended: "attempt-3" });
+  r.radio.sync(spotify("B"), 0, { force: true });
+  await flush();
+  assert.deepEqual(r.calls, Array(4).fill("/spotify/sync"));
+  assert.equal(r.elements["spotify-stage"].inert, true);
+});
+
+test("a rejected Soloist retry keeps the last confirmed attempt until an exit is observed", async () => {
+  const r = nativeReceiver({ rejectRetry: true });
+  r.radio.sync(spotify("A"));
+  await flush();
+  const signal = r.signal();
+  const retry = r.radio.syncSoloist();
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(r.elements["spotify-stage"].inert, true);
+  assert.equal(await retry, false);
+  assert.equal(r.signal(), signal);
+  assert.equal(r.radio.takeSoloistCheck(), true);
+  r.radio.sync(spotify("A"));
+  assert.equal(r.elements["spotify-stage"].inert, true);
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(r.elements["spotify-stage"].inert, false);
+  assert.equal(r.radio.soloistEnded("A"), true);
+});
+
+test("retrying an ended Soloist waits for a fresh snapshot and only retries that slot once", async () => {
+  for (const next of ["A", "B"]) {
+    const r = nativeReceiver();
+    r.radio.sync(spotify("A"));
+    await flush();
+    r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+    r.radio.onVisible();
+    r.listening.select("spotify");
+    await flush();
+    assert.deepEqual(r.calls, ["/spotify/sync"]);
+    r.radio.sync(spotify(next));
+    await flush();
+    assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"]);
+    assert.ok(r.elements["spotify-stage"].inert);
+    assert.ok(r.spotifyFrame.children[0].src.includes(next.repeat(22)));
+    r.radio.sync({ ...spotify(next), soloist_ended: "attempt-2" });
+    r.radio.sync(spotify(next), 0, { force: true });
+    await flush();
+    assert.ok(r.radio.soloistEnded(next));
+    assert.equal(r.calls.length, 2);
+  }
+});
+
+test("a denied restart of an ended Soloist leaves the official card usable until an explicit retry", async () => {
+  const r = nativeReceiver({ rejectRetry: true });
+  r.radio.sync(spotify("A"));
+  await flush();
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  const note = r.elements["listening-status"].textContent;
+  r.listening.select("spotify");
+  await flush();
+  assert.equal(r.elements["spotify-stage"].inert, false);
+  assert.equal(r.elements["listening-status"].textContent, note);
+  r.radio.sync(spotify("A"), 0, { force: true });
+  await flush();
+  assert.ok(r.radio.soloistEnded("A") && r.spotifyFrame.children.length === 1);
+  assert.equal(r.calls.length, 2);
+  r.listening.select("spotify");
+  await flush();
+  assert.deepEqual(r.calls, Array(3).fill("/spotify/sync"));
+  assert.equal(r.elements["spotify-stage"].inert, true);
+  assert.equal(r.radio.soloistEnded("A"), false);
+});
+
+test("a lost Soloist restart response retains stop responsibility through refocus and a refused sync", async () => {
+  for (const action of ["stop", "mute", "voice", "choose"]) {
+    const r = nativeReceiver({ lostRetry: true });
+    const idle = r.signal();
+    r.radio.sync(spotify("A"));
+    await flush();
+    r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+    r.listening.select("spotify");
+    await flush();
+    r.radio.onVisible();
+    r.radio.sync(spotify("A"), 0, { force: true });
+    await flush();
+    assert.equal(r.signal(), idle);
+    assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"]);
+    assert.match(r.elements["listening-status"].textContent, /Sync Spotify/);
+    if (action === "voice") {
+      await r.radio.syncSoloist();
+      r.radio.sync({ state: "live", playing: voice(12, 1) });
+    } else if (action === "choose") {
+      r.listening.select("spotify");
+      await flush();
+      r.radio.stop();
+    } else if (action === "mute") r.radio.toggleMute();
+    else r.radio.stop();
+    await flush();
+    assert.equal(r.calls.filter(x => x === "/spotify/stop").length, 1, action);
+    r.radio.stop();
+    await flush();
+    assert.equal(r.calls.filter(x => x === "/spotify/stop").length, 1, action);
+  }
+});
+
+test("an earlier Soloist exit cannot settle a manual replacement with a lost response", async () => {
+  const r = nativeReceiver({ lostRetry: true });
+  const idle = r.signal();
+  r.radio.sync({ ...spotify("A"), channel: { id: "main" } });
+  await flush();
+  assert.notEqual(r.signal(), idle);
+  assert.equal(await r.radio.syncSoloist("main"), false);
+  assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"]);
+  assert.equal(r.signal(), idle);
+  assert.equal(r.radio.takeSoloistCheck(), false);
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(r.elements["spotify-stage"].inert, true);
+  r.radio.sync({ state: "live", playing: voice(12, 1) });
+  await flush();
+  assert.equal(r.calls.filter(x => x === "/spotify/stop").length, 1);
+});
+
+test("an earlier Soloist exit cannot release a later manual sync or a different recording", async () => {
+  const r = nativeReceiver();
+  const stage = r.elements["spotify-stage"];
+  r.radio.sync(spotify("A"));
+  await flush();
+  const retry = r.radio.syncSoloist();
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(stage.inert, true);
+  await retry;
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(stage.inert, true);
+  r.radio.sync({ ...spotify("B"), soloist_ended: "attempt-2" });
+  await flush();
+  assert.equal(stage.inert, true);
+  assert.ok(r.spotifyFrame.children[0].src.includes("B".repeat(22)));
+  r.radio.sync({ ...spotify("B"), soloist_ended: "attempt-2" });
+  assert.equal(stage.inert, true);
+  r.mixer.setLevel("music", 0);
+  r.radio.sync({ ...spotify("B"), soloist_ended: "attempt-3" });
+  assert.equal(r.spotifyFrame.children.length, 0);
+  assert.equal(stage.hidden, true);
+  r.radio.stop();
+  assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync", "/spotify/sync"]);
+});
+
 test("a local fader never sends commands to a paired external Spotify app", async () => {
   const calls = [];
   const { radio, mixer } = receiver({ fetch: async path => { calls.push(path); return { ok: true }; } });

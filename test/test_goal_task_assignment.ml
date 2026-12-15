@@ -400,6 +400,48 @@ let test_index_after_takeover () =
          (Yojson.Safe.from_file (primary ^ ".last-good"))))
 ;;
 
+let test_creation_after_takeover ~batch ~close_goal () =
+  with_test_env (fun config ->
+    let goal_id = "goal-a" in
+    make_goal config ~id:goal_id;
+    let seed = make_unassigned_task config ~title:"seed" in
+    let create config title =
+      if batch then
+        match Goal_assignment.batch_add_tasks_with_contracts_result config
+                [title,3,"",None,Some goal_id; title,3,"",None,Some goal_id] with
+        | Ok created -> Ok created.task_ids
+        | Error error -> Error (Workspace_task.batch_add_tasks_error_to_string error)
+      else
+        match Goal_assignment.add_task_with_result config ~goal_id ~title
+                ~priority:3 ~description:"" with
+        | Ok created -> Ok [created.task_id]
+        | Error error -> Error (Workspace_task.add_task_error_to_string error)
+    in
+    let winners = ref [] in
+    let heard = ref [] in
+    let hook = Workspace_hooks.observe_task_created_fn in
+    let saved = Atomic.get hook in
+    let result = Fun.protect ~finally:(fun () -> Atomic.set hook saved) (fun () ->
+      Atomic.set hook (fun _ ~created_by:_ ~task_id ~goal_id:_ -> heard := task_id :: !heard);
+      race_publication
+        (fun suspend -> after_backlog_read config suspend (fun stale -> create stale "stale"))
+        (fun () ->
+          if close_goal then drop_goal config goal_id
+          else match create config "winner" with
+            | Error msg -> fail msg
+            | Ok ids -> winners := ids))
+    in
+    check bool "stale creator refused" true (Result.is_error result);
+    let linked = Workspace_goal_index.read_goal_task_links config
+      |> List.assoc_opt goal_id |> Option.value ~default:[] in
+    check (list string) "only committed links" !winners (List.sort String.compare linked);
+    check (list string) "only committed announcements" !winners (List.rev !heard);
+    check (list (pair string string)) "authoritative Tasks"
+      ((seed, "seed") :: List.map (fun id -> id, "winner") !winners)
+      (Workspace.get_tasks_safe config |> List.map (fun (t : task) -> t.id, t.title)
+       |> List.sort compare))
+;;
+
 let finished_statuses =
   [ ( "done"
     , Done { assignee = "claude"; completed_at = "2026-09-01T00:00:00Z"; notes = None } )
@@ -992,6 +1034,10 @@ let () =
         ; test_case "assignment loses the backlog lease" `Quick (test_link_after_takeover false)
         ; test_case "delayed Goal update loses the lease" `Quick test_goal_after_takeover
         ; test_case "delayed index update loses the lease" `Quick test_index_after_takeover
+        ; test_case "single loses Goal" `Quick (test_creation_after_takeover ~batch:false ~close_goal:true)
+        ; test_case "batch loses Goal" `Quick (test_creation_after_takeover ~batch:true ~close_goal:true)
+        ; test_case "single loses backlog" `Quick (test_creation_after_takeover ~batch:false ~close_goal:false)
+        ; test_case "batch loses backlog" `Quick (test_creation_after_takeover ~batch:true ~close_goal:false)
         ; test_case "goalless task links to goal" `Quick test_links_goalless_task
         ; test_case "whitespace-padded ids are trimmed before lookup" `Quick
             test_whitespace_padded_ids_are_trimmed_before_lookup

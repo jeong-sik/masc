@@ -379,9 +379,12 @@ let decoded_for_commit config backlog repaired =
     else Result.to_option (Result.map decoded_backlog (backlog_of_yojson json))
   | Memory _, _ | FileSystem _, None -> None
 
-let write_backlog_result ?after_primary_commit ?after_commit config backlog =
+(* Preparation may yield to the encoder. Only the returned write is run
+   under the publication fences. Its successful result is the settlement
+   to run once the fences have been released. *)
+let prepare_backlog_write ?after_primary_commit ?after_commit config backlog =
   if backlog.version = max_int then
-    Error
+    fun () -> Error
       (Printf.sprintf
          "[write_backlog] revision exhausted at %d; refusing to wrap"
          backlog.version)
@@ -431,26 +434,18 @@ let write_backlog_result ?after_primary_commit ?after_commit config backlog =
         message;
       Some message
   in
-  match
-    publish_under_backlog_lease config
-      ~action:(Printf.sprintf "commit of revision %d" committed_revision)
-      (fun () ->
-         match write_encoded_json_commit_with_file_version config primary_path encoded with
-         | Error _ as error -> error
-         | Ok primary_commit ->
-           (* The primary is the commit point, so from here on a
-              cancellation must not skip the recovery copy, the observer or
-              [after_commit]. The fenced FileSystem path already runs
-              [publish] protected, but the Memory backend and a write
-              without a held lease call [publish] directly, and the
-              recovery write yields. *)
-           protect_backlog_commit_settlement (fun () ->
-             (Atomic.get between_backlog_copy_writes_hook) ();
-             Ok (primary_commit, write_recovery_copy ())))
-  with
-  | Error msg -> Error msg
-  | Ok ((primary_commit, file_version), recovery_error) ->
-    protect_backlog_commit_settlement (fun () ->
+  fun () ->
+  match write_encoded_json_commit_with_file_version config primary_path encoded with
+  | Error _ as error -> error
+  | Ok (primary_commit, file_version) ->
+    (* From the primary commit on, cancellation cannot skip the recovery
+       copy or the subsequent settlement, including on Memory. *)
+    let recovery_error =
+      protect_backlog_commit_settlement (fun () ->
+        (Atomic.get between_backlog_copy_writes_hook) ();
+        write_recovery_copy ())
+    in
+    Ok (fun () -> protect_backlog_commit_settlement (fun () ->
     Option.iter
       (fun message ->
          Log.TaskState.error
@@ -509,12 +504,27 @@ let write_backlog_result ?after_primary_commit ?after_commit config backlog =
              observer_error
              caller_error)
     in
-    Ok
-      { committed_revision
-      ; primary_mirror_error = primary_commit.mirror_error
-      ; recovery_error
-      ; post_commit_error
-      })
+    { committed_revision
+    ; primary_mirror_error = primary_commit.mirror_error
+    ; recovery_error
+    ; post_commit_error
+    }))
+
+let write_backlog_result ?after_primary_commit ?after_commit config backlog =
+  let write = prepare_backlog_write ?after_primary_commit ?after_commit config backlog in
+  let action = if backlog.version = max_int then "commit"
+    else Printf.sprintf "commit of revision %d" (backlog.version + 1) in
+  publish_under_backlog_lease config ~action write
+  |> Result.map (fun settle -> settle ())
+
+let write_linked_backlog_result ?after_primary_commit config backlog ~link ~rollback =
+  let write = prepare_backlog_write ?after_primary_commit config backlog in
+  match Workspace_goal_membership.commit config (fun () ->
+    match link () with
+    | Error msg -> Error (`Link msg)
+    | Ok () -> Result.map_error (fun msg -> `Backlog (rollback msg)) (write ())) with
+  | Error msg -> Error (`Refused msg)
+  | Ok result -> result
 
 (** Re-settle the current authoritative snapshot without creating a new
     revision. Caller holds the backlog lock and obtained [backlog] from its

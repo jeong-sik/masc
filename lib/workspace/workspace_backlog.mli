@@ -137,6 +137,22 @@ val write_backlog_result :
     after it is reported in [recovery_error], and observers and
     [after_commit] still run. *)
 
+(** Publish new Goal membership and its Task snapshot under the caller's
+    held Goal, backlog and index leases. Both [link] and [rollback] run
+    under all three fences, without reacquiring any of them. [rollback]
+    restores the index only after a successful link and a failed primary.
+    [`Refused] means neither callback ran. On success run the returned
+    settlement once after releasing the index lease, so observers can
+    consult the registry under their own lease. *)
+val write_linked_backlog_result :
+  ?after_primary_commit:(unit -> unit) ->
+  Workspace_utils_backend_setup.config ->
+  Masc_domain.backlog ->
+  link:(unit -> (unit, string) result) ->
+  rollback:(string -> string) ->
+  ((unit -> write_backlog_outcome),
+   [ `Backlog of string | `Link of string | `Refused of string ]) result
+
 (** Repair primary mirrors and recovery copies with the current primary
     snapshot without incrementing its revision. Caller holds the backlog lock.
     Pure JSON projection and encoding use the shared CPU pool when available;

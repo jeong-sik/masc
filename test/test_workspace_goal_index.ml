@@ -336,6 +336,49 @@ let test_add_task_persists_goal_link () =
               ~task_id:"task-001"))))
 ;;
 
+let test_creation_observer_can_read_under_index_lock () =
+  with_test_env (fun config ->
+    let hook = Workspace_hooks.on_task_mutation_fn in
+    let saved = Atomic.get hook in
+    let observed = ref None in
+    let observe () =
+      let path = Workspace_goal_membership.goal_task_links_lock_path config in
+      match Workspace_utils_ops.try_with_file_lock config path (fun () ->
+              Workspace_goal_index.read_goal_task_links config) with
+      | Lock_acquired links -> observed := Some links
+      | Lock_contended | Lock_unavailable _ -> ()
+    in
+    Fun.protect ~finally:(fun () -> Atomic.set hook saved) (fun () ->
+      Atomic.set hook observe;
+      match Workspace.add_task_with_result ~goal_id:"goal-a" config
+              ~title:"linked" ~priority:1 ~description:"" with
+      | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
+      | Ok created ->
+        Alcotest.(check (option (list (pair string (list string)))))
+          "observer sees the committed index under its own lease"
+          (Some ["goal-a", [created.task_id]]) !observed))
+;;
+
+let test_rollback_preserves_prior_membership () =
+  with_test_env (fun config ->
+    let previous = ["goal-a", ["task-001"; "task-099"]; "goal-b", ["task-003"]] in
+    (match Workspace_goal_index.write_goal_task_links_result config previous with
+     | Ok () -> ()
+     | Error msg -> Alcotest.fail msg);
+    exhaust_backlog_revision config;
+    (match Workspace.batch_add_tasks_with_contracts_result config
+        ["same", 1, "", None, Some "goal-a"; "new", 1, "", None, Some "goal-b"] with
+     | Error (Workspace.Batch_backlog_write_failed _) -> ()
+     | Error error -> Alcotest.fail (Workspace.batch_add_tasks_error_to_string error)
+     | Ok _ -> Alcotest.fail "unexpected commit");
+    Alcotest.(check (list (pair string (list string)))) "restore prior registry"
+      previous (Workspace_goal_index.read_goal_task_links config);
+    let primary = Workspace_goal_index.goal_task_links_path config in
+    check_bool "prior membership also restored in recovery" true
+      (Yojson.Safe.equal (Yojson.Safe.from_file primary)
+         (Yojson.Safe.from_file (primary ^ ".last-good"))))
+;;
+
 let test_prune_goal_links_preserves_other_goals () =
   with_test_env (fun config ->
     Workspace_goal_index.write_goal_task_links
@@ -793,6 +836,11 @@ let () =
               "all link mutations require intact primary without rewriting evidence"
               `Quick
               test_link_mutations_require_intact_primary
+          ; test_case
+              "creation observer can take its own index lease"
+              `Quick test_creation_observer_can_read_under_index_lock
+          ; test_case "rollback restores pre-existing links"
+              `Quick test_rollback_preserves_prior_membership
           ; test_case
               "add_task persists explicit goal link"
               `Quick

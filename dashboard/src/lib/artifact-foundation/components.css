@@ -21,6 +21,8 @@
   background: var(--bg-0);
   color: var(--fg-1);
   padding: 4px 0 24px;
+  border: 0;
+  border-radius: 0;
   border-bottom: 1px solid var(--line-1);
   display: flex;
   flex-direction: column;
@@ -34,7 +36,7 @@
 
 /* The label keeps the author's own case and spacing. */
 .masc-eyebrow {
-  font-size: 0.87rem;
+  font-size: max(12px, 0.87rem);
   font-weight: 600;
   color: var(--brass-1);
 }

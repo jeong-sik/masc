@@ -2440,13 +2440,77 @@ test("unstarted video prefers the same recording at its live position over a fea
   assert.deepEqual(r.audio.plays, [45]);
 });
 
-test("unstarted video keeps the ordinary deadline when no progress follows buffering", async t => {
+test("unstarted video gets a fresh quiet period when an empty initial buffer returns to zero", async t => {
+  const r = timedVideoView(t);
+  r.radio.sync(withPromos(78, { track: onScreenSong(), station_fallback: null }));
+  await flush();
+  r.unstarted();
+  const stale = r.until(3000);
+  r.buffer();
+  r.advance(0.125);
+  r.position(42);
+  r.unstarted();
+  await stale();
+  assert.deepEqual(r.audio.plays, []);
+  const outer = r.until(8000);
+  await r.until(3000)();
+  assert.deepEqual(r.audio.plays, [0]);
+  await outer();
+  assert.deepEqual(r.audio.plays, [0]);
+});
+
+test("unstarted video can retry the short check after a muted destination and a fresh empty buffer", async t => {
+  for (const mode of ["empty", "received", "no-buffer"]) {
+    const r = timedVideoView(t);
+    r.radio.sync(withPromos(30, { track: onScreenSong(), station_fallback: null }));
+    await flush();
+    r.unstarted();
+    r.mixer.toggleMute("station");
+    if (mode === "received") r.loaded(0.02);
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, []);
+    r.loaded(0);
+    r.mixer.toggleMute("station");
+    if (mode !== "no-buffer") r.buffer();
+    r.advance(0.125);
+    r.unstarted();
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, mode === "empty" ? [0] : [], mode);
+    if (mode === "empty") assert.match(r.audio.src, /c{64}/);
+  }
+});
+
+test("unstarted video cannot cut short a buffer that received data", async t => {
+  for (const phase of ["buffer", "poll", "return"]) {
+    const r = timedVideoView(t);
+    const item = withPromos(78, { track: onScreenSong(), station_fallback: null });
+    r.radio.sync(item);
+    await flush();
+    r.unstarted();
+    if (phase === "buffer") r.loaded(0.1);
+    r.buffer();
+    if (phase === "poll") {
+      r.loaded(0.1);
+      r.radio.sync({ ...item });
+    }
+    r.loaded(phase === "return" ? 0.1 : 0);
+    r.unstarted();
+    r.loaded(0);
+    r.unstarted();
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, [], phase);
+    assert.deepEqual(r.stops, [], phase);
+  }
+});
+
+test("unstarted video keeps the ordinary deadline while still buffering", async t => {
   const r = timedVideoView(t);
   r.radio.sync(withPromos(78, { track: onScreenSong(), station_fallback: null }));
   await flush();
   r.unstarted();
   r.buffer();
-  r.unstarted();
+  await r.until(3000)();
+  assert.deepEqual(r.audio.plays, []);
   await r.until(8000)();
   assert.deepEqual(r.audio.plays, [0]);
 });

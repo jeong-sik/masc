@@ -380,6 +380,7 @@ class SignalTriggersTests(unittest.TestCase):
                 self.assertTrue(headers["webhook-signature"].startswith("v1,"))
             elif proto == "github_v1":
                 self.assertTrue(headers["X-Hub-Signature-256"].startswith("sha256="))
+                self.assertEqual(headers["X-GitHub-Event"], "masc.signal-trigger")
             elif proto == "stripe_v1":
                 self.assertIn("v1=", headers["Stripe-Signature"])
             elif proto == "slack_v1":

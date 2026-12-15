@@ -163,9 +163,9 @@ let schema = Printf.sprintf {|CREATE TABLE observations (
   principal TEXT NOT NULL, protocol TEXT NOT NULL, body BLOB NOT NULL, body_digest TEXT NOT NULL, revision TEXT NOT NULL UNIQUE,
   previous TEXT, receipt TEXT NOT NULL UNIQUE, at REAL NOT NULL,
   test_signal INTEGER NOT NULL CHECK(test_signal IN (0,1)), cloud_event TEXT, github_event TEXT,
-  CHECK(cloud_event IS NULL OR github_event IS NULL),
   accepted INTEGER NOT NULL CHECK(accepted IN (0,1)),
   CHECK(test_signal=0 OR delivery IS NULL),
+  CHECK(cloud_event IS NULL OR github_event IS NULL),
   UNIQUE(installation,binding,delivery)
 ) STRICT;
 CREATE TABLE keeper_receivers (

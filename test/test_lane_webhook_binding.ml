@@ -923,10 +923,14 @@ let test_all_webhook_protocols_and_dynamic_ports () =
            Some (Lane_webhook_github_event.to_string event)
        | Ok { Lane_webhook_wire.context = (Plain | Cloud_event _); _ }
        | Error (Lane_webhook_wire.Invalid_authentication | Invalid_payload _) -> None);
-    check bool "a GitHub delivery that names no event is refused" true
-      (match github_signed [] with
-       | Error (Lane_webhook_wire.Invalid_payload _) -> true
-       | Ok _ | Error Invalid_authentication -> false);
+    List.iter (fun (what, extra) ->
+      check bool what true
+        (match github_signed extra with
+         | Error (Lane_webhook_wire.Invalid_payload _) -> true
+         | Ok _ | Error Invalid_authentication -> false))
+      ["a GitHub delivery that names no event is refused", [];
+       "nor one that names two", ["X-GitHub-Event", "push"; "X-GitHub-Event", "release"];
+       "nor one whose event is not a header token", ["X-GitHub-Event", "pull request"]];
     let bearer_decl = with_protocol C.Bearer_v1 in
     let bearer_in = input ~base_path ~read_secret:reader bearer_decl |> bound in
     check bool "bearer_v1 accepts X-Gitlab-Token header" true

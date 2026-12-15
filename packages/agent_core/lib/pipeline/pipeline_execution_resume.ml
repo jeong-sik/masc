@@ -213,6 +213,24 @@ let validate_collected_counter agent ~turn =
          "restored checkpoint turn counter differs from the owning durable turn")
 ;;
 
+(* Both restored frontiers bypass fresh input and provider collection.
+   Report the work of this invocation without fabricating progress times
+   or repeating hooks. Trace finalization still owns the terminal result. *)
+let enter_collected_turn agent ~turn =
+  let* () = validate_collected_counter agent ~turn in
+  let current = Option.map
+      (fun (s : Agent_lifecycle.lifecycle_snapshot) -> s.status)
+      (Agent_types.lifecycle_snapshot agent) in
+  match
+    Agent_lifecycle_laws.Recovery.route ( = ) Agent_lifecycle.is_terminal
+      Ready Running current
+  with
+  | None -> Error (Error.Internal "cannot restore a turn after lifecycle termination")
+  | Some reports ->
+    List.iter (fun status -> Agent_types.set_lifecycle agent status) reports;
+    Ok ()
+;;
+
 let validate_terminal_checkpoint
       agent
       ~(response : Types.api_response)
@@ -488,7 +506,7 @@ let dispatch
   =
   match resumed with
   | Pipeline_execution_scope.Active execution ->
-    let* () = validate_collected_counter agent ~turn in
+    let* () = enter_collected_turn agent ~turn in
     run
       agent
       execution
@@ -499,7 +517,7 @@ let dispatch
       ~already_settled:tools_settled
       ~pending_terminal
   | Pipeline_execution_scope.Settled boundary ->
-    let* () = validate_collected_counter agent ~turn in
+    let* () = enter_collected_turn agent ~turn in
     run_settled agent boundary ~turn ~all_pre_tool_use_blocked ~tools_settled ~terminal
   | Pipeline_execution_scope.Fresh -> fresh ~turn
 ;;

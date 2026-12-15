@@ -82,3 +82,21 @@ module Snapshot =
   let owner agent previous supplied =
     prefer supplied (prefer previous (Some agent))
  end
+
+module Recovery =
+ struct
+  (** val route :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option ->
+      'a1 list option **)
+
+  let route equal final ready running = function
+  | Some s ->
+    if final s
+    then None
+    else if equal s running
+         then Some []
+         else if equal s ready
+              then Some (running :: [])
+              else Some (ready :: (running :: []))
+  | None -> Some (ready :: (running :: []))
+ end

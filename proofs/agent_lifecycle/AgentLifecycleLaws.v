@@ -151,3 +151,87 @@ Proof. reflexivity. Qed.
 
 End Merge.
 End Snapshot.
+
+Module Recovery.
+
+(** A durable turn has already collected its response. Enter its replay
+    without simulating a provider call or reporting a new token. [None]
+    refuses the replay. [Some []] means it is already running. *)
+Definition route {S : Type} (equal : S -> S -> bool) (final : S -> bool)
+    (ready running : S) (current : option S) : option (list S) :=
+  match current with
+  | None => Some [ready; running]
+  | Some s =>
+    if final s then None
+    else if equal s running then Some []
+    else if equal s ready then Some [running]
+    else Some [ready; running]
+  end.
+
+Section Status.
+Variable equal : status -> status -> bool.
+Hypothesis eq_spec : forall x y, equal x y = true <-> x = y.
+Definition reports := route equal terminal Ready Running.
+
+Theorem absent : reports None = Some [Ready; Running].
+Proof. reflexivity. Qed.
+
+Theorem final_refused s : reports (Some s) = None <-> terminal s = true.
+Proof.
+  unfold reports, route. destruct (terminal s), (equal s Running), (equal s Ready);
+    simpl; intuition discriminate.
+Qed.
+
+Theorem accepted : reports (Some Accepted) = Some [Ready; Running].
+Proof.
+  unfold reports, route. cbn [terminal decide].
+  destruct (equal Accepted Running) eqn:H. apply eq_spec in H. discriminate.
+  destruct (equal Accepted Ready) eqn:K. apply eq_spec in K. discriminate.
+  reflexivity.
+Qed.
+
+Theorem ready : reports (Some Ready) = Some [Running].
+Proof.
+  unfold reports, route. cbn [terminal decide].
+  destruct (equal Ready Running) eqn:H. apply eq_spec in H. discriminate.
+  rewrite (proj2 (eq_spec Ready Ready) eq_refl). reflexivity.
+Qed.
+
+Theorem running : reports (Some Running) = Some [].
+Proof.
+  unfold reports, route. cbn [terminal decide].
+  rewrite (proj2 (eq_spec Running Running) eq_refl). reflexivity.
+Qed.
+
+Fixpoint permitted (s : status) (steps : list status) : Prop :=
+  match steps with
+  | [] => True
+  | t :: ts => edge s t /\ permitted t ts
+  end.
+
+Theorem replay_enters_running s steps :
+  reports (Some s) = Some steps ->
+  permitted s steps /\ run s steps = Running.
+Proof.
+  destruct s.
+  - rewrite accepted. intros H. inversion H. cbv. intuition congruence.
+  - rewrite ready. intros H. inversion H. cbv. intuition congruence.
+  - rewrite running. intros H. inversion H. cbv. split; constructor.
+  - discriminate.
+  - discriminate.
+Qed.
+
+Theorem replay_outcomes s steps :
+  reports (Some s) = Some steps ->
+  run s (steps ++ [Completed]) = Completed /\
+  run s (steps ++ [Failed]) = Failed /\
+  run s (steps ++ [Ready]) = Ready.
+Proof.
+  intros H. apply replay_enters_running in H as [_ E].
+  rewrite !run_app, E. repeat split.
+Qed.
+End Status.
+
+Theorem direct_completion_refused : decide Accepted Completed = Invalid.
+Proof. reflexivity. Qed.
+End Recovery.

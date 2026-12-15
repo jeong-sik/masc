@@ -6,7 +6,7 @@
 
 module Law = Agent_lifecycle_laws
 
-type lifecycle_status = Law.status =
+type lifecycle_status =
   | Accepted
   | Ready
   | Running
@@ -23,11 +23,31 @@ type transition_error =
       }
   | AlreadyTerminal of { status : lifecycle_status }
 
-let is_terminal = Law.terminal
-let valid_transitions = Law.successors
+(* Keep the public status type and its generated show and JSON functions
+   independent of the name of the extracted module. *)
+let status (s : lifecycle_status) : Law.status =
+  match s with
+  | Accepted -> Accepted
+  | Ready -> Ready
+  | Running -> Running
+  | Completed -> Completed
+  | Failed -> Failed
+;;
+
+let of_status (s : Law.status) : lifecycle_status =
+  match s with
+  | Accepted -> Accepted
+  | Ready -> Ready
+  | Running -> Running
+  | Completed -> Completed
+  | Failed -> Failed
+;;
+
+let is_terminal s = Law.terminal (status s)
+let valid_transitions s = List.map of_status (Law.successors (status s))
 
 let transition ~from ~to_ =
-  match Law.decide from to_ with
+  match Law.decide (status from) (status to_) with
   | Move | Refresh -> Ok to_
   | Closed -> Error (AlreadyTerminal { status = from })
   | Invalid -> Error (InvalidTransition { from_status = from; to_status = to_ })

@@ -21,3 +21,11 @@ Print Assumptions Snapshot.default_only_when_unassigned.
 Print Assumptions Snapshot.assignment_is_total.
 Print Assumptions Snapshot.first_observation.
 Print Assumptions Snapshot.record_new_observation.
+Print Assumptions Recovery.absent.
+Print Assumptions Recovery.final_refused.
+Print Assumptions Recovery.accepted.
+Print Assumptions Recovery.ready.
+Print Assumptions Recovery.running.
+Print Assumptions Recovery.replay_enters_running.
+Print Assumptions Recovery.replay_outcomes.
+Print Assumptions Recovery.direct_completion_refused.

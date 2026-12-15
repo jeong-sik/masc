@@ -4417,6 +4417,20 @@ let test_agent_run_resumes_settled_closed_turn_boundary =
 (* The same durable crash window as the tool fixture above, with no ToolUse
    turn: the provider answer and turn are closed, but the root is Running.
    Replay must retain the persisted frontier, not depend on a new AfterTurn. *)
+let check_recovered_terminal agent success =
+  match Agent.lifecycle_snapshot agent with
+  | None -> Alcotest.fail "a resumed run did not publish a lifecycle"
+  | Some snapshot ->
+    let expected = if success then Agent_lifecycle.Completed else Failed in
+    Alcotest.(check string) "lifecycle agrees with the returned result"
+      (Agent_lifecycle.show_lifecycle_status expected)
+      (Agent_lifecycle.show_lifecycle_status snapshot.status);
+    Alcotest.(check bool) "recovery recorded its own completion" true
+      (Option.is_some snapshot.finished_at);
+    Alcotest.(check bool) "no fresh provider progress was observed" true
+      (snapshot.first_progress_at = None && snapshot.last_progress_at = None)
+;;
+
 type settled_terminal_expectation =
   | Exact_terminal_replay
   | Refused_terminal_content
@@ -4503,6 +4517,7 @@ let check_advanced_settled_terminal_replay
      | _, Ok (Agent.Advanced.Yielded _ | Agent.Advanced.Terminal_tool_completed _) ->
        Alcotest.fail "terminal replay changed the terminal outcome kind"
      | _, Error error -> Alcotest.fail (Error.to_string error));
+    check_recovered_terminal agent (expected = Exact_terminal_replay);
     Alcotest.(check int) "settled terminal replay makes no provider call" 0 !provider_calls;
     Alcotest.(check int) "settled terminal replay invokes no new AfterTurn" 0 !after_turns;
     Alcotest.(check int) "restored turn count stays distinct and is not advanced again" 8
@@ -4676,6 +4691,7 @@ let test_active_terminal_resumes_committed_checkpoint
     | Exact_terminal | Accepted_stop_hook | Replayed_stop_hook | Provider_closed_stop_hook -> true
     | Invalid_terminal_stop _ | Raising_stop_hook | Illegal_stop_hook
     | Stale_terminal_counter | Different_terminal_content | Unexpected_terminal_invocation -> false in
+  check_recovered_terminal agent expect_success;
   (match case, result with
    | (Exact_terminal | Accepted_stop_hook | Replayed_stop_hook | Provider_closed_stop_hook), Ok restored ->
      Alcotest.(check bool) "response identity, content, model and usage are exact" true (restored=response)
@@ -4902,6 +4918,7 @@ let test_terminal_stop_reason_owns_tool_content
    | Error (Error.Agent (UnrecognizedStopReason _)) when not accepted -> ()
    | Error error -> Alcotest.fail (Error.to_string error)
    | Ok _ -> Alcotest.fail "invalid terminal stop was accepted");
+  check_recovered_terminal agent accepted;
   Alcotest.(check int) "recovery never invokes the registered tool" 0 !effect_count;
   Alcotest.(check int) "recovery never redispatches provider" 0 !provider_calls;
   Alcotest.(check int) "recovery never repeats AfterTurn" 0 !after_turns;

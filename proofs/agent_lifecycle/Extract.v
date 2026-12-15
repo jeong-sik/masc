@@ -6,4 +6,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "agent_lifecycle_laws.ml"
   decide terminal successors
-  Snapshot.prefer Snapshot.owner.
+  Snapshot.prefer Snapshot.owner
+  Recovery.route.

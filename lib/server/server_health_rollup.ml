@@ -37,7 +37,6 @@ let rolled_up_section_names =
     "skill_catalog";
     "schedule_runner";
     "dashboard_bundle";
-    "tla_source_observation";
     "rocq_source_observation";
     "auxiliary_startup";
     "paused_keepers";

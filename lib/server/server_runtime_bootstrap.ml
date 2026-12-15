@@ -506,7 +506,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     Server_routes_http_runtime.invalidate_full_health_snapshot ();
     Dashboard_observation_commit.process_written `Health
   in
-  Server_tla_source_events.start ~sw ~mono_clock ~report:report_source_health;
   Server_rocq_source_events.start ~sw ~mono_clock ~report:report_source_health;
   Eval_calibration.install_written_observer (fun ~base_path ->
     Graphql_api.invalidate_harness_health_cache ~base_path ();

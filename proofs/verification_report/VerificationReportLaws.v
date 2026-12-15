@@ -286,26 +286,28 @@ End Publication.
 Module Refresh.
 (** A generation is a sealed set of native bindings with the inventory
     used to choose them. An arm carries the result of checking the
-    inventory again after registration. A batch supplies the topics of
-    changed files and whether the watched paths or roster have changed.
+    inventory again after registration. A batch distinguishes proof input
+    writes from directory notifications and records binding or roster drift.
     Neither counts writes nor promises a snapshot across files. *)
+Inductive notification := Invalidate | Unchanged.
+
 Section Worker.
-Context {Generation Topics Failure : Type} (all : Topics).
+Context {Generation Failure : Type}.
 
 Inductive event :=
 | Armed (fresh : Generation) (confirmed : bool)
-| Batch (affected : Topics) (drift : bool)
+| Batch (affected : notification) (drift : bool)
 | Lost
 | Failed (why : Failure).
 
 Inductive action :=
-| Listen (live : Generation) (announce : Topics)
+| Listen (live : Generation) (announce : notification)
 | Rebind
 | Retry (why : Failure).
 
 Definition decide (current : option Generation) (e : event) :=
   match e with
-  | Armed fresh true => Listen fresh all
+  | Armed fresh true => Listen fresh Invalidate
   | Batch affected false =>
     match current with
     | Some live => Listen live affected
@@ -324,13 +326,20 @@ Definition active (a : action) :=
 Definition run (start : option Generation) (trace : list event) :=
   fold_left (fun current e => active (decide current e)) trace start.
 
-Theorem listen_iff current e live topics :
-  decide current e = Listen live topics <->
-  (e = Armed live true /\ topics = all) \/
-  (current = Some live /\ e = Batch topics false).
+Theorem listen_iff current e live notice :
+  decide current e = Listen live notice <->
+  (e = Armed live true /\ notice = Invalidate) \/
+  (current = Some live /\ e = Batch notice false).
 Proof.
   destruct current, e; try destruct confirmed; try destruct drift;
     simpl; intuition congruence.
+Qed.
+
+Theorem no_invalidation_iff current e live :
+  decide current e = Listen live Unchanged <->
+  current = Some live /\ e = Batch Unchanged false.
+Proof.
+  rewrite listen_iff. intuition congruence.
 Qed.
 
 Theorem retry_iff current e why :
@@ -351,7 +360,7 @@ Proof.
   all: intros [[? H]|[[? H]|[[? [? H]]|H]]]; congruence.
 Qed.
 
-Definition held e := exists topics, e = Batch topics false.
+Definition held e := exists notice, e = Batch notice false.
 
 Lemma run_app start first more :
   run start (first ++ more) = run (run start first) more.
@@ -360,7 +369,7 @@ Proof. apply fold_left_app. Qed.
 Lemma hold_live live trace :
   Forall held trace -> run (Some live) trace = Some live.
 Proof.
-  induction 1 as [|e tail [topics E] _ IH]; [reflexivity|].
+  induction 1 as [|e tail [notice E] _ IH]; [reflexivity|].
   subst e. exact IH.
 Qed.
 
@@ -372,12 +381,12 @@ Proof.
   split.
   - induction trace as [|e trace IH] using rev_ind; [discriminate|].
     rewrite run_app. intros E. change (active (decide (run None trace) e) = Some live) in E.
-    destruct (decide _ _) as [g topics| |why] eqn:A; try discriminate.
+    destruct (decide _ _) as [g notice| |why] eqn:A; try discriminate.
     inversion E; subst g. apply listen_iff in A.
     destruct A as [[-> _]|[H ->]].
     + exists trace, []. split; [reflexivity|constructor].
     + destruct (IH H) as [prefix [suffix [-> F]]].
-      exists prefix, (suffix ++ [Batch topics false]).
+      exists prefix, (suffix ++ [Batch notice false]).
       split.
       * rewrite <- app_assoc. reflexivity.
       * apply Forall_app. split; [exact F|]. constructor; [eexists; reflexivity|constructor].
@@ -390,12 +399,12 @@ Theorem unconfirmed_never_live prefix candidate suffix :
 Proof.
   intros F. rewrite run_app.
   change (run None suffix = None).
-  induction F as [|e tail [topics E] _ IH]; [reflexivity|].
+  induction F as [|e tail [notice E] _ IH]; [reflexivity|].
   subst e. exact IH.
 Qed.
 
-Theorem recovery_delivers_all prefix fresh :
-  decide (run None prefix) (Armed fresh true) = Listen fresh all.
+Theorem recovery_invalidates prefix fresh :
+  decide (run None prefix) (Armed fresh true) = Listen fresh Invalidate.
 Proof. reflexivity. Qed.
 
 End Worker.

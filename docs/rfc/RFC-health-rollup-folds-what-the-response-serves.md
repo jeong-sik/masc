@@ -200,11 +200,10 @@ val fold : probe:section list -> snapshot:snapshot_view -> t
 
 ### D4. 등급 구역은 한 계산에서만 만든다
 
-- probe 계산이 맡는 구역: `internal_mcp_auth`, `schedule_runner`, `runtime_startup_degradation`, `dashboard_surface`, `auxiliary_startup`, `tla_source_observation`.
+- probe 계산이 맡는 구역: `internal_mcp_auth`, `schedule_runner`, `runtime_startup_degradation`, `dashboard_surface`, `auxiliary_startup`, `rocq_source_observation`.
 - snapshot 계산은 이 여섯을 만들지 않는다. `:576-580` 과 목록의 `:608-609`, `:617-618`, `:620-621` 을 지운다.
 - `runtime_startup_degradation` 은 요청마다 한 번 계산된다. 롤업과 본문이 그 한 값을 쓴다.
-- `auxiliary_startup` 과 `tla_source_observation` 은 지금 일반 `/health` 에만 덧붙는다(`:335-337`). `?full=1` 은 snapshot 값을 싣는다. 이 RFC 는 둘을 probe 계산에 넣어 두 본문 모두에 싣는다.
-- 둘 다 메모리 값을 읽는다(`lib/server/server_tla_source_events.ml:16-25`, `lib/server/server_auxiliary_startup.ml:186`). warming 자리 채움도 이미 둘을 새로 계산한다(`server_routes_http_runtime.ml:926-928`).
+- `auxiliary_startup`과 `rocq_source_observation`은 일반 `/health`와 `?full=1` 모두에 싣는다. 두 구역은 메모리에서 읽는다(`lib/server/server_rocq_source_events.ml`의 `health_json`과 `lib/server/server_auxiliary_startup.ml`). 첫 snapshot을 기다리는 동안에도 둘을 계산한다.
 - 앞으로 누가 같은 구역을 두 계산에 다시 넣어도 판정은 틀리지 않는다. 합치는 규칙이 probe 값 하나만 남기고, 롤업은 그 값을 읽는다. 남는 것은 헛계산뿐이다.
 
 ### D5. 운영자 필드
@@ -340,7 +339,7 @@ sed -n 1700,1720p lib/server/server_routes_http_runtime.ml       # 합치는 자
 sed -n 1863,1874p lib/server/server_routes_http_runtime.ml       # 일반 /health 사본
 
 # 두 계산에 모두 있는 등급 구역
-rg -n '"(internal_mcp_auth|runtime_startup_degradation|dashboard_surface|auxiliary_startup|tla_source_observation|schedule_runner)"' \
+rg -n '"(internal_mcp_auth|runtime_startup_degradation|dashboard_surface|auxiliary_startup|rocq_source_observation|schedule_runner)"' \
   lib/server/server_routes_http_runtime.ml
 
 # internal_mcp_auth 를 읽는 화면 코드: 0건

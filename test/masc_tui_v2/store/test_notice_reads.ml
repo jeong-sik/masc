@@ -1288,7 +1288,7 @@ let rocq_reads cmds =
 ;;
 
 let recheck m =
-  let m, commands = observe `Verification_specs m in
+  let m, commands = observe `Verification_rocq m in
   match rocq_reads commands with
   | [generation] -> m, generation
   | _ -> Alcotest.fail "expected one comparison of the checkout"
@@ -1304,7 +1304,7 @@ let test_rocq_visibility () =
   let worker = rocq_inspector Rbac.worker_session in
   let initial, first = recheck worker in
   let hidden = {initial with nav = {initial.nav with inspector = None}} in
-  let invalidated, commands = observe `Verification_specs hidden in
+  let invalidated, commands = observe `Verification_rocq hidden in
   check (list int) "hidden tab defers source reads" [] (rocq_reads commands);
   let late = complete invalidated first (Ok receipt) in
   check bool "a late response cannot undo the hidden notice" true
@@ -1313,7 +1313,7 @@ let test_rocq_visibility () =
   check (list int) "return to the inspector requests a new read" [first + 1]
     (rocq_reads (View_fetches.fetches_for_current_view reopened));
   let denied = rocq_inspector Rbac.player_session in
-  let _, commands = observe `Verification_specs denied in
+  let _, commands = observe `Verification_rocq denied in
   check (list int) "a notice cannot grant read access" [] (rocq_reads commands)
 ;;
 
@@ -1346,7 +1346,7 @@ let test_rocq_repeated_reply () =
   let active, id = recheck (rocq_inspector Rbac.worker_session) in
   let settled = complete active id (Ok verified_receipt) in
   let hidden = {settled with nav = {settled.nav with inspector = None}} in
-  let changed, _ = observe `Verification_specs hidden in
+  let changed, _ = observe `Verification_rocq hidden in
   let repeated = complete changed id (Ok verified_receipt) in
   check bool "a settled reply cannot renew invalidated evidence" true
     (Observed.is_stale repeated.work.verification_specs);

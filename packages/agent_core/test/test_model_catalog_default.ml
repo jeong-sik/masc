@@ -1047,6 +1047,7 @@ let openrouter_rows =
   ; "moonshotai/kimi-k3", 1_048_576, 943_718, 3.0, 15.0, None
   ; "z-ai/glm-5.3-flash", 1_310_720, 131_072, 0.075, 0.25, None
   ; "z-ai/glm-5.3", 1_310_720, 943_718, 1.4, 4.4, Some false
+  ; "deepseek/deepseek-v4.1-flash-1214", 1_048_576, 393_216, 0.1, 0.4, None
   ; "deepseek/deepseek-v4.1-flash-1017", 1_048_576, 393_216, 0.3, 1.2, None
   ; "deepseek/deepseek-v4-flash", 1_048_576, 384_000, 0.088606, 0.177212, Some false
   ; "deepseek/deepseek-v4-pro", 1_048_576, 384_000, 0.95526, 1.91052, Some false
@@ -1229,7 +1230,10 @@ let openrouter_effort_ladders =
    (evidence/2026-10-28-openrouter-bindings/status.txt). It did not measure a
    seven-rung ladder for either id; do not transfer the old snapshot's probes. *)
 let openrouter_disable_probe_rows =
-  [ "deepseek/deepseek-v4.1-flash-1017"; "nvidia/nemotron-3.5-super-vl:free" ]
+  [ "deepseek/deepseek-v4.1-flash-1214"
+  ; "deepseek/deepseek-v4.1-flash-1017"
+  ; "nvidia/nemotron-3.5-super-vl:free"
+  ]
 ;;
 
 let test_openrouter_rows_retain_effort_evidence () =
@@ -1339,7 +1343,8 @@ let test_openrouter_refreshed_efforts_reach_the_wire () =
          check (option bool) (model_id ^ " encodes explicit boolean disable")
            (if boolean_control then Some false else None)
            (boolean_field disabled))
-      [ "deepseek/deepseek-v4.1-flash-1017", [Effort.None_; Effort.Low; Effort.High; Effort.Max], false
+      [ "deepseek/deepseek-v4.1-flash-1214", [Effort.None_; Effort.Low; Effort.High; Effort.Max], false
+      ; "deepseek/deepseek-v4.1-flash-1017", [Effort.None_; Effort.Low; Effort.High; Effort.Max], false
       ; "nvidia/nemotron-3.5-super-vl:free", [], true
       ])
 ;;
@@ -1416,6 +1421,7 @@ let test_openrouter_and_haiku_5_5_cache_multipliers () =
   check_or "google/gemini-3.8-flash" None None (Some 0.1);
   check_or "x-ai/grok-4.6" (Some 1.0) None (Some 0.25);
   check_or "qwen/qwen3.8-max-0902" None None (Some 0.125);
+  check_or "deepseek/deepseek-v4.1-flash-1214" (Some 1.0) None (Some 0.02);
   check_or "deepseek/deepseek-v4.1-flash-1017" (Some 1.0) None None;
   check_or "moonshotai/kimi-k3" None None None;
   (* Direct Anthropic claude-haiku-5-5 declares 100K tiered input/output rates
@@ -1542,6 +1548,7 @@ let test_openai_responses_developer_carrier_and_opt_out_declarations () =
        check bool (provider_id ^ "/" ^ model_id ^ " keeps opt-out false") false
          caps.supports_explicit_cache_opt_out)
     [ "openai", "gpt-5.5"
+    ; "openrouter", "deepseek/deepseek-v4.1-flash-1214"
     ; "openrouter", "deepseek/deepseek-v4.1-flash-1017"
     ; "openrouter", "google/gemini-3.8-flash"
     ]
@@ -1594,6 +1601,7 @@ let test_openrouter_claude_prompt_cache_wire_declarations () =
        check bool (model_id ^ " stays No_prompt_cache_wire") true
          (caps.prompt_cache_wire = Llm_provider.Capabilities.No_prompt_cache_wire))
     [ "openai/gpt-5.6-sol"
+    ; "deepseek/deepseek-v4.1-flash-1214"
     ; "deepseek/deepseek-v4.1-flash-1017"
     ; "google/gemini-3.8-flash"
     ; "qwen/qwen3.8-max-0902"
@@ -1847,6 +1855,55 @@ let test_text_only_catalog_rows_and_mistral_medium_35 () =
       mistral_med.supports_multimodal_inputs)
 ;;
 
+let test_deepseek_v4_1_flash_1214_catalog_rows () =
+  let catalog =
+    Model_catalog_test_support.load_repo_model_catalog ~suite:"deepseek 1214 rows"
+  in
+  let lookup provider_name model_id =
+    match
+      Model_catalog.lookup_for_provider
+        catalog
+        ~provider_name
+        ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
+    with
+    | Some entry -> entry
+    | None -> failf "missing catalog row for %s/%s" provider_name model_id
+  in
+  List.iter
+    (fun (provider_name, expected_efforts) ->
+       let entry = lookup provider_name "deepseek-flash" in
+       let label = provider_name ^ "/deepseek-flash" in
+       check (option int) (label ^ " context") (Some 1_048_576) entry.max_context_tokens;
+       check (option int) (label ^ " output") (Some 384_000) entry.max_output_tokens;
+       check (option (float 0.0001)) (label ^ " input price") (Some 0.30) entry.input_per_million;
+       check (option (float 0.0001)) (label ^ " output price") (Some 1.20) entry.output_per_million;
+       check (option (float 0.0001)) (label ^ " cache_read") (Some 0.02) entry.cache_read_multiplier;
+       check (option bool) (label ^ " image input") (Some true) entry.supports_image_input;
+       check (option bool) (label ^ " multimodal") (Some true) entry.supports_multimodal_inputs;
+       check (option (list string)) (label ^ " efforts") (Some expected_efforts)
+         entry.accepted_reasoning_efforts)
+    [ "deepseek", [ "low"; "high"; "max" ]
+    ; "deepseek-anthropic", [ "low"; "high"; "max" ]
+    ; "deepseek-responses", [ "none"; "low"; "high"; "max" ]
+    ];
+  let go_entry = lookup "opencode_go" "deepseek-v4.1-flash" in
+  check (option int) "opencode_go deepseek-v4.1-flash context" (Some 1_000_000)
+    go_entry.max_context_tokens;
+  check (option int) "opencode_go deepseek-v4.1-flash output" (Some 384_000)
+    go_entry.max_output_tokens;
+  check (option (list string)) "opencode_go deepseek-v4.1-flash efforts"
+    (Some [ "low"; "high"; "max" ]) go_entry.accepted_reasoning_efforts;
+  check (option (float 0.0001)) "opencode_go deepseek-v4.1-flash cache_read" (Some 0.02)
+    go_entry.cache_read_multiplier;
+  let ollama_entry = lookup "ollama_cloud" "deepseek-v4.1-flash:1214" in
+  check (option int) "ollama_cloud deepseek-v4.1-flash:1214 context" (Some 1_048_576)
+    ollama_entry.max_context_tokens;
+  check (option bool) "ollama_cloud deepseek-v4.1-flash:1214 image input" (Some true)
+    ollama_entry.supports_image_input;
+  check (option string) "ollama_cloud deepseek-v4.1-flash:1214 replay"
+    (Some "latest_user_turn_tool_calls") ollama_entry.reasoning_replay
+;;
+
 let () =
   run
     "model catalog default"
@@ -1854,6 +1911,8 @@ let () =
       , [ test_case "load_default" `Quick test_load_default_catalog
         ; test_case "text-only catalog rows and mistral-medium-3.5" `Quick
             test_text_only_catalog_rows_and_mistral_medium_35
+        ; test_case "DeepSeek V4.1 Flash 1214 catalog rows" `Quick
+            test_deepseek_v4_1_flash_1214_catalog_rows
         ; test_case
             "vendor docs SSOT catalog alignment"
             `Quick

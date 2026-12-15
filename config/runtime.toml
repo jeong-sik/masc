@@ -1079,6 +1079,23 @@ max-output-tokens = 384000
 # separate effort control (https://api-docs.deepseek.com/guides/thinking_mode/).
 thinking-control-format = "thinking-object"
 
+# DeepSeek V4.1 Flash 1214 (official direct API model name "deepseek-flash",
+# https://api-docs.deepseek.com/quick_start/pricing checked 2026-12-15:
+# 1M context from AGENT_CORE catalog, 384K output, vision, thinking_object).
+[models.deepseek-flash]
+api-name = "deepseek-flash"
+tools-support = true
+thinking-support = true
+streaming = true
+
+[models.deepseek-flash.capabilities]
+max-output-tokens = 384000
+# DeepSeek Chat Completions toggles thinking.type; reasoning_effort is a
+# separate effort control (https://api-docs.deepseek.com/guides/thinking_mode/).
+thinking-control-format = "thinking-object"
+supports-image-input = true
+supports-multimodal-inputs = true
+
 [models.deepseek-v4-flash]
 reasoning-uncontrolled = true
 # Context comes from each provider's AGENT_CORE catalog binding.
@@ -1141,8 +1158,10 @@ supports-multimodal-inputs = true
 
 [deepseek.deepseek-v4-pro]
 
-[deepseek.deepseek-v4-flash]
+[deepseek.deepseek-flash]
 wizard-default = true
+
+[deepseek.deepseek-v4-flash]
 
 # GLM-5.4 — primary slot of the exact-output judgement lanes. The api-name is
 # the exact z.ai coding-plan id: GET /coding/paas/v4/models listed glm-5.4 on
@@ -1366,12 +1385,12 @@ supports-multimodal-inputs = true
 # Source: https://ollama.com/api/tags + /api/show, checked 2026-06-20 KST.
 # Runtime model keys are TOML-safe slugs; api-name preserves the official Cloud model id.
 
-# DeepSeek V4.1 Flash. /api/show 2026-09-18: caps=[completion,thinking,tools,
-# vision], context_length=1048576. Unlike the other Cloud rows this one states an
-# effort instead of reasoning-uncontrolled, because ollama.com /v1 turns
-# reasoning on whenever the request carries no control value.
+# DeepSeek V4.1 Flash 1214. /api/show 2026-12-15: caps=[completion,thinking,
+# tools,vision], context_length=1048576. Unlike the other Cloud rows this one
+# states an effort instead of reasoning-uncontrolled, because ollama.com /v1
+# turns reasoning on whenever the request carries no control value.
 [models.ollama-cloud-deepseek-v4-1-flash]
-api-name = "deepseek-v4.1-flash"
+api-name = "deepseek-v4.1-flash:1214"
 # The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
 # honours temperature, so without this line the keeper default 0.4 is sent.
 temperature = 1.0
@@ -1392,7 +1411,7 @@ supports-multimodal-inputs = true
 # No wizard-default: this binding is selectable without changing the fleet default.
 [ollama_cloud.ollama-cloud-deepseek-v4-1-flash]
 
-# DeepSeek V4.1 Flash without thinking. Same weights and wire as the row
+# DeepSeek V4.1 Flash 1214 without thinking. Same weights and wire as the row
 # above, but thinking-support = false, which this wire sends as
 # reasoning-effort "none": the endpoint answers with no reasoning block
 # (probed 2026-09-28: reasoning 0 chars and prompt tokens 43 -> 17 on the same
@@ -1404,7 +1423,7 @@ supports-multimodal-inputs = true
 # api-name, so this binding shares the skip with its thinking sibling on
 # turns the sibling collapsed (keeper_turn_driver.ml).
 [models.ollama-cloud-deepseek-v4-1-flash-none]
-api-name = "deepseek-v4.1-flash"
+api-name = "deepseek-v4.1-flash:1214"
 # The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
 # honours temperature, so without this line the keeper default 0.4 is sent.
 temperature = 1.0
@@ -2183,6 +2202,10 @@ reasoning-effort = "high"
 [openrouter.openrouter-deepseek-v4-flash]
 wizard-default = true
 
+# OpenCode Go serves DeepSeek-V4.1-Flash-1214 under "deepseek-v4.1-flash"
+# (GET https://opencode.ai/zen/go/v1/models checked 2026-12-15: canonical_id
+# "deepseek/deepseek-v4.1-flash-1214", 1M context, 384K output, vision inputs,
+# reasoning.effort = ["low", "high", "max"]).
 [models.opencode-go-deepseek-flash]
 api-name = "deepseek-v4.1-flash"
 # The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
@@ -2192,25 +2215,22 @@ max-context = 1000000
 tools-support = true
 thinking-support = true
 streaming = true
-# This row declares no accepted-reasoning-efforts. Reasoning is uncontrolled:
-# the gateway default decides.
-reasoning-uncontrolled = true
+reasoning-effort = "high"
 
 [models.opencode-go-deepseek-flash.capabilities]
 max-output-tokens = 384000
-# This row declares no effort ladder, and a bare
-# enable_thinking has no encoding under the Reasoning_effort dialect, so no
-# control is declared at all. Default-on reasoning verified by probe
-# (reasoning_content without any effort param, 2026-11-04): the
-# No_thinking_control + supports_reasoning admission arm passes.
-thinking-control-format = "none"
-# SSE streams reasoning under delta.reasoning_content (probed 2026-11-04).
+thinking-control-format = "reasoning-effort"
+# SSE streams reasoning under delta.reasoning_content (probed 2026-11-04;
+# confirmed by gateway compatibility.reasoning_field = "reasoning_content").
 reasoning-streaming-format = "delta:reasoning_content"
+accepted-reasoning-efforts = ["low", "high", "max"]
+supports-image-input = true
+supports-multimodal-inputs = true
 
 [opencode_go.opencode-go-deepseek-flash]
 
 [models.openrouter-deepseek-v4-1-flash]
-api-name = "deepseek/deepseek-v4.1-flash-1017"
+api-name = "deepseek/deepseek-v4.1-flash-1214"
 # The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
 # honours temperature, so without this line the keeper default 0.4 is sent.
 temperature = 1.0

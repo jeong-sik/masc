@@ -62,14 +62,14 @@ type ollama_cloud_case =
 
 let ollama_cloud_seed_cases =
   [ { runtime_id = "ollama_cloud.ollama-cloud-deepseek-v4-1-flash"
-    ; api_name = "deepseek-v4.1-flash"
+    ; api_name = "deepseek-v4.1-flash:1214"
     ; context = 1048576
     ; tools = true
     ; thinking = true
     ; vision = true
     }
   ; { runtime_id = "ollama_cloud.ollama-cloud-deepseek-v4-1-flash-none"
-    ; api_name = "deepseek-v4.1-flash"
+    ; api_name = "deepseek-v4.1-flash:1214"
     ; context = 1048576
     ; tools = true
     ; thinking = false
@@ -558,7 +558,7 @@ let openrouter_seed_runtimes =
   ; "openrouter.openrouter-glm-5-3-flash", "z-ai/glm-5.3-flash"
   ; "openrouter.openrouter-glm-5-3", "z-ai/glm-5.3"
   ; "openrouter.openrouter-deepseek-v4-flash", "deepseek/deepseek-v4-flash"
-  ; "openrouter.openrouter-deepseek-v4-1-flash", "deepseek/deepseek-v4.1-flash-1017"
+  ; "openrouter.openrouter-deepseek-v4-1-flash", "deepseek/deepseek-v4.1-flash-1214"
   ; "openrouter.openrouter-deepseek-v4-pro", "deepseek/deepseek-v4-pro"
   ; "openrouter.openrouter-qwen3-8-max", "qwen/qwen3.8-max-0902"
   ; "openrouter.openrouter-claude-fable-5-1", "anthropic/claude-fable-5.1"
@@ -728,6 +728,37 @@ let test_repo_deepseek_thinking_request () =
     [true, None, "enabled";
      true, Some Llm_provider.Reasoning_effort.High, "enabled";
      false, None, "disabled"]
+;;
+
+let test_repo_deepseek_1214_seed_bindings_are_dispatchable () =
+  with_deployment_agent_core_model_catalog @@ fun _catalog ->
+  let path = Filename.concat (repo_root ()) "config/runtime.toml" in
+  let runtimes = match load_list_text ~config_path:path with
+    | Ok (runtimes, _, _, _, _) -> runtimes
+    | Error detail -> fail detail in
+  let require id = match find_runtime runtimes id with
+    | Some runtime -> runtime
+    | None -> failf "expected DeepSeek 1214 seed runtime: %s" id in
+  let check_admitted id expected_api expected_effort =
+    let runtime = require id in
+    check string (id ^ " api-name") expected_api runtime.model.api_name;
+    let provider_config = agent_core_provider_config runtime in
+    let config = { provider_config with
+      Llm_provider.Provider_config.enable_thinking = Runtime_schema.thinking_request runtime.model } in
+    check bool (id ^ " passes completion admission") true
+      (Result.is_ok (Llm_provider.Complete_common.validate_all config));
+    check (option string) (id ^ " reasoning effort") expected_effort
+      (Option.map Llm_provider.Reasoning_effort.to_string config.reasoning_effort);
+    match Llm_provider.Provider_config.capabilities_for_config_model config with
+    | None -> failf "%s resolves no AGENT_CORE capabilities" id
+    | Some caps ->
+      check bool (id ^ " supports image input") true caps.supports_image_input;
+      check bool (id ^ " supports multimodal inputs") true caps.supports_multimodal_inputs
+  in
+  check_admitted "deepseek.deepseek-flash" "deepseek-flash" None;
+  check_admitted "opencode_go.opencode-go-deepseek-flash" "deepseek-v4.1-flash" (Some "high");
+  check_admitted "ollama_cloud.ollama-cloud-deepseek-v4-1-flash" "deepseek-v4.1-flash:1214" (Some "low");
+  check_admitted "openrouter.openrouter-deepseek-v4-1-flash" "deepseek/deepseek-v4.1-flash-1214" (Some "high")
 ;;
 
 let test_repo_deepseek_nothinking_binding_requests_no_reasoning () =
@@ -1532,7 +1563,8 @@ let test_repo_runtime_toml_declares_no_clamped_max_context () =
             (Option.map (fun n -> n, "capability") catalog_context)
             (Runtime_instance.resolve_max_context_of_runtime runtime
              |> Option.map (fun (n, source) -> n, Runtime_instance.max_context_source_to_string source)))
-      [ "deepseek.deepseek-v4-flash", 1048576
+      [ "deepseek.deepseek-flash", 1048576
+      ; "deepseek.deepseek-v4-flash", 1048576
       ; "kimi_coding.kimi-for-coding", 1048576
       ; "ollama_cloud.ollama-cloud-deepseek-v4-1-flash", 1048576
       ; "ollama_cloud.ollama-cloud-deepseek-v4-pro", 1048576
@@ -7943,6 +7975,8 @@ let () =
             `Quick test_openrouter_seed_runtimes_are_dispatchable;
           test_case "repo DeepSeek seed encodes thinking without an effort override"
             `Quick test_repo_deepseek_thinking_request;
+          test_case "repo DeepSeek V4.1 Flash 1214 seed bindings are dispatchable"
+            `Quick test_repo_deepseek_1214_seed_bindings_are_dispatchable;
           test_case "repo DeepSeek no-thinking seed requests reasoning_effort none"
             `Quick test_repo_deepseek_nothinking_binding_requests_no_reasoning;
           test_case "unset thinking preserves provider defaults and explicit disable"

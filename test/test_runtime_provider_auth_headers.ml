@@ -1455,8 +1455,8 @@ let uncatalogued_effort_binding ~runtime_caps =
   let provider = { runpod_provider with id = "opencode_go" } in
   let model =
     { qwen_model with
-      id = "opencode-go-deepseek-flash"
-    ; api_name = "deepseek-v4.1-flash"
+      id = "opencode-go-uncatalogued-model"
+    ; api_name = "uncatalogued-effort-model"
     ; reasoning_effort = Some Llm_provider.Reasoning_effort.Low
     ; capabilities = Some runtime_caps
     }
@@ -1466,7 +1466,7 @@ let uncatalogued_effort_binding ~runtime_caps =
   in
   let cfg =
     { Runtime_schema.providers = [ provider ]; models = [ model ]
-    ; bindings = [ binding ]; default_runtime_id = Some "opencode_go.opencode-go-deepseek-flash"
+    ; bindings = [ binding ]; default_runtime_id = Some "opencode_go.opencode-go-uncatalogued-model"
     ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
     ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []
@@ -3719,7 +3719,8 @@ auth = "none"
     match provider_config_for_binding or_cfg or_binding with
     | Error _ -> ()
     | Ok _ -> failf "implicit-only openrouter model %s must reject cache-retention = %S" model_id retention)
-    [ "deepseek/deepseek-v4.1-flash-1017", "1h"
+    [ "deepseek/deepseek-v4.1-flash-1214", "1h"
+    ; "deepseek/deepseek-v4.1-flash-1017", "1h"
     ; "openai/gpt-5.6-sol", "5m"
     ]
 

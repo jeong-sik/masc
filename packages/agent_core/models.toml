@@ -190,6 +190,31 @@ output_per_million = 1.32
 cache_write_multiplier = 1.0
 cache_read_multiplier = 0.0333
 
+# DeepSeek-V4.1-Flash-1214 over DeepSeek's Anthropic-compatible surface.
+# Official model name "deepseek-flash" (api-docs.deepseek.com/quick_start/pricing
+# and /guides/thinking_mode, checked 2026-12-15): 1M context, 384K output, vision,
+# peak $0.30/$1.20 (off-peak 50%), cache hit $0.006 peak (0.02x), effort low|high|max.
+[[models]]
+model_id = "deepseek-flash"
+base = "anthropic"
+provider_name = "deepseek-anthropic"
+anthropic_thinking_control = "always_adaptive"
+accepted_reasoning_efforts = ["low", "high", "max"]
+max_context_tokens = 1048576
+max_output_tokens = 384000
+supports_tools = true
+supports_tool_choice = true
+supports_required_tool_choice = false
+supports_named_tool_choice = false
+supports_multimodal_inputs = true
+supports_image_input = true
+supports_document_input = false
+supports_native_streaming = true
+input_per_million = 0.30
+output_per_million = 1.20
+cache_write_multiplier = 1.0
+cache_read_multiplier = 0.02
+
 # 2026-09-06 RFC-0430 Phase 2: the same two models over the native
 # Responses API. The provider's /responses request_path selects the
 # Openai_responses codec, whose reasoning rides reasoning.effort
@@ -233,6 +258,29 @@ input_per_million = 0.44
 output_per_million = 1.32
 cache_write_multiplier = 1.0
 cache_read_multiplier = 0.0333
+
+# DeepSeek-V4.1-Flash-1214 over DeepSeek's native Responses API.
+# Official model name "deepseek-flash" (api-docs.deepseek.com/quick_start/pricing
+# and /guides/thinking_mode, checked 2026-12-15): reasoning.effort none|low|high|max
+# ("none" disables thinking), 1M context, 384K output, vision, $0.30/$1.20 peak.
+[[models]]
+model_id = "deepseek-flash"
+base = "openai_chat_extended"
+provider_name = "deepseek-responses"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["none", "low", "high", "max"]
+supports_reasoning = true
+max_context_tokens = 1048576
+max_output_tokens = 384000
+supports_tools = true
+supports_tool_choice = true
+supports_multimodal_inputs = true
+supports_image_input = true
+supports_native_streaming = true
+input_per_million = 0.30
+output_per_million = 1.20
+cache_write_multiplier = 1.0
+cache_read_multiplier = 0.02
 
 [[models]]
 model_id = "claude-mythos-5"
@@ -736,6 +784,36 @@ input_per_million = 1.32
 output_per_million = 3.96
 cache_write_multiplier = 1.0
 cache_read_multiplier = 0.0333
+
+[[models]]
+# DeepSeek-V4.1-Flash-1214 (official direct API model name "deepseek-flash",
+# https://api-docs.deepseek.com/quick_start/pricing and /guides/thinking_mode,
+# checked 2026-12-15): 1M context (1048576), 384K output, vision, thinking mode
+# enabled by default with reasoning_effort low|high|max, peak pricing $0.30/$1.20
+# (off-peak 50%), cache-hit $0.006 peak (0.02x).
+model_id = "deepseek-flash"
+base = "openai_chat"
+provider_name = "deepseek"
+max_context_tokens = 1048576
+max_output_tokens = 384000
+supports_tools = true
+supports_tool_choice = true
+supports_required_tool_choice = false
+supports_named_tool_choice = false
+supports_reasoning = true
+accepted_reasoning_efforts = ["low", "high", "max"]
+thinking_control_format = "thinking_object"
+reasoning_replay = "preserve_with_request_tools"
+supports_response_format_json = true
+supports_structured_output = true
+supports_multimodal_inputs = true
+supports_image_input = true
+supports_native_streaming = true
+supports_prompt_caching = false
+input_per_million = 0.30
+output_per_million = 1.20
+cache_write_multiplier = 1.0
+cache_read_multiplier = 0.02
 
 [[models]]
 # 2026-09-06 RFC-0430 Phase 0: 2026-08-16 peak pricing (off-peak 50%).
@@ -3926,6 +4004,34 @@ supports_multimodal_inputs = false
 supports_image_input = false
 supports_parallel_tool_calls = true
 
+# DeepSeek V4.1 Flash 1214 (deepseek-ai/DeepSeek-V4.1-Flash-1214), checked live
+# against GET https://openrouter.ai/api/v1/models and /endpoints on 2026-12-15.
+# Window 1048576, DeepSeek native output ceiling 393216 (matching the official
+# DeepSeek, Inferact and Cohere endpoints on OpenRouter), multimodal text+image
+# input, list price $0.10/$0.40 per 1M, input_cache_read $0.002 (0.02x).
+# reasoning: mandatory=false, default_enabled=true, supported_efforts
+# [max, high, low, none], default_effort=high.
+# Most OpenRouter endpoints for this id (including DeepSeek's own) do not
+# advertise parallel_tool_calls request parameter support, so keep
+# supports_parallel_tool_calls = false.
+[[models]]
+model_id = "deepseek/deepseek-v4.1-flash-1214"
+provider_name = "openrouter"
+base = "openai_chat_extended"
+max_context_tokens = 1048576
+max_output_tokens = 393216
+input_per_million = 0.1
+output_per_million = 0.4
+cache_write_multiplier = 1.0
+cache_read_multiplier = 0.02
+reasoning_output_format = "split_reasoning_fields"
+reasoning_streaming_format = "delta_details:reasoning"
+reasoning_replay = "drop_without_tool"
+accepted_reasoning_efforts = ["none", "low", "high", "max"]
+thinking_control_format = "reasoning_effort_default_on"
+supports_seed = true
+supports_parallel_tool_calls = false
+
 # DeepSeek v4.1 Flash 1017, probed 2026-10-28
 # (evidence/2026-10-28-openrouter-bindings/). Window 1048576, output ceiling
 # 393216 and image input come from the gateway listing. The list price is
@@ -3978,6 +4084,11 @@ supports_parallel_tool_calls = false
 supports_multimodal_inputs = false
 supports_image_input = false
 
+# OpenCode Go serves DeepSeek-V4.1-Flash-1214 under "deepseek-v4.1-flash"
+# (canonical_id = "deepseek/deepseek-v4.1-flash-1214", checked live against
+# GET https://opencode.ai/zen/go/v1/models on 2026-12-15): 1M context, 384K
+# output, text+image modalities, reasoning.effort = ["low", "high", "max"],
+# list rates $0.15/$0.60, cache read $0.003 (0.02x).
 [[models]]
 model_id = "deepseek-v4.1-flash"
 provider_name = "opencode_go"
@@ -3986,9 +4097,9 @@ max_context_tokens = 1000000
 max_output_tokens = 384000
 supports_tools = true
 supports_reasoning = true
+accepted_reasoning_efforts = ["low", "high", "max"]
 supports_native_streaming = true
 reasoning_streaming_format = "delta:reasoning_content"
-thinking_control_format = "none"
 supports_prompt_caching = false
 input_per_million = 0.15
 output_per_million = 0.60
@@ -4393,6 +4504,27 @@ supports_structured_output = false
 # row.
 [[models]]
 model_id = "deepseek-v4.1-flash:cloud"
+provider_name = "ollama_cloud"
+base = "ollama_cloud"
+max_context_tokens = 1048576
+supports_tools = true
+supports_tool_choice = false
+supports_reasoning = true
+reasoning_streaming_format = "delta:reasoning"
+reasoning_replay = "latest_user_turn_tool_calls"
+supports_multimodal_inputs = true
+supports_image_input = true
+supports_response_format_json = true
+supports_structured_output = false
+
+# DeepSeek-V4.1-Flash-1214 on Ollama Cloud. Verified 2026-12-15 against
+# GET https://ollama.com/api/tags, GET https://ollama.com/v1/models, and
+# POST https://ollama.com/api/show: capabilities=[completion,thinking,tools,
+# vision], deepseek_v41.context_length=1048576, modified_at=2026-12-14.
+# Separate tag from bare "deepseek-v4.1-flash" (which still points at the
+# older checkpoint), so exact provider-scoped lookup needs its own row.
+[[models]]
+model_id = "deepseek-v4.1-flash:1214"
 provider_name = "ollama_cloud"
 base = "ollama_cloud"
 max_context_tokens = 1048576
@@ -4928,9 +5060,8 @@ reasoning_replay = "latest_user_turn_tool_calls"
 # SSE) on 2026-11-04. Prices are the gateway list rates per 1M tokens; the
 # subscription meters these against each model's monthly dollar allowance.
 # Ladders are the gateway-advertised reasoning effort scales. DeepSeek V4.1
-# Flash sends no thinking control (default-on reasoning verified:
-# reasoning_content arrives with no effort param) and declares no ladder, so it
-# carries thinking_control_format = "none" and rides the provider default.
+# Flash (1214, declared above) and the rows below publish their own effort
+# ladders except mimo-v2.6-flash.
 
 [[models]]
 # No published effort scale (reasoning supported, no levels): no ladder row.

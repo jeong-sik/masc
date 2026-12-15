@@ -246,6 +246,198 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         return [(c.args[3], c.args[5]) for c in send.call_args_list if c.args[3].startswith("return-")]
 
+    def _handover_to(self, who="host-b", *, lounge=False, start=20):
+        from air import HANDOVER_SECONDS
+        schedule = STATION_TOML.replace(
+            '[[channels]]\nid = "lounge"',
+            f'''[[channels.shows]]
+index = 1
+start_hour = {start}
+end_hour = {start + 2}
+title = "After Eight"
+host = "{who}"
+panelists = ["guest-c"]
+
+[[channels]]
+id = "lounge"
+enabled = {str(lounge).lower()}''')
+        self._write_station(schedule.replace('default_host = "host-b"', ''))
+        self.config.reload_strict()
+        self._arm_returns()
+        self.air.wired_outputs.update({"mic-relief-e", "return-relief-e"})
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        boundary = datetime(2026, 12, 13, 20, tzinfo=self.config.station.tz()).timestamp()
+        self.clock.now = boundary - HANDOVER_SECONDS
+        return int(boundary)
+
+    def _preparations(self):
+        return [dict(r) for r in self.store.db.execute(
+            "SELECT * FROM signals WHERE kind='radio_shift_prepare' ORDER BY rowid")]
+
+    async def test_incoming_host_has_one_private_cue_and_no_early_microphone(self):
+        cut = self._handover_to()
+        self.clock.advance(-1)
+        await self.air.tick()
+        self.assertFalse(self._preparations())
+        self.clock.advance(1)
+        await self.air.tick()
+        signal, = self._preparations()
+        self.assertEqual((signal["binding"], signal["return_binding"]), ("mic-host-b", "return-host-b"))
+        self.assertIsNone(self.store.get_shift("main", cut))
+        self.assertIsNone(self.air.active_shift("host-b", self.clock()))
+        status = await self._keeper("host-b", "radio_status", {"channel": "main"})
+        self.assertEqual(status["structuredContent"]["channel"]["next_show"]["host"], "host-b")
+        rejected = await self._keeper("host-b", "radio_speak", {
+            "channel": "main", "text": "I cannot present this earlier show.", "consent": True,
+        })
+        self.assertTrue(rejected["isError"])
+        self.assertIsNone(self.store.next_queued("main"))
+        self.assertIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.clock.advance(1)
+        await self.air.tick()
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.assertEqual(len(self._preparations()), 1)
+        self.clock.now = cut
+        await self.air.tick()
+        self.assertEqual(self.store.get_shift("main", cut)["host"], "host-b")
+        self.assertIn(("return-host-b", SignalKind.SHIFT_START), await self._try_returns())
+
+    async def test_incoming_shift_no_shared_wire_or_other_channel_interruption(self):
+        self._handover_to(lounge=True)
+        await self.air.tick()
+        waiting, = self._preparations()
+        self.assertIsNone(self.air.return_ready(waiting, json.loads(waiting["payload_json"]), self.clock()))
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.assertFalse(any(r["delivered_at"] for r in self._preparations()))
+        self._handover_to()
+        self.air.wired_outputs.discard("return-host-b")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.air.tick()
+        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertFalse(any(c.args[5] == "radio_shift_prepare" for c in send.call_args_list))
+
+    async def test_incoming_shift_reassigns_a_waiting_cue_to_the_accepted_cover(self):
+        cut = self._handover_to()
+        await self.air.tick()
+        self.store.upsert_shift(channel="main", slot_start=cut, slot_end=cut + 7200, show_title="After Eight",
+                                host="relief-e", now=self.clock())
+        self.clock.advance(1)
+        await self.air.tick()
+        sends = await self._try_returns()
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), sends)
+        self.assertIn(("return-relief-e", "radio_shift_prepare"), sends)
+        first, actual = self._preparations()
+        self.assertEqual(first["terminal_error"], "superseded")
+        self.assertIsNotNone(actual["delivered_at"])
+
+    async def test_incoming_shift_expires_at_the_handover_even_before_the_clock_ticks(self):
+        cut = self._handover_to()
+        await self.air.tick()
+        signal, = self._preparations()
+        self.clock.now = cut
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.assertFalse(self.store.signal_pending(signal["id"]))
+
+    async def test_incoming_shift_reboot_keeps_the_same_receipt(self):
+        self._handover_to()
+        await self.air.tick()
+        self.assertIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        before, = self._preparations()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=self.clock,
+                             wired_outputs=self.air.wired_outputs)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.clock.advance(20)
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.assertEqual(self._preparations(), [before])
+
+    async def test_incoming_shift_does_not_page_the_current_presenter_or_an_unscheduled_hour(self):
+        self._handover_to("host-a")
+        await self.air.tick()
+        self.assertFalse(self._preparations())
+        self._handover_to(start=21)
+        await self.air.tick()
+        self.assertFalse(self._preparations())
+        self._handover_to()
+        self.store.set_mode(PlaybackMode.REHEARSAL, now=self.clock())
+        await self.air.tick()
+        self.assertFalse(self._preparations())
+
+    async def test_incoming_shift_the_original_mic_is_not_a_fallback_route(self):
+        self._handover_to()
+        self.air.wired_outputs.discard("return-host-b")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.air.tick()
+        self.assertFalse(self._preparations())
+        self._arm_returns()
+        await self.air.tick()
+        original, = self._preparations()
+        self.air.wired_outputs.discard("return-host-b")
+        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertFalse(any(c.args[5] == "radio_shift_prepare" for c in send.call_args_list))
+        self._arm_returns()
+        self.clock.advance(2)
+        self.assertIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        sent, = self._preparations()
+        self.assertEqual(sent["id"], original["id"])
+
+    async def test_incoming_shift_revalidate_assignment_even_before_next_clock_tick(self):
+        cut = self._handover_to()
+        await self.air.tick()
+        self.store.upsert_shift(channel="main", slot_start=cut, slot_end=cut + 7200, show_title="After Eight",
+                                host="relief-e", now=self.clock())
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        expired, = self._preparations()
+        self.assertEqual(expired["terminal_error"], "superseded")
+
+    async def test_incoming_shift_pending_invitation_grants_neither_cue_nor_microphone(self):
+        from models import ShiftStatus
+        cut = self._handover_to()
+        self.store.upsert_shift(channel="main", slot_start=cut, slot_end=cut + 7200, show_title="After Eight",
+                                host="relief-e", status=ShiftStatus.INVITED, now=self.clock())
+        await self.air.tick()
+        prep, = self._preparations()
+        self.assertEqual(prep["return_binding"], "return-host-b")
+        self.assertIsNone(self.air.active_shift("relief-e", self.clock()))
+
+    async def test_incoming_shift_cancels_a_wake_when_the_new_slot_becomes_a_reading(self):
+        self._handover_to()
+        await self.air.tick()
+        cfg = self.data_dir / "station.toml"
+        self._write_station(cfg.read_text().replace('host = "host-b"\npanelists = ["guest-c"]',
+                                                   'format = "reading"', 1))
+        self.config.reload_strict()
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        expired, = self._preparations()
+        self.assertEqual(expired["terminal_error"], "superseded")
+
+    async def test_incoming_shift_return_transmits_only_the_channel_and_schedule(self):
+        import patchbay_signal
+        cut = self._handover_to()
+        await self.air.tick()
+        event, = self._preparations()
+        payloads = []
+
+        class OfflineWebhook:
+            returncode = 0
+
+            async def communicate(_, data):
+                request = json.loads(json.loads(data.decode().splitlines()[1].split(" = ", 1)[1]))
+                payloads.append(request["payload"])
+                return b"body\n403", b""
+
+        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
+             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
+             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=OfflineWebhook()):
+            await patchbay_signal.deliver(self.root, 8935, "radio", event["return_binding"], event["id"],
+                                          event["kind"], context=json.loads(event["payload_json"]))
+        self.assertEqual(payloads, [{"kind": "radio_shift_prepare", "channel": "main",
+                                     "slot_start": cut, "slot_end": cut + 7200}])
+
     async def test_queued_return_waits_for_actual_question_playout(self):
         self._arm_returns()
         await self._keeper("host-a", "radio_speak", {

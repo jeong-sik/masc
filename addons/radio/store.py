@@ -71,7 +71,7 @@ MAX_SIGNAL_ATTEMPTS = 20
 DEFAULT_MAX_PENDING_REQUESTS = 200
 LIVE_CALLS = (
     SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
-    SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
+    SignalKind.SHIFT_PREPARE, SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
     SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
 )
 LIVE_ONLY_SIGNALS = (
@@ -546,6 +546,8 @@ def _signal_priority(kind: SignalKind | str) -> int:
         return 10
     if k in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.BREAK_REMINDER):
         return 9
+    if k == SignalKind.SHIFT_PREPARE:
+        return 8
     if k == SignalKind.NEWSROOM_BRIEF:
         return 7
     if k == SignalKind.SHIFT_INVITE:
@@ -680,6 +682,9 @@ class RadioStore:
                 target = binding_id("return", name)
                 if normal in outputs and target in outputs:
                     self._return_outputs[normal] = target
+
+    def has_host_return(self, host: str) -> bool:
+        return self._return_outputs.get(binding_id("mic", host)) == binding_id("return", host)
 
     def register_close(self, callback) -> None:
         self._close_callbacks.append(callback)
@@ -4421,7 +4426,7 @@ class RadioStore:
                     raise ValueError("Standby outcome needs the delivered presenter reminder")
                 target = prior["return_binding"]
             if inserted and not existing and target and (
-                kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
+                kind in (SignalKind.SHIFT_PREPARE, SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
                          SignalKind.PANEL_REPLY, SignalKind.BREAK_REMINDER)
                 or (kind == SignalKind.BREAK_DUE and payload.get("reason") in
                     ("prepare_script", "pre_break", "panel_timeout", "panel_unavailable"))

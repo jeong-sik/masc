@@ -179,6 +179,7 @@ class SignalKind(StrEnum):
     SCRIPT_QUEUED = "radio_script_queued"
     BREAK_DUE = "radio_break_due"
     BREAK_REMINDER = "radio_break_reminder"
+    SHIFT_PREPARE = "radio_shift_prepare"
     SHIFT_START = "radio_shift_start"
     SHIFT_CLOSING = "radio_shift_closing"
     SHIFT_INVITE = "radio_shift_invite"

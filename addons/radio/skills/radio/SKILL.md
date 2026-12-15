@@ -37,6 +37,13 @@ Patchbay에서 `radio_studio_cue`를 받으면 그 신호의 `webhook_event_id` 
 
 ## 방송
 
+`radio_shift_prepare`는 교대 준비 신호입니다. `radio_status`에서 받은 채널의 `next_show`와
+알림의 `slot_start`, `slot_end`를 대조하세요. 지금도 내가 다음 진행자로 배정돼 있을 때만
+진행 중인 일의 다음 단계를 남겨 두고 첫 질문과 화제를 준비하세요. 다른 방송에 출연 중이면
+그 출연부터 마치세요. 첫 곡은 미리 확정하지 않습니다. 교대 전에는 방송 원고나 멘트를
+제출하지 마세요. 정각의 `radio_shift_start`를 받거나 늦게 복귀하면 현재 회차와
+내 담당 여부를 다시 확인하고, 앞 회차의 끝말과 새 신청을 반영해서 시작하세요.
+
 Use the current channel, local slot, host and guest assignments from `radio_status` and `radio_shifts`. A booking or invitation alone does not establish an appearance. Patchbay routes the events. Use the current event and station records to resolve late or overlapping cues.
 
 `my_active_shift.pending_script` identifies the presenter's outstanding draft and its revision. `channel.next_break.script_ready` means a playable host line fits in the current programme. `next_cue_at` is the next known music or handover boundary when that line is ready. Listener requests, live questions or a change of host can change this snapshot.

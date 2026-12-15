@@ -2,6 +2,11 @@
     and is independent of the per-invocation lifecycle and trace. *)
 val with_scope : Agent_types.t -> busy:(unit -> 'a) -> ((unit -> string option) -> 'a) -> 'a
 
+(** Expose only collision-free delegates for this invocation. *)
+val install_handoffs :
+  Agent_types.t -> Handoff.handoff_target list ->
+  delegate:(Handoff.handoff_target -> string -> Types.tool_result) -> (unit, Error.t) result
+
 (** Associate a trace only after a successful start in this invocation. *)
 val record_trace : Agent_types.t -> string -> unit
 

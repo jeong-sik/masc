@@ -128,7 +128,18 @@ let test_handoff_emits_request_and_completion () =
         ~options
         ()
     in
-    let _ = Agent.run_with_handoffs ~sw agent ~targets:[ target ] "delegate" in
+    (match Agent.run_with_handoffs ~sw agent ~targets:[ target ] "delegate" with
+     | Ok _ -> ()
+     | Error error -> fail (Error.to_string error));
+    check bool "handoff leaves the parent completed" true
+      (match Agent.lifecycle agent with
+       | Some {status=Completed; finished_at=Some _; _} -> true
+       | _ -> false);
+    check bool "parent history includes the result" true
+      (List.exists (fun (m : Types.message) -> m.role = Types.Assistant &&
+         List.mem (Types.Text "done") m.content) (Agent.state agent).messages);
+    check bool "target is absent after the call" false
+      (Tool_set.mem target.name (Agent.tools agent));
     let events = Event_bus.drain sub in
     let names = List.map event_kind events in
     check bool "handoff requested emitted" true (List.mem "handoff_requested" names);

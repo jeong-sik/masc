@@ -11,4 +11,5 @@ Extraction "agent_lifecycle_laws.ml"
   Recovery.route
   Invocation.current_trace Invocation.event_id Invocation.settle
   Input.settle Input.commit
-  Slot.change.
+  Slot.change
+  Handoff.validate.

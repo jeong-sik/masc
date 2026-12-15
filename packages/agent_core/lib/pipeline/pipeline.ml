@@ -389,7 +389,7 @@ let stage_collect
        let admission =
          Agent_tools.admit_tool_use_names
            ~unreadable_tool_uses:response.unreadable_tool_uses
-           (Agent_tools.build_index (Tool_set.to_list agent.tools))
+           (Agent_tools.build_index (Tool_set.to_list (Agent_types.tools agent)))
            response.content
        in
        let admission_record : Execution_provider_response_snapshot.admission =

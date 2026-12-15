@@ -133,7 +133,13 @@ function decodePersonalMemoryAnswer(
   switch (answer.__typename) {
     case 'KeeperPersonalMemoryAbsent':
       return decodeWire({ keeper: answer.keeper, present: answer.present }, keeper)
-    case 'KeeperPersonalMemoryPresent':
+    case 'KeeperPersonalMemoryPresent': {
+      // Check the containers before projecting their fields into the closed schema.
+      const facts: unknown = answer.facts
+      if (!Array.isArray(facts) || !facts.every(fact =>
+        isRecord(fact) && isRecord(fact.account) && isRecord(fact.conversation))) {
+        return err(schemaDrift(new Error(UNREADABLE)))
+      }
       return decodeWire(
         {
           keeper: answer.keeper,
@@ -158,6 +164,7 @@ function decodePersonalMemoryAnswer(
         },
         keeper,
       )
+    }
     case 'KeeperPersonalMemoryReadError':
       return err({
         kind: 'server',

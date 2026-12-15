@@ -110,7 +110,7 @@ export async function readLogsSnapshot(
   // An answer without the rows is a broken contract, not a quiet server. The
   // check reads an `unknown` alias so the loop below keeps the generated type.
   const answered: unknown = res.value.dashboardLogs
-  if (!isRecord(answered) || !Array.isArray(answered.entries)) {
+  if (!isRecord(answered) || !Array.isArray(answered.entries) || !answered.entries.every(isRecord)) {
     return err(decodeFailure('로그 응답에서 행 목록을 확인할 수 없습니다.'))
   }
   const rows: TimelineEntry[] = []

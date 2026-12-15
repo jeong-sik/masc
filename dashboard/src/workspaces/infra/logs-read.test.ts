@@ -111,6 +111,7 @@ describe('readLogsSnapshot', () => {
   })
 
   it.each([
+    ['a null entry', { data: { dashboardLogs: { entries: [null] } } }],
     ['no logs object', { data: {} }],
     ['a null logs object', { data: { dashboardLogs: null } }],
     ['logs without rows', { data: { dashboardLogs: {} } }],

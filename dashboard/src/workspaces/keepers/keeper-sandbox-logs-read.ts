@@ -95,6 +95,8 @@ function sandboxLogsState(state: SnapshotAnswer['state']): SandboxLogsState | nu
 function decodeKeeperSandboxLogs(answer: SandboxLogsAnswer): Result<SandboxLogsPayload, ApiError> {
   switch (answer.__typename) {
     case 'KeeperSandboxLogsSnapshot': {
+      const instances: unknown = answer.instances
+      if (!Array.isArray(instances) || !instances.every(isRecord)) return err(decodeFailure(UNREADABLE))
       const state = sandboxLogsState(answer.state)
       if (state === null) {
         return err(decodeFailure(`${UNREADABLE} (상태: ${String(answer.state)})`))

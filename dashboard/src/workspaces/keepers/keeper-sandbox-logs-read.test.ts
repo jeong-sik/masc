@@ -129,6 +129,12 @@ describe('readKeeperSandboxLogs', () => {
   })
 
   it.each([
+    ['no instance list', { data: { keeperSandboxLogs: {
+      ...keeperSandboxLogsSnapshot().keeperSandboxLogs, instances: null,
+    } } }],
+    ['a null instance', { data: { keeperSandboxLogs: {
+      ...keeperSandboxLogsSnapshot().keeperSandboxLogs, instances: [null],
+    } } }],
     ['no answer object', { data: {} }],
     ['a null answer', { data: { keeperSandboxLogs: null } }],
     ['an answer without a variant', { data: { keeperSandboxLogs: {} } }],

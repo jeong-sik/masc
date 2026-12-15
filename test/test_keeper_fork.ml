@@ -1,0 +1,277 @@
+module F = Keeper_fork
+module S = Keeper_fork_store
+module L = Keeper_fork_laws
+
+let check message value = Alcotest.(check bool) message true value
+let ok = function Ok v -> v | Error e -> Alcotest.fail (S.describe e)
+let some = function Some v -> v | None -> Alcotest.fail "missing occurrence"
+let keeper = "editor"
+
+let input ?(owner = keeper) ?resource call : F.input =
+  { keeper = owner; trace = "lifetime"; parent = "turn:8"; task = Some "task-a";
+    basis = Some "before"; persona = "private persona"; route = "lane";
+    subject = "Arrange the transitions"; context = "private evidence";
+    source = Thought { turn = "turn:8"; call; resource; channel = None } }
+;;
+
+let invitation thread ask : F.input =
+  { (input ask) with
+    source = Panel { installation = "studio"; output = "panel-editor"; event = "event:" ^ ask;
+                     arrival = 3L; channel_id = "main"; thread; ask; revision = "context" } }
+;;
+
+let draft text : F.draft =
+  { text; runtime = "model"; input_tokens = Some 31; output_tokens = Some 7 }
+;;
+
+let with_store f () =
+  let directory = Filename.temp_dir "keeper-fork-" ".store" in
+  let open_again () = ok (S.open_store ~directory) in
+  Fun.protect
+    ~finally:(fun () ->
+      Sys.readdir directory |> Array.iter (fun name -> Sys.remove (Filename.concat directory name));
+      Unix.rmdir directory)
+    (fun () -> f (open_again ()) open_again (Filename.concat directory "keeper-forks.sqlite3"))
+;;
+
+let create db i =
+  match ok (S.submit db ~now:100. i) with
+  | Created row -> row
+  | Existing _ -> Alcotest.fail "unexpected duplicate"
+;;
+
+let claim ?(slots = 1) db = ok (S.claim db ~keeper ~slots ~now:101.)
+let step db row change = ok (S.change db ~now:102. row change)
+let ack db r = step db r (S.Acknowledge (some (S.receipt r)))
+let find db id = some (ok (S.get db ~keeper ~id))
+
+let concurrent db _ _ =
+  let count = 8 in
+  let parallel f = Array.init count (fun _ -> Domain.spawn f) |> Array.map Domain.join in
+  let submit () = ok (S.submit db ~now:101. (input "one")) in
+  let replies = parallel submit in
+  let first = Array.to_list replies |> List.filter_map (function
+    | S.Created r -> Some r | Existing _ -> None) in
+  Alcotest.(check int) "one admission" 1 (List.length first);
+  let one = List.hd first in
+  check "cannot change the frozen context"
+    (S.submit db ~now:103. { one.input with context = "replacement" } = Error Input_conflict);
+  check "another owner cannot read the input" (ok (S.get db ~keeper:"other" ~id:one.id) = None);
+  ignore (create db (input ~owner:"other" "one"));
+  ignore (create db (input "two"));
+  let claims = parallel (fun () -> claim db) |> Array.to_list |> List.filter_map Fun.id in
+  Alcotest.(check int) "capacity under contention" 1 (List.length claims);
+  check "earliest independent" (String.equal (List.hd claims).id one.id);
+  check "separate owner capacity"
+    (Option.is_some (ok (S.claim db ~keeper:"other" ~now:102. ~slots:1)))
+;;
+
+let ordering db reopen _ =
+  let a = create db (input ~resource:"playlist" "slow") in
+  let b = create db (input ~resource:"playlist" "follow") in
+  let c = create db (input "fast") in
+  let r1 = some (claim ~slots:2 db) in
+  let r2 = some (claim ~slots:2 db) in
+  check "same key waits, independent starts" (r1.id = a.id && r2.id = c.id);
+  check "more slots cannot split one resource" (claim ~slots:3 db = None);
+  let fast = step db r2 (Propose (draft "first answer")) in
+  check "private work cannot commit an effect"
+    (S.change db ~now:22. r1 (Begin_effect (draft "secret", Authorized)) = Error Invalid_transition);
+  let slow = ok (S.change db ~now:21. r1 (Propose (draft "second answer"))) in
+  let db = reopen () in
+  let ready = S.ready_in_order (ok (S.pending db)) in
+  check "settlement order survives clock rollback" (ready = [fast; slow]);
+  check "wrong pocket cannot close another" (S.change db ~now:103. fast
+      (Acknowledge (some (S.receipt slow))) = Error Receipt_mismatch);
+  let failed = step db fast (Delivery_failed "disk not available") in
+  check "failure preserves the receipt"
+    (S.receipt failed = S.receipt fast && (find (reopen ()) failed.id).last_delivery_failure <> None);
+  let sent = ack db failed in
+  check "delivery receipt is immutable" (S.receipt sent = S.receipt fast);
+  check "cannot acknowledge twice"
+    (S.change db ~now:104. sent (Acknowledge (some (S.receipt sent))) = Error Invalid_transition);
+  check "stale writer cannot mutate" (S.change db ~now:104. failed Cancel = Error Stale_revision);
+  ignore (ack db slow);
+  check "next on same resource" ((some (claim db)).id = b.id);
+  let page = ok (S.history db ~keeper ~before:(Some c.ticket) ~limit:2) in
+  check "proof retained after delivery" (List.map (fun (r:S.row) -> r.id) page = [b.id;a.id]);
+  match sent.phase, sent.settled with
+  | Joined result, Some (sequence, _) ->
+    let pocket = F.pocket sent.input ~sequence ~basis:(Some "after") result in
+    check "no mutable context or persona"
+      (not (List.exists (fun name -> Yojson.Safe.Util.member name pocket <> `Null) ["context";"persona"]));
+    check "stale pocket labelled" (Yojson.Safe.Util.member "basis" pocket = `String "historical")
+  | _ -> Alcotest.fail "unsettled pocket"
+;;
+
+let recovery db reopen _ =
+  let first = create db (invitation "episode" "one") in
+  let next = create db (invitation "episode" "two") in
+  let independent = create db (invitation "new episode" "three") in
+  let active = some (claim db) in
+  let db = reopen () in
+  ignore (step db (find db first.id) (Writer_exited "prior process exited"));
+  let retry = some (claim db) in
+  check "only pure work is reissued" (active.id = retry.id && active.revision <> retry.revision);
+  let answer = draft "decision" in
+  check "ABA cannot dispatch"
+    (S.change db ~now:104. active (Begin_effect (answer,Authorized)) = Error Stale_revision);
+  List.iter (fun clearance ->
+    check "authority required" (S.change db ~now:104. retry (Begin_effect (answer,clearance))
+       = Error Invalid_transition)) L.[Stale;Revoked;Unreadable];
+  let sending = step db retry (Begin_effect (answer,Authorized)) in
+  check "cancel cannot erase intent" (S.change db ~now:105. sending Cancel = Error Invalid_transition);
+  let db = reopen () in
+  let unknown = step db (find db first.id) (Writer_exited "station effect unknown") |> ack db in
+  check "uncertainty survives join" (S.held unknown);
+  let unrelated = some (claim db) in
+  check "uncertain holds only its own resource" (unrelated.id = independent.id);
+  check "same thread remains held" (claim ~slots:2 db = None);
+  let closed = step db unknown (Destination_closed "question one has closed") in
+  check "resolution preserves original result" (closed.phase = unknown.phase && not (S.held closed));
+  check "next on that thread" ((some (claim ~slots:2 db)).id = next.id);
+  check "uncertain cannot dispatch again"
+    (S.change db ~now:107. closed (Begin_effect (answer, Authorized)) = Error Invalid_transition)
+;;
+
+let cancellation db reopen _ =
+  ignore (create db (input "a"));
+  let b = create db (input "b") in
+  let a = some (claim db) in
+  let stopping = step db a Cancel in
+  check "stopping does not free capacity" (claim db = None);
+  check "late answer cannot win" (S.change db ~now:103. a (Propose (draft "late")) = Error Stale_revision);
+  let stopped = step db stopping Worker_stopped in
+  check "worker exit settles cancellation" (stopped.phase = Ready Cancelled);
+  check "waiting cancellation" ((step db b Cancel).phase = Ready Cancelled);
+  check "no duplicate work on reopen" (claim (reopen ()) = None)
+;;
+
+let damage db reopen path =
+  let r = create db (input "a") in
+  ignore (some (claim db));
+  let handle = Sqlite3.db_open path in
+  Sqlite3.Rc.check (Sqlite3.exec handle "DELETE FROM fork_events");
+  check "damaged handle closes" (Sqlite3.db_close handle);
+  check "no recovery fallback" (match S.get (reopen ()) ~keeper ~id:r.id with
+    | Error (Corrupt _) -> true | _ -> false);
+  check "no mutation after damage" (Result.is_error (S.claim db ~keeper ~slots:1 ~now:50.));
+  Unix.rename path (path ^ ".old");
+  check "no silent replacement" (Result.is_error (S.pending db))
+;;
+
+module Runner = Keeper_fork_runner
+module Promise = Eio.Promise
+
+let hooks ~slots ~prepare ~deliver : Runner.hooks =
+  { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
+    slots = (fun ~keeper:_ -> slots); enabled = (fun ~keeper:_ -> true);
+    prepare; deliver; observe = (fun _ -> None);
+    error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
+;;
+
+let parallel db _ _ =
+  let one = create db (input ~resource:"episode" "slow") in
+  let two = create db (input ~resource:"episode" "dependent") in
+  let three = create db (input "ready") in
+  let first, open_first = Promise.create () in
+  let done_, finish = Promise.create () in
+  let events = ref [] in
+  let record stage id = events := (stage, id) :: !events in
+  let prepare (r : S.row) =
+    record "start" r.id;
+    if r.id = one.id then Promise.await first;
+    record "end" r.id;
+    Runner.Proposal (draft r.id)
+  in
+  let deliver (r : S.row) ~receipt =
+    record "join" r.id;
+    if r.id = three.id then Promise.resolve open_first ();
+    if r.id = two.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db (hooks ~slots:2 ~prepare ~deliver));
+      Promise.await done_));
+  let order = List.rev !events in
+  let index item = some (List.find_index ((=) item) order) in
+  check "no head of line blocking" (index ("join",three.id) < index ("end",one.id));
+  check "same resource never overlaps" (index ("end",one.id) < index ("start",two.id));
+  check "sibling completed inside first lifetime" (index ("start",one.id) < index ("end",three.id));
+  check "acknowledgements durably closed" (ok (S.pending db) = [])
+;;
+
+let worker_cancel db _ _ =
+  let first = create db (input "stop") in
+  let second = create db (input "continue") in
+  let entered, started = Promise.create () in
+  let done_, finish = Promise.create () in
+  let cleaned = ref false and ran_after_exit = ref false in
+  let prepare (r : S.row) =
+    if r.id = first.id then (
+      Promise.resolve started r;
+      Fun.protect ~finally:(fun () -> cleaned := true) Eio.Fiber.await_cancel)
+    else (ran_after_exit := !cleaned; Runner.Proposal (draft "next"))
+  in
+  let deliver (r : S.row) ~receipt =
+    if r.id = second.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      let runner = Runner.start ~sw db (hooks ~slots:1 ~prepare ~deliver) in
+      let r = Promise.await entered in
+      ignore (ok (Runner.cancel runner r));
+      Promise.await done_));
+  check "slot returned after exact worker cleanup" !ran_after_exit;
+  check "one cancelled result" ((find db first.id).phase = Joined Cancelled)
+;;
+
+let lost_ack db reopen _ =
+  let row = create db (invitation "thread" "ask") in
+  let issued = ref 0 and stored = ref None in
+  let prepare _ =
+    Runner.Authorized_effect (draft "spoken words", fun () ->
+      let before = find db row.id in
+      incr issued;
+      match before.phase with
+      | Dispatching _ -> Runner.Confirmed "segment"
+      | _ -> Runner.Not_applied "missing durable intent")
+  in
+  let accepted, accept = Promise.create () in
+  let deliver _ ~receipt =
+    stored := Some receipt;
+    Promise.resolve accept ();
+    Eio.Fiber.await_cancel ()
+  in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db (hooks ~slots:1 ~prepare ~deliver));
+      Promise.await accepted));
+  let db = reopen () in
+  check "result before unacknowledged delivery" ((find db row.id).phase =
+         Ready (Applied (draft "spoken words","segment")));
+  let done_, finish = Promise.create () in
+  let deliver _ ~receipt:_ = Promise.resolve finish (); Ok (some !stored) in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db (hooks ~slots:1 ~prepare ~deliver));
+      Promise.await done_));
+  check "no second external effect" (!issued = 1);
+  check "same receipt closes on restart" ((find db row.id).phase =
+         Joined (Applied (draft "spoken words","segment")))
+;;
+
+let () =
+  let case name f = Alcotest.test_case name `Quick (with_store f) in
+  Alcotest.run "keeper fork" [
+    "supervisor", [case "parallel hold and serial dependency" parallel;
+                   case "cancel with worker cleanup" worker_cancel;
+                   case "lost delivery acknowledgement" lost_ack];
+    "journal", [case "racing claims and origin ownership" concurrent;
+                case "reverse completion and durable pockets" ordering;
+                case "uncertain remote effect after restart" recovery;
+                case "cancellation and late worker" cancellation;
+                case "damaged journal cannot grant a new slot" damage]]
+;;

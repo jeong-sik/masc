@@ -1,6 +1,10 @@
 (** One encoding of the existing transition_ref.v1 digest shared by
-    full transfers and compact witnesses. *)
+    writers and replay checks. *)
 val digest : (string * Yojson.Safe.t) list -> string
+
+val cancellation :
+  source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->
+  reason:string -> string
 
 val transfer :
   source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->

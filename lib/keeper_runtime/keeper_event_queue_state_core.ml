@@ -355,13 +355,8 @@ let transition_ref transition =
   let source_ref = source_snapshot_ref (transition_source transition) in
   match transition with
   | Cancel_accepted cancellation ->
-    Ref.digest
-      [ "kind", `String "cancel"
-      ; "source_ref", `String source_ref
-      ; "source_incarnation", `Intlit (Int64.to_string cancellation.source_incarnation)
-      ; "operator_operation_id", `String cancellation.operator_operation_id
-      ; "reason", `String cancellation.reason
-      ]
+    Ref.cancellation ~source_ref ~source_incarnation:cancellation.source_incarnation
+      ~operator_operation_id:cancellation.operator_operation_id ~reason:cancellation.reason
   | Transfer_accepted transfer ->
     Ref.transfer ~source_ref ~source_incarnation:transfer.source_incarnation
       ~operator_operation_id:transfer.operator_operation_id ~from_keeper:transfer.from_keeper

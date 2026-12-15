@@ -1,7 +1,7 @@
 (include_subdirs no)
 
 ;; Extracted Keeper queue transitions and working-context projection.
-;; The suite registry names the proof sources for both modules.
+;; The suite registry names the proof sources for each module.
 
 (library
  (name masc_keeper_event_queue_transition_laws)

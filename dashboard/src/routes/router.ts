@@ -94,6 +94,14 @@ export const KEEPER_TIMELINE = {
   access: 'member',
 } as const
 
+export const SETTINGS_CONNECTORS = {
+  id: 'settings-connectors', workspace: 'settings', subroute: 'connectors',
+  path: ROUTE.settingsConnectors, label: '외부 연결', access: 'member',
+  keywords: ['connector', 'connectors', 'slack', 'discord', 'telegram', 'imessage', '메신저', '커넥터',
+    '메신저 커넥터', '봇', '바인딩', 'mcp', 'oauth', 'webhook', '웹훅', '수신', '발신', '연결 점검'],
+  supportsTimeWindow: false, defaultProvenance: 'SYNCED',
+} as const satisfies APlusRouteEntry
+
 export function isKeeperTimeline(route: ResolvedRoute): boolean {
   return route.workspace === 'keepers' && route.subroute === KEEPER_TIMELINE.id
 }
@@ -272,7 +280,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '워크스페이스 설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'settings-connectors', workspace: 'settings', subroute: 'connectors', path: ROUTE.settingsConnectors, label: '메신저 커넥터', keywords: ['connector', 'connectors', 'slack', 'discord', 'telegram', 'imessage', '메신저', '커넥터', '봇', '바인딩'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  SETTINGS_CONNECTORS,
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-profile', workspace: 'account', subroute: 'profile', path: ROUTE.accountProfile, label: '프로필 · 화면과 마이크', keywords: ['account', 'profile', 'login', 'logout', 'workspace', 'bearer', '계정', 'whoami', 'local-operator', '프로필', 'appearance', 'microphone', 'theme', 'font', 'density', '화면', '마이크', '설정', 'session', 'preferences'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-pats', workspace: 'account', subroute: 'pats', path: ROUTE.accountPats, label: '개인 액세스 토큰', keywords: ['account', 'pat', 'token', 'mcp', '토큰', 'personal access token', 'pats'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },

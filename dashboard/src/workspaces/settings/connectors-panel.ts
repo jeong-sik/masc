@@ -194,7 +194,7 @@ function ScopedConnectorPanel({
       controller.abort()
       if (keepersReqRef.current === controller) keepersReqRef.current = null
     }
-  }, [canAdmin, epoch])
+  }, [canAdmin, epoch, activityRevision])
 
   useStreamRefresh(CONNECTOR_SSE_TOPICS, () => {
     void loadConnectors({ bumpNonce: true })
@@ -240,7 +240,7 @@ function ScopedConnectorPanel({
   return html`
     <section
       className="set-card-b set-inspector conn-panel"
-      aria-label="메신저 커넥터 상세"
+      aria-label="메신저와 외부 서비스"
       data-testid="settings-connectors-panel"
     >
       <div className="wka-h">
@@ -414,11 +414,12 @@ function ScopedConnectorPanel({
       </div>
 
       <div ref=${oauthSummaryRef} tabIndex=${-1}>
-        <${ConnectorOAuthSummary}
+        <${ConnectorOAuthSummary} key=${JSON.stringify([epoch, preselectedKeeper])}
           keeperNames=${keeperNames}
           canAdmin=${canAdmin}
-          canManageStorage=${canManageWorkspaceContent(session)}
-          refreshNonce=${refreshNonce}
+          canManage=${canManageWorkspaceContent(session)}
+          preferred=${preselectedKeeper}
+          refreshNonce=${activityRevision}
         />
       </div>
     </section>

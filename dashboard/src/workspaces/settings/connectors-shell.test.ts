@@ -454,7 +454,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
-    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('메신저 커넥터')
+    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('외부 연결')
     expect(view.getByTestId('connectors-readonly-notice').textContent).toContain(
       '현재 읽기 전용 모드입니다. 연결 추가·변경은 관리자만 할 수 있습니다.',
     )
@@ -470,9 +470,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u) || u.includes('/api/v1/gate/keepers'))).toBe(false)
 
-    // Left navigation shows ONLY 메신저 커넥터 (no Storage or admin schema categories)
+    // Left navigation shows ONLY 외부 연결 (no Storage or admin schema categories)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
-    expect(nav.getByRole('link', { name: '메신저 커넥터' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getByRole('link', { name: '외부 연결' }).getAttribute('aria-current')).toBe('page')
     expect(nav.queryByText('Storage · 공유 폴더')).toBeNull()
     expect(nav.queryAllByRole('button')).toHaveLength(0)
 
@@ -529,11 +529,11 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
-    // SettingsCategoryNav puts 메신저 커넥터 right above Storage · 공유 폴더
+    // SettingsCategoryNav puts 외부 연결 right above Storage · 공유 폴더
     const navLinks = Array.from(
       view.getByRole('navigation', { name: '설정 카테고리' }).querySelectorAll('.set-nav-desktop a'),
     )
-    expect(navLinks.map((a) => a.textContent?.trim())).toEqual(['메신저 커넥터', 'Storage · 공유 폴더'])
+    expect(navLinks.map((a) => a.textContent?.trim())).toEqual(['외부 연결', 'Storage · 공유 폴더'])
 
     // 4-messenger tab strip shows live metadata
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
@@ -1402,7 +1402,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const summary = await view.findByTestId('connector-oauth-summary')
     await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/9'))
     expect(summary.textContent).toContain('Google Drive')
-    expect(summary.textContent).toContain('연결 2명')
+    expect(summary.textContent).toContain('켜짐 2명')
     expect(summary.textContent).toContain('Google Docs')
     expect(summary.textContent).toContain('Gmail')
     expect(summary.textContent).toContain('일시 중지 1')

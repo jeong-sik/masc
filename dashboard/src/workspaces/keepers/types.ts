@@ -753,7 +753,7 @@ export interface KeeperSandboxData {
 
 /** One account of a service a Keeper holds a catalog for: its tool count, or why its catalog does not read. */
 export type KeeperAttachedAccount =
-  | { readonly kind: 'held'; readonly account: string; readonly toolCount: number }
+  | { readonly kind: 'held'; readonly account: string; readonly toolCount: number; readonly discoveredAt?: number }
   | { readonly kind: 'unreadable'; readonly account: string; readonly problem: string }
 
 export interface KeeperAttachedProvider {

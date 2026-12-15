@@ -46,7 +46,7 @@ import {
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
+import { currentRoute, SETTINGS_CONNECTORS } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -101,7 +101,9 @@ export type { ConfigSchemaData } from '../../api/config-schema'
 type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
 
-const connectorsTab = { id: 'connectors', label: '메신저 커넥터', href: `#${ROUTE.settingsConnectors}` } as const
+const connectorsTab = {
+  id: SETTINGS_CONNECTORS.subroute, label: SETTINGS_CONNECTORS.label, href: '#' + SETTINGS_CONNECTORS.path,
+} as const
 const storageTab = { id: 'storage', label: 'Storage · 공유 폴더', href: `#${sharedStoragePath()}` } as const
 
 interface ConfigPreview {
@@ -517,7 +519,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       label: '/connectors',
       description: connectorsTab.label,
       category: 'Categories',
-      keywords: ['connector', 'connectors', 'slack', 'discord', 'telegram', 'imessage', '메신저', '커넥터', '봇'],
+      keywords: SETTINGS_CONNECTORS.keywords,
       onSelect: () => {
         fromCommand.current = true
         selectCategory(connectorsTab.id)
@@ -899,8 +901,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       ${connectorsSelected ? html`
         <header className="ov-head set-full">
           <div>
-            <h1 ref=${connectorsHeading} tabIndex=${-1}>메신저 커넥터</h1>
-            <p className="ov-sub">Slack·Discord·Telegram·iMessage 채팅방에서 팀원이 Keeper를 불러 직접 대화할 수 있게 연결합니다.</p>
+            <h1 ref=${connectorsHeading} tabIndex=${-1}>${connectorsTab.label}</h1>
+            <p className="ov-sub">${adminLocked
+              ? '메신저 상태와 내 Keeper의 최근 수발신 기록을 확인합니다.'
+              : '메신저와 Webhook의 수발신 기록을 확인하고 Keeper별 MCP 서비스를 점검합니다.'}</p>
           </div>
         </header>
       ` : storageSelected ? html`

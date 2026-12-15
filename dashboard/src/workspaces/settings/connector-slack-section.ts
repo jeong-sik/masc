@@ -1,4 +1,4 @@
-// Full 3-step Slack connector section for Settings → 메신저 커넥터.
+// Full 3-step Slack connector section for Settings → 외부 연결.
 // Step 1: Connection status + Manifest copy + 3-step setup guide
 // Step 2: Live trigger policy editor (ConnectorPolicyEditor)
 // Step 3: Dedicated keeper bots (hot-reload CRUD + rows_remain 1-click overlap resolution),

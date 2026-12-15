@@ -1,27 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { CircleAlert, CircleCheck, ScanLine } from 'lucide-react'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { providers, type Channel } from '../keepers/external-activity'
 import { ActivityTime } from './connector-activity'
+import { commonCheckIssues, useConnectionCheck } from './use-connection-check'
 
 const outcomes = {
+  ...commonCheckIssues,
   verified: '봇 계정을 확인했습니다. 실제 전달 여부는 발신 기록에서 확인하세요.',
   schema_ready: '메시지 DB에서 수신 쿼리를 준비했습니다. 발신 권한은 확인하지 않았습니다.',
-  disabled: '설정에서 연결을 켠 뒤 다시 점검하세요.',
   invalid_config: '설정을 적용하지 못했습니다. 아래 설정을 확인하세요.',
   not_configured: '봇 토큰을 등록하면 계정을 확인할 수 있습니다.',
   inactive: '선택한 전용 앱이 열리지 않았습니다. 아래에서 해당 Keeper의 앱 상태를 확인하세요.',
-  changed: '점검 중 설정이나 계정이 바뀌었습니다. 새로고침한 뒤 다시 점검하세요.',
   identity_mismatch: '응답한 봇이나 워크스페이스가 현재 접속한 계정과 다릅니다. 선택한 연결의 토큰을 확인하세요.',
   unauthorized: '서비스에서 인증을 거부했습니다. 봇 토큰이 만료되거나 취소됐는지 확인하세요.',
   forbidden: '서비스에서 접근을 거부했습니다. 앱 권한을 확인하세요.',
-  rate_limited: '서비스의 요청 한도에 도달했습니다. 잠시 뒤 다시 점검하세요.',
-  unavailable: '서비스에 연결할 수 없습니다. 네트워크와 서비스 상태를 확인하세요.',
   invalid_response: '응답에서 봇 계정을 확인하지 못했습니다. 토큰 종류를 확인하세요.',
   db_missing: '메시지 DB를 찾지 못했습니다. Mac에서 메시지 앱에 로그인하고 아래 DB 경로를 확인하세요.',
   db_denied: 'Mac에서 MASC를 실행하는 앱의 전체 디스크 접근 권한과 폴더 읽기 권한을 확인하세요.',
@@ -47,38 +42,11 @@ export function decodeCheck(raw: unknown, target: Target): Result {
   throw new Error('점검한 연결과 응답이 일치하지 않습니다.')
 }
 
-type Progress = { kind: 'idle' | 'checking' | 'error' } | ({ kind: 'done' } & Result)
-
-// Keyed by session, connector, selected app and the status revision. Neither a
-// late response nor a previous badge can outlive a change of those inputs.
 function CheckButton({ target }: { target: Target }) {
-  const [progress, setProgress] = useState<Progress>({ kind: 'idle' })
-  const flight = useRef<AbortController | null>(null)
-  useEffect(() => () => {
-    flight.current?.abort()
-    flight.current = null
-  }, [])
+  const { progress, run } = useConnectionCheck('/api/v1/gate/connector/check',
+    target.keeper ? target : { name: target.name }, raw => decodeCheck(raw, target))
 
-  const run = async () => {
-    if (flight.current || !canManageWorkspaceContent(authSession.peek())) return
-    const epoch = currentSessionEpoch()
-    const controller = new AbortController()
-    const current = () => flight.current === controller && !controller.signal.aborted && isEpochCurrent(epoch)
-    flight.current = controller
-    setProgress({ kind: 'checking' })
-    try {
-      const response = await apiMutate('POST', '/api/v1/gate/connector/check',
-        target.keeper ? target : { name: target.name },
-        { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: raw => decodeCheck(raw, target) })
-      if (current()) setProgress(response.ok ? { kind: 'done', ...response.value } : { kind: 'error' })
-    } catch {
-      if (current()) setProgress({ kind: 'error' })
-    } finally {
-      if (flight.current === controller) flight.current = null
-    }
-  }
-
-  const ok = progress.kind === 'done' && (progress.verdict === 'verified' || progress.verdict === 'schema_ready')
+  const ok = progress.kind === 'done' && (progress.value.verdict === 'verified' || progress.value.verdict === 'schema_ready')
   const checking = progress.kind === 'checking'
   const local = target.name === 'imessage'
   const action = local ? 'DB 점검' : '봇 계정 점검'
@@ -90,7 +58,7 @@ function CheckButton({ target }: { target: Target }) {
     </button>
     <div className="conn-check-result" data-tone=${ok ? 'ok' : 'warn'} role="status" aria-live="polite">
       ${progress.kind === 'done' && html`<${Icon} size=${16} aria-hidden="true" />
-        <span>${outcomes[progress.verdict]}</span><${ActivityTime} date=${progress.date} />`}
+        <span>${outcomes[progress.value.verdict]}</span><${ActivityTime} date=${progress.value.date} />`}
       ${progress.kind === 'error' && html`<${Icon} size=${16} aria-hidden="true" />
         <span>점검 결과를 받지 못했습니다. 새로고침한 뒤 다시 시도하세요.</span>`}
     </div>`

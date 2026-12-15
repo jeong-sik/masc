@@ -4704,6 +4704,7 @@ export function fetchKeeperSandboxApi(
 // ── Schema Config CAS & Secrets / OAuth Identity (#36) ───────────────────
 
 export interface KeeperAttachedToolsSnapshot {
+  readonly keeper?: string
   readonly providers: readonly KeeperAttachedProvider[]
   readonly callbackUrl: string | null
 }
@@ -4716,7 +4717,9 @@ function decodeKeeperAttachedAccounts(raw: unknown): readonly KeeperAttachedAcco
     const problem = asStr(entry.problem)
     if (problem) return [{ kind: 'unreadable', account, problem }]
     return typeof entry.tool_count === 'number' && Number.isInteger(entry.tool_count) && entry.tool_count >= 0
-      ? [{ kind: 'held', account, toolCount: entry.tool_count }]
+      ? [{ kind: 'held', account, toolCount: entry.tool_count,
+          discoveredAt: typeof entry.discovered_at === 'number' && entry.discovered_at > 0
+            && Number.isFinite(new Date(entry.discovered_at * 1000).getTime()) ? entry.discovered_at : undefined }]
       : [{ kind: 'unreadable', account, problem: '도구 수를 읽지 못했습니다.' }]
   })
 }
@@ -4761,10 +4764,12 @@ export function fetchKeeperOAuthAttachedToolsApi(
     `/api/v1/keepers/oauth/attached-tools?keeper=${encodeURIComponent(keeper)}`,
     {
       signal,
+      cache: 'no-store',
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         const callback = isRecord(raw) && isRecord(raw.callback) ? raw.callback : null
         return {
+          keeper: isRecord(raw) && typeof raw.keeper === 'string' ? raw.keeper : undefined,
           providers: decodeKeeperAttachedProviders(raw),
           callbackUrl: callback ? asStr(callback.url) : null,
         }

@@ -227,9 +227,9 @@ export interface PokeWebhookRequest {
   readonly payload?: unknown
 }
 
+/** A test signal is retained as one, with no delivery ID: only its event names it. */
 export interface PokeWebhookReceipt {
   readonly eventId: string
-  readonly deliveryId: string
   readonly state: 'retained' | 'already_retained'
 }
 
@@ -1181,11 +1181,10 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
     throw new Error(`${context}: 예상치 못한 응답 상태 "${state}" 입니다.`)
   }
   const eventId = expectRequiredStringField(rec, 'event_id', context)
-  const deliveryId = expectRequiredStringField(rec, 'delivery_id', context)
-  if (!eventId.trim() || !deliveryId.trim()) {
-    throw new Error(`${context}: event_id와 delivery_id는 비어 있을 수 없습니다.`)
+  if (!eventId.trim()) {
+    throw new Error(`${context}: event_id는 비어 있을 수 없습니다.`)
   }
-  return { eventId, deliveryId, state }
+  return { eventId, state }
 }
 
 export function pokeInboundWebhook(

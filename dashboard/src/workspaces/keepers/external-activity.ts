@@ -66,11 +66,18 @@ export interface WebhookDelivery {
   }
 }
 
+/** Who named the arrival: the sender, by its delivery ID; the sender, without
+ * one; or the Dashboard's test signal, which has none. */
+export type WebhookReceiptSource =
+  | { readonly kind: 'sender'; readonly deliveryId: string }
+  | { readonly kind: 'unnamed' }
+  | { readonly kind: 'test_signal' }
+
 export interface WebhookReceiptEvidence {
   readonly delivery?: WebhookDelivery
   readonly attempts?: readonly { readonly number: number; readonly at: number }[]
   readonly eventId: string
-  readonly deliveryId: string
+  readonly source: WebhookReceiptSource
   readonly protocol: string
   readonly runId: string
   readonly installationId: string
@@ -192,6 +199,13 @@ function decodeReceipt(value: unknown): Receipt {
   return invalid()
 }
 
+function receiptSource(deliveryId: unknown, testSignal: unknown): WebhookReceiptSource {
+  if (testSignal === false && typeof deliveryId === 'string') return { kind: 'sender', deliveryId }
+  if (testSignal === false && deliveryId === null) return { kind: 'unnamed' }
+  if (testSignal === true && deliveryId === null) return { kind: 'test_signal' }
+  throw new Error('수신 영수증 delivery_id·test_signal 형식이 올바르지 않습니다.')
+}
+
 export function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEvidence {
   if (!isRecord(raw) || !('payload' in raw)) throw new Error('수신 영수증 형식을 확인할 수 없습니다.')
   const str = (key: string) => {
@@ -203,7 +217,7 @@ export function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEviden
   return {
     ...decodeHistory(raw, protocol),
     eventId: str('event_id'),
-    deliveryId: str('delivery_id'),
+    source: receiptSource(raw.delivery_id, raw.test_signal),
     protocol,
     runId: str('run_id'),
     installationId: str('installation_id'),

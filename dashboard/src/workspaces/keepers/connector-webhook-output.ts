@@ -11,7 +11,7 @@ import { asRecord, asString } from '../../lib/json-coerce'
 import { meta, type ConnectorItem, type ConnectorResult, type Row } from './connector-model'
 import { ConnectorOutput } from './connector-result-cards'
 import { slackMessage } from './connector-workspace'
-import type { WebhookReceiptEvidence } from './external-activity'
+import type { WebhookReceiptEvidence, WebhookReceiptSource } from './external-activity'
 
 const MAX_PREVIEW_CHARS = 32_768
 
@@ -151,9 +151,17 @@ function presentation({ protocol, delivery }: Delivery, value: unknown) {
   return protocol === 'slack_v1' && data ? slackReceipt(data) : null
 }
 
+function deliveryName(source: WebhookReceiptSource) {
+  switch (source.kind) {
+    case 'sender': return redactJsonValue(source.deliveryId)
+    case 'unnamed': return '없음 (보낸 쪽이 주지 않음)'
+    case 'test_signal': return '없음 (테스트 신호)'
+  }
+}
+
 function ReceiptHeader({ evidence, full }: { readonly evidence: WebhookReceiptEvidence; readonly full: string }) {
   const [message, setMessage] = useState('')
-  const { protocol, outputId, deliveryId, bodySha256 } = evidence
+  const { protocol, outputId, source, bodySha256 } = evidence
   const name = Object.hasOwn(WEBHOOK_PROTOCOL_INFO, protocol)
     ? WEBHOOK_PROTOCOL_INFO[protocol as WebhookProtocol].shortLabel : protocol
   return html`<div className="wh-receipt-head">
@@ -162,7 +170,7 @@ function ReceiptHeader({ evidence, full }: { readonly evidence: WebhookReceiptEv
       <dl>
         <div><dt>프로토콜</dt><dd>${protocol}</dd></div>
         <div><dt>출력 포트</dt><dd>out.${outputId}</dd></div>
-        <div><dt>전달 ID</dt><dd>${redactJsonValue(deliveryId)}</dd></div>
+        <div><dt>전달 ID</dt><dd>${deliveryName(source)}</dd></div>
         <div><dt>본문 SHA-256</dt><dd>${bodySha256}</dd></div>
       </dl>
     </details>

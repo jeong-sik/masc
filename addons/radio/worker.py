@@ -196,10 +196,11 @@ TOOL_SPECS = {
     ),
     "radio_speak": (
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
-        "Invite a guest with ask_guest and ask the full question in text. Usually omit question "
-        "(optional private prompt, never spoken). Each follow-up needs both thread_id and ask_guest, without track_id. "
-        "thread_id alone sends no invitation. Put your answer and next question in the same text. "
+        "Name the guest with ask_guest for every invitation, including follow-ups. thread_id alone sends no invitation. "
+        "Ask the full question in text. Include your response to the guest in the same text when following up. "
         "To close, send thread_id with no_reply=true and omit ask_guest. Automatic music can then resume. "
+        "Usually omit question "
+        "(optional private prompt, never spoken). Continue with thread_id and no track_id for follow-ups. "
         "Follow an unexpected detail in the answer. When the conversation ends, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "

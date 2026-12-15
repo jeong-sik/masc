@@ -897,9 +897,10 @@ class ScriptDesk:
                     raise ValueError("The programme has ended")
                 self.air._check_music_turn(ch, key, now)
                 self.check_unreserved(channel, replacement_track_id, now, replacing_script=script_id)
-                # Never inherit the rejected song's listening cue or private reason.
+                # The rejected recording's cue and fallback permission belong to that revision.
                 if listen_for is None:
                     cue = None
+                copy.pop("allow_station_music", None)
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
             elif replacement_track_id is not None:
                 raise ValueError("Only an editorial reselect decision can change the song")

@@ -125,8 +125,8 @@ DELIVERY = {"type": "string", "enum": list(Delivery)}
 ALLOW_STATION_MUSIC = {
     **BOOL, "description": (
         "For an ordinary scripted song only, allow an announced station original for listeners who "
-        "cannot play this recording. Leave off for requests and comparisons. A revision keeps the "
-        "existing choice unless changed."
+        "cannot play this recording. Leave off for requests and comparisons. A wording edit keeps "
+        "the choice. After reselect, opt in again for the new recording if appropriate."
     ),
 }
 BREAK_NOTE = {

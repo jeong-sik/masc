@@ -948,7 +948,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                         artist="바람", title="등대", seconds=168)
         alias = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
                                         artist=self.track["artist"], title=self.track["title"], seconds=178)
-        ref = await self.draft(text=REVISION, listen_for="처음 바다 소리", break_note="해변 이야기")
+        ref = await self.draft(text=REVISION, listen_for="처음 바다 소리", break_note="해변 이야기",
+                               allow_station_music=True)
         old = self.event(ref)
         await self.review(EDITOR, **ref, decision="reselect", rejected=True)
         feedback = "이어진 밤의 편지 얘기는 어제 들었습니다. 이번엔 기다리는 사람 쪽은 어때요?"
@@ -971,13 +972,16 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         new, original = second["history"]
         self.assertEqual(original["decision"], "reselect")
         self.assertEqual(original["feedback"], feedback)
+        self.assertTrue(original["copy"]["allow_station_music"])
         self.assertEqual(new["copy"]["recording"]["id"], other["id"])
         self.assertIsNone(new["copy"]["listen_for"])
         self.assertIsNone(self.store.next_queued())
-        await self.review(EDITOR, **updated, decision="approve", feedback="오늘의 시선이 선명해졌습니다.")
+        queued = await self.review(EDITOR, **updated, decision="approve", feedback="오늘의 시선이 선명해졌습니다.")
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["text"], edit["text"])
         self.assertEqual(self.store.next_queued()["track_id"], other["id"])
+        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertFalse(new["copy"].get("allow_station_music", False))
 
     async def test_airplay_pages_keep_the_cut_before_the_next_song(self):
         def play(number, when):
@@ -3660,6 +3664,21 @@ frequency = "FM 98.7"
         ref = await self.draft()
         queued = await self.review(EDITOR, **ref, decision="approve")
         self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+
+    async def test_reselect_can_offer_listener_music_again_for_the_new_recording(self):
+        first = await self.draft()
+        await self.review(EDITOR, **first, decision="reselect", feedback="등대가 나오는 노래로 이을까요?")
+        other = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                        artist="바람", title="등대", seconds=168)
+        changed = await self.call("host-a", "radio_script_revise", **first, consent=True,
+                                  replacement_track_id=other["id"], text="바람의 등대를 듣겠습니다.",
+                                  break_note="불빛을 기다리는 사람의 이야기입니다.", allow_station_music=True)
+        ref = {key: changed[key] for key in first}
+        self.assertIsNone(self.store.next_queued())
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        segment = self.store.get_segment(approved["track_segment_id"])
+        self.assertEqual(segment["track_id"], other["id"])
+        self.assertTrue(self.store.allows_listener_music(segment["id"]))
 
     async def test_listener_fallback_requires_review_and_refuses_listener_requests(self):
         base = dict(self.speech, allow_station_music=True)

@@ -348,13 +348,17 @@ let classify_transition ctx from_s to_s =
         | Cr_supervisor_stop ->
           if honor_stop_allowed ctx then Some Act_honor_stop_signal else None
         | Cr_external ->
-          if honor_stop_allowed ctx then Some Act_honor_stop_signal else None
+          if not_stop_before ctx
+          then Some Act_external_cancel
+          else Some Act_honor_stop_signal
         | Cr_provider_timeout ->
           if not_stop_before ctx
           then Some Act_tool_timeout
           else Some Act_honor_stop_signal
         | Cr_input_required ->
-          if honor_stop_allowed ctx then Some Act_honor_stop_signal else None))
+          if not_stop_before ctx
+          then Some Act_input_required
+          else Some Act_honor_stop_signal))
   | Ts_completing ->
     (match to_s with
      | Ts_idle -> None
@@ -423,3 +427,40 @@ let classify_transition ctx from_s to_s =
        if cancel_reason_eqb cr1 cr2
        then if stop_unchanged ctx then Some Act_terminal_stutter else None
        else None)
+
+module ToolBus =
+ struct
+  type event =
+  | Called
+  | Completed
+
+  type edge =
+  | Enter_awaiting
+  | Leave_awaiting
+
+  (** val advance : int -> event -> int * edge option **)
+
+  let advance pending = function
+  | Called ->
+    ((fun z s n -> if n = 0 then z () else s (n - 1))
+       (fun _ -> ((Stdlib.Int.succ 0), (Some Enter_awaiting)))
+       (fun _ -> ((Stdlib.Int.succ pending), None))
+       pending)
+  | Completed ->
+    ((fun z s n -> if n = 0 then z () else s (n - 1))
+       (fun _ -> (0, None))
+       (fun n0 ->
+       (fun z s n -> if n = 0 then z () else s (n - 1))
+         (fun _ -> (0, (Some Leave_awaiting)))
+         (fun n -> ((Stdlib.Int.succ n), None))
+         n0)
+       pending)
+
+  (** val waiting : int -> bool **)
+
+  let waiting pending =
+    (fun z s n -> if n = 0 then z () else s (n - 1))
+      (fun _ -> false)
+      (fun _ -> true)
+      pending
+ end

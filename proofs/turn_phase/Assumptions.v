@@ -25,3 +25,8 @@ Print Assumptions Composition.Provider.response_is_not_completion.
 Print Assumptions Composition.Provider.missing_return_control.
 Print Assumptions Composition.Provider.stopped_control.
 Print Assumptions Composition.Provider.missing_policy_control.
+Print Assumptions Composition.Drain.split_poll.
+Print Assumptions Composition.Drain.prepend.
+Print Assumptions Composition.Drain.close.
+Print Assumptions Composition.Drain.too_early.
+Print Assumptions Composition.Drain.stale_count_control.

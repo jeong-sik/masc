@@ -43,7 +43,8 @@ val start_background_drain
   -> t
   -> unit
 
-val unsubscribe : t -> unit
+(** Join the drain worker and consume the tail before recording a stop. *)
+val unsubscribe : ?stop:Keeper_turn_fsm.stop -> t -> unit
 
 module For_testing : sig
   type fsm_transition =

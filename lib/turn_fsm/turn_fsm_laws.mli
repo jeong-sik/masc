@@ -79,3 +79,18 @@ val stop_unchanged : ctx_opt -> bool
 
 val classify_transition :
   ctx_opt -> turn_state -> turn_state -> transition_action option
+
+module ToolBus :
+ sig
+  type event =
+  | Called
+  | Completed
+
+  type edge =
+  | Enter_awaiting
+  | Leave_awaiting
+
+  val advance : int -> event -> int * edge option
+
+  val waiting : int -> bool
+ end

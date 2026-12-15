@@ -377,6 +377,70 @@ let test_execution_scope_isolates_queue_tracker_and_fsm () =
         (EB.integrity_error b = None)))
 ;;
 
+module F = Masc.Keeper_turn_fsm
+
+let test_interruption_sources () =
+  let operator = Masc.Keeper_registry_types.Operator_interrupt in
+  let shutdown = Masc.Keeper_owner_signals.Stop_active_child in
+  let multiple es =
+    Eio.Exn.Multiple (List.map (fun e -> e, Printexc.get_callstack 1) es)
+  in
+  let typed expected e =
+    match F.interruption e with
+    | None -> fail "typed interrupt lost"
+    | Some source ->
+      let stopped () = fail "typed cause must not reread the registry" in
+      check bool "typed reason" true (F.stop_of_interruption ~stopped source = expected)
+  in
+  List.iter (typed F.External)
+    [ operator; Eio.Cancel.Cancelled operator; Fun.Finally_raised operator
+    ; multiple [operator; Eio.Cancel.Cancelled operator] ];
+  List.iter (typed F.Supervisor) [shutdown; Eio.Cancel.Cancelled shutdown];
+  check bool "mixed error remains an error" true
+    (F.interruption (multiple [operator; Failure "other"]) = None);
+  match F.interruption (Eio.Cancel.Cancelled (Failure "cancel")) with
+  | None -> fail "generic cancellation lost"
+  | Some source ->
+    let stop flag = F.stop_of_interruption ~stopped:(fun () -> flag) source in
+    check bool "cooperative external" true (stop false = F.External);
+    check bool "cooperative stop" true (stop true = F.Supervisor)
+;;
+
+let test_last_drain stop completed expected () =
+  Eio_main.run @@ fun _env ->
+  let path = Filename.temp_file "keeper-stop-fsm-" ".jsonl" in
+  let key = "MASC_KEEPER_TRANSITION_LOG" in
+  let previous = Sys.getenv_opt key in
+  Unix.putenv key path;
+  Fun.protect ~finally:(fun () ->
+    (match previous with Some value -> Unix.putenv key value | None -> Unix.unsetenv key);
+    Sys.remove path) (fun () ->
+    let bus = Agent_core.Event_bus.create () in
+    let scope = Scope.create ~keeper_turn_id:17 ~keeper_name:"a" in
+    let producer = Scope.bus bus ~scope in
+    let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope () in
+    (* Both messages can be waiting for the last poll at interruption. *)
+    Agent_core.Event_bus.publish producer (tool_called "pending");
+    if completed then Agent_core.Event_bus.publish producer (tool_completed "pending");
+    EB.unsubscribe ~stop t;
+    Agent_core.Event_bus.publish producer (tool_completed "pending");
+    ignore (EB.drain t);
+    check int "post-close delivery does not change the count"
+      (if completed then 0 else 1) (EB.pending_tool_count t);
+    let read row =
+      let json = Yojson.Safe.Util.member "turn_fsm_transition" (Yojson.Safe.from_string row) in
+      match Masc.Keeper_transition_audit.turn_fsm_transition_of_json json with
+      | Error e -> fail e
+      | Ok record ->
+        check int "turn" 17 record.turn_fsm_turn_id;
+        record.turn_fsm_prev_state,
+        Masc.Keeper_transition_audit.fsm_action_to_string record.turn_fsm_action
+    in
+    check (list (pair string string)) "stop is last, from actual tool state"
+      (("streaming", "StreamYieldsTool") :: expected)
+      (List.map read (In_channel.with_open_text path In_channel.input_lines)))
+;;
+
 let test_concurrent_drains_preserve_tool_order_and_count () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -446,6 +510,19 @@ let () =
       , [ test_case "counts and transitions" `Quick
             test_record_fsm_tool_transitions_counts_and_transitions
         ; test_case "pure/idempotent" `Quick test_record_fsm_tool_transitions_is_pure
+        ] )
+    ; ( "interruption"
+      , [ test_case "operator, shutdown and ambiguous errors" `Quick test_interruption_sources
+        ; test_case "completion before operator stop" `Quick
+            (test_last_drain F.External true
+               ["awaiting_tool", "ToolReturned"; "streaming", "ExternalCancel"])
+        ; test_case "operator during a pending call" `Quick
+            (test_last_drain F.External false ["awaiting_tool", "ExternalCancel"])
+        ; test_case "input request during a pending call" `Quick
+            (test_last_drain F.Input_request false ["awaiting_tool", "InputRequired"])
+        ; test_case "supervisor during a pending call" `Quick
+            (test_last_drain F.Supervisor false
+               ["awaiting_tool", "SupervisorRequestsStop"; "awaiting_tool", "HonorStopSignal"])
         ] )
     ; ( "drain-cancel"
       , [ test_case "atomic exchange" `Quick test_drain_cancel_exchange

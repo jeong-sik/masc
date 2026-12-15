@@ -39,17 +39,6 @@ val resolved_max_context_for_turn
   -> Keeper_context_runtime.max_context_resolution
   -> int
 
-(** Record the streaming-cancel observation shared by the Eio.Cancel handler.
-    Exposed so tests can pin the supervisor [fiber_stop] branch without forcing
-    a live provider cancellation. *)
-val record_streaming_cancelled_observation
-  :  config:Workspace.config
-  -> run_meta:Keeper_meta_contract.keeper_meta
-  -> runtime_id:string
-  -> keeper_turn_id:int
-  -> unit
-  -> unit
-
 type source_disposition = Follow_failure_route
 (** Every failed turn follows its typed retry/rotate/escalate route — provider
     capacity failures and an incomplete tool transcript alike. #26545 bounds

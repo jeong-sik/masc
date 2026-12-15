@@ -143,3 +143,36 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
         ("keeper", keeper_name);
       ]
     ()
+
+type interruption = Operator | Shutdown | Cooperative
+
+let interruption exn =
+  if Keeper_operator_interrupt.is_operator_interrupt exn then Some Operator
+  else if Keeper_owner_signals.is_owner_cancel_reason exn then Some Shutdown
+  else match exn with Eio.Cancel.Cancelled _ -> Some Cooperative | _ -> None
+;;
+
+type stop = Supervisor | External | Input_request
+
+let stop_of_interruption ~stopped = function
+  | Operator -> External
+  | Shutdown -> Supervisor
+  | Cooperative -> if stopped () then Supervisor else External
+;;
+
+let emit_stop ~keeper_name ~turn_id ~pending stop =
+  let from_state : type a. a turn_state -> unit = fun prev ->
+    let reason =
+      match stop with
+      | Supervisor ->
+        emit_transition ~keeper_name ~turn_id ~prev prev;
+        Cancelled_supervisor_stop
+      | External -> Cancelled_external
+      | Input_request -> Cancelled_input_required
+    in
+    emit_transition ~keeper_name ~turn_id ~prev (Cancelled reason)
+  in
+  if Turn_fsm_laws.ToolBus.waiting pending
+  then from_state Awaiting_tool_result
+  else from_state Streaming
+;;

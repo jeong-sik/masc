@@ -321,7 +321,7 @@ let preflight_keeper_delegate ctx request =
     receipt, or meta writes — those remain in
     [run_keeper_invocation_turn_admitted].  It only restores FSM observability so
     direct and autonomous turns share the same state-machine read model. *)
-let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
+let run_direct_turn_with_fsm ~base_path ~(keeper_name : string) ~(turn_id : int) f =
   Keeper_turn_fsm.emit_transition
     ~keeper_name
     ~turn_id
@@ -342,10 +342,16 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
     ~turn_id
     ~prev:Keeper_turn_fsm.Awaiting_provider
     Keeper_turn_fsm.Streaming;
+  let entry = Keeper_registry.get ~base_path keeper_name in
+  let stopped () =
+    match entry with Some entry -> Atomic.get entry.fiber_stop | None -> false
+  in
   try
     let settlement : Keeper_agent_run.turn_settlement = f () in
     (match settlement.result with
      | Ok _ -> ()
+     | Error err when Keeper_error_classify.is_input_required_error err ->
+       Keeper_turn_fsm.emit_stop ~keeper_name ~turn_id ~pending:0 Input_request
      | Error err ->
        let reason =
          Keeper_turn_fsm.Failure_provider_error
@@ -359,26 +365,20 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
          ~prev:Keeper_turn_fsm.Streaming
          (Keeper_turn_fsm.Failed reason));
     settlement
-  with
-  | Eio.Cancel.Cancelled _ as e ->
-    (* Cooperative cancellation must be preserved and reflected as a
-       terminal [Cancelled] state, not swallowed as a successful completion.
-       See [proofs/turn_fsm/TurnFsmLaws.v] ([Act_honor_stop_signal]) and the audit finding #5. *)
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name
-      ~turn_id
-      ~prev:Keeper_turn_fsm.Streaming
-      (Keeper_turn_fsm.Cancelled Keeper_turn_fsm.Cancelled_supervisor_stop);
-    raise e
-  | exn ->
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name
-      ~turn_id
-      ~prev:Keeper_turn_fsm.Streaming
-      (Keeper_turn_fsm.Failed
-         (Keeper_turn_fsm.Failure_unexpected_exception
-            { exn = Printexc.to_string exn; backtrace = None }));
-    raise exn
+  with exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    Eio.Cancel.protect (fun () ->
+      match Keeper_turn_fsm.interruption exn with
+      | Some cause ->
+        Keeper_turn_fsm.emit_stop ~keeper_name ~turn_id ~pending:0
+          (Keeper_turn_fsm.stop_of_interruption ~stopped cause)
+      | None ->
+        Keeper_turn_fsm.emit_transition
+          ~keeper_name ~turn_id ~prev:Keeper_turn_fsm.Streaming
+          (Keeper_turn_fsm.Failed
+             (Keeper_turn_fsm.Failure_unexpected_exception
+                { exn = Printexc.to_string exn; backtrace = None })));
+    Printexc.raise_with_backtrace exn bt
 
 (* -- handle_keeper_msg: orchestrator ---------------------------------------- *)
 
@@ -884,6 +884,7 @@ let run_keeper_invocation_turn_admitted_inner
                       | Error error -> Keeper_agent_run.not_dispatched error
                       | Ok user_message ->
                   run_direct_turn_with_fsm
+                    ~base_path:ctx.config.base_path
                     ~keeper_name:meta.name
                     ~turn_id:keeper_turn_id
                     (fun () ->

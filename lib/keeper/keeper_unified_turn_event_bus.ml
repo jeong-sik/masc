@@ -89,7 +89,9 @@ let publishing_bus t =
   | Subscribed { event_bus; _ } -> Some event_bus
 ;;
 
-type fsm_transition =
+module Tool_bus = Turn_fsm_laws.ToolBus
+
+type fsm_transition = Tool_bus.edge =
   | Enter_awaiting
   | Leave_awaiting
 
@@ -100,19 +102,16 @@ type fsm_transition =
 let record_fsm_tool_transitions ~keeper_name ~turn_id old_count events =
   let count = ref old_count in
   let transitions = ref [] in
+  let advance event =
+    let next, edge = Tool_bus.advance !count event in
+    count := next;
+    Option.iter (fun e -> transitions := e :: !transitions) edge
+  in
   List.iter
     (fun (evt : Agent_core.Event_bus.event) ->
        match evt.payload with
-       | Agent_core.Event_bus.ToolCalled _ ->
-         let prev = !count in
-         count := prev + 1;
-         if prev = 0 then transitions := Enter_awaiting :: !transitions
-       | Agent_core.Event_bus.ToolCompleted _ ->
-         let prev = !count in
-         if prev > 0
-         then (
-           count := prev - 1;
-           if prev = 1 then transitions := Leave_awaiting :: !transitions)
+       | Agent_core.Event_bus.ToolCalled _ -> advance Tool_bus.Called
+       | Agent_core.Event_bus.ToolCompleted _ -> advance Tool_bus.Completed
        | Agent_core.Event_bus.AgentStarted _ | Agent_core.Event_bus.AgentCompleted _
        | Agent_core.Event_bus.AgentYielded _ | Agent_core.Event_bus.AgentInputRequired _
        | Agent_core.Event_bus.AgentFailed _ | Agent_core.Event_bus.AgentCancelled _ | Agent_core.Event_bus.TurnStarted _
@@ -335,7 +334,7 @@ let take_drain_cancel t : Eio.Cancel.t option =
   | Active cc -> Some cc
 ;;
 
-let unsubscribe t =
+let unsubscribe ?stop t =
   (match take_drain_cancel t with
    | None -> ()
    | Some cc -> (
@@ -354,7 +353,13 @@ let unsubscribe t =
   (match Atomic.exchange t.event_bus_subscription No_event_bus with
   | Subscribed { event_bus; event_bus_sub } ->
     Runtime_event_bus.unsubscribe event_bus event_bus_sub
-  | No_event_bus -> ())
+  | No_event_bus -> ());
+  (* No worker can now advance the tool state. In particular a completion
+     still queued at cancellation precedes the terminal audit row. *)
+  Option.iter
+    (Keeper_turn_fsm.emit_stop ~keeper_name:t.keeper_name ~turn_id:t.turn_id
+       ~pending:(pending_tool_count t))
+    stop
 ;;
 
 module For_testing = struct

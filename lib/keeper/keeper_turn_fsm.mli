@@ -19,3 +19,17 @@ val emit_transition :
 (** An accepted transition updates the audit record and transition counter.
     A missing [?prev] seeds the phase clock and records ["-"]. A rejected edge
     increments the guard counter and raises before updating phase dwell. *)
+
+(** A turn can be interrupted during an outstanding tool call. A typed
+    operator interrupt takes precedence over a later supervisor flag. *)
+type interruption = Operator | Shutdown | Cooperative
+
+val interruption : exn -> interruption option
+
+type stop = Supervisor | External | Input_request
+
+val stop_of_interruption : stopped:(unit -> bool) -> interruption -> stop
+
+(** Emit from the last drained tool state. A supervisor stop has a
+    request edge before the final cancellation. *)
+val emit_stop : keeper_name:string -> turn_id:int -> pending:int -> stop -> unit

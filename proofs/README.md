@@ -50,12 +50,12 @@ module paths are excluded from the run.
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 74 |
-| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 16 |
+| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 17 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
-| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 22 |
+| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 27 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
@@ -156,17 +156,31 @@ selected policy before routing, execution and finalization.
 
 The two input paths finish differently. `Keeper_unified_turn_success`
 can finish a successful runtime call with `InputRequired` as its stop
-reason. Its Turn FSM reaches `Done`. The typed input error handled by
-`Keeper_unified_turn_execution` leaves streaming through
+reason. Its Turn FSM reaches `Done`. A typed input error reaching
+`Keeper_unified_turn_execution` instead ends in
 `Cancelled_input_required`. Both are deferred in `Keeper_unified_turn`.
-The FSM receipt concerns the call, not whether a user supplied a reply.
+The FSM receipt records the call. Accepting a reply requires its own
+checkpoint evidence.
 
-An external cancellation and a request for input now have separate
-streaming actions. With an explicit prior stop, `HonorStopSignal` still
-takes precedence. Old audit rows keep their recorded actions. The
-proof assumes one current observation token, successful emissions,
-and matched tool waits on this path. It does not imply delivery of
-every event or recovery of a dropped one.
+[Drain](turn_phase/Composition.v) connects an arbitrary list of tool
+events to the same admitted turn. A call crossing from zero and a
+completion returning to zero generate the two audit edges. Splitting
+the list at any poll preserves the count and the concatenated audit.
+The last poll joins the background drain and consumes the tail before
+emitting a stop. A pending call can be interrupted. It cannot be
+followed by successful completion until the count returns to zero.
+The extracted counter assumes a nonnegative count that fits an OCaml
+integer for the whole turn.
+
+An operator interrupt, a request for input and a supervisor stop have
+distinct actions during streaming and tool waits. The Keeper resolves
+a typed operator interrupt before consulting a generic stop flag.
+With an explicit prior stop in the FSM context, `HonorStopSignal`
+still takes precedence. Old rows keep their recorded actions.
+The proofs concern events actually consumed, with one current
+observation token, successful cleanup and successful emissions.
+They do not establish delivery of dropped messages or reconstruct a
+missing tool event. The start of the observation trace maps to idle.
 
 ### Agent Core lifecycle
 

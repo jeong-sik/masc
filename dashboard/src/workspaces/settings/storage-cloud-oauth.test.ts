@@ -15,6 +15,11 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { SharedStoragePanel } from './shared-storage-panel'
 
 const CALLBACK_URL = 'https://masc.example/api/v1/keepers/oauth/callback'
+
+function selectGoogleApp(input: HTMLElement, data: unknown) {
+  const text = typeof data === 'string' ? data : JSON.stringify(data)
+  fireEvent.change(input, { target: { files: [new File([text], 'client.json', { type: 'application/json' })] } })
+}
 const GOOGLE_SETUP = {
   url: 'https://console.cloud.google.com/auth/overview/personal?clientType=web',
   steps: [
@@ -355,6 +360,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const dropboxForm = within(section.getByRole('form', { name: 'Dropbox OAuth 앱 설정' }))
     expect(dropboxForm.queryByRole('list', { name: 'Dropbox 앱 만드는 순서' })).toBeNull()
     expect(dropboxForm.getByText(CALLBACK_URL)).toBeTruthy()
+    expect(dropboxForm.queryByLabelText('Google OAuth JSON 불러오기')).toBeNull()
   })
 
   it.each([
@@ -406,6 +412,45 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
       client_secret: 'google-secret-456',
     }])
     expect(await section.findByRole('button', { name: 'Google Drive OAuth로 바로 연결' })).toBeTruthy()
+  })
+
+  it('previews only a matching Google web app locally, clears stale values, and saves just its credentials on submit', async () => {
+    const server = setupCloudOAuthHost()
+    const view = render(html`<${SharedStoragePanel} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'Google Drive OAuth 앱 설정' }))
+    const form = within(view.getByRole('form', { name: 'Google Drive OAuth 앱 설정' }))
+    const input = form.getByLabelText('Google OAuth JSON 불러오기')
+    const id = form.getByLabelText<HTMLInputElement>('Client ID')
+    const secret = form.getByLabelText<HTMLInputElement>('Client Secret')
+    const web = { client_id: 'web-id', client_secret: 'web-secret', project_id: 'local-only', redirect_uris: [CALLBACK_URL] }
+    let finish!: (data: string) => void
+    const slow = new Promise<string>(resolve => { finish = resolve })
+    fireEvent.change(input, { target: { files: [{ text: () => slow }] } })
+    fireEvent.input(id, { target: { value: 'manual-id' } })
+    await act(async () => { finish(JSON.stringify({ web })) })
+    expect([id.value, secret.value]).toEqual(['manual-id', ''])
+    for (const bad of [
+      '{ "client_secret":"web-secret",',
+      { installed: web },
+      { type: 'service_account', private_key: 'web-secret' },
+      { web: { ...web, client_secret: '  ' } },
+      { web: { ...web, redirect_uris: [CALLBACK_URL + '/'] } },
+    ]) {
+      selectGoogleApp(input, { web })
+      await waitFor(() => expect(secret.value).toBe(web.client_secret))
+      selectGoogleApp(input, bad)
+      expect((await form.findByRole('alert')).textContent).not.toContain('web-secret')
+      expect([id.value, secret.value]).toEqual(['', ''])
+    }
+    selectGoogleApp(input, { web })
+    await waitFor(() => expect([id.value, secret.value]).toEqual(['web-id', 'web-secret']))
+    expect(form.queryByRole('alert')).toBeNull()
+    expect(server.clientPosts).toEqual([])
+    expect(server.loginPosts).toEqual([])
+    fireEvent.click(form.getByRole('button', { name: '앱 저장' }))
+    await waitFor(() => expect(server.clientPosts).toEqual([{
+      provider: 'googledrive', client_id: 'web-id', client_secret: 'web-secret',
+    }]))
   })
 
   it('completes one-click Dropbox OAuth popup flow, toggles switch, and disconnects with two-step confirm', async () => {
@@ -628,7 +673,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     await expectHiddenAfterFailedRead('KeeperRosterNamesQuery')
   })
 
-  it('displays Google Drive 30 TiB cloud quota, refresh, unlimited/error states, and Google Workspace 8-service suite strip', async () => {
+  it('displays Google Drive quota, refresh, unlimited/error states and Google Workspace login actions', async () => {
     const server = setupCloudOAuthHost()
     server.googleAppOnFile = true
     server.googleDriveAttached = true
@@ -646,6 +691,12 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
       observed_at: 1797266400,
     }
     server.googleSuiteRows = [
+      {
+        provider: 'googletasks',
+        provider_label: 'Google Tasks',
+        attached: false,
+        app_state: { kind: 'on_file' },
+      },
       {
         provider: 'googledocs',
         provider_label: 'Google Docs',
@@ -693,6 +744,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(suite.textContent).toContain('Google Docs')
     expect(suite.textContent).toContain('Gmail')
     expect(within(suite).getByRole('button', { name: 'Gmail OAuth로 바로 연결' })).toBeTruthy()
+    expect(within(suite).getByRole('button', { name: 'Google Tasks OAuth로 바로 연결' })).toBeTruthy()
     expect(within(suite).getByRole('link', { name: '활동' }).getAttribute('href')).toContain('service=googledocs')
     view.unmount()
 
@@ -870,10 +922,15 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
 
     fireEvent.input(aliasInput, { target: { value: 'yhhjsjmk' } })
     const appForm = await multiView.findByRole('form', { name: 'yhhjsjmk Google OAuth 앱 설정' })
-    fireEvent.input(within(appForm).getByLabelText('yhhjsjmk Client ID'), { target: { value: 'cid-yhh' } })
-    fireEvent.input(within(appForm).getByLabelText('yhhjsjmk Client Secret'), { target: { value: 'sec-yhh' } })
+    selectGoogleApp(within(appForm).getByLabelText('Google OAuth JSON 불러오기'), {
+      web: { client_id: 'cid-yhh', client_secret: 'sec-yhh', redirect_uris: [CALLBACK_URL] },
+    })
+    await waitFor(() => expect(within(appForm).getByLabelText<HTMLInputElement>('yhhjsjmk Client Secret').value).toBe('sec-yhh'))
+    expect(server.clientPosts).toEqual([])
     fireEvent.submit(appForm)
-    await waitFor(() => expect(server.clientPosts.some(p => p.account === 'yhhjsjmk' && p.client_id === 'cid-yhh')).toBe(true))
+    await waitFor(() => expect(server.clientPosts).toEqual([{
+      provider: 'googledrive', account: 'yhhjsjmk', client_id: 'cid-yhh', client_secret: 'sec-yhh',
+    }]))
     expect(await multiView.findByRole('button', { name: 'yhhjsjmk 계정 OAuth로 바로 연결' })).toBeTruthy()
     // Suite tab switches to the newly filed secondary account after snapshot reload.
     await waitFor(() => {

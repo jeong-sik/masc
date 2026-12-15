@@ -1,6 +1,6 @@
 import { portraitSource, resultImage } from './connector-media'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { hasError, isCount, list, markdownBody, meta, operations, recordedArgs, single, type ConnectorItem, type ItemDecoder,
+import { hasError, isCount, list, markdownBody, meta, operations, recordedArgs, serviceLink, single, type ConnectorItem, type ItemDecoder,
   type Registration, type Row, type Template } from './connector-model'
 
 // Protobuf JSON can omit an empty repeated field. Accept that only when
@@ -119,7 +119,48 @@ const contacts: Template['decode'] = (_, row) => {
   return list(googleRows(row, 'results'), contact)
 }
 
-export const googlePeopleTemplates: Registration[] = [
+function googleTask(row: Row): ConnectorItem | null {
+  const id = asString(row.id)
+  if (!id || (row.title !== undefined && typeof row.title !== 'string')) return null
+  // An individual task can be untitled. Its ID still distinguishes it from other tasks.
+  const title = asString(row.title) ?? id
+  const status = row.deleted === true ? '삭제됨'
+    : row.completed === true ? '완료' : row.completed === false ? '미완료' : undefined
+  return {
+    kind: 'task', title, href: serviceLink(row.link, 'tasks.google.com', 'calendar.google.com'),
+    metadata: meta({ status, due: row.deadlineDate, updated: row.lastModified, project: row.taskListId }),
+    excerpt: asString(row.description),
+  }
+}
+
+const taskById = googleSingle('taskId', googleTask)
+const taskUpdate: Template['decode'] = (value, row, input) => {
+  const args = recordedArgs(input)
+  // Updating a series returns its current occurrence, which can have a new ID.
+  if (args?.updateSeries === true) return single(googleTask)(value, row)
+  return taskById(value, row, args)
+}
+
+const taskLists: Template['decode'] = (_, row) => {
+  if (row && Object.hasOwn(row, 'hasMoreItems') && typeof row.hasMoreItems !== 'boolean') return null
+  return list(googleRows(row, 'taskLists', ['hasMoreItems']), entry => {
+    const title = asString(entry.title)
+    return title && asString(entry.id)
+      ? { kind: 'folder', title, href: null, metadata: meta({ updated: entry.lastModified }) }
+      : null
+  })
+}
+
+export const googleWorkspaceTemplates: Registration[] = [
+  ...operations('googletasks', ['list_task_lists'], '작업 목록', taskLists),
+  ...operations('googletasks', ['list_tasks'], '할 일', googleCollection('tasks', googleTask)),
+  ...operations('googletasks', ['get_task'], '할 일 상세', taskById),
+  ...operations('googletasks', ['create_task'], '할 일 만들기', single(googleTask)),
+  ...operations('googletasks', ['update_task'], '할 일 수정', taskUpdate),
+  ...operations('googletasks', ['complete_task'], '할 일 완료', taskById),
+  ...operations('googletasks', ['uncomplete_task'], '할 일 다시 열기', taskById),
+  ...operations('googletasks', ['delete_task'], '할 일 삭제', taskById),
+  ...operations('googletasks', ['undelete_task'], '할 일 복구', taskById),
   ...operations('googlechat', ['list_messages'], '대화', googleCollection('messages', message)),
   ...operations('googlechat', ['search_messages'], '메시지 검색', googleCollection('messages', message)),
   ...operations('googlechat', ['list_memberships'], '참여자', memberships),

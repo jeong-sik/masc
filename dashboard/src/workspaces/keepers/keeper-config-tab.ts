@@ -757,6 +757,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             setClientDrawer({
                               provider: prov.provider,
                               providerLabel: prov.provider_label,
+                              clientGroup: prov.client_group,
                               account: DEFAULT_ACCOUNT,
                               accountChoices: accountChoicesOf(prov),
                               accountsProblem: prov.apps_problem,

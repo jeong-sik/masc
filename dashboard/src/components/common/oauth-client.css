@@ -83,8 +83,13 @@
   color: var(--fg-3);
 }
 
+.ap-oauth-shot-row > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .ap-oauth-shot-input {
-  min-width: 10rem;
+  min-width: min(10rem, 60%);
   max-width: 100%;
   padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--line-2);
@@ -170,4 +175,37 @@
 .ap-registration-choice .ap-input {
   width: auto;
   max-width: 100%;
+}
+
+.ap-google-import,
+.ap-google-import label {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-1);
+}
+
+.ap-google-import {
+  padding: var(--sp-2);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.ap-google-import input {
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+}
+
+.ap-google-import input::file-selector-button {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  color: var(--fg-1);
+  background: var(--bg-3);
+  padding: var(--sp-1) var(--sp-2);
+  cursor: pointer;
 }

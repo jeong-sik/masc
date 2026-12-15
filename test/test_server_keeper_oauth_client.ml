@@ -180,10 +180,7 @@ let test_the_listing_says_whether_an_app_is_on_file () =
      | _ -> false)
 
 let test_one_google_app_answers_for_all_of_them () =
-  (* Google publishes eight MCP resources behind one accounts.google.com,
-     and one Cloud project's app serves them all. Keyed by provider id, an
-     operator would type the same client id and secret eight times and send
-     the secret over the wire eight times to say one thing. *)
+  (* Google's Workspace resources use the same Cloud app per account. *)
   let base_path = base_path () in
   match
     Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"googlesheets"
@@ -203,7 +200,7 @@ let test_one_google_app_answers_for_all_of_them () =
           (Alcotest.option Alcotest.string)
           (id ^ " reads the same app")
           (Some "one-cloud-project") (seen id))
-      [ "gmail"; "googledrive"; "googlecalendar"; "googlecontacts" ];
+      [ "gmail"; "googledrive"; "googlecalendar"; "googlecontacts"; "googletasks" ];
     (* And no further than the group: a provider behind another
        authorization server has nothing on file. *)
     check
@@ -416,7 +413,7 @@ let test_saving_the_same_app_again_keeps_its_secret_and_scopes () =
   (* The secret never comes back out, so a form that edits an app opens with
      the field empty, and the Storage form has no scope field at all. Saving
      the same client id from such a form must not take either away: one
-     Google app answers for eight services. *)
+     Google app answers for every Workspace service. *)
   let base_path = base_path () in
   let _ = set ~scopes:"channels:read chat:write" base_path ~client_secret:(Some "s3cret") in
   let payload = set base_path ~client_secret:None in
@@ -797,7 +794,7 @@ let test_listings_expose_client_group () =
           (match member row "client_group" with Some (`String s) -> Some s | _ -> None)
       | None -> Alcotest.failf "%s missing from attached_tools_json" id)
     [ "googledrive"; "googledocs"; "googlesheets"; "googleslides"
-    ; "gmail"; "googlecalendar"; "googlecontacts"; "googlechat" ]
+    ; "gmail"; "googlecalendar"; "googlecontacts"; "googlechat"; "googletasks" ]
 
 let () =
   Alcotest.run "server_keeper_oauth_client"
@@ -844,7 +841,7 @@ let () =
             `Quick test_request_authority_keeps_local_callbacks_local;
           Alcotest.test_case "callback completion HTML emits CSP-safe opener signal and close"
             `Quick test_callback_completion_page_signals_opener_under_csp;
-          Alcotest.test_case "listings expose client_group for all 8 Google Workspace services"
+          Alcotest.test_case "listings expose client_group for Google Workspace services"
             `Quick test_listings_expose_client_group;
         ] );
     ]

@@ -6,7 +6,7 @@
     An app an operator made at the provider belongs to the install. One per
     {!Keeper_oauth_provider.client_group} and account name: providers behind
     the same authorization server share it, so one Google app answers for all
-    eight of its resources. An account name files an app apart because some
+    its Workspace resources. An account name files an app apart because some
     apps sign in only one account -- a Google app made in personal mode
     authorizes only the Google account that made it. The default account's
     app is [identity/apps/<group>.json] and any other account's

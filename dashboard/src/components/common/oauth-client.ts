@@ -5,6 +5,8 @@ import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { OAuthClientSetup, OAuthSetupStep } from '../../lib/oauth-client-setup'
 import { copyToClipboard } from './copyable-code'
+import { GoogleOAuthImport } from './google-oauth-import'
+import type { GoogleWebClient } from '../../lib/google-workspace'
 import './oauth-client.css'
 
 interface LoginProps {
@@ -63,6 +65,7 @@ export function OAuthConnectButton({ providerLabel, showKeeperLabel, names, apps
 export interface OAuthClientDraft {
   readonly provider: string
   readonly providerLabel: string
+  readonly clientGroup?: string
   /**
    * The account name the app is filed under. A Google app in personal mode
    * signs in only the account that made it, so each Google account gets its
@@ -131,6 +134,7 @@ interface SetupGuideProps {
   readonly providerLabel: string
   readonly setup: OAuthClientSetup
   readonly callbackUrl: string | null
+  readonly compact?: boolean
 }
 
 // Each step carries a small drawing of the control the provider's page shows
@@ -188,15 +192,18 @@ function StepShot({ step, callbackUrl, onCopy }: {
 }
 
 /** The steps a provider declares for making its app, each drawn the way the provider's page shows it. */
-export function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl }: SetupGuideProps) {
+export function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl, compact = false }: SetupGuideProps) {
   const [copyResult, setCopyResult] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const detailed = !compact || expanded
+  const guideId = useId()
   const copy = async (url: string) => {
     setCopyResult(await copyToClipboard(url) ? 'Callback URL을 복사했습니다.' : 'Callback URL을 복사할 수 없습니다. 직접 선택해 복사하세요.')
   }
   const pastesBack = setup.steps.some(step => step.look === 'copy_back')
   return html`
     <div className="ap-oauth-setup">
-      <ol className="ap-oauth-guide" aria-label=${`${providerLabel} 앱 만드는 순서`}>
+      <ol className="ap-oauth-guide" id=${guideId} aria-label=${`${providerLabel} 앱 만드는 순서`}>
         <li>
           <span className="ap-oauth-say">
             <a href=${setup.url} target="_blank" rel="noopener noreferrer">
@@ -204,16 +211,23 @@ export function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl }: Set
             </a>
           </span>
         </li>
-        ${setup.steps.map((step, index) => html`
+        ${setup.steps.map((step, index) => detailed || (step.look === 'type_in' && step.entry.kind === 'callback_url') ? html`
           <li key=${index}>
             <span className="ap-oauth-say">${step.say}</span>
             <${StepShot} step=${step} callbackUrl=${callbackUrl} onCopy=${(url: string) => void copy(url)} />
           </li>
-        `)}
-        ${!pastesBack && html`<li><span className="ap-oauth-say">만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</span></li>`}
+        ` : null)}
+        ${detailed && !pastesBack && html`<li><span className="ap-oauth-say">만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</span></li>`}
       </ol>
       <span role="status" className="ap-oauth-copy-result">${copyResult}</span>
-      ${setup.limits.length > 0 && html`
+      ${compact && html`
+        <div className="ap-service-actions">
+          <button type="button" className="btn-ghost" aria-controls=${guideId} aria-expanded=${expanded}
+            onClick=${() => setExpanded(!expanded)}>${expanded ? '단계 접기' : '앱 만들기 전체 단계'}</button>
+          ${!expanded && html`<span className="ap-service-note">웹 애플리케이션에서 AI 에이전트 사용을 선택하세요.</span>`}
+        </div>
+      `}
+      ${detailed && setup.limits.length > 0 && html`
         <div className="ap-oauth-limits" role="note" aria-label="이렇게 만든 앱의 한계">
           <strong>알아 둘 것</strong>
           <ul>${setup.limits.map((limit, index) => html`<li key=${index}>${limit}</li>`)}</ul>
@@ -243,7 +257,13 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
     onClose()
   }
   const edit = (key: 'account' | 'clientId' | 'clientSecret' | 'scopes') => (event: SyntheticEvent<HTMLInputElement>) => {
-    if (!busy) onEdit({ ...draft, [key]: event.currentTarget.value })
+    if (busy) return
+    const value = event.currentTarget.value
+    if (key === 'account' && draft.clientGroup === 'google' && value !== draft.account) {
+      onEdit({ ...draft, account: value, clientId: '', clientSecret: '', scopes: '' })
+      return
+    }
+    onEdit({ ...draft, [key]: value })
   }
   return html`
     <form
@@ -262,9 +282,10 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         <button type="button" className="btn-ghost" onClick=${close} disabled=${busy}>닫기</button>
       </div>
       <p id=${scopeId} className="ap-service-note">
-        같은 클라이언트 그룹의 모든 서비스와 Keeper가 아래 계정으로 로그인할 때 씁니다.
-        Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.
-        Scopes를 비우면 다음 인증에서 서비스가 공개한 권한 전체를 요청할 수 있습니다.
+        ${draft.clientGroup === 'google'
+          ? '이 계정의 Google 앱을 모든 Keeper가 공유합니다. Scopes는 비워 두면 서비스별로 권한을 요청합니다.'
+          : '같은 클라이언트 그룹의 모든 서비스와 Keeper가 이 계정으로 로그인할 때 씁니다. Scopes를 비우면 서비스가 공개한 권한 전체를 요청할 수 있습니다.'}
+        ${' '}Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.
       </p>
       ${draft.callbackUrl && !setupShowsCallback(draft.setup) && html`
         <div className="ap-service-actions">
@@ -283,7 +304,8 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         <div className="ap-error" role="alert">${draft.callbackProblem}</div>
       `}
       ${draft.setup && html`
-        <${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} callbackUrl=${draft.callbackUrl} />
+        <${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} callbackUrl=${draft.callbackUrl}
+          compact=${draft.clientGroup === 'google'} />
       `}
       <label className="ap-field">
         <span>계정</span>
@@ -295,10 +317,16 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         </datalist>
       </label>
       <p id=${accountHintId} className="ap-service-note">
-        계정마다 앱이 따로 있어야 할 때만 바꾸세요. 자기 앱이 없는 계정은 default 앱으로 로그인합니다.
+        ${draft.clientGroup === 'google'
+          ? 'Google 개인용 앱은 계정마다 등록하세요. 계정을 바꾸면 입력한 앱 정보가 지워집니다.'
+          : '계정마다 앱이 따로 있어야 할 때만 바꾸세요. 자기 앱이 없는 계정은 default 앱으로 로그인합니다.'}
       </p>
       ${draft.accountsProblem && html`
         <div className="ap-error" role="alert">다른 계정의 앱 목록을 읽지 못했습니다 · ${draft.accountsProblem}</div>
+      `}
+      ${draft.clientGroup === 'google' && draft.callbackUrl && html`
+        <${GoogleOAuthImport} key=${draft.account} callbackUrl=${draft.callbackUrl} busy=${busy}
+          onImport=${(client: GoogleWebClient) => onEdit({ ...draft, ...client, scopes: '' })} />
       `}
       <label className="ap-field">
         <span>OAuth Client ID</span>

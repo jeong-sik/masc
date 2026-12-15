@@ -113,11 +113,8 @@ type t = private {
           {!id} and defaulting to it.
 
           A client belongs to an authorization server, not to a resource, so
-          providers behind the same one can share it. Google publishes eight
-          MCP resources behind accounts.google.com and one Cloud project's
-          app serves all of them; without this an operator would type the
-          same client id and secret eight times, and send the secret over
-          the wire eight times to say one thing. *)
+          providers behind the same one can share it. The Google Workspace
+          resources use one Cloud project's app per account. *)
   label : string;  (** what a screen calls this provider *)
   oauth : oauth;
   keywords : string list;
@@ -159,8 +156,9 @@ type t = private {
       (** Where this provider will send the browser back to. Absent in the
           declaration means {!Server_callback}. *)
   client_setup : client_setup option;
-      (** Absent when the provider registers its own client, or nobody has
-          written down how to make one. *)
+      (** The provider's inline instructions, or the embedded guide from
+          [identity-client-setup/<client_group>.toml] for [client_setup = "group"].
+          Absent when there is no guide. A missing referenced guide is an error. *)
   authorize_params : (string * string) list;
       (** Parameters this server wants on the authorize call beyond what the
           specs define, in declaration order.

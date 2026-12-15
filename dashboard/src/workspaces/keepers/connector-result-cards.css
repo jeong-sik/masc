@@ -544,6 +544,7 @@
 .connector-results[data-service="googlechat"] { --source-color: light-dark(#187c58, #8ce0b3); }
 .connector-results[data-service="googledocs"],
 .connector-results[data-service="googlecalendar"],
+.connector-results[data-service="googletasks"],
 .connector-results[data-service="googlecontacts"] { --source-color: light-dark(#1a64db, #85b8ff); }
 .connector-results[data-service="googleslides"] { --source-color: light-dark(#b86e00, #f5c156); }
 .connector-results[data-service="asana"] { --source-color: light-dark(#bc3c53, #fd9dab); }

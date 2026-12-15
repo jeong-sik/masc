@@ -1238,7 +1238,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     const summary = await view.findByTestId('connector-oauth-summary')
-    await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/8'))
+    await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/9'))
     expect(summary.textContent).toContain('Google Drive')
     expect(summary.textContent).toContain('연결 2명')
     expect(summary.textContent).toContain('Google Docs')

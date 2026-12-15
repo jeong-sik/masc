@@ -286,6 +286,7 @@
 .ct-view [data-provider="googledrive"] .identity-mark, .ct-view [data-provider="googlesheets"] .identity-mark,
 .ct-view [data-provider="googlechat"] .identity-mark, .ct-view [data-provider="spotify"] .identity-mark { color: light-dark(#10844c, #7ad4a7); }
 .ct-view [data-provider="googledocs"] .identity-mark, .ct-view [data-provider="googlecalendar"] .identity-mark,
+.ct-view [data-provider="googletasks"] .identity-mark,
 .ct-view [data-provider="googlecontacts"] .identity-mark { color: light-dark(#1a64db, #85b8ff); }
 .ct-view [data-provider="googleslides"] .identity-mark { color: light-dark(#b86e00, #f5c156); }
 .ct-view [data-provider="gmail"] .identity-mark, .ct-view [data-provider="youtube"] .identity-mark { color: light-dark(#c93028,#ffa095); }

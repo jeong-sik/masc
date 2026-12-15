@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { html } from '../../lib/html'
+import { GOOGLE_WORKSPACE_SERVICES } from '../../lib/google-workspace'
 import type { StoragePreset } from '../shared-storage'
 
 // Google's download page for Drive for desktop (macOS and Windows only).
@@ -121,11 +122,11 @@ export function GoogleDriveRoutes({ folder, actions }: { readonly folder: Google
         <strong>길 2 · Google MCP 도구 <span className="storage-permission">처음 한 번 앱 등록</span></strong>
         <p className="storage-note">
           Keeper가 Google Drive MCP 도구로 드라이브 파일을 찾고 읽습니다. 공유하지 않은 내 파일은 만들고 고칠 수도 있습니다.
-          한 번 만든 앱을 Gmail·Calendar·Docs 등 Google 서비스 8개가 같이 씁니다. 로그인은 서비스마다 따로 합니다.
+          한 번 만든 앱을 Gmail·Calendar·Tasks 등 Google 서비스 ${GOOGLE_WORKSPACE_SERVICES.length}개가 같이 씁니다. 로그인은 서비스마다 따로 합니다.
         </p>
         <ol className="ap-oauth-guide" aria-label="Google MCP 도구로 연결하는 순서">
           <li><span className="ap-oauth-say">OAuth 앱 설정을 누르고 안내대로 내 Google Cloud에 앱을 만드세요. 처음 한 번만 합니다.</span></li>
-          <li><span className="ap-oauth-say">나온 Client ID와 Client Secret을 붙여 넣고 저장하세요.</span></li>
+          <li><span className="ap-oauth-say">웹 앱 JSON을 불러오거나 Client ID와 Client Secret을 붙여 넣고 저장하세요.</span></li>
           <li><span className="ap-oauth-say">대상 Keeper를 고르고 OAuth로 바로 연결을 누르세요.</span></li>
         </ol>
         ${actions}

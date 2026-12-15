@@ -24,6 +24,7 @@ function serviceHasMore(service: Service, row: Row): boolean {
         || hasLaterPage(pagination?.page, pagination?.page_count)
         || hasLaterPage(paging?.page, paging?.pages)
     }
+    case 'googletasks': return row.hasMoreItems === true
     case 'google': {
       const next = asRecord(row.queries)?.nextPage
       return Array.isArray(next) && next.some(entry => asRecord(entry) !== null)

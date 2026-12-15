@@ -759,6 +759,7 @@ export type KeeperAttachedAccount =
 export interface KeeperAttachedProvider {
   readonly provider: string
   readonly provider_label: string
+  readonly client_group?: string
   /** Other words the declaration gives for finding it, such as 캘린더. */
   readonly keywords?: readonly string[]
   /** Whether the `default` account is attached; [tools] are its tools. */

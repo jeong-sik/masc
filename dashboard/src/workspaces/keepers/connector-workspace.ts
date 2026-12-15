@@ -1,4 +1,4 @@
-import { googlePeopleTemplates } from './connector-google'
+import { googleWorkspaceTemplates } from './connector-google'
 import { slackText } from './connector-slack-text'
 import { projectTemplates } from './connector-projects'
 import { mailTemplates } from './connector-mail'
@@ -134,6 +134,6 @@ export const workspaceTemplates: Registration[] = [
   ...projectTemplates,
   ...mailTemplates,
   ...calendarTemplates,
-  ...googlePeopleTemplates,
+  ...googleWorkspaceTemplates,
   ...operations('google', ['search', 'custom_search'], '검색', collection('items', searchHit)),
 ]

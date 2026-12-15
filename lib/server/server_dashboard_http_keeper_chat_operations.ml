@@ -17,13 +17,12 @@ type get_route =
   | Chat_events of { keeper_name : string }
   | Turn_events of { keeper_name : string; raw_turn_ref : string }
 
-(* The capability a chat read needs where the router has no Keeper to judge.
-   A path that names a Keeper is judged by Private_read in the router, which
-   needs no CanAdmin. Operation reads carry state and input the dashboard
-   already shows. The event log carries the turn's reasoning in full. *)
-let get_permission = function
-  | Operation_list _ | Operation_exact _ | Direct_requests _ -> Masc_domain.CanReadState
-  | Chat_events _ | Turn_events _ -> Masc_domain.CanAdmin
+let keeper_of_get_route = function
+  | Operation_list { keeper_name }
+  | Direct_requests { keeper_name }
+  | Operation_exact { keeper_name; _ }
+  | Chat_events { keeper_name }
+  | Turn_events { keeper_name; _ } -> keeper_name
 ;;
 
 type mutation =

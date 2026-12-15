@@ -3,35 +3,34 @@ open Masc
 
 module Api = Server_dashboard_http_keeper_chat_operations
 
-let test_dashboard_worker_permissions () =
-  check bool
-    "operation list reads use read-state authority"
-    true
-    (Api.get_permission (Api.Operation_list { keeper_name = "alpha" })
-     = Masc_domain.CanReadState);
-  check bool
-    "exact operation reads use read-state authority"
-    true
-    (Api.get_permission
-       (Api.Operation_exact { keeper_name = "alpha"; raw_operation_id = "kmsg-1" })
-     = Masc_domain.CanReadState);
-  (* The journal carries reasoning in full, so [get_permission] asks for
-     CanAdmin. A Worker token that reads operations must not read events
-     through this gate. *)
-  check bool
-    "chat events read requires admin authority"
-    true
-    (Api.get_permission (Api.Chat_events { keeper_name = "alpha" })
-     = Masc_domain.CanAdmin);
-  check bool
-    "worker cannot read chat events"
-    false
-    (Masc_domain.has_permission
-       Masc_domain.Worker
-       (Api.get_permission (Api.Chat_events { keeper_name = "alpha" })));
-  check bool "autonomous reasoning journal requires admin authority" true
-    (Api.get_permission (Api.Turn_events {keeper_name="alpha";raw_turn_ref="trace#1"})
-     = Masc_domain.CanAdmin)
+(* The router judges the Keeper a route names, and the handler serves that
+   same one. A blank or escaped-blank first segment is dropped by the route's
+   parser, so the name is read from the route and never from the raw path. *)
+let test_the_judged_keeper_is_the_served_keeper () =
+  List.iter
+    (fun path ->
+       match Api.get_route path with
+       | Some route ->
+         check string ("read judges " ^ path) "alpha" (Api.keeper_of_get_route route)
+       | None -> fail ("read route did not match: " ^ path))
+    [ "/api/v1/keepers/alpha/chat/operations"
+    ; "/api/v1/keepers//alpha/chat/operations"
+    ; "/api/v1/keepers/%20/alpha/chat/operations/kmsg-1"
+    ; "/api/v1/keepers/%09/alpha/chat/direct-requests"
+    ; "/api/v1/keepers//alpha/chat/events"
+    ; "/api/v1/keepers/%0A/alpha/turns/turn-1/events"
+    ];
+  List.iter
+    (fun path ->
+       match Api.mutation_route path with
+       | Some { Api.keeper_name; _ } ->
+         check string ("mutation judges " ^ path) "alpha" keeper_name
+       | None -> fail ("mutation route did not match: " ^ path))
+    [ "/api/v1/keepers/alpha/chat/operations/kmsg-1/cancel"
+    ; "/api/v1/keepers//alpha/chat/operations/kmsg-1/edit"
+    ; "/api/v1/keepers/%20/alpha/chat/operations/kmsg-1/move-to-end"
+    ; "/api/v1/keepers/%0D/alpha/chat/operations/kmsg-1/retry-preparation"
+    ]
 ;;
 
 let test_exact_routes () =
@@ -721,8 +720,7 @@ let test_the_route_reads_both_cursors_from_the_query () =
 ;;
 
 (* The response is the journal as written: each element is the stage-1
-   envelope, reasoning delta included -- which is why [get_permission] asks
-   for CanAdmin. *)
+   envelope, reasoning delta included. *)
 let test_chat_events_are_the_journal_lines () =
   let body = page ~since_seq:L.Whole_turn ~limit:Keeper_chat_event_log.page_default_limit () in
   (match field "events" body with
@@ -1335,9 +1333,9 @@ let () =
     "keeper chat operation http"
     [ ( "routes"
       , [ test_case
-            "dashboard Worker permissions"
+            "the judged Keeper is the served Keeper"
             `Quick
-            test_dashboard_worker_permissions
+            test_the_judged_keeper_is_the_served_keeper
         ; test_case "operation source identity records actual redaction" `Quick
             test_public_operation_source_integrity_tracks_actual_redaction
         ; test_case "exact operation routes" `Quick test_exact_routes

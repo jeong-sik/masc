@@ -76,6 +76,30 @@ let test_not_a_route () =
   check routed "the prefix alone" None (R.of_path prefix)
 ;;
 
+(* The router judges the route it finds in the request path. The handler finds a
+   route again in the request the auth gate hands it, so the two must find the
+   same one. An escape such as [%63onfig] is no [config] to the router, and must
+   not turn into one on the way to the handler. *)
+let test_the_handler_reads_the_route_the_router_matched () =
+  List.iter
+    (fun path ->
+       let request = Httpun.Request.create `GET (path ^ "?token=leak&light=true") in
+       let handed = Server_auth_context.strip_single_user_auth_headers request in
+       check
+         routed
+         path
+         (R.of_path (Masc.Http_server_eio.Request.path request))
+         (R.of_path (Masc.Http_server_eio.Request.path handed)))
+    [ prefix ^ "k/config"
+    ; prefix ^ "k/%63onfig"
+    ; prefix ^ "k/c%6Fnfig"
+    ; prefix ^ "k/runtime%2Dtrace"
+    ; prefix ^ "%6B/config"
+    ; prefix ^ "%ed%95%9c/config"
+    ; prefix ^ "k/unknown"
+    ]
+;;
+
 let () =
   run
     "keeper_get_route"
@@ -88,6 +112,10 @@ let () =
         ; test_case "keeper name" `Quick test_keeper_name
         ; test_case "composite" `Quick test_composite
         ; test_case "not a route" `Quick test_not_a_route
+        ; test_case
+            "the handler reads the route the router matched"
+            `Quick
+            test_the_handler_reads_the_route_the_router_matched
         ] )
     ]
 ;;

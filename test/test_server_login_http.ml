@@ -3333,7 +3333,61 @@ let dashboard_bridge_rbac_and_sse_matrix () =
               (let status =
                  (send admin router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status
                in
-               status <> 401 && status <> 403)));
+               status <> 401 && status <> 403);
+            (* The Keeper a chat-operations path names is the Keeper judged,
+               whatever the shape of the path. A blank or escaped-blank first
+               segment once left the judge with no Keeper, so the caller's role
+               alone decided and a non-owner Admin read and changed another
+               member's queued operations. *)
+            let chat_reads =
+              [ "/chat/operations"
+              ; "/chat/operations/op-1"
+              ; "/chat/direct-requests"
+              ; "/chat/events"
+              ; "/turns/turn-1/events"
+              ]
+            in
+            let chat_mutations =
+              List.map
+                (fun action -> "/chat/operations/op-1/" ^ action)
+                [ "edit"; "move-to-end"; "cancel"; "retry-preparation" ]
+            in
+            let refused_for_keeper label (reply : reply) =
+              Alcotest.(check int) (label ^ " is 403") 403 reply.status;
+              Alcotest.(check bool)
+                (label ^ " is refused by the Keeper judge")
+                true
+                (contains ~sub:"caller is not authorized for this Keeper" reply.body)
+            in
+            List.iter
+              (fun (caller, csrf, who, keeper) ->
+                 List.iter
+                   (fun lead ->
+                      let path_of suffix = "/api/v1/keepers/" ^ lead ^ keeper ^ suffix in
+                      List.iter
+                        (fun suffix ->
+                           let path = path_of suffix in
+                           refused_for_keeper
+                             (who ^ " GET " ^ path)
+                             (send caller router ~meth:"GET" ~path))
+                        chat_reads;
+                      List.iter
+                        (fun suffix ->
+                           let path = path_of suffix in
+                           refused_for_keeper
+                             (who ^ " POST " ^ path)
+                             (send
+                                caller
+                                router
+                                ~meth:"POST"
+                                ~path
+                                ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+                                ~body:"{}"))
+                        chat_mutations)
+                   [ ""; "/"; "%20/"; "%0A/" ])
+              [ admin, admin_csrf, "non-owner Admin", "member-owned-keeper"
+              ; a_member, member_csrf, "non-owner Worker", "other-keeper"
+              ]));
       (* Direct unit checks: authorize, board_reader_of, observer_event_visible_to,
          strip_single_user_auth_headers, and live revocation on principal disable. *)
       let trusted =
@@ -3895,6 +3949,23 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         "spoofed query params stripped, light=true kept"
         "/api/v1/dashboard/workspace?light=true"
         clean_req.Httpun.Request.target;
+      (* The path is carried over as received. A rebuild through Uri decoded the
+         escapes of unreserved characters, so a handler read a route the router
+         had not matched. *)
+      List.iter
+        (fun path ->
+          Alcotest.(check string)
+            ("path kept as received: " ^ path)
+            (path ^ "?light=true")
+            (Server_account_dashboard_bridge.strip_single_user_auth_headers
+               (Httpun.Request.create `GET (path ^ "?token=leak&light=true")))
+              .Httpun.Request.target)
+        [ "/api/v1/keepers/keeper-1/%63onfig"
+        ; "/api/v1/keepers/keeper-1/c%6Fnfig"
+        ; "/api/v1/keepers//keeper-1/chat/operations"
+        ; "/api/v1/keepers/%20/keeper-1/chat/events"
+        ; "/api/v1/keepers/%ed%95%9c/config"
+        ];
       (* SSE session revocation check: disabling Worker immediately fails re-auth *)
       let disabled =
         send

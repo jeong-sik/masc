@@ -1,0 +1,192 @@
+"""The table as it stands, folded from its log, and the log itself.
+
+Nothing here reads a row or asks a model. The table is a function of the
+log: the same lines give the same table after a restart."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Protocol, Sequence, assert_never, cast
+
+from records import Log as AppendOnlyLog
+from records import LogError
+
+from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
+                    NarrationRequested, OperatorAnswered, OperatorAsked, SceneNarrated, event_of_json, event_to_json)
+from rules import Ability, Character, Check
+
+FOLDER = "trpg-table"
+STORY_CONCLUDED = "story_concluded"
+PARTY_DOWN = "party_down"
+OPERATOR_ENDED = "operator_ended_after_refusal"
+
+
+@dataclass(frozen=True, slots=True)
+class Scene:
+    round_no: int
+    narration: str
+    situation: str
+    dc: int
+    prompt: str
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class Declaration:
+    round_no: int
+    seat: str
+    intent: str
+    ability: Ability | None
+    roll: Check | None
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class Pending:
+    """The narration the worker asked the host for and has no answer to."""
+
+    request_id: str
+    round_no: int
+
+
+@dataclass(frozen=True, slots=True)
+class Stall:
+    """A narration the model answered with something that cannot be a scene."""
+
+    request_id: str
+    round_no: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorAsk:
+    ask_id: str
+    round_no: int
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """The operator's choice between asking again and ending a stalled table."""
+
+    ask_id: str
+    request_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Table:
+    campaign_id: str
+    premise: str
+    language: str
+    seed: int
+    characters: tuple[Character, ...]
+    scenes: tuple[Scene, ...]
+    declarations: tuple[Declaration, ...]
+    pending: Pending | None
+    refusals: int
+    stall: Stall | None
+    decision: Decision | None
+    operator_ask: OperatorAsk | None
+    ended: str | None
+    at: float
+
+    @property
+    def scene(self) -> Scene | None:
+        return self.scenes[-1] if self.scenes else None
+
+    @property
+    def round_no(self) -> int:
+        """The round whose declarations are waited for; 0 before the first scene."""
+        return 0 if self.scene is None else self.scene.round_no
+
+    def member(self, seat: str) -> Character | None:
+        return next((c for c in self.characters if c.seat == seat), None)
+
+    def scene_of(self, round_no: int) -> Scene | None:
+        return next((s for s in self.scenes if s.round_no == round_no), None)
+
+    def declared_seats(self) -> frozenset[str]:
+        return frozenset(d.seat for d in self.declarations if d.round_no == self.round_no)
+
+    def expected_seats(self) -> tuple[str, ...]:
+        """Every seat that can still act: a character at zero hit points cannot."""
+        return tuple(c.seat for c in self.characters if not c.down)
+
+    def complete(self) -> bool:
+        """True when every seat that can act has declared this round."""
+        return self.scene is not None and set(self.expected_seats()) <= self.declared_seats()
+
+
+def step(table: Table, event: Event) -> Table:
+    match event:
+        case CampaignOpened():
+            raise LogError("a campaign is opened once, as the first line of the log")
+        case NarrationRequested():
+            # The refusal stands until a scene is narrated: the model is told
+            # what was wrong with its last answer.
+            return replace(table, pending=Pending(event.request_id, event.round_no), at=event.at)
+        case SceneNarrated():
+            characters = table.characters
+            for effect in event.effects:
+                characters = tuple(c.affected(effect) if c.seat == effect.seat else c for c in characters)
+            return replace(table, characters=characters,
+                           scenes=(*table.scenes, Scene(event.round_no, event.narration, event.situation,
+                                                        event.dc, event.prompt, event.at)),
+                           pending=None, refusals=0, stall=None, at=event.at)
+        case NarrationRefused():
+            return replace(table, pending=None, refusals=table.refusals + 1,
+                           stall=Stall(event.request_id, event.round_no, event.reason), at=event.at)
+        case DecisionAsked():
+            return replace(table, decision=Decision(event.ask_id, event.request_id), at=event.at)
+        case DecisionAnswered():
+            return replace(table, decision=None, at=event.answered_at)
+        case Declared():
+            return replace(table, declarations=(*table.declarations, Declaration(
+                event.round_no, event.seat, event.intent, event.ability, event.roll, event.at)), at=event.at)
+        case OperatorAsked():
+            return replace(table, operator_ask=OperatorAsk(event.ask_id, event.round_no), at=event.at)
+        case OperatorAnswered():
+            return replace(table, operator_ask=None, at=event.answered_at)
+        case Ended():
+            return replace(table, ended=event.reason, pending=None, stall=None, decision=None, operator_ask=None,
+                           at=event.at)
+        case _:
+            assert_never(event)
+
+
+def fold(events: Sequence[Event]) -> Table | None:
+    """The table a log names. No lines is no campaign yet; a log that does
+    not open one is not this package's log."""
+    if not events:
+        return None
+    first = events[0]
+    if not isinstance(first, CampaignOpened):
+        raise LogError("the first line of the log does not open a campaign")
+    table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
+                  characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
+                  decision=None, operator_ask=None, ended=None, at=first.at)
+    for event in events[1:]:
+        table = step(table, event)
+    return table
+
+
+class EventSource(Protocol):
+    """What the table needs of its log: the lines so far, and more lines."""
+
+    def read(self) -> list[Event]: ...
+
+    def append(self, events: list[Event]) -> None: ...
+
+
+class Log:
+    """The append-only log at `<state>/trpg-table/log.jsonl`, as the shared
+    log base writes it: synced lines, an unfinished write cut off."""
+
+    def __init__(self, state: Path):
+        self.path = state / FOLDER / "log.jsonl"
+        self._log = cast(EventSource, AppendOnlyLog(state / FOLDER, event_to_json, event_of_json))
+
+    def read(self) -> list[Event]:
+        return self._log.read()
+
+    def append(self, events: list[Event]) -> None:
+        self._log.append(events)

@@ -917,7 +917,12 @@ class RadioStore:
                                 now: float, music_after: float):
         self.db.execute(
             """INSERT INTO listener_intervals(segment_id, original_sha256, digest, issued_at, music_at)
-               VALUES (?,?,?,?,?)""", (segment_id, original, digest, now, now + music_after),
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(segment_id) DO UPDATE SET music_at=excluded.music_at
+                 WHERE listener_intervals.original_sha256=excluded.original_sha256
+                   AND listener_intervals.digest=excluded.digest
+                   AND listener_intervals.music_at<excluded.music_at""",
+            (segment_id, original, digest, now, now + music_after),
         )
 
     def interval_rotation(self, channel: str) -> int | None:
@@ -2130,7 +2135,10 @@ class RadioStore:
                UNION
                SELECT i.music_at FROM interludes i JOIN segments s ON s.id=i.segment_id
                WHERE s.channel=? AND i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at
-               ORDER BY 1""", (channel, since, until, channel, since, until),
+               UNION
+               SELECT l.music_at FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
+               WHERE s.channel=? AND l.music_at>=? AND l.music_at<?
+               ORDER BY 1""", (channel, since, until, channel, since, until, channel, since, until),
         )]
 
     def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:

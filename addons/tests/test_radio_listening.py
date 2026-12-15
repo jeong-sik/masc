@@ -396,6 +396,52 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertIsNone(self.store.listener_interval(new["id"]))
         self.assertEqual(await (await self.client.get(second["audio_url"])).read(), self.body)
 
+    async def test_listener_fallback_later_listener_on_continuous_channel_counts_on_the_new_day(self):
+        self.selective()
+        config = self.config_file.read_text()
+        a = config.index("  [[channels.shows]]")
+        b = config.index("[[channels]]", a + 3)
+        self.config_file.write_text(config[:a] + config[b:])
+        self.live.reload_strict()
+        _, midnight = self.live.station.broadcast_day(self.now)
+        self.now = midnight - 60
+        self.reserve()
+        url = (await self.on_air())["station_fallback"]["audio_url"]
+        self.assertEqual(await (await self.client.get(url)).read(), self.body)
+        self.now = midnight + 4
+        self.assertNotIn(self.source, used_in_rotation(self.store, self.live.station, None, "main", self.now).originals)
+        self.assertEqual(await (await self.client.get(url)).read(), self.body)
+        self.assertIn(self.source, used_in_rotation(self.store, self.live.station, None, "main", self.now).originals)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM listener_intervals").fetchone()[0], 1)
+
+    async def test_listener_fallback_cannot_return_as_a_break_after_a_short_cooldown(self):
+        self.selective()
+        self.config_file.write_text(self.config_file.read_text().replace(
+            "one_play_per_day = true", "song_cooldown_hours = 1"))
+        self.live.reload_strict()
+        self.reserve()
+        url = (await self.on_air())["station_fallback"]["audio_url"]
+        self.assertEqual(await (await self.client.get(url)).read(), self.body)
+        used = used_in_rotation(self.store, self.live.station, None, "main", self.now + 7200)
+        self.assertIn(self.source, used.originals)
+
+    async def test_listener_fallback_slow_master_recheck_can_finish_for_a_new_listener(self):
+        import time
+        from listening import Interval
+        self.selective()
+        self.reserve()
+        first = (await self.on_air())["station_fallback"]
+        read = Interval.read_slice
+
+        def slow(interval, start, end):
+            time.sleep(0.25)
+            return read(interval, start, end)
+
+        with patch.object(Interval, "read_slice", slow):
+            self.assertEqual((await self.on_air()).get("station_fallback"), first)
+            self.catalog.write_text("[]")
+            self.assertIsNone((await self.on_air()).get("station_fallback"))
+
     async def test_listener_fallback_never_grants_an_already_played_request(self):
         self.selective()
         req = self.store.add_listener_request(listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)

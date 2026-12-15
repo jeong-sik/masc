@@ -55,7 +55,9 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
     if reserved is not None:
         if intro := store.announced_original(channel, now):
             music.append(intro)
-    originals = store.listener_originals_since(channel, start, end)
+    # A shorter rolling cooldown must not return a listener original on
+    # the same station day. Preserve longer windows for this source too.
+    originals = store.listener_originals_since(channel, *station.song_history_window(now, include_today=True))
     files: set[str] = set()
     for filename, source in music:
         files.add(filename)

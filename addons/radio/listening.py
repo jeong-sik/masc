@@ -302,9 +302,11 @@ class IntervalChecks:
             task.add_done_callback(lambda done: self._finished(key, done))
         elif is_current is not None and task not in self._is_current:
             self._is_current[task] = is_current
-        if refresh is not None:
-            # An optional alternative gets one clock tick in the on-air
-            # response. When it is ready, send a single cue for a fresh read.
+        # Defer a cold scan to a ready cue. Once a fallback has been verified,
+        # let its single-file recheck finish: restarting the same short timeout
+        # on every poll would starve a new listener on a slower disk.
+        pinned = slot.fallback is not None and self._choice(folder, slot) is not None
+        if refresh is not None and not pinned:
             await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
             if not task.done():
                 self._refresh.setdefault(task, refresh)

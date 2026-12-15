@@ -1024,11 +1024,13 @@ def build_app(
                     if not current():
                         return False
                     previous = store.listener_interval(window.id)
-                    if previous:
-                        return previous == (interval.original, interval.digest)
+                    if previous and previous != (interval.original, interval.digest):
+                        return False
                     now = float(air.clock())
                     if now + interval.music_after >= window.end:
-                        return False
+                        # An existing receiver can still finish a range read.
+                        return previous is not None
+                    # Continuous channels may admit another listener after midnight.
                     store.issue_listener_interval(window.id, interval.original, interval.digest, now, interval.music_after)
                     return True
 

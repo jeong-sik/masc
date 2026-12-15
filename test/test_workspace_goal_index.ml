@@ -429,21 +429,36 @@ let test_orphan_links_reserve_task_ids batch () =
       (Option.value ~default:[] (List.assoc_opt "new" links)))
 ;;
 
-let test_membership_changed_after_allocation () =
+let test_membership_changed_after_allocation ~batch ~alias () =
   with_test_env (fun config ->
     Workspace_utils.with_file_lock config (Workspace_backlog.backlog_lock_path config) (fun () ->
       let backlog = Workspace.read_backlog config in
-      let number = Workspace_task_id.next_task_number config backlog in
-      let id = Printf.sprintf "task-%03d" number in
-      (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"retired" ~task_id:id with
+      let count = if batch then 2 else 1 in
+      let first = match Workspace_task_id.next_task_number_r config backlog ~count with
+        | Ok n -> n
+        | Error msg -> Alcotest.fail msg in
+      let target = first + count - 1 in
+      let canonical = Printf.sprintf "task-%03d" in
+      let task_id =
+        if not alias then canonical target
+        else if batch then Printf.sprintf "task-%04d" target
+        else Printf.sprintf "task-%d" target
+      in
+      (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"retired" ~task_id with
        | Ok () -> ()
        | Error msg -> Alcotest.fail msg);
-      let proposed = {backlog with tasks = [make_task ~id ~status:Todo]} in
-      (match Workspace_goal_index.commit_creation config proposed [id, None] with
+      let planned =
+        if batch then [canonical first, Some "new"; canonical target, None]
+        else [canonical target, None] in
+      let tasks = List.map (fun (id, _) -> make_task ~id ~status:Todo) planned in
+      let proposed = {backlog with tasks} in
+      (match Workspace_goal_index.commit_creation config proposed planned with
        | Error (`Link _) -> ()
        | Error (`Backlog msg) -> Alcotest.fail msg
-       | Ok _ -> Alcotest.fail "allocated Task inherited a late link");
-      check_int "no Task published" 0 (List.length (Workspace.read_backlog config).tasks)))
+       | Ok _ -> Alcotest.fail "the late link already reserves this number");
+      check_int "no Task published" 0 (List.length (Workspace.read_backlog config).tasks);
+      Alcotest.(check (list (pair string (list string)))) "no provisional links"
+        ["retired", [task_id]] (Workspace_goal_index.read_goal_task_links config)))
 ;;
 
 let test_unknown_link_ids_are_not_vacancy () =
@@ -924,7 +939,11 @@ let () =
           ; test_case "batch allocation skips old link identities"
               `Quick (test_orphan_links_reserve_task_ids true)
           ; test_case "a new link between allocation and publication blocks the write"
-              `Quick test_membership_changed_after_allocation
+              `Quick (test_membership_changed_after_allocation ~batch:false ~alias:false)
+          ; test_case "late short numeric alias blocks the allocated Task"
+              `Quick (test_membership_changed_after_allocation ~batch:false ~alias:true)
+          ; test_case "late padded numeric alias blocks the entire mixed batch"
+              `Quick (test_membership_changed_after_allocation ~batch:true ~alias:true)
           ; test_case "duplicate registry fields cannot hide reserved ids"
               `Quick test_unknown_link_ids_are_not_vacancy
           ; test_case "link failure reports any failure to restore the index"

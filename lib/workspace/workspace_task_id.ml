@@ -7,23 +7,8 @@ open Workspace_utils
 
 module Laws = Workspace_task_lifecycle_laws
 
-type task_number = Number of int | Unnumbered | Out_of_range
-
-let task_number id =
-  let id = String.trim id in
-  let prefix = "task-" in
-  let prefix_len = String.length prefix in
-  if String.length id <= prefix_len || not (String.starts_with ~prefix id)
-  then Unnumbered
-  else
-    let suffix = String.sub id prefix_len (String.length id - prefix_len) in
-    match int_of_string_opt suffix with
-    | Some n -> Number n
-    | None when String.for_all Char.Ascii.is_digit suffix -> Out_of_range
-    | None -> Unnumbered
-
 let task_id_to_int id =
-  match task_number id with
+  match Workspace_task_number.parse id with
   | Number n -> Some n
   | Out_of_range | Unnumbered -> None
 
@@ -328,7 +313,7 @@ let evict_oldest_event_max_id_locked () =
 exception Task_number_out_of_range
 
 let observe_id acc id =
-  match task_number id with
+  match Workspace_task_number.parse id with
   | Number n -> max acc n
   | Unnumbered -> acc
   | Out_of_range -> raise Task_number_out_of_range
@@ -495,7 +480,7 @@ let event_history_max_task_id config =
       month_dirs;
     !max_id
 
-let allocate_reserved config (backlog : backlog) ~count reserved =
+let allocate_reserved config (backlog : backlog) ~count highest_link =
   let open Result.Syntax in
   let rec archive_max acc = function
     | [] -> Ok acc
@@ -511,8 +496,7 @@ let allocate_reserved config (backlog : backlog) ~count reserved =
     let* highest = archive_max 0 entries in
     (* A rollback or a restore can leave links to ids missing from both
        the live snapshot and its history. They still name old work. *)
-    let highest = Workspace_goal_index.Task_id_map.fold
-        (fun id _ acc -> observe_id acc id) reserved highest in
+    let highest = max highest highest_link in
     let highest = List.fold_left (fun acc (task : task) -> observe_id acc task.id)
         highest backlog.tasks in
     let highest = List.fold_left (fun acc receipt ->
@@ -537,10 +521,10 @@ let allocate_reserved config (backlog : backlog) ~count reserved =
     Error (Printexc.to_string error)
 
 let allocate_for_creation_r config backlog ~count =
-  match Workspace_goal_index.task_id_reservations_r config with
+  match Workspace_goal_index.highest_linked_number_r config with
   | Error msg -> Error (`Registry msg)
-  | Ok reserved ->
-    allocate_reserved config backlog ~count reserved
+  | Ok highest_link ->
+    allocate_reserved config backlog ~count highest_link
     |> Result.map_error (fun msg -> `Numbers msg)
 
 let next_task_number_r config backlog ~count =

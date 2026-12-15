@@ -104,8 +104,7 @@ val read_goal_task_links_authoritative_r :
     corresponding Task is no longer in the backlog. Padded keys still
     reserve their normalized ids. Duplicate fields can hide identities
     and refuse allocation. *)
-val task_id_reservations_r :
-  Workspace_utils.config -> (string list Task_id_map.t, string) result
+val highest_linked_number_r : Workspace_utils.config -> (int, string) result
 
 val task_goals_authoritative_r :
   Workspace_utils_backend_setup.config -> task_id:string -> (string list, string) result

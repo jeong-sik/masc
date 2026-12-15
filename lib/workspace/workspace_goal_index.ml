@@ -174,9 +174,24 @@ let link_ambiguity_of_yojson json =
    only in-memory [Hashtbl] lookups/updates and [String.equal] with zero Eio
    fiber yields, and [Workspace_goal_index] is called from both Eio fibers and
    non-Eio contexts. *)
+module Numbers = Set.Make (Int)
+
+(* Build the numeric reservations and the exact-id lookup from the
+   same observation. Only the primary can authorize allocation. *)
+let reserved_numbers goals_by_task_id =
+  Task_id_map.fold (fun id _ acc ->
+    match acc, Workspace_task_number.parse id with
+    | Error _ as error, _ -> error
+    | Ok numbers, Number n -> Ok (Numbers.add n numbers)
+    | Ok _, Unnumbered -> acc
+    | Ok _, Out_of_range -> Error "linked Task number exceeds the integer range")
+    goals_by_task_id (Ok Numbers.empty)
+;;
+
 type prepared_link_registry =
   { links : (string * string list) list
   ; goals_by_task_id : string list Task_id_map.t
+  ; numbers : (Numbers.t, string) result
   ; link_ambiguity : (prepared_link_ambiguity, string) result
   }
 
@@ -203,8 +218,10 @@ let build_task_goal_map
 ;;
 
 let prepare_link_registry links json =
+  let goals_by_task_id = build_task_goal_map ~goal_task_links:links () in
   { links
-  ; goals_by_task_id = build_task_goal_map ~goal_task_links:links ()
+  ; goals_by_task_id
+  ; numbers = reserved_numbers goals_by_task_id
   ; link_ambiguity = link_ambiguity_of_yojson json
   }
 ;;
@@ -346,23 +363,29 @@ let read_goal_task_links_authoritative_r config =
 type goal_task_link_observation =
   { normalized_links : (string * string list) list
   ; reserved : string list Task_id_map.t
+  ; numbers : (Numbers.t, string) result
   ; padded_key_present : bool
   }
 
 let read_goal_task_links_observed_r config =
   match read_authoritative_link_registry config with
   | Error _ as error -> error
-  | Ok None -> Ok { normalized_links = []; reserved = Task_id_map.empty; padded_key_present = false }
+  | Ok None -> Ok { normalized_links = []; reserved = Task_id_map.empty;
+                    numbers = Ok Numbers.empty; padded_key_present = false }
   | Ok (Some prepared) ->
       Result.map (fun ambiguity ->
         { normalized_links = prepared.links
         ; reserved = prepared.goals_by_task_id
+        ; numbers = prepared.numbers
         ; padded_key_present = ambiguity.has_padded_key })
         prepared.link_ambiguity
 ;;
 
-let task_id_reservations_r config =
-  Result.map (fun observed -> observed.reserved) (read_goal_task_links_observed_r config)
+let highest_linked_number_r config =
+  let open Result.Syntax in
+  let* observed = read_goal_task_links_observed_r config in
+  let+ numbers = observed.numbers in
+  Option.value ~default:0 (Numbers.max_elt_opt numbers)
 ;;
 
 let task_goals_authoritative_r config ~task_id =
@@ -812,12 +835,17 @@ let commit_creation ?after_primary_commit config backlog created =
   let links = normalized_links created in
   let commit () =
     let open Result.Syntax in
-    let* { normalized_links = previous_links; reserved; padded_key_present } =
+    let* { normalized_links = previous_links; reserved; numbers; padded_key_present } =
       read_goal_task_links_observed_r config
       |> Result.map_error (fun msg -> `Unreadable msg) in
+    let* numbers = Result.map_error (fun msg -> `Unreadable msg) numbers in
     (* Id allocation and publication are separated by staging. Even a
        goalless row would silently inherit a link installed in that gap. *)
-    let claimed (id, _) = Task_id_map.mem (normalize_link_id id) reserved in
+    let claimed (id, _) =
+      match Workspace_task_number.parse id with
+      | Number n -> Numbers.mem n numbers
+      | Unnumbered -> Task_id_map.mem (normalize_link_id id) reserved
+      | Out_of_range -> true in
     if links <> [] && padded_key_present then
       Error (`Unreadable "goal_task_links has padded Goal or Task link IDs")
     else if not (Workspace_task_lifecycle_laws.creation_available claimed created) then

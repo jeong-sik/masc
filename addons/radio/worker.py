@@ -1448,13 +1448,8 @@ class RadioWorker:
             and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
         )
         if panel_return and show and show.review_music_breaks:
-            # A shared cue can carry a live invitation but cannot deliver a
-            # private answer for review. Offer both delivery modes only when
-            # either can reach this guest.
-            guest_wire = binding_id("panel", exchange["guest"]) in self.air.wired_outputs
-            reachable = (guest_wire and self.air.prepare_panel if st.review_prepared_replies
-                         else guest_wire or "cue" in self.air.wired_outputs)
-            if (reachable and any(p["handle"] == exchange["guest"] for p in avail_panelists)
+            if (self.air.followup_route(exchange["guest"])
+                    and any(p["handle"] == exchange["guest"] for p in avail_panelists)
                     and (answered := self.store.get_panel_ask(exchange["ask_id"]))
                     and not answered["callout_guest"] and not self.store.count_open_panel_asks(ch.id)
                     and (latest := self.store.thread_meta(exchange["thread_id"]))

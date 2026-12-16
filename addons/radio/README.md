@@ -2783,8 +2783,9 @@ answer has yet to air. You can submit the next question for review now.
 For `basis=aired`, a show that reviews music breaks can offer a follow-up
 beside the song introduction. Use only the choice you intend. A changed
 queue calls for a new read. Neither option sends an invitation on its own.
-For a versioned follow-up, the same scripted submission returns its receipt.
-A different question waits for the presenter's existing draft (`pending_script`).
+Resending the same scripted choice returns its receipt. A second choice
+for this answer waits for the current draft (`pending_script`). The desk
+rechecks the guest route and playable recordings before accepting a new follow-up.
 
 ### Moving from conversation to music
 

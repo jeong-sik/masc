@@ -1077,7 +1077,7 @@ class ScriptDesk:
                           "or false to keep this recording. Use false for comparisons.")
 
     def _matching_submission(self, channel: str, programme: str, author: str, version: dict,
-                             now: float, *, revising: str | None = None) -> dict | None:
+                             now: float, *, revising: str | None = None, panel_choice: bool = False) -> dict | None:
         """Compare outstanding copies, never earlier broadcasts or different callers."""
         story = (not version["track_id"] and not version["request_id"]
                  and "newsroom" not in version and "panel_reply" not in version)
@@ -1085,7 +1085,7 @@ class ScriptDesk:
             return None
         # Preserve reservation checks on ordinary picks. On a retry the
         # optional observation may appear or disappear in either direction.
-        compare = story or "repeat_of_ask_id" in version or "self_review" in version
+        compare = panel_choice or story or "repeat_of_ask_id" in version or "self_review" in version
         submission = _submitted_copy(version)
         awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
@@ -1116,20 +1116,21 @@ class ScriptDesk:
             raise Refusal("stale_self_review", "Choose a completed line from your current recent_host_lines")
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
-               *, delivery: Delivery = Delivery.SCRIPTED, guard_followup: bool = False) -> dict:
+               *, delivery: Delivery = Delivery.SCRIPTED, guard_choice: bool = False) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
-            if pending := self._matching_submission(channel, programme, author, version, now):
+            if pending := self._matching_submission(channel, programme, author, version, now,
+                                                    panel_choice=guard_choice):
                 return self._summary(pending)
             # The queue version tracks recordings. A second choice with
             # different words can still race the first draft before approval.
-            if guard_followup and self.pending_host_script(channel, author, now):
-                raise Refusal("pending_script", "Check your current draft before asking another question")
             station = self.air.config.station
+            if guard_choice:
+                self.air.check_panel_choice(station.channel(channel), author, copy["thread_id"], copy["ask_guest"], now)
             if "self_review" in copy:
                 self._check_self_review(channel, author, copy["self_review"], now)
             if track:

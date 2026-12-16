@@ -2416,6 +2416,32 @@ class AirEngine:
             return _PanelWindow(normal_wait, ready=ready)
         return _PanelWindow()
 
+    def followup_route(self, guest: str) -> bool:
+        # Only a dedicated wire can carry a private answer for review.
+        if self.config.station.review_prepared_replies:
+            return self._preparation_wired(guest)
+        return binding_id("panel", guest) in self.wired_outputs or "cue" in self.wired_outputs
+
+    def check_panel_choice(self, ch: ChannelConfig, host: str, thread: str, guest: str | None, now: float):
+        """Recheck a versioned choice after retry matching and before accepting new work."""
+        if self.scripts.pending_host_script(ch.id, host, now):
+            raise Refusal("pending_script", "Check your current draft before continuing this discussion")
+        if not guest:
+            return
+        latest = self.store.thread_meta(thread)
+        if not latest or latest["guest"] != guest or not latest["reply_segment_id"]:
+            return
+        reply = self.store.get_segment(latest["reply_segment_id"])
+        if reply and reply["status"] == SegmentStatus.QUEUED:
+            ask = self.store.question_for_segment(latest["ask_segment_id"])
+            if (ask and self.scripts.has_review_outputs(host)
+                    and any(p["handle"] == guest for p in self.preparable_panelists(ch, host, now))
+                    and self.prepared_followup_ready(ch, ask, now)):
+                return
+        elif self.followup_route(guest):
+            return
+        raise Refusal("queue_changed", "Check the answer and available guests in radio_status again.")
+
     def prepared_followup_ready(self, ch: ChannelConfig, ask: dict, now: float) -> bool:
         """Check the recorded path to this answer without advancing the station clock."""
         key = self._programme_key(ch, now)
@@ -2437,7 +2463,9 @@ class AirEngine:
                 if line["is_panel"] and self._scheduled_conflict(line["speaker"], ch.id, int(cut), math.ceil(done)):
                     return False
                 if line["id"] == ask["reply_segment_id"]:
-                    return question_seen
+                    # Leave at least the playout minimum for the next question
+                    # and an air tick to hand off. Its real duration is checked later.
+                    return question_seen and done + 1.0 + AIR_TICK_SECONDS < end
                 question_seen = line["id"] == ask["ask_segment_id"]
                 cut = done
             offset += len(batch)
@@ -4410,7 +4438,8 @@ class AirEngine:
                 )
 
         check_panel_turn(st, ch, ts)
-        guard_followup = bool(queue_revision and actor and thread_id and clean_guest and approval is None)
+        guard_choice = bool(queue_revision and actor and thread_id and approval is None
+                            and (clean_guest or (no_reply and track)))
         if report is not None:
             report = panel_report(report, datetime.fromtimestamp(ts, st.tz()).date())
         req_row = None
@@ -4478,7 +4507,7 @@ class AirEngine:
             elif delivery != Delivery.SCRIPTED and not report:
                 return None
             result = self.scripts.submit(actor, current.id, copy, track, at, delivery=delivery,
-                                         guard_followup=guard_followup)
+                                         guard_choice=guard_choice)
             if mark_effect is not None:
                 mark_effect()
             return result
@@ -4488,8 +4517,8 @@ class AirEngine:
 
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
-            if guard_followup and self.scripts.pending_host_script(ch.id, actor, at):
-                raise Refusal("pending_script", "Check your current draft before asking another question")
+            if guard_choice:
+                self.check_panel_choice(current, actor, thread_id, clean_guest, at)
             if track:
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)

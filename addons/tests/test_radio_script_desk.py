@@ -5090,13 +5090,14 @@ frequency = "FM 98.7"
         draft = await self.answer_draft(ask)
         await self.review(EDITOR, **draft, decision="approve", feedback="저녁에 피곤한 이유가 궁금합니다.")
         cue = (await self.panel_choices())["panel_followup"]
+        call = dict(cue["suggested_call"])
+        tool = call.pop("tool")
         for binding in ("script_review", "script-host-a", "panel-guest-c"):
             with patch.object(self.air, "wired_outputs", self.air.wired_outputs - {binding}):
                 self.assertNotIn("panel_followup", await self.panel_choices())
+                await self.call("host-a", tool, **call, text="언제부터 피곤했어요?", consent=True, rejected=True)
         await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
         self.assertNotIn("panel_followup", await self.panel_choices())
-        call = dict(cue["suggested_call"])
-        tool = call.pop("tool")
         await self.call("host-a", tool, **call, text="언제부터 피곤했어요?", consent=True, rejected=True)
         self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
 
@@ -5105,17 +5106,50 @@ frequency = "FM 98.7"
         draft = await self.answer_draft(ask)
         await self.review(EDITOR, **draft, decision="approve", feedback="실제로 힘든 시간대네요.")
         pair = self.store.get_panel_ask(ask["ask_id"])
-        self.assertIn("panel_followup", await self.panel_choices())
+        args = dict((await self.panel_choices())["panel_followup"]["suggested_call"],
+                    text="그런 날은 몇 시쯤 주무세요?", consent=True)
+        tool = args.pop("tool")
+        signals = self.store.pending_signals_count()
         for key in ("ask_segment_id", "reply_segment_id"):
             file = self.store.audio_dir / self.store.get_segment(pair[key])["audio_file"]
             original = file.read_bytes()
             file.unlink()
             self.assertNotIn("panel_followup", await self.panel_choices())
+            error = await self.call("host-a", tool, **args, rejected=True)
+            self.assertEqual(error["code"], "queue_changed")
+            self.assertEqual(self.store.pending_signals_count(), signals)
             file.write_bytes(original)
         self.assertIn("panel_followup", await self.panel_choices())
         # At the projected cut the guest may already be on duty elsewhere.
         with patch.object(self.air, "_scheduled_conflict", return_value="cinema"):
             self.assertNotIn("panel_followup", await self.panel_choices())
+        ch = self.cfg_live.station.channel("main")
+        _, _, end = ch.current_show(self.now, self.cfg_live.station.tz())
+        # The two existing lines fit, but a further question cannot.
+        with patch.object(self.air.music, "next_handoff", return_value=end - self.store.reserved_seconds("main") - 1):
+            self.assertNotIn("panel_followup", await self.panel_choices())
+            await self.call("host-a", tool, **args, rejected=True)
+        item = await self.call("host-a", tool, **args)
+        file.unlink()
+        retry = await self.call("host-a", tool, **args)
+        self.assertEqual(retry["script_id"], item["script_id"])
+
+    async def test_same_answer_cannot_reserve_both_a_followup_and_a_song(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        choices = await self.panel_choices()
+        ask = dict(choices["panel_followup"]["suggested_call"],
+                   delivery="scripted", text="발소리만으로 누군지 알았어요?", consent=True)
+        song = dict(choices["panel_song_intro"]["suggested_call"],
+                    track_id=self.track["id"], text="발걸음에 맞춰 {song} 듣겠습니다.",
+                    break_note="계단을 오르던 발소리와 비슷한 박자.", consent=True)
+        for first, second in ((ask, song), (song, ask)):
+            item = await self.call("host-a", **first)
+            error = await self.call("host-a", **second, rejected=True)
+            self.assertEqual(error["code"], "pending_script")
+            again = await self.call("host-a", **first)
+            self.assertEqual(again["script_id"], item["script_id"])
+            await self.call("host-a", "radio_script_cancel", script_id=item["script_id"], revision=1)
 
     async def test_no_panel_route_still_leaves_the_independent_song_option(self):
         self.music_review_show()

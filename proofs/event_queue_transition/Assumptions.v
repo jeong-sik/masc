@@ -197,3 +197,7 @@ Print Assumptions Generation.old_receiver_refused.
 Print Assumptions Generation.preserves_kind.
 Print Assumptions Generation.attach_only.
 Print Assumptions Generation.attach_not_receiving.
+Print Assumptions Admission.fresh_iff.
+Print Assumptions Admission.held_iff.
+Print Assumptions Admission.missing_iff.
+Print Assumptions Admission.unread_iff.

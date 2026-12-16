@@ -1365,16 +1365,11 @@ let read_patches ~config_root =
 let patches_unread_detail unread =
   "the patches could not be read: " ^ String.concat "; " unread
 
-(* Whether a Keeper already took the event: its queue holds the row, or one
-   of its turns took it. A group asks this of the members it could hand the
-   event to ([Patchbay_engine.step_trigger]'s [took]), so an event routed
-   again reaches the member it reached before. A Keeper is read at most once
-   in a pass. A reading that fails says no and is logged. The group then
-   chooses as if that member did not have the event, so a [dispatch_one] can
-   hand it to a second member. A member chosen again does not hold it twice:
-   its queue refuses a row it cannot rule out
-   ([Keeper_registry_event_queue.enqueue_stimulus_once_durable_result]), and
-   the cable's line records the refusal. *)
+(* Probe the queue, transition outbox, panel fork and reaction ledger
+   once per eligible Keeper. Only a durable queue read can see a turn
+   that removed the pending row but has yet to publish its receipt.
+   The intake transaction rechecks its own recipient under the same
+   owner lock. An unread record still counts as a miss in this pass. *)
 let took_event ~(config : Workspace.config) ~not_before
     (envelope : Patchbay_signal.trigger_envelope) =
   let base_path = config.base_path in
@@ -1394,37 +1389,10 @@ let took_event ~(config : Workspace.config) ~not_before
     false
   in
   let read keeper_name =
-    let queued =
-      match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
-      | Error detail -> unread ~keeper_name ~what:"queue" detail
-      | Ok queue ->
-          List.exists
-            (fun (stimulus : Keeper_event_queue.stimulus) ->
-              match Keeper_event_queue.patchbay_event stimulus with
-              | Some event -> String.equal event.pe_event_id envelope.event_id
-              | None -> false)
-            (Keeper_event_queue.to_list queue)
-    in
-    let forked () =
-      Lane_webhook_ingress_store.is_event_id envelope.event_id &&
-      match Eio_guard.run_in_systhread ~label:"patchbay-fork-receipt" (fun () ->
-          Keeper_fork_workspace.panel_claimed ~base_path ~keeper:keeper_name
-            ~event:envelope.event_id) with
-      | Ok held -> held
-      | Error detail -> unread ~keeper_name ~what:"fork" detail
-    in
-    queued || forked ()
-    ||
-    match
-      Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result
-        ~not_before ~base_path ~keeper_name ~post_id:row.post_id
-        ~stimulus_kind:(Keeper_reaction_ledger.stimulus_kind_of_event_queue row)
-    with
+    match Keeper_registry_event_queue.prior_delivery_result
+        ~not_before ~base_path keeper_name row with
     | Ok seen -> seen
-    | Error error ->
-        unread ~keeper_name ~what:"turn record"
-          (Keeper_reaction_ledger.strict_delivery_evidence_error_to_string
-             error)
+    | Error detail -> unread ~keeper_name ~what:"delivery" detail
   in
   let answers : (string, bool) Hashtbl.t = Hashtbl.create 4 in
   fun keeper_name ->

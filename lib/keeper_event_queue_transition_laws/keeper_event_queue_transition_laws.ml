@@ -800,3 +800,29 @@ module BoardDelivery =
   | Retained.Disagrees -> Refuse
   | Retained.Incomplete -> Unavailable
  end
+
+module Admission =
+ struct
+  (** val available :
+      ('a1 option, 'a2) result -> (unit -> (bool, 'a2) result) -> ('a1
+      option, 'a2) result **)
+
+  let available queue earlier =
+    match queue with
+    | Ok value ->
+      (match value with
+       | Some write ->
+         (match earlier () with
+          | Ok held0 -> Ok (if held0 then None else Some write)
+          | Error reason -> Error reason)
+       | None -> Ok None)
+    | Error reason -> Error reason
+
+  (** val held : ('a1 option, 'a2) result -> (bool, 'a2) result **)
+
+  let held = function
+  | Ok value -> (match value with
+                 | Some _ -> Ok false
+                 | None -> Ok true)
+  | Error reason -> Error reason
+ end

@@ -2556,7 +2556,7 @@ let test_unread_patches_keep_the_tick_with_the_scheduler () =
    that opens a turn, so it is busy by then, and its standing alone would
    hand the event to the other member. The group hands it to the member that
    has it: one row, in one queue. *)
-let test_an_event_routed_again_reaches_the_member_that_took_it () =
+let test_group_replay stage () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let groups_dir = Filename.concat config_root "groups" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -2608,10 +2608,43 @@ let test_an_event_routed_again_reaches_the_member_that_took_it () =
         (match Patchbay_runtime.keeper_status ~base_path first with
         | Patchbay_engine.Member_busy -> true
         | Patchbay_engine.Member_idle | Patchbay_engine.Member_stopped -> false);
-      route ();
-      Alcotest.(check (list string))
-        "routed again, the event adds no row to the other member" [ first ]
-        (holders ()))
+      let other = List.find (fun name -> not (String.equal name first)) members in
+      let replay () =
+        Patchbay_runtime.emit_kept ~config ~now:(t0 +. 86400.) ~happened_at:t0 event
+      in
+      let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
+      let module Queue = Keeper_event_queue_persistence in
+      let module State = Keeper_event_queue_state in
+      let state () = ok (Queue.load_state_result ~base_path ~keeper_name:first) in
+      let restart () =
+        Masc.Keeper_registry.For_testing.clear ();
+        register_running ~config other
+      in
+      let no_second () =
+        Alcotest.(check int) "no second member takes the same event" 0
+          (List.length (queued_events ~config other))
+      in
+      (match stage with
+       | `Queued -> ()
+       | `Outbox | `Ledger ->
+         let selection = List.hd (State.pending_selections (state ())) in
+         ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path
+           ~keeper_name:first ~applied_at:(t0 +. 3.) ~selection ()));
+         restart ();
+         Alcotest.(check int) "no pending row after the turn" 0 (List.length (holders ()));
+         let outbox = State.transition_outbox (state ()) in
+         Alcotest.(check int) "receipt awaits ledger publication" 1 (List.length outbox);
+         if stage = `Ledger then (
+           let expected_transition_id = (List.hd outbox).receipt.transition_id in
+           ok (Masc.Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+             ~base_path ~keeper_name:first ~expected_transition_id);
+           Alcotest.(check int) "the ledger now owns the receipt" 0
+             (List.length (State.transition_outbox (state ())))));
+      Alcotest.(check bool) "a readable receipt settles the pass" true
+        (Result.is_ok (replay ()));
+      no_second ();
+      Alcotest.(check (list string)) "the original queue membership is unchanged"
+        (match stage with `Outbox | `Ledger -> [] | `Queued -> [first]) (holders ()))
 
 (* A queue storage failure keeps the Task outbox row so the next recovery pass
    delivers it once the store is readable again. A single Keeper's shutdown
@@ -2853,7 +2886,11 @@ let () =
             test_unread_patches_keep_the_tick_with_the_scheduler
         ; Alcotest.test_case
             "an event routed again reaches the member that took it" `Quick
-            test_an_event_routed_again_reaches_the_member_that_took_it
+            (test_group_replay `Queued)
+        ; Alcotest.test_case "an unpublished receipt holds the group member after restart"
+            `Quick (test_group_replay `Outbox)
+        ; Alcotest.test_case "a published receipt holds the member across a day boundary"
+            `Quick (test_group_replay `Ledger)
         ; Alcotest.test_case
             "a queue storage failure keeps the Task outbox row until recovered"
             `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row

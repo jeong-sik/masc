@@ -764,6 +764,15 @@ val enqueue_stimulus_if_absent_result :
     unconfirmed write through the same strict snapshot and publication path.
     A new scheduled entry also needs a fresh occurrence at this owner. *)
 
+val unique_delivery_seen_result :
+  already_delivered:(unit -> (bool, string) result) ->
+  base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+  (bool, string) result
+(** Observe the same pending, outbox and earlier evidence used by
+    {!enqueue_or_claim_once_result}, without claiming or inserting.
+    [already_delivered] runs under the owner lock only for an absent
+    source. A negative result grants no permission to insert later. *)
+
 val enqueue_or_claim_once_result :
   already_delivered:(unit -> (bool, string) result) ->
   claim:(unit -> ('a option, string) result) ->

@@ -440,24 +440,26 @@ class InstallerAndCliTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.installer.install_radio(self._base_args(root, empty_data, dry_run=True))
 
-            # Relative MASC_CONFIG_DIR resolves against base_path (not CWD) and --dry-run validates existing config_dir
-            with patch.dict(os.environ, {"MASC_CONFIG_DIR": "rel-cfg"}):
-                dry_rel = self.installer.install_radio(self._base_args(root, data_dir, dry_run=True))
-                self.assertEqual(
-                    Path(dry_rel["declaration_path"]),
-                    root.resolve() / "rel-cfg" / "lane-addons" / "radio.toml",
-                )
-                # Group/world-writable permissions on existing config_dir fail even under --dry-run
-                bad_cfg = root / "rel-cfg"
-                bad_cfg.mkdir(mode=0o700)
-                os.chmod(bad_cfg, 0o775)
-                with self.assertRaisesRegex(ValueError, "owner-controlled"):
-                    self.installer.install_radio(self._base_args(root, data_dir, dry_run=True))
-                bad_cfg.rmdir()
-                bad_cfg.symlink_to(Path(tmp))
-                with self.assertRaisesRegex(ValueError, "symlink"):
-                    self.installer.install_radio(self._base_args(root, data_dir, dry_run=True))
-                bad_cfg.unlink()
+            # --config-dir names the declaration directory and --dry-run validates an existing config_dir
+            other_cfg = root / "other-cfg"
+            dry_other = self.installer.install_radio(
+                self._base_args(root, data_dir, dry_run=True, config_dir=other_cfg))
+            self.assertEqual(
+                Path(dry_other["declaration_path"]),
+                other_cfg.resolve() / "lane-addons" / "radio.toml",
+            )
+            # Group/world-writable permissions on existing config_dir fail even under --dry-run
+            other_cfg.mkdir(mode=0o700)
+            os.chmod(other_cfg, 0o775)
+            with self.assertRaisesRegex(ValueError, "owner-controlled"):
+                self.installer.install_radio(
+                    self._base_args(root, data_dir, dry_run=True, config_dir=other_cfg))
+            other_cfg.rmdir()
+            other_cfg.symlink_to(Path(tmp))
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                self.installer.install_radio(
+                    self._base_args(root, data_dir, dry_run=True, config_dir=other_cfg))
+            other_cfg.unlink()
 
             # World-readable key file rejected
             key_file = data_dir / "el.key"

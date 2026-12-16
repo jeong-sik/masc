@@ -324,9 +324,6 @@ bootstrap_base_path_config() {
     local local_masc_dir="$base_path/.masc"
     local local_config_dir="$local_masc_dir/config"
 
-    if [ -n "${MASC_CONFIG_DIR:-}" ]; then
-        return 0
-    fi
     if [ -d "$local_config_dir" ]; then
         return 0
     fi
@@ -449,40 +446,11 @@ restore_env_override() {
 
 REPO_ENV_ROOT="$(resolve_repo_env_root)"
 
-repo_local_config_dir_match() {
-    local candidate="${1:-}"
-    candidate="${candidate%/}"
-    [ -n "$candidate" ] || return 1
-    [ "$candidate" = "$REPO_ENV_ROOT/config" ] || [ "$candidate" = "$SCRIPT_DIR/config" ]
-}
-
-clear_repo_local_config_for_explicit_base_path() {
-    local resolved_base_path="$1"
-    local resolved_repo_env_root="$REPO_ENV_ROOT"
-    local resolved_script_dir="$SCRIPT_DIR"
-
-    if [ -d "$resolved_repo_env_root" ]; then
-        resolved_repo_env_root="$(cd "$resolved_repo_env_root" && pwd -P)"
-    fi
-    if [ -d "$resolved_script_dir" ]; then
-        resolved_script_dir="$(cd "$resolved_script_dir" && pwd -P)"
-    fi
-    if [ "$resolved_base_path" = "$resolved_repo_env_root" ] || [ "$resolved_base_path" = "$resolved_script_dir" ]; then
-        return 0
-    fi
-
-    if repo_local_config_dir_match "${MASC_CONFIG_DIR:-}"; then
-        echo "[startup] Ignoring repo-local MASC_CONFIG_DIR=${MASC_CONFIG_DIR%/} because --base-path was supplied; defaulting to $resolved_base_path/.masc/config" >&2
-        unset MASC_CONFIG_DIR
-    fi
-}
-
 # Caller-provided env must win over repo-local .env/.env.local files.
 for env_name in \
     MASC_KEEPER_AUTONOMOUS_ENABLED \
     MASC_PORT \
-    MASC_HOST \
-    MASC_CONFIG_DIR
+    MASC_HOST
 do
     preserve_env_override "$env_name"
 done
@@ -499,8 +467,7 @@ fi
 for env_name in \
     MASC_KEEPER_AUTONOMOUS_ENABLED \
     MASC_PORT \
-    MASC_HOST \
-    MASC_CONFIG_DIR
+    MASC_HOST
 do
     restore_env_override "$env_name"
 done
@@ -724,12 +691,8 @@ if [ "$HTTP_MODE" = "true" ] && [ -n "$MASC_EIO_EXE" ] \
 fi
 
 RESOLVED_BASE_PATH="$(resolve_base_path "$BASE_PATH")"
-clear_repo_local_config_for_explicit_base_path "$RESOLVED_BASE_PATH"
 ask_config_bootstrap "$RESOLVED_BASE_PATH/.masc/config"
 bootstrap_base_path_config "$RESOLVED_BASE_PATH"
-if [ -z "${MASC_CONFIG_DIR:-}" ]; then
-    export MASC_CONFIG_DIR="$RESOLVED_BASE_PATH/.masc/config"
-fi
 # Wait for port to become available.
 # Default behavior is fail-fast on conflict to prevent duplicate server startup.
 # To preserve legacy behavior, set MASC_ALLOW_PORT_REUSE=1.

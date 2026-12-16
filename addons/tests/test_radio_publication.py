@@ -31,7 +31,7 @@ class PublishTests(unittest.TestCase):
         shutil.copytree(ROOT / "addons/radio", self.repo / "addons/radio",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "addons/protocol.py", self.repo / "addons/protocol.py")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "MASC_CONFIG_DIR"}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         # Create a hermetic fixture. Developer Git templates can install hooks
         # that open external tools, or require a ticket in every test commit.
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")

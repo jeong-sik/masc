@@ -41,7 +41,7 @@ class InstallCase(unittest.TestCase):
         self.workspace = self.base / ".masc"
         self.config = self.workspace / "config"
         self.config.mkdir(parents=True)
-        self.env = {key: value for key, value in os.environ.items() if key != "MASC_CONFIG_DIR"}
+        self.env = dict(os.environ)
 
     def keeper(self, name: str) -> None:
         (self.config / "keepers").mkdir(exist_ok=True)

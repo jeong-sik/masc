@@ -88,14 +88,6 @@ derive_port_for_path() {
   echo $((9100 + (checksum % 900)))
 }
 
-set_default_env() {
-  local name="$1"
-  local value="$2"
-  if [ -z "${!name:-}" ]; then
-    export "$name=$value"
-  fi
-}
-
 source_commit() {
   git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null
 }
@@ -260,9 +252,6 @@ bootstrap_local_config() {
   local local_config_dir="$local_masc_dir/config"
   local item=""
   local name=""
-  if [ "${MASC_CONFIG_DIR+x}" = "x" ]; then
-    return 0
-  fi
   if [ -d "$local_config_dir" ]; then
     return 0
   fi
@@ -502,7 +491,7 @@ fi
 
 bootstrap_local_config "$TARGET_DIR"
 
-LOCAL_CONFIG_DIR="${MASC_CONFIG_DIR:-$TARGET_DIR/.masc/config}"
+LOCAL_CONFIG_DIR="$TARGET_DIR/.masc/config"
 SOURCE_COMMIT="$(source_commit)" || {
   echo "Failed to resolve source commit for $REPO_ROOT" >&2
   exit 1
@@ -547,12 +536,10 @@ if lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
   exit 1
 fi
 
-set_default_env MASC_CONFIG_DIR "$LOCAL_CONFIG_DIR"
-
 echo "Starting MASC MCP local-dev server..." >&2
 echo "  Target dir: $TARGET_DIR" >&2
 echo "  Data root: $TARGET_DIR/.masc" >&2
-echo "  Config root: ${MASC_CONFIG_DIR}" >&2
+echo "  Config root: $LOCAL_CONFIG_DIR" >&2
 echo "  Host: $HOST" >&2
 echo "  Port: $PORT" >&2
 echo "  Dashboard build: $(if [ "$BUILD_DASHBOARD" = "1" ]; then echo enabled; else echo skipped; fi)" >&2

@@ -106,7 +106,7 @@ class DiagnosticsTest(unittest.TestCase):
 
         rev_a = make_companion("a" * 64)
         rev_b = make_companion("b" * 64)
-        env = {k: v for k, v in os.environ.items() if k != "MASC_CONFIG_DIR"}
+        env = dict(os.environ)
 
         def run_installer(*extra):
             return subprocess.run(

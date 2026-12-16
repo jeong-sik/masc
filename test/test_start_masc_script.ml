@@ -55,7 +55,6 @@ let scrubbed_env_names =
       "MASC_KEEPER_AUTONOMOUS_ENABLED";
       "MASC_PORT";
       "MASC_HOST";
-      "MASC_CONFIG_DIR";
     ]
 
 let env_array overrides =
@@ -143,7 +142,6 @@ capture="${FAKE_CAPTURE_FILE:?}"
 {
   printf 'FAKE_EXE_MARKER=%s\n' '%s'
   printf 'PWD=%%s\n' "$(pwd)"
-  printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
   printf 'MASC_KEEPER_AUTONOMOUS_ENABLED=%%s\n' "${MASC_KEEPER_AUTONOMOUS_ENABLED:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
@@ -335,7 +333,6 @@ printf '%s\n' "$@" > "$CAPTURE"
 ''')
     env = {
         "PATH": str(commands) + os.pathsep + os.defpath,
-        "MASC_CONFIG_DIR": str(config),
         "MASC_HOST": "127.0.0.1",
         "MASC_SKIP_DASHBOARD_BUILD": "1",
         "CAPTURE": str(capture),
@@ -396,7 +393,6 @@ let test_explicit_env_overrides_repo_env_files () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("MASC_KEEPER_AUTONOMOUS_ENABLED", "1");
-              ("MASC_CONFIG_DIR", Filename.concat dir "config");
             ]
           [ "--http"; "--port"; "9955"; "--base-path"; dir ]
       in
@@ -408,11 +404,9 @@ let test_explicit_env_overrides_repo_env_files () =
         (String_util.contains_substring captured "MASC_KEEPER_AUTONOMOUS_ENABLED=1");
       check bool "base path passed as the flag" true
         (String_util.contains_substring captured
-           ("--base-path=" ^ canonical_path dir));
-      check bool "explicit config dir preserved" true
-        (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ Filename.concat dir "config")))
+           ("--base-path=" ^ canonical_path dir)))
 
-let test_config_dir_defaults_to_base_path_config_and_preserves_override () =
+let test_config_dir_defaults_to_base_path_config () =
   with_temp_dir "start-masc-script" (fun dir ->
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
@@ -431,38 +425,16 @@ let test_config_dir_defaults_to_base_path_config_and_preserves_override () =
             [
               ("FAKE_CAPTURE_FILE", capture_default);
               ("HOME", ignored_dir);
-              ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9956"; "--base-path"; dir ]
       in
       if code_default <> 0 then
         failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
           code_default stdout_default stderr_default;
-      let captured_default = read_file capture_default in
-      check bool "config dir defaults to base path config" true
-        (String_util.contains_substring captured_default
-           ("MASC_CONFIG_DIR=" ^ bootstrapped_config));
       check bool "base path config bootstrapped" true
-        (Sys.file_exists (Filename.concat bootstrapped_config "runtime.toml"));
-      let capture_override = Filename.concat dir "captured-override.txt" in
-      let code_override, stdout_override, stderr_override =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture_override);
-              ("MASC_CONFIG_DIR", Filename.concat dir "custom-config");
-            ]
-          [ "--http"; "--port"; "9957"; "--base-path"; dir ]
-      in
-      if code_override <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
-          code_override stdout_override stderr_override;
-      let captured_override = read_file capture_override in
-      check bool "config dir override preserved" true
-        (String_util.contains_substring captured_override
-           ("MASC_CONFIG_DIR=" ^ Filename.concat dir "custom-config")))
+        (Sys.file_exists (Filename.concat bootstrapped_config "runtime.toml")))
 
-let test_bootstraps_base_path_config_from_repo_when_unset () =
+let test_bootstraps_base_path_config_from_repo () =
   with_temp_dir "start-masc-script" (fun dir ->
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
@@ -478,17 +450,12 @@ let test_bootstraps_base_path_config_from_repo_when_unset () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("HOME", Filename.concat dir "empty-home");
-              ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9959"; "--base-path"; dir ]
       in
       if code <> 0 then
         failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
           code stdout stderr;
-      let captured = read_file capture in
-      check bool "defaults to base path config" true
-        (String_util.contains_substring captured
-           ("MASC_CONFIG_DIR=" ^ bootstrapped_config));
       check bool "repo config copied to base path config" true
         (Sys.file_exists (Filename.concat bootstrapped_config "runtime.toml")))
 
@@ -508,7 +475,6 @@ let test_default_base_path_requires_explicit_base_path () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("HOME", home_dir);
-              ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9969" ]
       in
@@ -582,73 +548,6 @@ let test_explicit_base_path_execs_from_base_path () =
       let expected_root = canonical_path parent in
       check bool "exec cwd matches explicit base path" true
         (String_util.contains_substring captured ("PWD=" ^ expected_root)))
-
-let test_explicit_base_path_ignores_config_from_zshenv () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let parent = Filename.concat dir "parent-root" in
-      let repo = Filename.concat parent "workspace/yousleepwhen/masc" in
-      let home_dir = Filename.concat dir "home" in
-      mkdir_p repo;
-      mkdir_p home_dir;
-      ignore (make_config_root repo);
-      write_file (Filename.concat home_dir ".zshenv")
-        (Printf.sprintf
-           "export MASC_CONFIG_DIR=%s\n"
-           (Filename.concat repo "config"));
-      let script = Filename.concat repo "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe repo;
-      let capture = Filename.concat dir "captured-explicit-base-config.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:repo script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("HOME", home_dir);
-            ]
-          [ "--http"; "--port"; "9967"; "--base-path"; parent ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      let captured = read_file capture in
-      let expected_parent = canonical_path parent in
-      check bool "explicit base path resets config root to base path" true
-        (String_util.contains_substring captured
-           ("MASC_CONFIG_DIR=" ^ Filename.concat expected_parent ".masc/config"));
-      check bool "zshenv config was not imported" false
-        (String_util.contains_substring stderr "Ignoring repo-local MASC_CONFIG_DIR"))
-
-let test_explicit_base_path_ignores_repo_local_config_from_parent_env () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let parent = Filename.concat dir "parent-root" in
-      let repo = Filename.concat parent "workspace/yousleepwhen/masc" in
-      mkdir_p repo;
-      ignore (make_config_root repo);
-      let script = Filename.concat repo "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe repo;
-      let capture = Filename.concat dir "captured-explicit-parent-env.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:repo script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_CONFIG_DIR", Filename.concat repo "config");
-            ]
-          [ "--http"; "--port"; "9968"; "--base-path"; parent ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      let captured = read_file capture in
-      let expected_parent = canonical_path parent in
-      check bool "parent env repo-local config ignored under external base path"
-        true
-        (String_util.contains_substring captured
-           ("MASC_CONFIG_DIR=" ^ Filename.concat expected_parent ".masc/config"));
-      check bool "parent env repo-local config ignore is logged" true
-        (String_util.contains_substring stderr "Ignoring repo-local MASC_CONFIG_DIR"))
 
 let test_stale_dune_artifacts_are_cleaned_and_retried () =
   with_temp_dir "start-masc-script-stale-dune" (fun dir ->
@@ -957,24 +856,14 @@ let () =
             test_http_terminal_selects_explicit_server;
           test_case "explicit env overrides repo env files" `Quick
             test_explicit_env_overrides_repo_env_files;
-          test_case
-            "config dir defaults to base path config and preserves override"
-            `Quick
-            test_config_dir_defaults_to_base_path_config_and_preserves_override;
-          test_case "bootstraps base path config from repo when unset" `Quick
-            test_bootstraps_base_path_config_from_repo_when_unset;
+          test_case "config dir defaults to base path config" `Quick
+            test_config_dir_defaults_to_base_path_config;
+          test_case "bootstraps base path config from repo" `Quick
+            test_bootstraps_base_path_config_from_repo;
           test_case "default base path requires explicit base path" `Quick
             test_default_base_path_requires_explicit_base_path;
           test_case "explicit base path execs from base path" `Quick
             test_explicit_base_path_execs_from_base_path;
-          test_case
-            "explicit base path ignores config from zshenv"
-            `Quick
-            test_explicit_base_path_ignores_config_from_zshenv;
-          test_case
-            "explicit base path ignores repo-local config from parent env"
-            `Quick
-            test_explicit_base_path_ignores_repo_local_config_from_parent_env;
           test_case "stale Dune artifacts are cleaned and retried" `Quick
             test_stale_dune_artifacts_are_cleaned_and_retried;
           test_case "Dune cache temp errors retry with cache disabled" `Quick

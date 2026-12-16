@@ -73,15 +73,8 @@ def publish(root, files):
     return target / "lane.toml"
 
 
-def lane_addons_directory(base_path, workspace):
-    base = base_path.expanduser().resolve()
-    raw_config_dir = os.environ.get("MASC_CONFIG_DIR", "").strip()
-    if raw_config_dir:
-        candidate = Path(raw_config_dir).expanduser()
-        config_root = candidate if candidate.is_absolute() else (base / candidate)
-    else:
-        config_root = workspace / "config"
-    return config_root / "lane-addons"
+def lane_addons_directory(workspace):
+    return workspace / "config" / "lane-addons"
 
 
 def default_declaration_text(manifest):
@@ -231,7 +224,7 @@ def main():
     if not workspace.is_dir():
         parser.error(f"No MASC workspace at {workspace}")
     try:
-        directory = lane_addons_directory(args.base_path, workspace)
+        directory = lane_addons_directory(workspace)
         if args.update_existing:
             existing = find_existing_declaration(directory)
             if existing is None:

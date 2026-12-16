@@ -61,13 +61,12 @@ opam install ./masc.opam --deps-only --locked --with-test
 
 scripts/dune-local.sh build @default      # build
 mkdir -p "$HOME/masc-dev"
-env -u MASC_CONFIG_DIR scripts/run-local.sh --target-dir "$HOME/masc-dev" --port 9234
+scripts/run-local.sh --target-dir "$HOME/masc-dev" --port 9234
 ```
 
-Use an unused port in the launch command; `9234` is an example. The local launcher
-clears an inherited `MASC_CONFIG_DIR` for this command so config resolves under
-the separate target directory. It does not seed checked-in Keeper manifests by
-default; existing configuration in the target directory still applies. Browser access additionally needs the
+Use an unused port in the launch command; `9234` is an example. Config resolves
+under the target directory's `.masc/config`. The local launcher does not seed
+checked-in Keeper manifests by default; existing configuration in the target directory still applies. Browser access additionally needs the
 dashboard build described in README.
 
 `scripts/dune-local.sh` wraps Dune for a machine where several agents build at

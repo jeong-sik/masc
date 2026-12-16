@@ -28,36 +28,47 @@ class Trace:
     ran_before_next: int
 
 
-def read_traces(paths: list[str]) -> Iterator[Trace]:
-    """The keys of every replayed segment whose witness is equal; the rest are named on stderr."""
-    segments: dict[tuple[str, str], list[dict]] = {}
-    witnessed: set[tuple[str, str]] = set()
+def witnessed_keys(paths: list[str]) -> Iterator[dict]:
+    """Each append ends in a witness for just that replay's preceding keys."""
+    def omitted(segment: tuple[str, str], count: int) -> None:
+        print(f'left out {segment[0]} -> {segment[1]}: {count} keys without an equal witness',
+              file=sys.stderr)
+
     for path in paths:
+        pending: dict[tuple[str, str], list[dict]] = {}
         with open(path) as lines:
             for line in lines:
                 r = json.loads(line)
                 segment = (r['from'], r['to'])
                 if r['kind'] == 'key':
-                    segments.setdefault(segment, []).append(r)
-                elif r['bytes_equal']:
-                    witnessed.add(segment)
-    for segment, keys in segments.items():
-        if segment not in witnessed:
-            print(f'left out {segment[0]} -> {segment[1]}: {len(keys)} keys without an equal witness',
-                  file=sys.stderr)
+                    pending.setdefault(segment, []).append(r)
+                elif r['kind'] == 'witness':
+                    keys = pending.pop(segment, [])
+                    count = r['keys']
+                    # A previous replay may have been interrupted before
+                    # writing its witness, leaving extra keys in the file.
+                    if r['bytes_equal'] and 0 < count <= len(keys):
+                        yield from keys[-count:]
+                        keys = keys[:-count]
+                    if keys:
+                        omitted(segment, len(keys))
+        for segment, keys in pending.items():
+            omitted(segment, len(keys))
+
+
+def read_traces(paths: list[str]) -> Iterator[Trace]:
+    for r in witnessed_keys(paths):
+        if r['exited'] is not None:
             continue
-        for r in keys:
-            if r['exited'] is not None:
-                continue
-            changes: dict[int, int] = {i: screen for i, screen in r['changes']}
-            asked = {i for a, b in r['asked'] for i in range(a, b + 1)}
-            screens: list[int] = []
-            for i in range(r['runs']):
-                screens.append(changes.get(i, screens[-1] if screens else r['digest0']))
-            yield Trace(
-                before=r['digest0'], screens=tuple(screens),
-                asked=tuple(i in asked for i in range(r['runs'])),
-                chunk=r['chunk'], ran_before_next=r['ran_before_next'])
+        changes: dict[int, int] = {i: screen for i, screen in r['changes']}
+        asked = {i for a, b in r['asked'] for i in range(a, b + 1)}
+        screens: list[int] = []
+        for i in range(r['runs']):
+            screens.append(changes.get(i, screens[-1] if screens else r['digest0']))
+        yield Trace(
+            before=r['digest0'], screens=tuple(screens),
+            asked=tuple(i in asked for i in range(r['runs'])),
+            chunk=r['chunk'], ran_before_next=r['ran_before_next'])
 
 
 def readings_to_rest(t: Trace) -> int | None:

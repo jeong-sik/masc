@@ -769,7 +769,8 @@ let advance_watching st ~budget ~stops =
     instructions := !instructions + report.Dos_machine.instructions;
     cycles := !cycles + report.Dos_machine.elapsed_cycles;
     let asked = Dos_machine.input_requests m > asked_before in
-    settled := stops ~asked ~screen:(Dos_machine.screen_digest m)
+    let complete = report.Dos_machine.machine_steps = settle_chunk in
+    settled := stops ~asked ~complete ~screen:(Dos_machine.screen_digest m)
   done;
   { steps_run = !ran
   ; instructions_run = !instructions
@@ -787,19 +788,21 @@ let advance st ~budget ~stop =
   | Budget_spent -> advance_blind st ~budget
   | Next_key ->
     let previous = ref (Dos_machine.screen_digest st.m) in
-    advance_watching st ~budget ~stops:(fun ~asked ~screen ->
+    advance_watching st ~budget ~stops:(fun ~asked ~complete:_ ~screen ->
       let same = screen = !previous in
       previous := screen;
       asked && same)
   | At_rest ->
     let shown = ref [ Dos_machine.screen_digest st.m ] in
     let quiet = ref 0 in
-    advance_watching st ~budget ~stops:(fun ~asked ~screen ->
+    advance_watching st ~budget ~stops:(fun ~asked ~complete ~screen ->
       if not (List.mem screen !shown) then begin
         shown := screen :: !shown;
         quiet := 0
       end
-      else if asked then incr quiet;
+      (* A short tail spends the remaining budget without earning a
+         full reading toward rest. *)
+      else if complete && asked then incr quiet;
       !quiet >= rest_readings)
 ;;
 

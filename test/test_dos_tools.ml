@@ -1734,6 +1734,15 @@ let test_attached_input_can_run_past_a_settling_observation () =
         (member "settled" ordinary = Some (`Bool true));
       check bool "and waits through the still screen for the delayed prompt" true
         (contains "N" (screen ordinary));
+      let minimum = Dos_lane.rest_readings * Dos_lane.settle_chunk in
+      let step n = call "masc_dos_step" ["steps", `Int n] in
+      let short = step (minimum - 1) in
+      check int "the partial reading still spends its steps" (minimum - 1)
+        (number "steps_run" short);
+      check bool "a short final reading cannot settle the screen" true
+        (member "settled" short = Some (`Bool false));
+      check bool "eight full readings settle the same screen" true
+        (member "settled" (step minimum) = Some (`Bool true));
       ignore (load ());
       let sequence = call "masc_dos_press" ["keys", `List [`String "a"; `String "b"]] in
       check int "both keys of a sequence land" 2 (number "keys_pressed" sequence);

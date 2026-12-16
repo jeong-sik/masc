@@ -2200,7 +2200,7 @@ exclude_actor = false
         | Patchbay_engine.Wake_keeper _
         | Patchbay_engine.Withheld_from_keeper _
         | Patchbay_engine.Withheld_goal_links_unread _
-        | Patchbay_engine.Withheld_no_member _
+        | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
         | Patchbay_engine.Withheld_loop _
         | Patchbay_engine.Withheld_quorum_short _
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
@@ -3027,7 +3027,7 @@ let test_first_class_modules_parse_and_route () =
         | Patchbay_engine.Wake_keeper _
         | Patchbay_engine.Withheld_from_keeper _
         | Patchbay_engine.Withheld_goal_links_unread _
-        | Patchbay_engine.Withheld_no_member _
+        | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
         | Patchbay_engine.Withheld_loop _
         | Patchbay_engine.Withheld_quorum_short _
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
@@ -3131,7 +3131,7 @@ exclude_actor = false
             Some (keeper_name, cable_id, envelope.event_id)
         | Patchbay_engine.Withheld_from_keeper _
         | Patchbay_engine.Withheld_goal_links_unread _
-        | Patchbay_engine.Withheld_no_member _
+        | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
         | Patchbay_engine.Withheld_loop _
         | Patchbay_engine.Withheld_quorum_short _
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _

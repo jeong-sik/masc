@@ -14,6 +14,10 @@ let app x =
     | a :: l1 -> a :: (app0 l1 m)
   in app0 x
 
+module Nat =
+ struct
+ end
+
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
 
 let flat_map f =
@@ -29,6 +33,18 @@ let filter f =
   | [] -> []
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
+
+(** val firstn : int -> 'a1 list -> 'a1 list **)
+
+let firstn n =
+  let rec firstn0 n0 l =
+    (fun z s n -> if n <= 0 then z () else s (n - 1))
+      (fun _ -> [])
+      (fun n1 -> match l with
+                 | [] -> []
+                 | a :: l0 -> a :: (firstn0 n1 l0))
+      n0
+  in firstn0 n
 
 type owner_kind =
 | OK_Keeper
@@ -384,4 +400,46 @@ module Recipients =
   let targets can_receive continues0 enough xs =
     let ys = eligible can_receive continues0 xs in
     if enough ys then ys else []
+
+  type receipt =
+  | Receipt_found
+  | Receipt_absent
+  | Receipt_unread
+
+  (** val survey : ('a1 -> receipt) -> 'a1 list -> 'a1 list * bool **)
+
+  let survey lookup =
+    let rec survey0 = function
+    | [] -> ([], false)
+    | x :: rest ->
+      let fact = lookup x in
+      let (owners, gap) = survey0 rest in
+      (match fact with
+       | Receipt_found -> ((x :: owners), gap)
+       | Receipt_absent -> (owners, gap)
+       | Receipt_unread -> (owners, true))
+    in survey0
+
+  (** val remaining :
+      ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let remaining equal owners ranked =
+    filter (fun k -> negb (mem equal k owners)) ranked
+
+  (** val assign :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> (unit ->
+      'a1 list) -> 'a1 list option **)
+
+  let assign equal lookup required names rank =
+    let (owners, gap) = survey lookup names in
+    if (<=) required (Stdlib.List.length owners)
+    then Some (firstn required owners)
+    else if gap
+         then None
+         else Some
+                (app owners
+                  (firstn
+                    ((fun a b -> if a <= b then 0 else a - b) required
+                      (Stdlib.List.length owners))
+                    (remaining equal owners (rank ()))))
  end

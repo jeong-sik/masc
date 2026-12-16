@@ -267,7 +267,7 @@ let rung_by producer =
           | None -> Alcotest.failf "unknown cable %s" cable_id)
       | Patchbay_engine.Withheld_from_keeper _
       | Patchbay_engine.Withheld_goal_links_unread _
-      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
       | Patchbay_engine.Withheld_loop _
       | Patchbay_engine.Withheld_quorum_short _
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
@@ -493,7 +493,7 @@ let routed_through (doc : Patchbay_toml.patch_doc) producer =
           Printf.sprintf "withheld %s at %s" cable_id
             (FC.in_jack_to_string ends.to_end)
       | Patchbay_engine.Withheld_from_keeper _
-      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
       | Patchbay_engine.Withheld_loop _
       | Patchbay_engine.Withheld_quorum_short _
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _

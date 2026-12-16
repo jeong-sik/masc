@@ -201,3 +201,9 @@ Print Assumptions Admission.fresh_iff.
 Print Assumptions Admission.held_iff.
 Print Assumptions Admission.missing_iff.
 Print Assumptions Admission.unread_iff.
+Print Assumptions Composition.PatchDelivery.observed.
+Print Assumptions Composition.PatchDelivery.members.
+Print Assumptions Composition.PatchDelivery.retry_iff.
+Print Assumptions Composition.PatchDelivery.retained.
+Print Assumptions Composition.PatchDelivery.seats.
+Print Assumptions Composition.PatchDelivery.restart.

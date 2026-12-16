@@ -3,9 +3,15 @@ val negb : bool -> bool
 
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
+module Nat :
+ sig
+ end
+
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val firstn : int -> 'a1 list -> 'a1 list
 
 type owner_kind =
 | OK_Keeper
@@ -105,4 +111,17 @@ module Recipients :
   val targets :
     ('a1 -> bool) -> ('a1 -> bool) -> ('a1 list -> bool) -> 'a1 list -> 'a1
     list
+
+  type receipt =
+  | Receipt_found
+  | Receipt_absent
+  | Receipt_unread
+
+  val survey : ('a1 -> receipt) -> 'a1 list -> 'a1 list * bool
+
+  val remaining : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list
+
+  val assign :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> (unit ->
+    'a1 list) -> 'a1 list option
  end

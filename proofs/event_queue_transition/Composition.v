@@ -533,3 +533,125 @@ Proof.
   simpl in Cases. intuition congruence.
 Qed.
 End BoardWalk.
+
+(** [dispatch_one] or a quorum, on one fixed eligible roster. The
+    queue and older evidence belong to the same event and recipient.
+    There is no lock across the group. Each intake must recheck that
+    particular recipient before inserting or committing a fork. *)
+From Coq Require Import Permutation.
+From MascPatchbayLoop Require PatchbayLoopLaws.
+Module PatchDelivery.
+Module L := PatchbayLoopLaws.Recipients.
+Module U := Q.Admission.
+Import Q.Handoff.
+
+Section Members.
+Context {K I E : Type}.
+Variable equal : K -> K -> bool.
+Hypothesis identity : forall x y, equal x y = true <-> x = y.
+Variable queue : K -> outcome (option I) E.
+Variable earlier : K -> unit -> outcome bool E.
+
+Definition prior k :=
+  match U.held (U.available (queue k) (earlier k)) with
+  | Stored true => L.Receipt_found
+  | Stored false => L.Receipt_absent
+  | Failed _ => L.Receipt_unread
+  end.
+
+Definition known k :=
+  queue k = Stored None \/
+  exists w, queue k = Stored (Some w) /\ earlier k tt = Stored true.
+
+Definition missing k :=
+  exists w, queue k = Stored (Some w) /\ earlier k tt = Stored false.
+
+Definition uncertain k :=
+  exists e, queue k = Failed e \/
+    exists w, queue k = Stored (Some w) /\ earlier k tt = Failed e.
+
+Theorem observed k :
+  (prior k = L.Receipt_found <-> known k) /\
+  (prior k = L.Receipt_absent <-> missing k) /\
+  (prior k = L.Receipt_unread <-> uncertain k).
+Proof.
+  unfold prior, known, missing, uncertain.
+  rewrite <- U.held_iff, <- U.missing_iff. setoid_rewrite <- U.unread_iff.
+  destruct (U.held (U.available (queue k) (earlier k))) as [[|]|e];
+    repeat split; try discriminate; try reflexivity;
+    try (intros [x H]; discriminate); try (exists e; reflexivity).
+Qed.
+
+Definition holders names := fst (L.survey prior names).
+
+Theorem members names k :
+  In k (holders names) <-> In k names /\ known k.
+Proof. unfold holders. rewrite L.held_iff, (proj1 (observed k)). reflexivity. Qed.
+
+Theorem retry_iff required names rank :
+  L.assign equal prior required names rank = None <->
+  length (holders names) < required /\ exists k, In k names /\ uncertain k.
+Proof.
+  rewrite L.wait_iff. unfold holders.
+  setoid_rewrite (fun k => proj2 (proj2 (observed k))). reflexivity.
+Qed.
+
+Theorem retained required names rank chosen k :
+  L.assign equal prior required names rank = Some chosen ->
+  length (holders names) <= required ->
+  In k names -> known k -> In k chosen.
+Proof.
+  intros Selected Fits Inside Seen.
+  apply (L.retained equal prior required names rank chosen k Selected Fits Inside).
+  now apply (proj1 (observed k)).
+Qed.
+
+(** Every selected seat is backed by one of two observations.
+    Only a definite absence may name a *new* Keeper. With the same
+    evidence, none of the others can acquire an insertion closure. *)
+Theorem seats required names rank chosen :
+  NoDup names -> Permutation names (rank tt) -> required <= length names ->
+  L.assign equal prior required names rank = Some chosen ->
+  NoDup chosen /\ length chosen = required /\
+  forall k, In k chosen ->
+    In k names /\ ~ uncertain k /\
+    ((known k /\ U.available (queue k) (earlier k) = Stored None) \/
+     (missing k /\ exists w, U.available (queue k) (earlier k) = Stored (Some w))).
+Proof.
+  intros Unique Order Enough Assigned.
+  destruct (L.filled equal prior identity required names rank chosen
+             Unique Order Enough Assigned) as [Different [Count Member]].
+  repeat split; try assumption.
+  - apply Member; assumption.
+  - destruct (observed k) as [_ [_ Unread]].
+    rewrite <- Unread. apply Member; assumption.
+  - destruct (Member k H) as [_ Readable].
+    destruct (observed k) as [Seen [Absent _]].
+    destruct (prior k).
+    + left. assert (Prior : known k) by (apply Seen; reflexivity).
+      split; [assumption|]. apply U.held_iff in Prior.
+      destruct (U.available (queue k) (earlier k)) as [[w|]|e]; try discriminate.
+      reflexivity.
+    + right. assert (Fresh : missing k) by (apply Absent; reflexivity).
+      split; [assumption|]. destruct Fresh as [w Facts]. exists w. now apply U.fresh_iff.
+    + contradiction.
+Qed.
+End Members.
+
+(** The member that took the event is now stopped. The idle member
+    ranks first. Losing the pending row before publishing the ledger
+    must not create a second delivery. *)
+Definition probe (first : outcome (option unit) unit) (receipt : outcome bool unit) :=
+  @L.assign bool Bool.eqb
+    (prior (fun k : bool => if k then first else Stored (Some tt))
+       (fun k _ => if k then receipt else Stored false)) 1
+    [false;true] (fun _ => [false;true]).
+
+Theorem restart :
+  probe (Stored None) (Failed tt) = Some [true] /\
+  probe (Stored (Some tt)) (Stored true) = Some [true] /\
+  probe (Failed tt) (Stored true) = None /\
+  probe (Stored (Some tt)) (Failed tt) = None /\
+  probe (Stored (Some tt)) (Stored false) = Some [false].
+Proof. repeat split; reflexivity. Qed.
+End PatchDelivery.

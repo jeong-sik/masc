@@ -131,3 +131,6 @@ Print Assumptions parent_independent.
 Print Assumptions delivery_order_for_dialogue.
 Print Assumptions same_reader_same_destination.
 Print Assumptions blocked_handoff.
+Print Assumptions history_requires_receipt.
+Print Assumptions spoken_iff_confirmed.
+Print Assumptions unknown_drafts_irrelevant.

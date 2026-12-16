@@ -37,7 +37,7 @@ from hub import BroadcastHub
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
 from inputs import Refusal, fields, require_bool, require_enum, require_int, require_str
 from media_vault import ASSET_KINDS, ORIGINS
-from music_research import MUSIC_SOURCES
+from music_research import MUSIC_CHECK, MUSIC_SOURCES
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from models import (
     AIR_TICK_SECONDS,
@@ -537,6 +537,9 @@ TOOL_SPECS = {
         "On a music_research event, read brief for its exact slot. Proceed only if music_editor names you. "
         "Look for ranked songs first. Keep album ranks separate and verify what each source actually ranks. "
         "On prepare, music_sources replaces private references, {} clears them, omission preserves them. "
+        "For a partial source list, the assigned editor sets music_check.state=working with a note on what "
+        "is missing. To submit, resend all retained sources with state=ready and note what changed. "
+        "Use comparison for a different recording of the same song and discovery for a different song. "
         "Send years_ago with new sources to change the interval. Omit it to clear. Check original sources. "
         "If brief includes excerpt_sources, read the transcript and check the timed passage on the official "
         "channel before using prepare with excerpt. Omission removes the previous excerpt. "
@@ -555,6 +558,7 @@ TOOL_SPECS = {
             "brief_revision": {**STR, "maxLength": 64},
             "years_ago": {"type": "integer", "minimum": 1},
             "music_sources": MUSIC_SOURCES,
+            "music_check": MUSIC_CHECK,
             "excerpt": report_excerpt.SCHEMA,
             "story_after_songs": {"type": "integer", "minimum": 0, "maximum": HOST_LINE_WINDOW},
             "month": {**STR, "maxLength": 7},
@@ -769,7 +773,9 @@ TOOL_SPECS = {
     ),
     "radio_configure": (
         "Operator-only tool: inspect status, reload external station.toml/spots.json/spotify.toml, "
-        "open/close pop-up channels, or set/clear per-channel multi-slot timetables.",
+        "open/close pop-up channels, or set/clear per-channel multi-slot timetables. "
+        "When inserting or reordering slots, keep each existing index and assign an unused index to new slots. "
+        "Omitted indices default to list position and can reset a show's private brief and research assignment.",
         closed({
             "action": {
                 "type": "string",
@@ -2174,7 +2180,8 @@ class RadioWorker:
             raise Refusal("invalid_fields", "Only offer_music accepts track_id")
         if action in BRIEF_ACTIONS:
             return await self.briefs.handle(actor, args, mark_effect)
-        if {"slot_start", "brief_revision", "story_after_songs", "years_ago", "music_sources", "excerpt"}.intersection(args):
+        if {"slot_start", "brief_revision", "story_after_songs", "years_ago",
+                "music_sources", "music_check", "excerpt"}.intersection(args):
             raise Refusal("invalid_fields", "Only programme preparation accepts a slot or brief revision")
         if action == "headlines":
             return self._headlines(actor, args)

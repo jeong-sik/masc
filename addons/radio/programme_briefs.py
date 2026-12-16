@@ -13,7 +13,7 @@ import report_excerpt
 from editorial import desk_binding
 from inputs import Refusal, fields, require_int, require_str
 from models import ChannelConfig, PlaybackMode, SegmentKind, SignalKind, SlotFormat, StationConfig, identity, plain, slug
-from music_research import DEFAULT_LOOKBACK, music_window, references
+from music_research import DEFAULT_LOOKBACK, music_window, references, research_check
 from shift_log import HOST_LINE_WINDOW
 
 if TYPE_CHECKING:
@@ -85,13 +85,17 @@ class ProgrammeBriefs:
         # a private desk assignment to the general station output.
         if not editor or not st.is_newsroom(editor) or not (binding := desk_binding(self.air, editor)):
             return None
+        # A working save keeps the same assignment and delivery ID. Unmarked
+        # submissions from existing clients still count as filed.
         # Once prepared or withdrawn, a later copy edit or removal of
         # references must not silently commission the same work again.
         # A previous occupant's material is no longer the team's working
         # copy, even when an earlier schedule is restored later.
         boundary = self.store.db.execute(
             """SELECT version, programme FROM programme_briefs WHERE channel=? AND slot_start=?
-                AND (programme<>? OR body IS NULL OR music_research_json IS NOT NULL OR research_cancelled)
+                AND (programme<>? OR body IS NULL OR research_cancelled OR
+                     (music_research_json IS NOT NULL AND
+                      json_extract(music_research_json, '$.check.state') IS NOT 'working'))
                 ORDER BY version DESC LIMIT 1""", (slot.channel, slot.start, slot.key),
         ).fetchone()
         if boundary and boundary["programme"] == slot.key:
@@ -288,7 +292,9 @@ class ProgrammeBriefs:
         if action == "brief":
             optional = ("years_ago",)
         elif action == "prepare":
-            optional = ("story_after_songs", "music_sources", "years_ago", "excerpt")
+            optional = ("story_after_songs", "music_sources", "music_check", "years_ago", "excerpt")
+            if "music_check" in args and not args.get("music_sources"):
+                raise Refusal("invalid_fields", "Send music_check with the sources you are keeping")
             if "years_ago" in args and not args.get("music_sources"):
                 raise ValueError("Use years_ago with music_sources or a brief read")
         fields(args, required, optional)
@@ -349,7 +355,14 @@ class ProgrammeBriefs:
             author = actor or "operator"
             research = note.get("music_research") if body and note else None
             if "music_sources" in args:
+                working = (research or {}).get("check", {}).get("state") == "working"
                 research = references(args["music_sources"], window_for(note, st), author=author, at=now)
+                if research and "music_check" in args:
+                    research["check"] = research_check(
+                        args["music_check"], assigned=actor is not None and current.get("music_editor") == actor,
+                    )
+                elif research and working:
+                    raise Refusal("missing_music_check", "Mark the updated sources working or ready")
             if excerpt and not report_excerpt.available(self.air.config.data_dir, excerpt):
                 raise Refusal("unknown_publisher", "The publisher selection changed")
             mark_effect()

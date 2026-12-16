@@ -254,6 +254,23 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         for card in split.values():
             self.assertNotIn(card["url"], str(review["history"]))
 
+    async def test_assigned_editor_distinguishes_another_recording_from_a_different_song(self):
+        slot, _, brief = await self.prepare_music_review()
+        other = dict(artist="하늘", title="먼 바다 (공연판)", publisher="공연 기획사",
+                     url="https://label.example/concert", fact="공연판에 추가된 현악기", reason="누가 첫 소리를 내나")
+        cut = dict(other, title="저녁 산책", url="https://label.example/list", fact="같은 음반 끝곡",
+                   reason="같은 연주자가 두 번째 악기를 맡은 곡")
+        check = {"state": "ready", "note": "공연판은 비교용으로 두고 다른 곡을 찾았다."}
+        sources = {"comparison": other, "discovery": cut}
+        await self.call("host-a", "radio_newsroom", action="prepare", **slot, body="악기를 바꾼 까닭",
+                        brief_revision=brief["brief_revision"], music_sources=sources, music_check=check)
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(await self.draft()))
+        self.assertEqual(review["music_research"]["sources"], sources)
+        self.assertEqual(review["music_research"]["check"], check)
+        for view in (review["history"], self.air.public_on_air("main"), await self.worker.call("lane_observe", {})):
+            self.assertNotIn(check["note"], str(view))
+            self.assertNotIn(other["url"], str(view))
+
     async def test_short_review_frames_keep_current_sources_and_paginate_whole_drafts(self):
         _, source, _ = await self.prepare_music_review()
         await self.intro_and_song()

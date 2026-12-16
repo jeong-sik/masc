@@ -231,6 +231,14 @@ export function keeperToolsPath(keeper: string, provider?: string): string {
   return `${keeperPath(keeper, 'config')}?${params}`
 }
 
+/** The `section` that takes a Keeper's config tab to its own Slack bot. */
+export const KEEPER_SLACK_BOT_SECTION = 'slack-bot'
+
+export function keeperSlackBotPath(keeper: string): string {
+  const params = new URLSearchParams({ section: KEEPER_SLACK_BOT_SECTION })
+  return `${keeperPath(keeper, 'config')}?${params}`
+}
+
 /** The tabs of the Quotas page, in the order the page shows them. The bare
  *  Quotas path opens the first. */
 export const QUOTAS_VIEWS = ['now', 'limits', 'usage'] as const

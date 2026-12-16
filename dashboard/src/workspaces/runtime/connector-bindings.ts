@@ -144,6 +144,9 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
   }
 }
 
+/** The Slack connector's unbind route; `unbindRequestBody` makes what it is sent. */
+export const SLACK_UNBIND_PATH = '/api/v1/gate/connector/unbind?name=slack'
+
 // The keeper shown on the row goes along, so the server refuses (409) when the
 // row has been bound to someone else since the list was read.
 export function unbindRequestBody(

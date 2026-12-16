@@ -3210,6 +3210,68 @@ let test_commit_through_mailbox_handover () =
     (match Machine.fiber_change ~before:recovered ~after:retried with Start _ -> true | _ -> false)
 ;;
 
+let test_growth_after_confirmed_read () =
+  let place, reading = asking_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir;
+    Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "200" ]
+  @@ fun () ->
+  let log = log_path place in
+  let snapshot = snapshot_path place in
+  let contents () = file_bytes log, file_bytes snapshot in
+  let initial = contents () in
+  let answer state =
+    let q = question place state in
+    ended state state.last_ask (answered q [ Add (stated (String.make 220 'x')) ])
+  in
+  let old = answer reading in
+  let alias = log ^ ".alias" in
+  Unix.link log alias;
+  let stopped =
+    Fun.protect ~finally:(fun () -> Sys.remove alias)
+      (fun () -> Machine.decide place reading ~at:210. old)
+  in
+  (match stopped.state with
+   | Stopped Store_unwritable -> ()
+   | _ -> fail "an unconfirmed append must stop this read");
+  check bool "no growth notice for the failed attempt" true
+    (Masc.Pending_molt_lattice.is_bottom stopped.pending_molt);
+  check (pair string string) "this append did not land" initial (contents ());
+  let _, adoption =
+    Machine.adopt place stopped ~at:211. ~by:"operator"
+      ~observed:(Digest.digest_of_bytes (snd initial))
+  in
+  (match adoption with
+   | Not_done (Act_unavailable (Store_stopped Store_unwritable)) -> ()
+   | _ -> fail "an unconfirmed append requires a new boot");
+  let retry, resumed = resume place stopped ~at:212. in
+  (match resumed with Done -> () | _ -> fail "resume failed");
+  let held = Machine.decide place retry ~at:213. old in
+  (match Machine.fiber_change ~before:retry ~after:held with
+   | Keep -> ()
+   | _ -> fail "an answer from before the stop replaced the new read");
+  check (pair string string) "late answer left both files alone" initial (contents ());
+  let next = Machine.decide place held ~at:214. (answer held) in
+  let line = last_commit next in
+  check int "one successful read" 1 line.seq;
+  check bool "the snapshot named by that read is visible" true
+    (line.after = Digest.digest_of_bytes (file_bytes snapshot));
+  let expected =
+    Masc.Keeper_memory_os_render.facts_payload_bytes
+      ~ordinary_facts:(Store.memory (open_store next)).facts ~source_lines:[]
+  in
+  check bool "the published facts exceed the threshold" true (expected > 200);
+  match Machine.fiber_change ~before:held ~after:next with
+  | Cancel_then_start { asked = Room { molt_trigger = Some
+      (Memory_growth_molt_requested { current_bytes; threshold_bytes }); _ }; _ } ->
+    check (pair int int) "only published growth launches the next job"
+      (expected, 200) (current_bytes, threshold_bytes)
+  | _ -> fail "expected a growth request after the confirmed read"
+;;
+
 let test_dispatch_after_read_growth () =
   let module Lattice = Masc.Pending_molt_lattice in
   let place, reading = asking_place () in
@@ -3534,7 +3596,8 @@ let () =
   run "librarian_machine"
     [ "boot", [ test_case "opens or stops, and asks" `Quick test_boot ]
     ; ( "chunked molt"
-      , [ test_case "aggregate growth on direct and read commits" `Quick test_combined_growth
+      , [ test_case "growth after a confirmed read and a new ticket" `Quick test_growth_after_confirmed_read
+        ; test_case "aggregate growth on direct and read commits" `Quick test_combined_growth
         ; test_case "growth expires before delivery" `Quick test_growth_expires_before_delivery
         ; test_case "commit through mailbox handover" `Quick test_commit_through_mailbox_handover
         ; test_case "dispatch after a growing read" `Quick test_dispatch_after_read_growth

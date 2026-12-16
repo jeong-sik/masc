@@ -98,3 +98,10 @@ Print Assumptions Composition.CommittedNotices.fresh_iff.
 Print Assumptions Composition.CommittedNotices.exhausted.
 Print Assumptions Composition.CommittedNotices.recorded_retirement_iff.
 Print Assumptions Composition.CommittedNotices.proposal_without_log.
+Print Assumptions Composition.ReadCommit.stored_iff.
+Print Assumptions Composition.ReadCommit.repair_iff.
+Print Assumptions Composition.ReadCommit.launch_iff.
+Print Assumptions Composition.ReadCommit.launch_after_read.
+Print Assumptions Composition.ReadCommit.may_adopt_after_read.
+Print Assumptions Composition.ReadCommit.resampled_growth.
+Print Assumptions Composition.ReadCommit.predecessor_is_not_a_receipt.

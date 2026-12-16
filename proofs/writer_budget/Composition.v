@@ -465,3 +465,223 @@ Proof.
     intros [Impossible _]. discriminate.
 Qed.
 End CommittedNotices.
+
+
+(** The range branch of [Librarian_machine.ended_read]. The answer
+    changes the snapshot, the store accepts the plan for append, and
+    the lane is still present, with neither pending work nor chunks.
+    [row] builds the candidate for that question, slot and plan. A
+    direct append receipt includes sync. On an uncertain append only
+    [Synced_row] supplies a recorded digest. *)
+From MascLibrarianBottom Require Composition.
+From MascWriterRegistry Require WriterRegistryLaws.
+From MascTurnDelivery Require TurnDeliveryLaws.
+From MascWriterRecovery Require WriterRecoveryLaws.
+
+Module ReadCommit.
+Module C := MascLibrarianBottom.Composition.
+Module W := WriterRegistryLaws.
+Module D := TurnDeliveryLaws.
+Module R := WriterRecoveryLaws.Opening.
+
+Inductive attempt (Row : Type) :=
+| Appended
+| Recheck (receipt : @D.observation Row).
+Arguments Appended {Row}.
+Arguments Recheck {Row} _.
+
+Inductive result :=
+| Late
+| Malformed
+| Stopped (reason : R.stop)
+| Scheduled (plan : S.plan unit).
+
+Section Save.
+Context {Row : Type}.
+Variable same : Row -> Row -> bool.
+Variable offset : nat.
+Variable previous : option Row.
+Variable candidate : Row.
+
+Definition failure (io : attempt Row) (published : bool) : option (W.recovery R.stop Row) :=
+  let written := if published then None else Some (W.Snapshot_pending candidate) in
+  match io with
+  | Appended => written
+  | Recheck evidence =>
+    match D.reconcile same offset previous candidate evidence with
+    | D.Committed _ => written
+    | D.Need_boot => Some (W.Append_unconfirmed R.Unwritable)
+    | D.Broken => Some (W.Append_unconfirmed R.Lost)
+    | D.Conflict _ => Some (W.Append_unconfirmed R.Diverged)
+    end
+  end.
+
+Definition durable io :=
+  match io with
+  | Appended => True
+  | Recheck evidence =>
+    exists past actual,
+      evidence = D.Synced_row offset past actual /\ offset < past /\ same actual candidate = true
+  end.
+
+Theorem stored_iff io published :
+  failure io published = None <-> durable io /\ published = true.
+Proof.
+  destruct io as [|e]; cbn [failure durable].
+  - destruct published; intuition discriminate.
+  - assert (K : (exists past actual,
+        e = D.Synced_row offset past actual /\ offset < past /\ same actual candidate = true)
+        <-> exists past, D.reconcile same offset previous candidate e = D.Committed past).
+    { split; intros [p H]; exists p; [now apply D.requires_sync|now apply D.requires_sync in H]. }
+    rewrite K. destruct (D.reconcile _ _ _ _ _) as [past| | |old].
+    + destruct published; [split; eauto|intuition discriminate].
+    + split; [discriminate|intros [[? E] _]; discriminate].
+    + split; [discriminate|intros [[? E] _]; discriminate].
+    + split; [discriminate|intros [[? E] _]; discriminate].
+Qed.
+
+Definition damaged io :=
+  match io with
+  | Appended => False
+  | Recheck e =>
+    match D.reconcile same offset previous candidate e with
+    | D.Broken | D.Conflict _ => True
+    | _ => False
+    end
+  end.
+
+Theorem repair_iff io published :
+  (exists receipt, failure io published = Some receipt /\
+    R.permitted (W.recovery_stop R.Unwritable receipt) = true) <->
+  damaged io.
+Proof.
+  destruct io as [|e]; cbn [failure damaged].
+  2: destruct (D.reconcile _ _ _ _ _).
+  all: destruct published; split; try (intros _; eexists; split; reflexivity);
+    try contradiction; intros [r [E G]]; inversion E; subst; discriminate.
+Qed.
+End Save.
+
+Section Budget.
+Context {Fault : Type}.
+Variables limit soft before total : nat.
+Variable unavailable : unit -> option Fault.
+Variable measured : option nat.
+
+Definition reconsider :=
+  let held :=
+    match Growth.ordinary limit soft before total unavailable with
+    | Some h => M.join M.bottom h
+    | None => M.bottom
+    end in
+  S.schedule (Growth.needed measured) (Some tt) held.
+
+Definition launch := S.Launch tt (S.Growth_request (M.Growth total soft)).
+Definition needed :=
+  soft < total /\ before < total /\ (forall n, measured = Some n -> soft < n).
+
+Theorem launch_iff : reconsider = launch <-> needed.
+Proof.
+  unfold reconsider, launch, needed. rewrite S.only_growth.
+  pose proof (Growth.ordinary_iff limit soft before total unavailable) as A.
+  assert (K : Growth.needed measured (M.Growth total soft) = true <->
+    forall n, measured = Some n -> soft < n).
+  { change (B.Payload.retained soft measured = true <-> forall n, measured = Some n -> soft < n).
+    unfold B.Payload.retained. destruct measured as [x|].
+    - rewrite Nat.ltb_lt. split; [intros H n E; inversion E; subst; assumption|auto].
+    - split; [intros _ n E; discriminate|auto]. }
+  rewrite K. unfold Growth.ordinary in *.
+  destruct (B.classify limit soft before total unavailable); cbn;
+    try rewrite M.unit_left; cbn; intuition congruence.
+Qed.
+
+Section Callback.
+Context {Ticket Question Slot Row : Type}.
+Variable ticket : Ticket -> Ticket -> bool.
+Hypothesis ticket_eq : forall a b, ticket a b = true <-> a = b.
+Variable question : Question -> Question -> bool.
+Hypothesis question_eq : forall a b, question a b = true <-> a = b.
+Variable slot : Slot -> Slot -> bool.
+Hypothesis slot_eq : forall a b, slot a b = true <-> a = b.
+Variable issued : list Slot.
+Variables held returned : Ticket.
+Variables sent reported : C.B.request.
+Variables units items : nat.
+Variables asked echoed : Question.
+Variable who : Slot.
+Variable row : Question -> Slot -> Row.
+Variable same : Row -> Row -> bool.
+Variable offset : nat.
+Variable previous : option Row.
+
+Definition route := C.Callback.answer ticket question slot issued held returned
+  sent reported C.B.With_memory units items asked echoed who.
+Definition accepted := held = returned /\
+  C.B.fits sent reported C.B.With_memory units items = true /\
+  asked = echoed /\ In who issued.
+
+Lemma delivered : route = C.E.Deliver <-> accepted.
+Proof. unfold route, accepted. apply C.Callback.answer_iff; assumption. Qed.
+
+Definition finish io published :=
+  match route with
+  | C.E.Late => Late
+  | C.E.Reject => Malformed
+  | C.E.Deliver =>
+    match failure same offset previous (row asked who) io published with
+    | None => Scheduled reconsider
+    | Some evidence => Stopped (W.recovery_stop R.Unwritable evidence)
+    end
+  end.
+
+Theorem launch_after_read io published :
+  finish io published = Scheduled launch <->
+  accepted /\ durable same offset (row asked who) io /\ published = true /\ needed.
+Proof.
+  unfold finish. rewrite <- delivered, <- launch_iff.
+  assert (F := stored_iff same offset previous (row asked who) io published).
+  destruct route, (failure same offset previous (row asked who) io published);
+    intuition congruence.
+Qed.
+
+Theorem may_adopt_after_read io published :
+  (exists why, finish io published = Stopped why /\ R.permitted why = true) <->
+  accepted /\ damaged same offset previous (row asked who) io.
+Proof.
+  unfold finish. rewrite <- delivered, <- (repair_iff same offset previous (row asked who) io published).
+  destruct route; try (split; [intros [? [E _]]|intros [E _]]; discriminate).
+  destruct (failure same offset previous (row asked who) io published) as [e|].
+  - split.
+    + intros [why [E G]]. inversion E; subst. eauto.
+    + intros [_ [r [E P]]]. inversion E; subst. eauto.
+  - split; [intros [? [E _]]|intros [_ [? [E _]]]]; discriminate.
+Qed.
+End Callback.
+End Budget.
+Definition same_pair (a b : nat * nat) :=
+  Nat.eqb (fst a) (fst b) && Nat.eqb (snd a) (snd b).
+Definition sample returned who measured :=
+  finish 50 10 8 12 (fun _ => @None unit) measured Nat.eqb Nat.eqb Nat.eqb
+    [5] 7 returned C.B.Unbounded C.B.Unbounded 1 1 3 3 who
+    (@pair nat nat) same_pair 4 (Some (2,5)).
+
+Theorem resampled_growth :
+  let sent := Scheduled (S.Launch tt (S.Growth_request (M.Growth 12 10))) in
+  let row := Recheck (D.Synced_row 4 6 (3,5)) in
+  sample 7 5 None row true = sent /\
+  sample 7 5 (Some 12) Appended true = sent /\
+  sample 7 5 (Some 10) row true = Scheduled (S.Hold M.bottom) /\
+  sample 7 5 None row false = Stopped R.Unwritable /\
+  sample 6 5 None row true = Late /\
+  sample 7 4 None row true = Malformed.
+Proof. repeat split. Qed.
+
+Theorem predecessor_is_not_a_receipt :
+  let observed := fun at_line past content =>
+    sample 7 5 None (Recheck (D.Synced_row at_line past content)) true in
+  observed 2 4 (2,5) = Stopped R.Unwritable /\
+  observed 4 6 (3,6) = Stopped R.Diverged /\
+  sample 7 5 None (Recheck D.Unreadable) false = Stopped R.Lost /\
+  sample 7 5 None (Recheck D.Unconfirmed) false = Stopped R.Unwritable.
+Proof. repeat split. Qed.
+End ReadCommit.

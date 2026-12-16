@@ -23,8 +23,7 @@
 2. 운영자가 등록한 활성 Keeper를 고릅니다. 현재 모델 경로에 도구와 세션 기록 없이 실행 가능한 후보가 있어야 합니다.
    개인 소유 Keeper와 주인이 불분명한 요청은 제외됩니다.
 3. 워크스페이스의 설정 디렉터리에 있는 `keeper-forks.toml`에 원하는 항목만 합칩니다.
-   기본 경로는 `<base-path>/.masc/config/keeper-forks.toml`입니다. 서버에 `MASC_CONFIG_DIR`을 지정했다면
-   그 디렉터리에서 읽습니다. 조회 명령도 같은 환경에서 실행하세요.
+   경로는 `<base-path>/.masc/config/keeper-forks.toml`입니다. 조회 명령도 같은 `--base-path`로 실행하세요.
 
 ```toml
 [keepers.music-sensei]

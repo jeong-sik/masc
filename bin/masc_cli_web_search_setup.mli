@@ -38,7 +38,7 @@ val run
     kept by [masc login]; a server still starting, a lease holder that does
     not announce [port], or a missing local-operator session writes nothing.
     With nothing holding the lease of [base_path], the file is the one the
-    server reads for it, [MASC_CONFIG_DIR] included.
+    server reads for it.
 
     The result is the process exit code: [0] when it printed the state, [1]
     when it refused and said why on stderr. *)

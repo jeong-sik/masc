@@ -1297,24 +1297,15 @@ let validate_runtime_config base_path allow_empty_workspace =
       | Server_runtime_config_root_bootstrap.Left_missing reason ->
         errorf
           "runtime.toml is absent path=%s and boot does not write one (%s), so \
-           the server would start with no model; wrong --base-path or \
-           MASC_CONFIG_DIR? pass --allow-empty-workspace only for an \
-           intentional new workspace"
+           the server would start with no model; wrong --base-path? \
+           pass --allow-empty-workspace only for an intentional new \
+           workspace"
           path
           reason
     in
     (match resolution.config_root.source with
-     | Config_dir_resolver.Invalid_env
-       when allow_empty_workspace && not (Sys.file_exists config_root) ->
-       (* Boot creates the MASC_CONFIG_DIR it is given and writes nothing in it. *)
-       empty_workspace ()
-     | Config_dir_resolver.Invalid_env ->
-       errorf
-         "runtime config root is invalid base_path=%s: %s"
-         base_path
-         (String.concat "; " resolution.warnings)
      | Config_dir_resolver.Missing -> absent ()
-     | Config_dir_resolver.Env | Config_dir_resolver.Local_masc ->
+     | Config_dir_resolver.Local_masc ->
        if Sys.file_exists path
        then judge_runtime_config ~base_path ~config_root path
        else absent ())

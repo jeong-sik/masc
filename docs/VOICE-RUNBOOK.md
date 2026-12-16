@@ -168,7 +168,7 @@ workspace just because the command runs inside it: with no `--base-path` and no
 recorded default, `voice-verify` answers
 
 ```
-voice config missing: no workspace is resolved (no --base-path, no recorded default, MASC_CONFIG_DIR unset), and no <cwd>/.masc/voice_config.json
+voice config missing: no workspace is resolved (no --base-path, no recorded default), and no <cwd>/.masc/voice_config.json
 ```
 
 and names the lookup it did make in the other cases — `no masc configuration

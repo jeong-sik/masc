@@ -30,7 +30,6 @@ type t =
   ; policy_dir : string
   ; base_path : string option
   ; base_path_raw : string option
-  ; config_dir : string option
   ; home : string option
   ; assets_dir : string option
   }
@@ -82,7 +81,6 @@ let host () =
          are passed through Env_config_core.normalize_masc_base_path_input. *)
       base_path
   ; base_path_raw
-  ; config_dir = get_opt Env_config_core.config_dir_env_key
   ; home = get_opt "HOME"
   ; assets_dir = get_opt "MASC_ASSETS_DIR"
   }

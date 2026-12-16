@@ -109,9 +109,6 @@ let keeper_subject keeper = Keeper_connection_subject.keeper_subject keeper |> R
 let load ~config ~installation_id =
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
-  let* () = match resolved.status with
-    | Config_dir_resolver.Invalid_env_status -> Error Configuration_unavailable
-    | Ready | Warn | Missing_status -> Ok () in
   let snapshot = Systhread_host.run ~label:"lane-webhook-declarations" (fun () ->
     Lane_addon_config.load ~packages:(Config_dir_resolver.packages_dir ~base_path) ~workspace:base_path
       ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path)) in

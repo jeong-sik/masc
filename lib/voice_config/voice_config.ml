@@ -812,7 +812,7 @@ let load_error_to_string = function
       Filename.concat root.Config_dir_resolver.path Config_dir_resolver.runtime_toml_filename
     in
     (* [exists] on the resolved root means "resolved", not "on disk": with no
-       adopted workspace or MASC_CONFIG_DIR the resolver does not take the current
+       adopted workspace the resolver does not take the current
        directory as a workspace, and reports a default path under it as
        missing even when that directory is there. So the sentence follows the
        source, not the flag. *)
@@ -821,13 +821,10 @@ let load_error_to_string = function
       | Config_dir_resolver.Missing ->
         (match (Host_config.from_env ()).base_path with
          | None ->
-           "no workspace is resolved (no --base-path, no recorded default, MASC_CONFIG_DIR unset)"
+           "no workspace is resolved (no --base-path, no recorded default)"
          | Some _ ->
            Printf.sprintf "no masc configuration at %s" root.Config_dir_resolver.path)
-      | Config_dir_resolver.Invalid_env ->
-        Printf.sprintf "MASC_CONFIG_DIR does not point to a directory: %s"
-          root.Config_dir_resolver.path
-      | Config_dir_resolver.Env | Config_dir_resolver.Local_masc ->
+      | Config_dir_resolver.Local_masc ->
         if Sys.file_exists runtime_toml
         then Printf.sprintf "no [voice] section in %s" runtime_toml
         else Printf.sprintf "no %s" runtime_toml

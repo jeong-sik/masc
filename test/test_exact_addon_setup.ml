@@ -143,7 +143,7 @@ let declared_installs_only_what_the_declarations_name () =
 let a_relative_base_path_is_refused () =
   match Setup.run ~base_path:"relative/workspace" ~docker:"docker" ~scope:Setup.Every_carried with
   | Error (Setup.Base_path_not_absolute _) -> ()
-  | Error (Setup.Config_root_invalid _) | Ok _ -> fail "a relative base path was used"
+  | Ok _ -> fail "a relative base path was used"
 
 let () =
   run "Exact_addon_setup"

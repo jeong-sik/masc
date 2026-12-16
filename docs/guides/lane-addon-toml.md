@@ -13,7 +13,7 @@ Browser 세션, Keeper의 실행과 도구를 재사용한다. 패키지 하나�
 ## 설치 위치와 예제
 
 서버는 기존 config resolver가 선택한 `<resolved-config-root>/lane-addons/*.toml`을 읽는다.
-기존 `MASC_CONFIG_DIR` 설정이 우선하며, 기본 위치는 `<base-path>/.masc/config/lane-addons/`다.
+위치는 `<base-path>/.masc/config/lane-addons/`다.
 저장소의 `config/`를 실행 중 설정으로 자동 사용하지 않는다. Dashboard의 **TOML configuration**에
 실제로 읽는 디렉터리가 표시된다.
 

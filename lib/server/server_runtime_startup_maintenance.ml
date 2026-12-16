@@ -511,7 +511,8 @@ let sweep_atomic_orphans ~base_path =
   if path_within_root ~root:base_path config_keepers
   then sweep_one ~recovery_parent ~ownership_root:base_path config_keepers report
   else
-    (* Route external config_keepers recovery into classified
+    (* config_keepers lands outside the workspace only through a symlink
+       (.masc, .masc/config or keepers). Route its recovery into classified
        <masc_root>/fs-publication-recovery rather than creating an unclassified
        <config_keepers>/.recovered directory that would stall Tool_blob_sweep. *)
     sweep_one

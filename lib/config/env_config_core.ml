@@ -664,9 +664,6 @@ let resolve_against_base_path raw_path =
   else
     raw_path
 
-(** SSOT for the MASC_CONFIG_DIR env-var name (issue 8352). *)
-let config_dir_env_key = "MASC_CONFIG_DIR"
-
 (** {1 Auth} *)
 
 (** The bearer a client (masc-tui, masc-stdio, an emitted MCP config) reads

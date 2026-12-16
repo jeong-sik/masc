@@ -202,9 +202,8 @@ PY
 
 ## 4. 첫 설치를 선언한다
 
-서버는 `<resolved-config-root>/lane-addons/*.toml`을 읽습니다. 기본 위치는
-`<base-path>/.masc/config/lane-addons/`이며 `MASC_CONFIG_DIR`이 있으면 그
-아래입니다. repository의 `config/`는 런타임 기본값을 쓰지 않습니다.
+서버는 `<resolved-config-root>/lane-addons/*.toml`을 읽습니다. 위치는
+`<base-path>/.masc/config/lane-addons/`입니다. repository의 `config/`는 런타임 기본값을 쓰지 않습니다.
 
 `first-addon.toml`을 그 디렉터리에 만듭니다. `manifest_path`는 선언 파일의
 디렉터리를 기준으로 해석되므로 실제 패키지 위치로 바꿉니다.

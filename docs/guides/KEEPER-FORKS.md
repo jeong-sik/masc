@@ -50,9 +50,8 @@ admission. Completion arrives as a stimulus.
 
 ## Configure a pilot
 
-Use the workspace configuration directory, normally
-`<base-path>/.masc/config`. The server's `MASC_CONFIG_DIR`, when set,
-overrides that directory. Merge the desired entries into `keeper-forks.toml`.
+Use the workspace configuration directory, `<base-path>/.masc/config`. Merge
+the desired entries into `keeper-forks.toml`.
 Keep the CLI and the engine on the same configuration root.
 
 ```toml

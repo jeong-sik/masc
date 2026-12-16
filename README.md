@@ -368,9 +368,8 @@ has joined.
 | `skills/<name>/SKILL.md` | Procedures a Keeper can use by name |
 | `wiki/` | Shared workspace wiki pages (`index.md`, `log.md`, and topic pages) |
 
-These are the default locations. `MASC_CONFIG_DIR` can select another root for
-runtime and Keeper configuration. Image names are shipped with the binary;
-the host build file records which local build each name uses.
+Image names are shipped with the binary; the host build file records which
+local build each name uses.
 
 Keepers execute in Docker, a supported microVM backend or a configured remote
 SSH endpoint. Network access is explicit: `none`, `inherit` or `policy`.

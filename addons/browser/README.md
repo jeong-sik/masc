@@ -31,8 +31,7 @@ table is written.
   upgraded masc rewrites the files there, so the declaration does not change.
 - When the workspace has no declaration of a source, it creates
   `browser-<source>.toml` in the Lane directory
-  (`<base-path>/.masc/config/lane-addons/`, or the one under
-  `MASC_CONFIG_DIR`). An existing declaration is left as it is; setup reports
+  (`<base-path>/.masc/config/lane-addons/`). An existing declaration is left as it is; setup reports
   it, and names the `manifest_path` line to use when it points at another copy.
   An Ego installation may declare its own Space in `binding.space`; setup retains
   the workspace-default declaration instead of replacing a Goal installation.

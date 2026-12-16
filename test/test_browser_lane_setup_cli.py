@@ -287,23 +287,6 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         # The ego source waits for its table.
         self.assertEqual(declared(base), [])
 
-    def test_the_table_goes_where_the_config_directory_override_points(self):
-        root = self.scratch()
-        base = root / "workspace"
-        base.mkdir()
-        elsewhere = root / "elsewhere config"
-        elsewhere.mkdir()
-        (elsewhere / "runtime.toml").write_text(RUNTIME_TOML)
-        environment = {"HOME": str(root / "home"), "PATH": "/usr/bin:/bin",
-                       "MASC_CONFIG_DIR": str(elsewhere)}
-        result = subprocess.run(
-            [str(MASC), "browser-lane-setup", "--mode", "ego",
-             "--base-path", str(base), "--ego-command", str(fake_ego(root / "ego"))],
-            env=environment, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("[browser.live.ego]", (elsewhere / "runtime.toml").read_text().splitlines())
-        self.assertFalse((base / ".masc/config/runtime.toml").exists())
-
     def test_ego_without_a_runtime_toml_creates_nothing(self):
         root = self.scratch()
         base = root / "workspace"

@@ -246,7 +246,7 @@ const inlineMathExtension = {
       if (ch === '$') {
         // Closing $ must not be preceded by whitespace or followed by ASCII word/digit/'_'/'{'
         // (guards currency "$5 and $10" and shell env-var paths like "$FOO/$BAR",
-        // "$MASC_CONFIG_DIR/$KEEPER_NAME", "$XDG_CONFIG_HOME/$APP/config", "$PATH:$HOME",
+        // "$XDG_DATA_HOME/$KEEPER_NAME", "$XDG_CONFIG_HOME/$APP/config", "$PATH:$HOME",
         // while preserving Korean postpositions like "$a$는" and punctuation like "$E = mc^2$.").
         const prev = source[i - 1]!
         const after = source[i + 1] ?? ''

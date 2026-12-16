@@ -445,14 +445,13 @@ let presets_cache_max_entries = 32
 let presets_cache_mu = Stdlib.Mutex.create ()
 let presets_cache_gen = ref 0
 let presets_cache :
-  (string * string option * string option * string option, float * Storage.preset list) Hashtbl.t =
+  (string * string option * string option, float * Storage.preset list) Hashtbl.t =
   Hashtbl.create 8
 
 let presets_cache_key ~base_path =
   ( base_path
   , Sys.getenv_opt "HOME"
-  , Sys.getenv_opt "XDG_DATA_HOME"
-  , Sys.getenv_opt "MASC_CONFIG_DIR" )
+  , Sys.getenv_opt "XDG_DATA_HOME" )
 ;;
 
 let cached_presets ~base_path =
@@ -491,7 +490,7 @@ let invalidate_presets_cache ~base_path =
     incr presets_cache_gen;
     let matching =
       Hashtbl.fold
-        (fun ((bp, _, _, _) as k) _ acc -> if String.equal bp base_path then k :: acc else acc)
+        (fun ((bp, _, _) as k) _ acc -> if String.equal bp base_path then k :: acc else acc)
         presets_cache []
     in
     List.iter (Hashtbl.remove presets_cache) matching)

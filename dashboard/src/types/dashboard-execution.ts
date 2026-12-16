@@ -42,7 +42,7 @@ export interface DashboardConfigResolutionItem {
 }
 
 export interface DashboardConfigResolution {
-  status: 'ready' | 'warn' | 'invalid_env' | 'missing'
+  status: 'ready' | 'warn' | 'missing'
   warnings: string[]
   config_root: DashboardConfigResolutionItem
   prompts: DashboardConfigResolutionItem

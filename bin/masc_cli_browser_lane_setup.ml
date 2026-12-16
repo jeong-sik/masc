@@ -184,7 +184,6 @@ let addon_plan_status : Addon_setup.error -> int = function
   | Addon_setup.Embedded_package_invalid _
   | Addon_setup.Package_unwritable _
   | Addon_setup.Package_unloadable _
-  | Addon_setup.Config_root_invalid _
   | Addon_setup.Inventory_unreadable _
   | Addon_setup.Declared_more_than_once _
   | Addon_setup.Declaration_unloadable _

@@ -160,8 +160,6 @@ let path_entries =
   [
     entry ~default:"(none)" "MASC_ASSETS_DIR"
       "Assets directory override; None when unset";
-    entry ~default:"(none)" Env_config_core.config_dir_env_key
-      "Config directory override; None when unset";
     entry
       ~default:(Filename.concat "<base path>" Common.owner_lease_dirname)
       "MASC_BASE_PATH_LEASE_DIR"
@@ -185,16 +183,10 @@ let sse_entries =
       "Per-client SSE event stream capacity (clamped 8-1024)";
   ]
 
-let test_entries =
-  [
-    entry ~default:"false" "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"
-      "Allow explicit MASC_CONFIG_DIR overrides in test executables";
-  ]
-
 let category_specs () =
   [
     ( "server"
-    , server_entries @ path_entries @ test_entries
+    , server_entries @ path_entries
       @ declared_entries "server" );
     "auth", auth_entries;
     ( "transport"

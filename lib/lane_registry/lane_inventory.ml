@@ -137,14 +137,10 @@ let browser_state publication = function
 let read_declarations ~config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
   let directory = Config.directory ~config_root:resolution.config_root.path in
-  let declarations : Config.snapshot = match resolution.status with
-    | Config_dir_resolver.Invalid_env_status ->
-        {declarations=[];paths=[];complete=false;
-         issues=[{source_path=directory;id=None;kind=Unreadable;message=String.concat "; " resolution.warnings}]}
-    | Ready | Warn | Missing_status ->
-        Systhread_host.run ~label:__FUNCTION__ (fun () -> Config.load
-          ~packages:(Config_dir_resolver.packages_dir ~base_path:config.Workspace.base_path)
-          ~workspace:config.Workspace.base_path ~directory) in
+  let declarations : Config.snapshot =
+    Systhread_host.run ~label:__FUNCTION__ (fun () -> Config.load
+      ~packages:(Config_dir_resolver.packages_dir ~base_path:config.Workspace.base_path)
+      ~workspace:config.Workspace.base_path ~directory) in
   directory, declarations
 
 let project ~config ~exact ~machine_configuration ~directory ~declarations

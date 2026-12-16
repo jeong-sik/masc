@@ -9,8 +9,7 @@ Each configured Keeper has one authored TOML file (plus an optional directory fo
     <name>/
 ```
 
-`<config-root>` is `MASC_CONFIG_DIR` when explicitly set. Otherwise it is
-`<base-path>/.masc/config`.
+`<config-root>` is `<base-path>/.masc/config`.
 
 ## `keepers/<name>.toml` — `keeper.instructions`
 

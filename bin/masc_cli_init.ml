@@ -110,8 +110,7 @@ let print_skill_lock_wait lock =
 
 let init_cmd_exit_with ~report base_path force scope record_default =
   let base_path = Env_config.normalize_masc_base_path_input base_path in
-  (* [init] seeds the explicitly requested workspace; runtime resolution may
-     honor [MASC_CONFIG_DIR], but bootstrap materialization must not. *)
+  (* [init] seeds the explicitly requested workspace. *)
   let target_root =
     Config_dir_resolver.base_path_config_root
       ~cwd:(Config_dir_resolver.current_working_dir ())

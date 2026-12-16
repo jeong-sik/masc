@@ -54,7 +54,7 @@ let normalize_dir dir =
    either the directory or the leaf, running blocking I/O on a systhread when
    Eio is active. Using [dir] itself as [ownership_root] matches
    [Managed_asset_sync]: it strictly rejects a symlinked [dir] or leaf symlink
-   while still allowing a symlinked parent such as [MASC_CONFIG_DIR]. *)
+   while still allowing a symlinked parent such as a linked [.masc/config]. *)
 let load_owned_toml ~dir ~filename =
   let dir = normalize_dir dir in
   let path = Filename.concat dir filename in

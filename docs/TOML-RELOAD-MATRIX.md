@@ -69,8 +69,7 @@ Operational meaning:
 
 ### `lane-addons/*.toml`
 
-- Resolved through `Config_dir_resolver.resolve_for_base_path`, with the existing
-  `MASC_CONFIG_DIR` override, and read by
+- Resolved through `Config_dir_resolver.resolve_for_base_path` and read by
   [`Lane_addon_config`](../lib/lane_addon/lane_addon_config.mli).
 - [`Lane_addon_runtime.start_configuration_service`](../lib/lane_addon/lane_addon_runtime.mli)
   uses the existing maintenance cadence on an independent Pulse. It does not

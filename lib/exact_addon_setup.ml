@@ -22,7 +22,6 @@ type outcome = { reports : report list; unread : Lane_addon_config.issue list }
 
 type error =
   | Base_path_not_absolute of string
-  | Config_root_invalid of string
 
 let io_detail = function
   | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
@@ -105,28 +104,25 @@ let install ~docker ~packages id =
 
 (* The declarations are read where the server reads them. *)
 let selected ~base_path = function
-  | Every_carried -> Ok (Lane_addon_carried.all, [])
+  | Every_carried -> (Lane_addon_carried.all, [])
   | Declared ->
     let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
     (match resolution.Config_dir_resolver.status with
-     | Config_dir_resolver.Invalid_env_status ->
-       Error (Config_root_invalid (String.concat "; " resolution.warnings))
-     | Config_dir_resolver.Missing_status -> Ok ([], [])
+     | Config_dir_resolver.Missing_status -> ([], [])
      | Config_dir_resolver.Ready | Config_dir_resolver.Warn ->
-       Ok (Lane_addon_config.declared_carried
-             ~directory:(Lane_addon_config.directory ~config_root:resolution.config_root.path)))
+       Lane_addon_config.declared_carried
+         ~directory:(Lane_addon_config.directory ~config_root:resolution.config_root.path))
 
 let run ~base_path ~docker ~scope =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
   else
-    let* chosen, unread = selected ~base_path scope in
+    let chosen, unread = selected ~base_path scope in
     let packages = Config_dir_resolver.packages_dir ~base_path in
     Ok { reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) chosen;
          unread }
 
 let error_message = function
   | Base_path_not_absolute path -> "the base path is not absolute: " ^ path
-  | Config_root_invalid detail -> "the workspace's config root is invalid: " ^ detail
 
 let folder_word = function
   | Lane_addon_carried.Written -> "written"

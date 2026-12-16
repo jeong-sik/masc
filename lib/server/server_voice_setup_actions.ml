@@ -6,10 +6,9 @@ let error_message = function
   | Invalid_request detail -> detail
   | Setup_failed error -> Voice_setup.error_message error
 
-(* The resolver, not a rebuilt path: MASC_CONFIG_DIR moves the config root, and
-   a hand-joined <base_path>/.masc/config/runtime.toml reads and writes a
-   different file from the one the runtime loads under that override -- an apply
-   would report success over a file nothing consumes. *)
+(* The resolver, not a rebuilt path: the runtime loads the file the resolver
+   names, and an apply to any other file would report success over a file
+   nothing consumes. *)
 let runtime_config_path ~base_path =
   Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
 

@@ -601,9 +601,9 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML,
                          "the command wrote the file under a running server")
 
-    # The changes are decided against what the server holds. The server may
-    # read another file than this workspace's own (MASC_CONFIG_DIR): here the
-    # workspace has none, and the command still sets up through the server.
+    # The changes are decided against what the server holds: here the
+    # workspace has no file of its own, and the command still sets up
+    # through the server.
     def test_voice_local_setup_decides_against_the_servers_configuration(self):
         root = self.scratch()
         base = root / "workspace"

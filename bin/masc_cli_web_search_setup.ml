@@ -136,8 +136,7 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
     "API keys are read from the environment of the process that starts the server. \
      Export them there; this command does not store them."
 
-(* The file the server reads: [MASC_CONFIG_DIR] first, then the workspace's own
-   [.masc/config]. The settings overlay below is seeded from the same
+(* The file the server reads: the workspace's own [.masc/config]. The settings overlay below is seeded from the same
    resolution, so the file shown, the file written and the state computed are
    one file. *)
 let runtime_config_path_of ~base_path =

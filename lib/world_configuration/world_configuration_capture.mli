@@ -23,8 +23,8 @@ type receipt =
   }
 
 val capture : base_path:string -> (receipt, error) result
-(** Uses the resolved config root, including explicit MASC_CONFIG_DIR, and
-    the explicit workspace's durable override file. Missing documents are
+(** Uses the resolved config root and the explicit workspace's durable
+    override file. Missing documents are
     recorded as absent; unreadable/malformed files fail rather than silently
     reducing the exported fleet. Does not modify or activate configuration.
     File-lock admission may create its ordinary lock file. *)

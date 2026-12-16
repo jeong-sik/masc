@@ -381,42 +381,37 @@ let list_webhooks state _actor request reqd =
       let config = Mcp_server.workspace_config state in
       let base_path = config.Workspace.base_path in
       let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
-      match resolved.status with
-      | Config_dir_resolver.Invalid_env_status ->
-          respond_no_store ~status:`Service_unavailable request reqd
-            (Server_refusal.json "webhook configuration unavailable")
-      | Ready | Warn | Missing_status ->
-          let can_provision_installation =
-            match Server_auth_context.current () with
-            | Some { caller; _ } -> Server_auth_context.is_admin_session caller
-            | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
-          in
-          let can_provision_keeper = can_mutate_keeper in
-          let snapshot =
-            Systhread_host.run ~label:"lane-addon-webhook-inventory" (fun () ->
-              Lane_addon_config.load
-                ~packages:(Config_dir_resolver.packages_dir ~base_path)
-                ~workspace:base_path
-                ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path))
-          in
-          let matching =
-            match installation_filter with
-            | None -> snapshot.declarations
-            | Some id ->
-                List.filter
-                  (fun (d : Lane_addon_config.declaration) -> String.equal d.id id)
-                  snapshot.declarations
-          in
-          let declarations =
-            List.map
-              (declaration_webhooks_json ~base_path ~can_provision_installation ~can_provision_keeper)
-              matching
-          in
-          respond_no_store ~status:`OK request reqd
-            (`Assoc [
-              "complete", `Bool snapshot.complete;
-              "declarations", `List declarations;
-            ])
+      let can_provision_installation =
+        match Server_auth_context.current () with
+        | Some { caller; _ } -> Server_auth_context.is_admin_session caller
+        | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
+      in
+      let can_provision_keeper = can_mutate_keeper in
+      let snapshot =
+        Systhread_host.run ~label:"lane-addon-webhook-inventory" (fun () ->
+          Lane_addon_config.load
+            ~packages:(Config_dir_resolver.packages_dir ~base_path)
+            ~workspace:base_path
+            ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path))
+      in
+      let matching =
+        match installation_filter with
+        | None -> snapshot.declarations
+        | Some id ->
+            List.filter
+              (fun (d : Lane_addon_config.declaration) -> String.equal d.id id)
+              snapshot.declarations
+      in
+      let declarations =
+        List.map
+          (declaration_webhooks_json ~base_path ~can_provision_installation ~can_provision_keeper)
+          matching
+      in
+      respond_no_store ~status:`OK request reqd
+        (`Assoc [
+          "complete", `Bool snapshot.complete;
+          "declarations", `List declarations;
+        ])
 
 let parse_credential_body body =
   let open Result.Syntax in

@@ -20,7 +20,6 @@ type error =
   | Embedded_package_invalid of string
   | Package_unwritable of { path : string; reason : string }
   | Package_unloadable of { path : string; reason : string }
-  | Config_root_invalid of string
   | Config_root_missing of string
   | Inventory_unreadable of { directory : string }
   | Declared_more_than_once of { backend : Browser_lane.Backend.t; paths : string list }
@@ -35,7 +34,6 @@ let error_message = function
     Printf.sprintf "Could not write the browser Add-on package file %s: %s" path reason
   | Package_unloadable { path; reason } ->
     Printf.sprintf "The browser Add-on package at %s does not load with this masc: %s" path reason
-  | Config_root_invalid reason -> "The workspace config root is invalid: " ^ reason
   | Config_root_missing path ->
     Printf.sprintf
       "The workspace has no config root at %s yet, so the browser Add-on was not declared. \
@@ -234,9 +232,7 @@ let declare ~backend ~package ~packages ~workspace ~directory ~manifest_path ~pa
 let lane_directory ~base_path =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
   match resolution.Config_dir_resolver.status with
-  | Config_dir_resolver.Invalid_env_status ->
-    Error (Config_root_invalid (String.concat "; " resolution.warnings))
-  | Missing_status -> Error (Config_root_missing resolution.config_root.path)
+  | Config_dir_resolver.Missing_status -> Error (Config_root_missing resolution.config_root.path)
   | Ready | Warn -> Ok (Lane_addon_config.directory ~config_root:resolution.config_root.path)
 
 let read_inventory ~packages ~workspace ~lane_directory =

@@ -463,7 +463,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
             record reason
         | Env_config.Not_a_workspace { path } ->
           Log.Server.warn
-            "default workspace not recorded: %s holds no .masc/config (is MASC_CONFIG_DIR set?); pass --base-path to later commands"
+            "default workspace not recorded: %s holds no .masc/config; pass --base-path to later commands"
             path)
      | Workspace_root.Recorded _ -> ())
   in
@@ -1921,8 +1921,7 @@ let browser_lane_setup_cmd =
         let base_path = Env_config.normalize_masc_base_path_input base_path in
         Masc_cli_browser_lane_setup.run
           ~base_path
-          (* The file the server and masc doctor read: it honors MASC_CONFIG_DIR,
-             which the helper the other setup commands use does not. *)
+          (* The file the server and masc doctor read. *)
           ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
           (* The server's port is resolved without a flag: MASC_HTTP_PORT, the
              workspace's saved port, the default. *)

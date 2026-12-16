@@ -21,8 +21,8 @@
 
 val resolve_prompt_markdown_dir : base_path:string -> string
 (** Return the prompt markdown directory for [base_path],
-    {!Config_dir_resolver.prompts_dir_for_base_path}. Explicit
-    [MASC_CONFIG_DIR] still overrides; the process cwd does not. *)
+    {!Config_dir_resolver.prompts_dir_for_base_path}. The process cwd does
+    not change it. *)
 
 val bootstrap_runtime :
   workspace_path:string ->

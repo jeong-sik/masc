@@ -67,44 +67,39 @@ let handle_get state ~keeper request reqd =
   let config = Mcp_server.workspace_config state in
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
-  match resolved.status with
-  | Config_dir_resolver.Invalid_env_status ->
-      respond_no_store ~status:`Service_unavailable request reqd
-        (`Assoc ["error", `String "webhook configuration unavailable"])
-  | Ready | Warn | Missing_status ->
-      let can_provision =
-        match Server_auth_context.current () with
-        | Some { caller; state = authz } ->
-            Server_auth_context.check_keeper_access ~state:authz ~caller
-              ~scope:Server_auth_context.Private_mutate ~keeper
-            && Keeper_access.pat_allows_keeper_mutation caller
-        | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
-      in
-      let snapshot =
-        Systhread_host.run ~label:"keeper-webhook-inventory" (fun () ->
-          Lane_addon_config.load
-            ~packages:(Config_dir_resolver.packages_dir ~base_path)
-            ~workspace:base_path
-            ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path))
-      in
-      let connections =
-        List.concat_map
-          (fun (d : Lane_addon_config.declaration) ->
-            List.filter_map
-              (fun (item : Lane_webhook_config.t) ->
-                match item.identity with
-                | Lane_webhook_config.Keeper target when String.equal target keeper ->
-                    Some (connection_json ~base_path ~can_provision d item)
-                | Lane_webhook_config.Keeper _ | Lane_webhook_config.Installation -> None)
-              d.webhooks)
-          snapshot.declarations
-      in
-      respond_no_store ~status:`OK request reqd
-        (`Assoc [
-          "keeper", `String keeper;
-          "complete", `Bool snapshot.complete;
-          "connections", `List connections;
-        ])
+  let can_provision =
+    match Server_auth_context.current () with
+    | Some { caller; state = authz } ->
+        Server_auth_context.check_keeper_access ~state:authz ~caller
+          ~scope:Server_auth_context.Private_mutate ~keeper
+        && Keeper_access.pat_allows_keeper_mutation caller
+    | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
+  in
+  let snapshot =
+    Systhread_host.run ~label:"keeper-webhook-inventory" (fun () ->
+      Lane_addon_config.load
+        ~packages:(Config_dir_resolver.packages_dir ~base_path)
+        ~workspace:base_path
+        ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path))
+  in
+  let connections =
+    List.concat_map
+      (fun (d : Lane_addon_config.declaration) ->
+        List.filter_map
+          (fun (item : Lane_webhook_config.t) ->
+            match item.identity with
+            | Lane_webhook_config.Keeper target when String.equal target keeper ->
+                Some (connection_json ~base_path ~can_provision d item)
+            | Lane_webhook_config.Keeper _ | Lane_webhook_config.Installation -> None)
+          d.webhooks)
+      snapshot.declarations
+  in
+  respond_no_store ~status:`OK request reqd
+    (`Assoc [
+      "keeper", `String keeper;
+      "complete", `Bool snapshot.complete;
+      "connections", `List connections;
+    ])
 
 let text fields name = match List.assoc_opt name fields with
   | Some (`String value) when value<>"" -> Ok value

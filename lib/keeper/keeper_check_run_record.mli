@@ -7,9 +7,9 @@
     directory ({!Run_registry_core}). Every run is kept: a later layer reads
     a chain's earlier verdicts from here.
 
-    A run still running when the server stopped is read back as
-    {!Interrupted} with its folder {!Awaiting_sweep}: the SSH connection that
-    ran it did not survive the restart. *)
+    A run with no completion row is read back as {!Interrupted} with its
+    folder {!Awaiting_sweep}: the SSH connection that ran it did not survive
+    the restart. *)
 
 type registration =
   { keeper : string  (** The Keeper that called the check. *)
@@ -19,6 +19,9 @@ type registration =
       (** The digest of the definition's five fields; two names for the same
           five fields share it. *)
   ; runner : string
+  ; place : Keeper_check_box_run.place
+      (** The account and path of the run's folder, as [runner] named them
+          when the run started. *)
   ; timeout_sec : int
   ; task : string
   ; artifacts : string list  (** The submitted paths, sorted, each once. *)
@@ -46,7 +49,10 @@ type outcome =
       }
   | Command_unreached of string
   | Cancelled of canceller
-  | Interrupted  (** The server stopped while the run was running. *)
+  | Interrupted
+      (** The server stopped before the run's completion was written. The
+          run was cut, or it had ended and its completion could not be
+          written; the record does not know which. *)
   | Run_raised of string
       (** masc raised while it ran the check, so the command's result is
           unknown. *)
@@ -61,6 +67,7 @@ type cleanup =
 
 type completion =
   { ended_at : float
+      (** For {!Interrupted}, when the next server read the record. *)
   ; outcome : outcome
   ; cleanup : cleanup
   }
@@ -83,10 +90,18 @@ val storage_filename : string
 
 val replay : string -> t
 (** Read the record at this path. An absent file is an empty record; rows
-    are appended to it from then on. The caller holds the workspace, as the
+    are appended to it from then on. A row that does not read is left out and
+    counted ({!unreadable_rows}), and a file that does not read at all is an
+    empty record; both are logged. The caller holds the workspace, as the
     server does with its base-path lease. *)
 
-val replay_status : t -> Run_registry_core.replay_status
+val unreadable_rows : t -> int
+(** How many rows {!replay} could not read. When it is not 0, a run read back
+    as {!Interrupted} may have a completion among them. *)
+
+val cut_replay_log : execute:bool -> string -> Run_registry_core.cut_report
+(** Drop the rows no decoder reads, with the server stopped
+    ({!Run_registry_core.Make.cut_replay_log}). *)
 
 val register :
   t ->
@@ -94,8 +109,10 @@ val register :
   started_at:float ->
   registration ->
   (unit, string) result
-(** Append the row that starts a run. On [Error] nothing is in the record,
-    and the run must not start. *)
+(** Append the row that starts a run. On [Error] this record does not hold
+    the run, and the run must not start. The file may still hold the row when
+    the failure came after the write; the next replay then reads a run that
+    never started as {!Interrupted}. *)
 
 val complete :
   t -> run_id:string -> (completion option -> completion) -> (unit, string) result

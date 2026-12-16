@@ -91,6 +91,8 @@ let registration ?(keeper = "keeper-a") () : Record.registration =
   ; check = "page"
   ; definition_sha256 = String.make 64 'b'
   ; runner = "web-checker"
+  ; place =
+      { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/masc/run" }
   ; timeout_sec = 10
   ; task = "task-1"
   ; artifacts = [ "index.html" ]
@@ -182,17 +184,21 @@ let test_the_record_reads_back_what_it_wrote () =
   ok_or_fail
     (Record.register record ~run_id:(run_id "run-left-running") ~started_at:3.
        (registration ()));
-  let expected = List.map (fun (id, _, _) -> id, run_status record id) outcomes in
   let again = Record.replay path in
   List.iter
-    (fun (id, status) -> check string ("read back: " ^ id) status (run_status again id))
-    expected;
+    (fun (id, outcome, cleanup) ->
+       let expected : Record.run =
+         { run_id = id
+         ; started_at = 1.
+         ; registration = registration ()
+         ; status = Ended { ended_at = 2.; outcome; cleanup }
+         }
+       in
+       check bool ("read back: " ^ id) true (Record.find again ~run_id:id = Some expected))
+    outcomes;
   check string "a run left running"
     "interrupted; awaiting sweep" (run_status again "run-left-running");
-  (match Record.find again ~run_id:"run-passed" with
-   | Some run ->
-     check (list string) "the submitted paths" [ "index.html" ] run.registration.artifacts
-   | None -> fail "run-passed is gone")
+  check int "every row reads" 0 (Record.unreadable_rows again)
 ;;
 
 let blob_store ~base_path harness =
@@ -238,6 +244,13 @@ let until_ended env service id =
         poll ()
     in
     poll ())
+;;
+
+let until_file env path =
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+    while not (Sys.file_exists path) do
+      Eio.Time.sleep (Eio.Stdenv.clock env) 0.05
+    done)
 ;;
 
 let test_a_run_records_its_verdict () =
@@ -289,13 +302,7 @@ let test_the_caller_cancels_its_run () =
       (request ~harness_sha256
          [ "sh"; "-c"; Printf.sprintf "touch %s; exec sleep 10" (shell_quote started) ])
   in
-  let rec until_started () =
-    if not (Sys.file_exists started)
-    then (
-      Eio.Time.sleep (Eio.Stdenv.clock env) 0.05;
-      until_started ())
-  in
-  until_started ();
+  until_file env started;
   let cancel request =
     match Service.cancel service ~run_id:id request with
     | Stop_requested -> "stop requested"
@@ -349,25 +356,42 @@ let test_a_refused_start_writes_nothing () =
   check int "no row was written" 0 (List.length (Record.runs (Service.record service)))
 ;;
 
+(* A run the previous server left running, with the folder it made on the box:
+   the record's file, the run's id and its registration. *)
+let interrupted_run ~base_path ~box_root ~ssh_bin =
+  let path =
+    Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
+  in
+  let id = "run-cut-by-restart" in
+  let place =
+    match
+      Keeper_check_box_run.admit ~ssh_bin ~base_path ~runner:"web-checker" ~run_id:(run_id id)
+        ~timeout_sec:10 ()
+    with
+    | Ok box -> Keeper_check_box_run.place box
+    | Error refusal -> fail (Keeper_check_box_run.refusal_to_string refusal)
+  in
+  let registration = { (registration ()) with place } in
+  Unix.mkdir (Filename.concat box_root Keeper_check_box_run.checks_dir) 0o700;
+  Unix.mkdir (run_folder ~box_root id) 0o700;
+  save (Filename.concat (run_folder ~box_root id) "harness.tar") "left behind";
+  path, id, registration
+;;
+
+let restarted ~base_path ~ssh_bin path =
+  Service.create ~ssh_bin ~base_path ~record:(Record.replay path)
+    ~blobs:(Tool_blob_store.create ~base_path) ()
+;;
+
 (* The server stopped while a run ran: the next server reads it back as
    interrupted, and the sweep removes the folder it left on the box. *)
 let test_the_sweep_removes_an_interrupted_runs_folder () =
   with_eio_env
   @@ fun _ ->
   let base_path, box_root, ssh_bin = fixture () in
-  let path =
-    Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
-  in
-  let id = "run-cut-by-restart" in
-  ok_or_fail (Record.register (Record.replay path) ~run_id:(run_id id) ~started_at:1. (registration ()));
-  let checks = Filename.concat box_root Keeper_check_box_run.checks_dir in
-  Unix.mkdir checks 0o700;
-  Unix.mkdir (run_folder ~box_root id) 0o700;
-  save (Filename.concat (run_folder ~box_root id) "harness.tar") "left behind";
-  let service =
-    Service.create ~ssh_bin ~base_path ~record:(Record.replay path)
-      ~blobs:(Tool_blob_store.create ~base_path) ()
-  in
+  let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
+  ok_or_fail (Record.register (Record.replay path) ~run_id:(run_id id) ~started_at:1. registration);
+  let service = restarted ~base_path ~ssh_bin path in
   check string "read back after the restart" "interrupted; awaiting sweep"
     (run_status (Service.record service) id);
   Service.sweep service;
@@ -375,6 +399,98 @@ let test_the_sweep_removes_an_interrupted_runs_folder () =
   check string "the record" "interrupted; removed" (run_status (Service.record service) id);
   check string "the next restart reads the removal back" "interrupted; removed"
     (run_status (Record.replay path) id)
+;;
+
+(* A second restart during the sweep: the removal it cut is not written as a
+   folder left for good, and the next server removes the folder. *)
+let test_a_cancelled_sweep_leaves_the_run_to_the_next_server () =
+  with_eio_env
+  @@ fun env ->
+  let base_path, box_root, ssh_bin = fixture () in
+  let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
+  ok_or_fail (Record.register (Record.replay path) ~run_id:(run_id id) ~started_at:1. registration);
+  let reached = Filename.concat base_path "slow-box-reached" in
+  let slow_ssh = Filename.concat base_path "ssh-slow" in
+  save slow_ssh
+    (Printf.sprintf "#!/bin/sh\ntouch %s\nexec sleep 30\n" (shell_quote reached));
+  Unix.chmod slow_ssh 0o700;
+  let cut =
+    Eio.Fiber.first
+      (fun () ->
+         Service.sweep (restarted ~base_path ~ssh_bin:slow_ssh path);
+         "the sweep ended")
+      (fun () ->
+         until_file env reached;
+         "the server stopped")
+  in
+  check string "the sweep was cut" "the server stopped" cut;
+  let next = restarted ~base_path ~ssh_bin path in
+  check string "still awaiting" "interrupted; awaiting sweep"
+    (run_status (Service.record next) id);
+  Service.sweep next;
+  check bool "the folder is removed" false (Sys.file_exists (run_folder ~box_root id));
+  check string "the record" "interrupted; removed" (run_status (Service.record next) id)
+;;
+
+(* The operator gave the runner another account or root before the restart:
+   the folder is not at the new place, so the sweep does not say it is gone. *)
+let test_a_moved_box_is_not_swept () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, box_root, ssh_bin = fixture () in
+  let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
+  let moved = { registration with place = { registration.place with host = "old.example" } } in
+  ok_or_fail (Record.register (Record.replay path) ~run_id:(run_id id) ~started_at:1. moved);
+  let service = restarted ~base_path ~ssh_bin path in
+  Service.sweep service;
+  check (list string) "the box is not contacted" [] (requests base_path);
+  check string "the record"
+    "interrupted; left: check_run_box_moved: runner web-checker now names another account or root than when the run started"
+    (run_status (Service.record service) id)
+;;
+
+(* A completion this build does not read may be a verdict. The sweep writes no
+   later row over it. *)
+let test_an_unreadable_completion_is_not_overwritten () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, box_root, ssh_bin = fixture () in
+  let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
+  let record = Record.replay path in
+  ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at:1. registration);
+  ok_or_fail
+    (Record.complete record ~run_id:id (fun _ ->
+       { ended_at = 2.
+       ; outcome = Judged { verdict = Passed; status = Unix.WEXITED 0 }
+       ; cleanup = Removed
+       }));
+  let with_a_later_field = function
+    | `Assoc fields ->
+      `Assoc
+        (List.map
+           (function
+             | "completion", `Assoc completion ->
+               "completion", `Assoc (("progress", `Int 1) :: completion)
+             | field -> field)
+           fields)
+    | json -> json
+  in
+  let written =
+    read_file path
+    |> String.split_on_char '\n'
+    |> List.map (fun line ->
+      if String.equal line ""
+      then ""
+      else
+        Yojson.Safe.(from_string line |> with_a_later_field |> to_string))
+    |> String.concat "\n"
+  in
+  save path written;
+  let service = restarted ~base_path ~ssh_bin path in
+  check int "one row does not read" 1 (Record.unreadable_rows (Service.record service));
+  Service.sweep service;
+  check (list string) "the box is not contacted" [] (requests base_path);
+  check string "the file is as it was" written (read_file path)
 ;;
 
 let () =
@@ -399,6 +515,11 @@ let () =
               test_a_refused_start_writes_nothing
           ; test_case "the sweep removes an interrupted run's folder" `Quick
               test_the_sweep_removes_an_interrupted_runs_folder
+          ; test_case "a cancelled sweep leaves the run to the next server" `Quick
+              test_a_cancelled_sweep_leaves_the_run_to_the_next_server
+          ; test_case "a moved box is not swept" `Quick test_a_moved_box_is_not_swept
+          ; test_case "an unreadable completion is not overwritten" `Quick
+              test_an_unreadable_completion_is_not_overwritten
           ] )
       ]
 ;;

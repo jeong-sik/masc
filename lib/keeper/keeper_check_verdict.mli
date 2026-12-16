@@ -24,7 +24,8 @@ val of_output : steps:string list -> string -> (t, string) result
     line's own, so ["...\n{\"result\":\"passed\"}\n"] is a verdict; output
     that ends in a blank line is not. The object holds exactly the fields its
     [result] names. [steps] are the definition's: a failed step outside them
-    is not a verdict. *)
+    is not a verdict. The line is read by Yojson, which also takes comments
+    and field names without quotes. *)
 
 val to_yojson : t -> Yojson.Safe.t
 (** The verdict as the command writes it. *)

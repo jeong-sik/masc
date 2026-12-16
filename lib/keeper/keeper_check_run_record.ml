@@ -4,6 +4,7 @@ type registration =
   ; check : string
   ; definition_sha256 : string
   ; runner : string
+  ; place : Keeper_check_box_run.place
   ; timeout_sec : int
   ; task : string
   ; artifacts : string list
@@ -58,6 +59,12 @@ type run =
 
 module Json = Run_registry_core.Json
 
+let field name fields =
+  match List.assoc_opt name fields with
+  | Some value -> Ok value
+  | None -> Error (Printf.sprintf "%S is missing" name)
+;;
+
 let int_field name fields =
   match List.assoc_opt name fields with
   | Some (`Int value) -> Ok value
@@ -88,10 +95,24 @@ let sha256_field name fields =
   else Error (Printf.sprintf "%S is not a lowercase SHA-256" name)
 ;;
 
-let nonblank_field name fields =
+let place_to_yojson (place : Keeper_check_box_run.place) =
+  `Assoc
+    [ "host", `String place.host
+    ; "user", `String place.user
+    ; "port", `Int place.port
+    ; "run_root", `String place.run_root
+    ]
+;;
+
+let place_of_yojson json : (Keeper_check_box_run.place, string) result =
   let open Result.Syntax in
-  let* value = Json.string_field name fields in
-  if String.trim value = "" then Error (Printf.sprintf "%S is blank" name) else Ok value
+  let* fields = Json.object_fields json in
+  let* () = Json.exact_fields ~required:[ "host"; "user"; "port"; "run_root" ] fields in
+  let* host = Json.string_field "host" fields in
+  let* user = Json.string_field "user" fields in
+  let* port = int_field "port" fields in
+  let* run_root = Json.string_field "run_root" fields in
+  Ok { Keeper_check_box_run.host; user; port; run_root }
 ;;
 
 let registration_fields =
@@ -100,6 +121,7 @@ let registration_fields =
   ; "check"
   ; "definition_sha256"
   ; "runner"
+  ; "place"
   ; "timeout_sec"
   ; "task"
   ; "artifacts"
@@ -114,6 +136,7 @@ let registration_to_yojson (r : registration) =
     ; "check", `String r.check
     ; "definition_sha256", `String r.definition_sha256
     ; "runner", `String r.runner
+    ; "place", place_to_yojson r.place
     ; "timeout_sec", `Int r.timeout_sec
     ; "task", `String r.task
     ; "artifacts", `List (List.map (fun path -> `String path) r.artifacts)
@@ -121,20 +144,20 @@ let registration_to_yojson (r : registration) =
     ]
 ;;
 
+(* A value [register] wrote must read back, so nothing is refused here that
+   the caller of [register] is not already held to. *)
 let registration_of_yojson json =
   let open Result.Syntax in
   let* fields = Json.object_fields json in
   let* () = Json.exact_fields ~required:registration_fields fields in
-  let* keeper = nonblank_field "keeper" fields in
-  let* group = nonblank_field "group" fields in
-  let* check = nonblank_field "check" fields in
+  let* keeper = Json.string_field "keeper" fields in
+  let* group = Json.string_field "group" fields in
+  let* check = Json.string_field "check" fields in
   let* definition_sha256 = sha256_field "definition_sha256" fields in
-  let* runner = nonblank_field "runner" fields in
+  let* runner = Json.string_field "runner" fields in
+  let* place = Result.bind (field "place" fields) place_of_yojson in
   let* timeout_sec = int_field "timeout_sec" fields in
-  let* () =
-    if timeout_sec >= 1 then Ok () else Error "\"timeout_sec\" is not at least 1"
-  in
-  let* task = nonblank_field "task" fields in
+  let* task = Json.string_field "task" fields in
   let* artifacts = string_list_field "artifacts" fields in
   let* deliverable_sha256 = sha256_field "deliverable_sha256" fields in
   Ok
@@ -143,6 +166,7 @@ let registration_of_yojson json =
     ; check
     ; definition_sha256
     ; runner
+    ; place
     ; timeout_sec
     ; task
     ; artifacts
@@ -205,12 +229,6 @@ let outcome_to_yojson = function
     `Assoc [ kind_field, `String "cancelled"; "by", `String "operator" ]
   | Interrupted -> `Assoc [ kind_field, `String "interrupted" ]
   | Run_raised reason -> `Assoc [ kind_field, `String "run_raised"; "reason", `String reason ]
-;;
-
-let field name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error (Printf.sprintf "%S is missing" name)
 ;;
 
 let outcome_of_yojson json =
@@ -321,7 +339,7 @@ module Payload = struct
   let completion_to_yojson = completion_to_yojson
   let completion_of_yojson = completion_of_yojson
 
-  (* A row is a few hundred bytes; nothing is worth re-reading from disk. *)
+  (* A list of runs reads every field, so nothing is dropped from memory. *)
   let shed_registration registration = registration
   let shed_completion completion = completion
   let running_noun = "check run(s)"
@@ -344,7 +362,13 @@ type t = Store.t
 
 let storage_filename = "keeper-check-runs.jsonl"
 let replay path = Store.replay path
-let replay_status = Store.replay_status
+let cut_replay_log = Store.cut_replay_log
+
+let unreadable_rows t =
+  match Store.replay_status t with
+  | Not_replayed | Log_absent -> 0
+  | Replayed { malformed_lines; _ } -> malformed_lines
+;;
 
 let register t ~run_id ~started_at registration =
   match

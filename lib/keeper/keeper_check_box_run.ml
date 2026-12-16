@@ -119,13 +119,20 @@ let command_outcome (outcome : Masc_exec.Sandbox_target.run_outcome) =
   | Transport_failed { failure = Lane_unavailable; reason; _ } -> Command_unreached reason
 ;;
 
+type place =
+  { host : string
+  ; user : string
+  ; port : int
+  ; run_root : string
+  }
+
 type box =
   { runner : string
   ; timeout_sec : int
   ; remote : Keeper_sandbox_remote.check_box
   ; root : string
   ; dir : string
-  ; run_root : string
+  ; place : place
   }
 
 let admit ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec () =
@@ -147,10 +154,18 @@ let admit ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec () =
     Keeper_remote_path.normalize_remote (Keeper_sandbox_remote.check_box_remote_root remote)
   in
   let dir = join root checks_dir in
-  Ok { runner; timeout_sec; remote; root; dir; run_root = join dir run_id }
+  (* [Exec_ssh_endpoint.same_account] reads a host without its case. *)
+  let place =
+    { host = String.lowercase_ascii endpoint.host
+    ; user = endpoint.user
+    ; port = endpoint.port
+    ; run_root = join dir run_id
+    }
+  in
+  Ok { runner; timeout_sec; remote; root; dir; place }
 ;;
 
-let box_run_root (box : box) = box.run_root
+let place (box : box) = box.place
 
 let runner_at ?deadline (box : box) request_root =
   Keeper_sandbox_remote.check_box_runner ?deadline ~request_root
@@ -170,25 +185,35 @@ let remove_folder (box : box) =
         (Float.of_int box.timeout_sec
          +. Keeper_sandbox_remote.check_box_dispatch_overhead_sec box.remote)
   in
-  match runner_at ~deadline box box.root with
-  | Error reason -> Left reason
-  | Ok at_root ->
-    (match
-       send at_root
-         [ "sh"
-         ; "-c"
-         ; "chmod -R u+rwX -- \"$1\" 2>/dev/null; rm -rf -- \"$1\""
-         ; "sh"
-         ; box.run_root
-         ]
-     with
-     | Ran { status; stderr; _ } ->
-       (match status with
-        | Unix.WEXITED 0 -> Removed
-        | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-          Left (status_text status ^ ": " ^ String.trim stderr))
-     | Transport_failed { reason; _ } -> Left reason
-     | exception exn -> Left ("check_run_cleanup_raised: " ^ Printexc.to_string exn))
+  let cleanup =
+    match runner_at ~deadline box box.root with
+    | Error reason -> Left reason
+    | Ok at_root ->
+      (match
+         send at_root
+           [ "sh"
+           ; "-c"
+           ; "chmod -R u+rwX -- \"$1\" 2>/dev/null; rm -rf -- \"$1\""
+           ; "sh"
+           ; box.place.run_root
+           ]
+       with
+       | Ran { status; stderr; _ } ->
+         (match status with
+          | Unix.WEXITED 0 -> Removed
+          | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+            Left (status_text status ^ ": " ^ String.trim stderr))
+       | Transport_failed { reason; _ } -> Left reason
+       | exception exn -> Left ("check_run_cleanup_raised: " ^ Printexc.to_string exn))
+  in
+  (match cleanup with
+   | Removed | Nothing_made -> ()
+   | Left _ ->
+     (* A removal the caller's cancellation ended says nothing about the
+        folder, so the cancellation goes on instead. Under
+        [Eio.Cancel.protect] this does nothing. *)
+     Eio.Fiber.check ());
+  cleanup
 ;;
 
 let run_on ?stop (box : box) ~argv ~harness ~deliverable =
@@ -212,7 +237,7 @@ let run_on ?stop (box : box) ~argv ~harness ~deliverable =
           ; "mkdir -p -- \"$1\" && mkdir -- \"$2\""
           ; "sh"
           ; box.dir
-          ; box.run_root
+          ; box.place.run_root
           ]
       in
       (match outcome with
@@ -224,7 +249,7 @@ let run_on ?stop (box : box) ~argv ~harness ~deliverable =
       box_step ~step:Prepare outcome
   in
   let in_run_folder () =
-    match runner_at box box.run_root with
+    match runner_at box box.place.run_root with
     | Error reason -> Box_failed { step = Prepare; reason }
     | Ok in_run ->
       let upload step name bytes =
@@ -262,7 +287,7 @@ let run_on ?stop (box : box) ~argv ~harness ~deliverable =
     if !may_have_made then Eio.Cancel.protect (fun () -> remove_folder box) else Nothing_made
   in
   let report outcome =
-    ({ runner = box.runner; run_root = box.run_root; outcome; cleanup = cleanup () }
+    ({ runner = box.runner; run_root = box.place.run_root; outcome; cleanup = cleanup () }
      : _ report)
   in
   match work () with
@@ -276,14 +301,14 @@ let run_on ?stop (box : box) ~argv ~harness ~deliverable =
      | Removed | Nothing_made -> ()
      | Left detail ->
        Log.Keeper.warn "check_run_cleanup_failed: runner %s left %s: %s" box.runner
-         box.run_root detail);
+         box.place.run_root detail);
     Printexc.raise_with_backtrace exn backtrace
   | exception exn ->
     (* masc itself raised, so the command's result is unknown. The run still
        removes its folder and says what was raised. *)
     let detail = Printexc.to_string exn in
-    Log.Keeper.error "check_run_raised: runner %s run %s: %s" box.runner box.run_root
-      detail;
+    Log.Keeper.error "check_run_raised: runner %s run %s: %s" box.runner
+      box.place.run_root detail;
     report (Raised detail)
 ;;
 

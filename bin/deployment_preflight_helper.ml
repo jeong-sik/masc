@@ -1389,6 +1389,8 @@ let run_registry_cuts =
     , Masc.Verification_run_registry.cut_replay_log )
   ; ( Masc.Goal_verification_run_registry.storage_filename
     , Masc.Goal_verification_run_registry.cut_replay_log )
+  ; ( Masc.Keeper_check_run_record.storage_filename
+    , Masc.Keeper_check_run_record.cut_replay_log )
   ]
 ;;
 

@@ -3,9 +3,13 @@
 
     {!start} refuses a definition that cannot run, admits its box, writes the
     run's first row and returns while the run goes on. The run's end, a
-    cancellation and a failure of the box each write the run's completion.
-    After a restart, {!sweep} removes the folders the interrupted runs left on
-    their boxes. *)
+    {!cancel} and a failure of the box each write the run's completion. A
+    server that stops writes none: the next one reads the run back as
+    interrupted, and {!sweep} removes the folder it left on its box.
+
+    A completion that cannot be written is logged and not kept. The record
+    then says the run is running until the next server reads it back as
+    interrupted. *)
 
 (** A definition field the run needs but the group file leaves out, as a
     template ships it. *)
@@ -62,8 +66,10 @@ val start_refusal_to_string : start_refusal -> string
 
 val start :
   t -> sw:Eio.Switch.t -> request -> (Keeper_check_box_run.run_id, start_refusal) result
-(** Start a run on [sw], which must outlive the calling turn. A refusal
-    writes nothing and sends nothing to the box. *)
+(** Start a run on [sw], which must outlive the calling turn, belong to the
+    calling domain and not be finished. A refusal sends nothing to the box and
+    writes nothing, except that a row whose write failed late may be in the
+    file ({!Keeper_check_run_record.register}). *)
 
 type cancel_request =
   | Keeper_cancel of string  (** The named Keeper asks; it must be the caller. *)
@@ -74,6 +80,7 @@ type cancel_result =
       (** The run is told to stop; its completion says [Cancelled] unless its
           own result came first. *)
   | Already_ended
+      (** The run has ended, also when its completion could not be written. *)
   | Not_callers_run  (** The asking Keeper did not call this run. *)
   | Unknown_run
 
@@ -82,9 +89,13 @@ val cancel : t -> run_id:string -> cancel_request -> cancel_result
 val sweep : t -> unit
 (** For each run read back as interrupted whose folder is still awaiting
     removal, remove that folder from its box and write the result. A box the
-    server can no longer admit leaves the folder, and the record says why.
-    Each removal is bounded by the run's [timeout_sec] and the box's
-    dispatch overhead. *)
+    server can no longer admit, or a runner that now names another account or
+    root, leaves the folder, and the record says why. Each removal is bounded
+    by the run's [timeout_sec] and the box's dispatch overhead. A cancelled
+    sweep leaves the runs it did not settle for the next server.
+
+    Nothing is removed or written while the record has rows that do not read
+    ({!Keeper_check_run_record.unreadable_rows}). *)
 
 val boot : base_path:string -> (t, [ `Already_installed ]) result
 (** Read the workspace's record, make the server's service and install it

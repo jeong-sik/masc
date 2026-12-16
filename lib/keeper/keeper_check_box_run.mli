@@ -84,6 +84,17 @@ type box
 (** A box {!admit} accepted for one run: the endpoint, the run's folder and
     the run's [timeout_sec]. *)
 
+(** Where a run's folder is: the account, as
+    {!Exec_ssh_endpoint.same_account} compares it, and the folder's path
+    there. A runner's name can be given another account or root later, so the
+    name alone does not say where a run's folder was made. *)
+type place =
+  { host : string  (** In lower case. *)
+  ; user : string
+  ; port : int
+  ; run_root : string
+  }
+
 val admit :
   ?ssh_bin:string ->
   base_path:string ->
@@ -96,8 +107,8 @@ val admit :
     {!Keeper_sandbox_ssh.resolve_check_box} admits it. Nothing is sent to
     the box. *)
 
-val box_run_root : box -> string
-(** The run's folder on the box. *)
+val place : box -> place
+(** The account and the path of the run's folder. *)
 
 val run_on :
   ?stop:'stop Eio.Promise.t ->
@@ -115,9 +126,9 @@ val run_on :
 
     Resolving [stop] ends the box work and makes the outcome {!Stopped} with
     the value it was resolved with, unless the work's own result came first.
-    Only a cancellation raises; anything else masc raises becomes {!Raised}. The folder is removed after the
-    command, a failed box step or a stop, and also when the calling fiber is
-    cancelled: the removal then runs protected from the cancellation, and
+    Only a cancellation raises; anything else masc raises becomes {!Raised}.
+    The folder is removed after the command, a failed box step or a stop, and
+    also when the calling fiber is cancelled: the removal then runs protected from the cancellation, and
     the cancellation is raised after it. The removal is bounded by
     [timeout_sec] and the box's dispatch overhead in all, including its wait
     for a slot. The [run_id] must be one no other run uses: a folder already
@@ -127,7 +138,8 @@ val remove_folder : box -> cleanup
 (** Remove the run's folder, as {!run_on} does after its command, within the
     same bound. A folder that is not there is [Removed]. Never
     [Nothing_made]: this does not know who made the folder, so it is for a
-    run whose id named it, such as one a server restart interrupted. *)
+    run whose id named it, such as one a server restart interrupted. A
+    cancellation that ends the removal is raised, not reported as [Left]. *)
 
 val run :
   ?ssh_bin:string ->

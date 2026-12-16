@@ -117,8 +117,13 @@ let outcome_of_box ~steps : Record.canceller Keeper_check_box_run.outcome -> Rec
   | Raised detail -> Run_raised detail
 ;;
 
+(* The run has its result by now, so a server that stops does not keep it from
+   the record. *)
 let finish t ~run_id completion =
-  match Record.complete t.record ~run_id (fun (_ : Record.completion option) -> completion) with
+  match
+    Eio.Cancel.protect (fun () ->
+      Record.complete t.record ~run_id (fun (_ : Record.completion option) -> completion))
+  with
   | Ok () -> ()
   | Error detail ->
     (* The run has ended but the record still says it runs; a restart reads it
@@ -167,6 +172,7 @@ let start t ~sw (request : request) =
     ; check = Patchbay_first_class.slug_to_string request.definition.name
     ; definition_sha256 = runnable.definition_sha256
     ; runner = runnable.runner
+    ; place = Keeper_check_box_run.place box
     ; timeout_sec = runnable.timeout_sec
     ; task = request.task
     ; artifacts = List.sort_uniq String.compare request.artifacts
@@ -247,7 +253,16 @@ let sweep_one t (run : Record.run) =
            ~timeout_sec:run.registration.timeout_sec ()
        with
        | Error refusal -> Left (Keeper_check_box_run.refusal_to_string refusal)
-       | Ok box -> cleanup_of_box (Keeper_check_box_run.remove_folder box))
+       | Ok box ->
+         (* Removing a path that is not there succeeds, so a runner that now
+            names another account or root would be reported as removed. *)
+         if Keeper_check_box_run.place box = run.registration.place
+         then cleanup_of_box (Keeper_check_box_run.remove_folder box)
+         else
+           Left
+             (Printf.sprintf
+                "check_run_box_moved: runner %s now names another account or root than when the run started"
+                run.registration.runner))
   in
   match
     Record.complete t.record ~run_id:run.run_id (fun previous ->
@@ -261,12 +276,20 @@ let sweep_one t (run : Record.run) =
 ;;
 
 let sweep t =
-  List.iter
-    (fun (run : Record.run) ->
-       match run.status with
-       | Ended { cleanup = Awaiting_sweep; _ } -> sweep_one t run
-       | Ended { cleanup = Removed | Nothing_made | Left _; _ } | Running -> ())
-    (Record.runs t.record)
+  match Record.unreadable_rows t.record with
+  | 0 ->
+    List.iter
+      (fun (run : Record.run) ->
+         match run.status with
+         | Ended { cleanup = Awaiting_sweep; _ } -> sweep_one t run
+         | Ended { cleanup = Removed | Nothing_made | Left _; _ } | Running -> ())
+      (Record.runs t.record)
+  | rows ->
+    (* One of them may be the completion of a run that reads as interrupted.
+       A row written now would be the later one and hide it. *)
+    Log.Keeper.error
+      "check_run_sweep_skipped: %d rows of %s do not read, so no interrupted run is settled"
+      rows Record.storage_filename
 ;;
 
 let installed : t option Atomic.t = Atomic.make None

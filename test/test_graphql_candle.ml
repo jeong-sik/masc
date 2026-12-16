@@ -54,9 +54,7 @@ let with_workspace f =
       ignore (Workspace.reset config);
       Fs_compat.clear_fs ();
       cleanup_dir base_path)
-    (fun () ->
-      Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None (fun () ->
-          f ~base_path ~config))
+    (fun () -> f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?variables_json query =

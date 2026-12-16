@@ -502,9 +502,6 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
       Config_dir_resolver.reset ())
     (fun () ->
       Masc_test_deps.with_workspace base_dir (fun () ->
-        Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
-          (Some (Filename.concat base_dir ".masc/config")) (fun () ->
-            Config_dir_resolver.reset ();
             Eio_main.run @@ fun env ->
             ensure_fs env;
             Eio.Switch.run @@ fun sw ->
@@ -778,7 +775,7 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
                      "re-verified cleanly"
                      reason
                  | Some _ | None ->
-                   Alcotest.fail "durable registry missing Approved run after reconciliation")))))
+                   Alcotest.fail "durable registry missing Approved run after reconciliation"))))
 
 (* review_queue / deferred_queue / review_summary fields were emitted for
    a retired dashboard surface; the producers (split_review_items,

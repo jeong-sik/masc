@@ -11,12 +11,7 @@ let with_workspace f () =
   Fs_compat.set_fs fs;
   let base_path = Unix.realpath (Filename.temp_dir "masc-shared-query-" "") in
   Fun.protect ~finally:(fun () -> Eio.Path.rmtree Eio.Path.(fs / base_path)) @@ fun () ->
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Fun.protect ~finally:(fun () ->
-    match previous with
-    | Some dir -> Unix.putenv "MASC_CONFIG_DIR" dir
-    | None -> Unix.unsetenv "MASC_CONFIG_DIR") @@ fun () ->
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base_path ".masc/config");
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
   let config = Masc.Workspace.default_config base_path in
   let query ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper () =

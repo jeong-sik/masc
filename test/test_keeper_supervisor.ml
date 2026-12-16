@@ -126,28 +126,21 @@ let resolve_done_for_test reg value =
   | Ok () -> ()
   | Error error -> fail (Lane.start_error_to_string error)
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-
+(* Runs [f] in a new workspace [base_dir], adopted while [f] runs, with
+   [config_dir] its config root. *)
 let with_config_dir f =
   let dir = temp_dir () in
-  let config_dir = Filename.concat dir "config" in
+  let config_dir = Config_dir_resolver.config_root_path_for_base_path ~base_path:dir in
   mkdir_p (Filename.concat config_dir "keepers");
-  let original = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original;
-      Config_dir_resolver.reset ();
-      cleanup_dir dir)
+    ~finally:(fun () -> cleanup_dir dir)
     (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
-      (* The keepers these fixtures declare name "base"; boot refuses a name
-         with nothing promoted on this host, so the workspace has a build. *)
-      Masc_test_deps.write_sandbox_image_catalog ~base_path:dir
-        [ "base", Masc_test_deps.live_sandbox_image_tag ];
-      f config_dir)
+      Masc_test_deps.with_workspace dir (fun () ->
+        (* The keepers these fixtures declare name "base"; boot refuses a name
+           with nothing promoted on this host, so the workspace has a build. *)
+        Masc_test_deps.write_sandbox_image_catalog ~base_path:dir
+          [ "base", Masc_test_deps.live_sandbox_image_tag ];
+        f ~base_dir:dir config_dir))
 
 let write_keeper_toml config_dir ~name =
   let profile_dir = Filename.concat (Filename.concat config_dir "keepers") name in
@@ -473,12 +466,11 @@ let latest_log_seq () =
   | [] -> -1
 
 let test_declarative_boot_materializes_instructions () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "intent-only" in
   let instructions = "watch fleet safety and repair keeper bootstrap" in
   write_keeper_toml_with_instructions config_dir ~name ~instructions;
@@ -504,12 +496,11 @@ let test_declarative_boot_materializes_instructions () =
            (KR.boot_meta_failure_for ~base_path:config.base_path ~name)))
 
 let test_declarative_boot_allows_empty_goal_links () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "empty-intent" in
   write_empty_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -538,10 +529,10 @@ let test_declarative_boot_allows_empty_goal_links () =
    takes its path: the counters leave service, but the only copy is no longer
    destroyed (2026-08-29, nine keepers zeroed by a schema cut). *)
 let test_unreadable_meta_parking_preserves_same_time_copies () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir _ ->
   Eio_main.run @@ fun env ->
   ensure_fs env;
-  let config = Masc.Workspace.default_config (Filename.dirname config_dir) in
+  let config = Masc.Workspace.default_config base_dir in
   let name = "same-time-parking" in
   let path = Keeper_types_profile.keeper_meta_path config name in
   Fs_compat.mkdir_p (Filename.dirname path);
@@ -569,12 +560,11 @@ let test_unreadable_meta_parking_preserves_same_time_copies () =
 ;;
 
 let test_declarative_boot_rematerializes_incompatible_meta () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "incompatible-meta" in
   write_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -703,12 +693,11 @@ let test_declarative_boot_rematerializes_incompatible_meta () =
            (KR.boot_meta_failure_for ~base_path:config.base_path ~name)))
 
 let test_declarative_boot_records_typed_invalid_config_failure () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "invalid-config" in
   let keeper_path =
     Filename.concat (Filename.concat config_dir "keepers") (name ^ ".toml")
@@ -748,12 +737,11 @@ let test_declarative_boot_records_typed_invalid_config_failure () =
    does not boot, and the refusal is recorded where the boot failure is read.
    [with_config_dir] promotes only [base]. *)
 let test_declarative_boot_refuses_an_unbuilt_sandbox_image () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "unbuilt-image" in
   write_file
     (Filename.concat (Filename.concat config_dir "keepers") (name ^ ".toml"))
@@ -780,12 +768,11 @@ let test_declarative_boot_refuses_an_unbuilt_sandbox_image () =
       (KR.boot_meta_failure_cause_label failure.cause)
 
 let test_reconcile_materializes_configured_keeper_without_meta () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "hot-restored" in
   write_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -817,12 +804,11 @@ let test_reconcile_materializes_configured_keeper_without_meta () =
     (List.rev !supervised)
 
 let test_reconcile_does_not_double_start_materialized_keeper () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "hot-registered" in
   write_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -858,12 +844,11 @@ let test_reconcile_does_not_double_start_materialized_keeper () =
     (Reg.is_registered ~base_path:config.base_path name)
 
 let test_reconcile_supervises_boot_judged_activation_mode () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "toml-on-demand-owner" in
   write_empty_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -910,12 +895,11 @@ let test_reconcile_supervises_boot_judged_activation_mode () =
     (List.rev !supervised_modes)
 
  let test_reconcile_keeps_manual_paused_task_owner () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "manual-paused-owner" in
   write_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -963,12 +947,11 @@ let test_reconcile_supervises_boot_judged_activation_mode () =
   | Error err -> fail err
 
 let test_reconcile_materialize_failure_continues_with_metric () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let failing = "a-missing-meta" in
   let healthy = "b-hot-restored" in
   write_keeper_toml config_dir ~name:failing;
@@ -1004,12 +987,11 @@ let test_reconcile_materialize_failure_continues_with_metric () =
     (Masc.Otel_metric_store.metric_total metric)
 
 let test_reconcile_supervise_exception_continues () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let failing = "a-supervise-raises" in
   let healthy = "b-supervised" in
   write_keeper_toml config_dir ~name:failing;
@@ -1051,12 +1033,11 @@ let test_reconcile_supervise_exception_continues () =
    [Fiber_started] dispatch -- and no [fiber_start_rejected:
    invalid_transition: crashed -> running] -- is attempted against it. *)
 let test_supervise_keepalive_retains_sweep_owned_entries () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir _ ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   Eio.Switch.on_release sw (fun () ->
       Reg.For_testing.clear ();
       KR.reset_test_state base_dir);
@@ -1135,9 +1116,8 @@ let test_supervise_keepalive_retains_sweep_owned_entries () =
        !launched)
 
 let test_supervise_recovery_requires_same_offline_generation () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir _ ->
   Eio_main.run @@ fun _env ->
-  let base_dir = Filename.dirname config_dir in
   Fun.protect
     ~finally:(fun () -> Reg.For_testing.clear ())
     (fun () ->
@@ -1345,14 +1325,13 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
    they were. A start that is attempted and refused still counts and
    publishes [admission_denied]. *)
 let test_sweep_counts_no_rejection_for_a_retained_keeper () =
-  with_config_dir @@ fun config_dir ->
+  with_config_dir @@ fun ~base_dir config_dir ->
   Masc_test_deps.with_process_env "MASC_KEEPER_AUTONOMOUS_ENABLED" (Some "false")
   @@ fun () ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  let base_dir = Filename.dirname config_dir in
   let name = "retained-by-autonomous-switch" in
   write_keeper_toml config_dir ~name;
   Eio.Switch.on_release sw (fun () ->
@@ -1655,15 +1634,13 @@ let test_restart_path_emits_attempt_and_started_outcome_metrics () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  with_config_dir @@ fun config_dir ->
-  let base_dir = temp_dir () in
+  with_config_dir @@ fun ~base_dir config_dir ->
   let name = "restart-metric-keeper" in
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_keepalive.stop_keepalive ~base_path:base_dir name;
       Reg.For_testing.clear ();
-      Masc.Keeper_runtime.reset_test_state base_dir;
-      cleanup_dir base_dir)
+      Masc.Keeper_runtime.reset_test_state base_dir)
     (fun () ->
       let config = Masc.Workspace.default_config base_dir in
       let _init_msg = Masc.Workspace.init config ~agent_name:(Some supervisor_agent_name) in
@@ -1722,15 +1699,13 @@ let test_restart_leaves_librarian_lane_open () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  with_config_dir @@ fun config_dir ->
-  let base_dir = temp_dir () in
+  with_config_dir @@ fun ~base_dir config_dir ->
   let name = "restart-reopens-librarian" in
   Fun.protect
     ~finally:(fun () ->
       Memory_lane.For_testing.reset ();
       Reg.For_testing.clear ();
-      Masc.Keeper_runtime.reset_test_state base_dir;
-      cleanup_dir base_dir)
+      Masc.Keeper_runtime.reset_test_state base_dir)
     (fun () ->
       Memory_lane.For_testing.reset ();
       let config = Masc.Workspace.default_config base_dir in
@@ -2374,13 +2349,11 @@ let test_ordinary_crash_restarts_normally () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
-  with_config_dir @@ fun config_dir ->
-  let base_dir = temp_dir () in
+  with_config_dir @@ fun ~base_dir config_dir ->
   Fun.protect
     ~finally:(fun () ->
       Reg.For_testing.clear ();
-      Masc.Keeper_runtime.reset_test_state base_dir;
-      cleanup_dir base_dir)
+      Masc.Keeper_runtime.reset_test_state base_dir)
     (fun () ->
       let config = Masc.Workspace.default_config base_dir in
       let _init_msg = Masc.Workspace.init config ~agent_name:(Some supervisor_agent_name) in

@@ -136,7 +136,6 @@ let test_dev_origin_toml_matches_boot () =
     Config_boot_overrides.reset_for_tests ();
     Fs_compat.remove_tree root) @@ fun () ->
   Fs_compat.mkdir_p config_dir;
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Masc_test_deps.with_process_env "MASC_ALLOW_ANONYMOUS_MUTATIONS" None @@ fun () ->
   let write raw =
     let text = Printf.sprintf "[transport]\ndev_mutation_origins = %S\n" raw in

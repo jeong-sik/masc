@@ -63,10 +63,6 @@ let with_env name value f =
       | None -> Unix.putenv name "")
     f
 
-let with_explicit_test_config_root config_root f =
-  with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "1") @@ fun () ->
-  with_env "MASC_CONFIG_DIR" (Some config_root) f
-
 let with_config_input name value f =
   let saved_env = Sys.getenv_opt name in
   let saved_override = Config_boot_overrides.get_opt name in
@@ -877,7 +873,6 @@ let test_bootstrap_base_path_config_root_copies_shared_seed_but_not_keepers () =
       ignore (make_config_root repo);
       let base_path = Filename.concat dir "base" in
       mkdir_p base_path;
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd repo @@ fun () ->
       (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
          (fun ~runtime_config_path:_ ->
@@ -915,7 +910,6 @@ let test_created_root_populated_before_lock_is_not_fresh_seeded () =
        startup acquired the configuration lock. The old created flag alone
        must not turn this into a full fresh install. *)
     write_file runtime_path "# operator configuration";
-    with_env "MASC_CONFIG_DIR" None @@ fun () ->
     with_cwd repo @@ fun () ->
     (match Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
        Server_runtime_config_root_bootstrap.bootstrap_initial_config_root ~base_path ~created:true;
@@ -938,7 +932,6 @@ let test_fresh_config_root_is_filled_as_asked () =
     let seed = make_config_root repo in
     mkdir_p (Filename.concat seed "keepers-default");
     write_file (Filename.concat seed "keepers-default/default-imp.toml") "[keeper]";
-    with_env "MASC_CONFIG_DIR" None @@ fun () ->
     with_cwd repo @@ fun () ->
     let definitions_after fresh_root name =
       let base_path = Filename.concat dir name in
@@ -969,7 +962,6 @@ let test_bootstrap_base_path_config_root_backfills_missing_prompts () =
       let config_root = Filename.concat base_path ".masc/config" in
       mkdir_p config_root;
       write_file (Filename.concat config_root "runtime.toml") local_runtime_toml;
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd repo @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path;
       Alcotest.(check string) "existing runtime preserved" local_runtime_toml
@@ -991,48 +983,6 @@ let test_bootstrap_base_path_config_root_backfills_missing_prompts () =
         (Sys.file_exists (Filename.concat config_root "agent-core-models.toml"));
       ())
 
-let test_bootstrap_base_path_config_root_skips_explicit_config_override () =
-  with_temp_dir "startup-config-explicit" (fun dir ->
-      let repo = Filename.concat dir "repo" in
-      mkdir_p repo;
-      ignore (make_config_root repo);
-      let base_path = Filename.concat dir "base" in
-      mkdir_p base_path;
-      let explicit = Filename.concat dir "override-config" in
-      mkdir_p explicit;
-      with_env "MASC_CONFIG_DIR" (Some explicit) @@ fun () ->
-      with_cwd repo @@ fun () ->
-      Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path;
-      Alcotest.(check bool) "base-path config not bootstrapped" false
-        (Sys.file_exists (Filename.concat base_path ".masc/config")))
-
-let test_initial_configuration_relative_override_matches_writer_path () =
-  with_temp_dir "startup-relative-override" (fun dir ->
-    let process_cwd = Filename.concat dir "process" in
-    let base_path = Filename.concat dir "workspace" in
-    mkdir_p process_cwd;
-    mkdir_p base_path;
-    let config_root = Filename.concat base_path "relative-config" in
-    mkdir_p config_root;
-    let runtime_path = Filename.concat config_root "runtime.toml" in
-    write_file runtime_path "[runtime]";
-    with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "1") @@ fun () ->
-    with_env "MASC_CONFIG_DIR" (Some "relative-config") @@ fun () ->
-    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
-    with_cwd process_cwd @@ fun () ->
-    Config_dir_resolver.reset ();
-    Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
-    match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
-       (fun ~runtime_config_path ->
-         Alcotest.(check string) "initial lock uses explicit workspace override" runtime_path runtime_config_path;
-         Alcotest.(check (option string)) "runtime initialization and resume use writer path"
-           (Some runtime_path) (Runtime.config_path ());
-         Alcotest.(check string) "generic prompt readers use the same root" config_root
-           (Config_dir_resolver.resolve ()).config_root.path;
-         Alcotest.(check string) "constructor uses the same config root" config_root
-           (Server_runtime_bootstrap.startup_config_resolution ~base_path).config_root.path) with
-     | Ok () -> () | Error detail -> Alcotest.fail detail))
-
 let test_startup_config_resolution_defaults_to_bootstrapped_root () =
   with_temp_dir "startup-config-activate" (fun dir ->
       let base_path = Filename.concat dir "base" in
@@ -1040,30 +990,12 @@ let test_startup_config_resolution_defaults_to_bootstrapped_root () =
       mkdir_p (Filename.concat config_root "prompts");
       mkdir_p (Filename.concat config_root "keepers");
       write_file (Filename.concat config_root "runtime.toml") "";
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       let resolution =
         Server_runtime_bootstrap.startup_config_resolution ~base_path
       in
       let expected = config_root in
       Alcotest.(check string) "returns base-path config root" expected
-        resolution.Config_dir_resolver.config_root.path;
-      Alcotest.(check (option string)) "env remains effectively unset" None
-        ((Host_config.from_env ()).config_dir))
-
-let test_startup_config_resolution_preserves_explicit_override () =
-  with_temp_dir "startup-config-activate-explicit" (fun dir ->
-      let base_path = Filename.concat dir "base" in
-      let explicit = Filename.concat dir "custom-config" in
-      mkdir_p (Filename.concat base_path ".masc/config");
-      mkdir_p explicit;
-      with_env "MASC_CONFIG_DIR" (Some explicit) @@ fun () ->
-      let resolution =
-        Server_runtime_bootstrap.startup_config_resolution ~base_path
-      in
-      Alcotest.(check string) "explicit override preserved" explicit
-        resolution.Config_dir_resolver.config_root.path;
-      Alcotest.(check (option string)) "env override unchanged" (Some explicit)
-        (Sys.getenv_opt "MASC_CONFIG_DIR"))
+        resolution.Config_dir_resolver.config_root.path)
 
 let test_bootstrap_base_path_config_root_collapses_masc_input () =
   with_temp_dir "startup-config-collapse" (fun dir ->
@@ -1072,7 +1004,6 @@ let test_bootstrap_base_path_config_root_collapses_masc_input () =
       ignore (make_config_root repo);
       let base_path = Filename.concat dir "base" in
       mkdir_p (Filename.concat base_path Common.masc_dirname);
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd repo @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root
         ~base_path:(Filename.concat base_path Common.masc_dirname);
@@ -1107,7 +1038,6 @@ let test_bootstrap_empty_mode_creates_scaffold_without_files () =
       ignore (make_config_root repo);
       let base_path = Filename.concat dir "base" in
       mkdir_p base_path;
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_env "MASC_CONFIG_BOOTSTRAP" (Some "empty") @@ fun () ->
       with_cwd repo @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path;
@@ -1129,7 +1059,6 @@ let test_bootstrap_skip_mode_creates_nothing () =
       ignore (make_config_root repo);
       let base_path = Filename.concat dir "base" in
       mkdir_p base_path;
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_env "MASC_CONFIG_BOOTSTRAP" (Some "skip") @@ fun () ->
       with_cwd repo @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path;
@@ -1343,7 +1272,7 @@ let test_health_json_surfaces_durable_paused_keepers () =
       List.iter
         (write_config_root_keeper_toml config_root)
         [ "durable-paused" ];
-      with_explicit_test_config_root config_root @@ fun () ->
+      Adopted_workspace.with_adopted (Some dir) @@ fun () ->
       let previous_state = Server_auth.For_testing.snapshot_server_state () in
       Config_dir_resolver.reset ();
       Fun.protect
@@ -1541,8 +1470,8 @@ let test_health_json_surfaces_durable_paused_keepers () =
    JSON but not a Keeper meta bumps it on every read. *)
 let test_fleet_projections_read_each_keeper_meta_once () =
   with_temp_dir "light-fleet-meta-read-once" (fun dir ->
-    let config_root = make_config_root dir in
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    ignore (make_base_path_config_root dir);
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -1621,8 +1550,8 @@ let test_fleet_projections_read_each_keeper_meta_once () =
 
 let test_shell_fleet_observation () =
   with_temp_dir "shell-fleet-observation" (fun dir ->
-    let config_root = make_config_root dir in
-    with_explicit_test_config_root config_root @@ fun () ->
+    let config_root = make_base_path_config_root dir in
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -1739,8 +1668,8 @@ let test_shell_fleet_observation () =
    whose profile does not load, so the full projection must not report it. *)
 let test_full_runtime_resolution_bootable_follows_the_boot_path () =
   with_temp_dir "full-fleet-bootable-boot-path" (fun dir ->
-    let config_root = make_config_root dir in
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    let config_root = make_base_path_config_root dir in
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -1828,8 +1757,8 @@ let test_full_runtime_resolution_bootable_follows_the_boot_path () =
 
 let test_health_json_observes_owner_turn () =
   with_temp_dir "health-keeper-owner-work" (fun dir ->
-    let config_root = make_config_root dir in
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    ignore (make_base_path_config_root dir);
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -1910,8 +1839,8 @@ let test_health_json_observes_owner_turn () =
 
 let test_health_json_surfaces_board_event_collection_failure () =
   with_temp_dir "health-board-event-collection-failure" (fun dir ->
-    let config_root = make_config_root dir in
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    ignore (make_base_path_config_root dir);
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Keeper_heartbeat_loop_board_events.For_testing.reset ();
@@ -1978,8 +1907,8 @@ let test_health_json_surfaces_board_event_collection_failure () =
    [skills] table reaches the top-level operator reasons through it. *)
 let test_health_json_surfaces_rejected_skill_config () =
   with_temp_dir "health-skill-catalog" (fun dir ->
-    let config_root = make_config_root dir in
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    let config_root = make_base_path_config_root dir in
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2024,13 +1953,13 @@ let test_health_json_surfaces_rejected_skill_config () =
 
 let test_keeper_identity_drift_health_json_surfaces_config_meta_split () =
   with_temp_dir "keeper-identity-drift" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_config_root_keeper_toml config_root "mad-improver";
     write_file
       (Filename.concat (Filename.concat config_root "keepers") "operator.toml")
       "[keeper]\ninstructions = \"test keeper\"\nactivation_mode = \"manual\"\n";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2092,7 +2021,7 @@ let test_keeper_identity_drift_health_json_surfaces_config_meta_split () =
 let test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
     () =
   with_temp_dir "keeper-identity-drift-base-autoboot" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_file
       (Filename.concat (Filename.concat config_root "keepers") "base.toml")
@@ -2101,7 +2030,7 @@ let test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
       (Filename.concat config_root "keepers")
       "base"
       "default keeper\n";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2134,8 +2063,8 @@ let test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
 
 let test_health_json_reports_unclassified_timeout_pause_without_mutation () =
   with_temp_dir "health-timeout-paused-without-policy" (fun dir ->
-    let config_root = make_config_root dir in
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    ignore (make_base_path_config_root dir);
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2170,10 +2099,10 @@ let test_health_json_reports_unclassified_timeout_pause_without_mutation () =
 
 let test_health_json_reports_dormant_task_owner_as_advisory () =
   with_temp_dir "health-active-task-owner-without-fiber" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_config_root_keeper_toml ~autoboot_enabled:false config_root "omega";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2265,9 +2194,9 @@ let test_health_json_reports_dormant_task_owner_as_advisory () =
 
 let test_health_json_keeps_awaiting_verification_in_system_llm_lane () =
   with_temp_dir "health-awaiting-verification-system-llm" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2383,9 +2312,9 @@ let test_health_json_keeps_awaiting_verification_in_system_llm_lane () =
           (fleet_safety |> member "operator_action_required" |> to_bool)))
 let test_health_json_reports_non_keeper_active_task_owner_as_advisory () =
   with_temp_dir "health-non-keeper-active-task-owner" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2484,10 +2413,10 @@ let test_health_json_reports_non_keeper_active_task_owner_as_advisory () =
    asking the operator to act on the pause they had just chosen. *)
 let test_health_json_reports_paused_keeper_active_task_owner_as_advisory () =
   with_temp_dir "health-paused-keeper-active-task-owner" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_config_root_keeper_toml config_root "omega";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2557,12 +2486,12 @@ let test_health_json_reports_paused_keeper_active_task_owner_as_advisory () =
    every other name is not a keeper: a task held by one stays a blocker. *)
 let test_health_json_reports_unreadable_keeper_profile_as_scan_error () =
   with_temp_dir "health-unreadable-keeper-profile" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_file
       (Filename.concat (Filename.concat config_root "keepers") "omega.toml")
       "[keeper]\nactivation_mode = \"manual\"\n";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2615,14 +2544,14 @@ let test_health_json_reports_unreadable_keeper_profile_as_scan_error () =
    pi. *)
 let test_health_json_owner_rows_answer_from_each_keepers_own_reads () =
   with_temp_dir "health-owner-rows-own-reads" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     let keepers_dir = Filename.concat config_root "keepers" in
     Sys.remove (Filename.concat keepers_dir "example.toml");
     write_config_root_keeper_toml ~autoboot_enabled:false config_root "omega";
     write_file (Filename.concat keepers_dir "pi.toml")
       "[keeper]\nactivation_mode = \"autonomous\"\n";
     write_config_root_keeper_toml config_root "beta";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2705,10 +2634,10 @@ let test_health_json_owner_rows_answer_from_each_keepers_own_reads () =
 
 let test_health_json_preserves_active_task_owner_meta_read_error () =
   with_temp_dir "health-active-task-owner-meta-read-error" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_config_root_keeper_toml config_root "broken";
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -2869,7 +2798,7 @@ let test_health_json_reuses_canonical_owner_execution_snapshot () =
       config_root
       "canonical-meta-manual";
     write_config_root_keeper_toml config_root "canonical-meta-paused";
-    with_explicit_test_config_root config_root @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -3048,10 +2977,10 @@ let test_health_json_capacity_uses_execution_snapshot () =
 
 let test_health_json_keeps_in_flight_running_keeper_executable () =
   with_temp_dir "health-in-flight-running-executable" (fun dir ->
-    let config_root = make_config_root dir in
+    let config_root = make_base_path_config_root dir in
     let keeper_name = "in-flight-running" in
     write_config_root_keeper_toml config_root keeper_name;
-    with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -3152,7 +3081,7 @@ let test_health_json_blocked_count_matches_blocked_names_with_non_target_capacit
       ~autoboot_enabled:false
       config_root
       "non-target-running";
-    with_explicit_test_config_root config_root @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -3203,7 +3132,7 @@ let test_health_json_distinguishes_failing_executable_keepers () =
     List.iter
       (write_config_root_keeper_toml config_root)
       [ "capacity-paused"; "capacity-failing" ];
-    with_explicit_test_config_root config_root @@ fun () ->
+    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
     Fun.protect
@@ -3901,8 +3830,7 @@ let test_health_response_default_is_light_probe () =
 
 let test_health_response_full_query_uses_snapshot_cache () =
   with_temp_dir "health-full-snapshot-cache" (fun dir ->
-      let config_root = make_config_root dir in
-      with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+      ignore (make_base_path_config_root dir);
       Adopted_workspace.with_adopted (Some dir) @@ fun () ->
       let previous_state = Server_auth.For_testing.snapshot_server_state () in
       let previous_task_mutation_hook =
@@ -4667,7 +4595,6 @@ let test_health_response_survives_deleted_cwd () =
       let deleted_cwd = Filename.concat dir "deleted-cwd" in
       Unix.mkdir deleted_cwd 0o755;
       Adopted_workspace.with_adopted (Some dir) @@ fun () ->
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       let saved_cwd = Sys.getcwd () in
       let expected_base_path =
         try Unix.realpath dir with
@@ -5510,8 +5437,7 @@ type health_routes =
 let with_health_routes f =
   Masc_test_rbac_fixture.with_fixture_eio @@ fun rbac ->
   let dir = rbac.Masc_test_rbac_fixture.base_path in
-  let config_root = make_config_root dir in
-  with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+  ignore (make_base_path_config_root dir);
   Adopted_workspace.with_adopted (Some dir) @@ fun () ->
   with_health_posture @@ fun () ->
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -5953,7 +5879,6 @@ let test_create_server_state_records_runtime_resolution () =
       mkdir_p repo;
       ignore (make_config_root repo);
       with_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd repo @@ fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5984,7 +5909,6 @@ let test_create_server_state_preserves_raw_input_base_path () =
       mkdir_p raw_input;
       ignore (make_config_root repo);
       with_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       Adopted_workspace.with_adopted None @@ fun () ->
       with_cwd repo @@ fun () ->
       Eio_main.run @@ fun env ->
@@ -6023,7 +5947,6 @@ let test_create_server_state_invalidates_health_on_skill_publication () =
       mkdir_p repo;
       ignore (make_config_root repo);
       with_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd repo @@ fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -6070,7 +5993,6 @@ let test_prompt_markdown_dir_ignores_repo_seed_prompts () =
       Fs_compat.mkdir_p repo_prompts;
       Fs_compat.mkdir_p expected;
       write_file (Filename.concat config_root "runtime.toml") "";
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       (* Select this fixture explicitly: installer evidence may have a saved
          workspace, which correctly takes precedence over the current cwd. *)
       Adopted_workspace.with_adopted (Some dir) @@ fun () ->
@@ -6095,7 +6017,6 @@ let test_prompt_markdown_dir_without_repo_seed_answers_for_the_given_base () =
       let expected = Filename.concat dir ".masc/config/prompts" in
       Fs_compat.mkdir_p expected;
       with_temp_dir "startup-prompts-elsewhere" (fun elsewhere ->
-          with_env "MASC_CONFIG_DIR" None @@ fun () ->
           (* Select this fixture explicitly: installer evidence may have a saved
              workspace, which correctly takes precedence over the current cwd. *)
           Adopted_workspace.with_adopted (Some dir) @@ fun () ->
@@ -6111,45 +6032,6 @@ let test_prompt_markdown_dir_without_repo_seed_answers_for_the_given_base () =
             "the given base path answers, not the cwd"
             (canonical_path expected) (canonical_path resolved)))
 
-let test_prompt_markdown_dir_honors_masc_config_dir_override () =
-  with_temp_dir "startup-prompts-override" (fun dir ->
-      let workspace_prompts = Filename.concat dir "config/prompts" in
-      let override_root = Filename.concat dir "override-config" in
-      let override_prompts = Filename.concat override_root "prompts" in
-      Fs_compat.mkdir_p workspace_prompts;
-      Fs_compat.mkdir_p override_prompts;
-      with_env "MASC_CONFIG_DIR" (Some override_root) @@ fun () ->
-      Config_dir_resolver.reset ();
-      let resolved =
-        Fun.protect
-          ~finally:(fun () -> Config_dir_resolver.reset ())
-          (fun () ->
-             Prompt_defaults.resolve_prompt_markdown_dir ~base_path:dir)
-      in
-      Alcotest.(check string) "resolved config root wins over workspace prompts"
-        override_prompts resolved)
-
-let test_prompt_markdown_dir_prefers_resolved_config_dir_over_cwd () =
-  with_temp_dir "startup-prompts-priority" (fun dir ->
-      let cwd_prompts = Filename.concat dir "config/prompts" in
-      let resolved_config = Filename.concat dir ".masc/config" in
-      let resolved_prompts = Filename.concat resolved_config "prompts" in
-      Fs_compat.mkdir_p cwd_prompts;
-      Fs_compat.mkdir_p resolved_prompts;
-      with_cwd dir @@ fun () ->
-      with_env "MASC_CONFIG_DIR" (Some resolved_config) @@ fun () ->
-      Config_dir_resolver.reset ();
-      Fun.protect
-        ~finally:(fun () -> Config_dir_resolver.reset ())
-        (fun () ->
-          let resolved =
-            Prompt_defaults.resolve_prompt_markdown_dir
-              ~base_path:(Filename.concat dir "workspace")
-          in
-          Alcotest.(check string)
-            "resolved config prompts win over cwd fallback"
-            resolved_prompts resolved))
-
 (* A config root with no prompts in it is what a first run looks like, and
    what every run looked like after an asset was added to the manifest: the
    sync that fills the directory runs inside main, so nothing has filled it
@@ -6162,21 +6044,22 @@ let test_prompt_markdown_dir_prefers_resolved_config_dir_over_cwd () =
 
    Run as a process rather than in-band because that is the only place the
    property lives: a module-load read has already happened by the time a test
-   body can set an environment variable. *)
+   body can adopt a workspace. With none adopted and no recorded default, the
+   binary reads [<cwd>/.masc/config], so the child starts in [dir]. *)
 let test_main_eio_starts_with_an_unsynced_config_root () =
   with_temp_dir "unsynced-config" (fun dir ->
       let exe = Masc_test_runtime.find_main_eio_exe () in
-      let config_root = Filename.concat dir "config" in
-      Unix.mkdir config_root 0o700;
+      let config_root = Filename.concat dir ".masc/config" in
+      mkdir_p config_root;
       let env =
-        main_eio_env_overrides
-          [ ("MASC_CONFIG_DIR", config_root) ]
+        main_eio_env_overrides []
       in
       let out = Filename.concat dir "help.log" in
       let fd =
         Unix.openfile out [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644
       in
       let pid =
+        with_cwd dir @@ fun () ->
         Unix.create_process_env exe [| exe; "--help" |] env Unix.stdin fd fd
       in
       Unix.close fd;
@@ -6240,7 +6123,6 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
       let log_fd =
         Unix.openfile log_file [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644
       in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       let expected_config = Filename.concat dir ".masc/config" in
@@ -6439,7 +6321,6 @@ let test_main_eio_rejects_same_base_path_on_second_server () =
       let open_log path =
         Unix.openfile path [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644
       in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       let env =
@@ -6570,7 +6451,6 @@ let main_eio_stops_when_its_port_cannot_be_announced ~serving_domain () =
       let exe = Masc_test_runtime.find_main_eio_exe () in
       let port = find_free_port () in
       let log_file = Filename.concat dir "server.log" in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       let run_dir =
@@ -6782,7 +6662,6 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
       let log_fd =
         Unix.openfile log_file [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644
       in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       write_uncatalogued_only_runtime dir;
@@ -6828,7 +6707,6 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
       let log_fd =
         Unix.openfile log_file [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644
       in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       write_partial_catalog_runtime ~base_path:dir
@@ -6888,7 +6766,6 @@ let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
       let log_fd =
         Unix.openfile log_file [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644
       in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       write_partial_catalog_runtime ~base_path:dir
@@ -7419,15 +7296,8 @@ let () =
             `Quick
             test_bootstrap_base_path_config_root_backfills_missing_prompts;
           Alcotest.test_case
-            "bootstrap base-path config skips explicit override"
-            `Quick
-            test_bootstrap_base_path_config_root_skips_explicit_config_override;
-          Alcotest.test_case
             "startup config resolution defaults to bootstrapped root"
             `Quick test_startup_config_resolution_defaults_to_bootstrapped_root;
-          Alcotest.test_case
-            "startup config resolution preserves explicit override"
-            `Quick test_startup_config_resolution_preserves_explicit_override;
           Alcotest.test_case
             "bootstrap base-path config collapses .masc input path"
             `Quick test_bootstrap_base_path_config_root_collapses_masc_input;
@@ -7732,8 +7602,6 @@ let () =
             test_created_root_populated_before_lock_is_not_fresh_seeded;
           Alcotest.test_case "fresh config root is filled as asked" `Quick
             test_fresh_config_root_is_filled_as_asked;
-          Alcotest.test_case "initial configuration relative override matches writer path" `Quick
-            test_initial_configuration_relative_override_matches_writer_path;
           Alcotest.test_case
             "create_server_state records runtime resolution"
             `Quick test_create_server_state_records_runtime_resolution;
@@ -7752,12 +7620,6 @@ let () =
           Alcotest.test_case
             "prompt markdown dir without a repo seed answers for the given base"
             `Quick test_prompt_markdown_dir_without_repo_seed_answers_for_the_given_base;
-          Alcotest.test_case "prompt markdown dir honors MASC_CONFIG_DIR override"
-            `Quick test_prompt_markdown_dir_honors_masc_config_dir_override;
-          Alcotest.test_case
-            "prompt markdown dir prefers resolved config dir over cwd fallback"
-            `Quick
-            test_prompt_markdown_dir_prefers_resolved_config_dir_over_cwd;
           Alcotest.test_case "main_eio serves health before lazy startup"
             `Slow test_main_eio_serves_health_before_lazy_startup;
           Alcotest.test_case

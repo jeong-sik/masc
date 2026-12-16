@@ -21,7 +21,12 @@ module Inputs = Masc.Keeper_world_observation_inputs
    problem. *)
 let unpacked_prompt_config =
   lazy
-    (let config_dir = Filename.temp_dir "wake_turn_context_config_" "" in
+    (let workspace_root = Filename.temp_dir "wake_turn_context_workspace_" "" in
+     let config_dir =
+       Config_dir_resolver.base_path_config_root ~cwd:workspace_root workspace_root
+     in
+     Unix.mkdir (Filename.dirname config_dir) 0o700;
+     Unix.mkdir config_dir 0o700;
      let prompts_dir = Filename.concat config_dir "prompts" in
      Unix.mkdir prompts_dir 0o700;
      (* [Config_dir_resolver] reports on both children; make the second one so
@@ -42,7 +47,7 @@ let unpacked_prompt_config =
           Alcotest.failf "the binary's prompt assets did not unpack: %s"
             (String.concat "; "
                (List.map (fun (rel, msg) -> rel ^ ": " ^ msg) failures)));
-     (config_dir, prompts_dir))
+     (workspace_root, prompts_dir))
 
 (* Pinning the directory is only half of it. [keeper.workspace] is a slot
    inside [keeper.md] since the fragment files were folded into their group
@@ -52,9 +57,8 @@ let unpacked_prompt_config =
    [set_markdown_dir] then [Prompt_defaults.init] is the pair
    [Prompt_defaults.bootstrap_runtime] performs at boot. *)
 let init_prompt_config_for_tests () =
-  let config_dir, prompts_dir = Lazy.force unpacked_prompt_config in
-  Unix.putenv "MASC_CONFIG_DIR" config_dir;
-  Config_dir_resolver.reset ();
+  let workspace_root, prompts_dir = Lazy.force unpacked_prompt_config in
+  Masc_test_deps.adopt_workspace workspace_root;
   Prompt_registry.set_markdown_dir prompts_dir;
   Masc.Prompt_defaults.init ()
 
@@ -1273,20 +1277,15 @@ let test_shared_storage_absent_when_empty_or_error () =
 let test_shared_storage_reaches_direct_and_autonomous_turns_live () =
   Eio_main.run @@ fun env ->
   let prev_fs = Fs_compat.get_fs_opt () in
-  let prev_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
   let base_path = Unix.realpath (Filename.temp_dir "keeper-shared-storage-turn-" "") in
   Fun.protect
     ~finally:(fun () ->
-      (match prev_config_dir with
-       | Some dir -> Unix.putenv "MASC_CONFIG_DIR" dir
-       | None -> Unix.unsetenv "MASC_CONFIG_DIR");
       (match prev_fs with
        | Some fs -> Fs_compat.set_fs fs
        | None -> Fs_compat.clear_fs ());
       Fs_compat.remove_tree base_path)
   @@ fun () ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base_path ".masc/config");
   let config = Masc.Workspace.default_config base_path in
   Fs_compat.mkdir_p (Masc.Workspace.masc_dir config);
   let secret_host_dir = Filename.concat base_path "operator-private-host-folder" in

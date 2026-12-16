@@ -79,9 +79,9 @@ let with_fixture f =
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env key_a (Some "synthetic-no-network-a") @@ fun () ->
   Masc_test_deps.with_process_env key_b (Some "synthetic-no-network-b") @@ fun () ->
-  let root = Filename.temp_dir "account-catalog-row-" "" in
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some root) @@ fun () ->
-  Config_dir_resolver.reset ();
+  let workspace = Filename.temp_dir "account-catalog-row-" "" in
+  let root = Config_dir_resolver.base_path_config_root ~cwd:workspace workspace in
+  Masc_test_deps.with_workspace workspace @@ fun () ->
   let previous_runtime = Runtime.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
@@ -90,9 +90,9 @@ let with_fixture f =
     Runtime.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
-    Config_dir_resolver.reset ();
-    Fs_compat.remove_tree root) @@ fun () ->
+    Fs_compat.remove_tree workspace) @@ fun () ->
   Llm_provider.Catalog_snapshot.reset ();
+  Fs_compat.mkdir_p root;
   let path = Filename.concat root "runtime.toml" in
   f ~root ~path
 ;;

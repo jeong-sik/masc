@@ -350,8 +350,7 @@ let load_runtime_toml content =
        Out_channel.with_open_bin
          (Filename.concat config_dir Config_dir_resolver.runtime_toml_filename)
          (fun channel -> Out_channel.output_string channel content);
-       Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None (fun () ->
-         Keeper_runtime_config.load_and_apply ~base_path))
+       Keeper_runtime_config.load_and_apply ~base_path)
 ;;
 
 let bounds () = Guests.history_exchanges (), Guests.history_bytes (), Guests.max_concurrent_walks ()

@@ -608,7 +608,11 @@ let test_workspace_producer_gets_owned_read_surface () =
          (Astring.String.is_infix ~affix:"this review offers tool_search_files" detail))
 ;;
 
-let test_producer_evidence_uses_the_selected_keeper_declaration () =
+(* The producer's Keeper declaration decides which host root holds its
+   evidence: a Docker declaration reads the Docker playground, and no
+   declaration reads the bundle. Both the captured submission and the
+   reviewer's read follow it. *)
+let test_producer_evidence_uses_the_keeper_declaration () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -619,9 +623,7 @@ let test_producer_evidence_uses_the_selected_keeper_declaration () =
   let config = Workspace_core.default_config dir in
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
   let producer = "workspace-producer" in
-  let override_root = Filename.concat dir "selected-config" in
-  let selected = Filename.concat override_root "keepers/workspace-producer.toml" in
-  let decoy =
+  let declared =
     Config_dir_resolver.keeper_toml_path_in_config_root
       ~config_root:
         (Config_dir_resolver.base_path_config_root ~cwd:config.base_path
@@ -632,7 +634,6 @@ let test_producer_evidence_uses_the_selected_keeper_declaration () =
     Fs_compat.mkdir_p (Filename.dirname path);
     Out_channel.with_open_text path (fun channel -> output_string channel contents)
   in
-  let declaration profile = Printf.sprintf "[keeper]\nsandbox_profile = %S\n" profile in
   let evidence profile =
     Filename.concat config.base_path
       (Filename.concat
@@ -663,13 +664,10 @@ let test_producer_evidence_uses_the_selected_keeper_declaration () =
         Alcotest.(check string) (label ^ " review") expected
           (Yojson.Safe.from_string payload |> member "content" |> to_string)
   in
-  with_env "MASC_CONFIG_DIR" override_root (fun () ->
-    write selected (declaration "docker");
-    write decoy (declaration "remote_ssh");
-    check_read "selected declaration" "docker evidence\n";
-    Sys.remove selected;
-    write decoy (declaration "docker");
-    check_read "absent declaration" "bundle evidence\n")
+  write declared "[keeper]\nsandbox_profile = \"docker\"\n";
+  check_read "docker declaration" "docker evidence\n";
+  Sys.remove declared;
+  check_read "absent declaration" "bundle evidence\n"
 ;;
 
 (* Nothing creates a workspace producer's playground: no boot, no sandbox.
@@ -1919,8 +1917,8 @@ let () =
             `Quick test_search_refuses_a_call_without_its_required_pattern
         ; Alcotest.test_case "workspace producer gets owned read surface" `Quick
             test_workspace_producer_gets_owned_read_surface
-        ; Alcotest.test_case "producer evidence follows the selected Keeper declaration" `Quick
-            test_producer_evidence_uses_the_selected_keeper_declaration
+        ; Alcotest.test_case "producer evidence follows the Keeper declaration" `Quick
+            test_producer_evidence_uses_the_keeper_declaration
         ; Alcotest.test_case "binary lookup failure persists as valid UTF-8" `Quick
             test_binary_lookup_failures_survive_observation_replay
         ; Alcotest.test_case "keeper surface uses effective sandbox root" `Quick

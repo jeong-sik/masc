@@ -27,9 +27,6 @@ let list key json = member key json |> Yojson.Safe.Util.to_list
 let unwrap = function Ok v -> v | Error error -> fail error.Editor.message
 let runtime_result = function Ok v -> v | Error message -> fail message
 let write path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let with_env name value f =
-  let previous = Sys.getenv_opt name in Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
 let output : Types.output = {rows=[];coverage=[]}
 let manifest = {|id="editor-test"
 revision="1"
@@ -82,8 +79,7 @@ let with_fixture f =
     let directory = Filename.concat config_root "lane-addons" in
     Fs_compat.mkdir_p directory;
     write (Filename.concat root ".masc/package.toml") manifest;
-    with_env "MASC_CONFIG_DIR" config_root (fun () ->
-      with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
         Eio_main.run (fun env ->
           Masc_test_deps.with_server_eio_ready @@ fun () ->
           Masc_test_deps.init_eio_clock env;
@@ -128,7 +124,7 @@ let with_fixture f =
                   Sys.readdir directory |> Array.iter (fun name ->
                     if Filename.check_suffix name ".toml" then Unix.unlink (Filename.concat directory name));
                   ignore (reconcile config directory);
-                  await clock (fun () -> live config=[])))))))))
+                  await clock (fun () -> live config=[]))))))))
 
 let test_invalid_ego_space_never_publishes_or_attaches () = with_fixture (fun _clock config directory root started ->
   let manifest_path=Filename.concat root ".masc/package.toml" in

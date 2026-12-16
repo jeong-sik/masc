@@ -578,7 +578,6 @@ let test_router_refusals () =
        {|{"face":"bare_face","neck":"bare_neck","head":"crown","hand":"empty_hand","base":"no_dish","extra":true}|}])
 
 let test_gate_uses_one_candle_observation_per_admin_response () =
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   let reads = Atomic.make 0 in
   let read_candle ~base_path =
     let observed = Candle_observe.read ~now:Time_compat.now ~base_path in

@@ -214,8 +214,6 @@ let with_listener_env ~host f =
   @@ fun () ->
   with_env Env_config_core.http_base_url_env_key None
   @@ fun () ->
-  with_env Env_config_core.config_dir_env_key None
-  @@ fun () ->
   Config_boot_overrides.reset_for_tests ();
   Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
 ;;

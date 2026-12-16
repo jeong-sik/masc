@@ -240,10 +240,9 @@ let test_the_file_owned_keys_are_the_written_ones () =
 
 let with_empty_base_path f =
   let base_path = Filename.temp_dir "masc-file-owned" "" in
-  with_env "MASC_CONFIG_DIR" None (fun () ->
-    Fun.protect
-      ~finally:(fun () -> try Unix.rmdir base_path with Unix.Unix_error _ -> ())
-      (fun () -> f base_path))
+  Fun.protect
+    ~finally:(fun () -> try Unix.rmdir base_path with Unix.Unix_error _ -> ())
+    (fun () -> f base_path)
 ;;
 
 let test_the_loader_declares_the_file_owned_names () =
@@ -279,17 +278,16 @@ let with_runtime_toml content f =
   let channel = open_out_bin path in
   output_string channel content;
   close_out channel;
-  with_env "MASC_CONFIG_DIR" None (fun () ->
-    Fun.protect
-      ~finally:(fun () ->
-        List.iter
-          (fun remove -> try remove () with Sys_error _ | Unix.Unix_error _ -> ())
-          [ (fun () -> Sys.remove path)
-          ; (fun () -> Unix.rmdir config_dir)
-          ; (fun () -> Unix.rmdir masc_dir)
-          ; (fun () -> Unix.rmdir base_path)
-          ])
-      (fun () -> f base_path))
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun remove -> try remove () with Sys_error _ | Unix.Unix_error _ -> ())
+        [ (fun () -> Sys.remove path)
+        ; (fun () -> Unix.rmdir config_dir)
+        ; (fun () -> Unix.rmdir masc_dir)
+        ; (fun () -> Unix.rmdir base_path)
+        ])
+    (fun () -> f base_path)
 ;;
 
 (* A [turn] value outside the declared range, so the load fails in validation. *)

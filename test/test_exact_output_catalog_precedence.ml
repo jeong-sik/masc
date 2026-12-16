@@ -53,10 +53,9 @@ let with_server_state_dir prefix f =
 
 let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
   with_server_state_dir "exact-output-catalog-precedence" @@ fun root ->
-  let config_root = Filename.concat root "config" in
   let base_path = Filename.concat root "workspace" in
+  let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
   mkdir_p config_root;
-  mkdir_p base_path;
   List.iter
     (fun name -> mkdir_p (Filename.concat config_root name))
     [ "keepers"; "prompts" ];
@@ -80,7 +79,6 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
   require_admitted replacement_snapshot replacement_target;
   require_not_admitted replacement_snapshot deployment_target;
 
-  Unix.putenv "MASC_CONFIG_DIR" config_root;
   Unix.putenv "AGENT_CORE_MODEL_CATALOG" replacement_path;
   let create_server_state () =
     Eio.Switch.run @@ fun sw ->
@@ -880,17 +878,15 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
 
 let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs () =
   with_server_state_dir "exact-output-hitl-lane-bootstrap" @@ fun root ->
-  let config_root = Filename.concat root "config" in
   let base_path = Filename.concat root "workspace" in
+  let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
   mkdir_p config_root;
-  mkdir_p base_path;
   List.iter
     (fun name -> mkdir_p (Filename.concat config_root name))
     [ "keepers"; "prompts" ];
   let replacement_path = Filename.concat root "replacement-models.toml" in
   let runtime_path = Filename.concat config_root "runtime.toml" in
   write_file replacement_path replacement_catalog;
-  Unix.putenv "MASC_CONFIG_DIR" config_root;
   Unix.putenv "AGENT_CORE_MODEL_CATALOG" replacement_path;
   let create_server_state () =
     Eio.Switch.run @@ fun sw ->
@@ -1156,7 +1152,7 @@ let test_published_registry_value_is_generation_stable () =
 let test_repo_seed_board_attention_lane_admits () =
   with_saved_model_catalog @@ fun () ->
   with_temp_dir "exact-output-repo-seed-admission" @@ fun root ->
-  let config_root = Filename.concat root "config" in
+  let config_root = Filename.concat (Filename.concat root ".masc") "config" in
   mkdir_p config_root;
   let repo_root = Masc_test_deps.find_project_root () in
   let source_config = Filename.concat repo_root "config" in
@@ -1164,7 +1160,7 @@ let test_repo_seed_board_attention_lane_admits () =
   write_file
     runtime_path
     (Fs_compat.load_file (Filename.concat source_config "runtime.toml"));
-  Unix.putenv "MASC_CONFIG_DIR" config_root;
+  Masc_test_deps.with_workspace root @@ fun () ->
   Unix.putenv "AGENT_CORE_MODEL_CATALOG" "";
   (* This case represents a fresh process. Earlier bootstrap cases install
      explicit global replacements, which unsetting the environment does not

@@ -2,7 +2,7 @@
    each browser source it is given, the package this build carries for that
    source under .masc/packages/browser-<source>, and one declaration of it
    that the server's own reader accepts. Every case runs against a scratch
-   workspace with MASC_CONFIG_DIR unset. *)
+   workspace. *)
 open Alcotest
 
 module S = Masc.Browser_addon_setup
@@ -22,12 +22,8 @@ let with_workspace ?(config = true) f =
     | _ -> (try Sys.remove path with Sys_error _ -> ())
     | exception Unix.Unix_error _ -> ()
   in
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" "";
   Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" (Option.value previous ~default:"");
-      remove dir)
+    ~finally:(fun () -> remove dir)
     (fun () ->
        let base = Unix.realpath dir in
        (* A config root is a directory holding runtime.toml, prompts/ or

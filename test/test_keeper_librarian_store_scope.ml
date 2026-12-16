@@ -6,7 +6,6 @@ let keeper_name = "scope-keeper"
 
 let with_workspace f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun _env ->
   let base_path = Filename.temp_dir "librarian-stores-" "" in
   Config_dir_resolver.reset ();

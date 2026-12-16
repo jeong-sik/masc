@@ -81,19 +81,15 @@ let with_workspace f =
   let base_path = temp_dir "keeper-create-admission-" in
   let config_dir = Filename.concat base_path ".masc/config" in
   let runtime_path = Filename.concat config_dir "runtime.toml" in
-  let previous_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
     ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" previous_config_dir;
-      Config_dir_resolver.reset ();
       Fence.For_testing.reset ();
       Masc.Keeper_registry.For_testing.clear ();
       remove_tree base_path)
     (fun () ->
        mkdir_p config_dir;
        write_file runtime_path runtime_toml;
-       Unix.putenv "MASC_CONFIG_DIR" config_dir;
-       Config_dir_resolver.reset ();
+       Masc_test_deps.with_workspace base_path @@ fun () ->
        let keepers_dir =
          Config_dir_resolver.keepers_dir_for_base_path ~base_path
        in

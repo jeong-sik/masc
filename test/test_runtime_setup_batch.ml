@@ -36,7 +36,7 @@ let fake ?(verify=verified_report) base binary action =
     ["python3";"-c";"import sys;print(sys.executable)"] with
     | Ok (Unix.WEXITED 0,s,_) -> String.trim s | _ -> Alcotest.fail "Python fixture unavailable" in
   save binary (Printf.sprintf {|#!%s
-import json,os,pathlib,sys,tomllib
+import json,pathlib,sys,tomllib
 base=pathlib.Path(%s)
 def report(runtime_id,status='verified',failure=None,model='fixture-model'):
     ok=failure is None
@@ -45,7 +45,6 @@ def report(runtime_id,status='verified',failure=None,model='fixture-model'):
 a=sys.argv[1:]
 assert a[1]=='--base-path'
 stage=pathlib.Path(a[2]); config=stage/'.masc/config'
-assert os.environ['MASC_CONFIG_DIR']==str(config)
 assert stage!=base
 if a[0]=='runtime-default-set':
     tomllib.loads((config/'runtime.toml').read_text())

@@ -83,16 +83,6 @@ let write_file path content =
   Out_channel.with_open_bin path (fun oc -> output_string oc content)
 ;;
 
-(* Point the config resolver at a temp config root so the TOML plane is under
-   test control. MASC_CONFIG_DIR is the documented override the sandbox suites
-   already use. *)
-let with_config_root dir f =
-  with_env "MASC_CONFIG_DIR" dir @@ fun () ->
-  with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "1" @@ fun () ->
-  Config_dir_resolver.reset ();
-  Fun.protect ~finally:Config_dir_resolver.reset f
-;;
-
 let load_error_to_string error = G.trigger_policy_load_error_to_string error
 
 let test_with_env_restores_unset () =
@@ -105,9 +95,11 @@ let test_with_env_restores_unset () =
 
 (* -- resolved_trigger_policy: runtime.toml > default -- *)
 
-let write_policy dir raw =
-  write_file (Filename.concat dir "runtime.toml")
-    (Printf.sprintf "[slack]\ntrigger_policy = %S\n" raw)
+(* [base_path]'s runtime.toml, in the config root of that workspace. *)
+let write_policy base_path raw =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path (Printf.sprintf "[slack]\ntrigger_policy = %S\n" raw)
 ;;
 
 let test_valid_values_parse_through () =
@@ -122,7 +114,7 @@ let test_valid_values_parse_through () =
       in
       with_temp_dir @@ fun dir ->
       write_policy dir raw;
-      with_config_root dir @@ fun () ->
+      Masc_test_deps.with_workspace dir @@ fun () ->
       match G.resolved_trigger_policy () with
       | Ok p ->
         check string (Printf.sprintf "%S resolves through" raw) expected (ps p)
@@ -137,7 +129,7 @@ let test_invalid_value_is_load_error () =
      Mention_or_thread, quietly widening the trigger surface. *)
   with_temp_dir @@ fun dir ->
   write_policy dir "mention_ony";
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Error (G.Trigger_policy_invalid _) -> ()
   | Error e -> failf "expected policy_invalid, got: %s" (load_error_to_string e)
@@ -149,7 +141,7 @@ let test_user_only_empty_id_is_load_error () =
      rather than constructing User_only "" or falling back. *)
   with_temp_dir @@ fun dir ->
   write_policy dir "user_only:";
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Error (G.Trigger_policy_invalid _) -> ()
   | Error e -> failf "expected policy_invalid, got: %s" (load_error_to_string e)
@@ -159,7 +151,7 @@ let test_user_only_empty_id_is_load_error () =
 let test_blank_value_is_unset () =
   with_temp_dir @@ fun dir ->
   write_policy dir "   ";
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Ok p -> check string "blank value is unset" default_str (ps p)
   | Error e -> failf "expected default, got error: %s" (load_error_to_string e)
@@ -167,7 +159,7 @@ let test_blank_value_is_unset () =
 
 let test_all_unset_is_default () =
   with_temp_dir @@ fun dir ->
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Ok p -> check string "default when nothing configured" default_str (ps p)
   | Error e -> failf "expected default, got error: %s" (load_error_to_string e)
@@ -558,7 +550,6 @@ let with_clean_override f =
 let test_start_without_transport_publishes_configured_policy () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "all";
-  with_config_root base_path @@ fun () ->
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
@@ -597,7 +588,6 @@ let test_start_without_transport_publishes_configured_policy () =
 let test_start_without_token_preserves_policy_error () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "mention_ony";
-  with_config_root base_path @@ fun () ->
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
@@ -1041,7 +1031,6 @@ let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
 
 let test_stdio_discovery_settles_without_a_socket () =
   with_temp_dir @@ fun base_path ->
-  with_config_root base_path @@ fun () ->
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->

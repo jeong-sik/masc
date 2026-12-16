@@ -36,12 +36,6 @@ let instance config id = inspect config |> list "instances" |> List.find (fun js
 let active config name = inspect config |> list "instances" |> List.find (fun json ->
   text "kind" (member "phase" json) <> "detached" && text "id" (member "configuration" json) = name)
 let await clock f = let rec loop () = if f () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
-(* The resolver trims empty environment values. Restore the previous value
-   after Eio has stopped, and never reuse an inherited runtime config root. *)
-let with_environment name value f =
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
 let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produce=(fun ~binding:_ ~sources:_ -> output)) ?(allow_stop=ref true)
     ?(stop_attempts=ref []) f =
   let root = Filename.temp_dir "lane-composition-" "" |> Unix.realpath in
@@ -50,71 +44,70 @@ let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produc
     let config_root = Filename.concat masc "config" in
     let directory = Filename.concat config_root "lane-addons" in
     Unix.mkdir masc 0o700; Unix.mkdir config_root 0o700; Unix.mkdir directory 0o700;
-    with_environment "MASC_CONFIG_DIR" config_root (fun () ->
-      with_environment "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
-        Eio_main.run (fun env ->
-          Fs_compat.set_fs (Eio.Stdenv.fs env);
-          let clock = Eio.Stdenv.clock env in
-          Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
-            Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
-              ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-              Runtime.For_testing.reset ();
-              Runtime.register_fleet_backend {snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.External_sender,[]));
-                project=(fun ~config:_ ~sender_authority:_ ~delivery:_ ~recipient:_ -> Error "empty fixture fleet has no recipient")};
-              let config = Workspace.default_config root in
-              check string "configuration resolves only to this owned fixture"
-                directory (Runtime.configuration_directory config);
-              let received = Hashtbl.create 4 and stopped = ref [] in
-              let backend : Runtime.For_testing.backend = {
-                start=(fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
-                  let connection : Runtime.For_testing.connection = {browser=None;
-        await_exit = (fun () -> Eio.Fiber.await_cancel ());
-        resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
-          | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-                                        host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Store.digest instance_id);
-                    exported_tools = (fun () -> []);
-                    call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
-                    operator_schema=(fun () -> None);
-      observation_effect=(fun _ -> Lane_addon_call_context.May_change);
-                    call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
-                    action_schema = (fun () -> None);
-                    act = (fun ~arguments:_ -> Error "read-only fixture");
-                    observe=(fun ~binding ~sources ->
-                      Hashtbl.replace received instance_id sources;
-                      Ok (match produce_package with
-                        | Some produce_package -> produce_package ~instance_id package ~binding ~sources
-                        | None -> produce ~binding ~sources));
-                    stop=(fun () ->
-                      stop_attempts := instance_id :: !stop_attempts;
-                      if not !allow_stop then Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "fixture cleanup unavailable")
-                      else (stopped := instance_id :: !stopped; Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Store.digest instance_id)})))} in
-                  ignore (on_authority (Masc.Lane_addon_lifecycle.Container_authority {runtime=Masc.Lane_addon_types.Docker;engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine"}));
-                  on_created connection; Ok connection);
-                package_ready=(fun ~package:_ -> Ok ());
-                acquire;
-                recover_stop=(fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
-      match authority,resource with
-      | Masc.Lane_addon_lifecycle.Container_authority {engine;_},None ->
-          Ok (Masc.Lane_addon_lifecycle.Released {engine;container_id=None})
-      | Masc.Lane_addon_lifecycle.Container_authority {engine;_},Some (Masc.Lane_addon_lifecycle.Container_resource id) ->
-          Ok (Masc.Lane_addon_lifecycle.Released {engine;container_id=Some id})
-      | Masc.Lane_addon_lifecycle.Container_authority _,Some (Masc.Lane_addon_lifecycle.Native_resource _)
-      | Masc.Lane_addon_lifecycle.Native_admission _,(None | Some _) ->
-          Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "container fixture cannot release native resources"));
-                condition_met = (fun ~runtime:_ _ -> true);
-                sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])} in
-              Runtime.For_testing.with_backend backend (fun () ->
-                (* Exceptional exits cancel the Eio switch before the outer
-                   cleanup removes this fresh directory. Normal exits retire
-                   only TOML files in our independently computed owned path. *)
-                let result = f clock config root directory received stopped in
-                allow_stop := true;
-                Sys.readdir directory |> Array.iter (fun name ->
-                  if Filename.check_suffix name ".toml" then Unix.unlink (Filename.concat directory name));
-                ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
-                await clock (fun () -> inspect config |> list "instances" |> List.for_all (fun json ->
-                  text "kind" (member "phase" json) = "detached"));
-                result))))))))
+    Masc_test_deps.with_workspace root (fun () ->
+      Eio_main.run (fun env ->
+        Fs_compat.set_fs (Eio.Stdenv.fs env);
+        let clock = Eio.Stdenv.clock env in
+        Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
+          Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+            ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+            Runtime.For_testing.reset ();
+            Runtime.register_fleet_backend {snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.External_sender,[]));
+              project=(fun ~config:_ ~sender_authority:_ ~delivery:_ ~recipient:_ -> Error "empty fixture fleet has no recipient")};
+            let config = Workspace.default_config root in
+            check string "configuration resolves only to this owned fixture"
+              directory (Runtime.configuration_directory config);
+            let received = Hashtbl.create 4 and stopped = ref [] in
+            let backend : Runtime.For_testing.backend = {
+              start=(fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+                let connection : Runtime.For_testing.connection = {browser=None;
+      await_exit = (fun () -> Eio.Fiber.await_cancel ());
+      resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
+        | Ok image -> Some image | Error detail -> Alcotest.fail detail);
+                                      host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Store.digest instance_id);
+                  exported_tools = (fun () -> []);
+                  call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
+                  operator_schema=(fun () -> None);
+    observation_effect=(fun _ -> Lane_addon_call_context.May_change);
+                  call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
+                  action_schema = (fun () -> None);
+                  act = (fun ~arguments:_ -> Error "read-only fixture");
+                  observe=(fun ~binding ~sources ->
+                    Hashtbl.replace received instance_id sources;
+                    Ok (match produce_package with
+                      | Some produce_package -> produce_package ~instance_id package ~binding ~sources
+                      | None -> produce ~binding ~sources));
+                  stop=(fun () ->
+                    stop_attempts := instance_id :: !stop_attempts;
+                    if not !allow_stop then Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "fixture cleanup unavailable")
+                    else (stopped := instance_id :: !stopped; Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Store.digest instance_id)})))} in
+                ignore (on_authority (Masc.Lane_addon_lifecycle.Container_authority {runtime=Masc.Lane_addon_types.Docker;engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine"}));
+                on_created connection; Ok connection);
+              package_ready=(fun ~package:_ -> Ok ());
+              acquire;
+              recover_stop=(fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
+    match authority,resource with
+    | Masc.Lane_addon_lifecycle.Container_authority {engine;_},None ->
+        Ok (Masc.Lane_addon_lifecycle.Released {engine;container_id=None})
+    | Masc.Lane_addon_lifecycle.Container_authority {engine;_},Some (Masc.Lane_addon_lifecycle.Container_resource id) ->
+        Ok (Masc.Lane_addon_lifecycle.Released {engine;container_id=Some id})
+    | Masc.Lane_addon_lifecycle.Container_authority _,Some (Masc.Lane_addon_lifecycle.Native_resource _)
+    | Masc.Lane_addon_lifecycle.Native_admission _,(None | Some _) ->
+        Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "container fixture cannot release native resources"));
+              condition_met = (fun ~runtime:_ _ -> true);
+              sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])} in
+            Runtime.For_testing.with_backend backend (fun () ->
+              (* Exceptional exits cancel the Eio switch before the outer
+                 cleanup removes this fresh directory. Normal exits retire
+                 only TOML files in our independently computed owned path. *)
+              let result = f clock config root directory received stopped in
+              allow_stop := true;
+              Sys.readdir directory |> Array.iter (fun name ->
+                if Filename.check_suffix name ".toml" then Unix.unlink (Filename.concat directory name));
+              ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+              await clock (fun () -> inspect config |> list "instances" |> List.for_all (fun json ->
+                text "kind" (member "phase" json) = "detached"));
+              result)))))))
 let manifest ?(name="package") ?(outputs="") ?(max_reply_bytes=16384) root =
   let path = Filename.concat root (name ^ ".toml") in
   write path (Printf.sprintf {|id="generic-package"

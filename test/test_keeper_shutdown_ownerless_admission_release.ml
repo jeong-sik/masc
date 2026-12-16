@@ -1270,34 +1270,28 @@ let test_absence_acknowledgement_requires_authoritative_backlog_and_no_declarati
   with_workspace (fun ~config ->
     let operation = retained_absent_operation "absent-ack-config" in
     persist_exn ~config operation;
-    let old_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
-    let root = Filename.concat config.base_path "ack-config" in
-    let keepers = Filename.concat root "keepers" in
-    Unix.mkdir root 0o700;
-    Unix.mkdir keepers 0o700;
-    Fun.protect ~finally:(fun () -> Unix.putenv "MASC_CONFIG_DIR"
-      (Option.value old_config ~default:"")) (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" root;
-      let declaration = Filename.concat keepers (operation.keeper_name ^ ".toml") in
-      let oc = open_out declaration in output_string oc "malformed declaration"; close_out oc;
-      (match acknowledge ~config operation with
-       | Error (Reconciliation.Path_present path) -> check string "resolved declaration path" declaration path
-       | _ -> fail "present/corrupt declaration was treated as absence");
-      Sys.remove declaration;
-      let backlog = strict_backlog_exn config in
-      (* A valid recovery copy cannot authorize a decision over a corrupt primary. *)
-      Workspace_backlog.write_backlog config backlog;
-      let expected = (strict_backlog_exn config).version in
-      let oc = open_out (Workspace_backlog.backlog_path config) in
-      output_string oc "{corrupt"; close_out oc;
-      (match Reconciliation.acknowledge_absent_owner ~config
-          ~keeper_name:operation.keeper_name ~operation_id:operation.operation_id
-          ~expected_revision:operation.revision ~expected_backlog_version:expected
-          ~actor:"operator" ~reason:"test authoritative rejection" with
-       | Error (Reconciliation.Backlog_unavailable _) -> ()
-       | _ -> fail "recovered backlog authorized absence acknowledgement");
-      check bool "refusals leave original operation" true
-        (load_operation_exn ~config operation = operation)))
+    let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+    Fs_compat.mkdir_p keepers;
+    let declaration = Filename.concat keepers (operation.keeper_name ^ ".toml") in
+    let oc = open_out declaration in output_string oc "malformed declaration"; close_out oc;
+    (match acknowledge ~config operation with
+     | Error (Reconciliation.Path_present path) -> check string "resolved declaration path" declaration path
+     | _ -> fail "present/corrupt declaration was treated as absence");
+    Sys.remove declaration;
+    let backlog = strict_backlog_exn config in
+    (* A valid recovery copy cannot authorize a decision over a corrupt primary. *)
+    Workspace_backlog.write_backlog config backlog;
+    let expected = (strict_backlog_exn config).version in
+    let oc = open_out (Workspace_backlog.backlog_path config) in
+    output_string oc "{corrupt"; close_out oc;
+    (match Reconciliation.acknowledge_absent_owner ~config
+        ~keeper_name:operation.keeper_name ~operation_id:operation.operation_id
+        ~expected_revision:operation.revision ~expected_backlog_version:expected
+        ~actor:"operator" ~reason:"test authoritative rejection" with
+     | Error (Reconciliation.Backlog_unavailable _) -> ()
+     | _ -> fail "recovered backlog authorized absence acknowledgement");
+    check bool "refusals leave original operation" true
+      (load_operation_exn ~config operation = operation))
 ;;
 
 let latest_ring_seq () =

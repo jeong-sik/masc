@@ -28,8 +28,6 @@ let rec rm_rf path =
 let with_keeper f () =
   Adopted_workspace.with_adopted None
   @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None
-  @@ fun () ->
   let dir = Filename.temp_file "purge-turn-log" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;

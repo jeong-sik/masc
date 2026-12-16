@@ -128,20 +128,21 @@ let test_toml_invalid_policy_is_load_error () =
 
 (* -- resolved_trigger_policy: runtime.toml > default -- *)
 
-(* Point the config resolver at a temp config root so the TOML plane is
-   under test control. MASC_CONFIG_DIR is the documented override the
-   sandbox suites already use. *)
-let with_config_root dir f =
-  with_env "MASC_CONFIG_DIR" dir @@ fun () ->
-  with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "1" @@ fun () ->
-  Config_dir_resolver.reset ();
-  Fun.protect ~finally:Config_dir_resolver.reset f
+(* The runtime.toml of the temp workspace [dir], under its config root
+   [<dir>/.masc/config]. Adopting [dir] points the config resolver there, so
+   the TOML plane is under test control. *)
+let runtime_toml_in dir =
+  let config_root = Config_dir_resolver.base_path_config_root ~cwd:dir dir in
+  List.iter
+    (fun path -> if not (Sys.file_exists path) then Unix.mkdir path 0o700)
+    [ Filename.dirname config_root; config_root ];
+  Filename.concat config_root "runtime.toml"
 
 let test_configured_value_resolves () =
   with_temp_dir @@ fun dir ->
-  write_file (Filename.concat dir "runtime.toml")
+  write_file (runtime_toml_in dir)
     "[discord]\ntrigger_policy = \"all\"\n";
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Ok p -> check string "the configured value resolves" "all" (ps p)
   | Error e -> failf "expected the configured policy, got error: %s"
@@ -149,9 +150,9 @@ let test_configured_value_resolves () =
 
 let test_invalid_value_is_load_error () =
   with_temp_dir @@ fun dir ->
-  write_file (Filename.concat dir "runtime.toml")
+  write_file (runtime_toml_in dir)
     "[discord]\ntrigger_policy = \"mention_ony\"\n";
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Error (G.Trigger_policy_invalid _) -> ()
   | Error e -> failf "expected policy_invalid, got: %s"
@@ -160,7 +161,7 @@ let test_invalid_value_is_load_error () =
 
 let test_all_unset_is_default () =
   with_temp_dir @@ fun dir ->
-  with_config_root dir @@ fun () ->
+  Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Ok p -> check string "default when nothing configured" default_str (ps p)
   | Error e -> failf "expected default, got error: %s"
@@ -1278,9 +1279,8 @@ let with_clean_override f =
 
 let test_start_without_token_publishes_configured_policy () =
   with_temp_dir @@ fun base_path ->
-  write_file (Filename.concat base_path "runtime.toml")
+  write_file (runtime_toml_in base_path)
     "[discord]\ntrigger_policy = \"all\"\n";
-  with_config_root base_path @@ fun () ->
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->

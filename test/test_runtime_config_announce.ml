@@ -40,8 +40,8 @@ let test_committed_text_announces_and_publications_do_not () =
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "runtime-config-announce-" "" in
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some root) @@ fun () ->
-  Config_dir_resolver.reset ();
+  let config_root = Config_dir_resolver.base_path_config_root ~cwd:root root in
+  Masc_test_deps.with_workspace root @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -53,10 +53,10 @@ let test_committed_text_announces_and_publications_do_not () =
     Runtime.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
-    Config_dir_resolver.reset ();
     Fs_compat.remove_tree root) @@ fun () ->
   Llm_provider.Catalog_snapshot.reset ();
-  let path = Filename.concat root "runtime.toml" in
+  Fs_compat.mkdir_p config_root;
+  let path = Filename.concat config_root "runtime.toml" in
   let heard = Eio.Stream.create max_int in
   let id = "runtime-config-announce" in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id
@@ -82,7 +82,7 @@ let test_committed_text_announces_and_publications_do_not () =
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root ();
   expect_quiet "a startup load writes no text";
   (match Runtime.save_config_text ~runtime_config_path:path (runtime_toml ()) with
    | Ok _ -> ()

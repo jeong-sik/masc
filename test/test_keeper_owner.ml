@@ -5844,11 +5844,6 @@ let write_file path content =
   Out_channel.with_open_bin path (fun channel -> output_string channel content)
 ;;
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-;;
-
 let latest_log_seq () =
   match Log.Ring.recent ~limit:1 () with
   | (entry : Log.Ring.entry) :: _ -> entry.seq
@@ -6069,11 +6064,8 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
-  let previous_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
     ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" previous_config_dir;
-      Config_dir_resolver.reset ();
       Keeper_registry.For_testing.clear ();
       remove_tree base_path)
     (fun () ->
@@ -6090,8 +6082,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
           keeper TOML does. *)
        let config_dir = Filename.concat base_path ".masc/config" in
        mkdir_p (Filename.concat config_dir "keepers");
-       Unix.putenv "MASC_CONFIG_DIR" config_dir;
-       Config_dir_resolver.reset ();
+       Masc_test_deps.with_workspace base_path @@ fun () ->
        let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
        write_file
          (Filename.concat keepers_dir "agent-operation-target.toml")
@@ -6635,11 +6626,8 @@ let test_delegate_refusal_names_only_the_callers_own_operation () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
-  let previous_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
     ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" previous_config_dir;
-      Config_dir_resolver.reset ();
       Keeper_registry.For_testing.clear ();
       remove_tree base_path)
     (fun () ->
@@ -6648,8 +6636,7 @@ let test_delegate_refusal_names_only_the_callers_own_operation () =
        ignore (Workspace.init config ~agent_name:(Some "owner-tool-test"));
        let config_dir = Filename.concat base_path ".masc/config" in
        mkdir_p (Filename.concat config_dir "keepers");
-       Unix.putenv "MASC_CONFIG_DIR" config_dir;
-       Config_dir_resolver.reset ();
+       Masc_test_deps.with_workspace base_path @@ fun () ->
        let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
        write_file
          (Filename.concat keepers_dir "delegate-lookup-target.toml")
@@ -7273,11 +7260,8 @@ let test_root_inventory_reads_undecodable_meta_as_absent_and_boot_rematerializes
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   let name = "inventory-undecodable-declared" in
-  let previous_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
     ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" previous_config_dir;
-      Config_dir_resolver.reset ();
       Keeper_registry.For_testing.clear ();
       Keeper_runtime.reset_test_state base_path;
       remove_tree base_path)
@@ -7286,8 +7270,7 @@ let test_root_inventory_reads_undecodable_meta_as_absent_and_boot_rematerializes
        ignore (Workspace.init config ~agent_name:(Some "owner-boot-test"));
        let config_dir = Filename.concat base_path ".masc/config" in
        mkdir_p (Filename.concat config_dir "keepers");
-       Unix.putenv "MASC_CONFIG_DIR" config_dir;
-       Config_dir_resolver.reset ();
+       Masc_test_deps.with_workspace base_path @@ fun () ->
        (* Boot refuses a sandbox_image with nothing promoted on this host. *)
        Masc_test_deps.write_sandbox_image_catalog ~base_path
          [ "base", Masc_test_deps.live_sandbox_image_tag ];

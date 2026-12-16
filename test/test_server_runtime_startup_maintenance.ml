@@ -465,31 +465,25 @@ let test_prune_terminal_shutdown_operations_and_empty_dirs () =
 
 let test_sweep_atomic_orphans_removes_dead_stage_and_preserves_flocked () =
   let base_path = fresh_dir "masc_atomic_orphan_sweep" in
-  let ext_config_dir = fresh_dir "masc_ext_config_dir" in
-  let ext_keepers = Filename.concat ext_config_dir "keepers" in
+  let config_keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let masc_root = Common.masc_dir_from_base_path ~base_path in
   Fs_compat.mkdir_p masc_root;
-  Fs_compat.mkdir_p ext_keepers;
+  Fs_compat.mkdir_p config_keepers;
   let dead_stage = Filename.concat masc_root ".private_jsonl_dead_0001.stage" in
   let live_stage = Filename.concat masc_root ".private_jsonl_live_0002.stage" in
   let nonempty_atomic = Filename.concat masc_root ".atomic_99999_0.tmp" in
-  let ext_nonempty_atomic = Filename.concat ext_keepers ".atomic_ext_88.tmp" in
+  let config_nonempty_atomic = Filename.concat config_keepers ".atomic_ext_88.tmp" in
   Fs_compat.save_file dead_stage "partial dead write\n";
   Fs_compat.save_file live_stage "active writer stage\n";
   Fs_compat.save_file nonempty_atomic "uncommitted payload";
-  Fs_compat.save_file ext_nonempty_atomic "external uncommitted payload";
+  Fs_compat.save_file config_nonempty_atomic "config uncommitted payload";
   (* Live in-flight open_atomic_temp_file writer must NEVER be deleted or moved. *)
   let live_atomic_path, live_atomic_ch =
     Fs_compat.open_atomic_temp_file ~temp_dir:masc_root ()
   in
   let live_fd = Unix.openfile live_stage [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
-  let prev_cfg_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" ext_config_dir;
   Fun.protect
     ~finally:(fun () ->
-      (match prev_cfg_dir with
-       | Some v -> Unix.putenv "MASC_CONFIG_DIR" v
-       | None -> Unix.putenv "MASC_CONFIG_DIR" "");
       close_out_noerr live_atomic_ch;
       (try Unix.unlink live_atomic_path with Unix.Unix_error _ -> ());
       Unix.close live_fd)
@@ -501,19 +495,19 @@ let test_sweep_atomic_orphans_removes_dead_stage_and_preserves_flocked () =
        let report = SM.sweep_atomic_orphans ~base_path in
        Alcotest.(check int) "zero failures" 0 (List.length report.failures);
        Alcotest.(check int) "dead stage unlinked" 1 report.deleted;
-       Alcotest.(check int) "2 dead nonempty atomics preserved (masc_root + external config_keepers)" 2 report.preserved;
+       Alcotest.(check int) "2 dead nonempty atomics preserved (masc_root + config_keepers)" 2 report.preserved;
        Alcotest.(check bool) "dead stage gone" false (Sys.file_exists dead_stage);
        Alcotest.(check bool) "live flocked stage untouched" true (Sys.file_exists live_stage);
        Alcotest.(check bool) "live in-flight atomic temp file untouched" true (Sys.file_exists live_atomic_path);
        Alcotest.(check bool) "no unclassified .masc/.recovered created" false
          (Sys.file_exists (Filename.concat masc_root ".recovered"));
-       Alcotest.(check bool) "no unclassified <external config_keepers>/.recovered created" false
-         (Sys.file_exists (Filename.concat ext_keepers ".recovered"));
+       Alcotest.(check bool) "no unclassified <config_keepers>/.recovered created" false
+         (Sys.file_exists (Filename.concat config_keepers ".recovered"));
        Alcotest.(check bool) "in-workspace orphan preserved inside classified fs-publication-recovery" true
          (Sys.file_exists
             (List.fold_left Filename.concat masc_root
                [ Fs_compat.Publication_recovery.directory_leaf; ".recovered"; "root"; ".atomic_99999_0.tmp" ]));
-       Alcotest.(check bool) "external config_keepers orphan routed into classified fs-publication-recovery" true
+       Alcotest.(check bool) "config_keepers orphan routed into classified fs-publication-recovery" true
          (Sys.file_exists
             (List.fold_left Filename.concat masc_root
                [ Fs_compat.Publication_recovery.directory_leaf; ".recovered"; "root"; ".atomic_ext_88.tmp" ]));
@@ -773,17 +767,12 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
   let isolated_temp = fresh_dir "masc_startup_orphan_temp" in
   let dead_pid = dead_pid_for_test () in
   let prev_temp_dir = Filename.get_temp_dir_name () in
-  let prev_cfg_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
   let prev_fs = Fs_compat.get_fs_opt () in
   let prev_guard = Eio_guard.is_ready () in
-  Unix.unsetenv "MASC_CONFIG_DIR";
   Filename.set_temp_dir_name isolated_temp;
   Fun.protect
     ~finally:(fun () ->
       Filename.set_temp_dir_name prev_temp_dir;
-      (match prev_cfg_dir with
-       | Some v -> Unix.putenv "MASC_CONFIG_DIR" v
-       | None -> Unix.unsetenv "MASC_CONFIG_DIR");
       (match prev_fs with
        | Some fs -> Fs_compat.set_fs fs
        | None -> Fs_compat.clear_fs ());
@@ -963,127 +952,119 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   let masc_root = Common.masc_dir_from_base_path ~base_path in
   let now = 1_800_000_000.0 in
   let old_ts = now -. (40.0 *. Masc_time_constants.day) in
-  let prev_cfg_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.unsetenv "MASC_CONFIG_DIR";
-  Fun.protect
-    ~finally:(fun () ->
-      match prev_cfg_dir with
-      | Some v -> Unix.putenv "MASC_CONFIG_DIR" v
-      | None -> Unix.unsetenv "MASC_CONFIG_DIR")
-    (fun () ->
-       Fs_compat.mkdir_p masc_root;
-       let dead_stage = Filename.concat masc_root ".private_jsonl_raw_01.stage" in
-       Fs_compat.save_file dead_stage "orphan stage\n";
-       let dead_agy_lock =
-         Runtime_antigravity_home.keeper_prepare_lock_path
-           ~runtime_root:masc_root ~owner_leaf:"rawdead"
-       in
-       Fs_compat.save_file dead_agy_lock "";
-       let traces_dir = Filename.concat masc_root Workspace_init.traces_dirname in
-       Fs_compat.mkdir_p traces_dir;
-       let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
-       Fs_compat.save_file dead_trace_lock "";
-       let ops_root =
-         Filename.concat
-           (Masc.Workspace.keepers_runtime_dir config)
-           (Common.keeper_runtime_store_dirname Common.Keeper_shutdown_operations)
-       in
-       let empty_shutdown_dir = Filename.concat ops_root "_raw-empty" in
-       Fs_compat.mkdir_p empty_shutdown_dir;
-       let digest =
-         match Masc.Keeper_meta_json.Snapshot_digest.of_string (String.make 64 'f') with
-         | Ok d -> d
-         | Error detail -> Alcotest.fail detail
-       in
-       let _op_id, settled_op_path =
-         make_shutdown_op_fixture
-           ~config
-           ~old_ts
-           ~keeper_name:"raw-settled-keeper"
-           ~reason:Masc.Keeper_shutdown_types.Operator_stop_retain_meta
-           ~phase:
-             (Masc.Keeper_shutdown_types.Finalized
-                { cleanup =
-                    { Masc.Keeper_shutdown_types.settled_task_ids = []
-                    ; pending_confirms_removed = 0
-                    ; meta_snapshot_digest = digest
-                    }
-                ; meta_removed = false
-                ; session_removed = false
-                ; registry_unregistered = true
-                ; completion = Masc.Keeper_shutdown_types.Completion_not_requested
-                })
-       in
-       let exec_dir =
-         Filename.concat (Filename.concat masc_root "verifier-executions") (String.make 64 '9')
-       in
-       let exec_file = Filename.concat exec_dir "journal.json" in
-       Fs_compat.mkdir_p exec_dir;
-       Fs_compat.save_file exec_file "{}";
-       Unix.utimes exec_file old_ts old_ts;
-       Unix.utimes exec_dir old_ts old_ts;
-       let dead_temp_file = Filename.concat temp_dir "masc-claude-system-999991-raw.txt" in
-       Fs_compat.save_file dead_temp_file "prompt";
-       let outcome = Atomic.make None in
-       let worker =
-         Thread.create
-           (fun () ->
-              let res =
-                try
-                  let atomic = SM.sweep_atomic_orphans ~base_path in
-                  let locks = SM.sweep_stale_durable_locks ~base_path in
-                  let shutdown_res =
-                    Masc.Keeper_shutdown_store.prune_terminal_and_empty_dirs
-                      ~now
-                      ~config
-                      ~older_than_seconds:(30.0 *. Masc_time_constants.day)
-                      ()
-                  in
-                  let verifier_res =
-                    SM.prune_settled_verifier_executions ~now ~base_path ~days:30 ()
-                  in
-                  let temp =
-                    SM.sweep_stale_temp_orphans
-                      ~temp_dir
-                      ~min_age_seconds:Masc_time_constants.day
-                      ~is_pid_alive:(fun _ -> false)
-                      ~now
-                      ()
-                  in
-                  Ok (atomic, locks, shutdown_res, verifier_res, temp)
-                with
-                | Eio.Cancel.Cancelled _ as exn -> raise exn
-                | exn -> Error (Printexc.to_string exn)
-              in
-              Atomic.set outcome (Some res))
-           ()
-       in
-       Thread.join worker;
-       match Atomic.get outcome with
-       | None -> Alcotest.fail "raw OS systhread did not record an outcome"
-       | Some (Error detail) ->
-         Alcotest.fail ("orphan hygiene raised inside raw OS systhread: " ^ detail)
-       | Some (Ok (atomic, locks, shutdown_res, verifier_res, temp)) ->
-         Alcotest.(check int) "atomic stage deleted" 1 atomic.deleted;
-         Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
-         Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
-         Alcotest.(check int) "0 lock failures" 0 locks.failed;
-         (match shutdown_res with
-          | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)
-          | Ok report ->
-            Alcotest.(check int) "1 aged shutdown op pruned" 1 report.pruned_operations;
-            Alcotest.(check int) "2 empty shutdown dirs pruned" 2 report.pruned_empty_dirs);
-         (match verifier_res with
-          | Error detail -> Alcotest.fail detail
-          | Ok count -> Alcotest.(check int) "1 settled verifier execution pruned" 1 count);
-         Alcotest.(check int) "1 dead temp file removed" 1 temp.removed_files;
-         Alcotest.(check bool) "dead stage gone" false (Sys.file_exists dead_stage);
-         Alcotest.(check bool) "dead .prepare.lock gone" false (Sys.file_exists dead_agy_lock);
-         Alcotest.(check bool) "dead .checkpoint.lock gone" false (Sys.file_exists dead_trace_lock);
-         Alcotest.(check bool) "settled shutdown op gone" false (Sys.file_exists settled_op_path);
-         Alcotest.(check bool) "empty shutdown dir gone" false (Sys.file_exists empty_shutdown_dir);
-         Alcotest.(check bool) "settled verifier dir gone" false (Sys.file_exists exec_dir);
-         Alcotest.(check bool) "dead temp file gone" false (Sys.file_exists dead_temp_file))
+  Fs_compat.mkdir_p masc_root;
+  let dead_stage = Filename.concat masc_root ".private_jsonl_raw_01.stage" in
+  Fs_compat.save_file dead_stage "orphan stage\n";
+  let dead_agy_lock =
+    Runtime_antigravity_home.keeper_prepare_lock_path
+      ~runtime_root:masc_root ~owner_leaf:"rawdead"
+  in
+  Fs_compat.save_file dead_agy_lock "";
+  let traces_dir = Filename.concat masc_root Workspace_init.traces_dirname in
+  Fs_compat.mkdir_p traces_dir;
+  let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
+  Fs_compat.save_file dead_trace_lock "";
+  let ops_root =
+    Filename.concat
+      (Masc.Workspace.keepers_runtime_dir config)
+      (Common.keeper_runtime_store_dirname Common.Keeper_shutdown_operations)
+  in
+  let empty_shutdown_dir = Filename.concat ops_root "_raw-empty" in
+  Fs_compat.mkdir_p empty_shutdown_dir;
+  let digest =
+    match Masc.Keeper_meta_json.Snapshot_digest.of_string (String.make 64 'f') with
+    | Ok d -> d
+    | Error detail -> Alcotest.fail detail
+  in
+  let _op_id, settled_op_path =
+    make_shutdown_op_fixture
+      ~config
+      ~old_ts
+      ~keeper_name:"raw-settled-keeper"
+      ~reason:Masc.Keeper_shutdown_types.Operator_stop_retain_meta
+      ~phase:
+        (Masc.Keeper_shutdown_types.Finalized
+           { cleanup =
+               { Masc.Keeper_shutdown_types.settled_task_ids = []
+               ; pending_confirms_removed = 0
+               ; meta_snapshot_digest = digest
+               }
+           ; meta_removed = false
+           ; session_removed = false
+           ; registry_unregistered = true
+           ; completion = Masc.Keeper_shutdown_types.Completion_not_requested
+           })
+  in
+  let exec_dir =
+    Filename.concat (Filename.concat masc_root "verifier-executions") (String.make 64 '9')
+  in
+  let exec_file = Filename.concat exec_dir "journal.json" in
+  Fs_compat.mkdir_p exec_dir;
+  Fs_compat.save_file exec_file "{}";
+  Unix.utimes exec_file old_ts old_ts;
+  Unix.utimes exec_dir old_ts old_ts;
+  let dead_temp_file = Filename.concat temp_dir "masc-claude-system-999991-raw.txt" in
+  Fs_compat.save_file dead_temp_file "prompt";
+  let outcome = Atomic.make None in
+  let worker =
+    Thread.create
+      (fun () ->
+         let res =
+           try
+             let atomic = SM.sweep_atomic_orphans ~base_path in
+             let locks = SM.sweep_stale_durable_locks ~base_path in
+             let shutdown_res =
+               Masc.Keeper_shutdown_store.prune_terminal_and_empty_dirs
+                 ~now
+                 ~config
+                 ~older_than_seconds:(30.0 *. Masc_time_constants.day)
+                 ()
+             in
+             let verifier_res =
+               SM.prune_settled_verifier_executions ~now ~base_path ~days:30 ()
+             in
+             let temp =
+               SM.sweep_stale_temp_orphans
+                 ~temp_dir
+                 ~min_age_seconds:Masc_time_constants.day
+                 ~is_pid_alive:(fun _ -> false)
+                 ~now
+                 ()
+             in
+             Ok (atomic, locks, shutdown_res, verifier_res, temp)
+           with
+           | Eio.Cancel.Cancelled _ as exn -> raise exn
+           | exn -> Error (Printexc.to_string exn)
+         in
+         Atomic.set outcome (Some res))
+      ()
+  in
+  Thread.join worker;
+  match Atomic.get outcome with
+  | None -> Alcotest.fail "raw OS systhread did not record an outcome"
+  | Some (Error detail) ->
+    Alcotest.fail ("orphan hygiene raised inside raw OS systhread: " ^ detail)
+  | Some (Ok (atomic, locks, shutdown_res, verifier_res, temp)) ->
+    Alcotest.(check int) "atomic stage deleted" 1 atomic.deleted;
+    Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
+    Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
+    Alcotest.(check int) "0 lock failures" 0 locks.failed;
+    (match shutdown_res with
+     | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)
+     | Ok report ->
+       Alcotest.(check int) "1 aged shutdown op pruned" 1 report.pruned_operations;
+       Alcotest.(check int) "2 empty shutdown dirs pruned" 2 report.pruned_empty_dirs);
+    (match verifier_res with
+     | Error detail -> Alcotest.fail detail
+     | Ok count -> Alcotest.(check int) "1 settled verifier execution pruned" 1 count);
+    Alcotest.(check int) "1 dead temp file removed" 1 temp.removed_files;
+    Alcotest.(check bool) "dead stage gone" false (Sys.file_exists dead_stage);
+    Alcotest.(check bool) "dead .prepare.lock gone" false (Sys.file_exists dead_agy_lock);
+    Alcotest.(check bool) "dead .checkpoint.lock gone" false (Sys.file_exists dead_trace_lock);
+    Alcotest.(check bool) "settled shutdown op gone" false (Sys.file_exists settled_op_path);
+    Alcotest.(check bool) "empty shutdown dir gone" false (Sys.file_exists empty_shutdown_dir);
+    Alcotest.(check bool) "settled verifier dir gone" false (Sys.file_exists exec_dir);
+    Alcotest.(check bool) "dead temp file gone" false (Sys.file_exists dead_temp_file)
 
 let () =
   Alcotest.run "server_runtime_startup_maintenance"

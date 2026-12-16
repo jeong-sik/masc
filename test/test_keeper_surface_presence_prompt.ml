@@ -26,23 +26,13 @@ let repo_root () =
     in
     ascend (Sys.getcwd ())
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-
 let with_repo_prompt_config f =
   let root = repo_root () in
   let config_dir = Filename.concat root "config" in
   let prompts_dir = Filename.concat config_dir "prompts" in
-  let original_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original_config;
-      Config_dir_resolver.reset ();
-      Prompt_registry.clear ())
+    ~finally:(fun () -> Prompt_registry.clear ())
     (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
       Prompt_registry.clear ();
       Prompt_registry.set_markdown_dir prompts_dir;
       Masc.Prompt_defaults.init ();
@@ -112,24 +102,6 @@ let init_runtime_default_for_tests () =
   match Runtime.init_default ~config_path:path with
   | Ok () -> ()
   | Error e -> Alcotest.failf "Runtime.init_default failed: %s" e
-
-let init_prompt_config_for_tests () =
-  let original_cwd = Sys.getcwd () in
-  let rec find_root dir hops =
-    if hops > 8 then None
-    else if Sys.file_exists (Filename.concat dir "config/prompts")
-    then Some dir
-    else
-      let parent = Filename.dirname dir in
-      if parent = dir then None else find_root parent (hops + 1)
-  in
-  match find_root original_cwd 0 with
-  | None ->
-      Alcotest.fail
-        "could not locate repo root (config/prompts) from test cwd"
-  | Some root ->
-      Unix.putenv "MASC_CONFIG_DIR" (Filename.concat root "config");
-      Config_dir_resolver.reset ()
 
 let user_message observation =
   let turn_decision = WO.keeper_cycle_decision ~meta observation in
@@ -822,7 +794,6 @@ let test_docker_prompt_does_not_carry_the_host_root () =
       (contains ~needle:host_root rendered))
 
 let () =
-  init_prompt_config_for_tests ();
   init_runtime_default_for_tests ();
   run "keeper_surface_presence_prompt"
     [

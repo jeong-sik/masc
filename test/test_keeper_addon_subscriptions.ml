@@ -62,17 +62,13 @@ let reads_only_first keeper = String.equal keeper first_keeper
 let field_query =
   "{ keeperAddonSubscriptions { keeperName installationId runId outputId wake } }"
 
-(* The operation as an operator's dashboard sends it. The configuration folder
-   is pinned inside the temp base path, as test_lane_addon_subscription pins
-   it, so the file a case writes is the file the read resolves. *)
+(* The operation as an operator's dashboard sends it. A case writes the file
+   in the temp base path's config folder, the file the read resolves. *)
 let with_field f =
   let base_path = Filename.temp_dir "masc-addon-subscriptions-" "" in
   let config_dir = Filename.concat base_path ".masc/config" in
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" config_dir;
   Fun.protect
     ~finally:(fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" (Option.value previous ~default:"");
       try remove_tree base_path with Sys_error _ -> ())
     (fun () ->
       Eio_main.run @@ fun env ->

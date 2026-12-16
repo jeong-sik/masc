@@ -32,10 +32,9 @@ let with_workspace operation =
   let config_root = Filename.concat (Filename.concat root ".masc") "config" in
   Fs_compat.mkdir_p config_root;
   Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
-    Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
-      Masc_test_deps.with_workspace root (fun () ->
-        ignore (Workspace.init config ~agent_name:(Some "test"));
-        operation config)))
+    Masc_test_deps.with_workspace root (fun () ->
+      ignore (Workspace.init config ~agent_name:(Some "test"));
+      operation config))
 ;;
 
 let meta keeper_name =

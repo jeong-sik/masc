@@ -88,10 +88,6 @@ let rec rm_rf path =
       else Sys.remove path
   with _ -> ()
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-
 let json_string_field key = function
   | `Assoc fields -> (
       match List.assoc_opt key fields with
@@ -129,16 +125,11 @@ let with_config_dir f =
   let config_dir = Filename.concat base ".masc/config" in
   let keepers_dir = Filename.concat config_dir "keepers" in
   mkdir_p keepers_dir;
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" previous;
-      Config_dir_resolver.reset ();
-      rm_rf base)
+    ~finally:(fun () -> rm_rf base)
     (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
-      f ~base ~config_dir ~keepers_dir)
+      Masc_test_deps.with_workspace base (fun () ->
+        f ~base ~config_dir ~keepers_dir))
 
 let seed_runtime_meta config name =
   let json =

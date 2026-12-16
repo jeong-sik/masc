@@ -111,7 +111,6 @@ type publication = Boot_config | Explicit_file | Captured_observation
    process. *)
 let with_fixture_root f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OLLAMA_CLOUD_API_KEY" (Some "synthetic-no-network")
   @@ fun () ->
@@ -136,6 +135,9 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
       Runtime.For_testing.restore previous_runtime;
       Runtime_startup_state.set previous_startup)
     (fun () ->
+       let ambient_runtime =
+         Filename.concat (Config_dir_resolver.base_path_config_root ~cwd:root root)
+           "runtime.toml" in
        let load ~protocol ~endpoint ~stance =
          let path = Filename.concat root
              (match publication with Boot_config -> "runtime.toml"
@@ -146,7 +148,8 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
          (match publication with
           | Boot_config -> ()
           | Explicit_file | Captured_observation ->
-            Fs_compat.save_file (Filename.concat root "runtime.toml")
+            Fs_compat.mkdir_p (Filename.dirname ambient_runtime);
+            Fs_compat.save_file ambient_runtime
               (runtime_toml ~provider_headers ~protocol ~endpoint ~stance
                  ~lane_slot:"ambient.missing"));
          let observation = match publication with
@@ -172,14 +175,11 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
          in
          (match publication,observation with
           | Explicit_file,None ->
-            Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some root)
-              (fun () ->
-                 Config_dir_resolver.reset ();
-                 Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
-                   check (option string) "ambient resolver points to conflicting file"
-                     (Some (Filename.concat root "runtime.toml")) (Runtime.config_path ());
-                   Server_runtime_bootstrap.publish_exact_output_registry_from_file
-                     ~config_path:path))
+            Masc_test_deps.with_workspace root (fun () ->
+              check (option string) "ambient resolver points to conflicting file"
+                (Some ambient_runtime) (Runtime.config_path ());
+              Server_runtime_bootstrap.publish_exact_output_registry_from_file
+                ~config_path:path)
           | Boot_config,None ->
             Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ()
           | Captured_observation,Some observation ->

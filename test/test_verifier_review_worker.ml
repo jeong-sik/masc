@@ -38,14 +38,11 @@ let with_workspace_runtime f =
   Fun.protect ~finally:(fun () -> Fs_compat.clear_fs ();Fs_compat.remove_tree base_path;
     Config_dir_resolver.reset ()) (fun () ->
   Masc_test_deps.with_workspace base_path (fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
-    (Some (Filename.concat base_path ".masc/config")) (fun () ->
-    Config_dir_resolver.reset ();
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let config = Workspace_core.default_config base_path in
       let store = Masc.Lane_addon_store.create ~root:(Filename.concat (Workspace_core.masc_dir config) "lane-addons") in
-      f config store (Eio.Stdenv.clock env)))))
+      f config store (Eio.Stdenv.clock env))))
 
 let with_workspace f = with_workspace_runtime (fun config store _clock -> f config store)
 

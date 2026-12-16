@@ -13,11 +13,7 @@ let rec remove path = if Sys.is_directory path then (
   else Sys.remove path
 let with_workspace f =
   let base = Filename.temp_dir "lane-subs-" "" in
-  let old=Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base ".masc/config");
-  Fun.protect ~finally:(fun () ->
-    Unix.putenv "MASC_CONFIG_DIR" (match old with None->""|Some value->value);
-    remove base) (fun () -> f (Workspace.default_config base))
+  Fun.protect ~finally:(fun () -> remove base) (fun () -> f (Workspace.default_config base))
 let with_wake wake = function
   | `Assoc fields -> `Assoc (("wake", `Bool wake) :: List.remove_assoc "wake" fields)
   | _ -> fail "expected subscription object"

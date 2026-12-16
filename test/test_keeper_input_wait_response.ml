@@ -504,7 +504,6 @@ let test_install_refuses_stale_nonhistory () =
    whole branch path is connected. *)
 let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   let root=Filename.temp_dir "branch-response-producer-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->

@@ -30,14 +30,6 @@ let rec remove_tree path =
       Unix.rmdir path
   | _ -> Sys.remove path
 
-(* The resolver trims empty environment values, as its own feature tests do.
-   The override exists only for this owned temporary configuration directory. *)
-let with_environment name value f =
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
-
 type worker_event = Started of string | Startup_failed of string
   | Stop_requested of string | Stopped of string
   | Recovery_requested of string * string option
@@ -327,21 +319,19 @@ let with_fixture f =
     Unix.mkdir directory 0o700;
     let packages = Filename.concat root "packages" in
     Unix.mkdir packages 0o700;
-    with_environment "MASC_CONFIG_DIR" config_root (fun () ->
-      with_environment "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
-        Eio_main.run (fun env ->
-          Fs_compat.set_fs (Eio.Stdenv.fs env);
-          Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
-            Eio.Switch.run (fun sw ->
-              Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
-                ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-                  Runtime.For_testing.reset ();
-                  let config = Workspace.default_config root in
-                  check string "public Detach resolves the owned declaration directory"
-                    directory (Runtime.configuration_directory config);
-                  let state, backend = make_backend () in
-                  Runtime.For_testing.with_backend backend (fun () ->
-                    f env sw config directory packages state))))))))
+    Eio_main.run (fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+        Eio.Switch.run (fun sw ->
+          Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
+            ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+              Runtime.For_testing.reset ();
+              let config = Workspace.default_config root in
+              check string "public Detach resolves the owned declaration directory"
+                directory (Runtime.configuration_directory config);
+              let state, backend = make_backend () in
+              Runtime.For_testing.with_backend backend (fun () ->
+                f env sw config directory packages state))))))
 
 (* A worker process that ends while nothing asked it to stop turns its entry
    failed. The next configuration pass retires it, as it retires a failed

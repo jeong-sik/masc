@@ -846,7 +846,6 @@ let get_checkpoint_inventory state ~keeper_name =
 
 let test_history_delete_preserves_session_files () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   let module Store = Keeper_checkpoint_store in
   let state = Mcp_server.For_testing.create_state ~base_path:dir in
@@ -1089,7 +1088,6 @@ let test_checkpoint_inventory_preserves_partial_load_failures () =
    in the dashboard's HTTP response. *)
 let test_checkpoint_inventory_isolates_overflowing_bundle () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   let module Store = Keeper_checkpoint_store in
   let module Objects = Agent_core.Checkpoint_objects in
@@ -1271,7 +1269,6 @@ let test_checkpoint_inventory_projects_missing_current () =
 
 let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1408,7 +1405,6 @@ type response_commit_fault = No_response_fault | Before_response_intent | After_
 
 let test_input_response_http_accepts_only_original_wait ~commit_fault () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir -> Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs env#fs;
@@ -1614,7 +1610,6 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
 
 let test_input_response_http_requires_explicit_exact_proof () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir -> Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs env#fs;
@@ -1781,7 +1776,6 @@ let test_input_wait_inventory_refuses_trace_drift () =
    once. *)
 let test_purge_keeps_every_message () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun _env ->
   let module Store = Keeper_checkpoint_store in
@@ -1948,7 +1942,6 @@ let test_clock_groups_accumulate_edges_per_turn () =
    (#32462). The cost is exactly the gap between the message counts. *)
 let test_purge_preview_reports_what_a_structural_break_drops () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun _env ->
   let module Store = Keeper_checkpoint_store in

@@ -60,7 +60,6 @@ let seed_keeper_toml ~base_path ~name ~profile ?remote_endpoint () =
        profile ep_line)
 
 let with_workspace f =
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Config_dir_resolver.reset ();
   Graphql_sandboxes.For_testing.clear_caches ();
   Graphql_runtime_tools_usage.For_testing.reset_caches ();

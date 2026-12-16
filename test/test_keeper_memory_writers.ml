@@ -93,16 +93,12 @@ let turn_log_rows (config : Masc.Workspace.config) keeper_id =
   |> List.length
 ;;
 
-(* A workspace in a temporary directory. The configuration directory is
-   named for the length of the case: one a shell exported would otherwise be
-   the Memory directory. The Keeper registry is the process's, so what a
-   case registers is taken out when the case ends. *)
+(* A workspace in a temporary directory, adopted for the length of the case.
+   The Keeper registry is the process's, so what a case registers is taken
+   out when the case ends. *)
 let with_workspace body =
   let root = Unix.realpath (Filename.temp_dir "memory-writers" "") in
-  let config_root =
-    Filename.concat (Common.masc_dir_from_base_path ~base_path:root) Config_dir_resolver.config_dirname
-  in
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
+  Masc_test_deps.with_workspace root (fun () ->
     Fun.protect ~finally:(fun () ->
       Registry.For_testing.clear ();
       Fs_compat.remove_tree root) (fun () ->
@@ -393,7 +389,6 @@ let with_writer_pair ?(pool = false) body =
     Registry.For_testing.clear ();
     Fs_compat.remove_tree root)
   @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Masc_test_deps.with_file_owned_values
     [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "500" ]
   @@ fun () ->

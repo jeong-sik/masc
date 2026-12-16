@@ -834,14 +834,9 @@ let with_memory_workspace f = with_workspace (fun base _keepers _traces ->
   let config = Filename.concat base ".masc/config" in
   let keepers_dir = Filename.concat config "keepers" in
   Fs_compat.mkdir_p keepers_dir;
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" config;
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv "MASC_CONFIG_DIR" (Option.value previous ~default:""))
-    (fun () ->
-      check string "Memory fixture uses its own config" keepers_dir
-        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base);
-      f base keepers_dir))
+  check string "Memory fixture uses its own config" keepers_dir
+    (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base);
+  f base keepers_dir)
 
 let test_special_memory_paths_preflight exe () = with_memory_workspace (fun base keepers_dir ->
   let module Current = Keeper_memory_os_current in

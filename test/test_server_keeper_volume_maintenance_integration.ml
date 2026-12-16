@@ -104,7 +104,7 @@ let test_running_sweep_does_not_mutate_volumes () =
   let config_dir = Filename.concat base ".masc/config" in
   let keepers_dir = Filename.concat config_dir "keepers" in
   let calls = Filename.concat base "container-calls" in
-  let env_names = [ "PATH"; "MASC_CONFIG_DIR" ] in
+  let env_names = [ "PATH" ] in
   let old_env = List.map (fun name -> name, Sys.getenv_opt name) env_names in
   let old_fs = Fs_compat.get_fs_opt () in
   let process_installed = ref false in
@@ -122,7 +122,6 @@ let test_running_sweep_does_not_mutate_volumes () =
     (fun () ->
       Unix.mkdir bin 0o700;
       Unix.putenv "PATH" bin;
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
       Masc_test_deps.with_workspace base @@ fun () ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       if Process_eio.is_initialized () then fail "fixture requires a fresh process runtime";

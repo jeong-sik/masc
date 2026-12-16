@@ -35,14 +35,12 @@ let has_in s needle =
   try ignore (Str.search_forward (Str.regexp_string needle) s 0); true
   with Not_found -> false
 
-(* The shared Keeper prompt identifies the repository root from a Dune sandbox. *)
+(* The shared Keeper prompt identifies the repository root from a Dune sandbox.
+   Prompt_registry loads the checkout's config/prompts from DUNE_SOURCEROOT. *)
 let () =
-  (* Config_dir_resolver reads no environment root of its own, so this
-     suite still has to name the checkout. *)
   (match Sys.getenv_opt "DUNE_SOURCEROOT" with
-   | Some root -> Unix.putenv "MASC_CONFIG_DIR" (Filename.concat root "config")
+   | Some _ -> ()
    | None -> failwith "DUNE_SOURCEROOT is unset; run this test through Dune");
-  Config_dir_resolver.reset ();
   Masc.Prompt_defaults.init ()
 
 (* ── Fixture: realistic keeper prompt components ──────── *)

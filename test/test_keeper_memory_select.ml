@@ -58,9 +58,6 @@ let with_fixture ?(writer=false) ?(enabled=true) ?(excluded=false) test =
   let base_path=Filename.temp_dir "memory-select-tool-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path "config")) @@ fun () ->
-  Config_dir_resolver.reset ();
-  Fun.protect ~finally:Config_dir_resolver.reset @@ fun () ->
   let capture=fixture_capture () in
   let keeper_id=text "keeper_id" capture in
   let meta=Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String keeper_id;
@@ -416,12 +413,9 @@ let test_source_freshness mode () =
   write "Original file-bound approval statement" |> require;
   Eio.Switch.run @@ fun sw ->
   let start_other_table () =
-    let elsewhere = Filename.concat config.base_path "different-config" in
-    Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some elsewhere)
-      (fun () ->
-         ignore (Masc.Keeper_memory_writers.start ~sw ~config
-           ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
-           ~start_turn_log:(fun _ -> Error "selection must not start a writer")))
+    ignore (Masc.Keeper_memory_writers.start ~sw ~config
+      ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+      ~start_turn_log:(fun _ -> Error "selection must not start a writer"))
   in
   let arm_recheck_replace = ref false in
   let stop_events =
@@ -530,9 +524,6 @@ let test_stalled_endpoint_ends_at_the_turn_clock () =
   let base_path=Filename.temp_dir "memory-select-stalled-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path "config")) @@ fun () ->
-  Config_dir_resolver.reset ();
-  Fun.protect ~finally:Config_dir_resolver.reset @@ fun () ->
   let capture=fixture_capture () in
   let keeper_id=text "keeper_id" capture in
   let meta=Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String keeper_id;
@@ -613,7 +604,7 @@ let () = run "personal memory select descriptor HTTP"
     test_case "selection opt-in off never dispatches" `Quick (test_unavailable ~enabled:false ~excluded:false);
     test_case "Keeper exclusion never dispatches" `Quick (test_unavailable ~enabled:true ~excluded:true);
     test_case "verified file-bound claim preserves its source identity" `Quick (test_source_freshness Unchanged);
-    test_case "a new table with another store withholds all decisions" `Quick (test_source_freshness Other_table);
+    test_case "a new table withholds all decisions" `Quick (test_source_freshness Other_table);
     test_case "a table switch during recheck leaks no superseded candidates" `Quick (test_source_freshness Other_table_during_recheck);
     test_case "source bytes changed during HTTP cannot publish" `Quick (test_source_freshness Bytes_changed);
     test_case "same-byte claim replacement cannot publish old decision" `Quick (test_source_freshness Claim_replaced);

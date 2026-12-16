@@ -57,8 +57,6 @@ let with_case f =
     (fun () ->
        Masc_test_deps.with_workspace base_path
        @@ fun () ->
-       Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path "config"))
-       @@ fun () ->
        F.with_official_client_runtimes
        @@ fun () ->
        Eio_main.run

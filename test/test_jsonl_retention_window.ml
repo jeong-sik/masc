@@ -71,7 +71,6 @@ let with_base_path ~toml f =
       (Printf.sprintf "masc_retention_pass_%d_%.0f" (Unix.getpid ()) (Unix.gettimeofday ()))
   in
   mkdir_p base_path;
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
   Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
   (match toml with
    | None -> ()

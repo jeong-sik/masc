@@ -53,18 +53,6 @@ let repo_root () =
     in
     ascend (Sys.getcwd ())
 
-let with_env_restore keys f =
-  let prev = List.map (fun key -> key, Sys.getenv_opt key) keys in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun (key, value) ->
-          match value with
-          | Some v -> Unix.putenv key v
-          | None -> Unix.putenv key "")
-        prev)
-    f
-
 (* ================================================================ *)
 (* TOML parser tests                                                 *)
 (* ================================================================ *)
@@ -1408,8 +1396,6 @@ let test_keeper_toml_writer_edits_multiline_assignments () =
          (TL.toml_string_opt doc "keeper.instructions"))
 
 let with_profile_base f =
-  with_env_restore [ "MASC_CONFIG_DIR" ] @@ fun () ->
-  Unix.putenv "MASC_CONFIG_DIR" "";
   Config_dir_resolver.reset ();
   with_temp_dir "keeper-profile-base" @@ fun base_path ->
   let config_dir = Filename.concat (Filename.concat base_path ".masc") "config" in
@@ -1570,36 +1556,17 @@ let test_keeper_config_directory_probe_is_typed () =
         check string "projected probe kind" "not_a_directory"
           (json |> member "kind" |> to_string))
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None ->
-      (* OCaml 5.5 adds [Unix.unsetenv], but the supported 5.4 floor used here
-         does not expose it. Config_dir_resolver normalizes empty env values to
-         [None], so this restores the effective resolver state for these tests. *)
-      Unix.putenv name ""
-
 let with_config_dir f =
-  with_temp_dir "keeper-config" @@ fun config_dir ->
+  with_temp_dir "keeper-config" @@ fun root ->
+  let config_dir = Filename.concat (Filename.concat root ".masc") "config" in
   mkdir_p (Filename.concat config_dir "prompts");
-  let original = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original;
-      Config_dir_resolver.reset ())
-    (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
-      f config_dir)
+  Masc_test_deps.with_workspace root (fun () -> f config_dir)
 
 let test_profile_defaults_materializable_for_name_uses_base_path () =
-  let original_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
   Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original_config;
-      Config_dir_resolver.reset ())
+    ~finally:Config_dir_resolver.reset
     (fun () ->
       Adopted_workspace.with_adopted None @@ fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" "";
       Config_dir_resolver.reset ();
       with_temp_dir "keeper-materializable" @@ fun base_path ->
       let config_dir =

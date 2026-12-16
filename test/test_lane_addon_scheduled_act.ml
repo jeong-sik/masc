@@ -15,9 +15,6 @@ let text key json = member key json |> Yojson.Safe.Util.to_string
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let with_env name value f =
-  let previous = Sys.getenv_opt name in Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
 
 let obj fields = `Assoc fields
 let str value = `String value
@@ -164,8 +161,6 @@ let with_installation f =
     write (Filename.concat root ".masc/package.toml") manifest;
     write (Filename.concat directory "quiz.toml") (declaration ());
     Masc_test_deps.with_workspace root (fun () ->
-    with_env "MASC_CONFIG_DIR" config_root (fun () ->
-    with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
       Eio_main.run (fun env ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);
         let clock = Eio.Stdenv.clock env in
@@ -191,7 +186,7 @@ let with_installation f =
                     reconcile ());
                 List.iter (fun name -> Sys.remove (Filename.concat directory name))
                   (Array.to_list (Sys.readdir directory));
-                reconcile ()))))))))))
+                reconcile ()))))))))
 
 let test_a_due_occurrence_hands_its_action_to_the_live_worker () =
   with_installation (fun ~clock ~config ~worker ~fail_writes:_ ~declare:_ ->

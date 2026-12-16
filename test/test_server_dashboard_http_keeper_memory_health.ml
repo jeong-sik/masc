@@ -252,16 +252,6 @@ let keeper_obj id json =
   | None -> Alcotest.failf "keeper %S missing" id
 ;;
 
-let with_env name value f =
-  let old = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv name (Option.value old ~default:"");
-      Config_dir_resolver.reset ())
-    f
-;;
-
 let test_uses_explicit_base_path_not_ambient_resolver () =
   let target_base = fresh_dir "masc-memory-health-target" in
   let ambient_base = fresh_dir "masc-memory-health-ambient" in
@@ -1004,7 +994,6 @@ let test_a_merged_row_is_the_fleet_read_after_the_write () =
 let test_health_uses_one_writer_binding () =
   let base_path = Unix.realpath (fresh_dir "masc-memory-health-binding") in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
-  with_env "MASC_CONFIG_DIR" (Filename.concat base_path "config") @@ fun () ->
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let config = Masc.Workspace.default_config base_path in

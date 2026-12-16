@@ -141,7 +141,6 @@ let test_actual_deferred_worker_lifecycle () =
   let base_path = Filename.temp_dir "keeper-deferred-addon-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
   Masc_test_deps.with_workspace base_path (fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some (Filename.concat base_path ".masc/config")) (fun () ->
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     Eio_guard.enable ();Eio.Switch.on_release sw Eio_guard.disable;
     Fs_compat.set_fs (Eio.Stdenv.fs env);Masc_test_deps.init_eio_clock env;
@@ -298,7 +297,7 @@ sources = []
       reconcile ();
       ignore (await (Eio.Stdenv.clock env) (fun () -> reconcile ();
         if List.exists (fun (item:R.inventory_instance) -> item.presence=R.Live)
-          (R.inventory ~config).instances then None else Some ()))))))))))
+          (R.inventory ~config).instances then None else Some ())))))))))
 
 let () = run "Keeper actual deferred Addon worker"
   ["deferred-runtime",[test_case "load, call, withdraw and reconnect original Python worker" `Quick

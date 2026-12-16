@@ -11,23 +11,6 @@
 open Alcotest
 module Bridge = Masc.Voice_bridge
 
-(* The stdlib has no unsetenv, and [Unix.putenv key ""] leaves the variable
-   set to an empty string, which a reader that tests presence sees as set.
-   The test dependency library carries a C stub for the real call. *)
-external unsetenv : string -> unit = "masc_test_unsetenv"
-
-let restore key prior =
-  match prior with
-  | Some v -> Unix.putenv key v
-  | None -> unsetenv key
-;;
-
-let without_env key f =
-  let prior = Sys.getenv_opt key in
-  unsetenv key;
-  Fun.protect ~finally:(fun () -> restore key prior) f
-;;
-
 let with_temp_dir prefix f =
   let dir = Filename.temp_file prefix "" in
   Sys.remove dir;
@@ -61,13 +44,9 @@ let write_file path contents =
 
    [Voice_config.load_detailed] reads the [\[voice\]] section of the config
    root's [runtime.toml] before it looks for the JSON file, and the config
-   root follows the adopted workspace only while MASC_CONFIG_DIR is unset. A runner
-   whose MASC_CONFIG_DIR carries a [\[voice\]] section would read that
-   config in place of this one, so the variable is cleared for the
-   duration. *)
+   root follows the adopted workspace. *)
 let with_explicit_voice_config contents f =
   with_temp_dir "voice-capture-refusal-" @@ fun root ->
-  without_env "MASC_CONFIG_DIR" @@ fun () ->
   Masc_test_deps.with_workspace root @@ fun () ->
   let path = Voice_config.config_path () in
   mkdir_p (Filename.dirname path);

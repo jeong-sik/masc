@@ -15,17 +15,9 @@ let with_receiver f =
   let base = Filename.temp_file "masc-declaration-import-" "" in
   Unix.unlink base;
   Unix.mkdir base 0o700;
-  let keys = ["MASC_CONFIG_DIR"; "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"] in
-  let saved = List.map (fun key -> key, Sys.getenv_opt key) keys in
   Fun.protect
-    ~finally:(fun () ->
-      List.iter (fun (key, value) -> match value with
-        | Some value -> Unix.putenv key value
-        | None -> Unix.unsetenv key) saved;
-      remove base)
+    ~finally:(fun () -> remove base)
     (fun () ->
-      Unix.unsetenv "MASC_CONFIG_DIR";
-      Unix.putenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true";
       Eio_main.run (fun env ->
         if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
         let config = Masc.Workspace.default_config base in

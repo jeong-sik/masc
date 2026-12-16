@@ -312,9 +312,6 @@ let test_goal_candle_access_and_fresh_read () =
 
 let test_goal_confirmation_h1_h2 () =
   with_gateway (fun ~base_path ~worker ~player ~admin ~admin_actor gateway ->
-    (* The process may have its own Candle config outside this test workspace.
-       An empty existing config directory makes this fixture deterministically Off. *)
-    Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some base_path) @@ fun () ->
     let config = Masc.Workspace.default_config base_path in
     let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
       ~title:"Transport parity" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with

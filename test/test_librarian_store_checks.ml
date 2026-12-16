@@ -39,24 +39,22 @@ let private_dir path =
 ;;
 
 (* A workspace with the directories a server keeps Memory and turn logs in,
-   and no Keeper yet. The configuration directory is named for the length of
-   the case: one a shell exported would otherwise be the Memory directory. *)
+   and no Keeper yet. *)
 let with_workspace body =
   let base_path = Unix.realpath (Filename.temp_dir "librarian-store-checks" "") in
   let masc_dir = Common.masc_dir_from_base_path ~base_path in
   let config_root = Filename.concat masc_dir Config_dir_resolver.config_dirname in
   private_dir masc_dir;
   private_dir config_root;
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
-    let place : Machine.place =
-      { memory_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path
-      ; turns_dir = Common.keepers_runtime_dir_of_base ~base_path
-      ; keeper_id
-      }
-    in
-    private_dir place.memory_dir;
-    private_dir place.turns_dir;
-    body ~base_path place)
+  let place : Machine.place =
+    { memory_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path
+    ; turns_dir = Common.keepers_runtime_dir_of_base ~base_path
+    ; keeper_id
+    }
+  in
+  private_dir place.memory_dir;
+  private_dir place.turns_dir;
+  body ~base_path place
 ;;
 
 let turn_log_path (place : Machine.place) =

@@ -45,8 +45,6 @@ let scenario () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     Masc_test_deps.with_process_env "PATH" (Some search) (fun () ->
     Masc_test_deps.with_workspace root (fun () ->
-    Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_root) (fun () ->
-    Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
     F.with_official_client_runtimes (fun () -> Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let clock=Eio.Stdenv.clock env and net=Eio.Stdenv.net env in
@@ -127,7 +125,7 @@ sources=[]
         check bool "replacement receives the original structured output" true (member "output" replayed=answer);
         check int "retained answer reaches replacement without a new call" 1 (F.post_count server);
         Sys.remove declaration;ignore (R.reconcile_configuration ~config ~directory |> ok);
-        await (fun () -> current ()=None))))))))))
+        await (fun () -> current ()=None))))))))
 let () =
   if Array.length Sys.argv<>2 then fail "expected native launcher path";
   launcher:=Unix.realpath Sys.argv.(1);

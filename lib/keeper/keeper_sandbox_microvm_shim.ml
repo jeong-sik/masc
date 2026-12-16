@@ -123,10 +123,8 @@ let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
 (** The config the host writes for the guest's shim: the jail root is the
     work volume, [path] and [read_roots] are the image's (its shipped catalog
     entry, {!Keeper_sandbox_image_catalog.layout}), and the env allowlist
-    names the config env the endpoint injects with every request
-    ({!Keeper_sandbox_runtime.config_env_names}) -- the shim drops any
-    request env it was not told to accept, and the guest is given the
-    config mount, so it must be told the names that point at it.
+    names the identity env the endpoint injects with every request -- the
+    shim drops any request env it was not told to accept.
     [write_roots] is {!shim_write_roots}. The shim checks every [path] entry
     against the read and write roots and the system's read roots, so the
     toolchain [path] names has to lie in one of them. An image whose
@@ -141,9 +139,7 @@ let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
     runs only the shim built from this server's own source
     ({!Keeper_microvm_shim_readiness.verify}), so it reads the keys this
     source reads. *)
-let shim_env_allowlist =
-  Keeper_sandbox_runtime.config_env_names
-  @ [ Keeper_github_identity.git_config_global_env_name ]
+let shim_env_allowlist = [ Keeper_github_identity.git_config_global_env_name ]
 ;;
 
 (* One line for a list that names something, none for one that names

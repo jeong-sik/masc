@@ -328,8 +328,7 @@ let docker_git_credential_env_args () =
 ;;
 
 (* The config root the server reads for this workspace, so a Keeper sees the
-   configuration its server runs on. [MASC_CONFIG_DIR] counts, and a relative
-   one is anchored to the workspace the way the server anchors it. *)
+   configuration its server runs on. *)
 let docker_config_host_root ~base_path =
   Config_dir_resolver.config_root_path_for_base_path ~base_path
 ;;
@@ -447,31 +446,6 @@ let docker_workspace_state_mount_args ~base_path ~container_root =
   |> List.concat_map (fun spec -> [ "-v"; spec ])
 ;;
 
-(* The env that names the mounted config to a keeper's process. One shape
-   for both lanes: the Docker lane spells it as [--env] argv on every exec,
-   and the microvm remote lane injects the same pairs into each shim request
-   (the guest's shim allowlists them by name, from {!config_env_names}). *)
-let config_env ~container_config_root =
-  [ Env_config_core.config_dir_env_key, container_config_root ]
-;;
-
-let config_env_names = List.map fst (config_env ~container_config_root:"")
-;;
-
-let docker_config_env ~base_path ~container_root =
-  let host_config_root = docker_config_host_root ~base_path in
-  if not (docker_config_available host_config_root)
-  then []
-  else
-    config_env ~container_config_root:(docker_config_container_root ~container_root)
-;;
-
-let docker_config_env_args ~base_path ~container_root =
-  List.concat_map
-    (fun (name, value) -> [ "--env"; name ^ "=" ^ value ])
-    (docker_config_env ~base_path ~container_root)
-;;
-
 (* The stores this container was actually given, named by warrant. A keeper that
    cannot reach a path can otherwise only report the failure; this says what it
    does have, and a trace of the turn carries the same answer. Projection, not
@@ -497,7 +471,6 @@ let docker_mounted_stores_env_args ~base_path ~container_root =
 let docker_sandbox_env_args ~base_path ~container_root =
   docker_user_env_args ()
   @ docker_git_credential_env_args ()
-  @ docker_config_env_args ~base_path ~container_root
   @ docker_mounted_stores_env_args ~base_path ~container_root
 ;;
 

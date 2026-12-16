@@ -191,9 +191,7 @@ val container_masc_config_dir : container_root:string -> string
 
 (** Host-side config root mounted into keeper containers: the root the server
     reads for [base_path]
-    ({!Config_dir_resolver.config_root_path_for_base_path}), so
-    [MASC_CONFIG_DIR] counts and a relative one is anchored to the
-    workspace. *)
+    ({!Config_dir_resolver.config_root_path_for_base_path}). *)
 val docker_config_host_root : base_path:string -> string
 
 (** Docker [-v ...] argv fragment that exposes the active config root
@@ -222,28 +220,8 @@ val docker_workspace_state_mount_args
   -> container_root:string
   -> string list
 
-(** The names {!docker_config_env} sets, for a consumer that must allowlist
-    them before it sees the values (the microvm guest's shim config). *)
-val config_env_names : string list
-
-(** The env pairs that point a sandboxed process at the mounted config
-    root. [[]] when the host config root is absent, so a process is never
-    told about a mount it was not given. The Docker lane spells these as
-    {!docker_config_env_args}; the microvm remote lane injects them into
-    each shim request. *)
-val docker_config_env
-  :  base_path:string
-  -> container_root:string
-  -> (string * string) list
-
-(** {!docker_config_env} as Docker [--env ...] argv. *)
-val docker_config_env_args
-  :  base_path:string
-  -> container_root:string
-  -> string list
-
-(** Standard keeper container env: sanitized user env plus the mounted
-    MASC config env when available. *)
+(** Standard keeper container env: sanitized user env, git credential env,
+    and the names of the mounted stores. *)
 val docker_sandbox_env_args
   :  base_path:string
   -> container_root:string

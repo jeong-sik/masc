@@ -347,7 +347,7 @@ let test_the_guest_config_follows_the_image_layout () =
        in
        check string (label ^ ": the lines the writer writes")
          ("remote_root=/masc-work\npath=" ^ String.concat ":" path ^ "\n"
-         ^ "env_allowlist=MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n"
+         ^ "env_allowlist=GIT_CONFIG_GLOBAL\n"
          ^ roots_line ^ "write_roots=/masc-build\n")
          config;
        match Exec_shim.parse_config config with

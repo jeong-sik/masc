@@ -94,7 +94,7 @@ shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 이미지마다 �
 나면 그 이미지의 설정 디렉터리와 정본 설정의 소유자·권한을 확인한다. 이 동기화는 서버의 유효 UID가
 소유한, 다른 사용자에게 쓰기 권한이 없는 디렉터리와 단일 링크 설정 파일을 요구한다.
 내용은 `remote_root=/masc-work`, `path=<이미지의 PATH>`,
-`env_allowlist=MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL`,
+`env_allowlist=GIT_CONFIG_GLOBAL`,
 `read_roots=<이미지의 toolchain root>`, `write_roots=/masc-build` 다. `path=` 와
 `read_roots=` 는 `config/sandbox-images.toml` 의 이미지 항목(`path`, `read_roots`)에서
 온다. 이미지에 읽기 root 가 없으면(`read_roots = []`) `read_roots=` 줄을 쓰지 않는다.

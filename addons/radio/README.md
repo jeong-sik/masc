@@ -550,6 +550,12 @@ choice even after a restart. The reservation records the first file response.
 It cannot confirm that a device played the music. Neither the scheduled recording nor its end
 time changes. A removed approval stops further reads for that master.
 
+When a listener finishes an alternative, the tab remembers the completed song and
+features for that channel and live segment. Reloading the same tab skips them after a
+fresh on-air check. A fresh recording of the original can still play. The player does
+not save a position inside an unfinished track. If the browser blocks session storage,
+the completion record lasts for the current page.
+
 #### Finish a short listener alternative with station features
 
 When `station_music = "on_failure"`, set `listener_promos` in `[station]`

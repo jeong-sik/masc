@@ -271,6 +271,23 @@
     if (slot && slot.id === seg.id) return slot;
     if (!Object.hasOwn(seg, "station_fallback") && seg.station_fallback_pending !== true) return null;
     const fresh = { id: seg.id, completed: false, promos: new Set() };
+    // Restore completions only against a live offer. A new tab opened by
+    // this page can inherit a copy of its opener's session storage.
+    if (channel && typeof seg.id === "string" && seg.id) {
+      fresh.storageKey = "masc.radio.fallback.v1:" + channel;
+      try {
+        if (window.opener && performance.getEntriesByType?.("navigation")?.[0]?.type === "navigate") {
+          window.sessionStorage.removeItem(fresh.storageKey);
+        } else {
+          const saved = JSON.parse(window.sessionStorage.getItem(fresh.storageKey));
+          if (saved?.id === seg.id && typeof saved.completed === "boolean"
+              && Array.isArray(saved.promos) && saved.promos.every(key => typeof key === "string")) {
+            fresh.completed = saved.completed;
+            fresh.promos = new Set(saved.promos);
+          }
+        }
+      } catch (_) {}
+    }
     fallbackSlots.set(channel, fresh);
     return fresh;
   }
@@ -672,6 +689,13 @@
       if (!slot || slot.id !== id) return;
       if (promoKey) slot.promos.add(promoKey);
       else slot.completed = true;
+      if (slot.storageKey) {
+        try {
+          window.sessionStorage.setItem(slot.storageKey, JSON.stringify({
+            id, completed: slot.completed, promos: [...slot.promos],
+          }));
+        } catch (_) {} // Storage can be unavailable. The current page still remembers.
+      }
     },
     cancelPendingSelection() { pendingSelection = null; },
     holdOnPause(data) {

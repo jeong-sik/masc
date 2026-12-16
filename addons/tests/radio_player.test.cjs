@@ -5632,6 +5632,7 @@ function tabSession(saved, options = {}) {
   };
   const args = {
     history,
+    sessionStorage: options.sessionStorage,
     performance: { now: () => 0, getEntriesByType: () => [{ type: options.type || "navigate" }] },
     addEventListener(name, fn) { listeners[name] = fn; },
   };
@@ -8710,6 +8711,81 @@ function withPromos(remaining = 78, extra = {}) {
   Object.assign(data.playing, { station_promos, ...extra });
   return data;
 }
+
+test("a reload skips only the station pieces already heard in this tab and song", async t => {
+  const values = new Map();
+  const storage = map => ({
+    getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k),
+  });
+  const sessionStorage = storage(values);
+  const first = tabSession(null, { sessionStorage });
+  first.radio.toggleTune();
+  const card = withPromos(100);
+  const [heard, next] = card.playing.station_promos;
+  first.audio.duration = card.playing.station_fallback.seconds = 20;
+  first.radio.sync(card);
+  await flush();
+  assert.equal(first.audio.src, card.playing.station_fallback.audio_url);
+  for (const duration of [20, heard.seconds]) {
+    first.audio.duration = duration;
+    first.advance(duration);
+    first.audio.currentTime = duration;
+    first.audio.onended();
+    await flush();
+  }
+  assert.equal(first.audio.src, next.audio_url);
+  first.listeners.pagehide({ persisted: false });
+
+  const reload = tabSession(first.history.state, { type: "reload", sessionStorage });
+  t.after(() => reload.radio.stop());
+  assert.deepEqual(reload.audio.plays, []);
+  reload.radio.sync(withPromos(55));
+  await flush();
+  assert.equal(reload.audio.src, next.audio_url);
+  reload.listening.select("apple_music");
+  await flush();
+  assert.ok(reload.embed.children.length, "the scheduled service is still selectable");
+  const local = { audio_url: "/track/local:alternate" };
+  const available = withPromos(54);
+  available.playing.track.alternatives = [local];
+  reload.radio.sync(available);
+  reload.listening.select("auto");
+  await flush();
+  assert.equal(reload.audio.src, local.audio_url);
+
+  for (const scenario of ["another tab", "another channel", "another song"]) {
+    const tab = receiver(scenario === "another tab" ? {
+      sessionStorage: storage(new Map(values)), opener: {},
+      performance: { now: () => 0, getEntriesByType: () => [{ type: "navigate" }] },
+    } : { sessionStorage });
+    t.after(() => tab.radio.stop());
+    const other = withPromos(55);
+    if (scenario === "another channel") other.channel.id = "cinema";
+    if (scenario === "another song") other.playing.id = "new";
+    tab.radio.sync(other);
+    await flush();
+    assert.equal(tab.audio.src, card.playing.station_fallback.audio_url, scenario);
+  }
+});
+
+test("unavailable or malformed tab storage keeps in-page fallback completion working", async t => {
+  for (const read of [() => { throw Error("blocked"); }, () => "{", () => '{"id":"111","completed":true,"promos":null}']) {
+    const r = receiver({ sessionStorage: { getItem: read, setItem() { throw Error("full"); } } });
+    t.after(() => r.radio.stop());
+    const card = withPromos(90);
+    r.audio.duration = card.playing.station_fallback.seconds = 20;
+    r.radio.sync(card);
+    await flush();
+    assert.equal(r.audio.src, card.playing.station_fallback.audio_url);
+    r.advance(20);
+    r.audio.currentTime = 20;
+    r.audio.onended();
+    await flush();
+    r.radio.sync(withPromos(69));
+    await flush();
+    assert.equal(r.audio.src, card.playing.station_promos[0].audio_url);
+  }
+});
 
 test("new fallback offers preserve audible Auto playback on the same original", async t => {
   for (const provider of ["spotify", "soundcloud"]) {

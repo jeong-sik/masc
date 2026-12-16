@@ -207,8 +207,9 @@ def set_aside_recording(store, channel, host, recent):
              AND final.decision='approve' AND pick.decision='revise'
              AND json_extract(pick.copy_json,'$.track_id')=json_extract(pick.copy_json,'$.recording.id')
              AND json_type(edit.copy_json,'$.track_id')='null'
-             AND NOT EXISTS (SELECT 1 FROM segments song WHERE song.channel=s.channel AND song.kind='track'
-                             AND song.start_seq>0 AND song.start_seq>line.start_seq)
+             AND NOT EXISTS (SELECT 1 FROM segments song INDEXED BY idx_segments_start_seq
+                             WHERE song.start_seq>line.start_seq AND song.start_seq>0
+                               AND song.channel=s.channel AND song.kind='track')
            ORDER BY line.start_seq DESC, pick.revision DESC LIMIT 1""", (json.dumps(ids), channel, host),
     ).fetchone()
     if row:

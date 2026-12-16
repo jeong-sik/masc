@@ -374,7 +374,7 @@ TOOL_SPECS = {
         "Search and verify playable tracks in real time across Spotify, Apple Music, YouTube, "
         "SoundCloud, local music files, vault-generated audio, and the shared station catalog. "
         "Search by artist and full title. For two possible transitions, supply compare_with as a second "
-        "query. Compare tracks with comparison.tracks. The current host also gets music_context after lookup. "
+        "query. Compare tracks with comparison.tracks. The current scheduled host gets music_context after lookup. "
         "Use the actual exchange to decide which recording fits and why. set_aside identifies a recording "
         "dropped before speech aired. Check that revision in radio_scripts before trying it again. "
         "music_offer is the current curator's private suggestion. Search terms go to external providers. "

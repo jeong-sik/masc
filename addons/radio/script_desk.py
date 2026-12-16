@@ -31,6 +31,17 @@ if TYPE_CHECKING:
     from models import ChannelConfig, StationConfig
 
 
+# A rewrite has no segment yet. An approved song stays reserved until its
+# queue entry starts. Look up both from live work in a growing archive.
+_SONG_SCRIPT_IDS = """
+    SELECT rowid FROM radio_scripts INDEXED BY idx_radio_scripts_pending
+    WHERE channel=?1 AND state IN (?2,?3)
+    UNION
+    SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
+    CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_track ON s.track_segment_id=seg.id
+    WHERE seg.channel=?1 AND seg.status=?4
+"""
+
 AUTHORED_GUIDANCE = (
     "A Keeper's list shows only scripts they wrote. Its count excludes assigned reviews. "
     "For a radio_script_review, call radio_scripts with the full webhook_event_id "
@@ -582,8 +593,7 @@ class ScriptDesk:
         }
         if previous := set_aside_recording(self.store, ch.id, actor, context["recent_host_lines"]):
             context["set_aside"] = previous
-        reserve = self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True)
-        if reserve and (offer := reserve.get("curation", {}).get("offer")):
+        if offer := reserve_desk.presenter_offer(self.air, ch, actor, now):
             context["music_offer"] = offer
         return context
 
@@ -848,10 +858,11 @@ class ScriptDesk:
 
     def pending_tracks(self, channel: str, now: float) -> set[str]:
         pending = self.db.execute(
-            """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
-               JOIN radio_script_versions v USING(script_id,revision)
-               LEFT JOIN segments track ON track.id=s.track_segment_id
-               WHERE s.channel=? AND (s.state IN (?,?) OR track.status=?)""",
+            f"""WITH active(id) AS ({_SONG_SCRIPT_IDS})
+               SELECT s.channel, s.author, s.programme, v.copy_json
+               FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
+               CROSS JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=?1""",
             (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED),
         )
         result = set()
@@ -1341,17 +1352,10 @@ class ScriptDesk:
 
     def reserved_requests(self, channel: str, now: float, *, only: str | None = None,
                           include_queued: bool = True) -> set[str]:
-        # Start with live work, not the channel's full manuscript archive.
-        # A rewrite has no segment yet. For approved pairs the song owns
-        # the request, falling back to the voice only on speech-only copy.
+        # On speech-only copy the voice owns the request.
         rows = self.db.execute(
-            """WITH active(id) AS (
-                   SELECT rowid FROM radio_scripts INDEXED BY idx_radio_scripts_pending
-                   WHERE channel=?1 AND state IN (?2,?3)
-                   UNION
-                   SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
-                   CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_track ON s.track_segment_id=seg.id
-                   WHERE seg.channel=?1 AND seg.status=?4
+            f"""WITH active(id) AS (
+                   {_SONG_SCRIPT_IDS}
                    UNION
                    SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
                    CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_voice ON s.voice_segment_id=seg.id

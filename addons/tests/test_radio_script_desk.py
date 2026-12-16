@@ -2286,6 +2286,52 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
         self.assertNotIn("set_aside", await compare())
 
+    async def test_song_comparison_skips_the_archive_before_the_recent_link(self):
+        import shift_log
+
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback="말만 남겨 주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, drop_track=True,
+                        text="방금 그 소리를 조금 더 듣고 싶었어요.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        await self.air.tick()
+        self.now += 7
+        self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+        db = self.store.db
+        db.execute("UPDATE segments SET start_seq=5001 WHERE kind='voice'")
+        lines = await self.host_lines()
+
+        def read():
+            ticks = 0
+
+            def step():
+                nonlocal ticks
+                ticks += 1
+                return 0
+
+            db.set_progress_handler(step, 100)
+            try:
+                note = shift_log.set_aside_recording(self.store, "main", "host-a", lines)
+                self.assertEqual(note["script_id"], ref["script_id"])
+                self.assertFalse(self.air.scripts.pending_tracks("main", self.now))
+            finally:
+                db.set_progress_handler(None, 0)
+            return ticks
+
+        before = read()
+        with self.store.transaction():
+            db.executemany(
+                """INSERT INTO segments(id,channel,kind,status,speaker,duration,created_at,started_at,ends_at,start_seq)
+                   VALUES(?1,'main','track','finished','host-a',1,?2,?2,?2+1,?2)""",
+                [(f"prior-{i}", i) for i in range(1, 4001)])
+            db.execute("""INSERT INTO radio_scripts(script_id,channel,author,programme,context_json,
+                                                  revision,state,track_segment_id)
+                          SELECT id,channel,speaker,'prior','{}',1,'queued',id FROM segments WHERE kind='track'""")
+            db.execute("""INSERT INTO radio_script_versions(script_id,revision,copy_json,submitted_at,decision)
+                          SELECT id,1,'{"track_id":"old"}',created_at,'approve' FROM segments WHERE kind='track'""")
+        # Even one instruction per archived song would add 40 ticks.
+        self.assertLess(read(), before + 40)
+
     async def test_drop_track_requires_the_author_consent_a_song_and_a_regular_rewrite(self):
         text = "문이 열리기 전 잠깐 앉아 봅니다."
         ref = await self.draft()

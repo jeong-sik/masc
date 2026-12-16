@@ -8,9 +8,12 @@ once by scripts/prepare-radio-readings.py and is replayed from its master.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 import hashlib
+import itertools
 import json
 import math
 from pathlib import Path
@@ -25,7 +28,7 @@ from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 INDEX_NAME = "readings.json"
 STAGED_INDEX_NAME = "readings.next.json"
 MASTERS_DIR = "readings"
-READINGS_VERSION = 1
+READINGS_VERSION = 2
 
 # The public receiver prefetches a file only up to 2 MiB (voice_buffer.py).
 # At the 128 kbps the recorder requests, that is 131 seconds of audio.
@@ -46,9 +49,15 @@ PROTECTION_YEARS = 70
 
 _SHA256_RE = re.compile(r"[a-f0-9]{64}")
 _BOOK_KEYS = frozenset({
-    "id", "title", "author", "author_died", "source_url", "translation", "intro", "resume", "pieces",
+    "id", "title", "author", "author_died", "source_url", "translation", "intro", "resume", "pieces", "chapters",
 })
 _PIECE_KEYS = frozenset({"sha256", "seconds", "text"})
+_CHAPTER_KEYS = frozenset({"start", "opening"})
+
+# A chapter opening names its chapter with a spelled ordinal: "1장" can be heard
+# as "한 장" (one sheet). A book has at most as many chapters as there are words.
+CHAPTER_ORDINALS = ("첫째", "둘째", "셋째", "넷째", "다섯째", "여섯째", "일곱째", "여덟째", "아홉째", "열째")
+MAX_CHAPTERS = len(CHAPTER_ORDINALS)
 
 
 class Translation(StrEnum):
@@ -88,6 +97,14 @@ class Piece:
 
 
 @dataclass(frozen=True, slots=True)
+class Chapter:
+    """A run of pieces from `start` up to the next chapter's start, opened by its own line."""
+
+    start: int
+    opening: Piece
+
+
+@dataclass(frozen=True, slots=True)
 class Book:
     id: str
     title: str
@@ -98,9 +115,10 @@ class Book:
     intro: Piece
     resume: Piece
     pieces: tuple[Piece, ...]
+    chapters: tuple[Chapter, ...]
 
     def recordings(self) -> tuple[Piece, ...]:
-        return (self.intro, self.resume, *self.pieces)
+        return (self.intro, self.resume, *(c.opening for c in self.chapters), *self.pieces)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +186,69 @@ def split_pieces(text: str, *, low: int = PIECE_TEXT_LOW_CHARS, high: int = PIEC
     if len(pieces) > 1 and len(pieces[-1]) < low and len(pieces[-2]) + 1 + len(pieces[-1]) <= high:
         pieces[-2:] = [f"{pieces[-2]} {pieces[-1]}"]
     return tuple(pieces)
+
+
+_PARAGRAPH_BREAK_RE = re.compile(r"\n\s*\n")
+
+
+def paragraph_ends(text: str, pieces: Sequence[str]) -> tuple[bool, ...]:
+    """Which of `split_pieces(text)` end where a paragraph ends. A blank line ends a paragraph."""
+    paragraphs = [p for p in (re.sub(r"\s+", " ", block).strip() for block in _PARAGRAPH_BREAK_RE.split(text)) if p]
+    if " ".join(paragraphs) != " ".join(pieces):
+        raise ValueError("The pieces do not read the text in order")
+    ends: set[int] = set()
+    at = 0
+    for paragraph in paragraphs:
+        at += len(paragraph)
+        ends.add(at)
+        at += 1
+    flags: list[bool] = []
+    at = 0
+    for piece in pieces:
+        at += len(piece)
+        flags.append(at in ends)
+        at += 1
+    return tuple(flags)
+
+
+def _closest(boundaries: Iterable[int], through: dict[int, Decimal], target: Decimal) -> int:
+    """The boundary whose running length is closest to `target`, the later one on a tie."""
+    return min(boundaries, key=lambda k: (abs(through[k] - target), -k))
+
+
+def split_chapters(seconds: Sequence[float], ends_paragraph: Sequence[bool], target: float) -> tuple[int, ...]:
+    """The first piece of each chapter (RFC: reading in chapters, 2.1).
+
+    From a chapter's first piece, the chapter ends at the piece boundary whose
+    running length is closest to `target`. Off a paragraph end, it moves to a
+    paragraph end one piece before or after; between two, the one closer to
+    `target`. Ties take the later boundary. A remainder shorter than half of
+    `target` stays with the chapter before it.
+    """
+    if not seconds or len(seconds) != len(ends_paragraph):
+        raise ValueError("Every piece needs a length and a paragraph flag")
+    if not 0 < target < math.inf:
+        raise ValueError("The chapter length must be a positive number of seconds")
+    # Compare the decimal durations reported by ffprobe. Binary addition
+    # can turn an exact tie into an earlier cut and create an extra chapter.
+    lengths = tuple(Decimal(str(t)) for t in seconds)
+    goal = Decimal(str(target))
+    last = len(lengths) - 1
+    starts = [0]
+    while True:
+        first = starts[-1]
+        through = dict(zip(range(first, last + 1), itertools.accumulate(lengths[first:])))
+        end = _closest(through, through, goal)
+        if end == last:
+            break
+        if not ends_paragraph[end]:
+            near = [k for k in (end - 1, end + 1) if first <= k < last and ends_paragraph[k]]
+            if near:
+                end = _closest(near, through, goal)
+        if through[last] - through[end] < goal / 2:
+            break
+        starts.append(end + 1)
+    return tuple(starts)
 
 
 def copyright_ended(author_died: int, year: int) -> bool:
@@ -262,6 +343,25 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int,
     return Piece(digest, float(length), text)
 
 
+def _chapter_starts(raw: object, piece_count: int) -> list[int]:
+    """Each chapter's first piece, checked before any recording is installed or measured."""
+    if not isinstance(raw, list) or not raw:
+        raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs at least one chapter")
+    if len(raw) > MAX_CHAPTERS:
+        raise BookRefused(RefusalReason.INVALID_ENTRY, f"a book has at most {MAX_CHAPTERS} chapters")
+    starts: list[int] = []
+    for row in raw:
+        if not isinstance(row, dict) or set(row) != _CHAPTER_KEYS or type(row["start"]) is not int:
+            raise BookRefused(RefusalReason.INVALID_ENTRY, "a chapter needs a start piece and an opening")
+        start = row["start"]
+        in_order = start == 0 if not starts else starts[-1] < start < piece_count
+        if not in_order:
+            raise BookRefused(RefusalReason.INVALID_ENTRY,
+                              "chapters start at the first piece and move forward within the book")
+        starts.append(start)
+    return starts
+
+
 def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: str | None,
           measurements: dict[str, float] | None) -> Book:
     # Every field is required: a missing translation is not a claim that the text is original.
@@ -272,6 +372,7 @@ def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: 
     if not isinstance(pieces, list) or not pieces:
         raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs at least one piece")
     book_id, title, author = check_names(row)
+    starts = _chapter_starts(row["chapters"], len(pieces))
     measure = {"ffmpeg": ffmpeg, "measurements": measurements}
     translation = None if row["translation"] is None else Translation(row["translation"])
     return Book(
@@ -279,6 +380,8 @@ def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: 
         _measured(master_dir, audio_dir, row["intro"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure),
         _measured(master_dir, audio_dir, row["resume"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure),
         tuple(_measured(master_dir, audio_dir, p, max_chars=PIECE_TEXT_MAX_CHARS, **measure) for p in pieces),
+        tuple(Chapter(start, _measured(master_dir, audio_dir, c["opening"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure))
+              for start, c in zip(starts, row["chapters"])),
     )
 
 

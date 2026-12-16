@@ -343,7 +343,15 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   instead of switching. A Supertonic run checks every text first and stops on
   a character the model cannot read. Its takes are reused only while the model
   files, the preset, `say_live.py` and the installed Supertonic stay the same;
-  if one changes during the run, nothing is published. The worker checks for a replacement every three seconds. A book that breaks the
+  if one changes during the run, nothing is published. Once a book's pieces
+  are recorded, the script cuts it into chapters of about `--chapter-seconds`
+  (default 480): a chapter ends at the piece boundary closest to that length,
+  or at a paragraph end one piece before or after it, and a remainder shorter
+  than half a chapter stays with the chapter before. Each chapter gets an
+  opening line in the same voice, "<author>의 「<title>」, 첫째 장입니다.". A
+  book of more than ten chapters stops the run. The list is `version` 2: each
+  book names its chapters by their first piece and opening recording, and a
+  version 1 list is not read. The worker checks for a replacement every three seconds. A book that breaks the
   rights, source or length rules is refused and the others still load. A
   recording ffprobe could not measure (missing, killed or timed out) is
   measured again every 30 seconds without an edit. A database error while

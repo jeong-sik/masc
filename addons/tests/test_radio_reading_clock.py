@@ -24,7 +24,7 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
 from air import AirEngine  # noqa: E402
 from models import ControlCommand, FillSource, SegmentKind, SegmentStatus  # noqa: E402
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, edition, next_cue  # noqa: E402
-from readings import Book, Piece, Readings, load_readings_document  # noqa: E402
+from readings import Book, Chapter, Piece, Readings, load_readings_document  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from store import RadioStore  # noqa: E402
 from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
@@ -53,7 +53,7 @@ def piece(name: str, seconds: float = 60.0) -> Piece:
 def book(book_id: str, *names: str, seconds: float = 60.0) -> Book:
     return Book(book_id, book_id.title(), "Author", 1900, "https://example.org", None,
                 piece(f"{book_id} intro", 5), piece(f"{book_id} resume", 4),
-                tuple(piece(n, seconds) for n in names))
+                tuple(piece(n, seconds) for n in names), (Chapter(0, piece(f"{book_id} chapter", 4)),))
 
 
 def body(b: Book, position: int, end: ReadingEnd | None, *, list_position: int = 0,
@@ -167,8 +167,9 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
             "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
             "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
             "pieces": [self.recording(text, seconds) for text, seconds in pieces],
+            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter", 4)}],
         } for book_id, pieces in books]
-        return load_readings_document({"version": 1, "books": rows}, self.station.data_dir,
+        return load_readings_document({"version": 2, "books": rows}, self.station.data_dir,
                                       self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
 
     def use(self, readings: Readings | None):
@@ -419,7 +420,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
 
     def entry(self, book_id: str) -> str:
         rows = []
-        for text in (f"{book_id} intro", f"{book_id} resume", f"{book_id} A"):
+        for text in (f"{book_id} intro", f"{book_id} resume", f"{book_id} A", f"{book_id} chapter"):
             data = b"ID3" + text.encode()
             digest = hashlib.sha256(data).hexdigest()
             _atomic_write_mp3(self.station.data_dir / "readings" / f"{digest}.mp3", data)
@@ -429,11 +430,12 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
              **{f"reading-{r.split(chr(34))[3]}.mp3": 30.0 for r in rows}})
         return (f'{{"id": "{book_id}", "title": "T", "author": "Hyeon Jin-geon", "author_died": 1943, '
                 f'"source_url": "https://ko.wikisource.org/wiki/x", "translation": null, '
-                f'"intro": {rows[0]}, "resume": {rows[1]}, "pieces": [{rows[2]}]}}')
+                f'"intro": {rows[0]}, "resume": {rows[1]}, "pieces": [{rows[2]}], '
+                f'"chapters": [{{"start": 0, "opening": {rows[3]}}}]}}')
 
     async def test_an_uncached_book_uses_the_probe_beside_the_configured_encoder(self):
         air = self.station.air
-        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.write(f'{{"version": 2, "books": [{self.entry("unsu")}]}}')
         self.station.store.save_reading_measurements({})
         tools = self.station.data_dir / "media"
         tools.mkdir()
@@ -445,20 +447,21 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
             run.return_value.stdout = "30.00"
             await reload_readings(air, self.station.data_dir, None)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
-        self.assertEqual([call.args[0][0] for call in run.call_args_list], [str(probe.resolve())] * 3)
-        self.assertEqual(len(self.station.store.reading_measurements()), 3)
+        # The intro, the resume line, the piece and the chapter opening.
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], [str(probe.resolve())] * 4)
+        self.assertEqual(len(self.station.store.reading_measurements()), 4)
 
     async def test_the_worker_loads_replaces_and_drops_the_list(self):
         air = self.station.air
         self.assertIsNone(await reload_readings(air, self.station.data_dir, None))
-        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.write(f'{{"version": 2, "books": [{self.entry("unsu")}]}}')
         first = await reload_readings(air, self.station.data_dir, None)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
         loaded = air.readings
         # An unchanged file is not checked again, so refusals are not logged every three seconds.
         self.assertEqual(await reload_readings(air, self.station.data_dir, first), first)
         self.assertIs(air.readings, loaded)
-        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}, {self.entry("other")}]}}')
+        self.write(f'{{"version": 2, "books": [{self.entry("unsu")}, {self.entry("other")}]}}')
         second = await reload_readings(air, self.station.data_dir, first)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu", "other"])
         self.write("{broken")
@@ -467,7 +470,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_missing_playback_copy_is_reinstalled_instead_of_failing(self):
         air = self.station.air
-        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.write(f'{{"version": 2, "books": [{self.entry("unsu")}]}}')
         revision = await reload_readings(air, self.station.data_dir, None)
         self.station.clock.now = kst(DAY, 0)
         await air.tick()
@@ -494,7 +497,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         cached = self.station.store.reading_measurements()
         other = self.entry("other")
         self.station.store.save_reading_measurements(cached)
-        self.write(f'{{"version": 1, "books": [{first}, {other}]}}')
+        self.write(f'{{"version": 2, "books": [{first}, {other}]}}')
         with patch("readings.probe_audio", return_value=ProbeUnavailable()):
             revision = await reload_readings(air, self.station.data_dir, None)
         self.assertTrue(air.readings_error)
@@ -517,7 +520,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         from spot_mix import Measured, ProbeUnavailable
 
         air = self.station.air
-        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.write(f'{{"version": 2, "books": [{self.entry("unsu")}]}}')
         self.station.store.save_reading_measurements({})
         with patch("readings.probe_audio", return_value=ProbeUnavailable()):
             revision = await reload_readings(air, self.station.data_dir, None)
@@ -547,7 +550,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         cached = self.station.store.reading_measurements()
         second = self.entry("other")
         self.station.store.save_reading_measurements(cached)
-        self.write(f'{{"version": 1, "books": [{first}, {second}]}}')
+        self.write(f'{{"version": 2, "books": [{first}, {second}]}}')
         elapsed = 0
         probes: list[int] = []
 
@@ -574,7 +577,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_failed_load_is_retried_without_a_file_change(self):
         air = self.station.air
-        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.write(f'{{"version": 2, "books": [{self.entry("unsu")}]}}')
         with patch("worker.load_readings", side_effect=OSError("disk")):
             revision = await reload_readings(air, self.station.data_dir, None)
         self.assertIsNone(air.readings)

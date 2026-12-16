@@ -17,7 +17,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import type { MarkdownEmbedRuntimeArtifactsQuery } from '../../__generated__/MarkdownEmbedRuntimeArtifactsQuery.graphql'
-import type { MarkdownEmbedRuntimeWikiIndexQuery } from '../../__generated__/MarkdownEmbedRuntimeWikiIndexQuery.graphql'
+import { readWikiIndex, WIKI_INDEX_KEY } from '../../api/wiki'
 import {
   classifyWorkspaceMediaMime,
   extractAttachmentIdFromPath,
@@ -43,7 +43,6 @@ const MEDIA_OBSERVER_ROOT_MARGIN = '200px'
 const DEFAULT_MEDIA_ALT = '워크스페이스 이미지'
 const MARKDOWN_THUMBNAIL_MAX_PX = 640
 const EMBED_INDEX_TTL_MS = 15_000
-const WIKI_EMBED_META_KEY = 'embed-meta:wiki'
 const ARTIFACT_EMBED_META_KEY = 'embed-meta:artifacts'
 
 // ── Optional Authenticated Embed Metadata Cache (resourceCache-backed) ──
@@ -53,7 +52,7 @@ type EmbedMetadata =
   | { readonly status: 'not_found' }
 
 export function clearEmbedMetadataCache(): void {
-  resourceCache.invalidateKey(WIKI_EMBED_META_KEY)
+  resourceCache.invalidateKey(WIKI_INDEX_KEY)
   resourceCache.invalidateKey(ARTIFACT_EMBED_META_KEY)
 }
 
@@ -71,45 +70,6 @@ function decodeError(message: string): ApiError {
     message,
     retryable: false,
   }
-}
-
-const markdownEmbedRuntimeWikiIndexQuery = graphql`
-  query MarkdownEmbedRuntimeWikiIndexQuery {
-    wikiIndex {
-      pages {
-        slug
-        title
-        summary
-        revision
-      }
-    }
-  }
-`
-
-async function loadWikiIndexMetaMap(signal: AbortSignal): Promise<Result<Map<string, EmbedMetadata>, ApiError>> {
-  const res = await fetchRelayQuery<MarkdownEmbedRuntimeWikiIndexQuery>(
-    markdownEmbedRuntimeWikiIndexQuery,
-    {},
-    { signal },
-  )
-  if (!res.ok) return res
-  const pages = res.value?.wikiIndex?.pages
-  if (!pages || !Array.isArray(pages as unknown)) {
-    return err(decodeError('Invalid wikiIndex GraphQL payload'))
-  }
-  const map = new Map<string, EmbedMetadata>()
-  for (const row of pages) {
-    const slug = nonEmptyStr(row.slug)
-    if (!slug) continue
-    const title = nonEmptyStr(row.title) ?? slug
-    const summary = nonEmptyStr(row.summary)
-    const rev = typeof row.revision === 'number' && Number.isFinite(row.revision)
-      ? `rev ${row.revision}`
-      : null
-    const meta = rev ? `${ROUTE.knowledgeWiki}/${slug} · ${rev}` : `${ROUTE.knowledgeWiki}/${slug}`
-    map.set(slug, { status: 'found', title, summary, meta })
-  }
-  return ok(map)
 }
 
 const markdownEmbedRuntimeArtifactsQuery = graphql`
@@ -197,13 +157,15 @@ async function loadArtifactIndexMetaMap(signal: AbortSignal): Promise<Result<Map
 
 async function fetchWikiEmbedMeta(slug: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {
   if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch)) return null
-  const obs = await resourceCache.fetch<Map<string, EmbedMetadata>>(
-    WIKI_EMBED_META_KEY,
-    loadWikiIndexMetaMap,
-    { ttlMs: EMBED_INDEX_TTL_MS, topics: ['wiki', 'wiki_updated'], reason: 'mount' },
-  )
+  const obs = await readWikiIndex('mount')
   if (obs.kind !== 'value' || signal.aborted || !isEpochCurrent(epoch)) return null
-  return obs.data.get(slug) ?? { status: 'not_found' }
+  const row = obs.data.pages.find((page) => page.slug === slug)
+  if (!row) return { status: 'not_found' }
+  const title = nonEmptyStr(row.title) ?? slug
+  const summary = nonEmptyStr(row.summary)
+  const rev = Number.isFinite(row.revision) ? `rev ${row.revision}` : null
+  const meta = rev ? `${ROUTE.knowledgeWiki}/${slug} · ${rev}` : `${ROUTE.knowledgeWiki}/${slug}`
+  return { status: 'found', title, summary, meta }
 }
 
 async function fetchArtifactEmbedMeta(id: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {

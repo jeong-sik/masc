@@ -26,6 +26,15 @@ async function settle(rounds = 8): Promise<void> {
   }
 }
 
+const emptyIndexLint = {
+  totalFindings: 0,
+  logHoleSuppressed: false,
+  orphans: [],
+  counts: [],
+  duplicateTitleCandidates: [],
+  findings: [],
+}
+
 describe('WikiTab body links', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
@@ -109,7 +118,7 @@ describe('WikiTab body links', () => {
               pagesTotal: 2, pagesReadable: 2, pagesUnreadable: 0,
               pages: [indexPage('page-a', 'Page A', ''), indexPage('page-b', 'Page B', 'The second page')],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -287,7 +296,7 @@ describe('WikiTab body links', () => {
                 indexPage('constructor', 'Constructor Guide', 'Prototype key check', '2026-11-24T05:00:00Z'),
               ],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -504,7 +513,7 @@ describe('WikiTab body links', () => {
               pagesTotal: 1, pagesReadable: 1, pagesUnreadable: 0,
               pages: [indexPage('page-a', 'Page A', '')],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -599,7 +608,7 @@ describe('WikiTab body links', () => {
                 },
               ],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -710,7 +719,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
                 sha256: 'a'.repeat(64),
               }],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))

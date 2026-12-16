@@ -522,13 +522,10 @@ export interface WikiIndexData {
   readonly unreadable_pages: readonly { readonly file: string; readonly reason: string }[]
   readonly tags: readonly { readonly tag: string; readonly count: number }[]
   readonly sources: Readonly<Record<string, number>>
-  readonly lint: {
+  readonly lint: WikiLintData & {
     readonly total_findings: number
-    readonly counts: Readonly<Record<string, number>>
     readonly log_hole_suppressed: boolean
     readonly orphans: readonly string[]
-    readonly duplicate_title_candidates: readonly WikiDuplicateCandidate[]
-    readonly findings: readonly WikiLintFinding[]
   }
 }
 
@@ -557,11 +554,6 @@ export interface WikiPageData {
 }
 
 export interface WikiLintData {
-  readonly pages_total: number
-  readonly pages_unreadable: number
-  readonly log_hole_suppressed: boolean
-  readonly log_unknown_action: number
-  readonly log_unreadable_line: number
   readonly counts: Readonly<Record<string, number>>
   readonly duplicate_title_candidates: readonly WikiDuplicateCandidate[]
   readonly findings: readonly WikiLintFinding[]

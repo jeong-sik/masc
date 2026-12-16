@@ -5,9 +5,12 @@ type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice 
     worker is to be replaced, wakes the configuration pass and returns without
     waiting. The pass stops the worker the way it stops one whose declaration
     changed, and a later pass attaches the replacement from the same
-    declaration. The declaration file is not changed. While a replacement
-    would be refused the worker keeps running and the request waits; it ends
-    with the worker. The reply and a live instance carry it as
+    declaration. The declaration file is not changed. Before it stops the
+    worker the pass asks whether the declaration is admitted and the package is
+    ready. While either is refused the worker keeps running and the request
+    waits; it ends with the worker. A check that only the attach makes can
+    still refuse after the stop: the declaration then has an issue, and each
+    pass tries again. The reply and a live instance carry the request as
     [restart_request]. A worker without a declaration is refused: nothing
     would attach it again.
 

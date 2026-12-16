@@ -5957,7 +5957,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
       if e.stopping then Error (Request_rejected "instance is stopping or detached")
       else if not e.running then
         Error (Request_rejected (match e.configuration with
-          | Some _ -> "worker stopped; the next configuration pass attaches its declaration again"
+          | Some _ -> "worker stopped; a later configuration pass attaches its declaration again, or reports an issue when it cannot"
           | None -> "worker stopped; detach and attach again to restart"))
       else (log_observe_requested e; wake e; Ok (entry_json e))
   | Restart ->
@@ -6481,7 +6481,11 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                                   ~configuration:(Some owner) d visibility authority in
                                 package_ready m ~package:d.package in
                               match replaceable with
-                              | Ok () -> log_restart e Restart_stopping; retire sw e
+                              | Ok () ->
+                                  retire sw e;
+                                  (* [retire] leaves a worker that waits for its
+                                     engine or slot alone. *)
+                                  if e.stopping then log_restart e Restart_stopping
                               | Error reason ->
                                   e.restart_request <- Some { request with held_by = Some reason };
                                   keep ())

@@ -763,12 +763,19 @@ let test_restart_replaces_a_host_process_worker () =
     write path bytes;
     ignore (reconcile config directory);
     let id = text "instance_id" (one_live config) in
-    ignore (runtime_result (Runtime.dispatch ~config ~operation:Runtime.Restart
-      (`Assoc ["instance_id", `String id])));
+    let receipt = runtime_result (Runtime.dispatch ~config ~operation:Runtime.Restart
+      (`Assoc ["instance_id", `String id])) in
+    check string "the receipt names the worker that was asked for" id (text "instance_id" receipt);
+    check bool "the receipt carries the request" true (member "restart_request" receipt <> `Null);
     await clock (fun () ->
       ignore (reconcile config directory);
       match live config with [entry] -> text "instance_id" entry <> id | _ -> false);
+    let replacement = text "instance_id" (one_live config) in
     check string "the replacement still reads as the operator" "operator_configuration" (reads_as config);
+    check bool "the replacement carries no request" true
+      (member "restart_request" (one_live config) = `Null);
+    ignore (reconcile config directory);
+    check string "a later pass keeps the replacement" replacement (text "instance_id" (one_live config));
     check int "one request starts one replacement" 2 (List.length !started);
     check string "the declaration file is unchanged" bytes
       (In_channel.with_open_bin path In_channel.input_all))

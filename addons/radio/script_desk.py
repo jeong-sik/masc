@@ -591,7 +591,7 @@ class ScriptDesk:
             "today": on_air_today(self.store, self.air.config.station, ch.id, now,
                                   active_sources(self.air.config.data_dir)),
         }
-        if previous := set_aside_recording(self.store, ch.id, actor, context["recent_host_lines"]):
+        if previous := set_aside_recording(self.store, ch.id, actor, context["recent_host_lines"], now):
             context["set_aside"] = previous
         return context
 

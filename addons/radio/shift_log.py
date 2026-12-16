@@ -188,12 +188,14 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
     return {"untrusted_content": True, "lines": lines} if lines else None
 
 
-def set_aside_recording(store, channel, host, recent):
+def set_aside_recording(store, channel, host, recent, now):
     """The author's last reviewed song removed from a completed link, until a song starts."""
     if not recent:
         return None
     # Use the same completed lines and interruption boundary as the comparison.
     # A later edit of the speech can separate the drop from final approval.
+    # A station original starts after its spoken introduction. Keep the
+    # observed onset across clock corrections, as in station_music_since.
     ids = [line["voice_segment_id"] for line in recent["lines"]]
     row = store.db.execute(
         """SELECT s.script_id, pick.revision, json_extract(pick.copy_json,'$.recording') AS recording
@@ -207,10 +209,15 @@ def set_aside_recording(store, channel, host, recent):
              AND final.decision='approve' AND pick.decision='revise'
              AND json_extract(pick.copy_json,'$.track_id')=json_extract(pick.copy_json,'$.recording.id')
              AND json_type(edit.copy_json,'$.track_id')='null'
-             AND NOT EXISTS (SELECT 1 FROM segments song INDEXED BY idx_segments_start_seq
-                             WHERE song.start_seq>line.start_seq AND song.start_seq>0
-                               AND song.channel=s.channel AND song.kind='track')
-           ORDER BY line.start_seq DESC, pick.revision DESC LIMIT 1""", (json.dumps(ids), channel, host),
+             AND NOT EXISTS (
+                 SELECT 1 FROM segments song INDEXED BY idx_segments_start_seq
+                 LEFT JOIN interludes i ON i.segment_id=song.id
+                 WHERE song.start_seq>line.start_seq AND song.start_seq>0 AND song.channel=s.channel
+                   AND (song.kind='track' OR (i.music_at<song.ends_at AND
+                        (i.music_at<=? OR song.status!='playing' OR song.id=(
+                            SELECT json_extract(value,'$[0]') FROM meta WHERE key='heard_song:' || song.channel
+                        )))))
+           ORDER BY line.start_seq DESC, pick.revision DESC LIMIT 1""", (json.dumps(ids), channel, host, now),
     ).fetchone()
     if row:
         return {"script_id": row["script_id"], "revision": row["revision"], "recording": json.loads(row["recording"])}

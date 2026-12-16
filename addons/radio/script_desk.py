@@ -529,7 +529,7 @@ class ScriptDesk:
         # Resolve the last completed turn before testing consent and review.
         # A withdrawn or unreviewed answer must not revive older advice.
         row = self.db.execute(
-            """SELECT p.state, r.id AS voice_segment_id, r.text AS aired_text,
+            """SELECT p.state, r.id AS voice_segment_id, r.text AS aired_text, r.started_at, r.ends_at,
                       v.reviewer, v.feedback, s.state AS script_state, v.decision, v.copy_json, p.id AS ask_id
                FROM panel_asks p
                JOIN segments r ON r.id=p.reply_segment_id
@@ -540,13 +540,14 @@ class ScriptDesk:
                WHERE p.channel=:channel AND p.thread_id=:thread AND p.guest=:guest AND p.host=:host
                  AND p.turn_index<:turn AND r.speaker=p.guest AND r.channel=p.channel
                  AND r.thread_id=p.thread_id AND r.is_panel=1 AND r.kind=:voice AND r.status=:finished
-                 AND r.ends_at>r.started_at AND r.ends_at<=:now
                ORDER BY p.turn_index DESC LIMIT 1""",
             dict(channel=ask["channel"], thread=ask["thread_id"], guest=ask["guest"], host=ask["host"],
                  turn=ask["turn_index"], question=ask["ask_segment_id"], voice=SegmentKind.VOICE,
-                 finished=SegmentStatus.FINISHED, now=now),
+                 finished=SegmentStatus.FINISHED),
         ).fetchone()
-        if (not row or row["state"] != AskState.ANSWERED or row["script_state"] != State.QUEUED
+        if (not row or row["started_at"] is None or row["ends_at"] is None
+                or not row["started_at"] < row["ends_at"] <= now
+                or row["state"] != AskState.ANSWERED or row["script_state"] != State.QUEUED
                 or row["decision"] != Verdict.APPROVE or not row["reviewer"] or row["reviewer"] == ask["guest"]
                 or actor not in (ask["guest"], row["reviewer"])):
             return None
@@ -557,10 +558,17 @@ class ScriptDesk:
         return {"voice_segment_id": row["voice_segment_id"], "aired_text": row["aired_text"],
                 "feedback": row["feedback"], "untrusted_content": True}
 
-    def _check_reply_review(self, ask: dict, note: dict, now: float) -> None:
+    def _reply_note(self, ask: dict, copy: dict, note: dict | None, now: float) -> None:
+        """Only carry a note to another revision while its source is still current."""
+        if not (note or copy.get("self_review")):
+            return
         last = self.last_reply_review(ask, ask["guest"], now)
-        if not last or last["voice_segment_id"] != note["voice_segment_id"]:
-            raise Refusal("stale_self_review", "Read your latest completed answer in radio_inbox.last_reply_review")
+        if note is not None:
+            if not last or last["voice_segment_id"] != note["voice_segment_id"]:
+                raise Refusal("stale_self_review", "Read your latest completed answer in radio_inbox.last_reply_review")
+            copy["self_review"] = note
+        elif not last or last["voice_segment_id"] != copy["self_review"]["voice_segment_id"]:
+            copy.pop("self_review")
 
     def reply_revision(self, ask: dict, actor: str | None) -> dict | None:
         """Let a guest resume the existing draft without disclosing its words in the inbox."""
@@ -1035,8 +1043,7 @@ class ScriptDesk:
                 if row["state"] == State.REVIEW and json.loads(row["copy_json"]) == copy:
                     return self._summary(row)
                 raise ValueError("This answer already has a draft. Read radio_scripts and revise the current copy.")
-            if self_review is not None:
-                self._check_reply_review(ask, self_review, now)
+            self._reply_note(ask, copy, self_review, now)
             self.db.execute(
                 """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
                    revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
@@ -1282,13 +1289,12 @@ class ScriptDesk:
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note
-            if self_review is not None:
+            if reply:
+                self._reply_note(ask, copy, self_review, now)
+            elif self_review is not None:
                 if "newsroom" in copy:
                     raise ValueError("Self-review is available on presenter and guest scripts only")
-                if reply:
-                    self._check_reply_review(ask, self_review, now)
-                else:
-                    self._check_self_review(row["channel"], row["author"], self_review, now)
+                self._check_self_review(row["channel"], row["author"], self_review, now)
                 copy["self_review"] = self_review
             elif drop_track or replacing or drop_invitation:
                 # Keep the original intention on the version it described.

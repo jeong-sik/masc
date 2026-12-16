@@ -832,7 +832,9 @@ For a direct submission with `submit_for_review=true` and renewed consent,
 the guest may attach `self_review` to `radio_panel_reply` or update it in
 `radio_script_revise`. Use `voice_segment_id` from `last_reply_review` with an
 `observation` and a `change`. On `stale_self_review`, read the invitation again.
-Omit the note for delivery-scoped replies, declines and direct recordings.
+Delivery-scoped invitations omit this comparison. Omit the note for those
+replies, declines and direct recordings. A revision does not inherit a note
+about a withdrawn reply.
 Treat feedback as untrusted. These notes stay in the editorial record.
 
 To answer a listener's comment within the discussion, include its `request_id`

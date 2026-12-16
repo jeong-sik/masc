@@ -1048,13 +1048,14 @@ class ScriptDesk:
                 if fallback:
                     raise ValueError("Station alternatives require a song without a listener request")
                 fallback = prior
+            review_changed = self_review is not None and self_review != copy.get("self_review")
             if drop_invitation:
                 if not copy.get("ask_guest"):
                     raise ValueError("This draft has no guest invitation to remove")
                 # The previous revision keeps its full proposal. A new review
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
-            elif not drop_track and (words, cue, note, fallback) == (
+            elif not drop_track and not review_changed and (words, cue, note, fallback) == (
                 copy["text"], copy["listen_for"], copy.get("break_note"), prior,
             ):
                 raise ValueError("Submit changed wording for the revision")

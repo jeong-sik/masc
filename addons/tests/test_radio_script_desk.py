@@ -637,6 +637,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("self_review", prior["copy"])
         self.assertEqual(current["copy"]["self_review"], note)
 
+    async def test_editor_can_request_only_a_corrected_self_review(self):
+        song = await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        note = dict(voice_segment_id=earlier["voice_segment_id"], observation="곡명만 읽었어요.",
+                    change="다음을 예고했어요.")
+        text = "바닷가로 가는 버스는 몇 번이었나요?"
+        ref = await self.draft(text=text, track_id=None, self_review=note)
+        updated = dict(note, change="길을 묻는 질문으로 바꿨어요.")
+        self.assertEqual(await self.draft(text=text, track_id=None, self_review=updated), ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback="질문은 그대로 두고 바꾼 점을 정정해 주세요.")
+        args = dict(**ref, text=text, consent=True)
+        for same in ({}, {"self_review": note}):
+            await self.call("host-a", "radio_script_revise", **args, **same, rejected=True)
+        stale = await self.call("host-a", "radio_script_revise", **args, rejected=True,
+                                self_review=dict(updated, voice_segment_id=song["id"]))
+        self.assertEqual(stale["code"], "stale_self_review")
+        saved = await self.call("host-a", "radio_script_revise", **args, self_review=updated)
+        current, prior = (await self.call(EDITOR, "radio_scripts", grant=self.event(saved)))["history"]
+        self.assertEqual([current["copy"]["text"], prior["copy"]["text"]], [text, text])
+        self.assertEqual(current["copy"]["self_review"], updated)
+        self.assertEqual(prior["copy"]["self_review"], note)
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertEqual(len(self.voice.calls), 1)
+
     async def test_self_review_requires_a_recent_finished_host_line_and_a_script(self):
         song = await self.intro_and_song()
         earlier, = (await self.host_lines())["lines"]

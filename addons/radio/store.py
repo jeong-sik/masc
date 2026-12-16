@@ -2796,13 +2796,14 @@ class RadioStore:
             return ask, wire
         return None
 
-    def completed_panel_return(self, channel: str, ask_id: str, thread: str, now: float) -> bool:
+    def completed_panel_return(self, channel: str, ask_id: str, thread: str, now: float,
+                               *, reply_id: str | None = None) -> bool:
         """Only the exact guest reply holding the floor can prompt an introduction."""
         ask = self.get_panel_ask(ask_id)
         if not ask or ask["channel"] != channel or ask["thread_id"] != thread:
             return False
         reply = self.get_meta(f"panel_pickup:{channel}")
-        if not reply or reply != ask["reply_segment_id"]:
+        if not reply or reply != ask["reply_segment_id"] or (reply_id is not None and reply_id != reply):
             return False
         question = self.get_segment(ask["ask_segment_id"])
         if not question or question["ends_at"] is None or question["ends_at"] > now:

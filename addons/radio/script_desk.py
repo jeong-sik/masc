@@ -1085,7 +1085,7 @@ class ScriptDesk:
             return None
         # Preserve reservation checks on ordinary picks. On a retry the
         # optional observation may appear or disappear in either direction.
-        compare = story or "repeat_of_ask_id" in version or "self_review" in version
+        compare = story or "panel_reply_id" in version or "repeat_of_ask_id" in version or "self_review" in version
         submission = _submitted_copy(version)
         awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
@@ -1094,8 +1094,12 @@ class ScriptDesk:
             saved = json.loads(pending["copy_json"])
             if not compare and "self_review" not in saved:
                 continue
-            # The first answer may still have been playing at submission.
-            if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
+            # An ordinary reconnect can retry the same question without
+            # carrying a suggestion. Keep the original draft's reply binding.
+            candidate = _submitted_copy(saved)
+            if "panel_reply_id" not in version:
+                candidate.pop("panel_reply_id", None)
+            if candidate == submission and not self._stale_reason(pending, saved, now):
                 return dict(pending)
             # A new copy cannot reach its editor while the author waits
             # behind their own earlier song rewrite.
@@ -1116,16 +1120,23 @@ class ScriptDesk:
             raise Refusal("stale_self_review", "Choose a completed line from your current recent_host_lines")
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
-               *, delivery: Delivery = Delivery.SCRIPTED) -> dict:
+               *, delivery: Delivery = Delivery.SCRIPTED, panel_reply_id: str | None = None) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
+            if panel_reply_id is not None:
+                version["panel_reply_id"] = panel_reply_id
             if pending := self._matching_submission(channel, programme, author, version, now):
                 return self._summary(pending)
+            # The queue version tracks recordings. A second choice with
+            # different words can still race the first draft before approval.
             station = self.air.config.station
+            if panel_reply_id is not None:
+                self.air.check_panel_choice(station.channel(channel), author, copy["thread_id"], copy["ask_guest"],
+                                            panel_reply_id, now, delivery=delivery)
             if "self_review" in copy:
                 self._check_self_review(channel, author, copy["self_review"], now)
             if track:
@@ -1517,6 +1528,15 @@ class ScriptDesk:
             ch = self.air.config.station.channel(row["channel"])
             if not self.air.thread_current(copy["thread_id"], ch, now):
                 return "panel_context_changed"
+            # A reconnect can advance the same conversation during review.
+            if reply_id := copy.get("panel_reply_id"):
+                latest = self.store.thread_meta(copy["thread_id"])
+                if not latest or latest["reply_segment_id"] != reply_id:
+                    return "panel_context_changed"
+                reply = self.store.get_segment(reply_id)
+                if not reply or (reply["status"] == SegmentStatus.FINISHED
+                                 and not self._return_to_reply(row["channel"], copy, now)):
+                    return "panel_context_changed"
         if copy["request_id"] and not self._request_pending(copy["request_id"]):
             return "request_handled"
         return None
@@ -1570,6 +1590,14 @@ class ScriptDesk:
         request = json.loads(row["copy_json"]).get("request_id")
         return bool(request and self._request_pending(request))
 
+    def _return_to_reply(self, channel: str, copy: dict, now: float) -> bool:
+        """An approved follow-up creates a new turn. Check actual airtime at the microphone."""
+        key = self.air._programme_key(self.air.config.station.channel(channel), now)
+        pickup = key and self.store.panel_pickup(channel, key)
+        return bool(pickup and self.store.completed_panel_return(
+            channel, pickup["ask_id"], copy["thread_id"], now, reply_id=copy["panel_reply_id"],
+        ))
+
     def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False,
                       projected_segment: str | None = None) -> str | None:
         """Validate the pending pair without resolving the air queue recursively."""
@@ -1602,6 +1630,8 @@ class ScriptDesk:
                 return "bulletin_too_late"
             if row["author"] in self.air.busy_hosts(station, now, channel):
                 return "presenter_unavailable"
+        if starting and copy.get("panel_reply_id") and not self._return_to_reply(channel, copy, now):
+            return "panel_context_changed"
         if starting and copy.get("previous_segment_id"):
             recent = self.store.recent_segments(channel, limit=1)
             if not recent or recent[0]["id"] != copy["previous_segment_id"]:
@@ -1812,6 +1842,7 @@ class ScriptDesk:
         copy.pop("music_offer", None)
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
+        copy.pop("panel_reply_id", None)  # The stored revision is rechecked by check_approval.
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:

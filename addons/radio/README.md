@@ -2781,6 +2781,24 @@ Change it between programmes because a policy change retires pending drafts.
    for another issue. No report is required for solo speech or music.
    Private references stay out of the player, spoken audio and Patchbay payload.
 
+### Following up before the music ends
+
+Open `radio_status(discussion=true)` as the presenter. If you want to ask
+about the guest's answer, `channel.next_break.panel_followup` gives a
+`suggested_call` with the thread, guest, queue revision and `panel_reply_id`.
+Keep the supplied reply ID with either choice. A normal reconnect still
+uses just the queue revision for ordinary speech. Supply the
+`required` values yourself. No words, song or consent are prefilled.
+
+For `basis=prepared`, read the matching `reply_segment_id` in `queued`. The
+answer has yet to air. You can submit the next question for review now.
+For `basis=aired`, a show that reviews music breaks can offer a follow-up
+beside the song introduction. Use only the choice you intend. A changed
+queue calls for a new read. Neither option sends an invitation on its own.
+Resending the same scripted choice returns its receipt. A second choice
+for this answer waits for the current draft (`pending_script`). The desk
+rechecks the guest route and playable recordings before accepting a new follow-up.
+
 ### Moving from conversation to music
 
 For a conversation-led show, wire the reviewer and presenter returns first,

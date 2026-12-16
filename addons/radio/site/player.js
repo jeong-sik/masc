@@ -428,9 +428,9 @@
     return true;
   }
 
-  function holdThroughRelay(turn, data) {
-    // A timeout can bring a short notice instead of an authoritative poll.
-    // Only finish words already audible past their advertised slot.
+  function finishAudibleLine(turn, data) {
+    // A late tick or a brief relay may interrupt the last words. This
+    // exception protects only audio already audible past its slot.
     const line = lastSyncOnAir?.playing;
     if (!relayNotice(data) || awaitingFirstSnapshot || lastSyncOnAir?.continuity
         || line?.kind !== "voice" || line.id !== turn.id || !Number.isFinite(line.ends_at)
@@ -454,7 +454,10 @@
     if (!turn || !data || data.channel?.id !== turn.channel
         || !["live", "waiting", "off_schedule"].includes(data.state)
         || audioCtx?.state !== "running" || outputSilent()) return false;
-    if (data.continuity) return holdThroughRelay(turn, data);
+    if (data.continuity) return finishAudibleLine(turn, data);
+    if (data.state === "waiting" && !data.playing && data.ending_voice_id === turn.id) {
+      return finishAudibleLine(turn, data);
+    }
     const snapshot = { data, received: performance.now(), drift, observedDrift };
     const previous = turn.next;
     const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];

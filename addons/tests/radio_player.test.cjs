@@ -905,6 +905,59 @@ test("a run of station breaks cannot turn a tuned listener into a late join for 
   }
 });
 
+test("a station tick can be late while the device finishes a question or its answer", async () => {
+  for (const is_panel of [false, true]) {
+    const r = receiver();
+    r.radio.sync(station(99, null));
+    r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128, is_panel }));
+    await flush();
+    r.decodes.shift()(speech(28));
+    await flush();
+    r.advance(21);
+    const line = r.starts[0].source;
+    const gap = { ...station(129, null), ending_voice_id: "intro" };
+    assert.equal(r.radio.sync(gap), "deferred");
+    assert.equal(r.radio.sync({ ...gap, now: 130 }), "deferred");
+    assert.ok(!line.stopped);
+    const next = { ...voice(18, 3), id: "answer", audio_url: "/voice/answer001.mp3" };
+    assert.equal(r.radio.sync(station(133, next, "intro")), "deferred");
+    await flush();
+    assert.equal(r.starts.length, 1);
+    r.advance(6);
+    line.onended();
+    await flush();
+    r.decodes.shift()(speech(18));
+    await flush();
+    assert.ok(r.starts[1].offset < 1);
+    r.radio.stop();
+  }
+});
+
+test("a wrong, premature or withdrawn end marker still stops an audible line", async () => {
+  for (const reason of ["absent", "wrong", "early", "withdrawn", "off", "other channel"]) {
+    const r = receiver();
+    r.radio.sync(station(99, null));
+    r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128 }));
+    await flush();
+    r.decodes.shift()(speech(28));
+    await flush();
+    r.advance(21);
+    const gap = { ...station(129, null), ending_voice_id: "intro" };
+    if (reason === "absent") delete gap.ending_voice_id;
+    if (reason === "wrong") gap.ending_voice_id = "other";
+    if (reason === "early") gap.now = 127;
+    if (reason === "off") gap.state = "off";
+    if (reason === "other channel") gap.channel.id = "second";
+    if (reason === "withdrawn") {
+      assert.equal(r.radio.sync(gap), "deferred");
+      delete gap.ending_voice_id;
+    }
+    assert.notEqual(r.radio.sync(gap), "deferred", reason);
+    assert.ok(r.starts[0].source.stopped, reason);
+    r.radio.stop();
+  }
+});
+
 test("a relay notice at the end of a delayed voice waits for the last words already playing", async () => {
   for (const is_panel of [false, true]) {
     const r = receiver();

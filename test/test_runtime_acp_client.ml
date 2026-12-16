@@ -4559,6 +4559,16 @@ let test_host_recorded_failure_is_a_provider_error () =
     (Rt.should_evict_persistent_child_on_error unclassified);
   check bool "a host failure is a provider rejection" true
     (Rt.recovery_failure_of_acp_error rate_limited = Store.Provider_rejected);
+  let body = failed (Some (Llm_provider.Retry.Signal_request_body_too_large
+                             {message="too large"})) in
+  List.iter (fun activity_observed ->
+    let failure, core = Rt.classify_prompt_error ~is_gate_continuation:false
+      ~activity_observed body in
+    check bool "body refusal is retryable only before activity" (not activity_observed)
+      (Keeper_context_overflow.is_size_refusal core);
+    check bool "activity fences the recorded failure" true
+      (failure = (if activity_observed then Store.Input_rejected Store.Effect_fenced
+                  else Store.Provider_rejected))) [false;true];
   let overflow =
     failed
       (Some

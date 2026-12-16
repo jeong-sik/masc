@@ -1877,7 +1877,11 @@ let run_turn
                        response that the last tool return opened. *)
                     Keeper_turn_preview.note_turn_over
                       ~writer:preview ~now:(Time_compat.now ())
-                 | Ok Runtime_agent.Continue | Error _ -> ());
+                 | Ok Runtime_agent.Continue ->
+                   (* A recovered, already-settled tool checkpoint reaches
+                      this boundary without replaying the response hook. *)
+                   s.observe_tool_round ()
+                 | Error _ -> ());
                 decision)
          in
          let checkpoint_sidecar = ctx_work.checkpoint.Agent_core.Checkpoint.working_context in
@@ -1918,6 +1922,7 @@ let run_turn
                     Keeper_turn_driver.run_named
                       ?continuation_channel
                       ~on_memory_capacity_refusal:s.Keeper_run_tools_hooks.on_memory_capacity_refusal
+                      ~fork_history:s.fork_history
                       ~runtime_id:(match native_resume with
                         | None -> runtime_id_string
                         | Some _ -> Keeper_meta_contract.runtime_id_of_meta meta)

@@ -108,7 +108,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": session, "configOptions": []}})
     elif method == "session/prompt":
-        if scenario == "capacity":
+        if scenario in ("capacity", "body", "body-after-text", "client-limit"):
             first = not os.path.exists(cwd_marker + ".events")
             text = json.dumps(msg["params"]["prompt"])
             if "FORK-CURRENT" not in text:
@@ -119,9 +119,14 @@ for line in sys.stdin:
                 stamp("reference")
             else:
                 stamp("unknown")
-            if first:
+            if first and scenario != "client-limit":
+                if scenario == "body-after-text":
+                    send({"jsonrpc":"2.0", "method":"session/update", "params":{
+                        "sessionId":session, "update":{"sessionUpdate":"agent_message_chunk",
+                            "content":{"type":"text", "text":"PARTIAL"}}}})
                 send({"jsonrpc":"2.0", "id":req_id, "error":{
-                    "code":-32000, "message":"maximum context window reached",
+                    "code":-32000 if scenario == "capacity" else 413,
+                    "message":"maximum context window reached",
                     "data":{"error":{"code":"context_length_exceeded","n_ctx":128000}}}})
                 continue
         if scenario == "stop":
@@ -196,7 +201,7 @@ let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
 ;;
 
 let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
-      ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal
+      ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture host_switch =
@@ -233,7 +238,7 @@ let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer)
         ~configured_reasoning_effort:None
         ~input_source:(Option.value input_source
            ~default:(Keeper_request_source.Keeper_history { trace_id = keeper_name }))
-        ?on_guidance_prepared ?on_memory_capacity_refusal
+        ?on_guidance_prepared ?on_memory_capacity_refusal ?fork_history
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
         ~history_front:Keeper_turn_history.starts_whole
@@ -493,18 +498,28 @@ let test_fork_admission host_switch after_open () =
         (List.map fst (events cwd_marker))))
 ;;
 
-let test_capacity host_switch ~sessionless () =
+type capacity_request = Overflow | Body | After_output | Local_limit
+
+let test_capacity host_switch ~sessionless request () =
+  let scenario = match request with
+    | Overflow -> "capacity" | Body -> "body"
+    | After_output -> "body-after-text" | Local_limit -> "client-limit" in
   let module Access = Keeper_request_tool_access in
   let keeper_name = "capacity-" ^ host_switch_name host_switch in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Eio_main.run (fun env ->
       let history = Access.fork_history () in
       let reductions = ref 0 in
+      let frames = ref 0 in
       let prepare _ =
+        incr frames;
         Access.begin_request history;
         let access = Access.create ~offered:[] ~deferred_names:[] ~loader_alive:false
                      |> Access.with_fork_history history in
-        let prior = if Access.attach_previous access then "FORK-PRIOR" else "FORK-REFERENCE" in
+        let prior = if not (Access.attach_previous access) then "FORK-REFERENCE"
+          else if request = Local_limit then
+            "FORK-PRIOR" ^ String.make Runtime_acp_client.antigravity_message_max_bytes 'z'
+          else "FORK-PRIOR" in
         Agent_core.Hooks.AdjustParams {Agent_core.Hooks.default_turn_params with
           extra_system_context=Some ("FORK-CURRENT " ^ prior)} in
       let hooks = {Agent_core.Hooks.empty with before_turn_params=Some prepare} in
@@ -516,17 +531,26 @@ let test_capacity host_switch ~sessionless () =
       let input_source = if sessionless then Some Keeper_request_source.(Sessionless Fork_snapshot)
         else None in
       let check_attempt (outcome:Keeper_official_client_attempt.outcome) =
-        if sessionless then
+        if request = After_output || (request = Local_limit && sessionless) then
+          check bool "non-retryable failure" true
+            (match outcome.result with Error e -> not (Keeper_context_overflow.is_size_refusal e)
+                                    | Ok _ -> false)
+        else if sessionless then
           check bool "the isolated input cannot retry" true
             (match outcome.result with Error e -> Keeper_context_overflow.is_size_refusal e | Ok _ -> false)
         else expect_answer outcome in
       ignore (run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
-        ~posture:Runtime_native_tools.Native_none ~scenario:"capacity" ?input_source
-        ~on_memory_capacity_refusal ~hooks ~check_attempt host_switch);
-      check int "capacity grants" (if sessionless then 0 else 1) !reductions;
-      check (list string) "what the host actually received"
-        (if sessionless then ["prior"] else ["prior"; "reference"])
-        (List.map fst (events cwd_marker))))
+        ~posture:Runtime_native_tools.Native_none ~scenario ?input_source
+        ~fork_history:history ~on_memory_capacity_refusal ~hooks ~check_attempt host_switch);
+      let retry = not sessionless && request <> After_output in
+      check int "prepared frames" (if retry then 2 else 1) !frames;
+      check int "provider refusal callbacks" (if retry && request <> Local_limit then 1 else 0) !reductions;
+      let wire =
+        (if request = Local_limit then [] else ["prior"])
+        @ (if retry then ["reference"] else []) in
+      let sent = if Sys.file_exists (cwd_marker ^ ".events") then
+          List.map fst (events cwd_marker) else [] in
+      check (list string) "what the host actually received" wire sent))
 ;;
 
 let test_recovered_session host_switch () =
@@ -623,9 +647,17 @@ let () =
             ; test_case "recheck fork after opening the session" `Quick
                 (test_fork_admission host_switch true)
             ; test_case "capacity refusal keeps the current result" `Quick
-                (test_capacity host_switch ~sessionless:false)
+                (test_capacity host_switch ~sessionless:false Overflow)
             ; test_case "sessionless refusals cannot replay" `Quick
-                (test_capacity host_switch ~sessionless:true)
+                (test_capacity host_switch ~sessionless:true Overflow)
+            ; test_case "a clean 413 retries with a reference" `Quick
+                (test_capacity host_switch ~sessionless:false Body)
+            ; test_case "no retry after text followed by 413" `Quick
+                (test_capacity host_switch ~sessionless:false After_output)
+            ; test_case "local framing drops only prior before sending" `Quick
+                (test_capacity host_switch ~sessionless:false Local_limit)
+            ; test_case "sessionless local limit never sends" `Quick
+                (test_capacity host_switch ~sessionless:true Local_limit)
             ; test_case "fresh prompt replaces resume and load errors" `Quick
                 (test_recovered_session host_switch)
             ] ))

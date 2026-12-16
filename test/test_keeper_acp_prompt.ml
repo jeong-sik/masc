@@ -281,6 +281,19 @@ let test_failed_write () =
   | Ok _ | Error (Keeper_acp_start_fit.Failed _) -> fail "expected the original size refusal"
 ;;
 
+let test_defer_before_history_cut () =
+  with_receipt 4096 @@ fun ~base_path:_ carrier ->
+  let history = [ Agent_core.Types.user_msg (String.make limit 'x') ] in
+  let turn = {prepared with messages=history} in
+  let reductions = ref 0 in
+  let reduce_previous () = incr reductions; true in
+  match Prompt.start ~keeper_name ~driver:Antigravity ~carrier ~use_meta_append:true
+          ~started_at:0. ~goal:"continue" ~reduce_previous
+          ~project_within:(fun ~history_budget:_ -> fail "history was cut before prior") turn with
+  | Error (Keeper_acp_start_fit.Over _) -> check int "one request to reassemble" 1 !reductions
+  | Ok _ | Error (Keeper_acp_start_fit.Failed _) -> fail "expected a measured local overrun"
+;;
+
 let test_cuts_and_floor () =
   with_receipt limit @@ fun ~base_path:_ carrier ->
   let long = String.make limit 'l' in
@@ -312,6 +325,7 @@ let () =
       ; test_case "a fresh fallback ignores an oversized resume" `Quick test_resume_fallback
       ; test_case "the reader follows the prepared tools" `Quick test_reader_follows_hook
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write
+      ; test_case "an optional prior yields before history is cut" `Quick test_defer_before_history_cut
       ; test_case "history shrinks after results and the floor is refused" `Quick test_cuts_and_floor
       ]
     ]

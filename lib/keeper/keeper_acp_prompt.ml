@@ -84,7 +84,7 @@ let with_results carrier (prepared : Host.prepared_turn) =
   | Some message -> { prepared with messages = prepared.messages @ [ message ] }
 ;;
 
-let start ~keeper_name ~driver ~carrier ~use_meta_append ~started_at ~goal ~project_within
+let start ?(reduce_previous = fun () -> false) ~keeper_name ~driver ~carrier ~use_meta_append ~started_at ~goal ~project_within
     (prepared : Host.prepared_turn) =
   let render history =
     let turn = with_results carrier { prepared with messages = history } in
@@ -138,7 +138,11 @@ let start ~keeper_name ~driver ~carrier ~use_meta_append ~started_at ~goal ~proj
       let* start = render history |> Result.map_error (fun error -> Fit.Compose_failed error) in
       Ok (measured history start)
     in
-    Fit.fit ~max_bytes ~compose_whole ~compose_within
+    let* whole, size = compose_whole () |> Result.map_error (fun e -> Fit.Failed e) in
+    if size.message_bytes > max_bytes && reduce_previous () then
+      Error (Fit.Over {message_bytes=size.message_bytes; max_bytes})
+    else
+      Fit.fit ~max_bytes ~compose_whole:(fun () -> Ok (whole, size)) ~compose_within
 ;;
 
 let resume ~keeper_name ~driver ~carrier ~held ~system_notice ~goal prepared =

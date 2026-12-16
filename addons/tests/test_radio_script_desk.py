@@ -5480,6 +5480,42 @@ frequency = "FM 98.7"
             result = await self.call("host-a", "radio_search", **args, queue_revision=revision)
         self.assertEqual(result["code"], "queue_changed")
 
+    async def returned_panel_intro(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        choice = (await self.panel_song_cue())["suggested_call"]
+        call = dict(choice, consent=True, text="먼저 현관문을 닫을게요.")
+        tool = call.pop("tool")
+        draft = await self.call("host-a", tool, **call, track_id=self.track["id"], break_note="현관의 발소리")
+        ref = {"script_id": draft["script_id"], "revision": draft["revision"]}
+        await self.review(EDITOR, decision="revise", feedback="이번엔 음악을 잠시 미뤄요.", **ref)
+        answer = call.pop("panel_reply_id")
+        return ref, call, answer
+
+    async def test_panel_song_rewrite_survives_a_reconnect_without_the_song_or_reply_marker(self):
+        ref, ordinary, answer = await self.returned_panel_intro()
+        error = await self.call("host-a", "radio_speak", **ordinary, rejected=True)
+        self.assertIn("drop_track", str(error))
+        await self.call("host-a", "radio_script_revise", **ref, drop_track=True,
+                        consent=True, text=ordinary["text"])
+        retry = await self.call("host-a", "radio_speak", **ordinary)
+        self.assertEqual((retry["script_id"], retry["revision"]), (ref["script_id"], 2))
+        self.assertEqual(json.loads(self.air.scripts._get(ref["script_id"])["copy_json"])["panel_reply_id"], answer)
+
+    async def test_panel_song_revision_cannot_duplicate_an_unmarked_story(self):
+        ref, ordinary, _ = await self.returned_panel_intro()
+        ordinary["text"] = "문을 닫았는데도 발소리가 들려요."
+        other = await self.call("host-a", "radio_speak", **ordinary)
+        change = dict(ref, drop_track=True, consent=True, text=ordinary["text"])
+        error = await self.call("host-a", "radio_script_revise", **change, rejected=True)
+        self.assertIn("radio_script_cancel", str(error))
+        await self.call("host-a", "radio_script_cancel", script_id=other["script_id"], revision=other["revision"])
+        await self.call("host-a", "radio_script_revise", **change)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["text"], ordinary["text"])
+        self.assertFalse(self.store.queued_segments())
+
     async def test_panel_song_intro_binds_the_answer_request_and_track_through_revision(self):
         self.music_review_show()
         self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nexplicit_panel_turns = true"))

@@ -1099,13 +1099,17 @@ class ScriptDesk:
             candidate = _submitted_copy(saved)
             if "panel_reply_id" not in version:
                 candidate.pop("panel_reply_id", None)
+            elif revising is not None:
+                # A reconnect may already have filed the revised words as
+                # a separate story. Compare only. Never rebind either draft.
+                candidate.setdefault("panel_reply_id", version["panel_reply_id"])
             if candidate == submission and not self._stale_reason(pending, saved, now):
                 return dict(pending)
             # A new copy cannot reach its editor while the author waits
             # behind their own earlier song rewrite.
             if (story and revising is None and pending["state"] == State.CHANGES
                     and pending["decision"] == Verdict.REVISE and saved["track_id"] and not saved["request_id"]
-                    and _submitted_copy(_without_track(saved)) == submission
+                    and _submitted_copy(_without_track(candidate)) == submission
                     and not self._stale_reason(pending, saved, now)):
                 # A later draft can already hold this exact speech receipt.
                 awaiting_song_rewrite = True

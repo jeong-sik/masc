@@ -229,6 +229,24 @@ needed to confirm unfinished transitions. Losing the separate occurrence
 receipts can allow a consumed wake to be delivered again. Confirm both
 sides of outstanding transfers before retiring a workspace.
 
+A receiving Keeper saves a `schedule-receive-<digest>.stamp` beside its
+queue before committing a transferred schedule insertion. The stamp
+binds that operation and source to the receiver's initial revision and
+arrival number. It is usable only with the corresponding projection in
+the queue. A priority edit may advance the revision without changing
+the arrival number.
+
+When an occurrence returns to an owner that forwarded it, each visible
+change of generation needs a receiving revision strictly after the
+previous generation and no later than the next one. A missing or
+mismatched stamp can hold a return for inspection, including a return
+that predates this recording. Other occurrences can still run. Keep
+the queue, ledger, stamps and retired receipts together when restoring
+a Keeper. Stop writers, compare the operation at both owners and restore
+matching evidence from the same history. Replaying an earlier operation
+cannot reconstruct the receiving revision. A file left by an interrupted
+insertion cannot authorize an attachment to another pending row.
+
 ### Keeper reaction ledgers
 
 Files live under
@@ -242,8 +260,10 @@ from an arbitrary filename.
 
 The check reads each whole ledger with the reader the once-only wakes
 use. It also reads the separate schedule receipts described above.
-`rows` counts ledger lines and receipt files. `refused` counts malformed
-or incompatible entries in both. Follow the first refusal's path.
+`rows` counts ledger lines, receipt files and each represented schedule
+history with an incoming transfer. The audit checks the receiving stamps
+needed to resolve those histories. It does not count stray stamp files.
+`refused` counts malformed or incompatible entries. Follow the first refusal's path.
 
 - A path ending in `occurrence-<digest>.json` points to a consumed wake.
   Check the file against that Keeper and occurrence. Preserve the ledger.

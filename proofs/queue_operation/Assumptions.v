@@ -65,3 +65,10 @@ Print Assumptions Composition.Terminal.replay_without_pending.
 Print Assumptions Composition.Terminal.no_reopening.
 Print Assumptions Composition.Terminal.pocket_iff.
 Print Assumptions Composition.Terminal.held_member.
+Print Assumptions Composition.Terminal.link_iff.
+Print Assumptions Composition.Terminal.traced_iff.
+Print Assumptions Composition.Terminal.receiving_service_iff.
+Print Assumptions Composition.Terminal.distinct_receivers.
+Print Assumptions Composition.Terminal.unbound_copy.
+Print Assumptions Composition.Terminal.closed_copy.
+Print Assumptions Composition.Terminal.return_control.

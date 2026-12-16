@@ -910,6 +910,38 @@ let audit_schedule_occurrences ~base_path ~aliases ~keeper_name report =
     (Ok report) (base_path :: aliases)
 ;;
 
+(* An incoming operation can survive in the snapshot after this Keeper
+   has forwarded the wake again. A missing local receipt is observable
+   only by walking the same generations as the dispatcher. Inspect each
+   represented receiving history once, without checkpointing the queue. *)
+let audit_schedule_returns ~base_path ~keeper_name report =
+  let module P = Keeper_event_queue_persistence in
+  let module State = Keeper_event_queue_state in
+  let module Posts = Map.Make (String) in
+  let* state = P.observe_state_result ~base_path ~keeper_name
+    |> Result.map_error (fun errors ->
+      keeper_name ^ ": " ^ String.concat ", " (List.map (fun (e : P.snapshot_read_error) ->
+        e.message) errors)) in
+  let index = List.fold_left (fun index (t : State.accepted_transfer) ->
+    if Option.is_some (Keeper_event_queue.scheduled_wake t.source)
+    then Posts.add t.source.post_id [] index else index)
+      Posts.empty (State.accepted_transfer_projections state) in
+  let index = List.fold_left (fun index (row : State.schedule_occurrence) ->
+    Posts.update row.occurrence_id (Option.map (List.cons row)) index)
+      index (State.schedule_occurrences state) in
+  Ok (Posts.fold (fun occurrence_id rows report ->
+    match rows with
+    | [] -> report
+    | _ :: _ ->
+      let check =
+        let* receipt = Keeper_queue_receipt_store.schedule ~base_path ~keeper_name ~occurrence_id in
+        let+ _ = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt in
+        ()
+      in
+      count_row report (Result.map_error (fun detail -> keeper_name ^ ": " ^ detail) check))
+    index report)
+;;
+
 let keeper_reaction_ledger_store =
   { store = "keeper reaction ledger"
   ; on_refusal =
@@ -929,6 +961,7 @@ let keeper_reaction_ledger_store =
            (fun report keeper_name ->
               let* report = report in
               let* report = audit_schedule_occurrences ~base_path ~aliases ~keeper_name report in
+              let* report = audit_schedule_returns ~base_path ~keeper_name report in
               (* [0.] reads every day partition, as connector attention and
                  owned job completions do. *)
               let* snapshot =

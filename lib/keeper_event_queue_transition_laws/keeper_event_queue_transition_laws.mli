@@ -3,6 +3,8 @@ val negb : bool -> bool
 
 
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
@@ -252,6 +254,14 @@ module Generation :
   | Disputed of 'a * 'a
 
   val walk : ('a1 -> 'a1 -> choice) -> 'a1 -> 'a1 list -> 'a1 resolution
+
+  val covers : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> bool
+
+  val linked :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> ('a2 -> bool) -> ('a3 ->
+    ('a1 * 'a2) option) -> 'a3 list -> bool
+
+  val retired : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> bool
  end
 
 module Observation :

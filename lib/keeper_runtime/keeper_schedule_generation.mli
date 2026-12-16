@@ -2,13 +2,13 @@
 type choice = Keep | Replace | Conflict
 
 val retain :
-  state:Keeper_event_queue_state.t ->
+  base_path:string -> keeper_name:string -> state:Keeper_event_queue_state.t ->
   previous:Keeper_event_queue_state.projected_disposition_witness ->
   incoming:Keeper_event_queue_state.projected_disposition_witness -> choice
 (** A terminal receipt cannot be replaced by an earlier transfer. *)
 
 val resolve :
-  state:Keeper_event_queue_state.t ->
+  base_path:string -> keeper_name:string -> state:Keeper_event_queue_state.t ->
   Keeper_event_queue_state.schedule_occurrence list ->
   Keeper_event_queue_state.projected_disposition_witness option ->
   (Keeper_event_queue_state.schedule_occurrence option, string) result
@@ -17,10 +17,19 @@ val resolve :
     binding. A duplicate from a partially completed projection keeps the
     original queue source. *)
 
+val plan_incoming :
+  base_path:string -> keeper_name:string ->
+  current:Keeper_event_queue_state.t -> next:Keeper_event_queue_state.t -> inserted:bool ->
+  receipt:Keeper_event_queue_state.projected_disposition_witness option ->
+  Keeper_event_queue_state.accepted_transfer -> (unit -> (unit, string) result, string) result
+(** Validate the proposed projection under the queue lock. Only a new
+    arrival can supply a receiving stamp. Execute the resulting action
+    before committing that projection, never for preflight or replay. *)
+
 type standing = Deliverable | Retired_duplicate | Uncertain of string
 
 val pending_checker :
-  state:Keeper_event_queue_state.t ->
+  base_path:string -> keeper_name:string -> state:Keeper_event_queue_state.t ->
   receipt:(occurrence_id:string ->
     (Keeper_event_queue_state.projected_disposition_witness option, string) result) ->
   Keeper_event_queue.stimulus -> int64 -> standing

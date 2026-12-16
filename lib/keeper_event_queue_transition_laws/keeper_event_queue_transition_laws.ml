@@ -7,6 +7,14 @@ let negb = function
 
 
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let forallb f =
@@ -547,6 +555,29 @@ module Generation =
      | Keep -> walk step current rest
      | Replace -> walk step next rest
      | Conflict -> Disputed (current, next))
+
+  (** val covers : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> bool **)
+
+  let covers earlier lower upper received =
+    (&&) (earlier lower received) (negb (earlier upper received))
+
+  (** val linked :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> ('a2 -> bool) -> ('a3 ->
+      ('a1 * 'a2) option) -> 'a3 list -> bool **)
+
+  let linked earlier lower upper live inspect receipts =
+    existsb (fun t ->
+      match inspect t with
+      | Some p ->
+        let (received, arrival) = p in
+        (&&) (covers earlier lower upper received) (live arrival)
+      | None -> false) receipts
+
+  (** val retired :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> bool **)
+
+  let retired earlier previous current recorded same_source =
+    (&&) ((&&) recorded (earlier previous current)) same_source
  end
 
 module Observation =
@@ -681,16 +712,16 @@ module BoardDelivery =
  struct
   (** val route : Verdict.evidence -> Verdict.evidence -> Verdict.decision **)
 
-  let route live retired =
+  let route live retired0 =
     match live with
     | Verdict.Absent ->
-      (match retired with
+      (match retired0 with
        | Verdict.Absent -> Verdict.Insert
        | Verdict.Pending -> Verdict.Withhold
        | Verdict.Settled -> Verdict.Confirm
        | Verdict.Conflict -> Verdict.Withhold)
     | Verdict.Pending ->
-      (match retired with
+      (match retired0 with
        | Verdict.Absent -> Verdict.Resume
        | Verdict.Pending -> Verdict.Withhold
        | Verdict.Settled -> Verdict.Resume

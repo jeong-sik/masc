@@ -394,7 +394,7 @@ let rec observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
     in
     let rows = Option.value ~default:[] (String_map.find_opt occurrence_id index) in
     let* occurrence =
-      Keeper_schedule_generation.resolve ~state rows receipt
+      Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt
       |> Result.map_error (fun detail -> Observation.Inconsistent detail)
     in
     match occurrence with

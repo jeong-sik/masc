@@ -664,6 +664,14 @@ The ZIP contains no audio. There is no backfill for dates the clock was offline.
 Check the timestamp after a restart or write failure. Playout continues if
 publication fails. A subsequent pass retries the current edition.
 
+The start time determines the broadcast date. When a line crosses midnight,
+the next pass after it ends completes the earlier log. The private `.editions`
+directory keeps the schedule and reference context for each published date.
+The worker reads live briefs and aired words again when it closes the day.
+While updates are enabled, it also rebuilds affected editions following a
+guest withdrawal. Previously downloaded copies and open browser tabs cannot
+be recalled.
+
 Keep both the page and ZIP private. They include production notes and editor
 feedback. Never mount this directory under a public file server. Set `enabled`
 to `false` to stop publishing and retain prior editions.

@@ -186,6 +186,9 @@ CREATE INDEX IF NOT EXISTS idx_segments_recent_status
 CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_day ON segments(started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_retracted ON segments(started_at)
+    WHERE is_panel=1 AND text IS NULL AND started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
     WHERE status IN ('queued', 'playing');
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
@@ -509,6 +512,9 @@ CREATE TABLE IF NOT EXISTS shift_reflections (
     observation TEXT NOT NULL,
     change TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_script_submitted ON radio_script_versions(submitted_at);
+CREATE INDEX IF NOT EXISTS idx_script_reviewed ON radio_script_versions(reviewed_at) WHERE reviewed_at IS NOT NULL;
 
 -- Keep clock observations even when the booking is replaced before its first line.
 CREATE TABLE IF NOT EXISTS shift_airtime (

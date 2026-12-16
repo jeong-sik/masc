@@ -276,13 +276,14 @@ class Book:
         # The receiver has its own continuity audio. A hole in the station
         # ledger alone cannot tell us what the listener heard.
         periods = []
+        timeline = sorted([*self.edition.carry, *air], key=lambda row: row["started_at"])
         for slot in self.edition.programmes:
             channel, left = slot["channel"], slot["start"]
             right = min(slot["end"], self.edition.at)
             if left >= right or slot["format"] == "reading":
                 continue
             interludes = []
-            for item in reversed(air):
+            for item in timeline:
                 if item["channel"] != channel or item["started_at"] >= right or item["ends_at"] <= left:
                     continue
                 if item["kind"] == "spot" or item["station_fill"]:
@@ -328,19 +329,18 @@ class Book:
 
     def log(self, air):
         rows, cards = [], []
-        for ch in self.station.channels:
-            entries = [s for s in air if s["channel"] == ch.id]
-            if not ch.enabled and not entries:
-                continue
+        names = {s["channel"]: s["channel"] for s in air}
+        for channel, name in (names | self.station.channels).items():
+            entries = [s for s in air if s["channel"] == channel]
             counts = Counter(s["category"] or s["kind"] for s in entries)
             words = sum(1 for s in entries if s["words"])
             body = paragraph("종류별 시작 횟수", " · ".join(
                 f"{CATEGORIES.get(key, key)} {count}회" for key, count in counts.items()) or "없음")
-            cards.append(card(ch.id, "기록", ch.name, f"전체 {len(entries)}건 · 완료한 발언 {words}건", body))
+            cards.append(card(channel, "기록", name, f"전체 {len(entries)}건 · 완료한 발언 {words}건", body))
         for s in air:
             rows.append([s["channel"], self.when(s["started_at"]), self.when(s["ends_at"]), s["category"] or s["kind"],
                          s["speaker_name"], s["status"], s["title"]])
-        self.section("air", "송출 기록", "시작 시각순 전체 기록은 날짜별 ZIP의 air.csv에 있습니다. 청취 승인이나 녹음은 포함하지 않습니다.",
+        self.section("air", "송출 기록", "실제 시작 순서에 따른 전체 기록은 날짜별 ZIP의 air.csv에 있습니다. 청취 승인이나 녹음은 포함하지 않습니다.",
                      cards, ("채널", "시작", "종료 또는 예정", "종류", "표시 이름", "송출 상태", "제목"), rows)
 
 

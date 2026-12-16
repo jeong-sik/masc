@@ -128,6 +128,15 @@ member and accepts every fixed value. Those object nodes carry no keyword other
 than their structure, `title` and `description`. A package without row actions
 keeps its declaration revision.
 
+`presentation.screen` declares the package's screen as `{"lane": "<lane id>"}`.
+The rows of that lane are its lines: `fields.line` is the line's place from 1,
+`fields.text` the line, and `fields.ink` one of `white`, `grey`, `cyan`,
+`yellow`, `green`, `red`, `magenta`, `blue`, or null for the default. The
+Dashboard draws it under the selected attached instance's controls, the way it
+draws a machine's screen, and reads it again while it is open. The lines and
+their order are the package's own: nothing is drawn for it. A package without
+a screen keeps its declaration revision.
+
 The Dashboard renders declared readings under the selected attached instance
 (Lanes → Add-ons), scoped to the exact owning instance, with up to five rows
 per lane and the total when there are more. The package description appears

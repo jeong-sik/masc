@@ -58,5 +58,6 @@ presentation = '''{
   ],
   "actions": [
     {"lane_id": "trpg/table", "label": "Next scene", "fixed": {"kind": "resolve"}, "from_row": {"round": ["round"]}}
-  ]
+  ],
+  "screen": {"lane": "trpg/screen"}
 }'''

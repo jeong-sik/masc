@@ -134,6 +134,10 @@ class OverStdio(unittest.TestCase):
         for name in EXPORTED:
             exported = next(tool for tool in listed if tool["name"] == name)
             self.assertEqual(exported["inputSchema"]["additionalProperties"], False, name)
+        # The package is a cartridge: it declares which lane is its screen, and publishes that lane.
+        presentation = json.loads(manifest["interface"]["presentation"])
+        self.assertEqual(presentation["screen"], {"lane": "trpg/screen"})
+        self.assertEqual({tool["name"] for tool in listed if tool["name"].startswith("trpg_")}, set(EXPORTED))
         effects = next(tool for tool in listed if tool["name"] == "lane_tool_effects")
         self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
         self.assertEqual(self.worker.call("lane_tool_effects", {})["structuredContent"],

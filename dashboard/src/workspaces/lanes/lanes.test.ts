@@ -286,6 +286,8 @@ function groupOf(id: string, members: readonly (readonly [string, 'IDLE' | 'BUSY
     members: members.map(([name, status]) => ({ name, status })),
     requiredIdentities: [],
     outJacks: [],
+    checks: [],
+    checkRuns: null,
   }
 }
 
@@ -816,6 +818,8 @@ function relayGroup(id: string, members: readonly (readonly [string, 'IDLE' | 'B
     requiredIdentities: [],
     members: members.map(([name, status]) => ({ name, status })),
     outJacks: [],
+    checks: [],
+    checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, runs: [] },
   }
 }
 
@@ -1779,6 +1783,8 @@ describe('WorkflowsTab DOM integration', () => {
               requiredIdentities: [],
               members: [{ name: 'k-rack', status: 'IDLE' }],
               outJacks: [],
+              checks: [],
+              checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, runs: [] },
             }],
             configuredKeeperNames: ['k-rack'],
           })

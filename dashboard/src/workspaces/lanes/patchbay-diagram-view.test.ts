@@ -24,6 +24,8 @@ const CREW: PatchbayGroup = {
   members: [{ name: 'k-2', status: 'IDLE' }],
   requiredIdentities: [],
   outJacks: [],
+  checks: [],
+  checkRuns: null,
 }
 
 /** A Keeper hands work to the crew, and the crew's rejections go back to the Keeper. */

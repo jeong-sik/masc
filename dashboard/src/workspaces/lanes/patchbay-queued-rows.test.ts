@@ -105,6 +105,8 @@ const CREW: PatchbayGroup = {
   members: [{ name: 'k-2', status: 'IDLE' }],
   requiredIdentities: [],
   outJacks: [],
+  checks: [],
+  checkRuns: null,
 }
 
 function snapshotOf(

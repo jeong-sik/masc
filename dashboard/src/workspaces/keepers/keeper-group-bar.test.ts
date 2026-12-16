@@ -199,6 +199,8 @@ describe('KeeperGroupBar', () => {
           members: [],
           requiredIdentities: [],
           outJacks: [],
+          checks: [],
+          checkRuns: null,
         },
       }))
 

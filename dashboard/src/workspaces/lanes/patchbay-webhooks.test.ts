@@ -152,6 +152,8 @@ function makeStubTransport(): PatchbayTransport {
         members: [],
         requiredIdentities: [],
         outJacks: [],
+        checks: [],
+        checkRuns: null,
       },
     })),
     deleteGroup: vi.fn(async () => ok({ kind: 'deleted' as const, id: 'g' })),

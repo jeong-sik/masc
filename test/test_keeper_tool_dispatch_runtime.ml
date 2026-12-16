@@ -7937,8 +7937,58 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         | Some operation -> operation | None -> fail "resolved original request not ready" in
       check bool "same operation and complete original input" true
         (Keeper_chat_operation.Operation_id.equal operation_id claimed.operation_id && claimed.input=Some canonical);
-      let admission = match Gate.load ~config ~meta ~operation_id ~session_dir |> require "admit current history" with
-        | Some value -> value | None -> fail "missing Gate admission" in
+      let load_admission () =
+        match Gate.load ~config ~meta ~operation_id ~session_dir with
+        | Ok (Some value) -> value
+        | Ok None -> fail "missing Gate admission"
+        | Error detail -> failf "admit current history: %s" detail
+      in
+      let admission =
+        match runtime_lane with
+        | None -> load_admission ()
+        | Some _ ->
+          let runtime_config = Filename.concat base_path "gate-retry-runtime.toml" in
+          Out_channel.with_open_text runtime_config (fun channel ->
+            Printf.fprintf channel {|
+[runtime]
+default = "primary.fixture"
+
+[runtime.assignments]
+%S = "frozen-direct-assignment"
+
+[runtime.lanes.frozen-direct-assignment]
+candidates = ["primary.fixture", "alternate.fixture", "final.fixture"]
+
+[providers.primary]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[providers.alternate]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:2"
+
+[providers.final]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:3"
+
+[models.fixture]
+api-name = "fixture"
+max-context = 200000
+
+[primary.fixture]
+is-default = true
+
+[alternate.fixture]
+
+[final.fixture]
+|} keeper_name);
+          let saved = Runtime.For_testing.snapshot () in
+          Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
+            (match Runtime.init_default ~config_path:runtime_config with
+             | Ok () -> ()
+             | Error detail -> failf "initialize Gate retry fixture: %s" detail);
+            load_admission ())
+      in
       (match runtime_lane, Gate.runtime_lane admission with
        | None, None -> ()
        | Some expected, Some actual ->

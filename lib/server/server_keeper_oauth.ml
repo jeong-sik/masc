@@ -9,18 +9,23 @@ module Settings = Env_config_runtime.Keeper_oauth
 open Result.Syntax
 
 (* Attach-time hops -- discovery, client registration, the code exchange --
-   are short JSON round trips of the same class as the Slack and Discord REST
-   calls and run under the shared request timeout those use. The MCP session
-   behind a catalog refresh runs under the keeper's no-progress threshold,
-   which {!Keeper_identity_tools.http_transports} owns. *)
-let rest_timeout_sec = Masc_http_client.default_request_timeout_sec
+   are short JSON round trips bounded by [keeper_oauth.request_timeout_sec]
+   and identified by [keeper_oauth.user_agent_product] from runtime.toml.
+   Read through thunks so workspace boot overrides apply. *)
+let rest_timeout_sec () = Settings.request_timeout_sec.read ()
+let oauth_user_agent () = Settings.user_agent_product.read () ^ "/" ^ Build_version.current
 
 let register_with ~clock ~registration_post ~oauth ~registration_url ~client_name ~redirect_uri =
   let module Registration = Keeper_oauth_registration in
   let post =
     match registration_post with
     | Some post -> post
-    | None -> Registration.http_post ~clock ~timeout_sec:rest_timeout_sec
+    | None ->
+      Registration.http_post
+        ~user_agent:(oauth_user_agent ())
+        ~clock
+        ~timeout_sec:(rest_timeout_sec ())
+        ()
   in
   let application_type =
     if Uri.of_string redirect_uri |> Uri.host |> Host_address.is_loopback_host_opt
@@ -1044,12 +1049,13 @@ let google_drive_quota_error_json ~keeper ~account ~reason =
 let default_google_drive_quota_fetch ~clock ~access_token =
   match
     Masc_http_client.get_response_sync ~clock
-      ~timeout_sec:rest_timeout_sec
+      ~timeout_sec:(rest_timeout_sec ())
       ~max_body_bytes:google_drive_about_max_body_bytes
       ~url:google_drive_about_url
       ~headers:
         [ "Authorization", "Bearer " ^ access_token
         ; "Accept", "application/json"
+        ; "User-Agent", oauth_user_agent ()
         ]
       ()
   with
@@ -1194,7 +1200,12 @@ let finish ~clock ~(config : Workspace.config) ~state ~code ~now =
          | Ok _ -> Error "this login was superseded by disconnect or a newer attempt; it is no longer admitted")
   in
   match Session.finish
-      ~post:(Keeper_oauth_flow.http_post ~clock ~timeout_sec:rest_timeout_sec)
+      ~post:
+        (Keeper_oauth_flow.http_post
+           ~user_agent:(oauth_user_agent ())
+           ~clock
+           ~timeout_sec:(rest_timeout_sec ())
+           ())
       ~pending ~state ~code ~now () with
   | Error error -> Error (Session.finish_error_to_string error)
   | Ok finished ->

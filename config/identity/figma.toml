@@ -17,8 +17,9 @@ renew_before_sec = 600
 # direct registration once admitted. External clients register themselves.
 # https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
 [oauth]
-# WARNING: NEVER change `oauth.client_name` to another client's name
-# (e.g. "Claude Code", "Codex") to bypass Figma's DCR allowlist.
+# WARNING: NEVER change `oauth.client_name` (or add another client's name via
+# `oauth.alternative_client_names`) to a third-party client's name (e.g.
+# "Claude Code", "Codex") to bypass Figma's DCR allowlist.
 # Spoofing third-party client identity violates provider policy and is strictly forbidden.
 client_name = "MASC"
 scope = "mcp:connect"

@@ -51,9 +51,15 @@ type t = {
 type get = url:string -> (int * string, string) result
 
 val http_get :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> timeout_sec:float -> get
+  ?user_agent:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  timeout_sec:float ->
+  unit ->
+  get
 (** The production [get]: one request bounded by [timeout_sec] on [clock].
-    The only way to read a metadata document outside a test. *)
+    When [user_agent] is supplied and non-blank, it overrides the default
+    [User-Agent] header from {!Masc_http_client}. The only way to read a
+    metadata document outside a test. *)
 
 (** Outcome of asking the MCP endpoint for its [WWW-Authenticate] header.
 
@@ -78,9 +84,14 @@ val ask_outcome_of_failure : Masc_http_client.failure -> ask_outcome
     (fall back to the computed well-known URL). *)
 
 val http_ask :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> timeout_sec:float -> ask
+  ?user_agent:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  timeout_sec:float ->
+  unit ->
+  ask
 (** The production [ask]: one unauthenticated request bounded by
-    [timeout_sec] on [clock]. *)
+    [timeout_sec] on [clock]. When [user_agent] is supplied and non-blank, it
+    overrides the default [User-Agent] header from {!Masc_http_client}. *)
 
 val discover :
   get:get -> ask:ask -> mcp_url:string -> unit -> (t, error) result

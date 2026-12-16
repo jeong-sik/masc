@@ -165,17 +165,25 @@ type catalog_authority =
 val default_client_name : string
 (** Default [clientInfo.name] used when a caller does not pass [?client_name]. *)
 
+val default_client_title : string
+(** Default [clientInfo.title] used when a caller does not pass [?client_title]. *)
+
 val connect :
   ?client_name:string ->
+  ?client_title:string ->
+  ?user_agent:string ->
   post:post -> url:string -> access_token:string -> unit -> (t, error) result
 (** Probe the stateless protocol with [server/discover], falling back to the
     older [initialize] handshake when the peer does not recognize the probe.
     A legacy session id, if the server minted one, is carried on later
     requests. Modern requests carry their version, client capabilities and
-    [clientInfo] in each request instead. *)
+    [clientInfo] in each request instead. When [user_agent] is supplied and
+    non-blank, every request sends it in the [User-Agent] header. *)
 
 val connect_authorized_by_transport :
   ?client_name:string ->
+  ?client_title:string ->
+  ?user_agent:string ->
   post:post -> url:string -> unit -> (t, error) result
 (** {!connect} for a [post] that writes the [Authorization] header itself,
     such as one that sends from the endpoint where the login lives. Requests
@@ -191,6 +199,8 @@ val session_id : t -> string option
 
 val discover_changes :
   ?client_name:string ->
+  ?client_title:string ->
+  ?user_agent:string ->
   post:post -> url:string -> access_token:string -> unit -> (t option, error) result
 (** The same stateless discovery probe as {!connect}. [Ok None] means the
     peer would need legacy initialization. No session is opened for it. *)

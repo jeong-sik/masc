@@ -48,8 +48,8 @@ registrations request only the `mcp` scope. AU hosting is unsupported.
 
 For an installation already reachable over public HTTPS, set the public
 origin in the workspace's `<base-path>/.masc/config/runtime.toml`. Edit
-existing tables in place. The `[keeper_oauth]` and `[mcp_client]` defaults
-below come from [`config/runtime.toml`](../config/runtime.toml). Always keep
+existing tables in place. The `[keeper_oauth]`, `[mcp_client]`, and
+`[official_clients]` defaults below come from [`config/runtime.toml`](../config/runtime.toml). Always keep
 client names truthful to your MASC installation; never set them to another
 product's name (such as `"Claude Code"` or `"Codex"`) to bypass a provider's
 allowlist.
@@ -62,6 +62,8 @@ http_base_url = "https://masc.example.org"
 registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600
+request_timeout_sec = 10.0
+user_agent_product = "masc"
 cimd_enabled = true
 cimd_name = "MASC"
 cimd_path = "/oauth/masc-client.json"
@@ -69,10 +71,18 @@ cimd_loopback = true
 
 [mcp_client]
 client_name = "MASC"
+client_title = "MASC"
+user_agent_product = "masc"
+
+[official_clients]
+client_name = "masc"
+client_title = "MASC"
 ```
 
-`[mcp_client].client_name` sets the `clientInfo.name` MASC sends on outbound
-MCP connections (`initialize` and stateless `_meta`). Restart the server after
+`[mcp_client]` sets `clientInfo.name`, `clientInfo.title`, and the HTTP
+`User-Agent` product token (`<product>/<version>`) sent on outbound MCP
+connections (`initialize`, stateless `_meta`, and HTTP headers). `[official_clients]`
+sets `clientInfo` for ACP and Codex app-server hosts. Restart the server after
 editing. With the example settings, a signed-out
 GET of `https://masc.example.org/oauth/masc-client.json` must return HTTP 200
 and JSON with that exact URL as `client_id`. Check the proxy for redirects or

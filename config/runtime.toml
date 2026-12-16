@@ -264,6 +264,16 @@ ssh_preflight_disk_free_min_kib = 1048576
 # no other setting. muse 1.4.25 has four built-in profiles: ":read-only",
 # ":ask-me", ":auto-review" and ":unrestricted". Read each time a host starts.
 muse_permission_profile = ":unrestricted"
+# Outbound clientInfo sent when MASC initializes official client hosts (ACP and
+# Codex app-server). Read from the workspace at startup.
+# WARNING: NEVER change `official_clients.client_name` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity violates
+# provider policy and is strictly forbidden.
+client_name = "masc"
+# WARNING: NEVER change `official_clients.client_title` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity violates
+# provider policy and is strictly forbidden.
+client_title = "MASC"
 
 [maintenance]
 # Days of dated JSONL day files kept under .masc, 1 or more. The startup
@@ -333,6 +343,15 @@ fd_poll_interval_sec = 1.0
 registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600
+# Seconds each Keeper OAuth HTTP request (discovery, dynamic registration,
+# token exchange, and refresh) may wait, in [1.0, 120.0].
+request_timeout_sec = 10.0
+# HTTP User-Agent product token sent on Keeper OAuth requests (combined with
+# MASC's build version as "<product>/<version>").
+# WARNING: NEVER change `keeper_oauth.user_agent_product` to another client's
+# name (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+user_agent_product = "masc"
 
 # Publish the public client document at transport.http_base_url + cimd_path
 # when the origin is public HTTPS. The provider must be able to GET this
@@ -345,13 +364,23 @@ cimd_name = "MASC"
 cimd_path = "/oauth/masc-client.json"
 cimd_loopback = true
 
-# Outbound MCP client identity sent in JSON-RPC initialize clientInfo and
-# stateless _meta. Read from the workspace at startup.
+# Outbound MCP client identity sent in JSON-RPC initialize clientInfo,
+# stateless _meta, and HTTP User-Agent. Read from the workspace at startup.
 [mcp_client]
 # WARNING: NEVER change `mcp_client.client_name` to another client's name
 # (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
 # violates provider policy and is strictly forbidden.
 client_name = "MASC"
+# WARNING: NEVER change `mcp_client.client_title` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+client_title = "MASC"
+# HTTP User-Agent product token sent on outbound MCP HTTP requests (combined
+# with MASC's build version as "<product>/<version>").
+# WARNING: NEVER change `mcp_client.user_agent_product` to another client's
+# name (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+user_agent_product = "masc"
 
 [transport]
 # Restart-scoped H2 listener resources. Both H2-only and Auto use these.

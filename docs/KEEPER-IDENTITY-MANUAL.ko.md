@@ -45,8 +45,8 @@ MASC에서 새로 등록하면 `mcp` 권한만 요청합니다. 호주 리전은
 
 외부에서 HTTPS로 접근할 수 있는 MASC라면 워크스페이스의
 `<base-path>/.masc/config/runtime.toml`에 공개 주소를 지정하세요.
-이미 있는 섹션은 그 자리에서 수정합니다. 아래 `[keeper_oauth]`와 `[mcp_client]`
-값은 제품에 포함된 [기본 설정](../config/runtime.toml)입니다. 각 클라이언트 이름은
+이미 있는 섹션은 그 자리에서 수정합니다. 아래 `[keeper_oauth]`, `[mcp_client]`,
+`[official_clients]` 값은 제품에 포함된 [기본 설정](../config/runtime.toml)입니다. 각 클라이언트 이름은
 항상 자신의 MASC 설치를 사실대로 나타내야 하며, 제공자의 허용 목록을 우회하려고
 `"Claude Code"`나 `"Codex"` 같은 타 클라이언트 이름으로 변경하지 마세요.
 
@@ -58,6 +58,8 @@ http_base_url = "https://masc.example.org"
 registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600
+request_timeout_sec = 10.0
+user_agent_product = "masc"
 cimd_enabled = true
 cimd_name = "MASC"
 cimd_path = "/oauth/masc-client.json"
@@ -65,10 +67,17 @@ cimd_loopback = true
 
 [mcp_client]
 client_name = "MASC"
+client_title = "MASC"
+user_agent_product = "masc"
+
+[official_clients]
+client_name = "masc"
+client_title = "MASC"
 ```
 
-`[mcp_client].client_name`은 MASC가 외부 원격 MCP 서버에 접속할 때
-(`initialize`의 `clientInfo` 및 stateless `_meta`) 보내는 클라이언트 이름입니다.
+`[mcp_client]`는 MASC가 외부 원격 MCP 서버에 접속할 때 보내는 `clientInfo.name`,
+`clientInfo.title`, HTTP `User-Agent` 제품 토큰(`<product>/<version>`)을 지정하고,
+`[official_clients]`는 ACP 및 Codex app-server 호스트의 `clientInfo`를 지정합니다.
 설정을 바꾼 뒤 서버를 재시작합니다. 위 예시라면 로그인하지 않은 상태로
 `https://masc.example.org/oauth/masc-client.json`을 열어 HTTP 200 응답과
 동일한 주소의 `client_id`가 담긴 JSON을 확인하세요. 프록시가 로그인 화면으로

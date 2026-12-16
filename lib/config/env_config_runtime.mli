@@ -21,11 +21,14 @@ module Keeper_oauth : sig
   val registration_name : string setting
   val callback_path : string setting
   val login_window_sec : int setting
+  val request_timeout_sec : float setting
+  val user_agent_product : string setting
   val cimd_enabled : bool setting
   val cimd_name : string setting
   val cimd_path : string setting
   val cimd_loopback : bool setting
   val validate_name : string -> (unit, string) result
+  val validate_user_agent_product : string -> (unit, string) result
   val validate_callback_path : string -> (unit, string) result
   val validate_cimd_path : string -> (unit, string) result
   (** Custom paths share the reserved OAuth directory. JSON files belong
@@ -42,7 +45,10 @@ module Mcp_client_config : sig
     }
 
   val client_name : string setting
+  val client_title : string setting
+  val user_agent_product : string setting
   val validate_name : string -> (unit, string) result
+  val validate_user_agent_product : string -> (unit, string) result
 end
 
 (** {1 Session} *)
@@ -448,6 +454,20 @@ module Official_clients : sig
       ([Runtime_muse_home.prepare]). Raises {!Env_config_core.Config_error}
       when the value is not a string, or when this build's runtime.toml has
       none. *)
+
+  val client_name_env : string
+  val client_name_toml_key : string
+
+  val client_name : unit -> string
+  (** [official_clients.client_name]: outbound [clientInfo.name] sent when
+      MASC initializes official client hosts (ACP and Codex app-server). *)
+
+  val client_title_env : string
+  val client_title_toml_key : string
+
+  val client_title : unit -> string
+  (** [official_clients.client_title]: outbound [clientInfo.title] sent when
+      MASC initializes Codex app-server hosts. *)
 end
 
 (** {1 Server memory log} *)

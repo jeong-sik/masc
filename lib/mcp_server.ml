@@ -127,14 +127,14 @@ let server_info =
     | `Assoc fields -> fields
     | _ -> []
   in
-  (* The description prose lives in config/mcp/resources.toml ([server]
-     table), decoded once at module init by [Mcp_surface_toml]; it is
-     client-facing in every initialize result. *)
+  (* The description and website URL live in config/mcp/resources.toml
+     ([server] table), decoded once at module init by [Mcp_surface_toml];
+     they are client-facing in every initialize result. *)
   `Assoc
     (identity
     @ [
       ("description", `String Mcp_surface_toml.server_description);
-      ("websiteUrl", `String "https://github.com/yousleepwhen/masc");
+      ("websiteUrl", `String Mcp_surface_toml.server_website_url);
       ("icons", `List (List.map icon_to_json server_icons));
     ])
 

@@ -728,8 +728,11 @@ let search_via_zai ~post ~url ~api_key ~query ~limit =
     | Mcp_client.Tool_not_in_catalog
     | Mcp_client.Before_tool_call _ -> zai_error_of_mcp error
   in
-  let client_name = Env_config_runtime.Mcp_client_config.client_name.read () in
-  match Mcp_client.connect ~client_name ~post ~url ~access_token:api_key () with
+  let module Cfg = Env_config_runtime.Mcp_client_config in
+  let client_name = Cfg.client_name.read () in
+  let client_title = Cfg.client_title.read () in
+  let user_agent = Cfg.user_agent_product.read () ^ "/" ^ Build_version.current in
+  match Mcp_client.connect ~client_name ~client_title ~user_agent ~post ~url ~access_token:api_key () with
   | Error error -> Error (zai_error_of_mcp error)
   | Ok session ->
       (match

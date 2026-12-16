@@ -93,10 +93,16 @@ type post =
   (int * string, string) result
 
 val http_post :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> timeout_sec:float -> post
+  ?user_agent:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  timeout_sec:float ->
+  unit ->
+  post
 (** The production transport: one request to the token endpoint, bounded by
-    [timeout_sec] on [clock]. The only way to reach a provider outside a
-    test; it cannot be built without a clock. *)
+    [timeout_sec] on [clock]. When [user_agent] is supplied and non-blank, it
+    sets [User-Agent] unless the caller already supplied one; otherwise
+    {!Masc_http_client}'s default [User-Agent] applies. The only way to reach a
+    provider outside a test; it cannot be built without a clock. *)
 
 val complete :
   post:post ->

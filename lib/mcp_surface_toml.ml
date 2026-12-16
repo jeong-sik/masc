@@ -80,20 +80,22 @@ let entries_of_value ~context ~element value =
 
 type surface =
   { server_description : string
+  ; server_website_url : string
   ; tool_help_name_suffix : string
   ; resources : resource_entry list
   ; resource_templates : template_entry list
   }
 
 let surface_of_pairs pairs =
-  let* server_description =
+  let* server_description, server_website_url =
     match List.assoc_opt "server" pairs with
     | None -> Error "missing the required table [server]"
     | Some value ->
       let* server = as_table_pairs ~context:"server" value in
       let* description = required_string ~context:"server" server "description" in
-      let* () = only_known_keys ~context:"server" [ "description" ] server in
-      Ok description
+      let* website_url = required_string ~context:"server" server "website_url" in
+      let* () = only_known_keys ~context:"server" [ "description"; "website_url" ] server in
+      Ok (description, website_url)
   in
   let* tool_help_name_suffix =
     match List.assoc_opt "tool_help" pairs with
@@ -143,13 +145,13 @@ let surface_of_pairs pairs =
       [ "server"; "tool_help"; "resources"; "resource_templates" ]
       pairs
   in
-  Ok { server_description; tool_help_name_suffix; resources; resource_templates }
+  Ok { server_description; server_website_url; tool_help_name_suffix; resources; resource_templates }
 ;;
 
 (** [load_resources ~contents] parses [contents] as [mcp/resources.toml].
     Accepted top-level keys, all required: [server] (a table of
-    [description]), [tool_help] (a table of [name_suffix]), [[resources]]
-    and [[resource_templates]]. Entry keys are exactly [uri] (or
+    [description] and [website_url]), [tool_help] (a table of [name_suffix]),
+    [[resources]] and [[resource_templates]]. Entry keys are exactly [uri] (or
     [uri_template]), [name], [title], [description], [mime_type]; all are
     required non-empty strings. Everything else is an [Error] naming the
     offending key. *)
@@ -275,6 +277,7 @@ let prompts =
 ;;
 
 let server_description = surface.server_description
+let server_website_url = surface.server_website_url
 let tool_help_name_suffix = surface.tool_help_name_suffix
 let resources = surface.resources
 let resource_templates = surface.resource_templates

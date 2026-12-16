@@ -68,7 +68,7 @@ module Channel : sig
       A nonpositive byte limit is rejected before using either flow.
       Response bounds and sampling behavior match [connect]. *)
 
-  val initialize : t -> client_version:string -> (unit, Error.t) result
+  val initialize : ?client_name:string -> t -> client_version:string -> (unit, Error.t) result
   val list_tools_full : t -> (Mcp_schema.Sdk_types.tool list, Error.t) result
   val call_tool_full :
     t -> name:string -> arguments:Yojson.Safe.t ->
@@ -97,9 +97,9 @@ val connect
   -> unit
   -> (t, Error.t) result
 
-val initialize : t -> client_version:string -> (unit, Error.t) result
-(** Send [initialize]. [client_version] is the version of the build that runs
-    this client; the server reads it in [clientInfo]. *)
+val initialize : ?client_name:string -> t -> client_version:string -> (unit, Error.t) result
+(** Send [initialize]. [client_name] (defaulting to ["agent-core-mcp-client"])
+    and [client_version] are sent in [clientInfo]. *)
 
 val request_stop : t -> unit
 (** Best-effort TERM through this connection's owned process handle. Does not

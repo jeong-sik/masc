@@ -235,11 +235,13 @@ let web_search_address_setting provider =
 
 module Keeper_oauth = Env_config_runtime.Keeper_oauth
 
-let oauth_setting ?range ?meaning (field : 'a Keeper_oauth.setting) value_kind display description =
+let oauth_setting ?range ?meaning
+    ?(consumers = [ "Server_keeper_oauth"; "Server_keeper_oauth_http" ])
+    (field : 'a Keeper_oauth.setting) value_kind display description =
   shipped_file_setting ?range ?meaning
     ~effective:(Reader (fun () -> display (field.read ())))
     ~env_name:field.store_name ~toml_key:field.toml_key ~value_kind
-    ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http" ]
+    ~consumers
     ~category:Transport description
 ;;
 
@@ -955,6 +957,14 @@ let all =
     oauth_setting ~range:(int_range ~min:1 ~max:(Int32.to_int Int32.max_int / 1000) ())
       Keeper_oauth.login_window_sec Integer display_int
       "Seconds a Keeper OAuth login can wait for consent"
+  ; oauth_setting ~range:(float_range ~min:1.0 ~max:120.0 ())
+      ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http"; "Keeper_identity_tools" ]
+      Keeper_oauth.request_timeout_sec Float display_file_float
+      "Seconds each Keeper OAuth HTTP request (discovery, registration, token exchange) may wait"
+  ; oauth_setting ~meaning:Keeper_oauth.validate_user_agent_product
+      ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http"; "Keeper_identity_tools" ]
+      Keeper_oauth.user_agent_product String Fun.id
+      "HTTP User-Agent product token sent on Keeper OAuth requests"
   ; oauth_setting Keeper_oauth.cimd_enabled Boolean display_bool
       "Publish and use the OAuth client metadata document on public HTTPS installations"
   ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.cimd_name String Fun.id
@@ -969,9 +979,33 @@ let all =
       ~env_name:Env_config_runtime.Mcp_client_config.client_name.store_name
       ~toml_key:Env_config_runtime.Mcp_client_config.client_name.toml_key
       ~value_kind:String
-      ~consumers:[ "Keeper_identity_tools"; "Tool_misc_web_search" ]
+      ~consumers:
+        [ "Keeper_identity_tools"
+        ; "Tool_misc_web_search"
+        ; "Lane_addon_worker_protocol"
+        ; "Keeper_media_reading_producer"
+        ]
       ~category:Transport
       "Client name sent in outbound MCP initialize clientInfo and stateless _meta"
+  ; shipped_file_setting
+      ~meaning:Env_config_runtime.Mcp_client_config.validate_name
+      ~effective:(Reader (fun () -> Env_config_runtime.Mcp_client_config.client_title.read ()))
+      ~env_name:Env_config_runtime.Mcp_client_config.client_title.store_name
+      ~toml_key:Env_config_runtime.Mcp_client_config.client_title.toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_identity_tools"; "Tool_misc_web_search" ]
+      ~category:Transport
+      "Display title sent in outbound MCP initialize clientInfo and stateless _meta"
+  ; shipped_file_setting
+      ~meaning:Env_config_runtime.Mcp_client_config.validate_user_agent_product
+      ~effective:
+        (Reader (fun () -> Env_config_runtime.Mcp_client_config.user_agent_product.read ()))
+      ~env_name:Env_config_runtime.Mcp_client_config.user_agent_product.store_name
+      ~toml_key:Env_config_runtime.Mcp_client_config.user_agent_product.toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_identity_tools"; "Tool_misc_web_search" ]
+      ~category:Transport
+      "HTTP User-Agent product token sent on outbound MCP HTTP requests"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
@@ -1586,6 +1620,24 @@ let all =
       ~consumers:[ "Runtime_muse_home.prepare" ]
       ~category:Sandbox
       "Permission profile a Muse Code host runs under, written into its own HOME's settings"
+  ; shipped_file_setting
+      ~meaning:Env_config_runtime.Keeper_oauth.validate_name
+      ~effective:(Reader Env_config_runtime.Official_clients.client_name)
+      ~env_name:Env_config_runtime.Official_clients.client_name_env
+      ~toml_key:Env_config_runtime.Official_clients.client_name_toml_key
+      ~value_kind:String
+      ~consumers:[ "Runtime_acp_client"; "Runtime_codex_app_server" ]
+      ~category:Transport
+      "Client name sent in initialize clientInfo to official client hosts (ACP and Codex)"
+  ; shipped_file_setting
+      ~meaning:Env_config_runtime.Keeper_oauth.validate_name
+      ~effective:(Reader Env_config_runtime.Official_clients.client_title)
+      ~env_name:Env_config_runtime.Official_clients.client_title_env
+      ~toml_key:Env_config_runtime.Official_clients.client_title_toml_key
+      ~value_kind:String
+      ~consumers:[ "Runtime_codex_app_server" ]
+      ~category:Transport
+      "Display title sent in initialize clientInfo to Codex app-server hosts"
   ; shipped_file_setting
       ~range:(float_range ~min:30. ())
       ~effective:

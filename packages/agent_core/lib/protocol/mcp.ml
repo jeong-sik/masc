@@ -75,8 +75,14 @@ module Channel = struct
           Sdk_client.on_sampling guarded_handler client in
       Ok client
 
-  let initialize t ~client_version =
-    match Sdk_client.initialize t ~client_name:"agent-core-mcp-client" ~client_version with
+  let default_client_name = "agent-core-mcp-client"
+
+  let initialize ?(client_name = default_client_name) t ~client_version =
+    let client_name =
+      let trimmed = String.trim client_name in
+      if String.equal trimmed "" then default_client_name else trimmed
+    in
+    match Sdk_client.initialize t ~client_name ~client_version with
     | Ok _ -> Ok ()
     | Error detail -> Error (Error.Mcp (InitializeFailed { detail }))
 
@@ -234,8 +240,8 @@ let mcp_tool_of_json = function
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 ;;
 
-let initialize t ~client_version =
-  Channel.initialize t.channel ~client_version
+let initialize ?client_name t ~client_version =
+  Channel.initialize ?client_name t.channel ~client_version
 ;;
 
 (** Fetch tools from MCP server and return them. *)

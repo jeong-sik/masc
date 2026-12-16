@@ -167,8 +167,18 @@ type post =
 (* The production transport: one registration request bounded by
    [timeout_sec] on [clock]. No default, for the same reason as the other
    OAuth hops: the shared client's default arm is unbounded. *)
-let http_post ~clock ~timeout_sec : post =
+let with_user_agent user_agent headers =
+  match user_agent with
+  | Some ua when String.trim ua <> "" ->
+    let has_ua =
+      List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "user-agent") headers
+    in
+    if has_ua then headers else ("User-Agent", String.trim ua) :: headers
+  | Some _ | None -> headers
+
+let http_post ?user_agent ~clock ~timeout_sec () : post =
   fun ~url ~headers ~body ->
+    let headers = with_user_agent user_agent headers in
     Masc_http_client.post_sync ~clock ~timeout_sec ~url ~headers ~body ()
 
 type application_type = Native | Web

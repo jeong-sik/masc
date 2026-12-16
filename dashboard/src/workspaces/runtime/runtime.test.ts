@@ -1923,6 +1923,42 @@ describe('workspaces/runtime', () => {
     expect(detached).toBe(true)
   })
 
+  it('asks before a restart of a declared worker and shows the request waiting', async () => {
+    const id = 'declared-worker'
+    let restartBody: unknown = null
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/restart' && init?.method === 'POST') {
+        restartBody = JSON.parse(String(init.body))
+        return jsonResponse({ instance_id: id, restart_request: { requested_at: 1, held_by: null } })
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: null, rows: [], coverage: [], instances: [{
+          instance_id: id, incarnation: id, addon_id: 'observer', run_id: 'observer',
+          title: 'Observer', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 0, action_schema: null,
+          runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
+          configuration: { id: 'observer', source_path: '/decl/observer.toml', revision: 'r1' },
+          restart_request: restartBody === null ? null : { requested_at: 1, held_by: 'image is not on the host' },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
+      (entry) => entry.textContent?.trim() === label,
+    )
+    await vi.waitFor(() => expect(button('다시 시작')).toBeDefined())
+    expect(container.querySelector('[data-testid="addon-restart-waiting"]')).toBeNull()
+    await act(() => button('다시 시작')!.click())
+    expect(container.querySelector('[data-testid="addon-restart-confirm"]')?.textContent).toContain('취소할 수 없습니다')
+    expect(restartBody).toBeNull()
+    await act(() => button('다시 시작 확인')!.click())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-restart-waiting"]')?.textContent)
+      .toContain('image is not on the host'))
+    expect(restartBody).toEqual({ instance_id: id })
+    expect(container.querySelector('[data-testid="addon-restart-confirm"]')).toBeNull()
+  })
+
   it('opens the Music Studio under the declaration that holds the live Music Lane', async () => {
     const id = 'music-worker'
     const navigate = vi.fn()

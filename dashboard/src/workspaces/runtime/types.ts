@@ -723,6 +723,10 @@ export interface LaneAddonInstanceRow {
   readonly incarnation: string
   readonly run_id: string
   readonly runtime_presence?: 'live' | 'retained'
+  /** A live worker's pending restart; parsed by `addon-restart.ts`. */
+  readonly restart_request?: unknown
+  /** A live worker the server is retiring; its phase can still read `failed`. */
+  readonly stopping?: boolean
   readonly phase: { readonly kind: string; readonly message?: string }
   readonly observation_seq: number
   readonly rows_count: number

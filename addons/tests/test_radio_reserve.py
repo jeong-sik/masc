@@ -809,6 +809,17 @@ sha256="{digest}"
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertIsNone(self.store.next_queued("main"))
 
+    async def test_reading_status_during_a_policy_change_keeps_the_prepared_intro(self):
+        await self.history()
+        await self.gap()
+        self.configure(min_seconds=self.track["seconds"] + 1)
+        self.assertEqual((await self.reserve_status())["too_short"], 1)
+        self.path.unlink()
+        self.assertIsNone(await self.reserve_status("host-b", "cinema"))
+        self.configure()
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+
     async def test_private_file_removal_retires_a_prepared_intro(self):
         await self.history()
         await self.gap()

@@ -179,11 +179,14 @@ class MusicReserve:
         self.prepared: dict[str, Pick] = {}
         self.retry = {}
 
-    def _configure(self):
+    def _read_policy(self) -> Policy | None:
         try:
-            plan = policy(self.home) if self.home else None
+            return policy(self.home) if self.home else None
         except (TypeError, ValueError, OSError, RecursionError):
-            plan = None
+            return None
+
+    def _configure(self):
+        plan = self._read_policy()
         if plan != self.plan:
             self.plan = plan
             self.prepared.clear()
@@ -277,29 +280,30 @@ class MusicReserve:
                                          file_ready=lambda *_: False)
         return {k for k, options in sources.items() if TrackSource.YOUTUBE in options}
 
-    def inventory(self, air, channel, now, day) -> Inventory:
+    def inventory(self, air, channel, now, day, minimum: int) -> Inventory:
         """Use the same reviewed takes, rotation and receiver checks as playout."""
         blocked = self._held(air, channel, now)
         reviewed = {}
         for song in _approved(air.store, channel, day):
             reviewed.setdefault(song.track_id, song)
         free = {k: song for k, song in reviewed.items() if k not in blocked}
-        long_enough = {k: song for k, song in free.items() if song.seconds >= self.plan.min_seconds}
+        long_enough = {k: song for k, song in free.items() if song.seconds >= minimum}
         playable = self._playable(air, long_enough)
         return Inventory({k: song for k, song in long_enough.items() if k in playable},
                          len(reviewed) - len(free), len(free) - len(long_enough),
                          len(long_enough) - len(playable))
 
     def status(self, air, ch, now):
-        self._configure()
-        if not self.plan or ch.id not in self.plan.channels or air.config.last_error:
+        # A status read must never withdraw an introduction or reset preparation retries.
+        plan = self._read_policy()
+        if not plan or ch.id not in plan.channels or air.config.last_error:
             return None
         st = air.config.station
         day, _ = st.broadcast_day(now)
-        return self.inventory(air, ch.id, now, day).counts(self.plan.min_seconds)
+        return self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds)
 
     def _choose(self, air, channel, now, day, deadline):
-        songs = self.inventory(air, channel, now, day).fitting(now, deadline)
+        songs = self.inventory(air, channel, now, day, self.plan.min_seconds).fitting(now, deadline)
         choices = list(songs)
         return songs[secrets.choice(choices)] if choices else None
 

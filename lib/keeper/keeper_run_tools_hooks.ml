@@ -1,7 +1,6 @@
 (* keeper_run_tools_hooks — hooks assembly for prepare_agent_setup.
    Extracted from keeper_run_tools.ml. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 open Keeper_agent_tool_surface
@@ -387,8 +386,12 @@ let assemble_hooks
       | [] -> None
       | blocks -> Some (String.concat "\n\n" blocks)
     in
+    let fork_history = Keeper_request_tool_access.fork_history () in
     let on_memory_capacity_refusal ~refusal =
-      match !host_memory with
+      if Keeper_context_overflow.is_size_refusal refusal
+         && Keeper_request_tool_access.omit_previous fork_history
+      then Ok Keeper_memory_delivery_reprojection.Reprojected
+      else match !host_memory with
       | None -> Ok Keeper_memory_delivery_reprojection.Unchanged
       | Some prepared -> Keeper_workspace_memory_host_recall.defer_for_capacity prepared ~refusal
     in
@@ -726,6 +729,11 @@ let assemble_hooks
                 let recall_permitted =
                   Keeper_meta_contract.effective_masc_tools_enabled meta
                 in
+                Keeper_request_tool_access.begin_request fork_history;
+                let dynamic_context_for_tools =
+                  Option.map (fun render access ->
+                    render (Keeper_request_tool_access.with_fork_history fork_history access))
+                    dynamic_context_for_tools in
                 let dynamic_context, emit_request_prompt_metrics =
                   prepare_request_dynamic_context
                     ~meta ~turn_kind ~system_prompt:turn_system.Keeper_turn_system.text ~user_message

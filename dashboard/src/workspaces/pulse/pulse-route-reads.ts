@@ -17,10 +17,20 @@ import { loadKeeperRoster } from '../keepers/keepers-api'
 import { loadPulseBundle } from './pulse-data'
 import { refreshTaskLoop } from './pulse-task-loop-reads'
 
+// A preloaded tab can mount before the navigation's import resolves. Its
+// effects then own all three reads, even when a fast error or empty answer
+// has already left the cache eligible for a retry.
+let mountedTabs = 0
+
+export function ownPulseTabReads(): () => void {
+  mountedTabs += 1
+  return () => { mountedTabs -= 1 }
+}
+
 export function preloadPulseTabReads(): void {
   // The session may have lost member access, without a new epoch, while the
   // module was on its way: the tab would then read nothing either.
-  if (!canAccessMemberWorkspace(authSession.peek())) return
+  if (mountedTabs > 0 || !canAccessMemberWorkspace(authSession.peek())) return
   void loadPulseBundle('route')
   void loadKeeperRoster('route')
   void refreshTaskLoop(timeWindow.peek(), 'route')

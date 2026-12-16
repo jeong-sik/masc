@@ -1,3 +1,5 @@
+import { act, render } from '@testing-library/react'
+import { h } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -88,5 +90,31 @@ describe('the navigation that opens Pulse', () => {
     await preloaded
     await settle()
     expect(operations).toEqual([])
+  })
+
+  it('leaves the reads to an already mounted Pulse tab, then preloads again after leaving', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const [{ default: Workspace }] = await Promise.all([
+      WORKSPACE_LOADERS.observability.load(),
+      preload('pulse', 'link_reached'),
+    ])
+    const view = render(h(Workspace, { subroute: 'pulse', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    try {
+      // A fast error is eligible for retry. A late navigation import must
+      // not repeat all the reads the mounted tab has just finished.
+      await act(async () => { await settle() })
+      expect(operations).toEqual(expect.arrayContaining(ONE_READ_OF_EACH_SOURCE))
+      const mounted = [...operations]
+      await act(async () => {
+        await preload('pulse')
+        await settle()
+      })
+      expect(operations).toEqual(mounted)
+    } finally {
+      view.unmount()
+    }
+    operations.length = 0
+    await preload('pulse')
+    await vi.waitFor(() => expect(operations).toEqual(expect.arrayContaining(ONE_READ_OF_EACH_SOURCE)))
   })
 })

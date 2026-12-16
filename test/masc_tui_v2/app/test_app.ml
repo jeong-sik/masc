@@ -95,18 +95,33 @@ let test_cli_info_flags () =
           Alcotest.fail ("expected Print_help for " ^ flag))
     [ "--help"; "-h" ]
 
-(* Every name but the server address and HOME answers with a decoy, so a
-   workspace taken from the environment would replace the current directory. *)
+(* A configured cwd beats any recorded default inherited by this test. *)
 let test_cli_workspace_ignores_the_environment () =
   let env = function
     | "HOME" | "MASC_HOST" | "MASC_HTTP_PORT" | "MASC_PORT" -> None
     | _ -> Some "/decoy/from-the-environment"
   in
-  match Cli_args.parse ~env ~cwd:"/tmp/tui-session" [] with
+  let cwd = Filename.temp_dir "tui-session-" "" |> Unix.realpath in
+  let state = Filename.concat cwd ".masc" in
+  let config = Filename.concat state "config" in
+  Unix.mkdir state 0o700;
+  Unix.mkdir config 0o700;
+  Fun.protect
+    ~finally:(fun () -> Unix.rmdir config; Unix.rmdir state; Unix.rmdir cwd)
+    (fun () ->
+       match Cli_args.parse ~env ~cwd [] with
+       | Cli_args.Run cfg ->
+         Alcotest.(check string) "the current workspace names the session" cwd cfg.base_path;
+         Alcotest.(check string) "workspace" (Filename.basename cwd) cfg.workspace
+       | Cli_args.Info _ | Cli_args.Parse_error _ ->
+         Alcotest.fail "expected valid Run config")
+
+let test_cli_named_workspace_root () =
+  let cwd = Unix.realpath (Filename.get_temp_dir_name ()) in
+  match Cli_args.parse ~env:empty_env ~cwd [ "--base-path"; "./.masc" ] with
   | Cli_args.Run cfg ->
-      Alcotest.(check string) "the current directory names the session"
-        "/tmp/tui-session" cfg.base_path;
-      Alcotest.(check string) "workspace" "tui-session" cfg.workspace
+      Alcotest.(check string) "workspace root above .masc" cwd cfg.base_path;
+      Alcotest.(check bool) "named workspace" true cfg.base_path_explicit
   | Cli_args.Info _ | Cli_args.Parse_error _ ->
       Alcotest.fail "expected valid Run config"
 
@@ -5852,6 +5867,8 @@ let () =
             `Quick test_cli_info_flags;
           Alcotest.test_case "flags, URLs, themes, languages" `Quick
             test_cli_flags_and_urls;
+          Alcotest.test_case "canonical named workspace"
+            `Quick test_cli_named_workspace_root;
           Alcotest.test_case "workspace is not read from the environment" `Quick
             test_cli_workspace_ignores_the_environment;
           Alcotest.test_case "invalid ports, themes, langs, URLs rejected"

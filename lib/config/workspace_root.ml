@@ -40,7 +40,8 @@ let absolute ~cwd path =
   else Option.map (fun cwd -> Filename.concat cwd path) cwd
 
 let expand_tilde raw =
-  if String.equal raw "~" || String.starts_with ~prefix:"~/" raw
+  let raw = if String.equal raw "~" then "~/" else raw in
+  if String.starts_with ~prefix:"~/" raw
   then Env_config_core.normalize_masc_base_path_input raw
   else raw
 

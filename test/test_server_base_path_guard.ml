@@ -89,6 +89,9 @@ let a_relative_named_value_without_a_cwd_is_unanchored () =
     (source_label (Workspace_root.resolve (observation ~flag:"/ws" ())));
   (match Sys.getenv_opt "HOME" with
    | Some home when String.trim home <> "" && not (Filename.is_relative (String.trim home)) ->
+     check string "a bare tilde names HOME"
+       (Env_config_core.normalize_masc_base_path_input (String.trim home))
+       (root_of (Workspace_root.resolve (observation ~cwd:"/unrelated/cwd" ~flag:"~" ())));
      let expected = Filename.concat (String.trim home) "ws-tilde-check" in
      check string "tilde flag expands against HOME instead of cwd"
        expected

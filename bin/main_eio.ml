@@ -143,23 +143,15 @@ let run_base_path =
 let publish_workspace_root (workspace : Workspace_root.t) =
   Workspace_root.adopt workspace
 
-(* voice-verify probes the workspace --base-path names, when one is named, and
-   runs without one otherwise, so it cannot take [base_path] below. The voice
-   loader finds runtime.toml through the environment, so a workspace set up
-   with `voice-local-setup --base-path` and never recorded as the default had
-   no way to be checked from that command: measured 2026-09-13 with only
-   HOME and PATH set, run inside that workspace, it answered "voice config
-   missing" while the section was there. Adopted the way the server boot
-   adopts it; the tool registry has already resolved once by the time a
-   subcommand runs, and the resolver reads again for the adopted workspace. *)
+(* voice-verify can run without a workspace. When one is available, its
+   runtime.toml must come from the same workspace as voice-local-setup. *)
 let requested_workspace_published =
-  Term.(
-    const (fun requested_base_path ->
-      Option.iter
-        (fun raw ->
-          Adopted_workspace.adopt (Env_config.normalize_masc_base_path_input raw))
-        requested_base_path)
-    $ run_base_path)
+  Term.(ret (const (fun requested ->
+    match Workspace_root.resolve_current ~flag:requested with
+    | Ok workspace -> publish_workspace_root workspace; `Ok ()
+    | Error (Workspace_root.No_workspace _) -> `Ok ()
+    | Error (Workspace_root.Unanchored _ as error) ->
+      `Error (false, Workspace_root.error_message error)) $ run_base_path))
 
 (* Every command that takes a workspace resolves it here, in Workspace_root's
    order, so `masc init` run inside a workspace finds it the way `masc start` does. *)

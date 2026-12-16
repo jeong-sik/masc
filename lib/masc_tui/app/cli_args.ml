@@ -248,12 +248,11 @@ let default_cwd () =
   | d -> d
   | exception Sys_error _ -> "."
 
-(* Without --base-path the TUI finds its workspace the way every masc command
-   does ({!Workspace_root}): [cwd] when it holds .masc/config, then the
-   recorded default. With neither, [cwd] names the session as it always has:
-   the TUI talks to a server by URL from a directory that is no workspace. *)
-let inferred_base_path cwd =
-  let observation = Workspace_root.observe ~flag:None () in
+(* The same resolver canonicalizes a named root and infers an unnamed one.
+   Without a workspace the TUI can still connect by URL, using cwd as its label. *)
+let selected_base_path ~env ~cwd requested =
+  let flag = Option.map (expand_tilde ~env) requested in
+  let observation = Workspace_root.observe ~flag () in
   match Workspace_root.resolve { observation with Workspace_root.cwd = Some cwd } with
   | Ok workspace -> workspace.Workspace_root.root
   | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) -> cwd
@@ -414,14 +413,11 @@ let parse ?(version = Build_version.current)
       match host_res, port_res with
       | Error msg, _ | Ok _, Error msg -> Parse_error msg
       | Ok host, Ok port ->
-          let raw_base =
-            match d.base_path with
-            | Some p -> p
-            | None ->
-                inferred_base_path
-                  (match cwd with Some c -> c | None -> default_cwd ())
+          let base_path =
+            selected_base_path ~env
+              ~cwd:(match cwd with Some c -> c | None -> default_cwd ())
+              d.base_path
           in
-          let base_path = expand_tilde ~env raw_base in
           let workspace =
             match d.workspace with
             | Some w -> w

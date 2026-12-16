@@ -394,7 +394,8 @@ let with_temp_dashboard_root ?identity ?stamp_mtime f =
     (fun () ->
       Option.iter (write_file identity_path) identity;
       Option.iter (fun mtime -> write_file stamp ""; Unix.utimes stamp mtime mtime) stamp_mtime;
-      with_env ["MASC_ASSETS_DIR", Filename.concat root "assets"; "MASC_BASE_PATH", ""] f)
+      Adopted_workspace.with_adopted None (fun () ->
+        with_env ["MASC_ASSETS_DIR", Filename.concat root "assets"] f))
     ~finally:(fun () ->
       List.iter (fun path -> if Sys.file_exists path then Sys.remove path) [identity_path; stamp];
       cleanup_temp_dashboard_root root)

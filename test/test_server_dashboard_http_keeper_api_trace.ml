@@ -845,7 +845,7 @@ let get_checkpoint_inventory state ~keeper_name =
 ;;
 
 let test_history_delete_preserves_session_files () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   let module Store = Keeper_checkpoint_store in
@@ -1088,7 +1088,7 @@ let test_checkpoint_inventory_preserves_partial_load_failures () =
    entry must not prevent the current checkpoint or another archive appearing
    in the dashboard's HTTP response. *)
 let test_checkpoint_inventory_isolates_overflowing_bundle () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   let module Store = Keeper_checkpoint_store in
@@ -1270,7 +1270,7 @@ let test_checkpoint_inventory_projects_missing_current () =
 ;;
 
 let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun env ->
@@ -1407,7 +1407,7 @@ type response_commit_fault = No_response_fault | Before_response_intent | After_
   | Before_response_resolution | After_response_resolution
 
 let test_input_response_http_accepts_only_original_wait ~commit_fault () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir -> Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -1613,7 +1613,7 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
 ;;
 
 let test_input_response_http_requires_explicit_exact_proof () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir -> Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -1780,7 +1780,7 @@ let test_input_wait_inventory_refuses_trace_drift () =
    cancelled for the apply; here it has no unit, so cancellation returns at
    once. *)
 let test_purge_keeps_every_message () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun _env ->
@@ -1947,7 +1947,7 @@ let test_clock_groups_accumulate_edges_per_turn () =
    [purge_current] the HTTP report's count has to be the core's, not a default
    (#32462). The cost is exactly the gap between the message counts. *)
 let test_purge_preview_reports_what_a_structural_break_drops () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun _env ->

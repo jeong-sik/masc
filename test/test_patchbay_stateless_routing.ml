@@ -660,6 +660,192 @@ exclude_actor = true
     [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
   | _ -> Alcotest.fail "only the designated sender with known restrictions is impossible"
 
+(* Compare the size check to all assignments of these unread files.
+   Any one of them can be idle in its own group, including a member
+   excluded from receiving. Confirmed members are busy in this fixture. *)
+let test_joint_assignments () =
+  let module C = Patchbay_capacity in
+  let groups = List.map slug ["builders"; "reviewers"; "editors"] in
+  let gid = slug "reviewers" in
+  let unread = ["a"; "b"; "c"] in
+  let choices values f = List.iter f values in
+  let rec subsets = function
+    | [] -> [[]]
+    | k :: tail ->
+        let rest = subsets tail in
+        rest @ List.map (List.cons k) rest in
+  let rec assignments = function
+    | [] -> [[]]
+    | k :: tail ->
+        let rest = assignments tail in
+        List.concat_map (fun g -> List.map (List.cons (k,g)) rest) groups in
+  let all = assignments unread in
+  let sources = None :: List.map (fun g -> Some (g,"a")) groups in
+  let same = FC.equal_slug in
+  choices sources @@ fun source ->
+  let initial = C.start ~source ~scan:(fun _ -> Patchbay_loop_laws.Roles.Listed)
+      ~read:(fun _ -> E.Gate_unread) ~unread in
+  choices (subsets groups) @@ fun wants ->
+  let path = List.fold_left (fun acc g -> C.require acc (S.Gate_group_has_idle g))
+      initial wants in
+  let feasible roster =
+    (match source with None -> true | Some (g,k) -> same g (List.assoc k roster))
+    && List.for_all (fun g -> List.exists (fun (_,v) -> same g v) roster) wants in
+  let suitable = List.filter feasible all in
+  Alcotest.(check bool) "direct receiver" (suitable <> []) (C.direct path);
+  choices (subsets unread) @@ fun possible ->
+  choices [0;1] @@ fun eligible ->
+  choices [1;2;3;4] @@ fun required ->
+  let admits roster =
+    let recipients = List.filter (fun (k,v) ->
+      same gid v && List.mem k possible) roster in
+    eligible + List.length recipients >= required in
+  let expected = List.exists admits suitable in
+  let actual = C.group path ~scan:Patchbay_loop_laws.Roles.Listed
+      ~gid ~required ~eligible ~possible in
+  if actual <> expected then
+    Alcotest.failf "source %s wants %s possible %s confirmed %d required %d expected %b"
+      (match source with None -> "-" | Some (g,_) -> FC.slug_to_string g)
+      (String.concat "," (List.map FC.slug_to_string wants))
+      (String.concat "," possible) eligible required expected
+
+(* A gate may force the very member whose known restriction forbids
+   a fallback. The same person can still be idle in another group. *)
+let test_idle_owner () =
+  let route ?(others=[]) ?(idle=false) ?(uncertain=false)
+      ?(excluding=false) ?(gate="reviewers") () =
+    let cables = List.map (fun (c : S.cable) ->
+      { c with exclude_actor=excluding;
+        gate=Some (S.Gate_group_has_idle (slug gate));
+        to_jack={c.to_jack with port=FC.In_group_route_owner} })
+      hand_over_patch.cables in
+    let state = if idle then E.Member_idle else E.Member_stopped in
+    E.step_trigger ~patches:[{hand_over_patch with cables}]
+      ~rosters:[roster "reviewers" ["rev-b",state]; roster "builders" []]
+      ~owner_of_subject:(fun ~subject_key:_ -> Some "rev-a")
+      ~operator_patch_only:(String.equal "rev-a")
+      ~owner_unread:(fun k -> uncertain && k="rev-a")
+      ~unread_members:("rev-a" :: others)
+      ~eval_gate:(fun ~assuming:_ _ -> if idle then E.Gate_opens else E.Gate_unread)
+      (submitted ~actor:(if excluding then "rev-a" else "worker") "ev-owner-idle") in
+  let pending = function
+    | [E.Withheld_gate_unread _] | [E.Withheld_delivery_unread _] -> ()
+    | _ -> Alcotest.fail "a different idle member or permission can still allow delivery" in
+  (match route () with
+   | [] -> ()
+   | _ -> Alcotest.fail "the only idle witness would have to be the restricted owner");
+  pending (route ~others:["rev-c"] ());
+  pending (route ~uncertain:true ());
+  pending (route ~idle:true ());
+  pending (route ~excluding:true ());
+  pending (route ~gate:"builders" ())
+
+(* Enumerate real memberships AND idle/busy states. A hidden owner
+   "a" is restricted. If it joins the target group its busy member
+   cannot substitute for it. It can witness idleness elsewhere. *)
+let test_gate_alternatives () =
+  let module C = Patchbay_capacity in
+  let target = slug "reviewers" and other = slug "builders" in
+  let groups = [target; other; slug "elsewhere"] in
+  let rec rosters = function
+    | [] -> [[]]
+    | k :: rest ->
+        let tails = rosters rest in
+        List.concat_map (fun g ->
+          List.concat_map (fun idle ->
+            List.map (List.cons (k,g,idle)) tails) [false;true]) groups in
+  let rec holds roster = function
+    | S.Gate_const b -> b
+    | S.Gate_all terms -> List.for_all (holds roster) terms
+    | S.Gate_not term -> not (holds roster term)
+    | S.Gate_group_has_idle gid ->
+        List.exists (fun (_,g,idle) -> FC.equal_slug g gid && idle) roster
+    | S.Gate_approval_clear -> true
+    | S.Gate_goal_phase_is _ -> Alcotest.fail "no Goal gate in fixture" in
+  let idle g = S.Gate_group_has_idle g in
+  let terms = [S.Gate_const true; S.Gate_const false; S.Gate_approval_clear;
+    idle target; idle other; S.Gate_not (idle target); S.Gate_not (idle other)] in
+  let pairs = List.concat_map (fun a -> List.concat_map (fun b ->
+    let both = S.Gate_all [a;b] in [both; S.Gate_not both]) terms) terms in
+  let read = function
+    | S.Gate_approval_clear -> E.Gate_opens
+    | S.Gate_group_has_idle _ -> E.Gate_unread
+    | S.Gate_const _ | S.Gate_goal_phase_is _ | S.Gate_not _ | S.Gate_all _ ->
+        Alcotest.fail "unexpected read" in
+  let scan = Patchbay_loop_laws.Roles.Listed in
+  let each values f = List.iter f values in
+  each [[]; ["a"]; ["a";"b"]] @@ fun unread ->
+  let cases = rosters unread in
+  let start = C.start ~source:None ~scan:(fun _ -> scan) ~read ~unread in
+  each pairs @@ fun first ->
+  each terms @@ fun second ->
+  let path = C.require (C.require start first) second in
+  let matching = List.filter (fun xs -> holds xs first && holds xs second) cases in
+  let check label expected actual =
+    if actual <> expected then
+      Alcotest.failf "%s, %s and %s on [%s], expected %b" label
+        (Patchbay_toml.gate_to_string first) (Patchbay_toml.gate_to_string second)
+        (String.concat "," unread) expected in
+  check "direct" (matching <> []) (C.direct path);
+  let member name xs =
+    List.exists (fun (k,g,_) -> k = name && FC.equal_slug g target) xs in
+  let possible = List.filter (fun k -> k <> "a") unread in
+  let group ?accept required = C.group ?accept path ~scan ~gid:target
+      ~eligible:1 ~required ~possible in
+  check "owner" (List.exists (fun xs -> not (member "a" xs)) matching)
+    (group ~accept:(fun forced -> forced <> Some "a") 1);
+  check "quorum" (List.exists (member "b") matching) (group 2)
+
+(* An unknown approval reading is a single fact for the entire pass.
+   A Goal can have one phase or be absent from the recovered listing. *)
+let test_gate_observations () =
+  let module C = Patchbay_capacity in
+  let start = C.start ~source:None ~scan:(fun _ -> Patchbay_loop_laws.Roles.Absent)
+      ~read:(fun _ -> E.Gate_unread) ~unread:[] in
+  let phase goal_id phase = S.Gate_goal_phase_is {goal_id; phase} in
+  let a = phase "goal-1" S.Goal_executing in
+  let b = phase "goal-1" S.Goal_completed in
+  let c = phase "goal-2" S.Goal_completed in
+  let values = [None; Some S.Goal_executing; Some S.Goal_completed] in
+  let rec holds clear first second = function
+    | S.Gate_const value -> value
+    | S.Gate_approval_clear -> clear
+    | S.Gate_goal_phase_is {goal_id; phase} ->
+        let selected = if goal_id = "goal-1" then first else second in
+        Option.fold ~none:false ~some:(S.equal_goal_phase phase) selected
+    | S.Gate_all parts -> List.for_all (holds clear first second) parts
+    | S.Gate_not part -> not (holds clear first second part)
+    | S.Gate_group_has_idle _ -> Alcotest.fail "no group test in fixture" in
+  let terms = List.concat_map (fun x -> [x; S.Gate_not x]) [S.Gate_approval_clear; a; b; c] in
+  let check left right =
+    let expected = List.exists (fun clear ->
+        List.exists (fun first -> List.exists (fun second ->
+          holds clear first second left && holds clear first second right) values) values)
+        [true;false] in
+    let actual = C.direct (C.require (C.require start left) right) in
+    if actual <> expected then
+      Alcotest.failf "%s and %s expected %b"
+        (Patchbay_toml.gate_to_string left) (Patchbay_toml.gate_to_string right) expected in
+  List.iter (fun x -> List.iter (fun y -> List.iter (fun z ->
+    let both = S.Gate_all [x;y] in
+    check both z;
+    check (S.Gate_not both) z) terms) terms) terms
+
+(* A known false observation in a nested formula cannot fork another
+   assignment. A feasibility callback must never see it as true. *)
+let test_joint_fixed_reading () =
+  let module J = Patchbay_loop_laws.Joint in
+  let name = "approval_clear" in
+  let same = J.Atom name in
+  let opposite t = J.Invert (J.Both (t,J.Fixed true)) in
+  let accepts (d : string J.claims) =
+    if List.mem name d.yes then
+      Alcotest.fail "a fixed negative observation was proposed again as positive";
+    List.mem name d.no in
+  let gate = J.Both (J.Invert same, opposite (opposite same)) in
+  Alcotest.(check bool) "no reading meets both requirements" false
+    (J.permits String.equal accepts gate)
+
 let test_unknown_utility_inputs () =
   let route ~actor ~branch ~outer =
     let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
@@ -839,6 +1025,11 @@ let () =
           Alcotest.test_case "the owner controls capacity" `Quick test_owner_capacity;
           Alcotest.test_case "one producer cannot join two groups" `Quick test_disjoint_groups;
           Alcotest.test_case "an unlisted group still respects a required owner" `Quick test_unlisted_owner;
+          Alcotest.test_case "shared declarations across groups" `Quick test_joint_assignments;
+          Alcotest.test_case "the gate can require a restricted owner" `Quick test_idle_owner;
+          Alcotest.test_case "idle alternatives match concrete assignments" `Quick test_gate_alternatives;
+          Alcotest.test_case "approval and phase readings agree across a path" `Quick test_gate_observations;
+          Alcotest.test_case "a fixed observation does not branch again" `Quick test_joint_fixed_reading;
           Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;

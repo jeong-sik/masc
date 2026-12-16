@@ -11,6 +11,8 @@ val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val firstn : int -> 'a1 list -> 'a1 list
@@ -259,4 +261,47 @@ module Declaration :
   val classify : 'a1 file -> (unit -> 'a1 option) -> 'a1 decision
 
   val absent : 'a1 decision -> bool
+ end
+
+module Joint :
+ sig
+  type 'g test =
+  | Fixed of bool
+  | Atom of 'g
+  | Invert of 'g test
+  | Both of 'g test * 'g test
+
+  type 'g claims = { yes : 'g list; no : 'g list }
+
+  val yes : 'a1 claims -> 'a1 list
+
+  val no : 'a1 claims -> 'a1 list
+
+  val empty : 'a1 claims
+
+  val add : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list
+
+  val require :
+    ('a1 -> 'a1 -> bool) -> 'a1 test -> bool -> 'a1 claims -> 'a1 claims
+
+  val separate : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool
+
+  val fits :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> int -> 'a1 option
+    -> int -> bool
+
+  val coherent : ('a1 -> 'a1 -> bool) -> 'a1 claims -> bool
+
+  val explore :
+    ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> 'a1 claims ->
+    (bool -> 'a1 claims -> bool) -> bool
+
+  val permits :
+    ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool
+
+  val essential :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> 'a1 -> 'a2 list ->
+    'a2 option
+
+  val deficit : ('a1 -> bool) -> int -> int -> 'a1 list -> int
  end

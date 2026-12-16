@@ -1300,3 +1300,318 @@ Proof.
 Qed.
 End Evidence.
 End Declaration.
+
+(** Necessary membership conditions along one path. The same missing
+    file may witness idleness and a seat in one group. A file cannot
+    witness idleness in two groups. We do not enumerate assignments. *)
+Module Joint.
+Section Groups.
+Context {G : Type}.
+Variable same : G -> G -> bool.
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+
+Inductive test :=
+| Fixed (value : bool)
+| Atom (key : G)
+| Invert (part : test)
+| Both (left right : test).
+Record claims := Claims { yes : list G; no : list G }.
+Definition empty := Claims [] [].
+Definition add (g : G) xs := if mem G same g xs then xs else g :: xs.
+
+(** A false conjunction alone does not require either operand to be
+    false. No obligations may be imposed merely by choosing one. *)
+Fixpoint require (t : test) (truth : bool) (prior : claims) : claims :=
+  match t with
+  | Fixed _ => prior
+  | Atom g => if truth then Claims (add g (yes prior)) (no prior)
+              else Claims (yes prior) (add g (no prior))
+  | Invert part => require part (negb truth) prior
+  | Both a b => if truth then require b true (require a true prior) else prior
+  end.
+
+Definition separate (target : option G) (g : G) :=
+  match target with None => true | Some k => negb (same g k) end.
+
+Definition fits (needs_file : G -> bool) (d : claims) (slots : nat)
+    (target : option G) (missing : nat) :=
+  let groups := filter needs_file (yes d) in
+  negb (existsb (fun g => mem G same g (no d)) (yes d)) &&
+  Nat.leb (length groups) slots &&
+  Nat.leb missing (slots - length (filter (separate target) groups)).
+
+Definition consistent (holds : G -> bool) d :=
+  (forall g, In g (yes d) -> holds g = true) /\
+  (forall g, In g (no d) -> holds g = false).
+
+(** Each atomic proposition has one value in this routing snapshot,
+    including approval state and assertions about a particular Goal. *)
+Inductive allows (holds : G -> bool) : test -> bool -> Prop :=
+| Fixed_ok : forall b, allows holds (Fixed b) b
+| Atom_ok : forall g, allows holds (Atom g) (holds g)
+| Invert_ok : forall t b, allows holds t b -> allows holds (Invert t) (negb b)
+| Both_ok : forall a b x y, allows holds a x -> allows holds b y ->
+    allows holds (Both a b) (x && y).
+
+
+Fixpoint value (holds : G -> bool) t :=
+  match t with
+  | Fixed b => b
+  | Atom g => holds g
+  | Invert x => negb (value holds x)
+  | Both x y => value holds x && value holds y
+  end.
+
+Theorem allows_iff holds part truth :
+  allows holds part truth <-> value holds part = truth.
+Proof.
+  split.
+  - intro Allowed. induction Allowed; simpl; congruence.
+  - intros <-. induction part; simpl; constructor; assumption.
+Qed.
+
+(** These are the two alternatives visited for a false conjunction.
+    Under a fixed reading they cover exactly the false cases, without
+    ever exploring the same concrete reading on both sides. *)
+Theorem disjoint_cases holds a b :
+  let left := allows holds a false in
+  let right := allows holds a true /\ allows holds b false in
+  (allows holds (Both a b) false <-> left \/ right) /\ ~ (left /\ right).
+Proof.
+  cbv zeta. rewrite !allows_iff. simpl.
+  destruct (value holds a), (value holds b); intuition discriminate.
+Qed.
+
+(** Different positive phase assertions can name the same Goal. *)
+Definition coherent (together : G -> G -> bool) (d : claims) :=
+  forallb (fun x => forallb (together x) (yes d)) (yes d).
+
+Theorem coherent_witness together holds d :
+  (forall x y, holds x = true -> holds y = true -> together x y = true) ->
+  consistent holds d -> coherent together d = true.
+Proof.
+  intros Compatible [Yes _]. unfold coherent.
+  apply forallb_forall. intros x X. apply forallb_forall. intros y Y.
+  apply Compatible; auto.
+Qed.
+
+Lemma add_in g x xs : In x (add g xs) -> g = x \/ In x xs.
+Proof. unfold add. destruct (mem G same g xs); simpl; auto. Qed.
+
+Theorem demand_sound holds t truth :
+  allows holds t truth ->
+  forall prior, consistent holds prior -> consistent holds (require t truth prior).
+Proof.
+  intros Allowed. induction Allowed as [b|g|t b H IH|a b x y A IH B JH];
+    intros prior S; simpl.
+  - exact S.
+  - destruct S as [Y N]. destruct (holds g) eqn:Value; split; simpl; auto;
+      intros k InK; apply add_in in InK; destruct InK as [<-|InK]; auto.
+  - rewrite negb_involutive. auto.
+  - destruct x, y; simpl; auto.
+Qed.
+
+Lemma add_unique g xs : NoDup xs -> NoDup (add g xs).
+Proof.
+  intros ND. unfold add. destruct (mem G same g xs) eqn:Found; [exact ND|].
+  constructor; [exact (mem_not_In G same exact g xs Found)|exact ND].
+Qed.
+
+Theorem demand_unique t truth prior :
+  NoDup (yes prior) -> NoDup (yes (require t truth prior)).
+Proof.
+  revert truth prior. induction t; intros truth prior ND; simpl;
+    try destruct truth; simpl; auto using add_unique.
+Qed.
+
+Theorem fits_iff needs d slots target missing :
+  fits needs d slots target missing = true <->
+  (forall g, In g (yes d) -> ~ In g (no d)) /\
+  length (filter needs (yes d)) <= slots /\
+  length (filter (separate target) (filter needs (yes d))) + missing <= slots.
+Proof.
+  assert (F : length (filter (separate target) (filter needs (yes d))) <=
+              length (filter needs (yes d))).
+  { induction (filter needs (yes d)) as [|g rest IH]; simpl; [lia|].
+    destruct (separate target g); simpl; lia. }
+  unfold fits. rewrite !andb_true_iff, negb_true_iff, !Nat.leb_le.
+  assert (Opposite :
+    existsb (fun g => mem G same g (no d)) (yes d) = false <->
+    forall g, In g (yes d) -> ~ In g (no d)).
+  { rewrite <- not_true_iff_false, existsb_exists. split.
+    - intros No g Y N. apply No. exists g. split; auto. apply (mem_In G same exact); auto.
+    - intros Disjoint [g [Y N]]. apply (Disjoint g Y). apply (mem_In G same exact); auto. }
+  rewrite Opposite. intuition lia.
+Qed.
+
+Lemma split_count {K : Type} (p : K -> bool) names :
+  length (filter p names) + length (filter (fun k => negb (p k)) names) =
+  length names.
+Proof.
+  induction names as [|k tail IH]; simpl; [reflexivity|].
+  destruct (p k); simpl; lia.
+Qed.
+
+(** Counterfactual check. Give each available declaration a real group
+    assignment. If it can meet every required idle condition and still
+    has the missing seats at the target, the check cannot reject it. *)
+Theorem assignment_fits {K : Type} (assigned : K -> G) names needs d target
+    missing holds :
+  NoDup (yes d) -> consistent holds d ->
+  (forall g, In g (yes d) -> needs g = true ->
+     exists k, In k names /\ assigned k = g) ->
+  missing <= length (filter (fun k => negb (separate target (assigned k))) names) ->
+  fits needs d (length names) target missing = true.
+Proof.
+  intros ND [Y N] Supplies Seats. apply fits_iff.
+  split; [intros g Yes No; specialize (Y g Yes); specialize (N g No); congruence|].
+  set (groups := filter needs (yes d)).
+  assert (All : forall g, In g groups -> exists k, In k names /\ assigned k = g).
+  { intros g H. unfold groups in H. apply filter_In in H. apply Supplies; tauto. }
+  assert (Unique : NoDup groups) by (apply NoDup_filter; exact ND).
+  split.
+  - rewrite <- (length_map assigned names). apply NoDup_incl_length; auto.
+    intros g H. apply in_map_iff. destruct (All g H) as [k [I E]]. exists k. auto.
+  - set (other := fun k => separate target (assigned k)).
+    assert (Count : length (filter (separate target) groups) <= length (filter other names)).
+    { rewrite <- (length_map assigned (filter other names)). apply NoDup_incl_length.
+      - apply NoDup_filter. exact Unique.
+      - intros g H. apply filter_In in H. destruct H as [I Needed].
+        destruct (All g I) as [k [InK E]]. apply in_map_iff. exists k. split; [exact E|].
+        apply filter_In. split; [exact InK|]. unfold other. rewrite E. exact Needed. }
+    rewrite <- (split_count other names). apply Nat.add_le_mono; [exact Count|exact Seats].
+Qed.
+
+(** Evaluate each operand once for a given assignment. Only a fresh
+    observation can split the search. A false left operand skips the
+    right one. If a later gate fails, resume at a fresh choice rather
+    than asking the same subtree for the opposite result. *)
+Section Alternatives.
+Variable accepts : claims -> bool.
+Fixpoint explore (part : test) (d : claims)
+    (finish : bool -> claims -> bool) : bool :=
+  match part with
+  | Fixed b => finish b d
+  | Atom g =>
+      if mem G same g (yes d) then finish true d
+      else if mem G same g (no d) then finish false d
+      else
+        let branch := fun answer =>
+          let next := require (Atom g) answer d in
+          if accepts next then finish answer next else false in
+        if branch false then true else branch true
+  | Invert t => explore t d (fun result more => finish (negb result) more)
+  | Both a b =>
+      explore a d (fun result more =>
+        if result then explore b more finish else finish false more)
+  end.
+
+Definition permits part :=
+  let initial := require part true empty in
+  if accepts initial then explore part initial (fun result _ => result) else false.
+
+Fixpoint settled (d : claims) (part : test) : Prop :=
+  match part with
+  | Fixed _ => True
+  | Atom g => In g (yes d) \/ In g (no d)
+  | Invert t => settled d t
+  | Both a b => settled d a /\ settled d b
+  end.
+
+Theorem settled_once holds part d :
+  consistent holds d -> settled d part ->
+  forall finish, explore part d finish = finish (value holds part) d.
+Proof.
+  intros [Y N]. induction part as [v|g|part IH|a IH b JH]; intros Known finish;
+    cbn [explore value].
+  - reflexivity.
+  - destruct (mem G same g (yes d)) eqn:E.
+    + apply (mem_In G same exact) in E. rewrite (Y g E). reflexivity.
+    + destruct Known as [Already|Absent].
+      * exfalso. exact (mem_not_In G same exact g _ E Already).
+      * rewrite (N g Absent), (proj2 (mem_In G same exact g _) Absent). reflexivity.
+  - rewrite IH by exact Known. reflexivity.
+  - destruct Known as [A B]. rewrite IH by exact A.
+    destruct (value holds a); [apply JH; exact B|reflexivity].
+Qed.
+
+Variable holds : G -> bool.
+Definition witnessed d := NoDup (yes d) /\ consistent holds d.
+Hypothesis successful : forall d, witnessed d -> accepts d = true.
+
+Lemma extends t truth d :
+  allows holds t truth -> witnessed d -> witnessed (require t truth d).
+Proof.
+  intros Allowed [Distinct Consistent]. split.
+  - apply demand_unique; assumption.
+  - eapply demand_sound; eauto.
+Qed.
+
+Theorem explore_keeps t truth :
+  allows holds t truth ->
+  forall d finish, witnessed d ->
+    (forall next, witnessed next -> finish truth next = true) ->
+    explore t d finish = true.
+Proof.
+  intro Allowed. apply allows_iff in Allowed. subst truth.
+  induction t as [v|g|t IH|a IH b JH]; intros d finish W Done;
+    cbn [explore value] in *.
+  - auto.
+  - destruct (mem G same g (yes d)) eqn:Y.
+    + apply (mem_In G same exact) in Y. rewrite (proj1 (proj2 W) g Y) in Done. auto.
+    + destruct (mem G same g (no d)) eqn:N.
+      * apply (mem_In G same exact) in N. rewrite (proj2 (proj2 W) g N) in Done. auto.
+      * pose proof (extends _ _ _ (Atom_ok holds g) W) as Next.
+        pose proof (successful _ Next) as Accepted. specialize (Done _ Next).
+        destruct (holds g); rewrite Accepted, Done; [|reflexivity].
+        destruct (accepts (require (Atom g) false d)); [destruct (finish false _)|]; reflexivity.
+  - apply IH; auto.
+  - apply IH; [exact W|]. intros next Seen.
+    destruct (value holds a); cbn [andb] in Done; auto.
+Qed.
+
+Theorem permits_keeps part :
+  allows holds part true -> permits part = true.
+Proof.
+  intro Allowed. unfold permits.
+  assert (Init : witnessed (require part true empty)).
+  { apply extends; [exact Allowed|]. split; [constructor|split; simpl; tauto]. }
+  rewrite successful by exact Init. eapply explore_keeps; eauto.
+Qed.
+End Alternatives.
+
+(** The only possible idle member of a group must belong to it in
+    every successful assignment, even for owner-directed delivery. *)
+Definition essential {K : Type} (needs : G -> bool) d gid (files : list K) :=
+  match files with
+  | [k] => if needs gid && mem G same gid (yes d) then Some k else None
+  | _ => None
+  end.
+
+Theorem forced_member {K : Type} (assigned : K -> G) files needs d gid k :
+  (forall g, In g (yes d) -> needs g = true ->
+     exists name, In name files /\ assigned name = g) ->
+  essential needs d gid files = Some k -> assigned k = gid.
+Proof.
+  intros Supplies Forced. destruct files as [|name [|next rest]]; try discriminate.
+  cbn [essential] in Forced.
+  destruct (needs gid && mem G same gid (yes d)) eqn:Why; [|discriminate].
+  apply andb_true_iff in Why as [Needed Positive].
+  apply (mem_In G same exact) in Positive.
+  destruct (Supplies gid Positive Needed) as [x [[<-|[]] Witness]].
+  congruence.
+Qed.
+
+End Groups.
+
+(** The remaining open seats have to come from the same pool of files
+    as the other groups' idle members. A member with unresolved access
+    but fixed membership is not part of that pool. *)
+Definition deficit {K : Type} (flexible : K -> bool) required confirmed (possible : list K) :=
+  required - confirmed - length (filter (fun k => negb (flexible k)) possible).
+
+Theorem deficit_iff {K : Type} (flexible : K -> bool) required confirmed possible rooms :
+  deficit flexible required confirmed possible <= rooms <->
+  required <= confirmed + length (filter (fun k => negb (flexible k)) possible) + rooms.
+Proof. unfold deficit. lia. Qed.
+End Joint.

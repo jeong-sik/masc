@@ -34,6 +34,14 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 (** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let filter f =
@@ -677,11 +685,11 @@ module Roles =
 
   (** val possible : 'a1 roster -> (unit -> bool) -> bool **)
 
-  let possible scan test =
+  let possible scan test0 =
     match scan with
     | Absent -> false
-    | Listed -> test ()
-    | Pending _ -> test ()
+    | Listed -> test0 ()
+    | Pending _ -> test0 ()
     | Unlisted -> true
 
   (** val reserve :
@@ -766,4 +774,128 @@ module Declaration =
   | Enqueue _ -> false
   | Absent -> true
   | Retry _ -> false
+ end
+
+module Joint =
+ struct
+  type 'g test =
+  | Fixed of bool
+  | Atom of 'g
+  | Invert of 'g test
+  | Both of 'g test * 'g test
+
+  type 'g claims = { yes : 'g list; no : 'g list }
+
+  (** val yes : 'a1 claims -> 'a1 list **)
+
+  let yes c =
+    c.yes
+
+  (** val no : 'a1 claims -> 'a1 list **)
+
+  let no c =
+    c.no
+
+  (** val empty : 'a1 claims **)
+
+  let empty =
+    { yes = []; no = [] }
+
+  (** val add : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list **)
+
+  let add same g xs =
+    if mem same g xs then xs else g :: xs
+
+  (** val require :
+      ('a1 -> 'a1 -> bool) -> 'a1 test -> bool -> 'a1 claims -> 'a1 claims **)
+
+  let require same =
+    let rec require0 t truth prior =
+      match t with
+      | Fixed _ -> prior
+      | Atom g ->
+        if truth
+        then { yes = (add same g prior.yes); no = prior.no }
+        else { yes = prior.yes; no = (add same g prior.no) }
+      | Invert part -> require0 part (negb truth) prior
+      | Both (a, b) ->
+        if truth then require0 b true (require0 a true prior) else prior
+    in require0
+
+  (** val separate : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool **)
+
+  let separate same target0 g =
+    match target0 with
+    | Some k -> negb (same g k)
+    | None -> true
+
+  (** val fits :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> int -> 'a1
+      option -> int -> bool **)
+
+  let fits same needs_file d slots target0 missing =
+    let groups = filter needs_file d.yes in
+    (&&)
+      ((&&) (negb (existsb (fun g -> mem same g d.no) d.yes))
+        ((<=) (Stdlib.List.length groups) slots))
+      ((<=) missing
+        ((fun a b -> if a <= b then 0 else a - b) slots
+          (Stdlib.List.length (filter (separate same target0) groups))))
+
+  (** val coherent : ('a1 -> 'a1 -> bool) -> 'a1 claims -> bool **)
+
+  let coherent together d =
+    forallb (fun x -> forallb (together x) d.yes) d.yes
+
+  (** val explore :
+      ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> 'a1 claims
+      -> (bool -> 'a1 claims -> bool) -> bool **)
+
+  let explore same accepts =
+    let rec explore0 part d finish =
+      match part with
+      | Fixed b -> finish b d
+      | Atom g ->
+        if mem same g d.yes
+        then finish true d
+        else if mem same g d.no
+             then finish false d
+             else let branch = fun answer ->
+                    let next = require same (Atom g) answer d in
+                    if accepts next then finish answer next else false
+                  in
+                  if branch false then true else branch true
+      | Invert t ->
+        explore0 t d (fun result more -> finish (negb result) more)
+      | Both (a, b) ->
+        explore0 a d (fun result more ->
+          if result then explore0 b more finish else finish false more)
+    in explore0
+
+  (** val permits :
+      ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool **)
+
+  let permits same accepts part =
+    let initial = require same part true empty in
+    if accepts initial
+    then explore same accepts part initial (fun result _ -> result)
+    else false
+
+  (** val essential :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> 'a1 -> 'a2 list
+      -> 'a2 option **)
+
+  let essential same needs d gid = function
+  | [] -> None
+  | k :: l ->
+    (match l with
+     | [] -> if (&&) (needs gid) (mem same gid d.yes) then Some k else None
+     | _ :: _ -> None)
+
+  (** val deficit : ('a1 -> bool) -> int -> int -> 'a1 list -> int **)
+
+  let deficit flexible required confirmed possible0 =
+    (fun a b -> if a <= b then 0 else a - b)
+      ((fun a b -> if a <= b then 0 else a - b) required confirmed)
+      (Stdlib.List.length (filter (fun k -> negb (flexible k)) possible0))
  end

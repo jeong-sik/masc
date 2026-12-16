@@ -483,4 +483,89 @@ Proof.
       C.Matches (fun _ => C.Gate_opens) = C.Check_source) by reflexivity.
   rewrite Pending. cbn [C.restrict]. rewrite Only, Known. reflexivity.
 Qed.
+
+Module J := L.Joint.
+
+(** A single declaration may supply an idle witness and the missing
+    seat in that group. Two different groups require two files even
+    when all but one of the receiving seats are already confirmed. *)
+Theorem idle_seat {G K : Type} (same : G -> G -> bool) (key : K -> K -> bool)
+    gate target candidate present :
+  same gate gate = true -> same gate target = false ->
+  let from := group_origin H.SK_Tasks H.FK_Task_submitted true true false in
+  let read := A.idle key false None A.Listed [candidate] in
+  let action := C.route from C.Matches (fun _ => read) in
+  let claims := J.require same (J.Atom gate) true J.empty in
+  let seats := J.deficit (fun _ => true) (S present) present [candidate] in
+  let check := fun gid files => C.restrict action
+    (fun _ => J.fits same (fun _ => true) claims files (Some gid) seats) in
+  check target 1 = C.Skip /\ check target 2 = C.Check_gate /\ check gate 1 = C.Check_gate.
+Proof.
+  intros Refl Other. cbv zeta.
+  assert (One : J.deficit (fun _ => true) (S present) present [candidate] = 1).
+  { change (S present - present - 0 = 1). lia. }
+  rewrite One. simpl. unfold J.fits, J.add. simpl. rewrite Refl, Other. auto.
+Qed.
+
+Theorem impossible_gate {G : Type} (same : G -> G -> bool) gate slots known
+    possible condition read needs target seats :
+  same gate gate = true ->
+  let from := group_origin H.SK_Tasks H.FK_Task_submitted true known possible in
+  let d := J.require same (J.Both (J.Atom gate) (J.Invert (J.Atom gate))) true J.empty in
+  let action := C.restrict (C.route from condition read)
+    (fun _ => J.fits same needs d slots target seats) in
+  action = C.Pass \/ action = C.Shut \/ action = C.Skip.
+Proof.
+  intro Refl. cbv zeta. apply C.reject_impossible.
+  unfold J.fits. simpl. unfold J.add. simpl. rewrite Refl. reflexivity.
+Qed.
+
+(** Composing a realised assignment with [Cable.restrict] cannot
+    silently drop this source. The other checks (filter, owner and
+    eligible recipient capacity) are taken as successful here. *)
+Theorem keep_assignment {G K B : Type} (same : G -> G -> bool)
+    (assign : K -> G) names needs part (holds : G -> bool) target seats
+    (together : G -> G -> bool) (accept : option K -> bool) known condition read (why : B) rule stop pre post :
+  (forall a b, same a b = true <-> a = b) ->
+  J.allows holds part true ->
+  (forall x y, holds x = true -> holds y = true -> together x y = true) ->
+  (forall g, holds g = true -> needs g = true ->
+     exists k, In k names /\ assign k = g) ->
+  seats <= length (filter (fun k => negb (J.separate same target (assign k))) names) ->
+  accept None = true ->
+  (forall g k, target = Some g -> In k names -> assign k = g -> accept (Some k) = true) ->
+  condition <> C.Filtered -> read tt <> C.Gate_shuts ->
+  (known = false \/ condition = C.Needs_links \/ read tt = C.Gate_unread) ->
+  let origin := group_origin H.SK_Tasks H.FK_Task_submitted true known true in
+  let check := fun d =>
+    J.coherent together d && J.fits same needs d (length names) target seats &&
+    match target with
+    | Some gid => accept (J.essential same needs d gid names)
+    | None => true
+    end in
+  let pending := C.restrict (C.route origin condition read)
+    (fun _ => J.permits same check part) in
+  P.run rule stop (pre ++ report why pending ++ post) <> P.Advance.
+Proof.
+  intros Exact Allowed Compatible Members Count Free Owner Filter Open Gap. cbv zeta.
+  rewrite C.keep_possible.
+  - apply retained; try assumption.
+    + destruct known; discriminate.
+    + destruct Gap as [->|Other]; [left; reflexivity|right; exact Other].
+  - eapply (J.permits_keeps same Exact _ holds); [|exact Allowed].
+    intros d [Unique Consistent].
+    assert (Has : forall g, In g (J.yes d) -> needs g = true ->
+                    exists k, In k names /\ assign k = g).
+    { intros g Required. apply Members. apply (proj1 Consistent g Required). }
+    apply andb_true_iff. split.
+    + apply andb_true_iff. split.
+      * eapply (J.coherent_witness together holds d); auto.
+      * eapply (J.assignment_fits same Exact assign names needs d target seats holds); auto.
+    + destruct target as [gid|]; [|reflexivity].
+      destruct (J.essential same needs d gid names) as [k|] eqn:Forced; [|exact Free].
+      apply (Owner gid k eq_refl).
+      * unfold J.essential in Forced. destruct names as [|v [|next rest]]; try discriminate.
+        destruct (needs gid && L.mem G same gid (J.yes d)); inversion Forced. left. reflexivity.
+      * exact (J.forced_member same Exact assign names needs d gid k Has Forced).
+Qed.
 End Listening.

@@ -37,6 +37,7 @@ type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
   | Receipt_unread
 
 module Cable = Patchbay_loop_laws.Cable
+module Capacity = Patchbay_capacity
 module Roles = Patchbay_loop_laws.Roles
 
 type gate_reading = Cable.gate =
@@ -532,16 +533,15 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
                 | Mod_utility _ | Mod_walk _) -> None
   in
-  let owner_target patch (cable : Patchbay_signal.cable) env gid assumed candidates seat =
+  let owner_target ~forced patch (cable : Patchbay_signal.cable) env gid assumed candidates seat =
     let must_be_member name =
       not (cable.exclude_actor && actor = Some name) &&
-      (match candidates.scan with
-       | Roles.Pending confirmed when List.mem name confirmed -> true
-       | Roles.Pending _ | Listed | Absent | Unlisted ->
-           match assumed with
-           | Some (source, sender) ->
-               Patchbay_first_class.equal_slug source gid && String.equal sender name
-           | None -> false)
+      (forced = Some name ||
+       match candidates.scan, assumed with
+       | Roles.Pending confirmed, _ when List.mem name confirmed -> true
+       | (Roles.Pending _ | Listed | Absent | Unlisted), Some (source, sender) ->
+           Patchbay_first_class.equal_slug source gid && String.equal sender name
+       | (Roles.Pending _ | Listed | Absent | Unlisted), None -> false)
     in
     Roles.owner
       (Option.map String.trim (owner_of_subject ~subject_key:env.Patchbay_signal.subject_key))
@@ -552,22 +552,25 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
       (fun k -> List.mem k candidates.hidden || List.mem k candidates.aliases)
       seat
   in
-  let seats assumed gid candidates required =
-    let reserved = Roles.reserve Patchbay_first_class.equal_slug gid assumed in
-    Roles.capacity String.equal reserved required (List.length candidates.eligible)
-      candidates.possible
+  let capacity source =
+    Capacity.start ~scan:group_scan ~read:(eval_gate ~assuming:source)
+      ~unread:unread_members ~source
   in
-  let possible_group ~assumed patch (cable : Patchbay_signal.cable) env gid candidates =
-    (* Even an unbounded roster cannot replace a restricted owner who
-       must be present for this group output to be heard. *)
-    let enough required =
-      Roles.possible candidates.scan (fun () -> seats assumed gid candidates required)
+  let ordinary = capacity None in
+  let possible_group path patch (cable : Patchbay_signal.cable) env gid candidates =
+    (* Never replace a restricted owner who is required to hear the
+       source or open a gate in this alternative. Another alternative
+       might still work, so check the owner inside the search. *)
+    let enough ?accept required =
+      Capacity.group ?accept path ~scan:candidates.scan ~gid ~required
+        ~eligible:(List.length candidates.eligible) ~possible:candidates.possible
     in
     match cable.to_jack.port with
     | In_group_route_owner ->
-        let seat = enough 1 in
-        Roles.viable owner_unread seat
-          (owner_target patch cable env gid assumed candidates seat)
+        enough 1 ~accept:(fun forced ->
+          let target = owner_target ~forced patch cable env gid
+              (Capacity.source path) candidates true in
+          Roles.viable owner_unread true target)
     | In_group_quorum required -> enough required
     | In_group_dispatch_one | In_group_broadcast -> enough 1
     | In_keeper_inbox | In_addon_refresh | In_addon_act _
@@ -607,34 +610,38 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
   (* For an undecided input, search only for a possible receiver. This
      shares the real filters, utility outputs, membership and owner
      choice. It issues no effect and never probes delivery history. *)
-  let rec could_receive ~assumed ~passed patch (cable : Patchbay_signal.cable) env =
+  let rec could_receive path ~passed patch (cable : Patchbay_signal.cable) env =
+    let path = match cable.gate with
+      | None -> path
+      | Some condition -> Capacity.require path condition in
     match cable.to_jack.target with
     | Patchbay_first_class.Mod_keeper name ->
-        Cable.direct (can_wake patch name)
+        Capacity.direct path && Cable.direct (can_wake patch name)
           (fun () -> owner_unread name) (fun () -> keeper_absent name)
     | Mod_group gid ->
-        possible_group ~assumed patch cable env gid (group_candidates patch cable gid)
+        possible_group path patch cable env gid (group_candidates patch cable gid)
     | Mod_utility utility ->
         not (List.exists (Patchbay_first_class.equal_slug utility) passed) &&
-        let reaches = could_leave ~assumed ~passed patch env utility in
+        let reaches path = could_leave path ~passed patch env utility in
         (match utility_spec patch utility with
          | Some (_, `Gate condition) ->
-             eval_gate ~assuming:assumed condition <> Gate_shuts
-             && reaches Patchbay_first_class.Out_utility_fire
+             eval_gate ~assuming:(Capacity.source path) condition <> Gate_shuts
+             && reaches (Capacity.require path condition) Patchbay_first_class.Out_utility_fire
          | Some (_, `Switch branches) ->
              List.exists (fun (branch, filter) ->
                Patchbay_signal.read_filter ~goal_links filter env <> Filter_stops
-               && reaches (Patchbay_first_class.Out_switch_branch branch)) branches
+               && reaches path (Patchbay_first_class.Out_switch_branch branch)) branches
          | Some (_, `Fusion_seat _) | None -> false)
-    | Mod_addon _ | Mod_fusion _ -> true
+    | Mod_addon _ | Mod_fusion _ -> Capacity.direct path
     | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_board _ | Mod_schedule _
     | Mod_tool _ | Mod_walk _ -> false
-  and could_leave ~assumed ~passed patch env utility port =
+  and could_leave path ~passed patch env utility port =
+    let assumed = Capacity.source path in
     List.exists (fun next ->
       match decision ~origin:Cable.Heard ~assumed next env with
       | Skip | Shut -> false
       | Pass | Check_source | Check_gate | Check_links ->
-          could_receive ~assumed ~passed:(utility :: passed) patch next env)
+          could_receive path ~passed:(utility :: passed) patch next env)
       (outgoing patch utility port)
   in
   let rec deliver_cable ~passed ~(patch : Patchbay_toml.patch_doc)
@@ -719,7 +726,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         in
         match scan with
         | Roles.Unlisted | Roles.Pending _ ->
-            if possible_group ~assumed:None patch cable env gid candidates
+            if possible_group ordinary patch cable env gid candidates
             then [retry Membership]
             else (match cable.to_jack.port with
               | In_group_quorum required -> [short required]
@@ -731,8 +738,9 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             match cable.to_jack.port with
             | Patchbay_first_class.In_group_dispatch_one -> hand_to_one ()
             | Patchbay_first_class.In_group_route_owner -> (
-                let seat = seats None gid candidates 1 in
-                match owner_target patch cable env gid None candidates seat with
+                let seat = Capacity.group ordinary ~scan ~gid ~required:1
+                    ~eligible:(List.length eligible) ~possible in
+                match owner_target ~forced:None patch cable env gid None candidates seat with
                 | Roles.Named owner -> [wake_for owner]
                 | Roles.Restricted owner -> [withheld_from owner]
                 | Roles.Unresolved -> [retry Membership]
@@ -856,7 +864,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                     pass_cable ~origin:Cable.Heard ~passed:(utility :: passed) ~patch next env)
                   (outgoing patch utility port)
               in
-              let possible = could_leave ~assumed:None ~passed patch env utility in
+              let possible path = could_leave path ~passed patch env utility in
               let passed_on =
                 Passed_on
                   {
@@ -882,7 +890,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                             envelope = env;
                           };
                       ]
-                  | Gate_unread when not (possible Patchbay_first_class.Out_utility_fire) -> []
+                  | Gate_unread when not (possible (Capacity.require ordinary condition)
+                                            Patchbay_first_class.Out_utility_fire) -> []
                   | Gate_unread ->
                       [
                         Withheld_gate_unread
@@ -923,7 +932,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                     if
                       List.exists (fun (branch, reading) ->
                         reading = Patchbay_signal.Filter_needs_goal_links
-                        && possible (Patchbay_first_class.Out_switch_branch branch))
+                        && possible ordinary (Patchbay_first_class.Out_switch_branch branch))
                         readings
                     then
                       [
@@ -987,7 +996,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     let ends = Patchbay_signal.ends_of_cable cable in
     let assumed = assumption origin cable in
     match Cable.restrict (decision ~origin ~assumed cable env)
-            (fun () -> could_receive ~assumed ~passed patch cable env) with
+            (fun () -> could_receive (capacity assumed) ~passed patch cable env) with
     | Skip -> []
     | Shut -> [Withheld_gate_shut {patch_id; cable_id; ends; envelope = env}]
     | Check_source ->

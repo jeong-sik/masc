@@ -285,8 +285,15 @@ val step_trigger :
     [Withheld_gate_unread] only on a path with a possible receiver. The
     same restriction applies to missing source and Goal readings. The
     engine follows the filters and gates of utility outputs in this
-    patch without looking up any delivery receipts. A cable into a
-    Gate's [in.trigger] delivers nothing itself. When [eval_gate] opens the
+    patch without looking up any delivery receipts. Required idle
+    groups on that path and missing receiving seats draw from the same
+    set of declarations. One file can meet both needs in its own group.
+    A negated conjunction allows separate alternatives. When the
+    designated owner is the only possible idle member, that alternative
+    must respect its access restriction. [eval_gate] can be asked again
+    about individual conditions and must give stable answers in a pass.
+    A cable into a Gate's [in.trigger] delivers nothing itself.
+    When [eval_gate] opens the
     Gate the cable answers [Passed_on], and the same event goes on through
     the cables that leave the Gate's [out.fire] in the same patch, each with
     its own filter and gate; a Gate that is shut or unread answers as a

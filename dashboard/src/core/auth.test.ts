@@ -845,12 +845,13 @@ describe('core/auth', () => {
   })
 
   it('hands the observer position beside the committed /whoami answer to the epoch it starts, once', async () => {
+    let workspaceId = 'default'
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') return jsonResponse({ user_id: 'usr-cursor', csrf_token: 'csrf-cursor' })
       if (url === '/api/v1/auth/whoami') {
-        return new Response(JSON.stringify({ principal: { kind: 'human', id: 'usr-cursor' }, role: 'admin' }), {
+        return new Response(JSON.stringify({ principal: { kind: 'human', id: 'usr-cursor' }, role: 'admin', workspace_id: workspaceId }), {
           headers: { 'Content-Type': 'application/json', 'x-masc-sse-instance-id': 'run-1.7', 'last-event-id': '41' },
         })
       }
@@ -866,5 +867,22 @@ describe('core/auth', () => {
     // Signing in again keeps the epoch, whose views read before this answer.
     expect(await bootstrapAuthSession({ fetchImpl })).toMatchObject({ kind: 'signed_in' })
     expect(consumeBootstrapObserverCursor(currentSessionEpoch())).toBeNull()
+
+    // The mounted app starts its stream inside the epoch notification.
+    const before = currentSessionEpoch()
+    const observed: unknown[] = []
+    const unsubscribe = sessionEpoch.subscribe((epoch) => {
+      if (epoch !== before) observed.push([authSession.peek(), consumeBootstrapObserverCursor(epoch)])
+    })
+    try {
+      workspaceId = 'ws-next'
+      await bootstrapAuthSession({ fetchImpl })
+      expect(observed).toEqual([
+        [expect.objectContaining({ workspaceId }), { instance: 'run-1.7', id: '41' }],
+      ])
+      expect(consumeBootstrapObserverCursor(currentSessionEpoch())).toBeNull()
+    } finally {
+      unsubscribe()
+    }
   })
 })

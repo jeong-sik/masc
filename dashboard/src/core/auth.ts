@@ -517,7 +517,9 @@ async function readBrowserSession(
     const prevWorkspaceId = activeWorkspaceId.peek()
     const serverWorkspaceId = nonEmptyString(whoBody.workspace_id) ?? nonEmptyString(sessionBody.workspace_id)
     const workspaceId = serverWorkspaceId ?? prevWorkspaceId
-    if (workspaceId !== prevWorkspaceId) {
+    // Bootstrap commits its workspace with the session and stream position.
+    // An earlier epoch notification would start a fresh stream without them.
+    if (!prefetched && workspaceId !== prevWorkspaceId) {
       batch(() => {
         activeWorkspaceId.value = workspaceId
         bumpSessionEpoch()
@@ -712,7 +714,6 @@ async function bootstrapAuthSessionInternal(
       return next
     }
     const authMethods = parseAuthMethods(health.auth_methods)
-    const prevWs = activeWorkspaceId.peek()
     handedOffToSessionReader = true
     const next = await readBrowserSession(
       fetchImpl,
@@ -730,12 +731,14 @@ async function bootstrapAuthSessionInternal(
         cancelWhoami: () => whoamiCancel?.abort(),
       },
     )
-    const workspaceBumpedBySelf = activeWorkspaceId.peek() !== prevWs
+    if (!isCurrent()) return authSession.peek()
     const whoamiAnswer = next.kind === 'signed_in' ? await whoamiPromise : undefined
     const observerCursor = whoamiAnswer ? readObserverCursor(whoamiAnswer.headers) : null
-    if (!isCurrent() && !workspaceBumpedBySelf) return authSession.peek()
+    if (!isCurrent()) return authSession.peek()
 
-    const shouldBumpEpoch = !workspaceBumpedBySelf && (
+    const workspace = next.kind === 'signed_in' && next.workspaceId !== activeWorkspaceId.peek()
+      ? next.workspaceId : null
+    const shouldBumpEpoch = workspace !== null || (
       next.kind === 'account_changed'
       || (prev.kind === 'signed_in' && next.kind === 'signed_out')
       || (next.kind === 'signed_in' && (
@@ -751,6 +754,7 @@ async function bootstrapAuthSessionInternal(
     )
 
     batch(() => {
+      if (workspace !== null) activeWorkspaceId.value = workspace
       if (shouldBumpEpoch) {
         bumpSessionEpoch()
       }
@@ -762,7 +766,7 @@ async function bootstrapAuthSessionInternal(
       // A signed-in session that keeps its epoch keeps views that read before
       // this answer, so it hands nothing over.
       bootstrapObserverCursorHandoff =
-        observerCursor !== null && (prev.kind !== 'signed_in' || shouldBumpEpoch || workspaceBumpedBySelf)
+        observerCursor !== null && (prev.kind !== 'signed_in' || shouldBumpEpoch)
           ? { epoch: currentSessionEpoch(), cursor: observerCursor }
           : null
       authSession.value = next

@@ -287,6 +287,47 @@ class DailyTests(NewsDeskCase):
         self.assertEqual(main[4], self.cfg.station.credits["relief-e"])
         self.assertEqual(main[16], "대체 진행자의 메모")
 
+    async def test_late_retiming_never_charges_an_hour_to_two_shows(self):
+        self.enable()
+        await self.prepare("먼저 진행한 회차")
+        await self.refresh()
+        self.clock.advance(7200)
+        self.station.write_text(self.schedule.replace("start_hour = 18", "start_hour = 19")
+                               .replace("end_hour = 20", "end_hour = 21").replace("Evening Talk", "New Show"))
+        self.cfg.reload_strict()
+        await self.prepare("변경된 회차", slot={**self.slot, "slot_start": self.slot["slot_start"] + 3600})
+        await self.refresh()
+        self.clock.advance(3600)
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock())
+        await self.refresh()
+        main = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual([(r[1], r[2], r[16]) for r in main],
+                         [("18:00", "20:00", "먼저 진행한 회차"), ("20:00", "21:00", "변경된 회차")])
+        self.assertEqual(main[1][-1], "19:00")
+        self.assertEqual(sum(float(r[4]) for r in self.csv("intervals") if r[0] == "main"), 3 * 3600)
+
+    async def test_closure_waits_for_earlier_speech_across_a_midnight_clock_correction(self):
+        self.enable()
+        earlier = await self.refresh()
+        self.clock.advance(earlier.end - self.clock() + 3)
+        thread = "c" * 64
+        q = self.start(thread_id=thread, text="먼저 한 질문")
+        ask = self.store.create_panel_ask(ask_segment_id=q, guest="guest-c", prompt="질문", now=self.clock())
+        self.finish(q)
+        self.clock.advance(-21)
+        reply = self.start(thread_id=thread, is_panel=True, speaker="guest-c", text="나중에 한 대답")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=reply, now=self.clock())
+        self.finish(reply)
+        self.clock.advance(3)
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 1)
+        self.clock.advance(125)
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][4], "먼저 한 질문")
+        self.assertEqual(self.csv("dialogue")[1][7], "나중에 한 대답")
+        self.assertEqual(self.csv("dialogue")[1][8], "")
+
     async def test_clock_adjustment_keeps_air_order(self):
         self.enable()
         self.finish(self.start(text="먼저 한 말"))

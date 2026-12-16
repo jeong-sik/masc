@@ -144,8 +144,11 @@ _AIR = """
            CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
                      AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
            c.artist, c.title song, t.source, t.url, s.track_id, p.category,
-           v.text intro, v.started_at intro_at,
-           a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter, q.text question,
+           CASE WHEN v.ends_at<=:cut THEN v.text END intro,
+           CASE WHEN v.ends_at<=:cut THEN v.started_at END intro_at,
+           a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter,
+           CASE WHEN q.ends_at<=:cut THEN q.text END question,
+           max(coalesce(q.ends_at, s.ends_at), coalesce(v.ends_at, s.ends_at), s.ends_at) AS complete_at,
            json_extract(r.copy_json, '$.panel_report') report,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
                 THEN json_extract(r.copy_json, '$.self_review.observation') END observation,
@@ -158,13 +161,13 @@ _AIR = """
       -- Earlier speech must be complete at the read. A corrected clock
       -- can put the following start before the end of the preceding line.
       LEFT JOIN segments v ON v.id=i.intro_segment_id AND v.channel=s.channel AND v.kind='voice'
-           AND v.status='finished' AND v.duration>0 AND v.ends_at>=v.started_at+v.duration AND v.ends_at<=:cut
+           AND v.status='finished' AND v.duration>0 AND v.ends_at>=v.started_at+v.duration
            AND (CASE WHEN v.start_seq>0 AND s.start_seq>0 THEN v.start_seq<s.start_seq
                      ELSE v.ends_at<=s.started_at END)
       LEFT JOIN station_plays p ON p.segment_id=s.id
       LEFT JOIN panel_asks a ON a.reply_segment_id=s.id AND a.channel=s.channel
       LEFT JOIN segments q ON q.id=a.ask_segment_id AND q.channel=s.channel AND q.kind='voice'
-           AND q.status='finished' AND q.duration>0 AND q.ends_at>=q.started_at+q.duration AND q.ends_at<=:cut
+           AND q.status='finished' AND q.duration>0 AND q.ends_at>=q.started_at+q.duration
            AND (CASE WHEN q.start_seq>0 AND s.start_seq>0 THEN q.start_seq<s.start_seq
                      ELSE q.ends_at<=s.started_at END)
       LEFT JOIN radio_scripts d ON d.voice_segment_id=s.id AND d.channel=s.channel
@@ -349,10 +352,16 @@ def _save_context(root, edition):
             # Keep the observed hours if a recurring show is moved or
             # dropped. Active and future shows still use the new timetable.
             finished = [p for p in prior.programmes if p["start"] <= prior.at and p["end"] <= edition.at]
-            programmes = [p for p in edition.programmes if p["end"] > edition.at or not any(
-                p["channel"] == old["channel"] and p["start"] < old["end"] and old["start"] < p["end"]
-                for old in finished
-            )]
+            programmes = []
+            for row in edition.programmes:
+                overlap = [old for old in finished if old["channel"] == row["channel"]
+                           and row["start"] < old["end"] and old.get("from", old["start"]) < row["end"]]
+                if not overlap:
+                    programmes.append(row)
+                elif row["end"] > edition.at:
+                    # Keep the booking and brief key at their planned hour,
+                    # but never charge time already credited to another show.
+                    programmes.append({**row, "from": max(old["end"] for old in overlap)})
             edition = replace(edition, programmes=finished + programmes)
     # These are the station's schedule and reference data only. Every
     # publication resolves mutable briefs and on-air words from SQLite.
@@ -389,7 +398,7 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
     _save(root, edition.day + ".html", page.html)
     if current:
         _save(root, "index.html", page.html)
-    if any(row["status"] == "playing" or row["ends_at"] > (observed or edition.at) for row in air):
+    if any(row["status"] == "playing" or row["complete_at"] > (observed or edition.at) for row in air):
         return None
     return signature
 

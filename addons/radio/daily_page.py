@@ -121,13 +121,16 @@ class Book:
             channel = row["channel"]
             panel = " · ".join(self.credit(p) for p in row["panel"])
             host = self.credit(row["host"]) or ("낭독" if row["format"] == "reading" else "진행 미정")
-            begin = self.when(row["start"], "%H:%M")
+            begin = self.when(row.get("from", row["start"]), "%H:%M")
+            planned = self.when(row["start"], "%H:%M")
             finish = "24:00" if row["end"] == self.edition.end else self.when(row["end"], "%H:%M")
             active = row["start"] <= at < row["end"]
             status = "준비 메모 있음" if note else "회차 메모 없음"
             phase = "현재 시간대" if active else "예정" if row["start"] > at else "지난 시간대"
             cards = current if active else upcoming if row["start"] > at else past
             body = paragraph("주제", row["topic"]) + paragraph("패널 후보", panel)
+            if planned != begin:
+                body += paragraph("편성 시각 변경", f"시간표의 시작은 {planned}입니다. 앞 방송이 끝난 {begin}부터 집계합니다.")
             body += ('<div class="grid"><article>' + paragraph("청취자", row["audience"])
                      + paragraph("목표", row["aim"]) + paragraph("콘셉트", row["concept"])
                      + '</article><article>' + paragraph("선곡", row["sound"])
@@ -157,11 +160,11 @@ class Book:
                               body, opened=active))
             rows.append([channel, begin, finish, row["title"], host, panel, row["topic"], row["audience"], row["aim"],
                          row["concept"], row["sound"], row["lens"], row["direction"], row["version"], author,
-                         prepared, note.get("body"), " ".join(references)])
+                         prepared, note.get("body"), " ".join(references), planned])
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
         self.section("programmes", "방송별 준비", "현재 시간대와 다음 순서부터 보입니다. 실제 출연은 대담과 송출 기록에서 확인하세요.",
                      current + upcoming + past, ("채널", "시작", "종료", "방송", "진행", "패널 후보", "주제", "청취자", "목표", "콘셉트",
-                             "음악", "관점", "진행 방향", "판본", "작성", "작성 시각", "제작 메모", "취재 자료"), rows)
+                             "음악", "관점", "진행 방향", "판본", "작성", "작성 시각", "제작 메모", "취재 자료", "편성 시작"), rows)
 
     def news(self, air):
         sections = {"politics": "정치", "world": "국제", "society": "사회", "culture": "문화",
@@ -283,7 +286,7 @@ class Book:
         periods = []
         timeline = sorted([*self.edition.carry, *air], key=lambda row: row["started_at"])
         for slot in self.edition.programmes:
-            channel, left = slot["channel"], slot["start"]
+            channel, left = slot["channel"], slot.get("from", slot["start"])
             right = min(slot["end"], self.edition.at)
             if left >= right or slot["format"] == "reading":
                 continue

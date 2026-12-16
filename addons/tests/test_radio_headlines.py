@@ -1,0 +1,159 @@
+"""A private press comparison uses the same active editions as the radio newsroom."""
+from datetime import datetime
+from email.utils import formatdate
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+from xml.sax.saxutils import escape
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_news_handoff import NewsDeskCase
+from news_wire import FEEDS, parse_feed, read_summary, refresh_news
+
+
+KHAN = "https://www.khan.co.kr/article/202612130820001"
+CAMPAIGN = "/?utm_source=khan_rss&utm_medium=rss&utm_campaign=kh_world"
+DONGA = "https://www.donga.com/news/Inter/article/all/20261213/135208587/1"
+PUBLISHED = "2026-12-13T08:20:00+09:00"
+STAMP = datetime.fromisoformat(PUBLISHED).timestamp()
+
+
+def feed(*items):
+    return ('<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>'
+            + "".join(items) + '</channel></rss>').encode()
+
+
+def entry(link, date, *, dc=False, title="Trade talks"):
+    field = "dc:date" if dc else "pubDate"
+    return (f"<item><link>{escape(link)}</link><title>{escape(title)}</title>"
+            f"<{field}>{date}</{field}><description>discard me</description></item>")
+
+
+class NewspaperTests(unittest.IsolatedAsyncioTestCase):
+    async def test_canonical_link_date_and_checked_preview(self):
+        raw = feed(entry(KHAN + CAMPAIGN, PUBLISHED, dc=True), entry(KHAN, PUBLISHED, dc=True))
+        lead, = parse_feed("khan-world", raw, STAMP)
+        self.assertEqual((lead["url"], lead["published_at"], lead["publisher"]), (KHAN, STAMP, "경향신문"))
+        self.assertNotIn("discard me", str(lead))
+        self.assertEqual(parse_feed("khan-world", raw, STAMP - 1), [])
+        self.assertEqual(parse_feed("khan-world", raw, STAMP + 86400), [])
+        self.assertEqual(parse_feed("khan-world", raw, STAMP - 1, include_inactive=True), [lead])
+
+        page = (f'<head><meta property="og:url" content="{KHAN}">'
+                '<meta property="og:title" content="Trade talks">'
+                '<meta property="og:description" content="Delegations met today."></head>').encode()
+        with patch("news_wire._publisher_bytes", return_value=page) as get:
+            self.assertEqual(await read_summary({"title": lead["title"], "source": lead}), "Delegations met today.")
+            get.assert_awaited_once_with(KHAN)
+            with self.assertRaises(ValueError):
+                await read_summary({"title": "Old headline", "source": lead})
+            with self.assertRaises(ValueError):
+                await read_summary({"title": lead["title"], "source": {**lead, "url": KHAN + CAMPAIGN}})
+            self.assertEqual(get.await_count, 2)
+
+    def test_reject_wrong_publisher_paths_campaign_or_missing_zone(self):
+        raw = feed(entry(KHAN + CAMPAIGN + "&ref=extra", PUBLISHED, dc=True),
+                   entry(KHAN + CAMPAIGN.replace("kh_world", "society_news"), PUBLISHED, dc=True),
+                   entry(KHAN, PUBLISHED[:-6], dc=True), entry(KHAN, formatdate(STAMP, usegmt=True)),
+                   entry(KHAN + "/other", PUBLISHED, dc=True), entry(DONGA, PUBLISHED, dc=True))
+        self.assertEqual(parse_feed("khan-world", raw, STAMP), [])
+        date = formatdate(STAMP, usegmt=True)
+        raw = feed(*(entry(url, date) for url in [DONGA, DONGA + "?more", KHAN,
+                   DONGA.replace("www.donga.com", "www.donga.com.example")]))
+        article, = parse_feed("donga-society", raw, STAMP)
+        self.assertEqual((article["url"], article["published_at"]), (DONGA, STAMP))
+
+    def test_separate_wire_sections_use_existing_credit_and_deadline(self):
+        url = "https://www.yna.co.kr/view/AKR20261213012300001"
+        raw = feed(entry(url, formatdate(STAMP, usegmt=True)))
+        for section in ("politics", "culture", "world", "society", "entertainment"):
+            key = "yonhap-" + section
+            story, = parse_feed(key, raw, STAMP)
+            self.assertEqual((story["publisher"], story["expires_at"], FEEDS[key].section),
+                             ("연합뉴스", STAMP + 86400, section))
+
+
+class HeadlinesTests(NewsDeskCase):
+    request = {"action": "headlines", "channel": "main"}
+
+    async def page(self, actor="news-ed", **kwargs):
+        reply = await self.call(actor, args={**self.request, **kwargs})
+        self.assertFalse(reply.get("isError"), reply)
+        return reply["structuredContent"]
+
+    async def test_section_keeps_each_publisher_and_withdraws_corrected_copy(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {
+            "main": ["khan-world", "donga-world", "yonhap-entertainment"]}}))
+        title = "Latest edition"
+
+        async def articles(key):
+            stamp = formatdate(self.clock() - 20, usegmt=True)
+            if key == "khan-world":
+                return feed(entry(KHAN + CAMPAIGN, PUBLISHED, dc=True))
+            if key == "donga-world":
+                return feed(entry(DONGA, stamp, title=title),
+                            entry(DONGA[:-1] + "2", formatdate(self.clock() - 200, usegmt=True)))
+            return feed(entry("https://www.yna.co.kr/view/AKR20261213012300001", stamp))
+
+        await refresh_news(self.air, self.root, articles)
+        page = await self.page("host-a")
+        self.assertEqual(set(page["sections"]), {"world", "entertainment"})
+        first, second = page["sections"]["world"]
+        self.assertEqual([row["source"]["url"] for row in (first, second)], [DONGA, KHAN])
+        self.assertTrue(first["untrusted_content"])
+        self.assertNotIn("body", first)
+        self.assertEqual((await self.page())["edition"], page["edition"])
+        self.assertFalse(self.store.queued_segments("main"))
+        title = "Correction"
+        await refresh_news(self.air, self.root, articles)
+        changed = await self.page()
+        replacement = changed["sections"]["world"][0]
+        self.assertEqual(replacement["title"], title)
+        self.assertNotEqual(replacement["id"], first["id"])
+        self.assertNotEqual(page["edition"], changed["edition"])
+        self.assertTrue((await self.call(args={
+            "action": "read_source", "item_id": first["id"], "channel": "main"}))["isError"])
+
+    async def test_membership_selection_and_expiry_before_sync(self):
+        self.cross_post()
+        page = await self.page()
+        self.assertEqual(list(page["sections"]), ["culture"])
+        self.assertEqual(page["sections"]["culture"][0]["id"], self.item)
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul"]}}')
+        self.assertEqual(list((await self.page())["sections"]), ["local"])
+        self.clock.advance(600)
+        self.assertFalse((await self.page())["sections"])
+
+    async def test_later_single_section_story_leaves_the_crosspost_for_the_other_section(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {
+            "main": ["khan-world", "khan-society"]}}))
+        newest = KHAN[:-1] + "2"
+
+        async def articles(key):
+            shared = entry(KHAN + FEEDS[key].rss_suffix, PUBLISHED, dc=True, title="Shared")
+            if key == "khan-world":
+                return feed(shared, entry(newest, "2026-12-13T08:23:00+09:00", dc=True, title="World"))
+            return feed(shared)
+
+        await refresh_news(self.air, self.root, articles)
+        sections = (await self.page())["sections"]
+        self.assertEqual([row["source"]["url"] for row in sections["world"]], [newest])
+        self.assertEqual([row["source"]["url"] for row in sections.get("society", [])], [KHAN])
+        self.assertEqual(sections["society"][0]["source"]["source_id"], "khan-society")
+
+    async def test_role_channel_and_read_only_boundary(self):
+        for role in ("guest-c", "host-b"):
+            self.assertTrue((await self.call(role, args=self.request))["isError"])
+        self.assertFalse((await self.page(channel="lounge"))["sections"])
+        for invalid in ({"status": "pending"}, {"air_now": True}, {"offset": 1}):
+            self.assertTrue((await self.call(args={**self.request, **invalid}))["isError"])
+        self.assertFalse((await self.call())["isError"])
+        marked, = (await self.page())["sections"]["local"]
+        self.assertEqual(marked["status"], "approved")
+        self.assertNotIn("verified_at", marked["source"])
+        self.feeds.write_text("{")
+        self.assertTrue((await self.call(args=self.request))["isError"])
+        self.feeds.unlink()
+        self.assertFalse((await self.page())["sections"])

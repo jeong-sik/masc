@@ -229,6 +229,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     calendar.add_argument("--channel", required=True)
     calendar.add_argument("--month", required=True, help="YYYY-MM from editorial")
+    headlines = sub.add_parser("news-headlines", help="Compare current press leads by section and publisher")
+    headlines.add_argument("--channel", required=True)
     leads = sub.add_parser("news-leads", help="Show sourced stories, earliest deadline first")
     leads.add_argument("--channel", required=True)
     leads.add_argument("--status", choices=("pending", "approved"), default="pending")
@@ -440,6 +442,11 @@ def main():
                 "channel": {k: current[k] for k in ("id", "enabled", "active_host", "station_calendar", "news")
                             if k in current},
             }
+        elif args.cmd == "news-headlines":
+            channel = _slug(args.channel, "channel")
+            out = client.invoke("radio_newsroom", {"action": "headlines", "channel": channel})
+            if out.get("channel") != channel:
+                raise RadioCtlError("Newsroom returned a different channel")
         elif args.cmd in ("calendar", "news-leads"):
             channel = _slug(args.channel, "channel")
             selection = ({"action": "calendar", "month": args.month} if args.cmd == "calendar"

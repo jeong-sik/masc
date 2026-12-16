@@ -4562,6 +4562,24 @@ class RadioStore:
         ]
         return sorted(leads, key=lambda lead: (lead["source"]["expires_at"], lead["id"]))
 
+    def latest_by_feed(self, channel: str, now: float, selected) -> list[dict]:
+        """One current lead per selected feed, newest first. A cross-post has one credit."""
+        # Resolve each older cross-post against feeds that still need a
+        # headline. Its usual feed may already have a newer story.
+        remaining = list(selected)
+        leads = []
+        for row in self._active_leads(channel, now, remaining):
+            if len(row["url"]) > 240:
+                continue
+            remaining.remove(row["source_id"])
+            leads.append({
+                "id": row["id"], "title": row["title"], "status": row["status"], "untrusted_content": True,
+                "source": {k: row[k] for k in ("source_id", "publisher", "url", "published_at", "expires_at")},
+            })
+            if not remaining:
+                break
+        return leads
+
     def _active_leads(self, channel, now, selected):
         if selected is not None and not selected:
             return

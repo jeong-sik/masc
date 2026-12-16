@@ -1443,7 +1443,20 @@ bpm = 76
 |---|---|---|
 | `seoul` | [내 손안에 서울](https://mediahub.seoul.go.kr/staticpage/rss.do) | 24시간 |
 | `seoul-culture` | 내 손안에 서울 문화 | 72시간 |
-| `yonhap-politics` | [연합뉴스 정치](https://www.yna.co.kr/rss/index) | 24시간 |
+| `yonhap-politics`, `yonhap-world`, `yonhap-society`, `yonhap-culture`, `yonhap-entertainment` | [연합뉴스](https://www.yna.co.kr/rss/index) | 24시간 |
+| `khan-politics`, `khan-world`, `khan-society`, `khan-culture` | [경향신문](https://www.khan.co.kr/help/help_rss.html) | 24시간 |
+| `donga-politics`, `donga-world`, `donga-society`, `donga-culture` | [동아일보](https://rss.donga.com/) | 24시간 |
+
+현재 진행자와 제작진, 운영자는 `radio_newsroom(action="headlines", channel="main")` 또는
+`"${radio[@]}" news-headlines --channel main`으로 정치·국제·사회·문화·연예·지역 기사를
+비공개로 비교할 수 있습니다. 분야별로 각 피드의 유효한 최신 기사 한 건씩을 보여 줍니다.
+여러 분야에 실린 같은 기사는 한 번만 표시하고 빈 분야는 생략합니다. 목록이 바뀌면
+`edition`도 바뀝니다. 수집 장애 중에는 기존 기사가 만료 전까지 남으므로
+`channel.news.refresh`에서 수집 시점을 확인하세요. 전체 목록은 `news-leads`로 읽습니다.
+
+각 기사가 같은 사건을 다루는지 먼저 확인하고 당사자의 원래 발언과 정정 보도를 대조하세요.
+제목과 미리보기는 내부 취재 자료입니다. 직접 확인한 사실과 해석을 구분해 해당 방송일의
+준비 메모에 남기세요. 조회만으로 추천하거나 편성하거나 방송하지 않습니다.
 
 - 피드마다 그 언론사의 기사 주소만 받고, 출처 확인도 그 기사 페이지에서만 합니다.
 - 피드 글은 방송에 나가지 않습니다. 진행자가 출처를 읽고 자기 말로 씁니다.

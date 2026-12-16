@@ -242,7 +242,7 @@ let test_each_ending_is_one_sentence () =
 ;;
 
 let pending ~base_path keeper =
-  match Keeper_registry_event_queue.pending_selections_result ~base_path keeper with
+  match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:keeper with
   | Ok selections ->
     List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source) selections
   | Error detail -> fail detail

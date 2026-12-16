@@ -422,9 +422,9 @@ let test_every_kind_of_queue_entry () =
          entries)
   in
   let distinct project = List.length (List.sort_uniq String.compare (List.map project pairs)) in
-  check int "kinds of queue entry here" 17 (distinct fst);
-  check int "line types for them" 17 (distinct snd);
-  check int "one line type for each" 17 (List.length pairs)
+  check int "kinds of queue entry here" 18 (distinct fst);
+  check int "line types for them" 18 (distinct snd);
+  check int "one line type for each" 18 (List.length pairs)
 ;;
 
 let test_a_turn_names_what_woke_it =

@@ -98,7 +98,7 @@ function Overview({ report }: { report: ForkSnapshot }) {
     <div><span>실행 대기</span><strong>${wait}</strong>
       ${oldest !== null && html`<small>최장 ${elapsed(report.sampled_at - oldest)}</small>`}
     </div>
-    <div><span>부모 큐 대기</span><strong>${q.awaiting_handoff}</strong></div>
+    <div><span>결과 인계 대기</span><strong>${q.awaiting_handoff}</strong></div>
     <div data-alert=${q.held_destinations > 0}><span>대화 보류</span><strong>${q.held_destinations}</strong></div>
   </div>`
 }

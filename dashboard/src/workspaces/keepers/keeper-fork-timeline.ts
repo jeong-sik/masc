@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import type { ForkSnapshot, KeeperFork } from './keeper-forks-api'
+import { isChannelReply, type ForkSnapshot, type KeeperFork } from './keeper-forks-api'
 
 const wallTime = new Intl.DateTimeFormat('ko-KR', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -19,7 +19,7 @@ export function elapsed(seconds: number | null): string {
   return `${Math.floor(seconds / 3600)}시간 ${Math.floor(seconds / 60 % 60)}분`
 }
 
-export const kindName = { thought: '개인 작업', panel: '방송 패널' } satisfies Record<KeeperFork['kind'], string>
+export const kindName = { thought: '개인 작업', panel: '방송 패널', slack: 'Slack 스레드', discord: 'Discord 채널' } satisfies Record<KeeperFork['kind'], string>
 const phaseName = {
   awaiting_snapshot: '초대 확인 중', waiting: '대기', running: '실행 중', stopping: '중지 중',
   dispatching: '전송 중', ready: '부모 큐 대기', joined: '부모 큐 도착',
@@ -35,6 +35,10 @@ export function stateOf(row: KeeperFork): { label: string; tone: string } {
   if (row.held) return { label: '확인 필요', tone: 'warn' }
   if (row.result === 'failed' || row.result === 'cancelled') return { label: resultName[row.result], tone: 'warn' }
   if (row.result === 'uncertain') return { label: '결과 미확인', tone: 'warn' }
+  if (isChannelReply(row)) {
+    if (row.phase === 'ready') return { label: '대화 기록 대기', tone: 'info' }
+    if (row.phase === 'joined') return { label: '대화 기록 반영', tone: 'ok' }
+  }
   if (row.latest_opening) return { label: `턴 #${row.latest_opening.turn}`, tone: 'ok' }
   return { label: phaseName[row.phase], tone: row.phase === 'joined' ? 'brass' : 'info' }
 }
@@ -110,13 +114,17 @@ export function ForkTimeline({ report, selected, select }: {
     <div className="kf-legend">
       <span data-stage="wait">대기</span><span data-stage="run">슬롯 점유</span>
       ${report.rows.some(r => r.claim_count > 1) && html`<span data-stage="retry">재시도 구간</span>`}
-      <span data-stage="handoff">인계</span><span data-stage="turn">턴 입력</span>
+      <span data-stage="handoff">인계</span>
+      ${report.rows.some(r => !isChannelReply(r)) && html`<span data-stage="turn">턴 입력</span>`}
     </div>
   </div>`
 }
 
 export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnapshot }) {
-  const work = row.result === null ? phaseName[row.phase] : resultName[row.result]
+  const channel = isChannelReply(row)
+  const work = row.result === null ? phaseName[row.phase]
+    : channel && row.result === 'applied' ? '전송 확인'
+      : channel && row.result === 'uncertain' ? '전송 여부 미확인' : resultName[row.result]
   const usage = row.retained_draft_usage
   const joined = row.joined_at !== null
   const opening = row.latest_opening
@@ -140,14 +148,15 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
       ${row.last_returned_at !== null && html`<dt>재대기</dt><dd>${elapsed((row.settled_at ?? report.sampled_at) - row.last_returned_at)}</dd>`}
       <dt>결과 기록 순번</dt><dd>${row.sequence ? `#${row.sequence} · ` : ''}${work}</dd>
       ${row.station_state && html`<dt>방송국 응답</dt><dd>${stationName[row.station_state]}</dd>`}
-      <dt>부모 큐</dt><dd>${joined ? showAt(row.joined_at!) : row.settled_at === null ? '결과 대기' : '도착 미확인'}</dd>
-      <dt>턴 입력</dt><dd>${opening ? `#${opening.turn} · ${showAt(opening.at)}` : standby}</dd>
+      <dt>${channel ? '대화 기록' : '부모 큐'}</dt><dd>${joined ? showAt(row.joined_at!) : row.settled_at === null ? '결과 대기' : '도착 미확인'}</dd>
+      ${!channel && html`<dt>턴 입력</dt><dd>${opening ? `#${opening.turn} · ${showAt(opening.at)}` : standby}</dd>`}
       ${row.observed_turns > 1 && html`<dt>확인한 턴</dt><dd>${row.observed_turns}회 · 최근 턴 표시</dd>`}
       ${usage && html`<dt>보관된 결과</dt><dd>입력 ${usage.input_tokens ?? '—'} · 출력 ${usage.output_tokens ?? '—'} 토큰</dd>`}
       ${row.task_id && html`<dt>분기 당시 과업</dt><dd>${row.task_id}</dd>`}
       ${row.installation && html`<dt>방송국</dt><dd>${row.installation}</dd>`}
       ${row.ask_id && html`<dt>질문</dt><dd>${row.ask_id}</dd>`}
     </dl>
+    ${channel && html`<p>같은 대화에 결과를 기록합니다. 이 기록은 부모 턴을 새로 열지 않습니다.</p>`}
     ${row.held && html`<p className="kf-warning">전송 결과를 확인할 때까지 같은 대화의 후속 작업을 보류합니다.</p>`}
     ${!joined && row.last_handoff_error_at !== null && html`<p className="kf-warning">마지막 인계 오류 · ${showAt(row.last_handoff_error_at)}</p>`}
     ${row.station_state && html`<p>방송국 응답은 처리 당시 기록입니다. 송출 여부는 방송 기록에서 확인하세요.</p>`}
@@ -156,7 +165,7 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
       <dl>
         ${row.first_claim_at !== null && html`<dt>첫 실행</dt><dd>${showAt(row.first_claim_at)}</dd>`}
         ${row.settled_at !== null && html`<dt>결과 확정</dt><dd>${showAt(row.settled_at)}</dd>`}
-        <dt>큐 인계 소요</dt><dd>${elapsed(row.handoff_s)}</dd>
+        <dt>인계 소요</dt><dd>${elapsed(row.handoff_s)}</dd>
       </dl>
     </details>
   </aside>`

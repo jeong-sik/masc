@@ -197,7 +197,11 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
            UNION ALL
            SELECT 1 FROM interludes i JOIN segments s ON s.id=i.segment_id
            WHERE i.music_at BETWEEN ?2 AND ?3 AND s.channel=?1 AND s.started_at IS NOT NULL
-             AND (s.start_seq,i.music_at)>=(?4,?5) AND i.music_at<s.ends_at LIMIT 1""",
+             AND (s.start_seq,i.music_at)>=(?4,?5) AND i.music_at<s.ends_at
+           UNION ALL
+           SELECT 1 FROM segments s JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
+           WHERE s.channel=?1 AND s.kind='spot' AND s.started_at BETWEEN ?2 AND ?3 AND s.started_at<s.ends_at
+             AND (s.start_seq,s.started_at)>=(?4,?5) AND p.category IN ('opening','signal') LIMIT 1""",
         (channel, start, now, latest["reply_seq"], latest["reply_ended_at"]),
     ).fetchone()
     result = {
@@ -205,6 +209,20 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
         "latest": spoken(latest),
         "music_since_reply": music is not None,
     }
+    # A long wait for a writer can sound seamless on paper. Only count
+    # complete station spots with known playout order. Wall time includes
+    # everything since the answer, not just these spots or dead air.
+    ended = latest["reply_ended_at"]
+    spots = store.db.execute(
+        """SELECT COUNT(*) FROM segments s JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
+           WHERE s.channel=? AND s.kind='spot' AND s.started_at BETWEEN ? AND ? AND s.programme_key=?
+             AND s.station_fill=1 AND s.status='finished' AND s.start_seq>? AND s.duration>0
+             AND p.category IN ('bumper','promo','weather','traffic')
+             AND s.ends_at>=s.started_at+s.duration AND s.ends_at<=?""",
+        (channel, start, now, programme, latest["reply_seq"], now),
+    ).fetchone()[0] if latest["reply_seq"] > 0 else 0
+    if spots:
+        result["reply_interval"] = {"seconds": int(now - ended), "finished_spots": spots}
     # A solo turn may be a rebuttal, a song introduction or a sign-off.
     # Only a known start after the reply is evidence. Earlier stores have
     # zero for starts outside their saved tail. Select before checking the

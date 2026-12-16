@@ -36,7 +36,7 @@ let signal_wait_s = 5.0
 let quiet_wait_s = 0.3
 
 let test_committed_text_announces_and_publications_do_not () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "runtime-config-announce-" "" in

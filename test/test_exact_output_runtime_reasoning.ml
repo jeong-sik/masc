@@ -232,7 +232,7 @@ max-concurrent = 4
 |} effort
 
 let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY") f =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env credential_env (Some "synthetic-no-network") @@ fun () ->
@@ -577,7 +577,7 @@ thinking-control-format = "none"
 |}
 
 let test_shipped_board_second_slot_refuses_thinking_off () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OLLAMA_CLOUD_API_KEY" (Some "synthetic-no-network") @@ fun () ->

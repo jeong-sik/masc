@@ -21,7 +21,7 @@ Options:
   --tool NAME        Tool to probe (repeatable; required unless --list-*)
   --repeat N         Probe turns per (runtime, tool) pair (default 1)
   --prompt TEXT      Prompt template; {tool} is replaced by the model-facing name
-  --base-path PATH   Runtime workspace root (default: MASC_BASE_PATH)
+  --base-path PATH   Runtime workspace root (default: the workspace masc finds)
   --surface-only     Resolve the tool surface offline; send no provider request
   --list-runtimes    Print every runtime id and its lane, then exit
   --list-tools       Print every model-facing tool name, then exit
@@ -52,7 +52,7 @@ let initial_config =
   ; tools = []
   ; repeat = 1
   ; prompt = ""
-  ; base_path = Sys.getenv_opt Env_config_core.base_path_env_key
+  ; base_path = None
   ; surface_only = false
   ; list_runtimes = false
   ; list_tools = false
@@ -344,9 +344,11 @@ let run_doctor () =
 let () =
   let cfg = parse_args Sys.argv 1 initial_config in
   let base_path =
-    match cfg.base_path with
-    | Some path when String.trim path <> "" -> String.trim path
-    | _ -> error "--base-path or MASC_BASE_PATH is required"
+    match Workspace_root.resolve_current ~flag:cfg.base_path with
+    | Ok workspace ->
+      Workspace_root.adopt workspace;
+      workspace.Workspace_root.root
+    | Error failure -> error (Workspace_root.error_message failure)
   in
   Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path;
   (* The probe's provider call runs under the keeper's declared settings

@@ -397,8 +397,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Option.iter Eio_context.set_env env;
   Process_eio.init ~cwd_default:Eio.Path.(fs / base_path) ~proc_mgr ~clock;
   Exec_tap.install_from_env ();
-  Unix.putenv Env_config_core.base_path_env_key base_path;
-  Config_dir_resolver.reset ();
+  Adopted_workspace.adopt base_path;
   bootstrap_base_path_config_root ~base_path;
   let config_root = (startup_config_resolution ~base_path).config_root.path in
   Server_slack_connector_config.configure ~config_root;
@@ -525,7 +524,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   let path_diagnostics =
     Server_base_path_diagnostics.detect
       ?input_base_path
-      ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
       ~effective_base_path:config.base_path
       ~effective_masc_root:(Workspace.masc_dir config)
       ()
@@ -751,7 +749,6 @@ let initialize_owner_state_blocking
   let path_diagnostics =
     Server_base_path_diagnostics.detect
       ~input_base_path:requested_base_path
-      ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
       ~effective_base_path:base_path
       ~effective_masc_root:(Common.masc_dir_from_base_path ~base_path)
       ()
@@ -818,11 +815,11 @@ let initialize_owner_state_blocking
        (Owner_initialization_failed
           (Run_registry_already_installed `Exact_lane)));
   install_run_change_broadcasts ();
-  (* [main_eio] caches the normalized operator input before entering Eio.
+  (* [main_eio] adopts the normalized operator input before entering Eio.
      Replace that preflight value with the canonical owner identity before
      [Workspace.default_config_uncached] constructs its backend, otherwise the
      config record says canonical while its backend still follows an alias. *)
-  Workspace_utils_backend_setup.cache_resolved_base_path base_path;
+  Adopted_workspace.adopt base_path;
   Discovery_cache.set_env ~sw ~clock ~net;
   Gc_sampler.run ~sw ~clock ~interval:30.0;
   (* The activity-events parse cache alongside the heap gauges: it is retained
@@ -2188,7 +2185,6 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
     let path_diagnostics =
       Server_base_path_diagnostics.detect
         ?input_base_path
-        ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
         ~effective_base_path:resolved_base
         ~effective_masc_root:masc_dir
         ()

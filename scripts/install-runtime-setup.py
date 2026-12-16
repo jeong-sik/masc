@@ -162,16 +162,16 @@ def run_with_elapsed(argv, label, env=None):
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
-# `masc setup` gives the server it starts the workspace's own values for these
-# two in place of the terminal's (Config_dir_resolver.environment_for_workspace).
+# `masc setup` gives the server it starts the workspace's own value for this
+# one in place of the terminal's (Config_dir_resolver.environment_for_workspace).
 # Every wizard child given a workspace (--base-path on its argv) runs without
-# them, so it opens the same runtime.toml the server will and not one the
+# it, so it opens the same runtime.toml the server will and not one the
 # terminal's MASC_CONFIG_DIR names (#43144). Stripping (rather than setting
-# workspace values) is enough because the child always receives --base-path,
+# the workspace value) is enough because the child always receives --base-path,
 # and it avoids porting the resolver's path normalization into this script.
 # A child without --base-path keeps the inherited environment: its ambient
 # overrides are the operator's, not the wizard's to remove.
-WORKSPACE_OWNED_ENVIRONMENT = ('MASC_BASE_PATH', 'MASC_CONFIG_DIR')
+WORKSPACE_OWNED_ENVIRONMENT = ('MASC_CONFIG_DIR',)
 
 
 def workspace_child_env():

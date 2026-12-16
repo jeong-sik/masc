@@ -335,7 +335,7 @@ val default_base_path : unit -> string
 
     This intentionally avoids deriving the base path from [HOME]: a direct
     binary launch from a checkout should keep artifacts under the visible
-    launch root unless the operator passes [--base-path] or [MASC_BASE_PATH].
+    launch root unless the operator passes [--base-path].
 *)
 
 val query_param :

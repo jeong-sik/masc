@@ -410,7 +410,7 @@
       MASC 코드 및 툴 내부 로직에서 Path 를 하드코딩하지 않는다. 나만 쓸 제품이 아니다.
       &lt;basepath&gt; 를 기억할 것.
       (현재 lib/, bin/ 에 /Users/ 하드코딩 0건. .masc 디렉터리명은 Common.masc_dirname 단일 SSOT,
-       base path 는 MASC_BASE_PATH + ~ 확장으로 파생)
+       base path 는 --base-path, 지금 폴더의 .masc/config, 기록해 둔 기본값 순으로 고른다(Workspace_root))
     </item>
 
     <item id="env_var_sprawl">

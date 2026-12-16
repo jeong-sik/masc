@@ -825,7 +825,7 @@ class CodexExplicitRefresh(unittest.TestCase):
         # account, so the refresh names it and drops the terminal's overrides.
         self.assertEqual(run.call_args.args[0], ['/owned/masc', 'runtime-codex-models', '--cli-path', '/owned/codex',
                                                  '--base-path', '/workspace'])
-        self.assertNotIn('MASC_BASE_PATH', run.call_args.kwargs['env'])
+        self.assertNotIn('MASC_CONFIG_DIR', run.call_args.kwargs['env'])
         self.assertIn('refreshed', origin)
 
     def test_private_inventory_account_reaches_terminal_refresh(self):
@@ -1685,7 +1685,7 @@ class WorkspaceFromCurrentDirectory(unittest.TestCase):
     the real binary.
 
     Measured on 0.35.16 with an empty HOME: inside a workspace, `masc init`
-    exited 1 with "MASC_BASE_PATH is not set" right after logging the cwd.
+    exited 1 saying no base path was set, right after logging the cwd.
     """
 
     def run_masc(self, home, cwd, *argv):
@@ -2222,13 +2222,12 @@ base_url = "https://voice.fixture.invalid/v1"
 
 
 class WorkspaceChildEnvironment(unittest.TestCase):
-    TERMINAL = {'MASC_BASE_PATH': '/terminal/base', 'MASC_CONFIG_DIR': '/terminal/config',
+    TERMINAL = {'MASC_CONFIG_DIR': '/terminal/config',
                 'PATH': '/usr/bin', 'HOME': '/home/op'}
 
     def test_the_boundary_removes_the_terminal_workspace_overrides(self):
         with patch.dict(os.environ, self.TERMINAL, clear=True):
             env = SETUP.workspace_child_env()
-        self.assertNotIn('MASC_BASE_PATH', env)
         self.assertNotIn('MASC_CONFIG_DIR', env)
         self.assertEqual(env, {'PATH': '/usr/bin', 'HOME': '/home/op'})
 
@@ -2240,7 +2239,6 @@ class WorkspaceChildEnvironment(unittest.TestCase):
             SETUP.prerequisite_catalog('/bin/masc', 'presentation-tools',
                                        workspace_args=('--base-path', '/workspace'))
         env = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_BASE_PATH', env)
         self.assertNotIn('MASC_CONFIG_DIR', env)
         self.assertEqual(env['PATH'], '/usr/bin')
 
@@ -2259,7 +2257,6 @@ class WorkspaceChildEnvironment(unittest.TestCase):
             SETUP.native_setup_command('/bin/masc', 'runtime-setup-render',
                                        arguments=('--base-path', '/workspace'))
         env = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_BASE_PATH', env)
         self.assertNotIn('MASC_CONFIG_DIR', env)
         with patch.dict(os.environ, self.TERMINAL, clear=True), \
                 patch('subprocess.run', return_value=rendered) as run:
@@ -2292,7 +2289,7 @@ class WorkspaceChildEnvironment(unittest.TestCase):
         with patch.dict(os.environ, self.TERMINAL, clear=True), \
                 patch('subprocess.run', return_value=completed) as run:
             SETUP.onboarding_status('/bin/masc', base_path='/workspace')
-        self.assertNotIn('MASC_BASE_PATH', run.call_args.kwargs['env'])
+        self.assertNotIn('MASC_CONFIG_DIR', run.call_args.kwargs['env'])
         with patch.dict(os.environ, self.TERMINAL, clear=True), \
                 patch('subprocess.run', return_value=completed) as run:
             SETUP.onboarding_status('/bin/masc')

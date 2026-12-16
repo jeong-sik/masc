@@ -715,13 +715,12 @@ let test_lane_store_failure_degrades_and_success_recovers_health () =
 let test_workspace_scope_epoch_follows_replacement () =
   let base_path = Cases.temp_dir "mcp-workspace-epoch-" in
   let other_base = Cases.temp_dir "mcp-workspace-epoch-other-" in
-  let saved_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
     ~finally:(fun () ->
       Cases.cleanup_dir base_path;
-      Cases.cleanup_dir other_base;
-      restore_env "MASC_BASE_PATH" saved_base_path)
+      Cases.cleanup_dir other_base)
     (fun () ->
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let initial = Mcp_server.workspace_scope state in
       let epoch = Mcp_server.Workspace_scope_epoch.equal in
@@ -773,12 +772,10 @@ let test_workspace_scope_epoch_follows_replacement () =
 
 let test_workspace_scope_replacement_waiters_and_racing_updates () =
   let base_path = Cases.temp_dir "mcp-workspace-lifetime-" in
-  let saved_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
-    ~finally:(fun () ->
-      Cases.cleanup_dir base_path;
-      restore_env "MASC_BASE_PATH" saved_base_path)
+    ~finally:(fun () -> Cases.cleanup_dir base_path)
     (fun () ->
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let initial = Mcp_server.workspace_scope state in
       let replaced = Mcp_server.workspace_scope_replaced initial in

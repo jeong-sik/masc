@@ -98,12 +98,12 @@ let rec remove_tree path =
       Unix.rmdir path
     end else Sys.remove path
 
-(* The wiki follows the keeper's workspace config, not MASC_BASE_PATH.
-   [Workspace.default_config] points the variable at [config.base_path] in a
-   test executable, so the decoy is set after [with_workspace] built the
-   config: from here on the two disagree, as they do in a process whose
-   environment names a different workspace than the request. *)
-let test_wiki_follows_config_not_env () =
+(* The wiki follows the keeper's workspace config, not the adopted workspace.
+   [Workspace.default_config] adopts [config.base_path] in a test
+   executable, so the decoy is adopted after [with_workspace] built the
+   config: from here on the two disagree, as they do in a process that
+   adopted a different workspace than the request names. *)
+let test_wiki_follows_config_not_the_adopted_workspace () =
   with_workspace (fun config ->
     let decoy =
       Filename.concat (Filename.get_temp_dir_name ())
@@ -138,7 +138,7 @@ let test_wiki_follows_config_not_env () =
            && Array.exists
                 (fun f -> Filename.check_suffix f ".md")
                 (Sys.readdir config_wiki));
-        check bool "nothing written under MASC_BASE_PATH" false
+        check bool "nothing written under the adopted workspace" false
           (Sys.file_exists (Tool_wiki.wiki_root ~base_path:decoy));
         match
           dispatch_wiki "masc_wiki_read"
@@ -168,8 +168,8 @@ let () =
     ];
     "Mod_wiki workspace", [
       test_case
-        "wiki follows the config, not MASC_BASE_PATH"
+        "wiki follows the config, not the adopted workspace"
         `Quick
-        test_wiki_follows_config_not_env;
+        test_wiki_follows_config_not_the_adopted_workspace;
     ];
   ]

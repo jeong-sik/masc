@@ -46,7 +46,7 @@ let run_program root executable args =
   let flags = [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC] in
   let stdout_fd = Unix.openfile stdout_path flags 0o600 in
   let stderr_fd = Unix.openfile stderr_path flags 0o600 in
-  let env = [|"HOME=" ^ root; "MASC_BASE_PATH=" ^ root;
+  let env = [|"HOME=" ^ root;
                "PATH=" ^ Option.value ~default:"/usr/bin:/bin" (Sys.getenv_opt "PATH")|] in
   let pid = Unix.create_process_env executable (Array.of_list (executable :: args))
       env Unix.stdin stdout_fd stderr_fd in

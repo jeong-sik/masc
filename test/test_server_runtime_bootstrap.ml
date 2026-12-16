@@ -87,9 +87,7 @@ let with_config_input name value f =
       | None -> Config_boot_overrides.clear name)
     f
 
-let with_clean_base_path_env f =
-  with_config_input "MASC_BASE_PATH" None @@ fun () ->
-  with_config_input "MASC_BASE_PATH_RESOLUTION_SOURCE" None f
+let with_clean_base_path_env f = Adopted_workspace.with_adopted None f
 
 let write_file path content =
   Out_channel.with_open_bin path (fun oc -> output_string oc content)
@@ -1020,7 +1018,7 @@ let test_initial_configuration_relative_override_matches_writer_path () =
     write_file runtime_path "[runtime]";
     with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "1") @@ fun () ->
     with_env "MASC_CONFIG_DIR" (Some "relative-config") @@ fun () ->
-    with_env "MASC_BASE_PATH" (Some base_path) @@ fun () ->
+    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
     with_cwd process_cwd @@ fun () ->
     Config_dir_resolver.reset ();
     Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
@@ -3905,7 +3903,7 @@ let test_health_response_full_query_uses_snapshot_cache () =
   with_temp_dir "health-full-snapshot-cache" (fun dir ->
       let config_root = make_config_root dir in
       with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
-      with_config_input "MASC_BASE_PATH" (Some dir) @@ fun () ->
+      Adopted_workspace.with_adopted (Some dir) @@ fun () ->
       let previous_state = Server_auth.For_testing.snapshot_server_state () in
       let previous_task_mutation_hook =
         Atomic.get Workspace_hooks.on_task_mutation_fn
@@ -4668,7 +4666,7 @@ let test_health_response_survives_deleted_cwd () =
   with_temp_dir "health-deleted-cwd" (fun dir ->
       let deleted_cwd = Filename.concat dir "deleted-cwd" in
       Unix.mkdir deleted_cwd 0o755;
-      with_env "MASC_BASE_PATH" (Some dir) @@ fun () ->
+      Adopted_workspace.with_adopted (Some dir) @@ fun () ->
       with_env "MASC_CONFIG_DIR" None @@ fun () ->
       let saved_cwd = Sys.getcwd () in
       let expected_base_path =
@@ -5514,7 +5512,7 @@ let with_health_routes f =
   let dir = rbac.Masc_test_rbac_fixture.base_path in
   let config_root = make_config_root dir in
   with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
-  with_config_input "MASC_BASE_PATH" (Some dir) @@ fun () ->
+  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
   with_health_posture @@ fun () ->
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in
@@ -5987,7 +5985,7 @@ let test_create_server_state_preserves_raw_input_base_path () =
       ignore (make_config_root repo);
       with_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
       with_env "MASC_CONFIG_DIR" None @@ fun () ->
-      with_env "MASC_BASE_PATH" None @@ fun () ->
+      Adopted_workspace.with_adopted None @@ fun () ->
       with_cwd repo @@ fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -6007,8 +6005,8 @@ let test_create_server_state_preserves_raw_input_base_path () =
        |> to_string);
       Alcotest.(check (option string)) "health and dashboard read the same spelling"
         (Some raw_input) (Server_startup_state.input_base_path ());
-      Alcotest.(check string) "normalized env remains effective workspace root"
-        dir (Sys.getenv "MASC_BASE_PATH"))
+      Alcotest.(check (option string)) "the adopted workspace is the effective root"
+        (Some dir) (Adopted_workspace.root ()))
 
 let full_health_invalidation_generation () =
   let _, _, _, generation, _, _ =
@@ -6075,7 +6073,7 @@ let test_prompt_markdown_dir_ignores_repo_seed_prompts () =
       with_env "MASC_CONFIG_DIR" None @@ fun () ->
       (* Select this fixture explicitly: installer evidence may have a saved
          workspace, which correctly takes precedence over the current cwd. *)
-      with_env "MASC_BASE_PATH" (Some dir) @@ fun () ->
+      Adopted_workspace.with_adopted (Some dir) @@ fun () ->
       with_cwd dir @@ fun () ->
       Config_dir_resolver.reset ();
       let resolved =
@@ -6100,7 +6098,7 @@ let test_prompt_markdown_dir_without_repo_seed_answers_for_the_given_base () =
           with_env "MASC_CONFIG_DIR" None @@ fun () ->
           (* Select this fixture explicitly: installer evidence may have a saved
              workspace, which correctly takes precedence over the current cwd. *)
-          with_env "MASC_BASE_PATH" (Some dir) @@ fun () ->
+          Adopted_workspace.with_adopted (Some dir) @@ fun () ->
           with_cwd elsewhere @@ fun () ->
           Config_dir_resolver.reset ();
           let resolved =
@@ -6172,7 +6170,7 @@ let test_main_eio_starts_with_an_unsynced_config_root () =
       Unix.mkdir config_root 0o700;
       let env =
         main_eio_env_overrides
-          [ ("MASC_BASE_PATH", dir); ("MASC_CONFIG_DIR", config_root) ]
+          [ ("MASC_CONFIG_DIR", config_root) ]
       in
       let out = Filename.concat dir "help.log" in
       let fd =
@@ -6209,7 +6207,6 @@ let test_main_eio_serves_health_before_lazy_startup () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_BASE_PATH", dir);
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
@@ -6295,7 +6292,6 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_BASE_PATH", dir);
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
@@ -6449,7 +6445,6 @@ let test_main_eio_rejects_same_base_path_on_second_server () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_BASE_PATH", dir);
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
@@ -6612,7 +6607,6 @@ let main_eio_stops_when_its_port_cannot_be_announced ~serving_domain () =
           let env =
             main_eio_env_overrides
               [
-                ("MASC_BASE_PATH", dir);
                 ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
                 ("MASC_USE_H2", "0");
                 ("MASC_SERVING_DOMAIN_ENABLED", if serving_domain then "true" else "false");
@@ -6795,7 +6789,6 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_BASE_PATH", dir);
             ("AGENT_CORE_MODEL_CATALOG", "");
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
@@ -6844,7 +6837,6 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_BASE_PATH", dir);
             ("AGENT_CORE_MODEL_CATALOG", "");
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
@@ -6905,7 +6897,6 @@ let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_BASE_PATH", dir);
             ("AGENT_CORE_MODEL_CATALOG", "");
             ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
@@ -6949,7 +6940,6 @@ let test_main_eio_start_does_not_record_default_without_flag () =
             main_eio_env_overrides
               [
                 ("XDG_CONFIG_HOME", config_home);
-                ("MASC_BASE_PATH", dir);
                 ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
                 ("MASC_USE_H2", "0");
                 ("DUNE_SOURCEROOT", project_root ());
@@ -6996,7 +6986,6 @@ let test_main_eio_start_records_default_with_flag () =
             main_eio_env_overrides
               [
                 ("XDG_CONFIG_HOME", config_home);
-                ("MASC_BASE_PATH", dir);
                 ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
                 ("MASC_USE_H2", "0");
                 ("DUNE_SOURCEROOT", project_root ());
@@ -7070,7 +7059,6 @@ let test_main_eio_failed_start_preserves_default () =
           let env =
             main_eio_env_overrides
               [ "XDG_CONFIG_HOME", config_home
-              ; "MASC_BASE_PATH", attempted
               ; "MASC_SHUTDOWN_FORCE_TIMEOUT", "0"
               ; "MASC_KEEPER_AUTONOMOUS_ENABLED", "0"
               ; "MASC_USE_H2", "0"
@@ -7111,8 +7099,7 @@ let test_main_eio_start_refuses_a_host_that_is_not_an_address () =
           in
           let env =
             main_eio_env_overrides
-              [ "MASC_BASE_PATH", attempted
-              ; "MASC_KEEPER_AUTONOMOUS_ENABLED", "0"
+              [ "MASC_KEEPER_AUTONOMOUS_ENABLED", "0"
               ; "MASC_USE_H2", "0"
               ; "DUNE_SOURCEROOT", project_root ()
               ]

@@ -1698,7 +1698,7 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
   let workspace_commit = git_rev_parse_short config.workspace_path in
   let resolved_base_commit = git_rev_parse_short config.base_path in
   let base_path_input =
-    (* The server publishes its canonical owner in MASC_BASE_PATH. The
+    (* The server adopts its canonical owner (Adopted_workspace). The
        operator's own spelling is kept in the startup path diagnostics, which
        bootstrap computes from the explicit ~input_base_path argument. *)
     Env_config_core.base_path_source_opt ()

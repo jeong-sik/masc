@@ -26,10 +26,9 @@ let session_registry : registry Atomic.t = Atomic.make empty_registry
 let lifecycle_mutex = Eio.Mutex.create ()
 
 let default_base_path () =
-  (* Match the launcher guard: a direct binary launch from a checkout with its
-     own .masc must not silently inherit a stale parent MASC_BASE_PATH.
-     When no explicit base path is set, use the current checkout/cwd rather
-     than HOME so runtime artifacts stay under a visible base path. *)
+  (* A direct binary launch from a checkout with its own .masc uses the
+     current checkout/cwd rather than HOME when no workspace is adopted, so
+     runtime artifacts stay under a visible base path. *)
   let requested_path = Config_dir_resolver.current_working_dir () in
   Workspace_utils_backend_setup.resolve_server_default_base_path requested_path
 

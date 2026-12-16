@@ -56,12 +56,12 @@ let write_file path contents =
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc contents)
 ;;
 
-(* MASC_BASE_PATH at a fresh directory, so the only voice config is the one
-   written here.
+(* The workspace adopted at a fresh directory, so the only voice config is
+   the one written here.
 
    [Voice_config.load_detailed] reads the [\[voice\]] section of the config
    root's [runtime.toml] before it looks for the JSON file, and the config
-   root follows MASC_BASE_PATH only while MASC_CONFIG_DIR is unset. A runner
+   root follows the adopted workspace only while MASC_CONFIG_DIR is unset. A runner
    whose MASC_CONFIG_DIR carries a [\[voice\]] section would read that
    config in place of this one, so the variable is cleared for the
    duration. *)

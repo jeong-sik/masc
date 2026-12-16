@@ -1318,11 +1318,9 @@ type DashboardShellPaths {
   currentTaskShape: String!
   currentTaskError: String
   inputBasePath: String
-  envMascBasePath: String
   resolutionSource: String
   effectiveHasMascDir: Boolean!
   rootsDiverge: Boolean!
-  strictModeRequested: Boolean!
   startupRejected: Boolean!
   startupAbortEligible: Boolean!
   warning: String

@@ -45,7 +45,6 @@ def report(runtime_id,status='verified',failure=None,model='fixture-model'):
 a=sys.argv[1:]
 assert a[1]=='--base-path'
 stage=pathlib.Path(a[2]); config=stage/'.masc/config'
-assert os.environ['MASC_BASE_PATH']==str(stage)
 assert os.environ['MASC_CONFIG_DIR']==str(config)
 assert stage!=base
 if a[0]=='runtime-default-set':

@@ -1,18 +1,17 @@
 (** The workspace a command runs against, chosen once at its entry point.
 
     Order:
-    [--base-path] > [MASC_BASE_PATH] > a current directory holding
-    [.masc/config] > the recorded default when it still holds [.masc/config].
+    [--base-path] > a current directory holding [.masc/config] > the recorded
+    default when it still holds [.masc/config].
 
-    Named values ([Flag], [Environment]) are not required to be a workspace
-    yet: [init], [setup] and [start] create one. Inferred values
+    A named value ([Flag]) is not required to be a workspace yet: [init],
+    [setup] and [start] create one. Inferred values
     ([Current_directory], [Recorded]) are used only when [.masc/config] is a
     directory, because [<home>/.masc] also exists as a user skill location. The
     current directory is not searched upward. *)
 
 type source =
   | Flag
-  | Environment
   | Current_directory
   | Recorded of { record : string }
 
@@ -20,7 +19,7 @@ type t = private
   { root : string
         (** Absolute. The realpath when the directory exists; a named root that
             does not exist yet keeps its normalized absolute spelling. *)
-  ; requested : string  (** What the flag, variable, cwd or record said. *)
+  ; requested : string  (** What the flag, cwd or record said. *)
   ; source : source
   }
 
@@ -32,7 +31,6 @@ type recorded =
     builds one directly. *)
 type observation =
   { flag : string option
-  ; environment : string option
   ; cwd : string option
   ; recorded : recorded
   ; is_workspace : string -> bool
@@ -47,21 +45,29 @@ type error =
                 is relative or holds no [.masc/config]. *)
       }
   | Unanchored of { source : source; requested : string }
-      (** A relative flag or variable while the current directory cannot be
-          read, so no absolute root exists to name. *)
+      (** A relative flag while the current directory cannot be read, so no
+          absolute root exists to name. *)
 
 val resolve : observation -> (t, error) result
-(** Pure. Blank flag or variable values count as absent. *)
+(** Pure. A blank flag counts as absent. *)
 
 val observe : flag:string option -> unit -> observation
-(** Reads [MASC_BASE_PATH], the process cwd and the default-base-path record. A
-    test executable does not read the operator's record
+(** Reads the process cwd and the default-base-path record. A test executable
+    does not read the operator's record
     ({!Env_config_core.persisted_default_base_path}). *)
 
 val resolve_current : flag:string option -> (t, error) result
 (** [resolve (observe ~flag ())]. *)
 
+val adopt : t -> unit
+(** The entry point's choice: the process works in [root] from now on
+    ({!Adopted_workspace.adopt}), and {!adopted_source} reports [source]. *)
+
+val adopted_source : unit -> source option
+(** How the workspace given to {!adopt} was found, or [None] before an entry
+    point adopted one. *)
+
 val source_label : source -> string
-(** Observational label for diagnostics ([MASC_BASE_PATH_RESOLUTION_SOURCE]). *)
+(** Observational label for the health and startup diagnostics. *)
 
 val error_message : error -> string

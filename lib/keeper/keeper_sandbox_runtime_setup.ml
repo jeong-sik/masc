@@ -306,17 +306,6 @@ let container_masc_config_dir ~container_root =
   Filename.concat (container_masc_dir ~container_root) "config"
 ;;
 
-let docker_masc_runtime_env_pairs ~container_root =
-  [ Env_config_core.base_path_env_key, container_masc_runtime_base ~container_root
-  ; Env_config_core.config_dir_env_key, container_masc_config_dir ~container_root
-  ]
-;;
-
-let docker_masc_runtime_env_args ~container_root =
-  docker_masc_runtime_env_pairs ~container_root
-  |> List.concat_map (fun (key, value) -> [ "--env"; key ^ "=" ^ value ])
-;;
-
 let docker_user_env_args () =
   [ "--env"
   ; "HOME=/tmp"
@@ -462,14 +451,11 @@ let docker_workspace_state_mount_args ~base_path ~container_root =
    for both lanes: the Docker lane spells it as [--env] argv on every exec,
    and the microvm remote lane injects the same pairs into each shim request
    (the guest's shim allowlists them by name, from {!config_env_names}). *)
-let config_env ~container_base_path ~container_config_root =
-  [ Env_config_core.base_path_env_key, container_base_path
-  ; Env_config_core.config_dir_env_key, container_config_root
-  ]
+let config_env ~container_config_root =
+  [ Env_config_core.config_dir_env_key, container_config_root ]
 ;;
 
-let config_env_names =
-  List.map fst (config_env ~container_base_path:"" ~container_config_root:"")
+let config_env_names = List.map fst (config_env ~container_config_root:"")
 ;;
 
 let docker_config_env ~base_path ~container_root =
@@ -477,9 +463,7 @@ let docker_config_env ~base_path ~container_root =
   if not (docker_config_available host_config_root)
   then []
   else
-    config_env
-      ~container_base_path:(container_masc_runtime_base ~container_root)
-      ~container_config_root:(docker_config_container_root ~container_root)
+    config_env ~container_config_root:(docker_config_container_root ~container_root)
 ;;
 
 let docker_config_env_args ~base_path ~container_root =

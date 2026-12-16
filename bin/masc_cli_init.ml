@@ -144,7 +144,7 @@ let init_cmd_exit_with ~report base_path force scope record_default =
     result.written result.skipped result.failed skills.changed target_root;
   (* A seeded workspace is the one thing a later bare `masc` needs to know
      about, and until now nothing wrote it down: the operator had to re-supply
-     --base-path or MASC_BASE_PATH on every command. Recorded on success only,
+     --base-path on every command. Recorded on success only,
      and never fatal -- a workspace that seeded is worth more than a record of
      it.
 

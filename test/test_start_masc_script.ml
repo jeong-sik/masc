@@ -501,8 +501,6 @@ let test_default_base_path_requires_explicit_base_path () =
       let home_dir = Filename.concat dir "home" in
       let home_workspace = Filename.concat home_dir "workspace" in
       mkdir_p home_workspace;
-      let env_workspace = Filename.concat dir "env-workspace" in
-      mkdir_p (Filename.concat env_workspace ".masc/config");
       let capture = Filename.concat dir "captured-no-home-default.txt" in
       let code, stdout, stderr =
         run_script ~cwd:dir script
@@ -510,8 +508,6 @@ let test_default_base_path_requires_explicit_base_path () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("HOME", home_dir);
-              (* A workspace named only by the old variable is not read. *)
-              ("MASC_BASE_PATH", env_workspace);
               ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9969" ]

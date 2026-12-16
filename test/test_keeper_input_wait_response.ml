@@ -503,7 +503,7 @@ let test_install_refuses_stale_nonhistory () =
    native continuation; the public Owner response remains guarded until that
    whole branch path is connected. *)
 let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   let root=Filename.temp_dir "branch-response-producer-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->

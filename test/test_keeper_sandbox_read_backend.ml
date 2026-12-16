@@ -2678,15 +2678,7 @@ let test_docker_masc_config_binding_pins_container_runtime_paths () =
   Alcotest.(check string)
     "container config dir"
     "/tmp/masc-runtime/.masc/config"
-    (Keeper_sandbox_runtime.container_masc_config_dir ~container_root);
-  Alcotest.(check (list string))
-    "runtime env args"
-    [ "--env"
-    ; "MASC_BASE_PATH=/tmp/masc-runtime"
-    ; "--env"
-    ; "MASC_CONFIG_DIR=/tmp/masc-runtime/.masc/config"
-    ]
-    (Keeper_sandbox_runtime.docker_masc_runtime_env_args ~container_root)
+    (Keeper_sandbox_runtime.container_masc_config_dir ~container_root)
 
 let test_docker_config_mount_and_env_args () =
   let base = temp_dir () in
@@ -2707,8 +2699,6 @@ let test_docker_config_mount_and_env_args () =
        ~container_root);
   Alcotest.(check (list string)) "default config env"
     [ "--env"
-    ; "MASC_BASE_PATH=/tmp/masc-runtime"
-    ; "--env"
     ; "MASC_CONFIG_DIR=/tmp/masc-runtime/.masc/config"
     ]
     (Keeper_sandbox_runtime.docker_config_env_args

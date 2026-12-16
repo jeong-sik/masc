@@ -19,7 +19,7 @@ let resolved_config_root ~base_path =
   let inputs = Config_dir_resolver.inputs_from_env () in
   let resolution =
     Config_dir_resolver.resolve_with
-      { inputs with env_base_path = Some base_path }
+      { inputs with base_path = Some base_path }
   in
   resolution.Config_dir_resolver.config_root.path
 

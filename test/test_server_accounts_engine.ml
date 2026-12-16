@@ -9,8 +9,8 @@
    child of this executable. The executable does not link masc_test_deps,
    which publishes the access of a single user when it starts. A process is
    prepared as the HTTP boot prepares it before the engine (bin/main_eio.ml):
-   the lease with the facts of its stores, a canonical base path in
-   MASC_BASE_PATH, the random generator, the Eio-aware locks, the clock, and a
+   the lease with the facts of its stores, a canonical base path it adopts,
+   the random generator, the Eio-aware locks, the clock, and a
    server session switch, which cancels the lanes of the engine when the case
    ends. *)
 
@@ -192,8 +192,8 @@ let judged installation =
 ;;
 
 (* The process as the HTTP entry prepares it before the engine: the BasePath
-   lease with the facts of its stores, the canonical base path in
-   MASC_BASE_PATH, and in the loop of the server the random generator, the
+   lease with the facts of its stores, the canonical base path it adopts,
+   and in the loop of the server the random generator, the
    Eio-aware locks, the clock and a server session switch. *)
 let with_the_process_of_a_server installation run =
   let lease =
@@ -210,8 +210,7 @@ let with_the_process_of_a_server installation run =
   (match Server_startup_takeover.keep_store_facts lease with
    | Server_startup_takeover.Store_facts_kept -> ()
    | Server_startup_takeover.Lease_not_held -> Alcotest.fail "the lease just taken is not held");
-  Unix.putenv Env_config_core.base_path_env_key installation.base;
-  Workspace_utils_backend_setup.cache_resolved_base_path installation.base;
+  Adopted_workspace.adopt installation.base;
   Eio_main.run
   @@ fun env ->
   Crypto_rng.ensure_default ();

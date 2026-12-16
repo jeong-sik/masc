@@ -2,10 +2,9 @@ open Alcotest
 
 (* Workspace_root.resolve is pure: these observations name every input it reads,
    so no case depends on the machine's HOME, cwd or recorded default. *)
-let observation ?flag ?environment ?cwd ?(recorded = Workspace_root.No_record)
+let observation ?flag ?cwd ?(recorded = Workspace_root.No_record)
     ?(workspaces = []) ?(links = []) () =
   { Workspace_root.flag
-  ; environment
   ; cwd
   ; recorded
   ; is_workspace = (fun dir -> List.mem dir workspaces)
@@ -30,16 +29,11 @@ let a_record = Workspace_root.Record { record = "/cfg/default-base-path"; path =
 
 let flag_wins_over_everything () =
   resolves "flag" ~source:"explicit_cli" ~root:"/from-flag"
-    (observation ~flag:"/from-flag" ~environment:"/from-env" ~cwd:"/ws"
+    (observation ~flag:"/from-flag" ~cwd:"/ws"
        ~recorded:a_record ~workspaces:[ "/ws"; "/recorded" ] ())
 
-let environment_wins_over_cwd_and_record () =
-  resolves "environment" ~source:"explicit_env" ~root:"/from-env"
-    (observation ~environment:"/from-env" ~cwd:"/ws" ~recorded:a_record
-       ~workspaces:[ "/ws"; "/recorded" ] ())
-
 (* Measured on 0.35.16: inside a workspace, `masc init`, `masc` and `masc start`
-   exited 1 with "MASC_BASE_PATH is not set" right after logging the cwd. *)
+   exited 1 saying no base path was set, right after logging the cwd. *)
 let a_workspace_cwd_wins_over_the_record () =
   resolves "cwd" ~source:"current_directory" ~root:"/ws"
     (observation ~cwd:"/ws" ~recorded:a_record ~workspaces:[ "/ws"; "/recorded" ] ())
@@ -50,7 +44,7 @@ let a_cwd_without_config_falls_to_the_record () =
 
 let blank_named_values_count_as_absent () =
   resolves "blank" ~source:"current_directory" ~root:"/ws"
-    (observation ~flag:"  " ~environment:"" ~cwd:"/ws" ~workspaces:[ "/ws" ] ())
+    (observation ~flag:"  " ~cwd:"/ws" ~workspaces:[ "/ws" ] ())
 
 let a_stale_record_is_named_in_the_error () =
   match
@@ -91,12 +85,13 @@ let named_roots_are_absolute_and_canonical () =
 let a_relative_named_value_without_a_cwd_is_unanchored () =
   check string "relative flag" "unanchored"
     (source_label (Workspace_root.resolve (observation ~flag:"ws" ())));
-  check string "relative environment" "unanchored"
-    (source_label (Workspace_root.resolve (observation ~environment:"ws" ())));
   check string "absolute flag needs no cwd" "explicit_cli"
     (source_label (Workspace_root.resolve (observation ~flag:"/ws" ())));
   (match Sys.getenv_opt "HOME" with
    | Some home when String.trim home <> "" && not (Filename.is_relative (String.trim home)) ->
+     check string "a bare tilde names HOME"
+       (Env_config_core.normalize_masc_base_path_input (String.trim home))
+       (root_of (Workspace_root.resolve (observation ~cwd:"/unrelated/cwd" ~flag:"~" ())));
      let expected = Filename.concat (String.trim home) "ws-tilde-check" in
      check string "tilde flag expands against HOME instead of cwd"
        expected
@@ -220,8 +215,6 @@ let () =
   Alcotest.run "Server_base_path_guard"
     [ ( "workspace root order"
       , [ test_case "flag wins over everything" `Quick flag_wins_over_everything
-        ; test_case "environment wins over cwd and record" `Quick
-            environment_wins_over_cwd_and_record
         ; test_case "a workspace cwd wins over the record" `Quick
             a_workspace_cwd_wins_over_the_record
         ; test_case "a cwd without .masc/config falls to the record" `Quick

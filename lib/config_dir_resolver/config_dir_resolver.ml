@@ -33,7 +33,7 @@ type resolution = {
 type inputs = {
   cwd : string;
   executable_name : string;
-  env_base_path : string option;
+  base_path : string option;
   env_config_dir : string option;
 }
 
@@ -58,14 +58,6 @@ let allow_inherited_test_config_paths () =
   Env_config_core.get_bool ~default:false
     test_config_path_override_env
 
-(* Startup publishes the admitted canonical owner in MASC_BASE_PATH.
-   Configuration IO follows that owner. *)
-let effective_env_base_path () =
-  match Env_config_core.raw_value_opt Env_config_core.base_path_env_key |> trim_opt with
-  | Some path -> Some (Env_config_core.normalize_masc_base_path_input path)
-  | None -> (Host_config.from_env ()).base_path
-
-let initial_env_base_path = effective_env_base_path ()
 let initial_env_config_dir = (Host_config.from_env ()).config_dir
 let initial_env_home = Sys.getenv_opt "HOME" |> trim_opt
 
@@ -79,29 +71,6 @@ let sanitize_inherited_test_env_opt ~running_under_test_executable ~allow_inheri
   else
     current
 
-let path_equal_or_under ~parent path =
-  String.equal path parent
-  || (not (String.equal parent "/")
-     && String.starts_with ~prefix:(parent ^ "/") path)
-  || (String.equal parent "/" && String.starts_with ~prefix:"/" path)
-
-let sanitize_inherited_test_base_path_opt ~running_under_test_executable
-    ~allow_inherited ~initial ~current ~home =
-  if running_under_test_executable && not allow_inherited then
-    match current, initial, home with
-    | Some current_value, Some initial_value, Some home
-      when String.equal current_value initial_value ->
-        let current_base =
-          Env_config_core.normalize_masc_base_path_input current_value
-        in
-        let home_base = Env_config_core.normalize_masc_base_path_input home in
-        if home_base <> "" && path_equal_or_under ~parent:home_base current_base
-        then None
-        else current
-    | _ -> current
-  else
-    current
-
 let current_env_config_dir_opt () =
   sanitize_inherited_test_env_opt
     ~running_under_test_executable:
@@ -109,18 +78,6 @@ let current_env_config_dir_opt () =
     ~allow_inherited:(allow_inherited_test_config_paths ())
     ~initial:initial_env_config_dir
     ~current:((Host_config.from_env ()).config_dir)
-
-let current_env_base_path_opt () =
-  sanitize_inherited_test_base_path_opt
-    ~running_under_test_executable:
-      (running_under_test_executable ())
-    (* No knob. A test executable never inherits a base path from the shell:
-       the one thing that switch could buy is the one thing that costs a live
-       workspace. *)
-    ~allow_inherited:false
-    ~initial:initial_env_base_path
-    ~current:(effective_env_base_path ())
-    ~home:initial_env_home
 
 let fallback_cwd_from_env () =
   let host = Host_config.from_env () in
@@ -237,7 +194,6 @@ let base_path_config_root ~cwd base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) config_dirname
 
 let environment_for_workspace ~cwd ~base_path ~env =
-  let base_path = resolve_workspace_base_path ~cwd base_path in
   let inherited =
     Array.to_list env
     |> List.filter (fun entry ->
@@ -245,22 +201,20 @@ let environment_for_workspace ~cwd ~base_path ~env =
         | None -> entry
         | Some index -> String.sub entry 0 index
       in
-      not (List.mem key [Env_config_core.base_path_env_key; Env_config_core.config_dir_env_key]))
+      not (String.equal key Env_config_core.config_dir_env_key))
   in
   Array.of_list (inherited @
-    [ "MASC_BASE_PATH=" ^ base_path
-    ; "MASC_CONFIG_DIR=" ^ base_path_config_root ~cwd base_path
-    ])
+    [ "MASC_CONFIG_DIR=" ^ base_path_config_root ~cwd base_path ])
 
 let path_from_local_masc (inputs : inputs) =
-  match trim_opt inputs.env_base_path with
+  match trim_opt inputs.base_path with
   | None -> None
   | Some base_path ->
       let candidate = base_path_config_root ~cwd:inputs.cwd base_path in
       if config_signature_exists candidate then Some candidate else None
 
 let default_missing_root (inputs : inputs) =
-  match trim_opt inputs.env_base_path with
+  match trim_opt inputs.base_path with
   | Some base_path -> base_path_config_root ~cwd:inputs.cwd base_path
   | None ->
       let cwd = absolute_path_from ~cwd:inputs.cwd inputs.cwd in
@@ -300,10 +254,11 @@ let child_item (root : path_item) name =
 
 let inputs_from_env () =
   let cwd = current_working_dir () in
-  (* An explicit workspace anchors relative config overrides for both global
-     readers and resolve_for_base_path writers. Resolve a relative workspace
-     against the process cwd once, before using it as that shared anchor. *)
-  let cwd, env_base_path = match current_env_base_path_opt () with
+  (* The adopted workspace (else the recorded default) anchors relative config
+     overrides for both global readers and resolve_for_base_path writers.
+     Resolve a relative workspace against the process cwd once, before using
+     it as that shared anchor. *)
+  let cwd, base_path = match (Host_config.from_env ()).base_path with
     | None -> cwd, None
     | Some base_path ->
       let base_path = resolve_workspace_base_path ~cwd base_path in
@@ -311,7 +266,7 @@ let inputs_from_env () =
   {
     cwd;
     executable_name = Sys.executable_name;
-    env_base_path;
+    base_path;
     env_config_dir = current_env_config_dir_opt ();
   }
 
@@ -347,17 +302,24 @@ let resolve_with inputs =
     keepers;
   }
 
-type cache_state = { generation : int; resolution : resolution option }
+(* A resolution is kept with the workspace the process had adopted when it was
+   read. Adopting another workspace makes it stale without a [reset]. *)
+type cache_state = {
+  generation : int;
+  resolution : (string option * resolution) option;
+}
 
 let cached_resolution = Atomic.make { generation = 0; resolution = None }
 
 let rec resolve_from read_inputs =
   let observed = Atomic.get cached_resolution in
+  let adopted = Adopted_workspace.root () in
   match observed.resolution with
-  | Some r -> r
-  | None ->
+  | Some (read_for, r) when Option.equal String.equal read_for adopted -> r
+  | Some _ | None ->
       let r = resolve_with (read_inputs ()) in
-      if Atomic.compare_and_set cached_resolution observed { observed with resolution = Some r }
+      if Atomic.compare_and_set cached_resolution observed
+           { observed with resolution = Some (adopted, r) }
       then r
       else resolve_from read_inputs
 
@@ -398,7 +360,7 @@ let inputs_for_base_path ~base_path =
   {
     cwd = base_path;
     executable_name = Sys.executable_name;
-    env_base_path = Some base_path;
+    base_path = Some base_path;
     env_config_dir = current_env_config_dir_opt ();
   }
 

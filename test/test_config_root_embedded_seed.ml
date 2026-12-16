@@ -360,7 +360,7 @@ let test_relative_base_path_boot_and_resolver_agree () =
       Fs_compat.mkdir_p (Filename.concat expected_config_root "prompts");
       Fs_compat.mkdir_p (Filename.concat expected_config_root "keepers");
       Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
-      Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+      Adopted_workspace.with_adopted None @@ fun () ->
       Masc_test_deps.with_process_env "MASC_CONFIG_BOOTSTRAP" (Some "empty") @@ fun () ->
       Config_dir_resolver.reset ();
       (match Seed.missing_runtime_toml_at_boot ~base_path:"ws" with

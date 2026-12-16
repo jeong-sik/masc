@@ -12,6 +12,13 @@
 open Alcotest
 module State = Channel_gate_discord_state
 
+(* The gate reads the adopted workspace. The suite adopts its own temp one so
+   it never binds to a real workspace. *)
+let () =
+  Masc_test_deps.adopt_workspace
+    (Filename.concat (Filename.get_temp_dir_name ())
+       "masc-test-channel-gate-discord-in-process")
+
 let setenv k v = Unix.putenv k v
 let unsetenv k = Unix.putenv k ""
 

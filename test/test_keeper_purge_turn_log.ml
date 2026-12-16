@@ -26,7 +26,7 @@ let rec rm_rf path =
 ;;
 
 let with_keeper f () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None
+  Adopted_workspace.with_adopted None
   @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None
   @@ fun () ->

@@ -77,9 +77,17 @@ let test_seed_passes exe () = with_workspace (fun root ->
   let ambient_runtime = Filename.concat ambient ".masc/config/runtime.toml" in
   let ambient_bytes = "[unterminated table\n" in
   write_runtime_config ambient ambient_bytes;
-  List.iter (fun (label, ambient_base_path) ->
+  (* The other workspace the helper could have found is the recorded
+     default: one config home holds a record naming [ambient], the other
+     holds none. *)
+  let config_home name = Filename.concat root name in
+  Fs_compat.mkdir_p (Filename.concat (config_home "recorded") "masc");
+  Fs_compat.mkdir_p (config_home "unrecorded");
+  write (Filename.concat (config_home "recorded") "masc/default-base-path")
+    (Unix.realpath ambient ^ "\n");
+  List.iter (fun (label, xdg) ->
     with_env
-      [ Env_config_core.base_path_env_key, ambient_base_path ]
+      [ "XDG_CONFIG_HOME", Some (config_home xdg) ]
       (fun () ->
         let output = passes label (run_helper exe root []) in
         reports output
@@ -87,8 +95,8 @@ let test_seed_passes exe () = with_workspace (fun root ->
            ^ Filename.concat (Unix.realpath root) ".masc/config/runtime.toml");
         check string "the conflicting workspace is unchanged" ambient_bytes
           (read ambient_runtime)))
-    [ "the shipped seed passes without an ambient workspace", None
-    ; "the CLI workspace wins over a conflicting ambient workspace", Some ambient ])
+    [ "the shipped seed passes without a recorded workspace", "unrecorded"
+    ; "the CLI workspace wins over a conflicting recorded workspace", "recorded" ])
 
 (* A persistently invalid source, independent of the retired read-bound
    key. The valid shipped seed is otherwise unchanged. *)
@@ -250,7 +258,7 @@ let test_resolve_workspace_follows_masc exe () = with_workspace (fun root ->
   let xdg = Filename.concat root "xdg" in
   Fs_compat.mkdir_p (Filename.concat xdg "masc");
   let resolve extra = run_exe ~cwd:root exe root ("resolve-workspace" :: extra) in
-  with_env [ "MASC_BASE_PATH", None; "XDG_CONFIG_HOME", Some xdg ] (fun () ->
+  with_env [ "XDG_CONFIG_HOME", Some xdg ] (fun () ->
     let help = passes "resolve-workspace help identifies a capable helper"
         (resolve [ "--help" ]) in
     reports help "resolve-workspace";
@@ -262,10 +270,7 @@ let test_resolve_workspace_follows_masc exe () = with_workspace (fun root ->
     reports output ("root=" ^ canonical);
     reports output "source=persisted_default";
     let output = passes "a named workspace" (resolve [ "--base-path"; workspace ]) in
-    reports output "source=explicit_cli";
-    with_env [ "MASC_BASE_PATH", Some workspace ] (fun () ->
-      let output = passes "MASC_BASE_PATH" (resolve []) in
-      reports output "source=explicit_env")))
+    reports output "source=explicit_cli"))
 
 (* A deployment command that a signal ends makes the helper exit the way a
    shell reports it: 128 plus the host signal number (#52223). [$$] is the

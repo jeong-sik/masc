@@ -70,11 +70,10 @@ let test_disabled_blocks_outbound () =
               "MASC_SLACK_BINDING_AUDIT_PATH"
               (Filename.concat config_root "audit.jsonl")
               (fun () ->
-                 (* The direct-message bindings are read under the global
-                    base path. test/dune blanks MASC_BASE_PATH, so point it
-                    at this test's root. *)
+                 (* The direct-message bindings are read under the adopted
+                    workspace, so adopt this test's root. *)
                  let status =
-                   with_env Env_config_core.base_path_env_key config_root
+                   Adopted_workspace.with_adopted (Some config_root)
                      (fun () -> State.connector_json ())
                  in
                  let field key = Yojson.Safe.Util.member key status in

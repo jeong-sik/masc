@@ -19,7 +19,7 @@ let overflow_reply =
    as a context overflow unless [refused_behavior] says otherwise, the second
    answers. The body gets the workspace, the Eio net, and both peers. *)
 let with_dispatch_fixture ?(refused_behavior = Fixture.Reply overflow_reply) body =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->

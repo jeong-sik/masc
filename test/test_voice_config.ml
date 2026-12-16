@@ -104,11 +104,11 @@ let write_file path contents =
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc contents)
 
-(** Point MASC_BASE_PATH at a fresh empty dir so no runtime.toml
-    [voice] section and no voice_config.json exist. *)
+(** Adopt a fresh empty dir as the workspace so no runtime.toml [voice]
+    section and no voice_config.json exist. *)
 let with_unconfigured_voice f =
   with_temp_dir "voice-config-load-" @@ fun root ->
-  with_env "MASC_BASE_PATH" (Some root) @@ f
+  Adopted_workspace.with_adopted (Some root) @@ f
 
 (** Like {!with_unconfigured_voice} but with [contents] written to the
     resolved voice_config.json path (an explicit configuration). *)
@@ -249,7 +249,7 @@ let test_config_path_survives_deleted_cwd_without_base () =
   let doomed = Filename.concat root "doomed" in
   Unix.mkdir doomed 0o755;
   let saved_cwd = Sys.getcwd () in
-  with_env "MASC_BASE_PATH" None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   with_env "HOME" (Some root) @@ fun () ->
   Fun.protect
     ~finally:(fun () -> Sys.chdir saved_cwd)

@@ -41,7 +41,8 @@ val run_all : unit -> unit
        attempts finish. The process deadline remains the backstop for a stuck drain.
     2. Close every SSE client via [Sse.close_all_clients].
     3. Clear [Client_registry_eio] session caches.
-    4. Best-effort purge of transient files under [<MASC_BASE_PATH>/.masc/tmp/].
+    4. Best-effort purge of transient files under [<workspace>/.masc/tmp/]
+       for the workspace the process adopted ({!Adopted_workspace}).
        Bounded by an inspect-budget (500 files) and a wall-time
        budget (250ms) so the synchronous Eio shutdown phase cannot
        overrun the configured force timeout. Per-file errors are

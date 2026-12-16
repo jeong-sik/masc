@@ -10,9 +10,9 @@
     [init], so a copy that starts the counter at 0 instead of resuming it
     past that message fails too.
 
-    One workspace per executable: [Workspace] pins [MASC_BASE_PATH] for the
-    running test binary and logs "Ignoring test MASC_BASE_PATH override" for a
-    second one, so a two-workspace comparison reads the wrong tree. *)
+    One workspace per executable: in a test binary [Workspace] adopts each
+    workspace it builds, and the readers that follow the adopted workspace see
+    only the latest one, so a two-workspace comparison reads the wrong tree. *)
 
 open Alcotest
 

@@ -85,7 +85,7 @@ let run ~repo_root ~output_dir ~head_sha =
       "last_runtime_snapshot",!last_snapshot;"containers",`List (List.rev !container_receipts);
       "http_requests",`List (List.rev !http_receipts);"cleanup",!cleanup_receipt] @ !summary)) in
   try Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
-    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some root) (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
     Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None (fun () ->
     Eio_main.run (fun env ->
       Fs_compat.set_fs env#fs;

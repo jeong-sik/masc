@@ -101,7 +101,7 @@ let published_target () =
   | _ -> fail "expected one admitted Librarian slot"
 
 let with_runtime_fixture f =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-runtime-deadline-" "" in

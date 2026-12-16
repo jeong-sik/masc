@@ -123,10 +123,10 @@ def binaries(build):
     browser_addon_programs(build)
 
 
-# Neither the operator's MASC_BASE_PATH nor their recorded default may reach
-# a case that means to name no workspace.
+# The operator's recorded default may not reach a case that means to name no
+# workspace.
 def unnamed_env(root):
-    env = {key: value for key, value in os.environ.items() if key != "MASC_BASE_PATH"}
+    env = dict(os.environ)
     env["XDG_CONFIG_HOME"] = str(root / "xdg")
     return env
 

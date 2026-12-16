@@ -79,7 +79,7 @@ let capture_error ~audio_device =
   @@ fun base ->
   (* A fresh base path, so the capture runs on the measured defaults rather
      than on whatever voice config the machine running this has. *)
-  Unix.putenv "MASC_BASE_PATH" base;
+  Adopted_workspace.adopt base;
   with_fake_tools
   @@ fun dir ->
   with_path dir
@@ -136,7 +136,7 @@ let test_a_capture_without_sox_says_what_to_install () =
   @@ fun base ->
   (* A fresh base path, so the capture runs on the measured defaults rather
      than on whatever voice config the machine running this has. *)
-  Unix.putenv "MASC_BASE_PATH" base;
+  Adopted_workspace.adopt base;
   with_empty_dir
   @@ fun empty_path ->
   let answer =

@@ -176,8 +176,8 @@ let rec wait_for_child pid =
 
 (* A descendant that replaces the terminal: give it the terminal's three
    standard descriptors and wait for it. The descendant is a workspace child,
-   so it runs with the workspace's own MASC_BASE_PATH/MASC_CONFIG_DIR in
-   place of the terminal's, exactly like the server the wizard starts
+   so it runs with the workspace's own MASC_CONFIG_DIR in place of the
+   terminal's, exactly like the server the wizard starts
    (#43144): otherwise the terminal's MASC_CONFIG_DIR would override the
    --base-path the child was given. *)
 let run_process ~base_path argv =

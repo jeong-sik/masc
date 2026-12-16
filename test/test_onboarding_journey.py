@@ -1548,13 +1548,13 @@ class LocalVoice(StepByStep):
         failed = subprocess.CompletedProcess(
             [], 1, stdout='',
             stderr='[2026-09-13] [INFO] [MCP] Tag registry initialized\n'
-                   '[2026-09-13] [ERROR] [Backend] MASC_BASE_PATH is not set.\n')
+                   '[2026-09-13] [ERROR] [Backend] No MASC workspace is chosen.\n')
         with patch.object(SETUP, 'pick', return_value=[1]) as picker, \
                 patch.object(SETUP.subprocess, 'run', side_effect=[failed]) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
         self.assertIn('Could not list the voices on this computer', printed.getvalue())
-        self.assertIn('MASC_BASE_PATH is not set', printed.getvalue())
+        self.assertIn('No MASC workspace is chosen', printed.getvalue())
         self.assertNotIn('Tag registry', printed.getvalue())
         self.assertEqual(picker.call_count, 1)
         self.assertEqual(run.call_count, 1)
@@ -1827,17 +1827,16 @@ class ImpTools(unittest.TestCase):
 
     def test_the_check_is_run_in_the_environment_the_server_will_have(self):
         # `masc setup` gives the server it starts the workspace's own
-        # MASC_BASE_PATH and MASC_CONFIG_DIR. The command resolves its file from
-        # those two before the --base-path, so left in, they would make the
-        # check read another runtime.toml than the server does. Keys stay.
-        environment = {'PATH': '/usr/bin', 'MASC_BASE_PATH': '/elsewhere', 'MASC_CONFIG_DIR': '/elsewhere/config',
+        # MASC_CONFIG_DIR. The command resolves its file from it before the
+        # --base-path, so left in, it would make the check read another
+        # runtime.toml than the server does. Keys stay.
+        environment = {'PATH': '/usr/bin', 'MASC_CONFIG_DIR': '/elsewhere/config',
                        'TAVILY_API_KEY': 'tvly-fixture'}
         with patch.dict(os.environ, environment, clear=True), \
                 patch.object(SETUP.subprocess, 'run', return_value=completed()) as run, \
                 contextlib.redirect_stderr(io.StringIO()):
             SETUP.check_web_search('/bin/masc', '/workspace')
         given = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_BASE_PATH', given)
         self.assertNotIn('MASC_CONFIG_DIR', given)
         self.assertEqual((given['PATH'], given['TAVILY_API_KEY']), ('/usr/bin', 'tvly-fixture'))
 
@@ -2200,14 +2199,13 @@ class SearchChoices(unittest.TestCase):
         # The same reason as the check's: `masc web-search-setup` resolves
         # runtime.toml from MASC_CONFIG_DIR ahead of --base-path, so a shell
         # that exports it would send the choice to another workspace's file.
-        environment = {'PATH': '/usr/bin', 'MASC_BASE_PATH': '/elsewhere', 'MASC_CONFIG_DIR': '/elsewhere/config',
+        environment = {'PATH': '/usr/bin', 'MASC_CONFIG_DIR': '/elsewhere/config',
                        SETUP.ZAI_KEY_VARIABLE: self.KEY}
         with patch.dict(os.environ, environment, clear=True), \
                 patch.object(SETUP.subprocess, 'run', return_value=completed()) as run, \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertTrue(SETUP.run_web_search_setup('/bin/masc', '/workspace', ['--provider', 'zai']))
         given = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_BASE_PATH', given)
         self.assertNotIn('MASC_CONFIG_DIR', given)
         # The key stays: it is what the command reports as found.
         self.assertEqual(given[SETUP.ZAI_KEY_VARIABLE], self.KEY)

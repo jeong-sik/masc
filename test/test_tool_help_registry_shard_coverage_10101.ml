@@ -17,9 +17,9 @@ module Types = Masc_domain
    [@ Tool_shard.base_tools] pattern, this test surfaces it
    immediately by name. *)
 
-(* Module init resolves the runtime base path at startup —
-   the #9903 prod-guard raises under HOME.  Same dune
-   [setenv] pattern as #10091 / #10097. *)
+(* The registry resolves the runtime base path when it is first read; the
+   #9903 prod-guard raises under HOME, so the suite adopts a temp workspace
+   before any case runs. *)
 let () =
   let dir =
     Filename.concat (Filename.get_temp_dir_name ())

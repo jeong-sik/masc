@@ -56,8 +56,8 @@ def exercise(binary, base):
     day = root / "costs" / "2026-12" / "02.jsonl"
 
     def run(*args, ok=True):
-        result = subprocess.run([binary, "--json", *args], cwd=base, text=True,
-                                capture_output=True, env={**os.environ, "MASC_BASE_PATH": str(base)})
+        result = subprocess.run([binary, "--json", "--base-path", str(base), *args],
+                                cwd=base, text=True, capture_output=True)
         if ok:
             assert result.returncode == 0, result.stderr
             return json.loads(result.stdout)
@@ -75,6 +75,19 @@ def exercise(binary, base):
         return report()["current_linked_task_usage"]["settled_inferences"]
 
     empty = report()
+    # No flag: the local workspace wins over a different, valid default.
+    (root / "config").mkdir(exist_ok=True)
+    with TemporaryDirectory() as tmp:
+        xdg = Path(tmp)
+        other = xdg / "other"
+        (other / ".masc" / "config").mkdir(parents=True)
+        (xdg / "masc").mkdir()
+        (xdg / "masc" / "default-base-path").write_text(str(other.resolve()) + "\n", encoding="utf-8")
+        implicit = subprocess.run([binary, "--json", "--goal", "g"], cwd=base,
+                                  env=dict(os.environ, XDG_CONFIG_HOME=tmp),
+                                  text=True, capture_output=True)
+        assert implicit.returncode == 0, implicit.stderr
+        assert json.loads(implicit.stdout)["verification_run_id"] == "run-1"
     assert empty["verification_run_id"] == "run-1"
     assert empty["creation_to_confirmation_seconds"] == 60
     assert empty["proven_at"] == START

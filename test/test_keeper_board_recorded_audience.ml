@@ -26,7 +26,7 @@ let rec remove_tree path =
     else Sys.remove path
 ;;
 
-(* The Board store lives under [MASC_BASE_PATH]; pointing it at the workspace
+(* The Board store lives under the adopted workspace; adopting the temp one
    keeps its JSONL file inside the directory this test removes. *)
 let with_workspace f =
   Eio_main.run

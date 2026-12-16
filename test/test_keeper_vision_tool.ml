@@ -2482,9 +2482,9 @@ let test_browser_screenshot_reaches_vision_reader () =
            | Tool_result.Completed _|Deferred _|Failed _ -> failwith "a screenshot without a Keeper did not return its image block");
           let handle = assoc_string "artifact" data in
           let root_dir = Vt.vision_store_dir ~base_path ~keeper_name:meta.name () in
-          (* The test executable points MASC_BASE_PATH at the last workspace
-             it opened, which after the attach is the served one, so the
-             ambient store is named by its base, not read from the env. *)
+          (* The test executable adopts the last workspace it opened, which
+             after the attach is the served one, so the ambient store is
+             named by its base, not read from the adopted workspace. *)
           let ambient_dir = Vt.vision_store_dir ~base_path:ambient_base ~keeper_name:meta.name () in
           assert (root_dir <> ambient_dir);
           let att_store = Attachment_store.create ~base_path in

@@ -1431,7 +1431,6 @@ let test_board_comment_votes_roundtrip () =
         try Unix.realpath config.Workspace.base_path
         with Unix.Unix_error _ -> config.Workspace.base_path
       in
-      let prev_base = Sys.getenv_opt "MASC_BASE_PATH" in
       let every_name =
         Masc.Recipient_lookup.make (fun candidate ->
             Ok
@@ -1442,12 +1441,9 @@ let test_board_comment_votes_roundtrip () =
       Fun.protect
         ~finally:(fun () ->
           Masc.Board.reset_global_for_test ();
-          Masc.Board_dispatch.reset_for_test ();
-          match prev_base with
-          | None -> Unix.unsetenv "MASC_BASE_PATH"
-          | Some v -> Unix.putenv "MASC_BASE_PATH" v)
+          Masc.Board_dispatch.reset_for_test ())
         (fun () ->
-          Unix.putenv "MASC_BASE_PATH" base_path;
+          Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
           Masc.Board.reset_global_for_test ();
           Masc.Board_dispatch.reset_for_test ();
           (match

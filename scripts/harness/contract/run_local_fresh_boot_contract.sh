@@ -175,7 +175,6 @@ echo "[run-local-smoke] port=${PORT}"
 echo "[run-local-smoke] log=${LOG_FILE}"
 
 env \
-  -u MASC_BASE_PATH \
   -u MASC_CONFIG_DIR \
   -u MASC_HOST \
   -u MASC_PORT \
@@ -196,7 +195,6 @@ unset OPERATOR_PAT
 
 (
   env \
-    -u MASC_BASE_PATH \
     -u MASC_CONFIG_DIR \
     -u MASC_HOST \
     -u MASC_PORT \

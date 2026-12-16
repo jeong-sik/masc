@@ -463,7 +463,7 @@ let masc_base_dir () =
   | Some base_path -> Common.masc_dir_from_base_path ~base_path
   | None ->
     invalid_arg
-      "MASC workspace is unresolved; pass --base-path or set MASC_BASE_PATH"
+      "MASC workspace is unresolved; pass --base-path or run inside a workspace"
 
 let ensure_audio_dir () =
   let dir = Filename.concat (masc_base_dir ()) "audio" in

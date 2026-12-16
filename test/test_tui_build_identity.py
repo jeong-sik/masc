@@ -64,7 +64,13 @@ def run(binary: Path, server_binary: Path, stamp: str | None,
         # the global level initialized by the normal runtime. Keep WARN/ERROR
         # visible while testing the separate no-Git informational contract.
         environment["MASC_LOG_MCP_LEVEL"] = "warn"
-        environment["MASC_BASE_PATH"] = str(blocked_base / "runtime")
+        # The server is given no workspace. A private HOME holds no recorded
+        # default, so a resolution it should not make lands below this
+        # directory, where the footprint check sees it.
+        home = root / "home"
+        home.mkdir()
+        environment["HOME"] = str(home)
+        environment.pop("XDG_CONFIG_HOME", None)
 
         def footprint() -> set[str]:
             return {str(path.relative_to(root)) for path in root.rglob("*")}

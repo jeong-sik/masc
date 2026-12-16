@@ -345,6 +345,7 @@ let run () =
   let cost_usd = ref 0.0 in
   let period = ref None in
   let json_output = ref false in
+  let base_path = ref None in
   let specs =
     [ "--log", Arg.Unit (fun () -> action := Log), "Log a cost entry"
     ; "--report", Arg.Unit (fun () -> action := Report), "Show cost report"
@@ -360,9 +361,17 @@ let run () =
     ; "--period", Arg.String (fun value -> period := Some value),
         "Report period: hourly|daily|weekly|monthly|all (default: daily)"
     ; "--json", Arg.Set json_output, "Output as JSON"
+    ; "--base-path", Arg.String (fun value -> base_path := Some value),
+        "Workspace root (default: cwd with .masc/config, then recorded workspace, then cwd)"
     ]
   in
   Arg.parse specs (fun _ -> ()) "masc-cost: Track multi-agent costs\n";
+  (* Keep the standalone cwd fallback when neither source names a workspace. *)
+  (match Workspace_root.resolve_current ~flag:!base_path with
+   | Ok workspace -> Workspace_root.adopt workspace
+   | Error (Workspace_root.No_workspace _) -> ()
+   | Error (Workspace_root.Unanchored _ as error) ->
+     fatal (Workspace_root.error_message error));
   match !action, !goal_id with
   | Log, Some _ -> fatal "--goal is a report option"
   | Report, Some id ->

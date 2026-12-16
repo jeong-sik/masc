@@ -95,23 +95,23 @@ let normalize_base_path path =
 let running_under_test_executable () =
   Host_config.is_test_mode (Host_config.host ()).test_mode
 
-let sync_test_base_path_env resolved_path =
+let adopt_for_test_executable resolved_path =
   if running_under_test_executable () then
     match (Host_config.from_env ()).base_path with
     | Some current when String.equal current resolved_path -> ()
     | _ ->
-        Unix.putenv Env_config_core.base_path_env_key resolved_path;
-        Log.Workspace.info "Synchronized MASC_BASE_PATH=%s for test executable %s"
+        Adopted_workspace.adopt resolved_path;
+        Log.Workspace.info "Adopted workspace %s for test executable %s"
           resolved_path (Filename.basename Sys.executable_name)
 
 (** Dedupe MASC-base-path log lines across back-to-back identical resolutions.
 
     [resolve_masc_base_path] is called on every HTTP request (see
-    [server_mcp_transport_http_session.default_base_path]). cwd and
-    [MASC_BASE_PATH] are invariant per server lifetime, so every call
+    [server_mcp_transport_http_session.default_base_path]). cwd and the
+    adopted workspace are invariant per server lifetime, so every call
     produces the same log lines — which used to spam the log every few
-    seconds. The resolver still runs in full (so env changes in tests
-    are honored); only log emission is suppressed when the exact message
+    seconds. The resolver still runs in full (so a test that adopts
+    another workspace is honored); only log emission is suppressed when the exact message
     has been logged before.
 
     The set is unbounded because the number of distinct log lines the
@@ -142,56 +142,49 @@ let resolve_requested_base_path path =
       log_once_info "MASC base: %s (no git root found)" requested;
       requested
 
+(* Two names for one directory: [/var/x] and [/private/var/x] on macOS, or a
+   path through a symlink. A path that does not exist yet has no realpath and
+   matches only by spelling. *)
+let same_directory a b =
+  String.equal a b
+  || (match Unix.realpath a, Unix.realpath b with
+      | real_a, real_b -> String.equal real_a real_b
+      | exception Unix.Unix_error _ -> false)
+
+let log_base_path_source source chosen =
+  match source with
+  | Env_config_core.Adopted ->
+    log_once_info "MASC base: %s (adopted workspace)" chosen
+  | Env_config_core.From_persisted_default record ->
+    log_once_info "MASC base: %s (default recorded in %s)" chosen record
+
 (** Resolve base_path with a single authority:
-    - in normal executables, explicit [MASC_BASE_PATH] wins
-    - in test executables, a shell-provided [MASC_BASE_PATH] override is
-      ignored unless it matches the requested path. There is no opt-in: the
-      only thing one buys is a test executable writing into a live workspace
+    - in normal executables, the adopted workspace (else the recorded
+      default) wins
+    - in test executables, a workspace adopted earlier in the process is
+      ignored unless it names the requested directory: a test names the
+      workspace it measures
     - otherwise resolve the requested path to its git root *)
-let resolved_base_path_cache = Atomic.make None
-
-let cache_resolved_base_path path =
-  Atomic.set resolved_base_path_cache (Some path)
-
 let resolve_masc_base_path path =
-  match Atomic.get resolved_base_path_cache with
-  | Some cached -> cached
-  | None ->
-    let requested = resolve_requested_base_path path in
-    (* Read the source alongside the value: the log line used to call every
-       answer "explicit MASC_BASE_PATH", including a workspace that came from
-       the recorded default rather than the environment. *)
-    match Env_config_core.base_path_source_opt () with
-    | Some (_source, explicit)
-      when running_under_test_executable ()
-           && not (String.equal explicit requested) ->
-        (* Test executable and the inherited [MASC_BASE_PATH] diverges from
-           the requested path: ignore it. A matching override
-           ([explicit = requested]) is intentionally left to fall through to
-           the [Some explicit] arm below, which keeps it — the docstring's
-           "ignored unless it matches the requested path". The former broad
-           arm (same body, no equality guard) shadowed this narrower one,
-           leaving it unreachable; OCaml does not flag [when]-guard
-           redundancy, so the dead arm compiled silently.
-
-           There is no opt-out. The one thing an opt-out buys is a test
-           executable writing into a live workspace, which is the one outcome
-           this arm exists to prevent. *)
+  match Env_config_core.base_path_source_opt () with
+  | Some (source, chosen) when not (running_under_test_executable ()) ->
+      log_base_path_source source chosen;
+      chosen
+  | Some (source, chosen) ->
+      let requested = resolve_requested_base_path path in
+      if same_directory chosen requested then begin
+        log_base_path_source source chosen;
+        chosen
+      end else begin
         log_once_info
-          "Ignoring test MASC_BASE_PATH override=%s for requested path %s"
-          explicit path;
+          "Ignoring adopted workspace %s for requested path %s in a test executable"
+          chosen path;
         requested
-    | Some (source, explicit) ->
-        (match source with
-         | Env_config_core.From_env key ->
-           log_once_info "MASC base: %s (%s)" explicit key
-         | Env_config_core.From_persisted_default record ->
-           log_once_info "MASC base: %s (default recorded in %s)" explicit record);
-        explicit
-    | None when running_under_test_executable () -> requested
-    | None ->
-        Log.Backend.error "%s" (Env_config_core.base_path_not_set_message ());
-        exit 1
+      end
+  | None when running_under_test_executable () -> resolve_requested_base_path path
+  | None ->
+      Log.Backend.error "%s" (Env_config_core.base_path_not_set_message ());
+      exit 1
 
 let resolve_server_default_base_path path = resolve_masc_base_path path
 
@@ -202,8 +195,8 @@ let resolve_server_default_base_path path = resolve_masc_base_path path
    kept, so a temp-shaped base request can never resolve to a non-temp
    base — whatever executable makes it, test-named or not.
    The guard fires on the only branch that can still do this: a
-   non-test-named binary with an inherited MASC_BASE_PATH (| Some explicit
-   -> explicit). test_-prefixed executables keep temp on every branch
+   non-test-named binary whose adopted workspace or recorded default is
+   outside temp. test_-prefixed executables keep temp on every branch
    already; scratch dirs outside the four temp roots (e.g. a fixture dir
    inside the repo) are not covered by this predicate — that is a separate
    concern. *)
@@ -388,7 +381,7 @@ let reset_default_config_cache () =
 let build_default_config base_path =
   (* Resolve to git root for worktree support - all worktrees share same .masc/ *)
   let resolved_path = runtime_base_path (Ambient base_path) in
-  sync_test_base_path_env resolved_path;
+  adopt_for_test_executable resolved_path;
   let backend_config = backend_config_for resolved_path in
   (* #10919: this factory is invoked per tool dispatch (callers include
      mcp_server_eio_call_tool and mcp_tool_runtime_workspace) — 1745 inits /
@@ -433,13 +426,13 @@ let default_config base_path =
          | Memory _ -> ());
         cfg)
 
-(** Create config bypassing the {!default_config} cache, syncing the test
-    base-path env to the resolved path.
+(** Create config bypassing the {!default_config} cache; a test executable
+    adopts the resolved path.
     [on_backend_ready] is called after backend creation, allowing callers
     to initialize dependent systems (e.g., Board) without Workspace depending on them. *)
 let default_config_uncached ?(on_backend_ready = fun _backend -> ()) base_path =
   let resolved_path = runtime_base_path (Ambient base_path) in
-  sync_test_base_path_env resolved_path;
+  adopt_for_test_executable resolved_path;
   let backend_config = backend_config_for resolved_path in
   (* #10919: same noise pattern as [default_config]; demote success
      path to DEBUG.  Failure / fallback paths below stay at WARN. *)

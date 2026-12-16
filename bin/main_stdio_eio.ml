@@ -24,11 +24,8 @@ let run_cmd cli_base_path =
       (Server_base_path_guard.startup_root ~cli_base_path)
   in
   let normalized_base_path = workspace.Workspace_root.root in
-  Unix.putenv
-    Env_config_core.base_path_resolution_source_env_key
-    (Workspace_root.source_label workspace.Workspace_root.source);
   (* Create an explicit missing workspace root, then freeze the canonical
-     owner identity before the lease, environment, backend, or runtime sees it. *)
+     owner identity before the lease, backend, or runtime sees it. *)
   Fs_compat.mkdir_p normalized_base_path;
   let base_path =
     match Server_base_path_guard.canonicalize_existing normalized_base_path with
@@ -39,8 +36,8 @@ let run_cmd cli_base_path =
         (Server_base_path_guard.format_canonicalization_error error);
       exit 1
   in
-  Unix.putenv Env_config_core.base_path_env_key base_path;
-  Workspace_utils_backend_setup.cache_resolved_base_path base_path;
+  Workspace_root.adopt workspace;
+  Adopted_workspace.adopt base_path;
   Eio_main.run @@ fun env ->
   Crypto_rng.ensure_default ();
   Eio_guard.enable ();

@@ -50,7 +50,7 @@ llama-server의 프리픽스 캐시는 요청 토큰열이 슬롯의 기존 열�
 
 ## 3. MASC 등록
 
-### 3.1 `<MASC_BASE_PATH>/.masc/config/runtime.toml`
+### 3.1 `<base-path>/.masc/config/runtime.toml`
 
 ```toml
 [providers.llama_cpp]
@@ -118,7 +118,7 @@ runtime.toml은 dashboard API로 핫 반영할 수 있다:
 ```sh
 # 검증만 (저장 안 함)
 curl -s -X POST localhost:8935/api/v1/runtime/config/raw/preview \
-  -H "Authorization: Bearer $(cat <MASC_BASE_PATH>/.masc/auth/dashboard.token)" \
+  -H "Authorization: Bearer $(cat <base-path>/.masc/auth/dashboard.token)" \
   --data-binary @runtime.toml
 # 저장 + 핫 리로드
 curl -s -X POST localhost:8935/api/v1/runtime/config/raw ...

@@ -144,17 +144,15 @@ let run_all () =
                 | _ -> () (* skip dirs / symlinks / fifos *))
            done)
   in
-  (* Treat empty/whitespace-only or relative [MASC_BASE_PATH] as unset.
-     The repo convention sets env vars to "" via [Unix.putenv name ""]
-     when "unset" is the intended semantic. A non-absolute base path
-     ("." / "tmp" / "./logs") would resolve [tmp_dir] against the
-     daemon's cwd and unlink unrelated files in whichever directory
-     the binary was launched from — refuse to traverse it. *)
-  (match Sys.getenv_opt Env_config_core.base_path_env_key |> Option.map String.trim with
-   | None | Some "" -> ()
+  (* The workspace the process adopted names the tmp directory to purge. A
+     non-absolute root ("." / "tmp" / "./logs") would resolve [tmp_dir]
+     against the daemon's cwd and unlink unrelated files in whichever
+     directory the binary was launched from — refuse to traverse it. *)
+  (match Adopted_workspace.root () with
+   | None -> ()
    | Some base_path when Filename.is_relative base_path ->
      Log.Server.debug
-       "[Shutdown] tmp cleanup skipped: MASC_BASE_PATH=%s is not absolute"
+       "[Shutdown] tmp cleanup skipped: adopted workspace %s is not absolute"
        base_path
    | Some base_path ->
      (* Layout SSOT via [Config_dir_resolver]. *)

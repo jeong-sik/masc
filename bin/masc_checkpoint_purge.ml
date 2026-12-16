@@ -40,7 +40,7 @@ Options:
   --keeper NAME            the keeper whose checkpoint is purged; its meta names
                            the trace, and its turn log and Librarian files are read
   --trace ID               optional: refuse unless the keeper's meta names this trace
-  --base DIR               workspace root (default: MASC_BASE_PATH or cwd)
+  --base DIR               workspace root (default: the recorded default, else cwd)
   --apply                  back up, install the purged checkpoint over the head
                            it read, then delete the history archive entries of
                            the checkpoint before it

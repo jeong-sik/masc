@@ -465,7 +465,7 @@ let test_cli_workspace ?(linked_worktree = false) () =
       Fs_compat.remove_tree owner_root;
       Fs_compat.remove_tree lease_root)
     (fun () ->
-      Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+      Adopted_workspace.with_adopted None @@ fun () ->
       let config = Masc.Workspace.default_config base_path in
       let checkpoint = checkpoint_fixture () in
       let session_dir = Masc.Keeper_fs.keeper_session_dir config checkpoint.session_id in
@@ -499,11 +499,8 @@ let test_cli_workspace ?(linked_worktree = false) () =
        | Error detail -> Alcotest.failf "keeper meta: %s" detail);
       let before = workspace_contents owner_root in
       let run_cli
-            ?(from_cwd = false) ?(exit_code = 0) ?(reports_checkpoint = true)
+            ?(exit_code = 0) ?(reports_checkpoint = true)
             ?(identity = [ "--keeper"; keeper_name ]) args =
-        let runtime_base_path =
-          Masc.Workspace.runtime_base_path (Masc.Workspace.Explicit base_path)
-        in
         let executable =
           Sys.getenv "MASC_TEST_CHECKPOINT_PURGE_EXE"
           |> Config_dir_resolver.absolute_path
@@ -513,7 +510,6 @@ let test_cli_workspace ?(linked_worktree = false) () =
           ; "XDG_CONFIG_HOME=" ^ owner_root
           ; "MASC_BASE_PATH_LEASE_DIR=" ^ lease_root
           ]
-          @ (if from_cwd then [] else [ "MASC_BASE_PATH=" ^ runtime_base_path ])
         in
         let output =
           Eio.Process.parse_out
@@ -529,8 +525,8 @@ let test_cli_workspace ?(linked_worktree = false) () =
         print_string output;
         output
       in
-      let run_cli ?from_cwd ?exit_code ?reports_checkpoint ?identity args =
-        let (_ : string) = run_cli ?from_cwd ?exit_code ?reports_checkpoint ?identity args in
+      let run_cli ?exit_code ?reports_checkpoint ?identity args =
+        let (_ : string) = run_cli ?exit_code ?reports_checkpoint ?identity args in
         ()
       in
       (* The keeper names the trace; a trace argument only cross-checks it. *)
@@ -551,10 +547,6 @@ let test_cli_workspace ?(linked_worktree = false) () =
         "dry-run leaves all workspace files and directories unchanged"
         before (workspace_contents owner_root);
       run_cli [];
-      Alcotest.(check (list (pair string (option string))))
-        "MASC_BASE_PATH dry-run uses the same workspace without writes"
-        before (workspace_contents owner_root);
-      run_cli ~from_cwd:true [];
       Alcotest.(check (list (pair string (option string))))
         "no base or recorded default uses current workspace without writes"
         before (workspace_contents owner_root);
@@ -612,7 +604,7 @@ let test_cli_recovery_writes_the_turn_log_line () =
   let owner_root = Filename.temp_dir "checkpoint-purge-recovery-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree owner_root)
   @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None
+  Adopted_workspace.with_adopted None
   @@ fun () ->
   let config = Masc.Workspace.default_config owner_root in
   let keeper_name = "purge-cli-recovery" in
@@ -691,9 +683,6 @@ let test_cli_recovery_writes_the_turn_log_line () =
     |> List.filter (String.starts_with ~prefix:("backups-checkpoint-purge-" ^ trace ^ "-"))
   in
   let apply ~exit_code =
-    let runtime_base_path =
-      Masc.Workspace.runtime_base_path (Masc.Workspace.Explicit owner_root)
-    in
     let output =
       Eio.Process.parse_out
         ~cwd:Eio.Path.(Eio.Stdenv.fs env / owner_root)
@@ -701,7 +690,6 @@ let test_cli_recovery_writes_the_turn_log_line () =
           [| "HOME=" ^ owner_root
            ; "XDG_CONFIG_HOME=" ^ owner_root
            ; "MASC_BASE_PATH_LEASE_DIR=" ^ owner_root
-           ; "MASC_BASE_PATH=" ^ runtime_base_path
           |]
         ~is_success:(Int.equal exit_code)
         (Eio.Stdenv.process_mgr env) Eio.Buf_read.take_all

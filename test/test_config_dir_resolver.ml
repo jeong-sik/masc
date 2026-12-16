@@ -88,13 +88,13 @@ target = "runtime.primary"
 |};
   config
 
-let make_inputs ?env_base_path ?env_config_dir
+let make_inputs ?base_path ?env_config_dir
     ?(cwd = "/tmp/cwd") ?(executable_name = "/tmp/bin/masc") () =
   Config_dir_resolver.
     {
       cwd;
       executable_name;
-      env_base_path;
+      base_path;
       env_config_dir;
     }
 
@@ -116,38 +116,6 @@ let test_sanitize_inherited_test_env_opt_keeps_runtime_override () =
   in
   check (option string) "runtime override preserved"
     (Some "/tmp/test-config-root") actual
-
-let test_sanitize_inherited_test_base_path_opt_drops_captured_home_path () =
-  let actual =
-    Config_dir_resolver.sanitize_inherited_test_base_path_opt
-      ~running_under_test_executable:true ~allow_inherited:false
-      ~initial:(Some "/tmp/captured-home/ws")
-      ~current:(Some "/tmp/captured-home/ws")
-      ~home:(Some "/tmp/captured-home/ws")
-  in
-  check (option string) "same captured MASC_BASE_PATH ignored" None actual
-
-let test_sanitize_inherited_test_base_path_opt_keeps_sibling_prefix_path () =
-  let actual =
-    Config_dir_resolver.sanitize_inherited_test_base_path_opt
-      ~running_under_test_executable:true ~allow_inherited:false
-      ~initial:(Some "/tmp/captured-home/ws2")
-      ~current:(Some "/tmp/captured-home/ws2")
-      ~home:(Some "/tmp/captured-home/ws")
-  in
-  check (option string) "sibling path preserved"
-    (Some "/tmp/captured-home/ws2") actual
-
-let test_sanitize_inherited_test_base_path_opt_keeps_process_temp_path () =
-  let actual =
-    Config_dir_resolver.sanitize_inherited_test_base_path_opt
-      ~running_under_test_executable:true ~allow_inherited:false
-      ~initial:(Some "/tmp/test-agent_core-worker-base")
-      ~current:(Some "/tmp/test-agent_core-worker-base")
-      ~home:(Some "/tmp/captured-home/ws")
-  in
-  check (option string) "process temp base preserved"
-    (Some "/tmp/test-agent_core-worker-base") actual
 
 let test_sanitize_inherited_test_env_opt_keeps_value_with_opt_in () =
   let actual =
@@ -171,15 +139,15 @@ let test_inputs_from_env_honors_config_path_override_opt_in () =
   check string "root source" "env"
     (Config_dir_resolver.source_to_string resolution.config_root.source)
 
-let test_inputs_from_env_honors_base_path_override_opt_in () =
+let test_inputs_from_env_read_the_adopted_workspace () =
   with_temp_dir "config-dir-inputs-env-base" @@ fun root ->
   let base = Filename.concat root "base" in
   let _config = make_config_root (Filename.concat base Common.masc_dirname) in
   with_env "MASC_CONFIG_DIR" None @@ fun () ->
-  with_env "MASC_BASE_PATH" (Some base) @@ fun () ->
+  Adopted_workspace.with_adopted (Some base) @@ fun () ->
   let inputs = Config_dir_resolver.inputs_from_env () in
-  check (option string) "inputs preserve base env" (Some base)
-    inputs.env_base_path;
+  check (option string) "inputs carry the adopted workspace" (Some base)
+    inputs.base_path;
   let resolution = Config_dir_resolver.resolve_with inputs in
   check string "root source" "local_masc"
     (Config_dir_resolver.source_to_string resolution.config_root.source)
@@ -193,7 +161,7 @@ let test_inputs_from_env_survives_deleted_cwd () =
   Unix.mkdir doomed 0o755;
   let _config = make_config_root (Filename.concat base Common.masc_dirname) in
   with_env "MASC_CONFIG_DIR" None @@ fun () ->
-  with_env "MASC_BASE_PATH" (Some base) @@ fun () ->
+  Adopted_workspace.with_adopted (Some base) @@ fun () ->
   let saved_cwd = Sys.getcwd () in
   Unix.chdir doomed;
   Fun.protect
@@ -374,7 +342,7 @@ let test_local_masc_fallback_ignores_external_config () =
   ignore (make_config_root (Filename.concat external_root Common.masc_dirname));
   let resolution =
     Config_dir_resolver.resolve_with
-      (make_inputs ~cwd:root ~env_base_path:target
+      (make_inputs ~cwd:root ~base_path:target
          ~executable_name:"/tmp/nonexistent-masc" ())
   in
   check string "status" "ready"
@@ -390,7 +358,7 @@ let test_local_masc_fallback_collapses_explicit_masc_dir () =
   let resolution =
     Config_dir_resolver.resolve_with
       (make_inputs ~cwd:root
-         ~env_base_path:(Filename.concat target Common.masc_dirname)
+         ~base_path:(Filename.concat target Common.masc_dirname)
          ~executable_name:"/tmp/nonexistent-masc" ())
   in
   check string "status" "ready"
@@ -483,7 +451,7 @@ let test_keeper_declaration_path_follows_config_dir () =
 let test_child_workspace_does_not_inherit_parent_config () =
   let inherited =
     [| "PATH=/bin"; "MASC_CONFIG_DIR=/mounted/read-only-config";
-       "MASC_BASE_PATH=/mounted/parent"; "MASC_CONFIG_DIR=/other/parent";
+       "MASC_CONFIG_DIR=/other/parent";
        "MODEL_CREDENTIAL=value=with=equals" |]
   in
   let original = Array.copy inherited in
@@ -491,7 +459,6 @@ let test_child_workspace_does_not_inherit_parent_config () =
       ~cwd:"/sandbox" ~base_path:"capture/.masc" ~env:inherited in
   check (list string) "child uses the workspace it will validate and start"
     [ "PATH=/bin"; "MODEL_CREDENTIAL=value=with=equals";
-      "MASC_BASE_PATH=/sandbox/capture";
       "MASC_CONFIG_DIR=/sandbox/capture/.masc/config" ]
     (Array.to_list child);
   check (list string) "parent environment is unchanged"
@@ -515,7 +482,7 @@ let test_current_working_dir_survives_deleted_cwd () =
   let doomed = Filename.concat root "doomed" in
   Unix.mkdir home 0o755;
   Unix.mkdir doomed 0o755;
-  with_env "MASC_BASE_PATH" None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   with_env "HOME" (Some home) @@ fun () ->
   Config_dir_resolver.reset ();
   let saved_cwd = Sys.getcwd () in
@@ -529,17 +496,17 @@ let test_current_working_dir_survives_deleted_cwd () =
       check string "deleted cwd falls back to HOME" home
         (Config_dir_resolver.current_working_dir ()))
 
-let test_base_path_or_cwd_honors_env () =
-  with_env "MASC_BASE_PATH" (Some "/tmp/masc-base-from-env") (fun () ->
+let test_base_path_or_cwd_honors_the_adopted_workspace () =
+  Adopted_workspace.with_adopted (Some "/tmp/masc-adopted-base") (fun () ->
     Config_dir_resolver.reset ();
-    check string "base_path_or_cwd uses env" "/tmp/masc-base-from-env"
+    check string "base_path_or_cwd uses the adopted workspace" "/tmp/masc-adopted-base"
       (Config_dir_resolver.base_path_or_cwd ()))
 
-let test_base_path_or_cwd_anchors_relative_env_to_cwd () =
+let test_base_path_or_cwd_anchors_a_relative_workspace_to_cwd () =
   with_temp_dir "config-dir-relative-base" @@ fun root ->
   let cwd = Filename.concat root "cwd" in
   Unix.mkdir cwd 0o755;
-  with_env "MASC_BASE_PATH" (Some "relative-root") (fun () ->
+  Adopted_workspace.with_adopted (Some "relative-root") (fun () ->
     Config_dir_resolver.reset ();
     let saved_cwd = Sys.getcwd () in
     Unix.chdir cwd;
@@ -552,16 +519,35 @@ let test_base_path_or_cwd_anchors_relative_env_to_cwd () =
            which returns the symlink-canonical cwd (on macOS the temp dir
            [/var/…] resolves to [/private/var/…]). Canonicalize the known
            cwd so the expected value matches the resolver's real anchor. *)
-        check string "base_path_or_cwd anchors relative env under cwd"
+        check string "base_path_or_cwd anchors a relative workspace under cwd"
           (Filename.concat (Unix.realpath cwd) "relative-root")
           (Config_dir_resolver.base_path_or_cwd ())))
 
 let test_base_path_or_cwd_falls_back_to_cwd () =
-  with_env "MASC_BASE_PATH" None (fun () ->
+  Adopted_workspace.with_adopted None (fun () ->
     Config_dir_resolver.reset ();
     check string "base_path_or_cwd falls back to cwd"
       (Config_dir_resolver.current_working_dir ())
       (Config_dir_resolver.base_path_or_cwd ()))
+
+(* The resolution is cached, and the cache answers for the workspace it was
+   read for: an entry point that adopts another workspace reads that
+   workspace's config root without asking the resolver to forget. *)
+let test_resolve_follows_a_new_adoption_without_a_reset () =
+  with_temp_dir "config-dir-adopted-first" @@ fun first ->
+  with_temp_dir "config-dir-adopted-second" @@ fun second ->
+  let first_config = make_config_root (Filename.concat first Common.masc_dirname) in
+  let second_config = make_config_root (Filename.concat second Common.masc_dirname) in
+  with_env "MASC_CONFIG_DIR" None @@ fun () ->
+  Config_dir_resolver.reset ();
+  Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
+    Adopted_workspace.with_adopted (Some first) (fun () ->
+      check string "the first workspace's config root" (Unix.realpath first_config)
+        (Unix.realpath (Config_dir_resolver.resolve ()).config_root.path);
+      Adopted_workspace.adopt second;
+      check string "the second workspace's config root, with no reset between"
+        (Unix.realpath second_config)
+        (Unix.realpath (Config_dir_resolver.resolve ()).config_root.path)))
 
 let test_resolve_publishes_one_immutable_snapshot_across_domains () =
   Config_dir_resolver.reset ();
@@ -635,7 +621,7 @@ let test_canonical_owner_over_a_symlink_alias () =
       mkdir_p config;
       write_file (Filename.concat config "runtime.toml") "[runtime]\n";
       with_env "MASC_CONFIG_DIR" None (fun () ->
-        with_env "MASC_BASE_PATH" (Some owner) (fun () ->
+        Adopted_workspace.with_adopted (Some owner) (fun () ->
           Config_dir_resolver.reset ();
           let locked = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:owner in
           let resolved = Config_dir_resolver.resolve () in
@@ -679,7 +665,7 @@ let test_resolve_for_base_path_relative_does_not_double () =
       let config = make_config_root (Filename.concat ws Common.masc_dirname) in
       let custom_cfg = Filename.concat ws "custom-cfg" in
       mkdir_p custom_cfg;
-      with_env "MASC_BASE_PATH" None @@ fun () ->
+      Adopted_workspace.with_adopted None @@ fun () ->
       with_env "MASC_CONFIG_DIR" None @@ fun () ->
       let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:"ws" in
       check string "status" "ready"
@@ -725,6 +711,8 @@ let () =
             test_external_config_is_not_a_fallback;
           test_case "publishes one immutable snapshot across domains" `Quick
             test_resolve_publishes_one_immutable_snapshot_across_domains;
+          test_case "follows a new adoption without a reset" `Quick
+            test_resolve_follows_a_new_adoption_without_a_reset;
           test_case "reset while a config read is in progress" `Quick
             test_reset_during_config_read;
           test_case "resolve_for_base_path resolves relative base path once"
@@ -736,18 +724,12 @@ let () =
             test_sanitize_inherited_test_env_opt_drops_captured_parent_shell_value;
           test_case "keeps runtime override" `Quick
             test_sanitize_inherited_test_env_opt_keeps_runtime_override;
-          test_case "drops captured parent-shell base path by default" `Quick
-            test_sanitize_inherited_test_base_path_opt_drops_captured_home_path;
-          test_case "keeps sibling prefix base path" `Quick
-            test_sanitize_inherited_test_base_path_opt_keeps_sibling_prefix_path;
-          test_case "keeps process temp base path" `Quick
-            test_sanitize_inherited_test_base_path_opt_keeps_process_temp_path;
           test_case "opt-in preserves config-path override" `Quick
             test_sanitize_inherited_test_env_opt_keeps_value_with_opt_in;
           test_case "inputs_from_env honors config-path override opt-in" `Quick
             test_inputs_from_env_honors_config_path_override_opt_in;
-          test_case "inputs_from_env honors base-path override opt-in" `Quick
-            test_inputs_from_env_honors_base_path_override_opt_in;
+          test_case "inputs_from_env reads the adopted workspace" `Quick
+            test_inputs_from_env_read_the_adopted_workspace;
           test_case "inputs_from_env survives deleted cwd" `Quick
             test_inputs_from_env_survives_deleted_cwd;
           test_case "canonicalizes explicit base path" `Quick
@@ -789,10 +771,10 @@ let () =
             test_current_working_dir_returns_absolute;
           test_case "current_working_dir survives deleted cwd" `Quick
             test_current_working_dir_survives_deleted_cwd;
-          test_case "base_path_or_cwd honors MASC_BASE_PATH" `Quick
-            test_base_path_or_cwd_honors_env;
-          test_case "base_path_or_cwd anchors relative MASC_BASE_PATH"
-            `Quick test_base_path_or_cwd_anchors_relative_env_to_cwd;
+          test_case "base_path_or_cwd honors the adopted workspace" `Quick
+            test_base_path_or_cwd_honors_the_adopted_workspace;
+          test_case "base_path_or_cwd anchors a relative workspace"
+            `Quick test_base_path_or_cwd_anchors_a_relative_workspace_to_cwd;
           test_case "base_path_or_cwd falls back to cwd" `Quick
             test_base_path_or_cwd_falls_back_to_cwd;
         ] );

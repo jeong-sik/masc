@@ -179,26 +179,22 @@ let with_process_env key value f =
   Fun.protect ~finally:(fun () -> install inherited) f
 ;;
 
-(* Runs [f] with [root] as the workspace this process has chosen, then puts
-   the previous choice back. Tests name their workspace here instead of
-   writing MASC_BASE_PATH themselves: RFC
-   masc-finds-its-workspace-without-an-environment-variable takes the choice
-   out of the environment, and this is the one place in the tests that has to
-   follow it. The config resolver drops its cached answer on the way in and
-   on the way out, so [f] and the code after it each read their own
-   workspace. *)
+(* Runs [f] with [root] as the workspace this process has adopted, then puts
+   the previous choice back. The config resolver drops its cached answer on
+   the way in and on the way out, so [f] and the code after it each read their
+   own workspace. *)
 let with_workspace root f =
-  with_process_env Env_config_core.base_path_env_key (Some root) (fun () ->
+  Adopted_workspace.with_adopted (Some root) (fun () ->
     Config_dir_resolver.reset ();
     Fun.protect ~finally:Config_dir_resolver.reset f)
 ;;
 
-(* Makes [root] the workspace this process has chosen and keeps it, the way a
+(* Makes [root] the workspace this process has adopted and keeps it, the way a
    masc command does once at startup. A test executable that works in one
    workspace from start to end says so here; a test that must give the choice
    back afterwards uses [with_workspace]. *)
 let adopt_workspace root =
-  Unix.putenv Env_config_core.base_path_env_key root;
+  Adopted_workspace.adopt root;
   Config_dir_resolver.reset ()
 ;;
 

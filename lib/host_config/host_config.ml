@@ -77,10 +77,9 @@ let host () =
   ; base_path_lease_root = base_path_lease_root_of_env get_opt
   ; policy_dir = tmp
   ; base_path =
-      (* base_path field carries the *normalised* value
-         (previously Env_config_core.base_path_opt).  Empty / missing
-         env returns None; non-empty trimmed values are passed through
-         Env_config_core.normalize_masc_base_path_input. *)
+      (* base_path field carries the *normalised* value. No adopted
+         workspace and no usable record give None; non-empty trimmed values
+         are passed through Env_config_core.normalize_masc_base_path_input. *)
       base_path
   ; base_path_raw
   ; config_dir = get_opt Env_config_core.config_dir_env_key

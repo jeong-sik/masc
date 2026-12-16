@@ -108,7 +108,6 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
                         + os.pathsep + os.environ.get("PATH", ""))
         # Resolve the explicitly supplied base instead of an operator override.
         self.env.pop("MASC_CONFIG_DIR", None)
-        self.env.pop("MASC_BASE_PATH", None)
         # A profile variable of the host running the test would send the
         # bootstrap's read of the account's email to another file.
         self.env.pop("GIT_CONFIG_GLOBAL", None)

@@ -1,6 +1,6 @@
 (* The installer prepares a workspace and, until #35022's sibling problem was
    fixed, wrote that path nowhere a later command could read. A bare `masc` or
-   `masc start` then died with "MASC_BASE_PATH is not set" on a machine where
+   `masc start` then died saying no base path was set on a machine where
    setup had just succeeded (measured on a fresh mac, 2026-09-10).
 
    These cases pin the three answers the resolver can give and the order they
@@ -14,11 +14,10 @@ let with_config_home run =
   Unix.mkdir dir 0o700;
   let previous = Sys.getenv_opt "XDG_CONFIG_HOME" in
   Unix.putenv "XDG_CONFIG_HOME" dir;
-  Unix.putenv "MASC_BASE_PATH" "";
   Fun.protect
     ~finally:(fun () ->
       Unix.putenv "XDG_CONFIG_HOME" (Option.value ~default:"" previous))
-    (fun () -> run dir)
+    (fun () -> Adopted_workspace.with_adopted None (fun () -> run dir))
 
 let workspace_with_masc_dir () =
   let dir = Filename.temp_file "masc-workspace" "" in
@@ -132,25 +131,22 @@ let test_a_record_with_masc_but_no_config_is_stale () =
     | EC.Unread_under_test { record } ->
       failf "%s is a temp config home, not the operator's" record)
 
-let test_explicit_input_wins_over_the_record () =
+let test_the_adopted_workspace_wins_over_the_record () =
   with_config_home (fun _ ->
     let recorded = workspace_with_masc_dir () in
-    let explicit = workspace_with_masc_dir () in
+    let adopted = workspace_with_masc_dir () in
     let _ = recorded_path (EC.record_default_base_path recorded) in
     check
       (option string)
-      "with no env, the record answers"
+      "with nothing adopted, the record answers"
       (Some (Unix.realpath recorded))
       (Option.map snd (EC.base_path_source_opt ()));
-    Unix.putenv "MASC_BASE_PATH" explicit;
-    (match EC.base_path_source_opt () with
-     | Some (EC.From_env key, value) ->
-       check string "env is the source" EC.base_path_env_key key;
-       check string "and env wins" explicit value
-     | Some (EC.From_persisted_default record, _) ->
-       failf "the record %s should not win over an explicit env value" record
-     | None -> fail "an explicit env value was set");
-    Unix.putenv "MASC_BASE_PATH" "")
+    Adopted_workspace.with_adopted (Some adopted) (fun () ->
+      match EC.base_path_source_opt () with
+      | Some (EC.Adopted, value) -> check string "and the adopted workspace wins" adopted value
+      | Some (EC.From_persisted_default record, _) ->
+        failf "the record %s should not win over an adopted workspace" record
+      | None -> fail "a workspace was adopted"))
 
 let test_relative_record_cannot_select_the_callers_workspace () =
   with_config_home (fun config_home ->
@@ -245,9 +241,9 @@ let () =
             `Quick
             test_a_record_with_masc_but_no_config_is_stale
         ; test_case
-            "explicit input wins over the record"
+            "the adopted workspace wins over the record"
             `Quick
-            test_explicit_input_wins_over_the_record
+            test_the_adopted_workspace_wins_over_the_record
         ; test_case
             "a relative record cannot select the caller's workspace"
             `Quick

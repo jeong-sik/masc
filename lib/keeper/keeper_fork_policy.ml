@@ -2,6 +2,8 @@ type enrollment =
   { uid : Keeper_id.Uid.t
   ; slots : int
   ; panels : (string * string list) list
+  ; slack : (string * string list) list
+  ; discord : (string * string list) list
   }
 
 type t = (string * enrollment) list
@@ -32,33 +34,36 @@ let rec map_entries read = function
     (key, item) :: tail
 ;;
 
-let panel installation node =
+let targets scope node =
   let* outputs = Otoml.find_result node (Otoml.get_array Otoml.get_string) [] in
   let valid name = String.trim name <> "" && String.trim name = name in
-  if not (valid installation && List.for_all valid outputs)
-  then Error "an installation and each output must be nonblank and exact"
+  if not (valid scope && List.for_all valid outputs)
+  then Error "a scope and each target must be nonblank and exact"
   else if List.length (List.sort_uniq String.compare outputs) <> List.length outputs
-  then Error "duplicate panel output"
+  then Error "duplicate target"
   else Ok outputs
 ;;
 
 let parse_enrollment keeper node =
   let* _ = Keeper_id.Keeper_name.of_string keeper in
   let* fields = Otoml.find_result node Otoml.get_table [] in
-  let* () = exact_keys ["keeper_id"; "slots"; "panels"] fields in
+  let* () = exact_keys ["keeper_id"; "slots"; "panels"; "slack"; "discord"] fields in
   let* id = Otoml.find_result node Otoml.get_string ["keeper_id"] in
   let* uid = Keeper_id.Uid.of_string id |> Result.map_error (fun _ -> "invalid keeper_id") in
   let* slots = Otoml.find_result node Otoml.get_integer ["slots"] in
   if slots < 0 then Error "slots must be nonnegative"
   else
-    let+ panels =
-      match List.assoc_opt "panels" fields with
+    let section name =
+      match List.assoc_opt name fields with
       | None -> Ok []
       | Some bindings ->
         let* rows = Otoml.find_result bindings Otoml.get_table [] in
-        map_entries panel rows
+        map_entries targets rows
     in
-    { uid; slots; panels }
+    let* panels = section "panels" in
+    let* slack = section "slack" in
+    let+ discord = section "discord" in
+    { uid; slots; panels; slack; discord }
 ;;
 
 let parse text =
@@ -114,4 +119,15 @@ let allows_panel policy ~keeper ~uid ~reactive ~installation ~output =
     row.slots > 0
     && Keeper_fork_laws.eligible Keeper_id.Uid.equal Scoped reactive row.uid uid
     && Option.exists (List.mem output) (List.assoc_opt installation row.panels)
+;;
+
+let allows_dialogue policy ~keeper ~uid ~reactive (address:Keeper_fork_dialogue.address) =
+  match List.assoc_opt keeper policy with
+  | None -> false
+  | Some row ->
+    let targets = match address.route with Slack _ -> row.slack | Discord _ -> row.discord in
+    let configured = Option.exists (List.mem address.channel)
+        (List.assoc_opt address.workspace targets) in
+    Keeper_fork_laws.dialogue_grant (row.slots > 0)
+      (Option.exists (Keeper_id.Uid.equal row.uid) uid) reactive configured
 ;;

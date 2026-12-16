@@ -500,10 +500,21 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     PRIMARY KEY(script_id, revision)
 );
 
+-- Private to the presenter. Never put a reflection in the shared booking note.
+CREATE TABLE IF NOT EXISTS shift_reflections (
+    shift_id TEXT PRIMARY KEY,
+    host TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    voice_segment_id TEXT NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
+    observation TEXT NOT NULL,
+    change TEXT NOT NULL
+);
+
 -- Keep clock observations even when the booking is replaced before its first line.
 CREATE TABLE IF NOT EXISTS shift_airtime (
     seq INTEGER PRIMARY KEY, shift_id TEXT NOT NULL, channel TEXT NOT NULL,
-    observed_at REAL NOT NULL, programme_key TEXT NOT NULL
+    observed_at REAL NOT NULL, programme_key TEXT NOT NULL,
+    after_start_seq INTEGER, through_start_seq INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_shift_airtime_channel ON shift_airtime(channel, observed_at);
 CREATE INDEX IF NOT EXISTS idx_shift_airtime_id ON shift_airtime(shift_id, seq);
@@ -795,6 +806,11 @@ class RadioStore:
                          AND t.programme_key=v.programme_key AND t.created_at IN (v.created_at, v.created_at+0.001)
                          AND t.status IN ('playing','queued')"""
                 )
+            airtime = {c["name"] for c in self.db.execute("PRAGMA table_info(shift_airtime)")}
+            if "after_start_seq" not in airtime:
+                self.db.execute("ALTER TABLE shift_airtime ADD COLUMN after_start_seq INTEGER")
+            if "through_start_seq" not in airtime:
+                self.db.execute("ALTER TABLE shift_airtime ADD COLUMN through_start_seq INTEGER")
             shift_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}
             if "roster_managed" not in shift_columns:
                 # Legacy notes are free text. Preserve existing assignments as
@@ -3615,6 +3631,7 @@ class RadioStore:
                            WHERE id = ?""",
                         (status.value, clean_note, roster_managed, ts, prior["id"]),
                     )
+                    self._observe_shift_change(prior, status, ts)
                     return self.get_shift_by_id(prior["id"])
             shift_id = identity("radio-shift-v2", cid, slot_start, clean_host, os.urandom(16).hex())
             self.db.execute(
@@ -3662,6 +3679,8 @@ class RadioStore:
         """Keep the last starts, including ties with a same-clock restart."""
         with self.transaction():
             self._close_host_lines(channel)
+            for row in self.db.execute("SELECT id FROM shifts WHERE channel=? AND status='on_air'", (channel,)):
+                self._end_shift_lines(row["id"])
             self.db.execute(
                 """INSERT INTO channel_closures(channel, closed_at, segment_id)
                    SELECT channel, :now, id FROM segments
@@ -3702,15 +3721,37 @@ class RadioStore:
         ).fetchone()
         return row[0] if row else None
 
+    def _observe_shift_change(self, row, status: ShiftStatus, now: float) -> None:
+        if status == ShiftStatus.COMPLETED:
+            self._end_shift_lines(row["id"])
+        elif status == ShiftStatus.ON_AIR and row["status"] != ShiftStatus.ON_AIR:
+            # Both booking confirmation and direct acceptance can resume
+            # an assignment whose ID and programme key remain cached.
+            if key := self.shift_programme(row["id"]):
+                self.record_shift_programme(row["id"], key, now)
+
+    def _end_shift_lines(self, shift_id: str) -> None:
+        # Both ends use the playout ledger. The timestamps on successive
+        # assignments can overlap after a correction of the station clock.
+        self.db.execute(
+            """UPDATE shift_airtime SET through_start_seq=(
+                   SELECT COALESCE(MAX(start_seq),0) FROM segments WHERE start_seq>0)
+               WHERE shift_id=? AND through_start_seq IS NULL""", (shift_id,),
+        )
+
     def record_shift_programme(self, shift_id: str, key: str, now: float) -> None:
         """Observe the clock's assignment, separately from invitations and actual speech."""
         with self.transaction():
-            if self.shift_programme(shift_id) == key:
+            last = self.db.execute(
+                """SELECT programme_key, through_start_seq FROM shift_airtime
+                   WHERE shift_id=? ORDER BY seq DESC LIMIT 1""", (shift_id,),
+            ).fetchone()
+            if last and last["programme_key"] == key and last["through_start_seq"] is None:
                 return
             observation = self.db.execute(
-                """INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key)
-                   SELECT id,channel,?,? FROM shifts WHERE id=? AND status='on_air'
-                     AND slot_start<=? AND slot_end>?""",
+                """INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key,after_start_seq)
+                   SELECT id,channel,?,?,(SELECT COALESCE(MAX(start_seq),0) FROM segments WHERE start_seq>0)
+                   FROM shifts WHERE id=? AND status='on_air' AND slot_start<=? AND slot_end>?""",
                 (now, key, shift_id, now, now),
             )
             if observation.rowcount:
@@ -3867,6 +3908,7 @@ class RadioStore:
                 """,
                 (status.value, clean_note, ts, shift_id),
             )
+            self._observe_shift_change(row, status, ts)
             updated = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
         return dict(updated)
 
@@ -3880,6 +3922,13 @@ class RadioStore:
                 """,
                 (ShiftStatus.COMPLETED.value, now, cid, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now),
             )
+            if cur.rowcount:
+                ended = self.db.execute(
+                    """SELECT id FROM shifts WHERE channel=? AND status='completed'
+                       AND slot_end<=? AND updated_at=?""", (cid, now, now),
+                )
+                for row in ended:
+                    self._end_shift_lines(row["id"])
             return cur.rowcount
 
     def record_shift_break(self, channel: str, slot_start: int, now: float, *, segment_id: str) -> None:
@@ -3943,11 +3992,13 @@ class RadioStore:
                 self.set_meta(f"notice_miss:{cid}", last["id"])
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
-                    previous_line: tuple[float, str] | None = None, after_programme: float | None = None) -> sqlite3.Cursor:
+                    previous_line: tuple[float, str] | None = None, after_programme: float | None = None,
+                    start_range: tuple[int, int] | None = None) -> sqlite3.Cursor:
         """Use the same question, consent and airtime checks in handovers and closed reports."""
         after, previous_id = previous_line if previous_line is not None else (start, None)
         params = {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key,
                   "after": after, "previous_id": previous_id, "first": start, "last_other": after_programme}
+        params["floor"], params["ceiling"] = start_range or (None, None)
         if airtime_key:
             # Bound the question scan by the earliest relevant response or
             # decision from a continuous programme straddling the cut.
@@ -3964,6 +4015,7 @@ class RadioStore:
                            AND state IN ('declined','expired')
                    ) earlier ON q.id=earlier.ask_segment_id
                    WHERE q.programme_key=:key AND q.started_at<:start
+                     AND (:ceiling IS NULL OR q.start_seq<=:ceiling)
                      AND (:last_other IS NULL OR q.started_at>:last_other)""", params,
             ).fetchone()[0]
             if prior is not None:
@@ -3987,9 +4039,13 @@ class RadioStore:
                     (r.status = 'queued' AND r.started_at IS NULL
                         AND r.created_at >= :start AND r.created_at < :end)
                     OR (r.status IN ('playing', 'finished', 'skipped')
-                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end)
+                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end
+                        AND (:ceiling IS NULL OR r.start_seq<=:ceiling)
+                        AND (:floor IS NULL OR r.started_at<:start OR r.start_seq>:floor))
                 )
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
+                AND (:ceiling IS NULL OR q.start_seq<=:ceiling)
+                AND (:floor IS NULL OR q.started_at<:start OR q.start_seq>:floor)
                 AND (:key IS NULL OR q.programme_key = :key)
                 AND q.started_at >= :first AND q.started_at < :end
                 AND (:last_other IS NULL OR q.started_at>:last_other)

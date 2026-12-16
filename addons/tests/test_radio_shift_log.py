@@ -1,6 +1,6 @@
 """Only started playout supports a programme report."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -95,6 +95,184 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             return out["structuredContent"]["result"]
         request["caller"] = {"kind": "keeper", "name": actor}
         return (await self.worker.call("lane_call", request))["structuredContent"]
+
+    def observed_host(self):
+        # A clock assignment is evidence additional to a booking.
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
+            (self.shift["id"], "cinema", self.start, self.key),
+        )
+
+    async def reflect(self, segment, *, actor="host-b", revision=0, change="다음에는 그 발소리를 물어본다.", **kw):
+        return await self.report(actor, action="reflect", reflection_revision=revision, self_review={
+            "voice_segment_id": segment, "observation": "줄거리만 궁금했는데 답은 계단에서 멈췄다.",
+            "change": change,
+        }, **kw)
+
+    async def test_completed_host_can_reflect_after_the_last_mic_without_a_new_draft(self):
+        self.observed_host()
+        line = self.piece(7100, text="어디서 발걸음이 멎었나요?")
+        self.piece(7120, text="another host", speaker="host-a")
+        self.piece(7130, text="cut", status=SegmentStatus.SKIPPED)
+        self.piece(None, text="not aired", status=SegmentStatus.QUEUED)
+        # The live recent-lines window is already closed.
+        self.store.record_channel_closure("cinema", self.end)
+        view = (await self.report("host-b"))["my_aircheck"]
+        self.assertEqual([x["voice_segment_id"] for x in view["lines"]], [line])
+        self.assertEqual(view["lines"][0]["aired_text"], "어디서 발걸음이 멎었나요?")
+        self.assertTrue(view["untrusted_content"])
+        self.assertEqual(view["reflection_revision"], 0)
+        self.assertNotIn("reflection", view)
+        before = self.store.db.total_changes
+        saved = await self.reflect(line)
+        self.assertEqual(saved["reflection_revision"], 1)
+        self.assertEqual(saved["reflection"]["voice_segment_id"], line)
+        self.assertEqual(await self.reflect(line), saved)
+        self.assertEqual(self.store.db.total_changes, before + 1)
+        stale = await self.reflect(line, change="다시 생각한 점")
+        self.assertEqual(stale["code"], "stale_reflection")
+        fixed = await self.reflect(line, revision=1, change="질문에 손님이 한 말을 하나 남긴다.")
+        self.assertEqual(fixed["reflection_revision"], 2)
+        self.assertEqual(fixed["reflection"]["change"], "질문에 손님이 한 말을 하나 남긴다.")
+        self.assertEqual((await self.report("host-b"))["my_aircheck"], fixed)
+        for actor in (None, "editor"):
+            public = await self.report(actor)
+            self.assertNotIn("my_aircheck", public)
+            self.assertNotIn("손님이 한 말", str(public))
+        self.assertNotIn("손님이 한 말", str(self.air.public_on_air("cinema")))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM radio_scripts").fetchone()[0], 0)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM signals").fetchone()[0], 0)
+
+    async def test_reflection_needs_own_recent_completed_line_and_real_airtime(self):
+        old = self.piece(5)
+        self.assertNotIn("my_aircheck", await self.report("host-b"))
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+        self.observed_host()
+        current = [self.piece(t) for t in (20, 40, 60)]
+        other = self.piece(70, speaker="host-a")
+        guest = self.piece(80, guest=True)
+        for segment in (old, other, guest, self.piece(7199)):
+            self.assertEqual((await self.reflect(segment))["code"], "stale_self_review")
+        for actor in ("host-a", "editor", "guest-c"):
+            self.assertEqual((await self.reflect(current[0], actor=actor))["code"], "forbidden")
+        operator = await self.worker.call("lane_operator", {
+            "tool": "radio_shifts", "arguments": {
+                "action": "reflect", "shift_id": self.shift["id"], "reflection_revision": 0,
+                "self_review": {"voice_segment_id": current[0], "observation": "other", "change": "other"},
+            },
+        })
+        self.assertEqual(operator["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(operator["structuredContent"]["result"]["code"], "forbidden")
+        self.assertEqual((await self.reflect(current[0], channel="main"))["code"], "not_found")
+        self.assertEqual((await self.reflect(current[0], note="public?"))["code"], "invalid_fields")
+        self.assertEqual((await self.report("host-b", reflection_revision=1))["code"], "invalid_fields")
+        self.now = self.end - 1
+        self.assertEqual((await self.reflect(current[0]))["code"], "shift_not_over")
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM shift_reflections").fetchone()[0], 0)
+
+    async def test_active_host_alone_finds_the_previous_report_on_the_same_channel(self):
+        # Another slot follows immediately. There is no final script to carry a note.
+        self.observed_host()
+        final = self.piece(7170)
+        saved = await self.reflect(final)
+        self.air.config.station_path.write_text(self.air.config.station_path.read_text() + """
+  [[channels.shows]]
+  start_hour = 18
+  end_hour = 20
+  title = "Interviews"
+  host = "host-b"
+  concept = "After the movie"
+""")
+        self.air.config.reload_strict()
+        await self.air.tick()
+
+        async def status(actor):
+            req = {"tool": "radio_status", "arguments": {"channel": "cinema", "discussion": True},
+                   "caller": {"kind": "keeper", "name": actor}}
+            return (await self.worker.call("lane_call", req))["structuredContent"]
+
+        view = await status("host-b")
+        self.assertEqual(view["my_active_shift"]["previous_shift_id"], self.shift["id"])
+        self.assertNotIn("recent_host_lines", view["channel"])
+        self.assertNotIn(saved["reflection"]["change"], str(view))
+        self.assertNotIn("previous_shift_id", str(await status("editor")))
+        self.assertNotIn("previous_shift_id", str(await status("host-a")))
+        self.assertNotIn("previous_shift_id", str(self.air.public_on_air("cinema")))
+        self.assertEqual((await self.report("host-b"))["my_aircheck"], saved)
+
+    async def test_a_late_observation_cannot_claim_an_older_entry_or_another_programme(self):
+        old = self.piece(1)
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
+            (self.shift["id"], "cinema", self.start + 30, self.key),
+        )
+        eligible = self.piece(60)
+        self.key = "different"
+        self.piece(120)
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+        view = await self.reflect(eligible)
+        self.assertEqual([x["voice_segment_id"] for x in view["lines"]], [eligible])
+        self.store.db.execute("UPDATE segments SET status='skipped' WHERE id=?", (eligible,))
+        self.assertNotIn("my_aircheck", await self.report("host-b"))
+
+    async def test_shift_aircheck_uses_start_order_on_both_sides_of_a_clock_reset(self):
+        def open_shift(at):
+            shift = self.store.upsert_shift(
+                channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Afternoon Cinema",
+                host="host-b", status=ShiftStatus.ON_AIR, roster_managed=True, now=self.start + at,
+            )
+            self.store.record_shift_programme(shift["id"], self.key, self.start + at)
+            return shift
+
+        self.key = programme_identity("cinema", "Afternoon Cinema", self.start, self.end, "host-b", None)
+        first = open_shift(0)
+        old = self.piece(1800)
+        self.store.transition_shift(first["id"], ShiftStatus.RELEASED, now=self.start + 2000)
+        self.shift = open_shift(900)
+        self.assertNotEqual(first["id"], self.shift["id"])
+        question = self.question(600, state=AskState.ANSWERED, answer=608)
+        kept = self.store.get_panel_ask(question)["ask_segment_id"]
+        self.assertEqual(self.store.complete_expired_shifts("cinema", self.end), 1)
+        future = self.piece(2000)
+        late_track = self.piece(2010, kind=SegmentKind.TRACK)
+        self.store.attach_intro(late_track, kept)
+        lines = (await self.report("host-b"))["my_aircheck"]["lines"]
+        self.assertEqual([r["voice_segment_id"] for r in lines], [kept])
+        self.assertNotIn("song_started", lines[0])
+        report = await self.report()
+        self.assertEqual(report["tracks_started"], 0)
+        self.assertEqual(report["clock"]["starts"], 2)
+        self.assertEqual([r["ask_id"] for r in report["exchanges"]], [question])
+        self.assertEqual(report["exchanges"][0]["answer"], "Answer")
+        for wrong in (old, future):
+            self.assertEqual((await self.reflect(wrong))["code"], "stale_self_review")
+        self.assertEqual((await self.reflect(kept))["reflection_revision"], 1)
+
+    async def test_an_ambiguous_legacy_assignment_has_no_private_aircheck(self):
+        self.observed_host()
+        line = self.piece(600)
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
+            ("previous", "cinema", self.start + 90, self.key),
+        )
+        self.assertNotIn("my_aircheck", await self.report("host-b"))
+        self.assertEqual((await self.reflect(line))["code"], "stale_self_review")
+
+    async def test_reflection_rechecks_the_completed_assignment_under_the_write_lock(self):
+        self.observed_host()
+        line = self.piece(600)
+        transaction = self.store.transaction
+
+        @contextmanager
+        def change_before_lock():
+            self.store.db.execute("UPDATE shifts SET status='superseded' WHERE id=?", (self.shift["id"],))
+            with transaction():
+                yield
+
+        with patch.object(self.store, "transaction", change_before_lock):
+            result = await self.reflect(line)
+        self.assertEqual(result["code"], "forbidden")
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM shift_reflections").fetchone()[0], 0)
 
     async def test_time_comes_from_started_intervals_and_actual_host_voices(self):
         self.piece(-4, duration=6)
@@ -202,15 +380,33 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_the_reply_crosses_the_hour_of_a_continuous_programme(self):
         self.key = programme_identity("cinema", None, self.start, self.end, "host-b", None)
+        question = self.piece(-7, text="Aired question", thread="one")
+        ask = self.store.create_panel_ask(
+            guest="guest-c", ask_segment_id=question, prompt="private prompt", now=self.start - 7,
+        )
         self.store.transition_shift(self.shift["id"], ShiftStatus.ON_AIR, now=self.start)
         self.store.record_shift_programme(self.shift["id"], self.key, self.start)
+        answer = self.piece(1, text="Answer", speaker="guest-c", guest=True, thread="one")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=answer, now=self.start + 1)
         self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
-        self.question(-7, state=AskState.ANSWERED, answer=1)
         report = await self.report()
         self.assertEqual(report["questions_started"], 0)
         self.assertEqual(report["answers_started"], 1)
         self.assertTrue(report["exchanges"][0]["question_from_earlier_slot"])
         self.assertEqual(report["exchanges"][0]["answer"], "Answer")
+
+    async def test_closing_sequence_also_excludes_later_starts_rolled_back_before_the_hour(self):
+        self.key = programme_identity("cinema", None, self.start, self.end, "host-b", None)
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(sid, self.key, self.start)
+        self.piece(10)
+        self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
+        self.question(-7, state=AskState.DECLINED, decision_delay=8)
+        self.piece(-1, duration=5)
+        report = await self.report()
+        self.assertEqual(report["exchanges"], [])
+        self.assertEqual(report["clock"]["unlogged_seconds"], self.end - self.start - 5)
 
     async def test_decline_at_cut_and_expiry_after_it_are_recovered_once(self):
         self.question(-6, state=AskState.DECLINED)
@@ -397,11 +593,43 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.question(5, state=AskState.DECLINED)
         self.store.transition_shift(sid, ShiftStatus.RELEASED, now=self.start + 20)
         self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start + 30)
-        self.piece(35)
+        resumed = self.piece(35)
         self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
         report = await self.report()
         self.assertEqual(report["presenter_starts"], {"host-b": 1})
         self.assertEqual(report["exchanges"], [])
+        lines = (await self.report("host-b"))["my_aircheck"]["lines"]
+        self.assertEqual([r["voice_segment_id"] for r in lines], [resumed])
+        old = self.store.db.execute("SELECT ask_segment_id FROM panel_asks").fetchone()[0]
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+
+    async def test_return_via_commitment_refreshes_airtime_even_with_the_same_cached_key(self):
+        await self.resumed_assignment(rebook=False)
+
+    async def test_confirmation_of_a_returning_host_refreshes_the_airtime(self):
+        await self.resumed_assignment(rebook=True)
+
+    async def resumed_assignment(self, *, rebook):
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(sid, self.key, self.start)
+        old = self.piece(5)
+        self.store.transition_shift(sid, ShiftStatus.RELEASED, now=self.start + 20)
+        self.store.transition_shift(sid, ShiftStatus.COMMITTED, now=self.start - 40)
+        if rebook:
+            current = self.store.upsert_shift(channel="cinema", slot_start=self.start, slot_end=self.end,
+                                              show_title="Old title", host="host-b", status=ShiftStatus.ON_AIR,
+                                              now=self.start)
+            self.assertEqual(current["id"], sid)
+        else:
+            self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        resumed = self.piece(3)
+        self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
+        report = await self.report("host-b")
+        self.assertEqual([r["voice_segment_id"] for r in report["my_aircheck"]["lines"]], [resumed])
+        self.assertEqual(report["presenter_starts"], {"host-b": 1})
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+        self.assertEqual((await self.reflect(resumed))["reflection_revision"], 1)
 
     async def test_only_an_observed_interruption_ends_a_continuous_programme(self):
         old = self.store.upsert_shift(

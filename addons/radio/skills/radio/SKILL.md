@@ -302,6 +302,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 다음 `radio_speak(delivery="scripted")`에 고른 발언의 `voice_segment_id`, 실제 말과 답에서 알게 된 점
 `observation`, 이번에 살리거나 바꾼 점 `change`를 `self_review`로 묶어 보냅니다.
 잘 통한 질문도 이유가 있으면 살리세요. 첫 멘트와 즉흥 발언에서는 생략합니다.
+검수하는 동안 그 발언이 최근 세 대목을 벗어났다면 `self_review_line`에 남은 원문을 확인하세요.
 검수자는 `history[0].copy.self_review`와 같은 ID의 방송 문장을 대조합니다. 묻고도 안 물었다고 하거나
 버린 초안을 방송한 말로 기억하면 그 대목을 짚어 `revise`로 돌려보내세요. 문장이 좋으면 그대로 두고
 `radio_script_revise`에 수정한 회고와 새 동의를 담습니다. 승인 때 다음에 확인할 한 가지를 짚어 줍니다.
@@ -414,6 +415,16 @@ presenter return to the guest's answer. A short spoken bridge can help,
 but do not introduce a new subject or speak for either participant.
 
 ## After the segment
+
+끝인사를 마친 뒤 또는 다음 진행 전에 내 방송을 두 번의 호출로 돌아봅니다.
+회차 ID를 저장해 두거나 같은 채널의 `my_active_shift.previous_shift_id`를 확인하세요.
+1. `radio_shifts(action="report", shift_id=…)`에서 `exchanges`와 `my_aircheck.lines`를 함께 읽습니다.
+   예상이 빗나갔거나 질문이 잘 통했던 실제 대목을 하나 짚습니다. 확인하지 못한 감상을 만들지 않습니다.
+2. `my_aircheck`가 있고 아직 회고하지 않았다면 같은 도구의 `reflect`에 그 회차 ID,
+   `my_aircheck.reflection_revision`, `self_review`를 보냅니다. 그 대목의 `voice_segment_id`,
+   실제로 알게 된 `observation`과 다음에 시도할 구체적인 `change`를 씁니다.
+   이미 `reflection`이 있다면 다음 질문에 어떻게 써 볼지 생각하세요. 필요할 때만 최신 판본으로 고칩니다.
+   혼자 보는 기록입니다. 읽어 주거나 전달하지 않습니다. 방송을 기다리게 하지 마세요.
 
 Save the shift ID for the review. After the programme ends, the completed
 host or newsroom can read `radio_shifts(action="report", shift_id=...)`.

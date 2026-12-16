@@ -742,6 +742,31 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) AS n FROM radio_scripts").fetchone()["n"], before)
         self.assertEqual(len(self.voice.calls), 1)
 
+    async def test_assigned_editor_can_check_the_one_cited_line_when_the_window_moves(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        for text in ("가게 문은 누가 열어요?", "의자는 몇 시에 꺼내요?", "첫 손님은요?"):
+            await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib", text=text)
+            self.now += 7
+            await self.air.tick()
+        cited = (await self.host_lines())["lines"][-1]
+        note = {"voice_segment_id": cited["voice_segment_id"], "observation": "아침을 여는 사람을 물었다.",
+                "change": "마지막으로 떠나는 사람을 묻는다."}
+        ref = await self.draft(track_id=None, text="불은 누가 끄나요?", self_review=note)
+        event = self.event(ref)
+        view = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertNotIn("self_review_line", view)
+        await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib", text="비가 오네요.")
+        self.now += 7
+        await self.air.tick()
+        view = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertNotIn(cited, view["recent_host_lines"]["lines"])
+        self.assertEqual(view["self_review_line"], {k: cited[k] for k in ("voice_segment_id", "aired_text", "ended_at")})
+        self.assertNotIn("self_review_line", str(view["history"]))
+        self.assertNotIn("self_review_line", str(self.air.public_on_air("main")))
+        self.store.db.execute("UPDATE segments SET status='skipped' WHERE id=?", (cited["voice_segment_id"],))
+        self.assertNotIn("self_review_line", await self.call(EDITOR, "radio_scripts", grant=event))
+
     async def test_recent_host_lines_follow_actual_order_without_a_minimum_length_or_song(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
         self.cfg_live.reload_strict()

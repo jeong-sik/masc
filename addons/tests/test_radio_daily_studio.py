@@ -382,6 +382,39 @@ class DailyTests(NewsDeskCase):
         self.assertNotIn("시계 보정 후 철회", str(self.csv("programmes")))
         self.assertIn("마감 뒤 새로 확인한 멘트", str(self.csv("spoken")))
 
+    async def test_late_review_without_audio_or_brief_change_reopens_the_correct_date(self):
+        self.enable()
+        day = await self.refresh()
+        db = self.store.db
+        db.execute("""INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision, state)
+                      VALUES('late', 'main', 'host-a', 'show', '{}', 1, 'in_review')""")
+        db.execute("""INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
+                      VALUES('late', 1, '{}', ?)""", (day.end - 31,))
+        self.clock.advance(day.end - self.clock() + 1)
+        await self.refresh()
+        db.execute("""UPDATE radio_script_versions SET reviewer='desk', decision='revise',
+                      feedback='발언 출처를 확인해 주세요', reviewed_at=? WHERE script_id='late'""", (day.end - 4,))
+        await self.refresh()
+        self.assertIn("발언 출처를 확인해 주세요", str(self.csv("reviews")))
+
+    async def test_another_dates_closure_cannot_hide_a_withdrawal(self):
+        self.enable()
+        ask = self.guest_line()
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock() + 1)
+        next_day = await self.refresh()
+        self.clock.advance(next_day.end - self.clock() + 1)
+        await self.refresh()
+        index = self.output / ".editions" / "closed.json"
+        entries = json.loads(index.read_bytes())
+        entries[day.day] = entries[next_day.day]
+        entries[next_day.day] = [day.start, 10**24, [], "bad"]
+        index.write_text(json.dumps(entries))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+        await self.refresh()
+        self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+        self.assertEqual(json.loads(index.read_bytes())[next_day.day][:2], [next_day.start, next_day.end])
+
     async def test_guest_withdrawal_during_compression_is_rechecked(self):
         self.enable()
         ask = self.guest_line()

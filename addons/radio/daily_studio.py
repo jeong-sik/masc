@@ -17,7 +17,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 from daily_page import Publication, render
-from models import StationConfig, directory, programme_window, read_private_file
+from models import StationConfig, directory, identity, programme_window, read_private_file
 from news_wire import FEEDS, active_sources
 from programme_briefs import brief_key, latest_brief, occurrence
 from store import latest_by_feed
@@ -286,7 +286,7 @@ def _context(path):
     return edition
 
 
-def _signature(db, start, end):
+def _signature(db, day, start, end):
     # A clock correction can open and close a broadcast day entirely
     # between two refreshes. Start sequence and brief versions advance
     # independently of the wall clock.
@@ -299,7 +299,15 @@ def _signature(db, start, end):
     shifts = [list(r) for r in db.execute(
         """SELECT channel, slot_start, host, status, programme_booking_id FROM shifts
              WHERE slot_start>=? AND slot_start<? ORDER BY slot_start, channel""", (start, end))]
-    return [start, end, _recalls(db, start, end), last, briefs, shifts]
+    # A revision or a verdict need not start any voice or change a brief.
+    submitted, reviewed = db.execute(
+        """SELECT (SELECT count(*) FROM radio_script_versions WHERE submitted_at>=?1 AND submitted_at<?2),
+                  (SELECT count(*) FROM radio_script_versions WHERE reviewed_at>=?1 AND reviewed_at<?2)""",
+        (start, end),
+    ).fetchone()
+    recalls = _recalls(db, start, end)
+    stamp = identity("radio-studio-closure-v1", day, start, end, recalls, last, briefs, shifts, submitted, reviewed)
+    return [start, end, recalls, stamp]
 
 
 def _closed(root):
@@ -315,9 +323,9 @@ def _closed(root):
     if not isinstance(entries, dict):
         return {}
     return {day: value for day, value in entries.items()
-            if isinstance(value, list) and len(value) == 6
-            and type(value[0]) is int and type(value[1]) is int and value[0] < value[1]
-            and isinstance(value[2], list)}
+            if isinstance(value, list) and len(value) == 4
+            and type(value[0]) is int and type(value[1]) is int and -(2**63) <= value[0] < value[1] < 2**63
+            and isinstance(value[2], list) and isinstance(value[3], str)}
 
 
 def _save_context(root, edition):
@@ -360,7 +368,7 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
     for _ in range(2):
         with reader(database) as db:
             book, versions = _briefs(db, edition, home)
-            signature = _signature(db, edition.start, edition.end)
+            signature = _signature(db, edition.day, edition.start, edition.end)
             air, reviews = ledger(db, edition, observed=observed)
         page: Publication = render(book, air, reviews, days)
         with reader(database) as db:
@@ -391,7 +399,7 @@ def _close_days(home: Path, database: Path, today: Edition):
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", path.name) or path.stem >= today.day:
                 continue
             prior = closed.get(path.stem)
-            if not prior or prior != _signature(db, prior[0], prior[1]):
+            if not prior or prior != _signature(db, path.stem, prior[0], prior[1]):
                 due.append(path)
     for path in sorted(due):
         try:

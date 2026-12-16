@@ -356,6 +356,7 @@ CREATE TABLE IF NOT EXISTS shifts (
     UNIQUE(channel, slot_start)
 );
 CREATE INDEX IF NOT EXISTS idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
+CREATE INDEX IF NOT EXISTS idx_shifts_day ON shifts(slot_start, channel);
 CREATE INDEX IF NOT EXISTS idx_shifts_interrupted ON shifts(channel, updated_at, id)
     WHERE status IN ('superseded', 'released');
 

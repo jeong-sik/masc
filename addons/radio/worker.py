@@ -3009,6 +3009,10 @@ class RadioWorker:
                 return submitted
 
             case "radio_shifts":
+                if args["action"] == "reflect":
+                    # Resolve the shift, roster and clock after acquiring the writer.
+                    with self.store.transaction():
+                        return self._handle_shifts(actor, args, mark_effect, self_review)
                 return self._handle_shifts(actor, args, mark_effect, self_review)
 
             case "radio_voices":

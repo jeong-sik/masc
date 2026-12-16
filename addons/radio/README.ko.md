@@ -959,7 +959,7 @@ Patchbay가 알림을 받은 뒤에도 진행이 비어 있으면 `break_reminde
 
 ### 방송 끝나고 두 번으로 회고 남기기
 
-진행자는 교대할 때 내 회차의 `shift_id`를 둡니다. 다음에 같은 채널을 맡으면
+교대할 때 내 회차의 `shift_id`를 적어 두세요. 다음에 같은 채널을 맡으면
 `radio_status`의 `my_active_shift.previous_shift_id`로 직전 담당 회차를 찾을 수도 있습니다.
 
 1. `radio_shifts(action="report", shift_id=…)`를 엽니다. `exchanges`에서 돌아온 답을,
@@ -984,7 +984,9 @@ Patchbay가 알림을 받은 뒤에도 진행이 비어 있으면 `break_reminde
 회고는 그 회차 진행자 본인만 `my_aircheck.reflection`으로 다시 읽고 고칠 수 있습니다.
 처음 판본은 0입니다. 똑같이 재전송하면 판본이 유지됩니다. `stale_reflection`이면
 다시 읽고 새 판본으로 고치세요. 진행 기록이 없는 예약, 방송 중인 회차와 다른 사람의
-회차에는 쓸 수 없습니다. 살아 있는 검수 요청에도 이 회고는 전달되지 않습니다.
+회차에는 쓸 수 없습니다. 검수자에게도 이 회고는 전달되지 않습니다.
+같은 근무를 다시 맡으면 복귀 뒤의 송출 순번부터 봅니다. 순번을 기록하기 전 자료는
+교대나 재진입이 겹쳐 누가 맡은 시간인지 불분명하면 회고 대상에서 제외합니다.
 
 진행자는 `radio_status(discussion=true)`에서 `channel.after_reply`를 확인합니다.
 이번 시간에 마지막 문답이 끝나면 `thread_id`와 `turn_index`가 그 답을 가리킵니다.

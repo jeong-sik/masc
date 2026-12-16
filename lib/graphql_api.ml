@@ -152,7 +152,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
   ; ("Query", "goalConfirmation", Holds Masc_domain.CanAdmin)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
-  ; ("Query", "taskHistoryPage", Holds Masc_domain.CanReadState)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
@@ -2922,6 +2921,9 @@ let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
       |> Result.map (map_connection_nodes map_node)
       |> Result.map_error Gql_field_error.failed)
 
+let task_history_connection_typ =
+  Graphql_task_history.connection_typ ~page_info_typ
+
 (* ------------------------------------------------------------------------- *)
 (* Verification run & Task leaf types (shared by Schema.fix entity graph)    *)
 (* ------------------------------------------------------------------------- *)
@@ -3823,6 +3825,36 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (t : Masc_domain.task) ->
                   Option.map wrap_task_handoff t.handoff_context)
+              (* Every field that returns a Task has checked CanReadState.
+                 The history needs no more than that, so this field checks
+                 no permission of its own. *)
+            ; Schema.io_field "history"
+                ~doc:
+                  "This Task's change history, newest dated file first. When \
+                   the stores cannot be read far enough to fill the page, the \
+                   connection's problem says why, next to empty edges."
+                ~typ:(Schema.non_null task_history_connection_typ)
+                ~args:
+                  Arg.
+                    [ Arg.arg "first" ~typ:(Arg.non_null Arg.int)
+                    ; Arg.arg "after" ~typ:Arg.string
+                    ]
+                ~resolve:(fun info (t : Masc_domain.task) first after ->
+                  let live = require_live info.ctx in
+                  (* Charged by the size asked for, before the read. A list
+                     of Tasks resolves this field once per Task even after
+                     one of them failed, and each read opens the dated
+                     files. *)
+                  Result.bind (consume_entity_edge_budget live first)
+                    (fun () ->
+                      Domain_pool_ref.submit_io_or_inline
+                        ~name:"Graphql_api.Task.history" (fun () ->
+                          Graphql_task_history.read
+                            ~config:live.workspace_config ~task_id:t.id ~first
+                            ~after)
+                      |> Result.map_error (fun refusal ->
+                             Gql_field_error.Failed
+                               (Graphql_task_history.refusal_message refusal))))
             ])
       in
       let task_edge_typ =

@@ -904,7 +904,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
     ; ("goalConfirmation", "{ goalConfirmation(goalId: \"g1\") { __typename } }")
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
-    ; ("taskHistoryPage", "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ; ("laneAddons", "{ laneAddons { __typename } }")
     ; ("laneAddonAsks", "{ laneAddonAsks { __typename } }")
@@ -1005,7 +1004,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperPersonalMemory"
     ; "keeperMemoryHealth"
     ; "memoryDiff"
-    ; "taskHistoryPage"
     ; "taskInspection"
     ; "laneAddons"
     ; "laneAddonAsks"
@@ -4492,7 +4490,6 @@ let test_runtime_defaults_query () =
     ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
     ; ("goalConfirmation", "{ goalConfirmation(goalId: \"g1\") { __typename } }")
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
-    ; ("taskHistoryPage", "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ; ("laneAddons", "{ laneAddons { __typename } }")
     ; ("laneAddonAsks", "{ laneAddonAsks { __typename } }")

@@ -1,8 +1,7 @@
-(** Read-only GraphQL projections for five core operational reads:
+(** Read-only GraphQL projections for four core operational reads:
     - [Query.memoryDiff] (backing [/api/v1/memory/diff])
     - [Query.goalConfirmation] (backing [/api/v1/goals/confirmation])
     - [Query.configSchema] (backing [/api/v1/config/schema])
-    - [Query.taskHistoryPage] (backing [/api/v1/dashboard/tasks/history/page])
     - [Query.taskInspection] (backing [/api/v1/dashboard/tasks/inspection])
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
@@ -23,11 +22,10 @@ val make_fields :
     ('ctx, Goal_store.unavailable option) Gql_field_error.Schema.typ ->
   ('ctx, unit) Gql_field_error.Schema.field list
 (** [make_fields ~authorize ~goal_typ ~task_typ ~goal_store_unavailable_typ]
-    returns [[ memoryDiff; goalConfirmation; configSchema; taskHistoryPage;
-    taskInspection ]].
+    returns [[ memoryDiff; goalConfirmation; configSchema; taskInspection ]].
 
     [authorize] must enforce:
-    - [CanReadState] for [memoryDiff], [taskHistoryPage], and [taskInspection]
+    - [CanReadState] for [memoryDiff] and [taskInspection]
     - [CanAdmin] for [goalConfirmation] and [configSchema]
     and supply the caller's principal actor as [operator_id]. For
     [memoryDiff(scope: KEEPER, ...)], [reads_keeper] is checked and fails

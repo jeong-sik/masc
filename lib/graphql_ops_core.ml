@@ -287,22 +287,6 @@ let config_reload_scope_name = function
   | Csp.Restart_required -> "RESTART_REQUIRED"
 ;;
 
-let all_task_history_sources = [ Task.History_page.Activity; Task.History_page.Audit ]
-
-let task_history_source_name = function
-  | Task.History_page.Activity -> "ACTIVITY"
-  | Task.History_page.Audit -> "AUDIT"
-;;
-
-let all_task_history_source_states =
-  [ Task.History_page.Observed; Task.History_page.Not_created ]
-;;
-
-let task_history_source_state_name = function
-  | Task.History_page.Observed -> "OBSERVED"
-  | Task.History_page.Not_created -> "NOT_CREATED"
-;;
-
 type task_deletion_cleanup_enum =
   | Tdcs_required
   | Tdcs_verified
@@ -386,24 +370,6 @@ type config_secret_value_view =
   { csv_configured : bool
   ; csv_masked : string
   ; csv_source : string
-  }
-
-type task_history_event_view =
-  { the_source : Task.History_page.source
-  ; the_file : string
-  ; the_offset : int
-  ; the_event_json : string
-  }
-
-type task_history_invalid_event_view =
-  { thie_detail : string
-  ; thie_file : string
-  ; thie_offset : int
-  }
-
-type task_history_invalid_layout_view =
-  { thil_detail : string
-  ; thil_entry : string
   }
 
 type task_inspection_found_view =
@@ -550,57 +516,6 @@ let read_goal_confirmation ~(config : Workspace.config) ~operator_id ~goal_id
              ; c_goal = goal
              ; c_verification
              }))
-;;
-
-let decode_task_history_event (raw : Yojson.Safe.t) : task_history_event_view =
-  match raw with
-  | `Assoc fields ->
-    let the_source =
-      match List.assoc_opt "source" fields with
-      (* History_page uses the dated store path as the wire source. *)
-      | Some (`String name) when String.equal name (Dated_jsonl.Store.Root.relative_path Events) ->
-        Task.History_page.Audit
-      | Some _ | None -> Task.History_page.Activity
-    in
-    let the_file =
-      match List.assoc_opt "file" fields with
-      | Some (`String f) -> f
-      | Some _ | None -> ""
-    in
-    let the_offset =
-      match List.assoc_opt "offset" fields with
-      | Some (`Int o) -> o
-      | Some _ | None -> 0
-    in
-    let the_event_json =
-      match List.assoc_opt "event" fields with
-      | Some ev -> Yojson.Safe.to_string ev
-      | None -> Yojson.Safe.to_string raw
-    in
-    { the_source; the_file; the_offset; the_event_json }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    { the_source = Task.History_page.Activity
-    ; the_file = ""
-    ; the_offset = 0
-    ; the_event_json = Yojson.Safe.to_string raw
-    }
-;;
-
-let read_task_history_page ~(config : Workspace.config) ~task_id ~limit ~cursor =
-  let module History = Task.History_page in
-  let open Result.Syntax in
-  let* task_id =
-    if (not (String.equal task_id "")) && String.equal task_id (String.trim task_id)
-    then Ok task_id
-    else Error History.Invalid_request
-  in
-  let* max_events = if limit > 0 then Ok limit else Error History.Invalid_request in
-  let* cursor =
-    match cursor with
-    | None -> Ok None
-    | Some text -> Result.map Option.some (History.cursor_of_string text)
-  in
-  History.read ~config ~task_id ~max_events ?cursor ()
 ;;
 
 type task_inspection_outcome =
@@ -1871,140 +1786,7 @@ let make_fields (type ctx)
     Schema.add_type config_schema_result_typ config_schema_unavailable_typ
   in
 
-  (* ---- 4. Query.taskHistoryPage types ---- *)
-  let task_history_source_typ =
-    Schema.enum "TaskHistorySource"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (task_history_source_name v) ~value:v)
-           all_task_history_sources)
-  in
-  let task_history_source_state_typ =
-    Schema.enum "TaskHistorySourceState"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (task_history_source_state_name v) ~value:v)
-           all_task_history_source_states)
-  in
-  let task_history_source_status_typ =
-    Schema.obj "TaskHistorySourceStatus"
-      ~fields:
-        [ Schema.field "source" ~typ:(Schema.non_null task_history_source_typ) ~args:Arg.[]
-            ~resolve:(fun _ ((src, _) : Task.History_page.source * Task.History_page.availability) ->
-              src)
-        ; Schema.field "state" ~typ:(Schema.non_null task_history_source_state_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_, state) : Task.History_page.source * Task.History_page.availability) ->
-              state)
-        ]
-  in
-  let task_history_event_typ =
-    Schema.obj "TaskHistoryEvent"
-      ~fields:
-        [ Schema.field "source" ~typ:(Schema.non_null task_history_source_typ) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_event_view) -> e.the_source)
-        ; Schema.field "file" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_event_view) -> e.the_file)
-        ; Schema.field "offset" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_event_view) -> e.the_offset)
-        ; Schema.field "eventJson" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_event_view) -> e.the_event_json)
-        ]
-  in
-  let task_history_page_typ =
-    Schema.obj "TaskHistoryPage"
-      ~fields:
-        [ Schema.field "schema" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : Task.History_page.page) -> "masc.task-history.page/v2")
-        ; Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (p : Task.History_page.page) -> p.task_id)
-        ; Schema.field "cursor" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (p : Task.History_page.page) ->
-              Option.map Task.History_page.cursor_to_string p.cursor)
-        ; Schema.field "sources"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null task_history_source_status_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Task.History_page.page) -> p.sources)
-        ; Schema.field "events"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null task_history_event_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Task.History_page.page) ->
-              List.map decode_task_history_event p.events)
-        ; Schema.field "nextCursor" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (p : Task.History_page.page) ->
-              Option.map Task.History_page.cursor_to_string p.next_cursor)
-        ]
-  in
-  let task_history_invalid_request_typ =
-    Schema.obj "TaskHistoryInvalidRequest"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let task_history_invalid_cursor_typ =
-    Schema.obj "TaskHistoryInvalidCursor"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let task_history_source_changed_typ =
-    Schema.obj "TaskHistorySourceChanged"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let task_history_invalid_event_typ =
-    Schema.obj "TaskHistoryInvalidEvent"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_invalid_event_view) -> e.thie_detail)
-        ; Schema.field "file" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_invalid_event_view) -> e.thie_file)
-        ; Schema.field "offset" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_invalid_event_view) -> e.thie_offset)
-        ]
-  in
-  let task_history_invalid_layout_typ =
-    Schema.obj "TaskHistoryInvalidLayout"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_invalid_layout_view) -> e.thil_detail)
-        ; Schema.field "entry" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : task_history_invalid_layout_view) -> e.thil_entry)
-        ]
-  in
-  let task_history_unavailable_typ =
-    Schema.obj "TaskHistoryUnavailable"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let task_history_page_result_typ = Schema.union "TaskHistoryPageResult" in
-  let thp_as_page = Schema.add_type task_history_page_result_typ task_history_page_typ in
-  let thp_as_invalid_request =
-    Schema.add_type task_history_page_result_typ task_history_invalid_request_typ
-  in
-  let thp_as_invalid_cursor =
-    Schema.add_type task_history_page_result_typ task_history_invalid_cursor_typ
-  in
-  let thp_as_source_changed =
-    Schema.add_type task_history_page_result_typ task_history_source_changed_typ
-  in
-  let thp_as_invalid_event =
-    Schema.add_type task_history_page_result_typ task_history_invalid_event_typ
-  in
-  let thp_as_invalid_layout =
-    Schema.add_type task_history_page_result_typ task_history_invalid_layout_typ
-  in
-  let thp_as_unavailable =
-    Schema.add_type task_history_page_result_typ task_history_unavailable_typ
-  in
-
-  (* ---- 5. Query.taskInspection types ---- *)
+  (* ---- 4. Query.taskInspection types ---- *)
   let task_deletion_cleanup_typ =
     Schema.enum "TaskDeletionCleanupState"
       ~values:
@@ -2172,43 +1954,6 @@ let make_fields (type ctx)
                 | Error (Csp.Not_found detail) -> csr_as_not_found detail
                 | Error (Csp.Validation_failed detail) -> csr_as_validation_failed detail
                 | Error (Csp.Store_unavailable detail) -> csr_as_unavailable detail)))
-  ; Schema.io_field "taskHistoryPage"
-      ~typ:(Schema.non_null task_history_page_result_typ)
-      ~args:
-        Arg.
-          [ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string)
-          ; Arg.arg "limit" ~typ:(Arg.non_null Arg.int)
-          ; Arg.arg "cursor" ~typ:Arg.string
-          ]
-      ~resolve:(fun info () task_id limit cursor ->
-        match authorize info.ctx ~parent:"Query" ~field:"taskHistoryPage" with
-        | Error err -> Error err
-        | Ok auth ->
-          let res =
-            Domain_pool_ref.submit_io_or_inline ~name:"Graphql_ops_core.taskHistoryPage"
-              (fun () ->
-                 read_task_history_page ~config:auth.config ~task_id ~limit ~cursor)
-          in
-          Ok
-            (match res with
-             | Ok page -> thp_as_page page
-             | Error Task.History_page.Invalid_request ->
-               thp_as_invalid_request "task_id and a positive page limit are required"
-             | Error Task.History_page.Invalid_cursor ->
-               thp_as_invalid_cursor "invalid_task_history_cursor"
-             | Error Task.History_page.Source_changed ->
-               thp_as_source_changed "task_history_source_changed"
-             | Error (Task.History_page.Invalid_event { file; offset }) ->
-               thp_as_invalid_event
-                 { thie_detail = "task_history_invalid_event"
-                 ; thie_file = file
-                 ; thie_offset = offset
-                 }
-             | Error (Task.History_page.Invalid_layout { entry }) ->
-               thp_as_invalid_layout
-                 { thil_detail = "task_history_invalid_layout"; thil_entry = entry }
-             | Error Task.History_page.Source_unavailable ->
-               thp_as_unavailable "task_history_unavailable"))
   ; Schema.io_field "taskInspection"
       ~typ:(Schema.non_null task_inspection_result_typ)
       ~args:Arg.[ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string) ]

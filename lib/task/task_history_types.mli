@@ -21,9 +21,6 @@ type error = Invalid_request | Invalid_cursor | Source_changed
   | Invalid_event of { file : string; offset : int }
   | Invalid_layout of { entry : string } | Source_unavailable
 
-type page = { task_id : string; cursor : cursor option; sources : (source * availability) list;
-  events : Yojson.Safe.t list; next_cursor : cursor option }
-
 val hash : string -> string
 
 val dated_parts : string -> (source * string * string) option

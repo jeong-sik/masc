@@ -50,20 +50,20 @@ let cursor_of_string encoded =
      | _ -> Error Invalid_cursor
      | exception Yojson.Json_error _ -> Error Invalid_cursor)
 
-let event_envelope ~file ~offset json =
-  `Assoc [
-    "source", `String (source_name file.source);
-    "file", `String file.relative;
-    "offset", `Int offset;
-    "event", json;
-  ]
+(* A row of the Task as a scan meets it: the file it is in, the byte where it
+   starts, the digest of its original line and its JSON. The digest is what a
+   cursor that continues after this row compares before reading on. *)
+type found = { found_in : file; found_at : int; found_anchor : string; found_row : Yojson.Safe.t }
+
+let found ~(file : file) ~offset ~line row =
+  { found_in = file; found_at = offset; found_anchor = hash line; found_row = row }
 
 type range_scan_outcome =
   | Reached_stop of {
       stopped_from : int;
       row_count : int;
       first_row_offset : int;
-      collected : Yojson.Safe.t list;
+      collected : found list;
       count : int;
       by_task : int list String_map.t;
       conflicting : int list String_map.t;
@@ -73,7 +73,7 @@ type range_scan_outcome =
       row_count : int;
       first_row_offset : int;
       anchor_line : string;
-      collected : Yojson.Safe.t list;
+      collected : found list;
       by_task : int list String_map.t;
       conflicting : int list String_map.t;
     }
@@ -127,7 +127,7 @@ let scan_range_raw ~task_id ~file ~reader ~start_before ~stop_at ~max_events ~co
               (match classify_row ~source:file.source line with
                | Row_task { task_id = row_tid; json } when String.equal row_tid task_id ->
                  add_string_to_table table row_tid offset;
-                 let event = event_envelope ~file ~offset json in
+                 let event = found ~file ~offset ~line json in
                  let collected = event :: collected in
                  let count = count + 1 in
                  if count < max_events then
@@ -164,7 +164,7 @@ let scan_range_raw ~task_id ~file ~reader ~start_before ~stop_at ~max_events ~co
               if not (String.equal row_tid task_id) then
                 loop offset row_count first_row_offset collected count rev_conflicting
               else
-                let event = event_envelope ~file ~offset json in
+                let event = found ~file ~offset ~line json in
                 let collected = event :: collected in
                 let count = count + 1 in
                 if count < max_events then
@@ -192,8 +192,13 @@ let rec take_up_to n acc = function
   | x :: rest -> take_up_to (n - 1) (x :: acc) rest
 
 type file_step =
-  | Step_done of Yojson.Safe.t list * cursor option
-  | Step_next_file of Yojson.Safe.t list * int
+  | Step_done of found list * cursor option
+  | Step_next_file of found list * int
+
+type event = { source : source; file : string; offset : int; row : Yojson.Safe.t; after : cursor }
+
+type page = { task_id : string; cursor : cursor option; sources : (source * availability) list;
+  events : event list; next_cursor : cursor option }
 
 let read ~config ~task_id ~max_events ?cursor () =
   if task_id="" || task_id<>String.trim task_id || max_events<=0 then Error Invalid_request
@@ -221,22 +226,29 @@ let read ~config ~task_id ~max_events ?cursor () =
               | [] -> Error Source_changed
               | file::rest as files -> if file.relative=cursor.position.file then Ok files else find rest in
             find files in
+        let cursor_at position = { task=task_id; workspace; ceilings; inventory=fingerprint; position } in
         let make_next_cursor (file : file) rest offset anchor_line =
           if offset=0 && rest=[] then None
           else
-            Some {
-              task=task_id;
-              workspace;
-              ceilings;
-              inventory=fingerprint;
-              position={
-                file=file.relative;
-                device=file.snapshot.device;
-                inode=file.snapshot.inode;
-                before=offset;
-                anchor=hash anchor_line;
-              };
-            }
+            Some (cursor_at {
+              file=file.relative;
+              device=file.snapshot.device;
+              inode=file.snapshot.inode;
+              before=offset;
+              anchor=hash anchor_line;
+            })
+        in
+        (* The cursor after a row continues with the rows older than it: the
+           same position [make_next_cursor] gives the last row of a full page. *)
+        let event_of (f : found) : event =
+          { source=f.found_in.source; file=f.found_in.relative; offset=f.found_at; row=f.found_row;
+            after=cursor_at {
+              file=f.found_in.relative;
+              device=f.found_in.snapshot.device;
+              inode=f.found_in.snapshot.inode;
+              before=f.found_at;
+              anchor=f.found_anchor;
+            } }
         in
         let scan_one_file ~first ~file ~rest initial_collected initial_count =
           let ceiling_opt = List.find_opt (fun (c : ceiling) -> c.file = file.relative) ceilings in
@@ -409,7 +421,7 @@ let read ~config ~task_id ~max_events ?cursor () =
                                else
                                  match classify_row ~source:file.source line with
                                  | Row_task { task_id = row_tid; json } when String.equal row_tid task_id ->
-                                   let event = event_envelope ~file ~offset:off json in
+                                   let event = found ~file ~offset:off ~line json in
                                    materialize (event :: collected) (count + 1) line more
                                  | Row_task _ | Row_unrelated | Row_conflicting _ | Row_invalid ->
                                    Ok `Invalidated
@@ -485,10 +497,10 @@ let read ~config ~task_id ~max_events ?cursor () =
             | Step_done (events, next_cursor) -> Ok (events, next_cursor)
             | Step_next_file (collected, count) -> scan_files false collected count rest
         in
-        let* events,next_cursor=scan_files true [] 0 files in
+        let* rows,next_cursor=scan_files true [] 0 files in
         let* after=inventory ~root ~held in
         if inventory_hash ~ceilings after<>fingerprint then Error Source_changed
-        else Ok {task_id;cursor;sources=all.observations;events;next_cursor} in
+        else Ok {task_id;cursor;sources=all.observations;events=List.map event_of rows;next_cursor} in
       Ok (run ()))
     |> function Ok result -> result | Error _ -> Error Source_unavailable
 
@@ -496,5 +508,8 @@ let to_json page =
   let token = function None -> `Null | Some cursor -> `String (cursor_to_string cursor) in
   let sources=List.map (fun (source,availability) -> `Assoc ["source",`String (source_name source);
     "state",`String (match availability with Observed -> "observed" | Not_created -> "not-created")]) page.sources in
+  let event (e : event) = `Assoc ["source",`String (source_name e.source);"file",`String e.file;
+    "offset",`Int e.offset;"event",e.row] in
   `Assoc ["schema",`String "masc.task-history.page/v2";"task_id",`String page.task_id;
-    "cursor",token page.cursor;"sources",`List sources;"events",`List page.events;"next_cursor",token page.next_cursor]
+    "cursor",token page.cursor;"sources",`List sources;"events",`List (List.map event page.events);
+    "next_cursor",token page.next_cursor]

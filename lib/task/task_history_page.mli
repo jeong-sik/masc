@@ -1,5 +1,7 @@
 (** Read-only original Task observations from the two active dated stores. *)
 type source = Activity | Audit
+val sources : source list
+(** Every source, in the order a day's two files are read. *)
 type availability = Observed | Not_created
 type cursor
 type error =
@@ -11,11 +13,21 @@ type error =
   | Source_unavailable
 val cursor_to_string : cursor -> string
 val cursor_of_string : string -> (cursor, error) result
+type event =
+  { source : source
+  ; file : string
+  ; offset : int
+  ; row : Yojson.Safe.t
+  ; after : cursor }
+(** One original row of the Task: the store it was written to, its dated
+    file relative to the workspace, the byte where the row starts, and the
+    row as written. Passing [after] back as [?cursor] reads the rows older
+    than this one, so it is the cursor of this event in a connection. *)
 type page =
   { task_id : string
   ; cursor : cursor option
   ; sources : (source * availability) list
-  ; events : Yojson.Safe.t list
+  ; events : event list
   ; next_cursor : cursor option }
 val read : config:Workspace_core.config -> task_id:string -> max_events:int ->
   ?cursor:cursor -> unit -> (page, error) result

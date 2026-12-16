@@ -248,6 +248,16 @@ let default_cwd () =
   | d -> d
   | exception Sys_error _ -> "."
 
+(* Without --base-path the TUI finds its workspace the way every masc command
+   does ({!Workspace_root}): [cwd] when it holds .masc/config, then the
+   recorded default. With neither, [cwd] names the session as it always has:
+   the TUI talks to a server by URL from a directory that is no workspace. *)
+let inferred_base_path cwd =
+  let observation = Workspace_root.observe ~flag:None () in
+  match Workspace_root.resolve { observation with Workspace_root.cwd = Some cwd } with
+  | Ok workspace -> workspace.Workspace_root.root
+  | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) -> cwd
+
 let short_commit_opt = function
   | None -> None
   | Some sha ->
@@ -407,11 +417,9 @@ let parse ?(version = Build_version.current)
           let raw_base =
             match d.base_path with
             | Some p -> p
-            | None -> (
-                match nonblank_opt (env "MASC_BASE_PATH") with
-                | Some p -> p
-                | None -> (
-                    match cwd with Some c -> c | None -> default_cwd ()))
+            | None ->
+                inferred_base_path
+                  (match cwd with Some c -> c | None -> default_cwd ())
           in
           let base_path = expand_tilde ~env raw_base in
           let workspace =

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
 import logging
@@ -633,12 +634,23 @@ def _signal_priority(kind: SignalKind | str) -> int:
     return 1
 
 
+@dataclass(frozen=True)
+class UnreadReview:
+    channel: str
+    revision: int
+    delivery: str
+    retained_by: int | None = None
+
+
 class RadioStore:
     def __init__(self, state_dir: Path):
         self.state_dir = directory(state_dir)
         self.audio_dir = directory(self.state_dir / "audio")
         self.db_path = self.state_dir / "radio.sqlite3"
         self._tx_depth = 0
+        # Track each host or guest invitation independently, only for the
+        # lifetime of the station that observed it.
+        self.unread_reviews: dict[str, UnreadReview] = {}
         self.db = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         # A station checks the same credits on every tick. Keep the cache local to this catalog.
@@ -853,6 +865,18 @@ class RadioStore:
 
     @contextmanager
     def transaction(self):
+        # A channel stop can roll back after a nested cancellation succeeds.
+        # Keep observations in step with every savepoint and the outer COMMIT.
+        before = self.unread_reviews.copy() if self.unread_reviews else None
+        try:
+            with self._transaction():
+                yield
+        except BaseException:
+            self.unread_reviews = before or {}
+            raise
+
+    @contextmanager
+    def _transaction(self):
         """Explicit atomic transaction supporting safe nesting via SAVEPOINT."""
         if self._tx_depth == 0:
             self.db.execute("BEGIN IMMEDIATE")
@@ -1019,6 +1043,7 @@ class RadioStore:
         with self.transaction():
             self.set_meta("mode", mode.value)
             if mode != PlaybackMode.LIVE:
+                self.unread_reviews.clear()
                 self.db.execute("DELETE FROM meta WHERE key GLOB 'mic_wait:*'")
                 # A presenter introduction, guest reply or ad cannot resume halfway through.
                 ts = time.time() if now is None else now
@@ -5425,6 +5450,10 @@ class RadioStore:
                  SignalKind.SHIFT_PREPARE, SignalKind.NEWSROOM_BRIEF),
             ).rowcount
         if settled:
+            for script_id, entry in self.unread_reviews.items():
+                if entry.delivery == signal_id:
+                    self.unread_reviews[script_id] = replace(entry, retained_by=self.controller_generation)
+                    break
             self._receipt_mismatches.pop(signal_id, None)
             if recovering:
                 LOG.info("Patchbay confirmed a previously mismatched delivery on the original route.")

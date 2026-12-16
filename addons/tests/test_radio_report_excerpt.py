@@ -68,6 +68,32 @@ class ReportTests(NewsDeskCase):
             "arguments": {**ref, **args} if args else {"webhook_event_id": event},
         })
 
+    async def test_recover_unread_review_does_not_count_the_excerpt_producer_as_its_reviewer(self):
+        self.air.wired_outputs = {"script_review", "script-host-a"}
+        self.station.write_text(self.schedule.replace("[station]", "[station]\nrecover_unread_reviews = true"))
+        self.cfg.reload_strict()
+        self.air.controller_attached()
+        excerpt = await self.ready()
+        ref = await self.submit(excerpt)
+        grant = ref["webhook_event_id"]
+        first, = [row for row in self.store.due_signals(self.clock()) if row["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.store.mark_signal_delivered(first["id"], grant, self.clock())
+        envelope = {"caller": {"kind": "keeper", "name": excerpt["prepared_by"]}, "webhook_event_id": grant}
+        read = await self.worker.call("lane_call", {
+            **envelope, "tool": "radio_scripts", "arguments": {"webhook_event_id": grant},
+        })
+        self.assertFalse(read["isError"], read)
+        refused = await self.worker.call("lane_call", {
+            **envelope, "tool": "radio_script_review",
+            "arguments": {**ref, "decision": "approve", "verified_excerpt_id": excerpt["id"]},
+        })
+        self.assertTrue(refused["isError"], refused)
+        self.air.controller_attached()
+        self.air.scripts.reconcile("main", self.clock())
+        second, = [row for row in self.store.due_signals(self.clock()) if row["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(json.loads(second["payload_json"])["script_id"], ref["script_id"])
+
     async def test_requires_a_real_cut_surrounding_context_and_confirmed_uploader(self):
         initial = await self.brief()
         self.assertEqual(initial["excerpt_sources"]["report.example.org"], SOURCE)

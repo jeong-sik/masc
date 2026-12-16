@@ -2669,6 +2669,21 @@ redispatches recheck the current invitation in the playout transaction.
 Pending transport retries keep the same ID. Time passing never reassigns
 a draft. An unsent review invitation waits for live mode.
 
+When playout runs independently, set `recover_unread_reviews = true` in
+`[station]` to recover a missed editor call. The default is off. If the
+controller reconnects after acknowledging an initial invitation, the
+running station can replace it once on the live `script_review` route.
+The same revision must still be first in its own queue. Host copy
+and individual guest answers have separate queues. A valid review
+attempt or a successful station handoff of the current copy to the
+reviewer's controller ends automatic recovery. This observation cannot
+detect a later failure in the controller's output pipe. Neither an
+author's view, a newsroom source's view, an operator check nor an older
+page counts. The old receipt stays on file and loses its approval right.
+Pausing or restarting playout discards this observation. Use explicit
+redispatch if an editor has already opened the copy or a replacement
+also went unanswered.
+
 Panel invitations, replies and standby offers identify the participants,
 question or offer, and applicable tools. Use those fields and the thread
 history in the inbox. The former free-text action and callout hints have

@@ -942,6 +942,7 @@ class StationConfig:
     device_name: str = "MASC Radio"
     script_delivery: Delivery = Delivery.AD_LIB
     review_repeated_questions: bool = False
+    recover_unread_reviews: bool = False
     explicit_panel_turns: bool = False
     review_prepared_replies: bool = False
     station_music: bool | Literal["on_failure"] = True
@@ -1389,7 +1390,7 @@ class StationConfig:
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
-            "panel_pickup_hold_seconds", "review_repeated_questions",
+            "panel_pickup_hold_seconds", "review_repeated_questions", "recover_unread_reviews",
             "explicit_panel_turns", "review_prepared_replies", "require_station_music_choice",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
@@ -1481,6 +1482,9 @@ class StationConfig:
             raise ValueError("allow_open_hosting must be a boolean")
         script_delivery = Delivery(st.get("script_delivery", Delivery.AD_LIB.value))
         review_repeats = st.get("review_repeated_questions", False)
+        recover_reviews = st.get("recover_unread_reviews", False)
+        if type(recover_reviews) is not bool:
+            raise ValueError("recover_unread_reviews must be a boolean")
         if type(review_repeats) is not bool:
             raise ValueError("review_repeated_questions must be a boolean")
         explicit_panel_turns = st.get("explicit_panel_turns", False)
@@ -1613,6 +1617,7 @@ class StationConfig:
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
             review_repeated_questions=review_repeats,
+            recover_unread_reviews=recover_reviews,
             explicit_panel_turns=explicit_panel_turns, review_prepared_replies=review_replies,
             require_station_music_choice=require_choice,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,

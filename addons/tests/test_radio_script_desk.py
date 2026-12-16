@@ -6,6 +6,7 @@ from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import tomllib
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import (AskState, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
+from models import (AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
                     SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from protocol import stable_id
@@ -4275,6 +4276,446 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (delivery,)).fetchone()[0],
                          earlier)
         await self.call(EDITOR, "radio_scripts", grant=earlier, rejected=True)
+
+    def recover_reviews(self):
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nrecover_unread_reviews = true"))
+        self.cfg_live.reload_strict()
+        self.air.controller_attached()
+
+    async def test_unread_review_handoff_uses_controller_order_after_clock_correction(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        original = self.event(ref)
+        request, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.now -= 1
+        self.store.mark_signal_delivered(request["id"], original, self.now)
+        self.now -= 1
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+        self.now += 3
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+
+    async def test_unread_review_survives_failed_pause_and_outer_channel_stop(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        original, _ = self.retain_review(ref)
+        db = self.store.db
+        db.executescript("""
+            CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TEMP TRIGGER reject_pause AFTER UPDATE OF value ON meta WHEN NEW.key='mode'
+              BEGIN INSERT INTO child VALUES(1); END;
+            CREATE TEMP TRIGGER reject_cancel AFTER UPDATE OF state ON radio_scripts WHEN NEW.state='cancelled'
+              BEGIN INSERT INTO child VALUES(2); END;
+        """)
+        for command in (ControlCommand.PAUSE, ControlCommand.STOP):
+            with self.assertRaises(sqlite3.IntegrityError):
+                await self.air.control(command=command, actor=None, channel="main")
+            self.assertFalse(db.in_transaction)
+            self.assertEqual(self.store.mode(), PlaybackMode.LIVE)
+            self.assertEqual(self.air.scripts._get(ref["script_id"])["review_event_id"], original)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+
+    async def test_unread_review_ignores_rolled_back_nested_receipt(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        with self.store.transaction():
+            with self.assertRaises(sqlite3.IntegrityError):
+                with self.store.transaction():
+                    original, _ = self.retain_review(ref)
+                    raise sqlite3.IntegrityError
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertEqual(self.event(ref), original)
+        self.retain_review(ref)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+
+    async def test_unread_review_retry_after_commit_failure(self):
+
+        self.recover_reviews()
+        ref = await self.draft()
+        original, _ = self.retain_review(ref)
+        db = self.store.db
+        db.execute("CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY)")
+        db.execute("CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)")
+        retire = self.air.scripts._retire_calls
+
+        def before_commit(row, now):
+            result = retire(row, now)
+            db.execute("INSERT INTO child VALUES(1)")
+            self.assertIsNotNone(self.event(ref))
+            return result
+
+        self.air.controller_attached()
+        with patch.object(self.air.scripts, "_retire_calls", side_effect=before_commit), \
+             patch.object(self.air, "_clear_host_deadlines", wraps=self.air._clear_host_deadlines) as cleared:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.air.scripts.reconcile("main", self.now)
+            cleared.assert_not_called()
+        self.assertFalse(db.in_transaction)
+        self.assertIsNone(self.event(ref))
+        self.assertEqual(self.air.scripts._get(ref["script_id"])["review_event_id"], original)
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_script_review", grant=original, **ref, decision="approve", rejected=True)
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+
+    async def test_recover_unread_review_after_controller_replacement_once(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        original, delivery = self.retain_review(ref)
+        await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        await self.call(EDITOR, "radio_scripts", grant=original, before_revision=1)
+        self.now += 10
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        self.air.controller_attached()
+        await self.air.tick()
+        again, second = self.retain_review(ref)
+        self.assertNotEqual(original, again)
+        self.assertNotEqual(delivery, second)
+        self.assertEqual(self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (delivery,)).fetchone()[0],
+                         original)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=original, rejected=True)
+        await self.call(EDITOR, "radio_script_review", grant=original, **ref, decision="approve", rejected=True)
+        approved = await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+        self.assertEqual(approved["state"], "queued")
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve", rejected=True)
+
+    async def test_recover_unread_review_preserves_panel_pair_and_consent(self):
+        question = await self.review_invitation()
+        self.recover_reviews()
+        ref = await self.answer_draft(question, text="같은 박자도 다르게 들리죠.")
+        original, _ = self.retain_review(ref)
+        self.now += 27
+        self.air.controller_attached()
+        await self.air.tick()
+        revised, _ = self.retain_review(ref)
+        self.assertNotEqual(revised, original)
+        await self.call(EDITOR, "radio_scripts", grant=original, rejected=True)
+        view = await self.call(EDITOR, "radio_scripts", grant=revised)
+        self.assertEqual(view["panel_ask_id"], question["ask_id"])
+        self.assertEqual(view["history"][0]["copy"]["text"], "같은 박자도 다르게 들리죠.")
+        self.assertEqual(self.store.current_segment()["kind"], "track")
+        approved = await self.call(EDITOR, "radio_script_review", grant=revised, **ref,
+                                   feedback="앞선 질문의 박자에 답합니다.", decision="approve")
+        saved = self.store.get_panel_ask(question["ask_id"])
+        self.assertEqual(saved["reply_segment_id"], approved["voice_segment_id"])
+        self.assertEqual(self.store.get_segment(saved["reply_segment_id"])["thread_id"], question["thread_id"])
+        self.assertEqual(self.store.current_segment()["kind"], "track")
+
+    async def test_recover_unread_review_leaves_opened_copy_with_editor(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_script_review", grant=grant, **ref, decision="revise", feedback=NOTE)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+
+    async def test_recover_unread_review_leaves_inflight_approval_alone(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+
+        def during_render():
+            self.air.controller_attached()
+            self.air.scripts.reconcile("main", self.now)
+
+        self.voice.on_before_finish = during_render
+        approved = await self.call(EDITOR, "radio_script_review", grant=grant, **ref, decision="approve")
+        self.assertEqual(approved["state"], "queued")
+        self.assertIsNone(self.event(ref))
+
+    async def test_recover_unread_review_requires_retention_before_reconnect(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        first = self.event(ref)
+        self.air.controller_attached()
+        # The new controller received the acknowledgment. Clocks may tie.
+        grant, _ = self.retain_review(ref)
+        self.assertEqual(grant, first)
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+
+    async def test_recover_unread_review_opt_in_and_restart_boundaries(self):
+        self.air.controller_attached()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        self.recover_reviews()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.controller_attached()
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+
+    async def test_recover_unread_review_respects_explicit_dispatch_and_withdrawal(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        _, delivery = self.retain_review(ref)
+        await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=delivery)
+        second, _ = self.retain_review(ref)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=second)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        next_ref = await self.draft(track_id=None, text="아직 소개하지 않은 노래가 있어요.")
+        recalled, _ = self.retain_review(next_ref)
+        await self.call("host-a", "radio_script_cancel", **next_ref)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(next_ref))
+        await self.call(EDITOR, "radio_scripts", grant=recalled, rejected=True)
+
+    async def test_recover_unread_review_skips_receipt_settled_by_new_controller_on_same_tick(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        original = self.event(ref)
+        self.air.controller_attached()
+        self.assertEqual(self.retain_review(ref)[0], original)
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        self.air.controller_attached()
+        await self.air.tick()
+        replacement = self.event(ref)
+        self.assertIsNotNone(replacement)
+        self.assertNotEqual(replacement, original)
+
+    async def test_recover_unread_review_skips_an_expired_programme(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        self.now += 86400
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+        view = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(view["state"], "cancelled")
+
+    async def test_recover_unread_review_does_not_carry_across_a_pause(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        self.store.set_mode(PlaybackMode.REHEARSAL, now=self.now)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.store.set_mode(PlaybackMode.LIVE, now=self.now)
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+
+    async def test_recover_unread_review_respects_disconnected_route(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        self.air.wired_outputs.remove("script_review")
+        self.air.controller_attached()
+        await self.air.tick()
+        self.air.wired_outputs.add("script_review")
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+        detail = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(detail["state"], "cancelled")
+
+    async def test_recover_unread_review_does_not_replace_a_mismatched_receipt(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant = self.event(ref)
+        request, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.store.mark_signal_delivered(request["id"], "different", self.now)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        detail = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(detail["delivery"]["delivery_id"], request["id"])
+        self.assertEqual(grant, event_id("radio", "script_review", request["id"]))
+
+    async def test_recover_unread_review_stops_when_switched_off(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        self.air.controller_attached()
+        await self.air.tick()
+        self.recover_reviews()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+
+    async def test_recover_unread_review_releases_withdrawn_guest_without_transport_receipt(self):
+        ask = await self.review_invitation()
+        self.recover_reviews()
+        ref = await self.answer_draft(ask)
+        self.assertIsNotNone(self.event(ref))
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
+        self.air.scripts.reconcile("main", self.now)
+        self.assertNotIn(ref["script_id"], self.store.unread_reviews)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+
+    async def test_recover_unread_review_separates_simultaneous_panel_and_host_queues(self):
+        ask = await self.review_invitation()
+        self.recover_reviews()
+        guest = await self.answer_draft(ask)
+        old_guest, _ = self.retain_review(guest)
+        host = await self.draft(track_id=None, text="다음 방송 소식입니다.")
+        old_host, _ = self.retain_review(host)
+        await self.call(EDITOR, "radio_scripts", grant=old_host)
+        self.air.controller_attached()
+        self.air.scripts.reconcile("main", self.now)
+        self.assertIsNone(self.event(host))
+        new_guest, _ = self.retain_review(guest)
+        self.assertNotEqual(old_guest, new_guest)
+        await self.call(EDITOR, "radio_scripts", grant=old_guest, rejected=True)
+        await self.call(EDITOR, "radio_scripts", grant=old_host)
+        await self.call(EDITOR, "radio_scripts", grant=new_guest)
+
+    async def test_recover_unread_review_does_not_count_the_bulletin_source_as_editor(self):
+        self.enable_newsroom()
+        self.recover_reviews()
+        item = await self.call("writer", "radio_newsroom", action="submit", kind="bulletin", channel="main",
+                               title="주말 공지", body="내일 공연은 한 시간 늦게 시작합니다.")
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item["item"]["id"],
+                                air_now=True, consent=True)
+        ref = {"script_id": draft["script_id"], "revision": 1}
+        original, _ = self.retain_review(ref)
+        await self.call("writer", "radio_scripts", grant=original)
+        await self.call("writer", "radio_script_review", grant=original, **ref, decision="approve", rejected=True)
+        self.air.controller_attached()
+        await self.air.tick()
+        replacement, _ = self.retain_review(ref)
+        self.assertNotEqual(original, replacement)
+
+    async def send_review_frame(self, grant, send, *, limit=524288):
+        args = {"tool": "radio_scripts", "arguments": {"webhook_event_id": grant}, "webhook_event_id": grant,
+                "caller": {"kind": "keeper", "name": EDITOR}}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "lane_call", "arguments": args}}
+        reader = asyncio.StreamReader()
+        reader.feed_data(radio_mcp.frame_bytes(request))
+        reader.feed_eof()
+        await radio_mcp.serve_frames(reader, send, self.worker, limit, "radio", "test")
+
+    async def test_recover_unread_review_after_broken_output(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        frames = []
+
+        async def interrupted(frame):
+            frames.append(json.loads(frame))
+            raise BrokenPipeError
+
+        await self.send_review_frame(grant, interrupted)
+        self.assertEqual(frames[0]["result"]["structuredContent"]["script_id"], ref["script_id"])
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
+    async def test_recover_unread_review_after_oversized_frame(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        frames = []
+
+        async def send(frame):
+            frames.append(json.loads(frame))
+
+        await self.send_review_frame(grant, send, limit=256)
+        self.assertEqual(frames[0]["error"]["code"], -32603)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
+    async def test_recover_unread_review_counts_successful_frame(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        frames = []
+
+        async def send(frame):
+            frames.append(json.loads(frame))
+
+        await self.send_review_frame(grant, send)
+        self.assertEqual(frames[0]["result"]["structuredContent"]["history"][0]["revision"], ref["revision"])
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+
+    async def test_recover_unread_review_when_the_old_frame_finishes_after_a_controller_change(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+
+        async def send(frame):
+            self.assertEqual(json.loads(frame)["result"]["structuredContent"]["script_id"], ref["script_id"])
+            self.air.controller_attached()
+
+        await self.send_review_frame(grant, send)
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
+    async def test_recover_unread_review_after_probe_fails_during_the_first_read(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        from search import AutomaticFiles
+
+        init = AutomaticFiles.__init__
+
+        def require_probe(files, *args, **kwargs):
+            init(files, *args, **kwargs)
+            files.pending[("track", None, None)] = None
+
+        with patch.object(AutomaticFiles, "__init__", require_probe), \
+                patch.object(AutomaticFiles, "verify", side_effect=OSError) as verify:
+            await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+            verify.assert_awaited_once()
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
 
     async def test_only_an_explicit_current_redispatch_replaces_the_review_grant(self):
         ref = await self.draft()

@@ -3645,6 +3645,20 @@ let restore_schedule_row ~base_path ~keeper_name source =
   | Ok () -> ()
   | Error reason -> fail reason
 
+let test_blank_wake () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept:_ ->
+  enqueue source;
+  let prior = pending_selection_exn ~base_path ~keeper_name in
+  List.iter (fun occurrence_id ->
+    let request = {wake with occurrence_id} in
+    let next = {source with post_id=occurrence_id; payload=Schedule_due request} in
+    let accepted = Server_schedule_consumers.accept_keeper_wake_occurrence
+        ~base_path ~keeper_name ~expected_owner:keeper_name ~stimulus_id:occurrence_id
+        ~now:205. ~wake:request next in
+    check bool "blank occurrence cannot replace an earlier wake" true (Result.is_error accepted);
+    check bool "the previous occurrence is untouched" true
+      (prior = pending_selection_exn ~base_path ~keeper_name)) [""; "  "]
+
 let test_changed_post () =
   with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept:_ ->
   let module P = Keeper_event_queue_persistence in
@@ -4092,14 +4106,18 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
          runtime exit - the projector itself cannot recover because it begins
          with [load_state_unlocked]. Drive that exact interleaving here. *)
       let interleaved_stimulus : Keeper_event_queue.stimulus =
-        { cancellation.source with
-          post_id = "interleaved-enqueue-during-transition"
+        { post_id = "interleaved-enqueue-during-transition"
+        ; urgency = cancellation.source.urgency
+        ; payload = Bootstrap
         ; arrived_at = 203.5
         }
       in
       Keeper_registry_event_queue.enqueue ~base_path keeper_name interleaved_stimulus;
       (match Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name with
-       | Ok _ -> ()
+       | Ok state ->
+         check bool "the interleaved stimulus committed before projection" true
+           (List.exists (fun (s : Keeper_event_queue_state.pending_selection) ->
+             s.source = interleaved_stimulus) (Keeper_event_queue_state.pending_selections state))
        | Error detail ->
          failf "enqueue after transition made the event queue unloadable: %s" detail);
       (* Withdraw the interleaved stimulus so the assertions below still measure
@@ -6403,6 +6421,7 @@ let () =
             (test_conflicting_wake ~terminal:false (fun w -> {w with message = "other"}))
         ; test_case "completed message conflict" `Quick
             (test_conflicting_wake ~terminal:true (fun w -> {w with message = "other"}))
+        ; test_case "reject blank ids before superseding a wake" `Quick test_blank_wake
         ; test_case "a restored wake cannot change its post" `Quick test_changed_post
         ; test_case "insertion and retirement need the same address" `Quick test_schedule_admission_address
         ; test_case "nested occurrence conflicts with the enclosing post" `Quick

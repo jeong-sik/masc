@@ -142,10 +142,9 @@ let plan_incoming ~base_path ~keeper_name ~current ~next ~inserted ~receipt
   let* () = validate_address transfer.source in
   let occurrence_id = transfer.source.post_id in
   let* stamp =
-    if not inserted then Ok None
-    else match List.filter (fun (entry : State.pending_selection) ->
+    match List.filter (fun (entry : State.pending_selection) ->
       Keeper_event_queue_time.exact entry.source transfer.source) (State.pending_selections next) with
-    | [entry] -> Ok (Some (entry.admitted_revision, entry.arrival))
+    | [entry] -> Ok (entry.admitted_revision, entry.arrival)
     | [] | _ :: _ :: _ -> Error "schedule transfer has no unique receiving entry"
   in
   let previous = lazy (
@@ -155,12 +154,12 @@ let plan_incoming ~base_path ~keeper_name ~current ~next ~inserted ~receipt
     match receipt with
     | None -> prior
     | Some (w : State.projected_disposition_witness) -> w.source_incarnation :: prior) in
-  let* install = Binding.prepare ~base_path ~keeper_name ~previous transfer stamp in
+  let* install = Binding.prepare ~base_path ~keeper_name ~previous transfer ~inserted stamp in
   (* The proposed stamp is available only for a new insertion. An
      attachment must stand on previously committed bindings. *)
-  let bindings = match stamp with
-    | None -> committed current
-    | Some _ -> lazy ((transfer, stamp) :: Lazy.force (committed current)) in
+  let bindings =
+    if inserted then lazy ((transfer, Some stamp) :: Lazy.force (committed current))
+    else committed current in
   let rows = State.schedule_occurrences next
     |> List.filter (fun (r : State.schedule_occurrence) -> String.equal r.occurrence_id occurrence_id) in
   let* selected = walk ~state:next (linked ~base_path ~keeper_name ~state:next ~bindings) rows receipt in

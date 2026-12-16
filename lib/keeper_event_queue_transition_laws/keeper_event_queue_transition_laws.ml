@@ -608,6 +608,33 @@ module Generation =
       ((&&) (negb (earlier (fst proposed) (fst saved)))
         (negb (lt (snd proposed) (snd saved))))
       (forallb (fun old -> earlier old (fst saved)) previous)
+
+  type reception =
+  | Inserted
+  | Attached
+
+  (** val evidence : reception -> 'a1 -> 'a1 option **)
+
+  let evidence kind stamp =
+    match kind with
+    | Inserted -> Some stamp
+    | Attached -> None
+
+  (** val resume :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> bool) ->
+      reception -> reception -> ('a1 * 'a2) -> ('a1 * 'a2) -> (unit -> 'a1
+      list) -> bool **)
+
+  let resume earlier lt eqb old next saved proposed previous =
+    match old with
+    | Inserted ->
+      (match next with
+       | Inserted -> reissue earlier lt saved proposed (previous ())
+       | Attached -> false)
+    | Attached ->
+      (match next with
+       | Inserted -> false
+       | Attached -> eqb (snd saved) (snd proposed))
  end
 
 module Observation =

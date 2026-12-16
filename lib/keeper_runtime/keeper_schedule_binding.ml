@@ -1,5 +1,6 @@
 module State = Keeper_event_queue_state
 module Owner = Keeper_event_queue_owner_lock
+module Law = Keeper_event_queue_transition_laws.Generation
 
 open Result.Syntax
 
@@ -29,9 +30,10 @@ let address ~base_path ~keeper_name (transfer : State.accepted_transfer) =
     Ok (root, path, key)
 ;;
 
-let encode key (revision, arrival) =
+let encode key (kind, (revision, arrival)) =
   let r = Int64.to_string revision and a = Int64.to_string arrival in
-  String.concat "\n" [ r; a; digest [key; r; a]; "" ]
+  let action = match kind with Law.Inserted -> "insert" | Law.Attached -> "attach" in
+  String.concat "\n" [ action; r; a; digest [key; action; r; a]; "" ]
 ;;
 
 let read (ownership_root, path, key) =
@@ -42,43 +44,42 @@ let read (ownership_root, path, key) =
   | None -> Ok None
   | Some bytes ->
     match String.split_on_char '\n' bytes with
-    | [ r; a; _; "" ] ->
+    | [ ("insert" | "attach" as action); r; a; _; "" ] ->
+      let kind = if String.equal action "insert" then Law.Inserted else Law.Attached in
       (match Int64.of_string_opt r, Int64.of_string_opt a with
        | Some revision, Some arrival
-         when revision > 0L && arrival >= 0L && String.equal bytes (encode key (revision, arrival)) ->
-         Ok (Some (revision, arrival))
+         when revision >= 0L && (revision > 0L || kind = Law.Attached) && arrival >= 0L ->
+         let stored = kind, (revision, arrival) in
+         if String.equal bytes (encode key stored) then Ok (Some stored) else invalid ()
        | Some _, Some _ | None, _ | _, None -> invalid ())
     | _ -> invalid ()
 ;;
 
 let lookup ~base_path ~keeper_name transfer =
   let* target = address ~base_path ~keeper_name transfer in
-  read target
+  let+ stored = read target in
+  Option.bind stored (fun (kind, stamp) -> Law.evidence kind stamp)
 ;;
 
 let earlier a b = Int64.compare a b < 0
 
-let prepare ~base_path ~keeper_name ~previous (transfer : State.accepted_transfer) inserted =
+let prepare ~base_path ~keeper_name ~previous (transfer : State.accepted_transfer) ~inserted stamp =
   let* ((_, path, key) as target) = address ~base_path ~keeper_name transfer in
   let* stored = read target in
-  match inserted, stored with
-  | None, None -> Ok (fun () -> Ok ())
-  | None, Some _ ->
-    (* A strict save could have preceded a failed target checkpoint.
-       Attaching to a different pending admission must never make that
-       uncommitted insertion count as a receiving operation. *)
-    Error ("uncommitted schedule receiving receipt at " ^ path)
-  | Some proposed, Some old when
-      not (Keeper_event_queue_transition_laws.Generation.reissue
-        earlier earlier
-        old proposed (Lazy.force previous)) ->
-    Error ("schedule receiving receipt predates a later departure at " ^ path)
-  | Some stamp, _ ->
+  let kind = if inserted then Law.Inserted else Law.Attached in
+  (* A crash after writing the stamp but before installing the snapshot
+     must not convert an attachment into a fresh insertion or vice versa. *)
+  match stored with
+  | Some (old_kind, old) when
+      not (Law.resume earlier earlier Int64.equal old_kind kind old stamp
+             (fun () -> Lazy.force previous)) ->
+    Error ("schedule receiving receipt conflicts with the proposed admission at " ^ path)
+  | None | Some _ ->
     Ok (fun () ->
       let* () =
         try Ok (Fs_compat.mkdir_p (Filename.dirname path)) with
         | Eio.Cancel.Cancelled _ as exn -> raise exn
         | exn -> Error (Printexc.to_string exn)
       in
-      Fs_compat.save_file_atomic_strict path (encode key stamp))
+      Fs_compat.save_file_atomic_strict path (encode key (kind, stamp)))
 ;;

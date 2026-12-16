@@ -194,3 +194,6 @@ Print Assumptions Generation.retained_iff.
 Print Assumptions Generation.removal_refused.
 Print Assumptions Generation.reissue_iff.
 Print Assumptions Generation.old_receiver_refused.
+Print Assumptions Generation.preserves_kind.
+Print Assumptions Generation.attach_only.
+Print Assumptions Generation.attach_not_receiving.

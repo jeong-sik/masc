@@ -230,10 +230,11 @@ receipts can allow a consumed wake to be delivered again. Confirm both
 sides of outstanding transfers before retiring a workspace.
 
 A receiving Keeper saves a `schedule-receive-<digest>.stamp` beside its
-queue before committing a transferred schedule insertion. The stamp
-binds that operation and source to the receiver's initial revision and
-arrival number. It is usable only with the corresponding projection in
-the queue. A priority edit may advance the revision without changing
+queue before committing a transferred schedule insertion or attaching a
+transfer to a matching pending entry. The stamp binds the action, operation
+and source to the receiver's local revision and arrival number. Only an
+insertion with its corresponding queue projection can establish a return.
+A retry of an interrupted attachment must find the same pending arrival. A priority edit may advance the revision without changing
 the arrival number.
 
 When an occurrence returns to an owner that forwarded it, each visible

@@ -435,7 +435,8 @@ let accept_keeper_wake_with_source
       stimulus
   =
   let* () =
-    if String.equal stimulus.Keeper_event_queue.post_id stimulus_id
+    if Result.is_ok (Keeper_schedule_generation.validate_address stimulus)
+       && String.equal stimulus.Keeper_event_queue.post_id stimulus_id
        && String.equal wake.occurrence_id stimulus_id
        && Keeper_event_queue_time.retained stimulus {stimulus with payload=Schedule_due wake}
     then Ok ()

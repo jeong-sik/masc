@@ -1575,6 +1575,40 @@ Proof.
   specialize (Prior old Member). congruence.
 Qed.
 
+
+(** The operation key is shared by insertion and attachment. Even if
+    the projection disappears, recovery must preserve the original
+    action. Only an insertion can witness a return. *)
+Inductive reception := Inserted | Attached.
+
+Definition evidence {A : Type} (kind : reception) (stamp : A) :=
+  match kind with Inserted => Some stamp | Attached => None end.
+
+Definition resume {R T : Type} (earlier : R -> R -> bool) (lt eqb : T -> T -> bool)
+    (old next : reception) (saved proposed : R * T) (previous : unit -> list R) :=
+  match old, next with
+  | Inserted, Inserted => reissue earlier lt saved proposed (previous tt)
+  | Attached, Attached => eqb (snd saved) (snd proposed)
+  | Inserted, Attached | Attached, Inserted => false
+  end.
+
+Theorem preserves_kind {R T : Type} (earlier : R -> R -> bool) (lt eqb : T -> T -> bool)
+    old next saved proposed previous :
+  resume earlier lt eqb old next saved proposed previous = true -> old = next.
+Proof. destruct old, next; cbn; congruence. Qed.
+
+Theorem attach_only {R T : Type} (earlier : R -> R -> bool) (lt eqb : T -> T -> bool)
+    next saved proposed previous :
+  evidence Attached saved = None /\
+  (resume earlier lt eqb Attached next saved proposed previous = true <->
+    next = Attached /\ eqb (snd saved) (snd proposed) = true).
+Proof. destruct next; cbn; intuition discriminate. Qed.
+
+Theorem attach_not_receiving {R T X : Type} (earlier : R -> R -> bool)
+    (stamp : X -> R * T) lower upper live receipts :
+  linked earlier lower upper live (fun x => evidence Attached (stamp x)) receipts = false.
+Proof. apply unbound. intros t r a Member Read. discriminate. Qed.
+
 End Generation.
 
 (** A request can reuse a target observation only when it followed the

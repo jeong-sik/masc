@@ -859,7 +859,13 @@ let test_fleet_schedule_occurrence_payload_identity () =
       | Tool_result_ready _ | Owned_job_completed _ | Fork_completed _ | Patchbay_event _ ->
         fail "schedule fixture has a non-schedule payload" in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name original;
-    Keeper_registry_event_queue.enqueue ~base_path keeper_name queued;
+    let module P = Keeper_event_queue_persistence in
+    P.For_testing.checkpoint_with_sync ~base_path ~keeper_name
+      ~sync:Fs_compat.sync_file_and_parent_strict (`Add queued) |> require_ok "restore the row";
+    let pending = P.pending_selections_result ~base_path ~keeper_name
+        |> require_ok "read restored schedule" in
+    check bool "the comparison includes the stored occurrence" true
+      (List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source) pending = [queued]);
     let fleet = Keeper_reaction_ledger.fleet_summary_json
       ~base_path ~keeper_names:[keeper_name]
       ~owner_lifecycle:(fun ~keeper_name:_ -> Keeper_event_queue_persistence.Runnable)

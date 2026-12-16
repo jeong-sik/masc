@@ -234,18 +234,19 @@ let scheduled occurrence_id : Q.stimulus =
       schedule_id = "schedule"; due_at = 1.; title = None; message = "wake";
       payload_digest = "digest"; result_delivery = None } }
 
-let moves ~base_path ~order one =
+let moves ?attached ~base_path ~order one =
     let module S = Keeper_event_queue_state in
     let receive ~replay (transfer : P.accepted_transfer) =
       let keeper_name = transfer.to_keeper in
       let history = Ledger.transfer_history ~base_path ~keeper_name in
       let authorize_first_projection () =
         if replay then Alcotest.fail "an old projection tried to reauthorize" else Ok () in
+      let attach = attached = Some transfer.operator_operation_id in
       match ok (P.project_accepted_transfer_guarded_result
                   ~history ~base_path ~keeper_name ~transfer ~after_commit:ignore
                   ~authorize_first_projection) with
-      | Transfer_projection_result Transfer_projected when not replay -> ()
-      | Transfer_projection_result Transfer_already_projected when replay -> ()
+      | Transfer_projection_result Transfer_projected when not (replay || attach) -> ()
+      | Transfer_projection_result Transfer_already_projected when replay || attach -> ()
       | _ -> Alcotest.fail "unexpected binding status"
     in
     let move from_keeper to_keeper operator_operation_id =
@@ -279,14 +280,16 @@ let without_receiving_projections state =
   let key = "accepted_transfer_projections" in
   ok (S.of_yojson (`Assoc ((key, `List []) :: List.remove_assoc key fields)))
 
-let lost_projection () =
+let lost_projection ~attach () =
   let module S = Keeper_event_queue_state in
   with_root (fun base_path ->
     let wake = scheduled "lost-projection" in
     let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
     let one owner = match S.pending_selections (load owner) with
       | [row] -> row | _ -> Alcotest.fail "expected one admission" in
-    let _, _, move = moves ~base_path ~order:`Immediate one in
+    let attached = if attach then Some "in" else None in
+    let _, _, move = moves ?attached ~base_path ~order:`Immediate one in
+    if attach then ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name wake));
     ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:"origin" wake));
     let transfer, _ = move "origin" keeper_name "in" in
     ignore (move keeper_name "other" "out");
@@ -817,7 +820,10 @@ let () =
       ; Alcotest.test_case "uncommitted stamp cannot authorize an attachment" `Quick
           uncommitted_receiving_stamp
       ; Alcotest.test_case "return needs its own receiving stamp" `Quick receiving_receipts
-      ; Alcotest.test_case "lost projection with a surviving receiving stamp" `Quick lost_projection
+      ; Alcotest.test_case "lost projection with a surviving receiving stamp" `Quick
+          (lost_projection ~attach:false)
+      ; Alcotest.test_case "lost attachment cannot turn into an insertion" `Quick
+          (lost_projection ~attach:true)
       ; Alcotest.test_case "a prior receipt at an intermediate owner" `Quick (stale_receiver false)
       ; Alcotest.test_case "a prior return to the same owner" `Quick (stale_receiver true)
       ; Alcotest.test_case "schedule returns twice, oldest first" `Quick

@@ -1133,3 +1133,49 @@ Proof. destruct p, tail; simpl; intuition discriminate. Qed.
 Theorem response_advances p e :
   e <> Preparing -> observe_round p e = After_response.
 Proof. destruct e; simpl; congruence. Qed.
+
+(** The adapter supplies all rows from one authoritative Goal read.
+    Equivalence includes padded aliases. A successful binding requires
+    exactly one equivalent row and an exact identity on that row. *)
+Section TaskSnapshot.
+Context {row stamp : Type}.
+Variable alias exact : row -> bool.
+
+Definition unique_goal (rows : list row) : option row :=
+  match filter alias rows with
+  | [r] => if exact r then Some r else None
+  | _ => None
+  end.
+
+Theorem unique_goal_exact rows g :
+  unique_goal rows = Some g <->
+  filter alias rows = [g] /\ exact g = true.
+Proof.
+  unfold unique_goal. destruct (filter alias rows) as [|x [|y more]].
+  - split; [discriminate|intros [H _]; discriminate].
+  - destruct (exact x) eqn:E.
+    + split.
+      * intro H. injection H as H. subst g. split; [reflexivity|exact E].
+      * intros [H _]. injection H as H. now subst g.
+    + split; [discriminate|intros [H A]; inversion H; subst; congruence].
+  - split; [discriminate|intros [H _]; discriminate].
+Qed.
+
+Theorem ambiguous_goal_forgotten x y more rows :
+  filter alias rows = x :: y :: more -> unique_goal rows = None.
+Proof. intro H. unfold unique_goal. now rewrite H. Qed.
+
+(** The external lease check must cover the whole read of the task,
+    links and goals. A missing fence discards even well-formed rows. *)
+Definition seal_evidence (held active : bool) (candidate : option stamp) :=
+  if held && active then candidate else None.
+
+Theorem sealed_evidence_exact held active value e :
+  seal_evidence held active value = Some e <->
+  held = true /\ active = true /\ value = Some e.
+Proof. destruct held, active; simpl; intuition discriminate. Qed.
+
+Theorem lease_loss_forgets active value :
+  seal_evidence false active value = None.
+Proof. reflexivity. Qed.
+End TaskSnapshot.

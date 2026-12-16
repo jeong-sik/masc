@@ -535,3 +535,19 @@ let tool_followup p ends_in_tool =
   match p with
   | Before_response -> false
   | After_response -> ends_in_tool
+
+(** val unique_goal :
+    ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let unique_goal alias exact rows =
+  match Stdlib.List.filter alias rows with
+  | [] -> None
+  | r :: l ->
+    (match l with
+     | [] -> if exact r then Some r else None
+     | _ :: _ -> None)
+
+(** val seal_evidence : bool -> bool -> 'a1 option -> 'a1 option **)
+
+let seal_evidence held active candidate =
+  if (&&) held active then candidate else None

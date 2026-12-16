@@ -45,7 +45,7 @@ let patch_text cables =
   "[patch]\nname = \"Walks\"\ndescription = \"\"\nenabled = true\n\
    operator_authority = true\n\n\
    [[utilities]]\nid = \"door\"\nkind = \"gate\"\ngate = \"true\"\n\n\
-   [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"web_search\"]\n\
+   [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"masc_web_search\"]\n\
    instructions = \"Answer.\"\n\n\
    [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n\
    instructions = \"Read the answer.\"\n\n"

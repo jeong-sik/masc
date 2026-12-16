@@ -46,6 +46,15 @@ participating Keepers through Patchbay cables.
   Explicit provider searches and supported direct lookups keep their selected
   source. Search does not change requests or scheduled recordings.
 
+  Supply a second public artist and title in `compare_with` to run two lookups
+  concurrently. Compare `tracks` and `comparison.tracks` under the same channel,
+  source and per-query limit. Mixed searches reconsider playback options after
+  both providers finish. Direct IDs keep their exact results. The active
+  scheduled presenter also receives `music_context` with the completed exchange,
+  recent host lines, today's on-air material and pending request count at return.
+  Keep private notes out of provider queries. Check any new requests and the
+  current queue before submitting a paired introduction for review.
+
   Keeper search results, suggested songs and requested tracks include `auto_sources`.
   For a script with music, the detail view in `radio_scripts` shows the current list beside
   `track_id`, outside the saved revision. It lists distinct catalog sources Automatic

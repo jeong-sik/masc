@@ -87,7 +87,7 @@ from studio_desk import (
     Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
 )
 from shift_log import HOST_LINE_WINDOW, aired_dialogue, on_air_today, report as shift_report, standby_history
-from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
+from search import AutomaticFiles, ComparisonPool, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
@@ -330,13 +330,17 @@ TOOL_SPECS = {
     "radio_search": (
         "Search and verify playable tracks in real time across Spotify, Apple Music, YouTube, "
         "SoundCloud, local music files, vault-generated audio, and the shared station catalog. "
-        "Search by artist and full title. Check the version and uploader. Compare airplay.starts and last_at "
-        "over the past calendar month even when recently_played is false. For public shows compare auto_sources: "
+        "Search by artist and full title. For two possible transitions, supply compare_with as a second "
+        "query. Compare tracks with comparison.tracks. The current host also gets music_context after lookup. "
+        "Use the actual exchange to decide which recording fits and why. Search terms go to external providers. "
+        "Check the version and uploader. Compare airplay.starts and last_at over the past calendar month "
+        "even when recently_played is false. For public shows compare auto_sources: "
         "original sources Automatic can try without a connected service. An empty list means listeners may "
         "hear a station substitute. When prefer_auto_sources is enabled, mixed search favors those "
         "candidates within the same rotation and label tier. Playback is never guaranteed.",
         closed({
             "query": {**STR, "maxLength": 1024},
+            "compare_with": {**STR, "maxLength": 1024},
             "queue_revision": QUEUE_REVISION,
             "source": {
                 "type": "string",
@@ -952,6 +956,125 @@ class RadioWorker:
             }],
             "coverage": [],
         }
+
+    async def _find_tracks(self, actor: str | None, ch_id: str, country: str, q: str,
+                           src: str, lim: int, files: AutomaticFiles,
+                           pool: ComparisonPool | None = None) -> list[dict]:
+        def rotation(previews: dict[str, dict]) -> set[str] | None:
+            if not self.config.station.limits_song_repeats:
+                return None
+            return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()), previews=previews)
+
+        def prefer_auto(rows: list[dict]) -> set[str] | None:
+            station = self.config.station
+            if not station.prefer_auto_sources:
+                return None
+            sources = self.store.auto_sources(rows, self.config.recording_access,
+                                              file_ready=files.ready, ranking=True)
+            return {tid for tid, options in sources.items() if options}
+
+        async def check_files(matches: list[dict], shortlist: list[dict]) -> set[str]:
+            files.reset()
+            access = self.config.recording_access
+            # Alternatives may promote a candidate below the cutoff. Limit
+            # direct checks to the page and collect both before the wait.
+            if access.alternatives or access.local_pins:
+                self.store.auto_sources(matches, access, file_ready=files.ready, ranking=True)
+            if shortlist:
+                self.store.auto_sources(shortlist, access, file_ready=files.ready)
+            return await files.verify()
+
+        return await self.search.search(
+            q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=country,
+            vault=self.hub.vault if src == "all" else None,
+            rotation=rotation, prefer_auto=prefer_auto, check_files=check_files, comparison=pool,
+        )
+
+    async def _search_songs(self, actor: str | None, args: dict, revision: str | None,
+                            files: AutomaticFiles, mark_effect) -> dict:
+        st = self.config.station
+        q = plain(require_str(args["query"], "query", max_len=1024), 1024)
+        compare = (plain(require_str(args["compare_with"], "compare_with", max_len=1024), 1024)
+                   if "compare_with" in args else None)
+        src = require_enum(
+            args.get("source", "all"), "source",
+            {"all", "catalog", "youtube", "spotify", "apple_music", "soundcloud", "local", "vault"},
+        )
+        lim = require_int(args.get("limit", 8), "limit", minimum=1, maximum=20)
+        ch_id = (
+            slug(require_str(args["channel"], "channel", max_len=64), "channel")
+            if "channel" in args else self.air.default_channel(actor, float(self.air.clock())).id
+        )
+        if not st.channel(ch_id).enabled:
+            raise Refusal("channel_disabled", "The channel is disabled")
+        self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
+        mark_effect()
+
+        if compare is None:
+            tracks = await self._find_tracks(actor, ch_id, st.country, q, src, lim, files)
+        else:
+            # A search can reset its file probes during ranking. Join
+            # both catalog writers even when one lookup fails.
+            pools = (ComparisonPool(), ComparisonPool())
+            queries = (q, compare)
+            pages = await asyncio.gather(*(
+                self._find_tracks(actor, ch_id, st.country, query, src, lim,
+                                  AutomaticFiles(self.search.music_dir, lambda: self.hub.vault), pool)
+                for query, pool in zip(queries, pools)
+            ), return_exceptions=True)
+            for result in pages:
+                if isinstance(result, BaseException):
+                    raise result
+            candidates = {tid: t for pool in pools for tid, t in (pool.candidates or {}).items()}
+            candidates.update((t["id"], t) for page in pages for t in page)
+            tracks = list(candidates.values())
+        # Explicit searches and direct IDs can skip the mixed shortlist.
+        self.store.auto_sources(tracks, self.config.recording_access, file_ready=files.ready)
+        missing = await files.verify()
+        # A provider lookup can outlive the caller's place on the roster.
+        # Only disclose current recording choices to a current participant.
+        station = self.config.station
+        if actor is not None and not station.is_participant(actor):
+            raise Refusal("unauthorized_participant", "The caller is no longer on the station roster")
+        if not station.channel(ch_id).enabled:
+            raise Refusal("channel_disabled", "The channel is disabled")
+        self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
+        if compare is None:
+            choices = self._song_choices(tracks, files, ch_id)
+            return {"query": q, "channel": ch_id, "count": len(tracks),
+                    "tracks": [choices[t["id"]] for t in tracks]}
+        # The faster search may now have an obsolete label, play count
+        # or reservation. Project both pages from the same final read.
+        now = float(self.air.clock())
+        used = (self.air.scripts.reserved_tracks(ch_id, now) if station.limits_song_repeats
+                else self.store.recently_played_track_ids(ch_id, now=now))
+        catalog = self.store.tracks_by_id(list(candidates))
+
+        def unchanged(row):
+            current = catalog.get(row["id"])
+            fields = ("artist", "title", "seconds", "source", "local_path")
+            return current and all(current[key] == row[key] for key in fields)
+
+        if any(not unchanged(row) for page in pages for row in page):
+            raise Refusal("recording_changed", "A recording changed during comparison. Search again.")
+        fresh = {tid: {**catalog[tid], "recently_played": tid in used}
+                 for tid, row in candidates.items() if unchanged(row)}
+        preferred = None
+        if station.prefer_auto_sources:
+            options = self.store.auto_sources(list(fresh.values()), self.config.recording_access,
+                                              file_ready=files.ready)
+            preferred = {tid for tid, sources in options.items() if sources}
+        first, second = [pool.select(query, page, fresh, preferred, missing, lim)
+                         for query, page, pool in zip(queries, pages, pools)]
+        choices = self._song_choices(first + second, files, ch_id)
+
+        def response(query, rows):
+            return {"query": query, "count": len(rows), "tracks": [choices[t["id"]] for t in rows]}
+
+        result = {"channel": ch_id, **response(q, first), "comparison": response(compare, second)}
+        if actor and (context := self.air.scripts.music_context(station.channel(ch_id), actor, now)):
+            result["music_context"] = context
+        return result
 
     def _song_choices(self, tracks: list[dict], files: AutomaticFiles, channel: str) -> dict[str, dict]:
         sources = self.store.auto_sources(tracks, self.config.recording_access, file_ready=files.ready)
@@ -2376,68 +2499,7 @@ class RadioWorker:
                 return self._status_payload(actor, ch_id, st, offset, discussion=discussion, files=files)
 
             case "radio_search":
-                q = plain(require_str(args["query"], "query", max_len=1024), 1024)
-                src = require_enum(
-                    args.get("source", "all"), "source",
-                    {"all", "catalog", "youtube", "spotify", "apple_music", "soundcloud", "local", "vault"},
-                )
-                lim = require_int(args.get("limit", 8), "limit", minimum=1, maximum=20)
-                ch_id = (
-                    slug(require_str(args["channel"], "channel", max_len=64), "channel")
-                    if "channel" in args else self.air.default_channel(actor, float(self.air.clock())).id
-                )
-                if not st.channel(ch_id).enabled:
-                    raise Refusal("channel_disabled", "The channel is disabled")
-                self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
-                mark_effect()
-
-                def rotation(previews: dict[str, dict]) -> set[str] | None:
-                    if not self.config.station.limits_song_repeats:
-                        return None
-                    return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()), previews=previews)
-
-                def prefer_auto(rows: list[dict]) -> set[str] | None:
-                    station = self.config.station
-                    if not station.prefer_auto_sources:
-                        return None
-                    sources = self.store.auto_sources(rows, self.config.recording_access,
-                                                      file_ready=files.ready, ranking=True)
-                    return {tid for tid, options in sources.items() if options}
-
-                async def check_files(matches: list[dict], shortlist: list[dict]) -> set[str]:
-                    files.reset()
-                    access = self.config.recording_access
-                    # Alternatives may promote a candidate below the cutoff. Limit
-                    # direct checks to the page and collect both before the wait.
-                    if access.alternatives or access.local_pins:
-                        self.store.auto_sources(matches, access, file_ready=files.ready, ranking=True)
-                    if shortlist:
-                        self.store.auto_sources(shortlist, access, file_ready=files.ready)
-                    return await files.verify()
-
-                tracks = await self.search.search(
-                    q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
-                    vault=self.hub.vault if src == "all" else None,
-                    rotation=rotation, prefer_auto=prefer_auto, check_files=check_files,
-                )
-                # Explicit searches and direct IDs can skip the mixed shortlist.
-                self.store.auto_sources(tracks, self.config.recording_access, file_ready=files.ready)
-                await files.verify()
-                # A provider lookup can outlive the caller's place on the roster.
-                # Only disclose current recording choices to a current participant.
-                station = self.config.station
-                if actor is not None and not station.is_participant(actor):
-                    raise Refusal("unauthorized_participant", "The caller is no longer on the station roster")
-                if not station.channel(ch_id).enabled:
-                    raise Refusal("channel_disabled", "The channel is disabled")
-                self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
-                choices = self._song_choices(tracks, files, ch_id)
-                return {
-                    "query": q,
-                    "channel": ch_id,
-                    "count": len(tracks),
-                    "tracks": [choices[t["id"]] for t in tracks],
-                }
+                return await self._search_songs(actor, args, revision, files, mark_effect)
 
             case "radio_speak":
                 text = require_str(args["text"], "text", max_len=600)

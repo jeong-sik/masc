@@ -4084,6 +4084,153 @@ frequency = "FM 98.7"
         status = await self.call(who, "radio_status", channel="main", discussion=discussion)
         return status["channel"]["next_break"].get("panel_song_intro")
 
+    async def test_compare_songs_alongside_the_answer_that_actually_finished(self):
+        self.music_review_show()
+        speech, _, answer = await self.aired_panel_pair(finish=False)
+        other = self.store.upsert_track(track_id="compareSong", source=TrackSource.YOUTUBE,
+                                        artist="노을", title="낮은 계단", seconds=192)
+        args = dict(channel="main", query="먼 바다", compare_with="낮은 계단", source="catalog")
+        early = await self.call("host-a", "radio_search", **args)
+        self.assertIsNone(early["music_context"]["aired_dialogue"])
+        self.assertNotIn(answer, json.dumps(early, ensure_ascii=False))
+        self.now += 7
+        await self.air.tick()
+        self.request()
+        earlier = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        found = await self.call("host-a", "radio_search", **args, queue_revision=earlier["queue_revision"])
+        self.assertEqual(found["tracks"][0]["id"], self.track["id"])
+        alternative, = found["comparison"]["tracks"]
+        self.assertEqual((alternative["id"], alternative["auto_sources"]), (other["id"], ["youtube"]))
+        context = found["music_context"]
+        self.assertEqual(context["pending_request_count"], 1)
+        self.assertEqual(context["aired_dialogue"]["latest"]["answer"], answer)
+        self.assertEqual(context["aired_dialogue"]["thread_id"], speech["thread_id"])
+        self.assertEqual(context["recent_host_lines"], earlier["channel"]["recent_host_lines"])
+        self.assertEqual(context["today"], earlier["channel"]["today"])
+        self.assertIsNone(self.store.next_queued())
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+        for who in ("guest-c", "host-b"):
+            self.assertNotIn("music_context", await self.call(who, "radio_search", **args))
+        single = await self.call("host-a", "radio_search", query="먼 바다", channel="main", source="catalog")
+        self.assertEqual(single["tracks"], found["tracks"])
+        self.assertNotIn("comparison", single)
+        self.assertNotIn("music_context", single)
+
+    async def test_compare_waits_for_both_lookups_and_rechecks_the_fast_song(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\none_play_per_day = true"))
+        self.cfg_live.reload_strict()
+        slow = asyncio.Event()
+        fast = asyncio.Event()
+
+        async def lookup(query, **kwargs):
+            if query == "먼 바다":
+                await slow.wait()
+                fast.set()
+                return [self.track]
+            slow.set()
+            await fast.wait()
+            await self.draft()
+            return []
+
+        with patch.object(self.worker.search, "search", side_effect=lookup):
+            async with asyncio.timeout(5):
+                result = await self.call("host-a", "radio_search", channel="main",
+                                         query="먼 바다", compare_with="다른 곡")
+        self.assertTrue(result["tracks"][0]["recently_played"])
+        self.assertEqual(result["tracks"][0]["airplay"]["starts"], 0)
+        self.assertEqual(result["comparison"]["tracks"], [])
+
+    async def test_compare_reopens_the_fast_page_when_a_slower_upload_grants_playback(self):
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        cfg = STATION.replace("[station]", "[station]\nprefer_auto_sources = true")
+        self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "liveTake001"]\n')
+        self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                artist="소나기", title="새벽", seconds=181)
+        for i in range(6):
+            self.store.upsert_track(track_id="spotify:track:" + str(i) * 22, source=TrackSource.SPOTIFY,
+                                    artist="소나기", title="새벽", seconds=181)
+        done = asyncio.Event()
+        search = self.worker.search.search
+
+        async def ordered(query, **kw):
+            if query == "다른 표기":
+                await done.wait()
+            page = await search(query, **kw)
+            done.set()
+            return page
+
+        async def discover(query, *args, **kw):
+            if query == "소나기":
+                return []
+            return [dict(id=tid, artist="음반사", title="다른 표기", seconds=181)
+                    for tid in ("liveTake001", "liveTake002")]
+
+        with patch.object(self.worker.search, "search", side_effect=ordered), \
+                patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=discover) as probe:
+            async with asyncio.timeout(5):
+                result = await self.call("host-a", "radio_search", channel="main",
+                                         query="소나기", compare_with="다른 표기", limit=1)
+        track, = result["tracks"]
+        self.assertEqual((track["id"], track["auto_sources"]), ("apple:123456", ["youtube"]))
+        self.assertEqual(result["comparison"]["tracks"][0]["id"], "liveTake001")
+        self.assertIsNone(self.store.get_track("liveTake002"))
+        self.assertCountEqual([call.args[0] for call in probe.await_args_list], ["소나기", "다른 표기"])
+
+    async def test_compare_replaces_a_file_lost_while_the_other_lookup_runs(self):
+        self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_youtube=False)
+        path = self.root / "take.mp3"
+        path.write_bytes(b"demo")
+        path.chmod(0o600)
+        tid = "local:" + "a" * 64
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                artist="하늘", title="먼 바다", seconds=181)
+        search = self.worker.search.search
+        ready = asyncio.Event()
+
+        async def lost(query, **kwargs):
+            if query == "하늘 - 먼 바다":
+                page = await search(query, **kwargs)
+                self.assertEqual(page[0]["id"], tid)
+                ready.set()
+                return page
+            await ready.wait()
+            path.unlink()
+            return await search(query, **kwargs)
+
+        with patch.object(self.worker.search, "search", side_effect=lost):
+            async with asyncio.timeout(5):
+                found = await self.call("host-a", "radio_search", channel="main",
+                                        query="하늘 - 먼 바다", compare_with="누리", limit=1)
+        self.assertEqual(found["tracks"][0]["id"], self.track["id"])
+
+    async def test_compare_refuses_a_relabelled_recording_and_changed_queue(self):
+        args = dict(channel="main", query="먼 바다", compare_with="다른 곡", rejected=True)
+        original = asyncio.Event()
+
+        async def change(query, **kwargs):
+            if query == args["query"]:
+                original.set()
+                return [self.track]
+            await original.wait()
+            self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                    artist="다른 가수", title="다른 곡", seconds=212)
+            return []
+
+        with patch.object(self.worker.search, "search", side_effect=change):
+            result = await self.call("host-a", "radio_search", **args)
+        self.assertEqual(result["code"], "recording_changed")
+        revision = self.air.queue_revision("host-a", "main", self.now)
+
+        async def enqueue(query, **kwargs):
+            if query == args["compare_with"]:
+                self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, track_id=self.track["id"],
+                                           duration=212, now=self.now)
+            return []
+
+        with patch.object(self.worker.search, "search", side_effect=enqueue):
+            result = await self.call("host-a", "radio_search", **args, queue_revision=revision)
+        self.assertEqual(result["code"], "queue_changed")
+
     async def test_panel_song_intro_binds_the_answer_request_and_track_through_revision(self):
         self.music_review_show()
         self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nexplicit_panel_turns = true"))

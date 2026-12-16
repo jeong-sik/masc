@@ -241,6 +241,14 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 `channel.show.review_music_breaks`가 켜져 있으면 진행자가 질문과 곡을 분리합니다. 덜 풀린 대목은 먼저 되묻습니다. 음악으로 넘어갈 때는 `break_note`에 대화에서 무엇이 달라졌고 무엇이 남았는지, 지금 곡이 필요한 이유를 씁니다. 검수자는 `history[0].copy.break_note`를 실제 대화와 비교하고 빈틈을 짚어 주세요. 이 제작 메모는 읽어 주지 않습니다. 검수 통과 알림을 받았으면 예약을 확인하고 다음 대담을 준비하세요.
 
+두 후보를 견줄 때는 `radio_search`에 첫 곡의 가수와 제목을 `query`, 다른 곡을 `compare_with`로 넣으세요.
+검색어는 외부 서비스로 갈 수 있습니다. 비공개 사연이나 제작 메모는 넣지 않습니다.
+`tracks`와 `comparison.tracks`를 비교합니다. 현재 진행자는 `music_context`의 실제 문답과 최근 멘트를 다시 읽고,
+답변이나 신청이 바뀌었다면 지금 차례를 확인합니다. 앞말이 어떻게 그 곡의 소리로 이어지는지,
+혹은 왜 여기서 분위기를 바꾸는지 생각해 보세요. 선곡 이유는 `break_note`로 검수자에게 전합니다.
+검수자는 곡을 바꿔도 그대로 통하는 설명이면 어떤 대목이 빠졌는지 짚습니다. 고른 곡이 맞지 않으면
+일반 선곡은 `reselect`로 돌려보내고, 말만 다듬으면 될 때는 `revise`를 씁니다.
+
 DJ는 `radio_search`의 `airplay`에서 지난 한 달 기록을 봅니다. `recently_played=false`여도 어제 방송했을 수 있습니다.
 검수자는 `radio_scripts`의 `airplay`에서 이전 소개와 같은 시간대의 선곡을 실제 대담과 비교합니다.
 같은 감정과 결론을 되풀이하는지, 지금 듣는 이유가 달라졌는지 판단하세요. 횟수만으로 정하지 않습니다.

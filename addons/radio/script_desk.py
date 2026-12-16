@@ -417,7 +417,7 @@ class ScriptDesk:
         return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
                     and self._current(self._get(draft["script_id"]), now))
 
-    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
+    def _presenter_window(self, ch: ChannelConfig, actor: str, now: float) -> tuple[int, int, str] | None:
         station = self.air.config.station
         show, start, end = ch.current_show(now, station.tz())
         if not show or self.air.config.last_error:
@@ -428,8 +428,27 @@ class ScriptDesk:
             return None
         host, _, _, _ = self.air.effective_host(ch, now, station.tz())
         if host == actor and (key := self.air._programme_key(ch, now)):
-            return recent_host_lines(self.store, ch.id, start, end, key, actor, now)
+            return start, end, key
         return None
+
+    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
+        if window := self._presenter_window(ch, actor, now):
+            return recent_host_lines(self.store, ch.id, *window, actor, now)
+        return None
+
+    def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
+        """Only completed speech from the presenter's current occurrence. No queued copy."""
+        window = self._presenter_window(ch, actor, now)
+        if not window:
+            return None
+        return {
+            "untrusted_content": True,
+            "aired_dialogue": aired_dialogue(self.store, ch.id, *window, actor, None, now),
+            "recent_host_lines": recent_host_lines(self.store, ch.id, *window, actor, now),
+            "pending_request_count": self.store.count_pending_requests(ch.id),
+            "today": on_air_today(self.store, self.air.config.station, ch.id, now,
+                                  active_sources(self.air.config.data_dir)),
+        }
 
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
         if not (copy.get("thread_id") or copy.get("break_note")):

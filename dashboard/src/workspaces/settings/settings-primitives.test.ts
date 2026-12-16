@@ -4,6 +4,7 @@ import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { resetRouterForTests } from '../../routes/router'
 import { ROUTE } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
@@ -95,7 +96,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
 
   it('toggles Cards <-> Table via SegmentedControl, wires aria-describedby on invalid number, and supports / slash quick-jump and the mobile selector', async () => {
     const onNavigate = vi.fn()
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
 
     const portInput = await vi.waitFor(() => {
       const el = container.querySelector<HTMLInputElement>('[data-field-key="server.port"] input')
@@ -146,7 +147,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
 
   it('tracks the active command without triggering it on Tab, composition or modified keys', async () => {
     const onNavigate = vi.fn()
-    const view = render(html`<${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    const view = render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
     const search = view.getByRole('combobox', { name: '설정 키 검색' })
     search.focus()
     fireEvent.input(search, { target: { value: '/' } })
@@ -176,7 +177,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
 
   it('reaches a hidden invalid field in table view, and returns to the control on revert', async () => {
     const onNavigate = vi.fn()
-    const view = render(html`<${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    const view = render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
     const port = await view.findByRole('spinbutton', { name: /Port.*server\.port/ }) as HTMLInputElement
     expect(port.labels?.[0]?.control).toBe(port)
     fireEvent.input(port, { target: { value: '' } })
@@ -233,7 +234,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     const portInput = await vi.waitFor(() => {
       const el = container.querySelector<HTMLInputElement>('[data-field-key="server.port"] input')

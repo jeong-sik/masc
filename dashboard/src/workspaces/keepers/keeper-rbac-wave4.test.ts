@@ -28,6 +28,7 @@ import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   canAccessKeeperChat,
   canAccessKeeperPrivateContent,
@@ -207,7 +208,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       // 2. KeeperMemoryTab
       calledUrls.length = 0
       await act(async () => {
-        render(html`<${KeeperMemoryTab} keeperName="k-alpha" ownership=${{ kind: 'operator' }} />`, { container })
+        render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="k-alpha" ownership=${{ kind: 'operator' }} />`, { container })
       })
       await flushUi()
       expect(container.textContent ?? '').not.toMatch(JARGON_RE)
@@ -271,7 +272,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
 
       await act(async () => {
         render(
-          html`<${KeeperMemoryTab}
+          html`<${RoutedScreen} screen=${KeeperMemoryTab}
             keeperName="k-alpha"
             ownership=${{ kind: 'person', ownerAccountId: 'acc-worker' }}
           />`,
@@ -325,7 +326,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         calledUrls.length = 0
         await act(async () => {
           render(
-            html`<${PersonalKeepersWorkspace}
+            html`<${RoutedScreen} screen=${PersonalKeepersWorkspace}
               session=${maSession}
               subroute="detail"
               entityId="k-alpha"
@@ -550,13 +551,13 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
         expect(container.querySelector('[data-testid="keeper-prompt-ownership-unknown"]')).not.toBeNull()
 
         await act(async () => {
-          render(html`<${KeeperMemoryTab} keeperName="unknown-owner-keeper" ownership=${ownership} />`, { container })
+          render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="unknown-owner-keeper" ownership=${ownership} />`, { container })
         })
         await flushUi()
         expect(container.querySelector('[data-testid="keeper-memory-ownership-unknown"]')).not.toBeNull()
 
         await act(async () => {
-          render(html`<${KeeperConfigTab} keeperName="unknown-owner-keeper" ownership=${ownership} onMutated=${vi.fn()} />`, { container })
+          render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="unknown-owner-keeper" ownership=${ownership} onMutated=${vi.fn()} />`, { container })
         })
         await flushUi()
         expect(container.querySelector('[data-testid="keeper-config-ownership-unknown"]')).not.toBeNull()
@@ -788,7 +789,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     const firstOwnership: KeeperOwnership = { kind: 'operator' }
     await act(async () => {
       render(
-        html`<${KeeperConfigTab} keeperName="k-alpha" ownership=${firstOwnership} onMutated=${onMutated} />`,
+        html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="k-alpha" ownership=${firstOwnership} onMutated=${onMutated} />`,
         { container },
       )
     })
@@ -821,7 +822,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     expect(secondOwnership).not.toBe(firstOwnership)
     await act(async () => {
       render(
-        html`<${KeeperConfigTab} keeperName="k-alpha" ownership=${secondOwnership} onMutated=${onMutated} />`,
+        html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="k-alpha" ownership=${secondOwnership} onMutated=${onMutated} />`,
         { container },
       )
     })
@@ -927,7 +928,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     const onNavigate = vi.fn()
     await act(async () => {
       render(
-        html`<${PersonalKeepersWorkspace}
+        html`<${RoutedScreen} screen=${PersonalKeepersWorkspace}
           session=${ownerSession}
           subroute="detail"
           entityId="my-personal-keeper"

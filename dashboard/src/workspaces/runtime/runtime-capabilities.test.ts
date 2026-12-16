@@ -9,6 +9,7 @@ import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { SettingsWorkspace } from '../settings/index'
 import {
   parseRuntimeMediaOverridesFromToml,
@@ -241,7 +242,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
     }))
 
     const view = render(html`
-      <${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     // Open routing & lanes disclosure
@@ -345,7 +346,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
     ))
 
     const view = render(html`
-      <${SettingsWorkspace} subroute="settings" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${SettingsWorkspace} subroute="settings" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     fireEvent.click(await view.findByRole('button', { name: (name) => name.includes(tSettingsCategory('routing')) }))

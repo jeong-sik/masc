@@ -6,6 +6,7 @@ import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl } from '../../test-support/runtime-resolved-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { LanesTab } from './lanes-tab'
 
 afterEach(() => {
@@ -61,7 +62,7 @@ it('opens the probe list on every runtime when the runtime document cannot be re
     return json({})
   }))
 
-  const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const view = render(html`<${RoutedScreen} screen=${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
   const list = () => view.getByTestId('failover-probes-list')
   await waitFor(() => expect(list().textContent).toContain('a.three'))
   const on = view.getByRole('group', { name: '프로브 범위 필터' }).querySelector('button.on')

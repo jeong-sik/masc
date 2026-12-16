@@ -275,7 +275,7 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 
 치르는 값이 셋이에요.
 
-- 캐시에 없는 탭을 처음 열면 Suspense fallback 이 보여요. 탭을 바꿀 때는 `useTransition` 으로 앞 화면을 남겨 둬요. 다만 지금은 주소가 signal 이라 그렇게 못 해요(아래 배운 것 9).
+- 캐시에 없는 탭을 처음 열면 Suspense fallback 이 보여요. 다른 화면이나 탭으로 갈 때는 다음 화면을 그릴 수 있을 때까지 앞 화면을 남겨 둬요(아래 배운 것 9).
 - signal 과 Relay 가 한 화면에 같이 있게 돼요.
 - 화면 시험에 Relay 환경을 넣어 줘야 해요.
 
@@ -310,7 +310,16 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 6. 탭의 틀은 데이터 없이 먼저 그려요. 시범 1차는 첫 답이 올 때까지 탭 전체를 불러오는 중으로 뒀어요. 그래서 읽기가 앞서 있지 않을 때 검색 상자가 뜨는 때가 클릭 10ms 뒤에서 313ms 뒤로 늦어졌어요(응답 300ms 조건). 데이터가 필요한 부분만 기다리게 나눠요.
 7. 화면과 탭은 `createPreloadableLazy` 로 불러와요. 코드가 와 있으면 멈추지 않고 바로 그려요. `React.lazy` 는 코드가 와 있어도 첫 렌더에서 한 번 멈춰요. React 는 멈춘 내용을 300ms 에 한 번만 드러내서(react.dev 의 Suspense 문서, Caveats), 화면의 effect 와 그 안에서 시작하는 읽기도 그만큼 늦어져요. 화면 등록부(`workspaces/registry.ts`)를 바꾸니, 주소로 바로 들어올 때 화면의 마지막 읽기가 로그인 확인 응답 뒤 317~344ms 에서 30~82ms 로 당겨졌어요(응답을 300ms 늦춘 하네스, 화면 7개 중 화면 읽기가 있는 6개, 3회 가운데 값).
 8. 이동 때 시작하는 읽기는 진입 묶음에 든 모듈이 탭 코드와 같은 때에 `import()` 로 불러요(`workspaces/observability/subroutes.ts`). 탭 모듈(`pulse/index`)에 읽기를 두면 읽기는 탭 화면 코드가 다 온 뒤에 나가요. 따로 둔 읽기 모듈은 그 코드를 기다리지 않아요. 측정 하네스는 모든 파일을 똑같이 300ms 늦춰서, 파일 크기에 따른 이 차이는 재지 않았어요. 워크스페이스 모듈이 읽기 모듈을 정적으로 import 하면 같은 워크스페이스의 다른 탭(Infra, Runtime)도 그 코드(gzip 약 95KB)를 받고, 내비 레일에 포인터가 닿을 때마다 약 142KB 를 받아요. 워크스페이스 모듈에서 `import()` 로 부르면 그 모듈이 온 뒤에 한 번 더 왕복해서 효과가 없었어요(바꾸기 전 653ms, 그 판 647ms). Settings 에서 Observability 를 누르면(응답 300ms, 파일을 한 연결로 동시에 받는 조건, 바꾸기 전 빌드와 번갈아 3회씩 잰 가운데 값) Pulse 의 첫 읽기가 코드가 바로 올 때 클릭 347ms 뒤에서 54ms 뒤로, 파일마다 300ms 걸릴 때 647ms 뒤에서 346ms 뒤로 당겨졌어요. 포인터를 400ms 올려 둔 뒤 누를 때는 그대로예요(336 → 333ms). 탭 코드가 워크스페이스 코드에 같이 든 화면(Lanes, Keepers, Knowledge 의 첫 탭)은 코드가 오자마자 읽어서(354~369ms) 얻을 것이 없었어요. 세션은 이동한 순간에 판단해요(위 2번, `workspaces/registry.ts` 의 `readEpochAtEvent`). 링크에 포인터나 초점이 닿을 때는 코드만 받아요(`SubroutePreloadCause`). Pulse 는 읽기가 15개라, 누르지 않고 지나가는 포인터마다 서버가 그만큼 일하게 돼요. Work 의 Goals 와 Lanes 의 Workflows 는 전처럼 닿을 때도 읽어요. 읽기 모듈이 왔을 때 주소가 Pulse 가 아니면 읽지 않아요. 그 전에 다른 화면으로 떠났다면 읽기를 쓸 탭이 붙지 않아서예요.
-9. 주소는 signal 이라 React 가 Transition 으로 그리지 못해요(react.dev 의 useSyncExternalStore 문서, Caveats). `useDeferredValue` 로 화면에 늦게 따라오는 주소를 넘겨 앞 화면을 남기는 시제품을 만들었어요. 코드가 바로 오는 조건에서 Lanes 의 마지막 읽기가 클릭 358ms 뒤에서 104ms 뒤로 당겨졌어요. 그런데 화면 코드 18개 파일이 주소를 props 가 아니라 `currentRoute.value` 로 읽어요. 그래서 남아 있는 화면이 새 주소로 다시 그려졌고, `#/lanes?view=patchbay` 에서 Work 로 갈 때 `PatchbayRelayQuery` 를 한 번 더 보냈어요. 앞 화면을 남기려면 화면이 주소를 props 로만 읽게 먼저 바꿔야 해요.
+9. 화면은 주소를 props(`WorkspaceViewProps.route`)로만 읽어요. 주소는 signal 이라 React 가 이동을 Transition 으로 그리지 못해요(react.dev 의 useSyncExternalStore 문서, Caveats). 그래서 코드가 아직 오지 않은 화면으로 가면 불러오는 중 표시가 먼저 떴어요. React 는 멈춘 내용을 300ms 에 한 번만 드러내서(위 7번), 다음 화면과 그 화면의 읽기도 그만큼 늦었어요. 지금은 화면 자리(`app.ts` 의 `WorkspaceHost`)가 `useDeferredValue` 로 늦게 따라오는 주소를 받아 화면을 그려요. 다음 화면을 그릴 수 있을 때까지 앞 화면이 남아요. 남은 화면이 `currentRoute.value` 를 직접 읽으면 새 주소로 다시 그려지고 제 읽기를 또 보내요. 시제품이 `#/lanes?view=patchbay` 에서 Work 로 갈 때 `PatchbayRelayQuery` 를 한 번 더 보낸 까닭이에요. 그래서 그리는 중에 주소를 읽던 화면 파일 19개가 주소를 props 로 받게 했어요. 함께 정한 것과 잰 값이에요.
+   - 화면과 탭이 같으면 늦추지 않아요. query 나 entity 만 바뀌면 바로 다시 그려요. 늦추면 주소를 따라 그리는 입력란에 떠나는 값이 한 번 돌아와요.
+   - 이 세션이 열 수 없는 화면은 다음 화면을 기다리는 동안에도 남기지 않아요.
+   - 맨 위로 스크롤은 그려진 화면을 따라가요.
+   - 내비 레일은 바로 옮겨 가니, 앞 화면이 남아 있는 동안 화면 자리(`main`)는 `aria-busy` 를 달고 0.2초 뒤부터 흐려져요(react.dev 의 useDeferredValue 문서, Indicating that the content is stale).
+   - 지금 주소가 필요한 곳은 signal 을 그대로 읽어요. 세션 판단, 이동할 때의 preload, 셸(내비 레일, 상단 바)이 그래요. 기다린 뒤 아직 이 주소인지 묻는 handler(`keepers/index.ts`)와 주소를 `replace` 로 고쳐 쓰는 handler 둘(`lanes/workflows-tab.ts`)은 `currentRoute.peek()` 을 읽어요. 남아 있는 화면의 props 는 떠나는 주소예요.
+   - 오류 카드의 「Lanes로 이동」은 카드의 화면이 Lanes 일 때만 카드를 지워요. 다른 화면의 카드는 그 화면과 같이 사라져요. 바로 지우면 실패한 화면을 Lanes 가 올 때까지 한 번 더 그리고, 실패도 한 번 더 남아요.
+   - htm 템플릿은 props 를 검사하지 않아요. `route` 를 빠뜨린 자리는 실행할 때 TypeError 로 드러나요. 시험은 `test-support/routed-screen.ts` 의 `RoutedScreen` 과 `routed` 로 화면에 지금 주소를 넘겨요.
+   - Settings 에서 다른 화면으로 가면(응답 300ms, 코드가 바로 오고 파일을 한 연결로 동시에 받는 조건, 바꾸기 전 빌드와 번갈아 3회씩 잰 가운데 값) 마지막 읽기가 Lanes 는 클릭 402ms 뒤에서 142ms 뒤로, Keepers 는 374ms 뒤에서 139ms 뒤로, Knowledge 는 364ms 뒤에서 131ms 뒤로 당겨졌어요. Work 와 Observability 는 이동할 때 읽기를 시작해서(위 8번) 그대로예요(122 → 106ms, 124 → 132ms). 화면 안에서 재니 바꾸기 전에는 클릭 58~97ms 뒤에 불러오는 중 표시가 뜨고 357~392ms 뒤에 Lanes 가 떴어요. 바꾼 뒤에는 표시 없이 Settings 가 남았다가 95~250ms 뒤에 Lanes 가 떴어요(9회씩, 부하가 큰 한 번은 481ms). `#/lanes?view=patchbay` 에서 Work 로 갈 때 클릭 뒤 `PatchbayRelayQuery` 는 나가지 않았어요(3회).
+   - 머신 부하가 클 때(load 400 넘음) 잰 3회씩도 Keepers 와 Knowledge 는 같은 꼴이었어요(381 → 156ms, 377 → 156ms). Lanes 는 회마다 193~542ms 로 흔들렸어요(바꾸기 전 395~401ms). 하네스는 요청을 보낸 시각을 브라우저 밖에서 찍어서, 부하가 크면 늦게 찍혀요.
 10. 측정 하네스가 파일을 HTTP/1.1 로 주면 브라우저가 한 호스트에 연결을 6개만 열어요. 파일을 300ms 늦추면 파일이 많은 화면은 6개씩 차례로 와서 실제보다 느려 보여요. Lanes 로 갈 때 첫 읽기가 클릭 1,611ms 뒤로 보였는데, 하네스가 파일을 브라우저 안에서 답하게(`page.route`) 하니 366ms 뒤였어요(같은 빌드, 한 번씩 잰 값). 파일 지연을 넣어 잴 때는 연결 수 제한을 빼고 재요.
 
 잰 것이에요. 응답을 300ms 늦춘 조건에서 각 3회, 가운데 값이에요. 변경 알림 스트림은 없는 조건이에요.

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { html } from '../../lib/html'
 import { resourceCache } from '../../core'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -219,7 +220,7 @@ it('opens only the addressed Radio in the actual Add-ons detail and uses its cur
     }
     return Response.json({})
   }))
-  const screen = render(html`<${AddonsTab} subroute="addons" entityId="radio-lab" onInspect=${vi.fn()} onNavigate=${navigate} />`)
+  const screen = render(html`<${RoutedScreen} screen=${AddonsTab} subroute="addons" entityId="radio-lab" onInspect=${vi.fn()} onNavigate=${navigate} />`)
   fireEvent.click(await screen.findByRole('button', { name: /목소리 설정/ }, { timeout: 4500 }))
   await screen.findByLabelText('방송 화자')
   expect(seen).toEqual([{

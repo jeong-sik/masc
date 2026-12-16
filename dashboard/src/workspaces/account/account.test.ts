@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import {
@@ -17,6 +16,7 @@ import {
   makeSignedInSession,
   makeSignedOutSession,
 } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 import { AccountWorkspace } from './index'
 import {
   decodeAllowlist,
@@ -157,7 +157,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     authSession.value = makeSignedOutSession(AUTH_METHODS)
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -220,7 +220,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -277,7 +277,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -290,7 +290,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     // Player is denied Personal Access Tokens tab with zero fetches
     authSession.value = makePlayerSession()
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'pats',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -301,7 +301,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     // Player is denied the provider accounts tab with zero fetches
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'providers',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -366,7 +366,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -447,7 +447,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -504,7 +504,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'invites',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -540,7 +540,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
       expect(container.querySelector('[data-invite-id="inv-used-1"]')).not.toBeNull()
@@ -567,7 +567,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     }
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -618,7 +618,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -648,7 +648,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     const tab = container.querySelector('[data-testid="account-profile-tab"]')!
@@ -684,7 +684,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, {
+      render(routed(AccountWorkspace, {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -751,7 +751,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       authMethods: AUTH_METHODS,
     })
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     const labelInput = container.querySelector('input[placeholder="예: 스테이징 MASC"]') as HTMLInputElement
@@ -784,7 +784,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }),
     ))
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('pat store offline'))
     expect(container.textContent).not.toContain('발급된 Personal Access Token이 없습니다.')
@@ -796,7 +796,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     }))
     await act(async () => { render(null, { container }) })
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => expect(capturedSignal).toBeDefined())
     expect(capturedSignal?.aborted).toBe(false)
@@ -825,7 +825,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     await waitFor(() => {
@@ -855,7 +855,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResp({ error: 'unauthorized' }, 401))
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     await waitFor(() => {
@@ -891,7 +891,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     await waitFor(() => {

@@ -51,7 +51,6 @@ import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordTe
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
 import { HOST_STORAGE_PATH, ROUTE, keeperPath } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
@@ -329,7 +328,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
 
   const read = canReadSandboxes && obs.kind === 'value' ? obs.data : null
   const fleet = read !== null && !('observation' in read) ? read : null
-  const route = currentRoute.value
+  const { route } = props
   const storageFirst = route.query.section === 'storage'
   const storageHeading = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<{ origin: Element | null } | null>(null)

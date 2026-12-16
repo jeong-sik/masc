@@ -7,6 +7,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } 
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { RuntimeWorkspace } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -106,7 +107,7 @@ describe('Runtime → Prompts', () => {
   })
 
   const mount = (subroute = 'prompts') =>
-    render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
   const lastToast = () => shellToasts.value.at(-1)
   const listKeys = () => Array.from(container.querySelectorAll('[role="listitem"] .mono')).map(n => n.textContent)
   const pick = async (key: string) => {

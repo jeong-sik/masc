@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 import { ROUTE } from '../../routes/paths'
 import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
@@ -59,7 +59,7 @@ describe('Account → Activity Log tab', () => {
 
   async function mountTab(): Promise<void> {
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'changes', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'changes', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
   }
 

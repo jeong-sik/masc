@@ -7,6 +7,7 @@
  */
 
 import type { ReactNode, ComponentType } from 'react'
+import type { ResolvedRoute } from '../routes/router'
 
 export type WorkspaceId =
   | 'lanes'
@@ -26,6 +27,14 @@ export interface WorkspaceInspectPayload {
 }
 
 export interface WorkspaceViewProps {
+  /**
+   * The address this screen is drawn for. The shell follows the router at
+   * once, but after a move to another screen the host keeps drawing this one
+   * with its own address until the next screen can be drawn. A screen reads
+   * the address from here and not from the router, so it is not drawn for an
+   * address it is about to leave.
+   */
+  route: ResolvedRoute
   subroute: string
   entityId?: string
   entityTab?: string

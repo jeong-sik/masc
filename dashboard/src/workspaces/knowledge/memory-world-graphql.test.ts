@@ -8,6 +8,7 @@ import { resetTimeWindowForTests } from '../../core/time-window'
 import { html } from '../../lib/html'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { MemoryTab } from './memory-tab'
 
 vi.mock('pele/lazy', () => ({
@@ -174,7 +175,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
       return jsonResponse({}, 404)
     }))
 
-    const view = render(html`<${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const diveBtn = await view.findByRole('button', { name: 'Dive · 관계와 상세' })
     fireEvent.click(diveBtn)
 
@@ -313,7 +314,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
       return jsonResponse({}, 404)
     }))
 
-    const view = render(html`<${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => {
       const obs = resourceCache.observe<{ readonly world: { readonly ledgerState: string; readonly worldMvcc: unknown; readonly writersMode: string } }>('kn:memory:world').value
       expect(obs.kind).toBe('value')

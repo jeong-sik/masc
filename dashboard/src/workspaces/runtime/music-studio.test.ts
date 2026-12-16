@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { MusicStudio } from './music-studio'
 
 const built = 'a'.repeat(64)
@@ -40,7 +41,7 @@ async function show(wire: Record<string, unknown>) {
   render(null, { container })
   resourceCache.clearAll()
   capability = wire
-  await act(() => render(html`<${MusicStudio} installationId="music-studio" />`, { container }))
+  await act(() => render(html`<${RoutedScreen} screen=${MusicStudio} installationId="music-studio" />`, { container }))
   await vi.waitFor(() => expect(container.textContent).not.toContain('Music 설치 확인 중'))
   return container.querySelector('[data-testid="music-companion-revision"]')?.textContent ?? null
 }

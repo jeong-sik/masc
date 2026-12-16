@@ -18,6 +18,7 @@ import {
   type ReactElement,
   Suspense,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -32,6 +33,7 @@ import {
   installAuthLifecycleGuards,
   isAuthenticated,
   sessionEpoch,
+  type AuthSession,
 } from './core/auth'
 import { startObserverStream, stopObserverStream } from './core/observer'
 import { serverBoot } from './core/server-boot'
@@ -48,6 +50,8 @@ import {
   isRouteLockedForSession,
   navigate,
   routeAddress,
+  type ResolvedRoute,
+  type RouteGuardDecision,
 } from './routes/router'
 import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
@@ -128,6 +132,8 @@ export function shouldBootstrapCommandPaletteShortcut(
 
 interface BoundaryProps {
   readonly resetKey: string
+  /** The address of the screen inside. While the next screen loads, the router is at that screen's address. */
+  readonly address: string
   readonly children: ReactNode
 }
 
@@ -191,8 +197,10 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               </button>
               <button type="button" className="btn-ghost" onClick=${() => {
                 navigate(ROUTE.lanes)
-                // When the address is Lanes already, nothing changes above: the card is cleared here.
-                this.setState(NO_CARD)
+                // When the screen inside is Lanes already, nothing changes above: the card is cleared here.
+                // The card of any other screen leaves with it. Cleared now, it would draw the failed screen
+                // again until Lanes is ready.
+                if (this.props.address === ROUTE.lanes) this.setState(NO_CARD)
               }}>
                 Lanes로 이동
               </button>
@@ -344,15 +352,68 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): ReactEl
   `
 }
 
+/**
+ * Addresses with the same workspace and subroute are drawn by one screen. It draws the rest of the address
+ * (an entity, an entity tab, the query) itself, at once: a field that follows the query is never drawn with
+ * the query it is leaving, which would put the old value back under the typing.
+ */
+function drawnBySameScreen(a: ResolvedRoute, b: ResolvedRoute): boolean {
+  return a.workspace === b.workspace && a.subroute === b.subroute
+}
+
+/** One function for every render, so a screen kept on display is not handed a new one when the address moves. */
+function navigateFromScreen(path: string): void {
+  navigate(path)
+}
+
 function WorkspaceHost(): ReactElement {
+  const mainRef = useRef<HTMLElement>(null)
   const route = currentRoute.value
   const session = authSession.value
+  // The router's address is a store, so React cannot draw a move to it as a Transition (react.dev,
+  // useSyncExternalStore, Caveats). A screen whose code has not arrived would show the loading fallback,
+  // and React reveals what replaces a fallback at most once every 300ms (react.dev, Suspense, Caveats):
+  // the next screen, and every read its effects start, would wait for that. The deferred address is React
+  // state. Drawing the next screen from it, React keeps the screen on display until the next one is ready.
+  const deferredRoute = useDeferredValue(route)
   const decision = evaluateRouteAccess(route.access, session)
+  // A screen this session may not open is not drawn, not even while the next one loads.
+  const shown = decision.allowed && !drawnBySameScreen(deferredRoute, route)
+    && evaluateRouteAccess(deferredRoute.access, session).allowed
+    ? deferredRoute
+    : route
   const mayPreload = decision.allowed || (decision.reason === 'probing' && route.access === 'member')
+  // The code and the reads of the next screen start at the move, not when the screen is drawn.
   useLayoutEffect(() => {
     if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute, 'navigation')
   }, [mayPreload, route.workspace, route.subroute])
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0
+  }, [shown.workspace, shown.subroute])
+  // The navigation marks the next screen at once. While the screen that is left stays on display, the main
+  // area says it is busy and dims after a moment (react.dev, useDeferredValue, "Indicating that the content
+  // is stale"); a body that stayed as it was would read as a click that did nothing.
+  const isStale = shown !== route
+  return html`
+    <main
+      ref=${mainRef}
+      id="main-content"
+      tabIndex=${-1}
+      className=${isStale ? 'ap-main ap-main--stale' : 'ap-main'}
+      aria-busy=${isStale ? 'true' : undefined}
+    >
+      ${drawWorkspace(route, shown, decision, session)}
+    </main>
+  `
+}
 
+/** A gate when this session may not open the address, else the screen drawn for `shown`. */
+function drawWorkspace(
+  route: ResolvedRoute,
+  shown: ResolvedRoute,
+  decision: RouteGuardDecision,
+  session: AuthSession,
+): ReactElement {
   if (!decision.allowed) {
     if (decision.reason === 'probing') {
       if (route.access === 'member') {
@@ -449,16 +510,18 @@ function WorkspaceHost(): ReactElement {
   }
 
   const epoch = sessionEpoch.value
-  const ActiveWorkspace = getWorkspaceComponent(route.workspace)
+  const address = routeAddress(shown)
+  const ActiveWorkspace = getWorkspaceComponent(shown.workspace)
   return html`
-    <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${routeAddress(route)}`}>
+    <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${address}`} address=${address}>
       <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
         <${ActiveWorkspace}
           key=${epoch}
-          subroute=${route.subroute}
-          entityId=${route.entityId}
-          entityTab=${route.entityTab}
-          onNavigate=${(path: string) => { navigate(path) }}
+          route=${shown}
+          subroute=${shown.subroute}
+          entityId=${shown.entityId}
+          entityTab=${shown.entityTab}
+          onNavigate=${navigateFromScreen}
           onInspect=${openInspectDrawer}
         />
       <//>
@@ -554,14 +617,7 @@ export function App(): ReactElement {
   const mobile = isMobileViewport.value
   const route = currentRoute.value
   const paletteMounted = commandPaletteMounted.value
-  const mainRef = useRef<HTMLElement>(null)
   const [windowFocused, setWindowFocused] = useState<boolean>(readWindowFocused)
-
-  useEffect(() => {
-    if (mainRef.current) {
-      mainRef.current.scrollTop = 0
-    }
-  }, [route.workspace, route.subroute])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
@@ -711,9 +767,7 @@ export function App(): ReactElement {
 
         <div className="ap-stage">
           ${!mobile && html`<${NavRail} />`}
-          <main ref=${mainRef} id="main-content" tabIndex=${-1} className="ap-main">
-            <${WorkspaceHost} />
-          </main>
+          <${WorkspaceHost} />
           <${QuickPeekHost} />
         </div>
 

@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
-import { h } from '../../lib/html'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -13,6 +12,7 @@ import {
   gqlScheduledAutomationPageData,
   parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
+import { routed } from '../../test-support/routed-screen'
 import { SchedulesTab } from './schedules-tab'
 
 const row = (id: string, instance: string, title: string) => ({
@@ -53,7 +53,7 @@ function pageCallsFor(activeOnly: boolean, payloadTarget: string | null, cursor:
 function open(path = link) {
   resetRouterForTests(path)
   const route = resolveRoute(path)
-  return render(h(SchedulesTab, { subroute: route.subroute, entityId: route.entityId, onNavigate: navigate, onInspect: vi.fn() }))
+  return render(routed(SchedulesTab, { subroute: route.subroute, entityId: route.entityId, onNavigate: navigate, onInspect: vi.fn() }))
 }
 
 beforeEach(() => {

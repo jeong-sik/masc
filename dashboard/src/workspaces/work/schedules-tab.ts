@@ -15,7 +15,6 @@ import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { currentRoute } from '../../routes/router'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
@@ -47,8 +46,8 @@ function matches(row: Selection, selected: Selection): boolean {
   return row.scheduleId === selected.scheduleId && row.scheduleInstanceId === selected.scheduleInstanceId
 }
 
-export function SchedulesTab({ onNavigate }: WorkspaceViewProps) {
-  const { entityId, query } = currentRoute.value
+export function SchedulesTab({ onNavigate, route }: WorkspaceViewProps) {
+  const { entityId, query } = route
   const scope = routedScheduleScope(query)
   const link = entityId && query.instance ? { scheduleId: entityId, scheduleInstanceId: query.instance } : null
   if (!link && (entityId !== undefined || query.instance !== undefined)) {

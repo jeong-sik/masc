@@ -19,7 +19,7 @@ import { routedScheduleScope, schedulesRoute } from '../../src/routes/work-tasks
 import { dismissShellToast, shellToasts } from '../../src/shell/shell-state'
 import { makeSignedInSession } from '../../src/test-support/auth-session'
 import { readLaneAddons } from '../../src/workspaces/runtime/addon-address'
-import type { WorkspaceInspectPayload } from '../../src/workspaces/types'
+import type { WorkspaceInspectPayload, WorkspaceViewProps } from '../../src/workspaces/types'
 import { previewFetch, refreshWorkers } from './requests'
 import { hasInitialSchedule } from './schedule-ledger'
 
@@ -43,7 +43,7 @@ function Preview() {
   const [reads, setReads] = useState(0)
   const [detail, setDetail] = useState<WorkspaceInspectPayload | null>(null)
   const toast = shellToasts.value.at(-1)
-  const props = { subroute: route.subroute, entityId: route.entityId, onNavigate: navigate, onInspect: setDetail }
+  const props: WorkspaceViewProps = { route, subroute: route.subroute, entityId: route.entityId, onNavigate: navigate, onInspect: setDetail }
   const refresh = async () => {
     refreshWorkers()
     await readLaneAddons('manual')

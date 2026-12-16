@@ -10,6 +10,7 @@ import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import { resourceCache } from '../../core/resource-cache'
@@ -88,7 +89,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
       return json({})
     }))
 
-    const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     const editor = await waitFor(() => view.getByLabelText('keeper.instructions'))
     expect(editor.tagName).toBe('TEXTAREA')
     expect((editor as HTMLTextAreaElement).value).toBe(STORED)
@@ -182,7 +183,7 @@ function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly pa
 }
 
 function renderAlpha() {
-  const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+  const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
   return {
     view,
     diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
@@ -1064,7 +1065,7 @@ describe('KeeperConfigTab runtime picker', () => {
       return json({})
     }))
 
-    const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     const picker = await waitFor(() => view.getByRole('group', { name: /runtime\.assignments\.runtime/ }))
     const current = () => picker.querySelector('.kp-rtpick-current')?.textContent ?? ''
 

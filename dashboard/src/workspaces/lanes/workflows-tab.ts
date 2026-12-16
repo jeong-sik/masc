@@ -546,7 +546,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
   const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
   const [relayStoreRev, setRelayStoreRev] = useState(0)
-  const routeQuery = currentRoute.value.query
+  const routeQuery = props.route.query
   const viewMode = lanesViewOfQuery(routeQuery)
   const practice = viewMode === 'patchbay' ? patchbayPracticeOf(routeQuery) : null
   const requestedPatchId = viewMode === 'patchbay' && practice === null
@@ -566,6 +566,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setRackRequest(requestedPatchId)
     if (requestedPatchId !== null && requestedPatchId !== rackShown.value) setRackMount((n) => n + 1)
   }
+  // The two handlers below rewrite the address in place, so they read the router's address and not the
+  // one this tab is drawn for. After a move to another screen this tab stays drawn with the patchbay
+  // address until that screen can be drawn; a rewrite from that address would put the patchbay back.
   const handleConsumeRequestedTriggers = useCallback(() => {
     const route = currentRoute.peek()
     if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay' || patchbayPracticeOf(route.query) !== null) return

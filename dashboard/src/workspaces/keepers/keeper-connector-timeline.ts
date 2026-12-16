@@ -4,7 +4,7 @@ import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } 
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath, type ConnectorTimelineTarget } from '../../routes/paths'
-import { currentRoute, KEEPER_TIMELINE, navigate } from '../../routes/router'
+import { KEEPER_TIMELINE, navigate, type ResolvedRoute } from '../../routes/router'
 import { loadSetupInventory, readSetupInventory, runtimeAccountEmail } from '../runtime/setup-inventory-read'
 import type { TimelineAccounts } from './connector-timeline-columns'
 import { readPersonalCalls, usePersonalRoster } from './connector-personal'
@@ -26,6 +26,8 @@ import type { KeeperRosterItem } from './types'
 const setup = createPreloadableLazy(() => import('./connector-setup').then(m => m.ConnectorSetup))
 
 export interface KeeperConnectorTimelineProps {
+  /** The address the Keepers screen is drawn for. */
+  readonly route: ResolvedRoute
   readonly roster: readonly KeeperRosterItem[]
   readonly coverage?: Pick<KeeperListing, 'total' | 'truncated'> & Partial<Pick<KeeperListing, 'observerInstance'>>
   readonly loading: boolean
@@ -36,6 +38,7 @@ export interface KeeperConnectorTimelineProps {
 }
 
 interface ConnectedProps {
+  readonly route: ResolvedRoute
   readonly personal?: boolean
   readonly accountLabel: string
   readonly accounts: TimelineAccounts
@@ -57,9 +60,9 @@ interface ConnectedProps {
 export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   const session = authSession.value
   if (!isSignedInAccountMember(session)) return null
-  if (currentRoute.value.query.scope === 'personal' || !canAccessAdmin(session)) {
+  if (props.route.query.scope === 'personal' || !canAccessAdmin(session)) {
     return html`<${PersonalTimeline} key=${JSON.stringify([sessionEpoch.value, timelinePreferenceKey(session)])}
-      session=${session} back=${props.back} />`
+      route=${props.route} session=${session} back=${props.back} />`
   }
   return html`<${OperatorTimeline} key=${JSON.stringify([sessionEpoch.value, timelinePreferenceKey(session)])}
     ...${props} session=${session} />`
@@ -126,13 +129,13 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
     mine: session.displayName, operators: new Set(operators), runtime,
     personal: new Map(readers.filter(k => k.ownership?.kind === 'person').map(k => [k.name, k.name])),
   }
-  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} changes=${changes} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
+  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} route=${props.route} changes=${changes} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
     accountLabel=${session.displayName} operators=${operators} accounts=${accounts}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
 }
 
-function PersonalTimeline({ session, back }: { session: SignedInAccountSession; back: () => void }) {
+function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; session: SignedInAccountSession; back: () => void }) {
   const { read, retry } = usePersonalRoster(session.accountId)
   const key = timelinePreferenceKey(session)
   if (read === 'loading') return html`<div className="kp-empty" role="status">내 Keeper 확인 중…</div>`
@@ -144,7 +147,7 @@ function PersonalTimeline({ session, back }: { session: SignedInAccountSession; 
   const scope = read.sources.map(s => [s.name, s.connections.map(c => [c.providerId, c.providerLabel])])
   const notice = read.connectionFailure ? html`<span role="alert">개인 서비스 연결을 읽지 못했습니다.
     <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
-  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} personal=${true}
+  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} route=${route} personal=${true}
     accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
     accounts=${{ mine: session.displayName, operators: new Set(), personal: read.names, runtime: new Map() }}
     operators=${[]} readers=${[...read.names.keys()]} sourceNotice=${notice} unavailable=${read.connectionFailure}
@@ -168,7 +171,7 @@ interface HistoryRead {
 }
 
 function ConnectedTimeline(props: ConnectedProps) {
-  const query = currentRoute.value.query
+  const { query } = props.route
   const target = connectorTimelineTarget(query)
   const body = target?.kind !== 'receipt' ? html`<${TimelineFeed} ...${props} requested=${target} />`
     : isActivityId(target.id) ? html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />`

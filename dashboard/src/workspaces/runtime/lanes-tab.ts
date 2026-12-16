@@ -54,7 +54,6 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import type { KeeperRuntimeAssignmentRevision } from '../../types'
-import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   buildLaneUnifiedDiff,
@@ -429,10 +428,10 @@ export function routingTargetCandidates(
   return candidates
 }
 
-function resolveInitialMode(entityTab?: string): LanesMode {
+function resolveInitialMode(entityTab: string | undefined, queryMode: string | undefined): LanesMode {
   const t = (entityTab ?? '').trim().toLowerCase()
   if (t === 'exact') return t
-  const routeMode = currentRoute.peek().query.mode?.toLowerCase()
+  const routeMode = queryMode?.toLowerCase()
   if (routeMode === 'exact') return routeMode
   if (typeof window !== 'undefined') {
     const mode = new URLSearchParams(window.location.search).get('mode')?.toLowerCase()
@@ -460,7 +459,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const adminLocked = !canAccessAdmin(session)
   const canAdminLocalConfig = !adminLocked
-  const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
+  const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab, props.route.query.mode))
   const viewTabs = useManualTabs(mode)
   // null until the person picks a band; see `probeFilter` below.
   const [pickedProbeFilter, setProbeFilter] = useState<ProbeFilter | null>(null)
@@ -494,7 +493,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const sourceGeneration = runtimeTomlSourceGeneration.value
   const observedSourceGeneration = useRef(sourceGeneration)
-  const routeModeQuery = currentRoute.value.query.mode?.toLowerCase()
+  const routeModeQuery = props.route.query.mode?.toLowerCase()
 
   useEffect(() => {
     if (routeModeQuery === 'failover' || routeModeQuery === 'exact') {

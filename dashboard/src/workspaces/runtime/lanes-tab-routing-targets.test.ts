@@ -9,6 +9,7 @@ import { committedRuntimeTomlConfigFixture } from '../../lib/runtime-config-rece
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { LanesTab, routingTargetCandidates } from './lanes-tab'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
@@ -110,7 +111,7 @@ describe('LanesTab routing target candidates', () => {
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
-    const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const section = await view.findByRole('region', { name: '제공자 동시 요청 슬롯' })
     const observedCells = () => Array.from(section.querySelectorAll('tbody td'), cell => cell.textContent)
     expect(observedCells()).toEqual(['openai.gpt-4o', '4', '4 / 4', '0', '20'])
@@ -219,7 +220,7 @@ describe('LanesTab routing target candidates', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
     fireEvent.click(view.getByTestId('lane-config-toggle'))
 
@@ -286,7 +287,7 @@ describe('LanesTab routing target candidates', () => {
       if (isRuntimeResolvedGqlUrl(String(input))) await pending
       return new Response('{}', { status: 503 })
     }))
-    const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByTestId('lane-config-toggle'))
     const input = view.getByLabelText('예비 레인 ID') as HTMLInputElement
     const check = () => {
@@ -323,7 +324,7 @@ describe('LanesTab routing target candidates', () => {
         ok: true, path: '/cfg/runtime.toml', file_name: 'runtime.toml', source_text: '[runtime]\n',
       }), options)
     })
-    const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByTestId('lane-config-toggle'))
     const input = view.getByLabelText('예비 레인 ID') as HTMLInputElement
     const apply = input.form!.querySelector('button')!

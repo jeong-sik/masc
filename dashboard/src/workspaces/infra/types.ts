@@ -1,21 +1,6 @@
-import type { ReactNode } from 'react'
 import type { RepoStatus } from './repos-model'
 
-export interface WorkspaceInspectPayload {
-  title: string
-  subtitle?: string
-  kind: string
-  data?: unknown
-  render?: () => ReactNode
-}
-
-export interface WorkspaceViewProps {
-  subroute: string
-  entityId?: string
-  entityTab?: string
-  onNavigate: (path: string) => void
-  onInspect: (payload: WorkspaceInspectPayload) => void
-}
+export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export type InfraSubroute = 'sandboxes' | 'repos' | 'logs'
 

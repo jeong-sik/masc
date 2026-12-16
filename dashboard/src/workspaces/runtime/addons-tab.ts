@@ -105,7 +105,6 @@ import type {
 import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -247,7 +246,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [pastOverride, setPastOverride] = useState<boolean | null>(null)
   // A rack pick leaves the URL alone. Only navigating to that installation
   // again should override the pick. Refreshing the rack keeps the route.
-  const linkRequest = props.entityId === undefined ? undefined : currentRoute.value
+  const linkRequest = props.entityId === undefined ? undefined : props.route
   const settingsLink = linkRequest?.query.view === ADDON_SETTINGS_VIEW && linkRequest.entityId === props.entityId
   const [previousLink, setPreviousLink] = useState({ id: props.entityId, linkRequest })
   if (previousLink.id !== props.entityId || previousLink.linkRequest !== linkRequest) {

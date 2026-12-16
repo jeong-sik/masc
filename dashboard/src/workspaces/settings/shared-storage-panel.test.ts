@@ -7,6 +7,7 @@ import { resetObserverStateForTests, startObserverStream } from '../../core/obse
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { keeperPath, ROUTE, sharedStoragePath } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute } from '../../routes/router'
 import { KeeperFilesTab } from '../keepers/keeper-files-tab'
@@ -65,7 +66,7 @@ function serve(inventory: () => Response | Promise<Response>) {
 function settings(keeper?: string) {
   const route = resolveRoute(sharedStoragePath(keeper))
   resetRouterForTests(sharedStoragePath(keeper))
-  return render(html`<${SettingsWorkspace} subroute=${route.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`)
+  return render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${route.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`)
 }
 
 describe('Shared folder inventory', () => {
@@ -156,7 +157,7 @@ describe('Shared folder inventory', () => {
     serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [studio] } }))
     resetRouterForTests(sharedStoragePath('audio-author'))
     function RoutedSettings() {
-      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+      return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
     }
     const view = render(html`<${RoutedSettings} />`)
     await view.findByText(studio.path)
@@ -174,7 +175,7 @@ describe('Shared folder inventory', () => {
     serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [studio] } }))
     resetRouterForTests(ROUTE.settings)
     function RoutedSettings() {
-      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+      return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
     }
     const view = render(html`<${RoutedSettings} />`)
     const search = await view.findByRole('combobox', { name: '설정 키 검색' })

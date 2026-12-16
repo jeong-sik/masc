@@ -26,6 +26,7 @@ import {
   isGateConnectorsRead,
   parseGateConnectorsGraphqlRequest,
 } from '../../test-support/gate-connectors-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   fetchConnectorAuditApi,
   formatTriggerPolicy,
@@ -479,7 +480,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     expect(view.getByRole('heading', { level: 1 }).textContent).toBe('외부 연결')
@@ -544,7 +545,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       navigate(path)
     })
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -659,7 +660,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -719,7 +720,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -802,7 +803,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -842,7 +843,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     function RoutedSettings() {
-      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+      return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
     }
     const view = render(html`<${RoutedSettings} />`)
     const search = await view.findByRole('combobox', { name: '설정 키 검색' })
@@ -999,7 +1000,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -1039,7 +1040,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     function RoutedConnectors() {
-      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+      return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
     }
     const view = render(html`<${RoutedConnectors} />`)
 
@@ -1163,7 +1164,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -1238,7 +1239,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
     await waitFor(() => {
@@ -1315,7 +1316,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       return jsonResponse({ keepers: [] })
     }) as typeof fetch
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     const gateway = await view.findByTestId('discord-gateway-pill')
     expect(gateway.getAttribute('data-tone')).toBe('ok')
@@ -1361,7 +1362,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     fireEvent.click((await view.findAllByTestId('discord-unbind-btn'))[0]!)
     view.unmount()
@@ -1431,7 +1432,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }) as typeof fetch
 
     const view = render(
-      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     const summary = await view.findByTestId('connector-oauth-summary')
     await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/9'))

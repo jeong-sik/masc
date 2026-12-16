@@ -42,6 +42,7 @@ import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
@@ -606,7 +607,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const props = { keeper, onMutated: vi.fn() }
-    const tab = render(html`<${KeeperPortraitCandleTab} ...${props} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} ...${props} />`)
     const memoryCommit = () => observer.enqueue(new TextEncoder().encode('data: {"type":"keeper_memory_health"}\n\n'))
     try {
       expect(reads).toEqual([])
@@ -629,7 +630,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(writes).toEqual([first, next, reopened])
       expect(captures).toBe(2)
       const before = reads.length
-      tab.rerender(html`<${KeeperPortraitCandleTab} ...${props} keeper=${makeRosterKeeper({
+      tab.rerender(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} ...${props} keeper=${makeRosterKeeper({
         ownership: { kind: 'person', ownerAccountId: 'someone-else' },
       })} />`)
       expect(tab.queryByRole('link', { name: '장면 저장' })).toBeNull()
@@ -670,7 +671,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ state: ready.has(moment) ? 'ready' : 'missing', revision,
         moment, source_revision: source, refresh_after_ms: 900000 - Date.now() % 900000 })
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     const image = () => tab.queryByRole('img', { name: `${keeper.name} · 예배당` })
     try {
@@ -721,7 +722,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       reads.push(pin)
       return Response.json({ state: 'missing', ...metadata })
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     try {
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
@@ -764,7 +765,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ state: 'missing', ...metadata })
     }))
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     try {
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
@@ -811,7 +812,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ state: 'missing', ...metadata })
     }))
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     try {
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
@@ -865,7 +866,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         revision: moment.toString(16).padStart(64, '0'), moment, source_revision: 'f'.repeat(64),
         refresh_after_ms: Math.max(0, moment + 900000 - moment % 900000 - Date.now()) })
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     try {
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
@@ -905,7 +906,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ state: writes.length ? 'ready' : 'missing', revision: source, source_revision: source,
         moment, refresh_after_ms: moments.length === 1 ? 0 : 899999 })
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     fireEvent.click(tab.getByRole('button', { name: '예배당' }))
     await tab.findByRole('link', { name: '장면 저장' })
     expect(moments).toHaveLength(2)
@@ -933,7 +934,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return Response.json({ state: completed ? 'ready' : 'missing', revision, source_revision: revision,
           moment: Number(pin ?? Date.now()), refresh_after_ms: 1000 })
       }))
-      const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+      const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
       const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
       try {
         fireEvent.click(tab.getByRole('button', { name: '예배당' }))
@@ -982,7 +983,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ state: post ? 'ready' : 'missing', revision: moment.toString(16).padStart(64, '0'),
         moment, source_revision: 'f'.repeat(64), refresh_after_ms: 900000 - moment % 900000 })
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     try {
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
@@ -1027,7 +1028,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ state: writes.length === 0 ? 'missing' : state, revision,
         source_revision: revision, moment, refresh_after_ms: 900000 })
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     fireEvent.click(tab.getByRole('button', { name: '예배당' }))
     await waitFor(() => expect(reads).toEqual([null, String(moment)]))
     if (state === 'ready') {
@@ -1055,7 +1056,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return Response.json(metadata)
     }))
-    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const tab = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     fireEvent.click(tab.getByRole('button', { name: '일식' }))
     await tab.findByText('장면에 담을 기억이 아직 없습니다.')
     const timing = { moment: 1770000000000, source_revision: revision, refresh_after_ms: 900000 }
@@ -1100,7 +1101,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const emit = (...events: { type: string; name: string }[]) => observer.enqueue(new TextEncoder().encode(
       events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''),
     ))
@@ -1180,7 +1181,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
-    const mount = () => render(html`<${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const mount = () => render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const first = mount()
     try {
       await waitFor(() => expect(first.container.querySelector('.kp-hero-name')?.textContent).toBe('alpha'))
@@ -1607,7 +1608,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const status = () => view.container.querySelector('.kp-turn-progress-active strong')?.textContent
     await waitFor(() => expect(status()).toBe('Working'))
 
@@ -1668,7 +1669,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const status = () => view.container.querySelector('.kp-turn-progress-active strong')?.textContent
     const change = (name: string) => observer.enqueue(new TextEncoder().encode(
       `data: ${JSON.stringify({ type: 'keeper_turn_changed', name })}\n\n`,
@@ -1717,7 +1718,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const stage = view.container.querySelector<HTMLElement>('.kp-stage')!
     await waitFor(() => expect(stage.querySelector('[role="alert"]')?.textContent).toContain('Roster is offline'))
 
@@ -1736,7 +1737,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (isKeepersTurnsGqlUrl(String(input))) return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const opener = view.getByRole('button', { name: '+ Create Keeper' })
     opener.focus()
     fireEvent.click(opener)
@@ -1803,7 +1804,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ ...common, operations: [], messages: [], rows: [], keepers: [] })
     }))
     const panel = (name: string) =>
-      html`<${KeepersWorkspace} subroute="" entityId=${name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
     const view = render(panel(keeper.name))
     const composer = () => view.container.querySelector<HTMLTextAreaElement>('.kp-textarea')
     await waitFor(() => expect(composer()).not.toBeNull())
@@ -1871,7 +1872,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const composer = () => view.container.querySelector<HTMLTextAreaElement>('.kp-textarea')
     await waitFor(() => expect(composer()).not.toBeNull())
     const first = composer()!
@@ -3425,7 +3426,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    const mem = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(mem.getByRole('button', { name: 'Dive · 상세' }))
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
@@ -3434,7 +3435,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     mem.unmount()
 
-    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
 
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
@@ -3544,7 +3545,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:portrait-${requestedUrls.length}`)
     vi.stubGlobal('fetch', mockFetch)
 
-    const pc = render(html`<${KeeperPortraitCandleTab} keeper=${makeRosterKeeper()} onMutated=${vi.fn()} />`)
+    const pc = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${makeRosterKeeper()} onMutated=${vi.fn()} />`)
     // The read on mount is out: the refresh button says so, and stops when it ends.
     expect(pc.getByRole('button', { name: REFRESH_BUSY_LABEL }).getAttribute('aria-busy')).toBe('true')
     await waitFor(() => expect(pc.container.textContent).toContain('12.500 C'))
@@ -3589,7 +3590,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     const onNavigate = vi.fn()
     const ws = render(
-      html`<${KeepersWorkspace} subroute="" entityId="code-reviewer-sister" entityTab="chat" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="code-reviewer-sister" entityTab="chat" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => expect(ws.getByRole('heading', { name: 'code-reviewer-sister' })).toBeTruthy())
     expect(ws.container.querySelector('main.kp-stage')).toBeNull()
@@ -3629,7 +3630,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', fetch)
 
     const openDraft = vi.fn()
-    const wardrobe = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} onOpenChatDraft=${openDraft} />`)
+    const wardrobe = render(html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} onOpenChatDraft=${openDraft} />`)
     const glassesPreview = { name: '안경 미리보기' }
     const requestDraft = { name: 'Keeper에게 보낼 문구' }
     fireEvent.click(await wardrobe.findByRole('button', glassesPreview))
@@ -3692,7 +3693,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     function RoutedKeepers() {
       const route = currentRoute.value
-      return html`<${KeepersWorkspace} subroute=${route.subroute} entityId=${route.entityId} entityTab=${route.entityTab}
+      return html`<${RoutedScreen} screen=${KeepersWorkspace} subroute=${route.subroute} entityId=${route.entityId} entityTab=${route.entityTab}
         onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
     }
     resetRouterForTests(`/keepers/${keeper.name}/chat`)
@@ -4066,7 +4067,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     cmp.unmount()
 
     // P2-4: OAuth switch preserves unsaved TOML drafts & authorize_url renders clickable https link
-    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
     select.value = 'autonomous'
@@ -4436,7 +4437,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     // 1. Memory tab -> Owner-only notice, 0 memory fetches
-    const mem = render(html`<${KeeperMemoryTab} keeperName="alice-personal" ownership=${otherPersonOwnership} />`)
+    const mem = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="alice-personal" ownership=${otherPersonOwnership} />`)
     expect(mem.getByTestId('keeper-memory-owner-only')).toBeTruthy()
     mem.unmount()
 
@@ -4510,7 +4511,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // 9. #55931 scope sync: external route navigation without ?scope=personal resets back to operator scope
     navigate('/keepers?scope=personal')
-    const scopedView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`)
+    const scopedView = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(scopedView.getByTestId('keepers-scope-personal').getAttribute('aria-pressed')).toBe('true')
     })
@@ -4620,7 +4621,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return json({})
     }))
-    const open = () => render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    const open = () => render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     let view = open()
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
     fireEvent.click(await view.findByRole('button', { name: 'Retract 선택' }))
@@ -4685,7 +4686,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return json({})
     }))
-    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
     const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
     await facts.findByText('Keeper fact body')
@@ -5248,7 +5249,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     chat.unmount()
 
-    const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    const mem = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(mem.getByRole('button', { name: 'Dive · 상세' }))
     await waitFor(() => {
       expect(mem.container.textContent).toContain('permission denied on events.jsonl')
@@ -5481,7 +5482,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     try {
-      const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+      const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
       // Initial mount with ?section=sandbox selects sandbox_infra
       await waitFor(() => {
         expect(cfg.getByRole('tabpanel').contains(cfg.getByLabelText('keeper.sandbox_backend'))).toBe(true)
@@ -5588,7 +5589,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         librarian_molt: {},
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ))
-    const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    const memView = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(memView.getByRole('button', { name: 'Dive · 상세' }))
     const memDisclosure = memView.container.querySelector('[data-testid="memory-tools-disclosure"]') as HTMLDetailsElement | null
     expect(memDisclosure).not.toBeNull()
@@ -6671,7 +6672,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     // 1. KeeperConfigTab skips /api/v1/config/schema and renders admin-locked state for config & secrets, while reading attached-tools read-only
-    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     expect(cfg.getByTestId('keeper-config-admin-locked')).toBeTruthy()
     expect(cfg.getByTestId('keeper-secrets-admin-locked')).toBeTruthy()
     expect(cfg.getByTestId('keeper-oauth-admin-locked')).toBeTruthy()
@@ -6757,7 +6758,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // 1. #55931 Scope Switcher: starts on Operator Fleet and switches cleanly to My Personal Keepers
     const navCalls: string[] = []
-    const wsView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`)
+    const wsView = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`)
     expect(wsView.getByTestId('keepers-scope-switcher')).toBeTruthy()
     await waitFor(() => {
       expect(seenUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
@@ -6784,7 +6785,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     for (const denied of [makeSignedOutSession(), makePlayerSession()]) {
       seenUrls.length = 0
       authSession.value = denied
-      const deniedView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const deniedView = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       expect(deniedView.getByTestId('keepers-mode-notice')).toBeTruthy()
       await new Promise((r) => setTimeout(r, 20))
       expect(seenUrls).toEqual([])
@@ -6804,7 +6805,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
     expect(canFetchPortraitForSession(authSession.value)).toBe(true)
 
-    const cfgView = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const cfgView = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
     })
@@ -6816,7 +6817,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // KeeperMemoryTab & KeeperHeader & KeeperWorkSandboxTab enforce CanAdmin for Worker
     seenUrls.length = 0
-    const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    const memView = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     expect(memView.getByTestId('keeper-memory-admin-locked')).toBeTruthy()
     expect(seenUrls).toEqual([])
     memView.unmount()
@@ -6870,7 +6871,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     playerCmp.unmount()
 
     const portraitTab = render(
-      html`<${KeeperPortraitCandleTab} keeper=${makeRosterKeeper()} onMutated=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeeperPortraitCandleTab} keeper=${makeRosterKeeper()} onMutated=${vi.fn()} />`,
     )
     await waitFor(() => expect(portraitTab.queryByTestId('candle-catalog-member-locked')).not.toBeNull())
     expect(seenUrls).toEqual([])

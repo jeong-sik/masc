@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { SlackGuestsCard } from './slack-guests-card'
 import { decodeSlackGuests, SLACK_GUESTS_PATH } from './slack-guests-wire'
@@ -150,7 +151,7 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner', csrfToken: CSRF })
     guestServer()
-    const view = render(html`<${KeeperConfigTab} keeperName="sangsu"
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(view.getByTestId('keeper-slack-guests-card')).toBeTruthy())
   })
@@ -159,7 +160,7 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin', csrfToken: CSRF })
     guestServer()
-    const view = render(html`<${KeeperConfigTab} keeperName="sangsu"
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
     expect(view.queryByTestId('keeper-slack-guests-card')).toBeNull()
   })

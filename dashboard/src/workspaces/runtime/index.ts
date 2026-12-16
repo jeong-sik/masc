@@ -6,6 +6,7 @@ import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
 import { WorkspaceLoading } from '../workspace-loading'
 import { EfficiencyTab } from './efficiency-tab'
 import { LanesTab } from './lanes-tab'
+import type { MusicStudioProps } from './music-studio'
 import { PromptsTab } from './prompts-tab'
 import { QuotasTab } from './quotas-tab'
 import { RuntimeConfigTab } from './runtime-config-tab'
@@ -18,7 +19,7 @@ import {
 } from './types'
 
 // The studio loads the score engine, so it loads only when its address opens.
-const MusicStudio = createPreloadableLazy<{ installationId: string }>(
+const MusicStudio = createPreloadableLazy<MusicStudioProps>(
   async () => (await import('./music-studio')).MusicStudio,
 )
 
@@ -53,7 +54,7 @@ function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps) {
       return props.entityTab === MUSIC_STUDIO_SEGMENT && props.entityId !== undefined
         ? html`
           <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
-            <${MusicStudio.Component} installationId=${props.entityId} />
+            <${MusicStudio.Component} route=${props.route} installationId=${props.entityId} />
           <//>
         `
         : html`
@@ -75,7 +76,7 @@ export function RuntimeWorkspace(props: WorkspaceViewProps) {
   return html`
     ${renderRuntimeTab(active, props)}
     ${(configEpoch === epoch || active === 'config') && html`
-      <div hidden=${active !== 'config'}><${RuntimeConfigTab} /></div>
+      <div hidden=${active !== 'config'}><${RuntimeConfigTab} route=${props.route} /></div>
     `}
   `
 }

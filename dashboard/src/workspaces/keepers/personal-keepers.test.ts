@@ -15,6 +15,7 @@ import {
   makeSignedOutSession,
   type SignedInSession,
 } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -572,7 +573,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     }))
 
     const onNavigate = vi.fn()
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`)
 
     // 1. Renders personal keeper list + current conversation failed turn with model_may_have_read notice
     await waitFor(() => {
@@ -687,7 +688,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     }))
 
     const view = render(
-      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
@@ -741,7 +742,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     }))
 
     const view = render(
-      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
@@ -776,7 +777,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       return jsonResponse({ data: { personIntegrations: [] } })
     }))
-    const view = render(html`<${KeepersWorkspace} subroute="detail" entityId="missing" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="missing" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const stage = view.container.querySelector<HTMLElement>('.kp-stage')!
     await waitFor(() => expect(stage.querySelector('[role="alert"]')).not.toBeNull())
     expect(view.queryByTestId('ma-keeper-not-found')).toBeNull()
@@ -815,7 +816,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     for (const tab of ['memory', 'portrait-candle', 'work-sandbox', 'files', 'config', 'prompt'] as const) {
       seenUrls.length = 0
       const view = render(
-        html`<${KeepersWorkspace} subroute="detail" entityId="admin-keeper" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="admin-keeper" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       )
       await waitFor(() => {
         const notice = view.getByTestId('ma-keeper-operator-only-tab')
@@ -845,7 +846,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       return jsonResponse({ data: { personIntegrations: [] } })
     }))
-    const badView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const badView = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(badView.getByTestId('ma-keepers-list-error').textContent).toContain('서버 응답 형식이 계약과 다릅니다')
     })
@@ -909,7 +910,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
 
     // Start shared MA observer stream (`GET /api/v1/auth/events`)
     const streamPromise = startObserverStream({ autoReconnect: false })
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
 
     await waitFor(() => {
       expect(view.container.textContent).toContain('Secret Alice reply')
@@ -1021,7 +1022,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     }))
 
     const streamPromise = startObserverStream({ autoReconnect: false })
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
     })
@@ -1120,7 +1121,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     }))
 
     const streamPromise = startObserverStream({ autoReconnect: false })
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.container.textContent).toContain('Shown answer')
     })
@@ -1173,7 +1174,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
     }))
 
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => expect(view.container.querySelector('[data-conversation-id="conv-first"]')).not.toBeNull())
     current = 'conv-second'
     conversationReadUnavailable = true
@@ -1255,7 +1256,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))
 
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
     })
@@ -1363,7 +1364,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))
 
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.container.textContent).toContain('Current answer kept on 401')
     })
@@ -1452,7 +1453,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
 
     const streamPromise = startObserverStream({ autoReconnect: false })
     const view = render(
-      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(convRequests).toHaveLength(1)
@@ -1487,13 +1488,13 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // 3. Switch to memory tab and back to chat -> fresh PersonalKeeperChatPanel fires exactly 1 GET, 0 aborts
     convRequests.length = 0
     view.rerender(
-      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     expect(view.getByTestId('ma-keeper-operator-only-tab')).toBeTruthy()
     expect(convRequests).toEqual([])
 
     view.rerender(
-      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(convRequests).toHaveLength(1)
@@ -1504,7 +1505,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // 4. Switch to keeper beta -> exactly 1 GET, 0 aborts
     convRequests.length = 0
     view.rerender(
-      html`<${KeepersWorkspace} subroute="detail" entityId="beta" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="detail" entityId="beta" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(convRequests).toHaveLength(1)
@@ -1545,7 +1546,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))
 
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       const pill = view.getByTestId('ma-keeper-runtime-pill')
       expect(pill.getAttribute('data-tone')).toBe('warn')
@@ -1590,7 +1591,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))
 
-    const view = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.getByTestId('ma-keepers-empty')).toBeTruthy()
     })

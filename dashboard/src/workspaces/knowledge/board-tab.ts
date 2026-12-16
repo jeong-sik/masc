@@ -85,7 +85,6 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   asFiniteNumber,
@@ -940,7 +939,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   const [selectedPostId, setSelectedPostId] = useState<string | null>(
     () => props.entityId ?? initialCached?.posts[0]?.id ?? null,
   )
-  const route = currentRoute.value
+  const { route } = props
   const routedCommentId = route.workspace === 'knowledge' && route.subroute === 'board' && route.entityId === selectedPostId
     ? route.query.comment?.trim() || null
     : null

@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h } from '../../lib/html'
 import {
   isKeepersRosterGqlUrl,
   isKeepersTurnsGqlUrl,
@@ -16,6 +15,7 @@ import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '..
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 import { keeperPath, patchbayPath, patchbayPracticePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
@@ -997,7 +997,7 @@ describe('WorkflowsTab DOM integration', () => {
 
   const mount = (onNavigate: (path: string) => void = (path) => { navigate(path) }) =>
     act(async () => {
-      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
+      render(routed(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
     })
   const q = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
   const keeperCount = () => q('lanes-keeper-count')?.textContent?.replace(/\s+/g, ' ').trim()

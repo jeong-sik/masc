@@ -14,7 +14,7 @@ import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { currentRoute, navigate } from '../../routes/router'
+import { navigate, type ResolvedRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { buildLaneUnifiedDiff } from './lane-toml-editor'
 import { RuntimeParamsPanel } from './runtime-params-panel'
@@ -31,18 +31,18 @@ function canEditRuntime() {
   return canAccessAdmin(authSession.peek())
 }
 
-export function RuntimeConfigTab() {
+/** `route` is the address the workspace is drawn for. */
+export function RuntimeConfigTab({ route }: { readonly route: ResolvedRoute }) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   return canAccessAdmin(session)
-    ? html`<${RuntimeConfiguration} key=${epoch} epoch=${epoch} />`
+    ? html`<${RuntimeConfiguration} key=${epoch} route=${route} epoch=${epoch} />`
     : html`<p className="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
 }
 
 type ConfigSection = 'toml' | 'params'
 
-function RuntimeConfiguration({ epoch }: { epoch: number }) {
-  const route = currentRoute.value
+function RuntimeConfiguration({ route, epoch }: { readonly route: ResolvedRoute; readonly epoch: number }) {
   const configIsActive = route.workspace === 'observability' && route.subroute === 'config'
   const openParams = configIsActive && route.query.section === 'params'
   const [section, setSection] = useState<ConfigSection>(openParams ? 'params' : 'toml')

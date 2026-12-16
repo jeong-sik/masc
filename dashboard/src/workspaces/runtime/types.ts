@@ -1,5 +1,4 @@
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
-import type { ReactNode } from 'react'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
 import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-input'
 import { transientReadStatus } from '../../lib/http-read'
@@ -47,21 +46,7 @@ import type {
 
 export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '../../api/provider-usage-history'
 
-export interface WorkspaceInspectPayload {
-  title: string
-  subtitle?: string
-  kind: string
-  data?: unknown
-  render?: () => ReactNode
-}
-
-export interface WorkspaceViewProps {
-  subroute: string
-  entityId?: string
-  entityTab?: string
-  onNavigate: (path: string) => void
-  onInspect: (payload: WorkspaceInspectPayload) => void
-}
+export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export type RuntimeSubroute = 'quotas' | 'efficiency' | 'lanes' | 'config' | 'tools' | 'prompts' | 'addons'
 

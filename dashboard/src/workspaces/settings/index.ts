@@ -46,7 +46,7 @@ import {
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
-import { currentRoute, SETTINGS_CONNECTORS } from '../../routes/router'
+import { SETTINGS_CONNECTORS } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -159,15 +159,14 @@ function mapSectionToCategoryId(rawSection: string | undefined): string | null {
   return s
 }
 
-function resolveInitialSearchKey(): string {
-  const routeKey = currentRoute.peek().query.key
+function resolveInitialSearchKey(routeKey: string | undefined): string {
   if (routeKey) return routeKey
   if (typeof window === 'undefined') return ''
   return new URLSearchParams(window.location.search).get('key') ?? ''
 }
 
-function resolveInitialCategoryId(): string {
-  const routeSection = mapSectionToCategoryId(currentRoute.peek().query.section)
+function resolveInitialCategoryId(rawRouteSection: string | undefined): string {
+  const routeSection = mapSectionToCategoryId(rawRouteSection)
   if (routeSection) return routeSection
   if (typeof window !== 'undefined') {
     const winSection = mapSectionToCategoryId(new URLSearchParams(window.location.search).get('section') ?? undefined)
@@ -186,7 +185,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const target = props.entityId ? `keeper:${props.entityId}` : 'runtime'
   const schemaCacheKey = `settings:schema:${target}`
   const schemaObs = resourceCache.observe<ConfigSchemaData>(schemaCacheKey).value
-  const routeQuery = currentRoute.value.query
+  const routeQuery = props.route.query
   const canInspectConnectors = canAccessMemberWorkspace(session) && target === 'runtime'
   const connectorsSelected = canInspectConnectors
     && (props.subroute === connectorsTab.id || routeQuery.section === connectorsTab.id)
@@ -194,8 +193,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const storageSelected = canInspectStorage
     && (props.subroute === storageTab.id || routeQuery.section === storageTab.id)
 
-  const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId())
-  const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey())
+  const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId(routeQuery.section))
+  const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
@@ -230,8 +229,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   useEffect(() => {
     if (storageSelected || connectorsSelected) return
     const section = routeQuery.section ?? (props.subroute !== 'runtime' ? props.subroute : undefined)
-    setSearchQuery(routeQuery.key ?? (section ? '' : resolveInitialSearchKey()))
-    setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId())
+    setSearchQuery(routeQuery.key ?? (section ? '' : resolveInitialSearchKey(routeQuery.key)))
+    setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId(routeQuery.section))
   }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected, connectorsSelected])
 
   const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})

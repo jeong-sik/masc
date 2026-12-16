@@ -30,7 +30,6 @@ import { fetchVerificationRuns, type VerificationRunRecord } from '../../api/das
 import { markViewSynced } from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/TasksTabVerificationEvidenceQuery.graphql'
-import { currentRoute } from '../../routes/router'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
@@ -315,7 +314,7 @@ export interface TasksTabProps extends WorkspaceViewProps {
 
 export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
-  const routeViewParam = currentRoute.value.query.view
+  const routeViewParam = props.route.query.view
   const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'active')
   const planningObs = resourceCache.observe<PlanningTasks>(planningKey).value
   const executionObs = resourceCache.observe<ExecutionTasks>(executionKey).value

@@ -994,6 +994,14 @@
   background: var(--bg-0);
 }
 
+/* WorkspaceHost adds this class, with aria-busy, while it keeps the screen that is left on display until
+   the next one can be drawn. The dim starts after 0.2s, so a move whose code is already here shows no
+   change. .ap-main itself has no transition: the next screen is drawn at full strength at once. */
+.ap-main--stale {
+  opacity: 0.5;
+  transition: opacity 0.2s 0.2s linear;
+}
+
 .ap-shell[data-mobile="true"] .ap-main {
   padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5));
 }

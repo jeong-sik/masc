@@ -15,6 +15,7 @@ import {
   keeperMemoryFactsFromLegacy,
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { decodePromptCaptureIndex } from './prompt-capture-wire'
 
 const a = 'sha256:' + 'a'.repeat(64)
@@ -207,7 +208,7 @@ it('reads one exact conversation, ranks searches within the selected capture ran
     }
     return json({})
   }))
-  const view = render(html`<${KeeperMemoryTab} keeperName="test" ownership=${ { kind: 'operator' } } />`)
+  const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="test" ownership=${ { kind: 'operator' } } />`)
   const reader = within(view.getByRole('region', { name: '기억과 대화' }))
   await reader.findByText('답변 run#100')
   expect(reader.getByText('입력에 포함 2턴 · 검색 결과 1회')).toBeTruthy()

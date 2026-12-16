@@ -7,6 +7,7 @@ import type { AttachmentRef } from '../../api/attachments'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { BoardTab } from './board-tab'
 import { decodeBoardComment, decodeBoardPost } from './types'
 
@@ -135,7 +136,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const view = render(html`<${BoardTab} subroute="board" entityId="post-shared" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${BoardTab} subroute="board" entityId="post-shared" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await view.findByText('공유 원본에서 읽은 본문입니다.')
     await view.findByText('공유 댓글입니다.')
     expect(view.queryByRole('button', { name: '+ 새 글' })).toBeNull()
@@ -264,7 +265,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${BoardTab}
+      <${RoutedScreen} screen=${BoardTab}
         subroute="board"
         entityId="post-existing"
         onNavigate=${vi.fn()}
@@ -449,7 +450,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${BoardTab}
+      <${RoutedScreen} screen=${BoardTab}
         subroute="board"
         entityId="post-existing"
         onNavigate=${vi.fn()}

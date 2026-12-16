@@ -7,6 +7,7 @@ import { KeeperMemoryTab } from './keeper-memory-tab'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isKeeperMemoryFactsGqlUrl, keeperMemoryFactsFromLegacy } from '../../test-support/keeper-memory-graphql'
 import { isKeeperPersonalMemoryGqlUrl, keeperPersonalMemoryFromLegacy } from '../../test-support/keeper-personal-memory-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
 import { memoryPostcardsPath } from './keeper-memory-postcards-api'
 import type { KeeperOwnership } from './types'
@@ -119,7 +120,7 @@ describe('memory postcards', () => {
     const link = (id: string, targetKeeper = keeper) =>
       resetRouterForTests(`#/keepers/${targetKeeper}/memory?postcard=${encodeURIComponent(id)}`)
     link(fact.memory_id, 'different-keeper')
-    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     expect(view.queryByTestId('personal-memory-disclosure')).toBeNull()
     link(fact.memory_id)
     await view.findByRole('button', { name: '엽서 그리기' })
@@ -159,7 +160,7 @@ describe('memory postcards', () => {
     const first = ordinary[0]!
     const second = ordinary[1]!
     resetRouterForTests(`#/keepers/${keeper}/memory?postcard=${encodeURIComponent(first.memory_id)}`)
-    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     const firstPanel = await view.findByRole('region', { name: '기억 엽서' })
     expect(within(firstPanel).getByText(first.claim)).toBeTruthy()
     await within(firstPanel).findByRole('button', { name: '엽서 그리기' })

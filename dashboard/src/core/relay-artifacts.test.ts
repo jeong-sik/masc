@@ -29,6 +29,7 @@ import testAwaitingGoalFragment, {
 import testPlanningQuery, {
   type ShellPlanningAwaitingGoalsQuery,
 } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
+import { routed } from '../test-support/routed-screen'
 
 const dashboardRoot = process.cwd()
 
@@ -337,7 +338,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
 
   it('renders degraded core Goals in a single Relay Query.goals request on GoalTaskLinksUnavailable', async () => {
     const { render, waitFor } = await import('@testing-library/react')
-    const { h } = await import('../lib/html')
     const { authSession } = await import('./auth')
     const { resourceCache } = await import('./resource-cache')
     const { makeSignedInSession } = await import('../test-support/auth-session')
@@ -415,7 +415,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       }),
     )
 
-    const view = render(h(GoalsTab, { subroute: 'goals', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    const view = render(routed(GoalsTab, { subroute: 'goals', onNavigate: vi.fn(), onInspect: vi.fn() }))
     await waitFor(() => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
       expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 import { AccountWorkspace } from './index'
 import { accessPath, decodeMemberAccess, toolAnswerWords } from './member-access'
 import { decodeMembersList } from './wire'
@@ -172,7 +172,7 @@ describe('Members tab shows one person access', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="u-member-3"]')).not.toBeNull()
@@ -252,7 +252,7 @@ describe('Members tab shows one person access', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="u-admin-1"]')).not.toBeNull()

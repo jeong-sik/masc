@@ -9,28 +9,13 @@
  *   on `/api/v1/memory/diff`, Memory Flow `uPlot` series builder, and all 5 Librarian Recovery Acts.
  */
 
-import type { ReactNode } from 'react'
 import { memoryInstant } from './memory-time'
 import { decodeAttachmentRef, dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import type { TimeWindow } from '../../core/time-window'
 import { err, ok, type Result } from '../../lib/result'
 
-export interface WorkspaceInspectPayload {
-  title: string
-  subtitle?: string
-  kind: string
-  data?: unknown
-  render?: () => ReactNode
-}
-
-export interface WorkspaceViewProps {
-  subroute: string
-  entityId?: string
-  entityTab?: string
-  onNavigate: (path: string) => void
-  onInspect: (payload: WorkspaceInspectPayload) => void
-}
+export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory'
 

@@ -125,7 +125,11 @@ let test_owner_and_input_pair () =
     [ Sessionless Fork_snapshot; Sessionless Slack_guest; Sessionless Completion_review;
       Keeper_history { trace_id = "trace-1" } ];
   check bool "a one-shot walk does not take a patch walk's event" false
-    (pairs Keeper_turn_driver.One_shot_walk (Sessionless Patch_walk))
+    (pairs Keeper_turn_driver.One_shot_walk (Sessionless Patch_walk));
+  (* A patch walk stays on its host's own assignment, as a guest walk does. *)
+  match Keeper_turn_driver.spill_of_walk_owner owner with
+  | Runtime.Own_assignment_only -> ()
+  | Runtime.Operator_keeper_spill -> fail "a patch walk spilled into the spare lane"
 ;;
 
 (* With one slot, a second run waits for the first to end, and then runs. *)

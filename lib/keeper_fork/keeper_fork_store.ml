@@ -202,8 +202,11 @@ let evolve r ~expected ~sequence ~now event =
            Ok { r with revision = sequence; last_delivery_failure = Some (now, detail) }
          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
       | Destination_closed proof ->
-        if held r then Ok { r with revision = sequence; resolution = Some proof }
-        else Error Invalid_transition
+        (* The station can prove its invitation is closed. A native send
+           has no such authority to resolve an unknown effect. *)
+        (match r.input.source with
+         | Panel _ when held r -> Ok {r with revision=sequence;resolution=Some proof}
+         | Dialogue _ | Thought _ | Panel_delivery _ | Panel _ -> Error Invalid_transition)
 ;;
 
 module Sql = Sqlite3
@@ -493,6 +496,27 @@ let dialogue_record installed ~directory ~keeper ~operation =
   inspect_if_present installed ~directory ~missing:None verify
 ;;
 
+(* A valid JSON edit can move a newer ticket out of a routing index.
+   Verify the skipped interval before exposing the selected older answer.
+   Reads use the same transaction. The digest covers the exact v1 bytes. *)
+let verify_gap db ~keeper ~after ~before ~clock =
+  let range = match clock with
+    | `Admission -> "ticket > ? AND ticket < ?"
+    | `Settlement -> "ticket IN (SELECT ticket FROM fork_events WHERE sequence > ? AND sequence < ?)" in
+  statement db ("SELECT input,digest FROM forks WHERE keeper=? AND " ^ range)
+    Data.[TEXT keeper;INT after;INT before] (fun stmt ->
+      let rec check_next () =
+        let rc = Sql.step stmt in
+        if rc = Sql.Rc.DONE then Ok ()
+        else if rc <> Sql.Rc.ROW then Error (Unavailable (Sql.Rc.to_string rc))
+        else
+          let raw = Data.to_string_exn (Sql.column stmt 0) in
+          let digest = Agent_core_sha256.(to_hex (digest_string raw)) in
+          if String.equal digest (Data.to_string_exn (Sql.column stmt 1))
+          then check_next () else Error (Corrupt "fork history changed between snapshots") in
+      check_next ())
+;;
+
 type exchange = { previous_id : string; question : string; answer : string }
 
 let previous_exchange (row : row) =
@@ -523,7 +547,10 @@ let previous_exchange (row : row) =
            let same a b = D.same_reader a b ~same_lifetime in
            if Laws.recallable same (fun x y -> Int64.compare x y < 0)
                 (D.verified origin ~answer:draft.text) Scoped d origin row.ticket ticket phase
-           then Ok (Some {previous_id=id;question=input.context;answer=draft.text})
+           then (
+             let* () = verify_gap db ~keeper:current.keeper ~after:ticket ~before:row.ticket
+               ~clock:`Admission in
+             Ok (Some {previous_id=id;question=input.context;answer=draft.text}))
            else Ok None
          | None | Some (Proposed _ | Cancelled | Failed _ | Uncertain _) -> Ok None)
       | [{input={source=(Thought _ | Panel _ | Panel_delivery _);_};_}] | _ :: _ :: _ ->
@@ -603,7 +630,10 @@ let previous_proposal (row:row) ~position ~same_route =
         let ticket = Data.to_int64_exn (Sql.column stmt 0) in
         let* candidates = select row.database db "WHERE f.ticket=?" [Data.INT ticket] in
         (match candidates with
-         | [{settled=Some (prior,_);_} as peer] when Int64.equal prior sequence -> Ok (Some peer)
+         | [{settled=Some (prior,_);_} as peer] when Int64.equal prior sequence ->
+           let* () = verify_gap db ~keeper:row.input.keeper ~after:sequence ~before:position
+             ~clock:`Settlement in
+           Ok (Some peer)
          | _ -> Error (Corrupt "fork proposal position disagrees with receipt"))
   in
   let i = row.input in

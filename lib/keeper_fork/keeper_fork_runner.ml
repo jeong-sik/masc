@@ -149,9 +149,23 @@ type prepared =
   ; observed : Preference.duration
   }
 
+module Deliveries = Hashtbl.Make(struct
+  type t = string * string * string Laws.conversation_key option
+  let equal (a,b,x) (c,d,y) =
+    String.equal a c && String.equal b d && Laws.shares_destination String.equal x y
+  let hash = Hashtbl.hash
+end)
+
+let destination (r : Store.row) =
+  let target = match r.input.source with
+    | Dialogue d -> Some (Keeper_fork_dialogue.key d.address)
+    | Thought _ | Panel _ | Panel_delivery _ -> None in
+  r.input.keeper,r.input.trace,target
+;;
+
 type live =
   { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
-  ; delivering : (string * string, unit) Hashtbl.t
+  ; delivering : unit Deliveries.t
   ; observing : (string * string, unit) Hashtbl.t
   ; capturing : (station, unit) Hashtbl.t
   ; querying : (station, unit) Hashtbl.t
@@ -174,13 +188,15 @@ let defer live generation (r : Store.row) =
    keep it in the scan even if the child exits while the scan is in I/O.
    A stale row can then neither repeat an acknowledgement nor re-read
    an invitation that was already sealed. *)
+let reserve_key ~seen ~busy ~mark key =
+  let available = Laws.may_launch (seen key) (busy key) in
+  if available then mark key ();
+  available
+;;
+
 let reservation table =
   let seen = Hashtbl.copy table in
-  fun key ->
-    let available = Keeper_fork_laws.may_launch
-        (Hashtbl.mem seen key) (Hashtbl.mem table key) in
-    if available then Hashtbl.add seen key ();
-    available
+  reserve_key ~seen:(Hashtbl.mem seen) ~busy:(Hashtbl.mem table) ~mark:(Hashtbl.add seen)
 ;;
 
 (* Each read stage gets capacity for one candidate per slot plus one
@@ -361,15 +377,19 @@ let observe t (r : Store.row) =
     | Error error -> write_error t r error
 ;;
 
-let launch t ~sw ~keeper table key value f =
-  Eio.Switch.check sw;
-  Hashtbl.add table key value;
+let launch_reserved t ~sw ~keeper ~release f =
   Eio.Fiber.fork ~sw (fun () ->
     protect t ~keeper (fun () ->
-      let again = Fun.protect ~finally:(fun () -> Hashtbl.remove table key) (fun () ->
+      let again = Fun.protect ~finally:release (fun () ->
         Eio.Fiber.yield ();
         f ()) in
       if again then signal t))
+;;
+
+let launch t ~sw ~keeper table key value f =
+  Eio.Switch.check sw;
+  Hashtbl.add table key value;
+  launch_reserved t ~sw ~keeper ~release:(fun () -> Hashtbl.remove table key) f
 ;;
 
 (* A question lost the last slot during a successful read. Remember
@@ -509,7 +529,9 @@ let reconcile t live ~absent (r : Store.row) =
 
 let discover_keeper t ~sw live ~present ~traces ~unread keeper =
   let station (k,_,_) = k in
-  let can_deliver = reservation live.delivering in
+  let seen = Deliveries.copy live.delivering in
+  let can_deliver = reserve_key ~seen:(Deliveries.mem seen)
+      ~busy:(Deliveries.mem live.delivering) ~mark:(Deliveries.add seen) in
   let capture = read_reservation ~keeper ~owner:station live.capturing in
   let query = read_reservation ~keeper ~owner:station live.querying in
   let observe = read_reservation ~keeper ~owner:fst live.observing in
@@ -531,14 +553,16 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
        export. Never retain them on a pause or across a lifetime change. *)
     List.iter (fun (r : Store.row) ->
       if not (visible r && r.phase = Waiting) then Hashtbl.remove live.prepared r.id) rows;
-    (* Keep at most one canonical delivery active in this lifetime,
-       including between discovery and a returning acknowledgement. *)
-    (match Store.ready_in_order mine with
-     | [] -> ()
-     | r :: _ ->
-       let owner = keeper, r.input.trace in
-       if can_deliver owner then
-         launch t ~sw ~keeper live.delivering owner () (fun () -> deliver t r));
+    (* The journal preserves one settlement order. The first unacknowledged
+       row owns its destination until it succeeds. Transcript storage for
+       one room cannot prevent the parent queue or another room advancing. *)
+    List.iter (fun r ->
+      let key = destination r in
+      if can_deliver key then (
+        Eio.Switch.check sw;
+        Deliveries.add live.delivering key ();
+        launch_reserved t ~sw ~keeper ~release:(fun () -> Deliveries.remove live.delivering key)
+          (fun () -> deliver t r))) (Store.ready_in_order mine);
     match current with
     | None -> ()
     | Some owner ->
@@ -634,7 +658,7 @@ let start ?(changed=fun ~keeper:_ -> ()) ?(sleep=Eio_unix.sleep) ?(monotonic_ns=
   Eio.Switch.check sw;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Eio.Switch.run ~name:"keeper-forks" (fun sw ->
-      let live = { writers = Hashtbl.create 16; delivering = Hashtbl.create 16;
+      let live = { writers = Hashtbl.create 16; delivering = Deliveries.create 16;
                    observing = Hashtbl.create 16; capturing = Hashtbl.create 16;
                    querying = Hashtbl.create 16; prepared = Hashtbl.create 16;
                    deferred = Hashtbl.create 16; journal = Hashtbl.create 16; windows = Hashtbl.create 16;

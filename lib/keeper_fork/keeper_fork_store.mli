@@ -138,7 +138,7 @@ val request_cancel : t -> now:float -> row -> (row, error) result
     replayed without appending another transition. *)
 
 val confirm_closed : t -> now:float -> row -> string -> (row, error) result
-(** Apply exact closure evidence even when a concurrent parent acceptance
+(** Apply the station’s exact closure evidence even when a concurrent parent acceptance
     advanced the revision. The result itself remains uncertain. *)
 
 val can_compute : t -> row -> (bool, error) result

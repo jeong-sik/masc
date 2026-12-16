@@ -63,8 +63,10 @@ type hooks =
     [prepare] computes a private thought or a channel reply. Neither computation may perform
     a write to a destination. [Authorized_effect] supplies a closure
     that revalidates the destination and issues exactly one scoped decision
-    after the durable intent. [deliver] must return the identity the parent
-    actually committed or previously accepted. [observe] returns evidence
+    after the durable intent. [deliver] returns the identity that the parent
+    queue or the original conversation transcript actually committed or
+    previously accepted. The first outstanding settlement for each such
+    destination must finish before another can be handed to it. [observe] returns evidence
     only when the destination no longer accepts the original effect.
     Observation is a server-owned read of the original request, including
     across lifetimes. It rechecks read authority and never delivers the

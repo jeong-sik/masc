@@ -2775,7 +2775,9 @@ Change it between programmes because a policy change retires pending drafts.
 
 Open `radio_status(discussion=true)` as the presenter. If you want to ask
 about the guest's answer, `channel.next_break.panel_followup` gives a
-`suggested_call` with the same thread, guest and queue revision. Supply the
+`suggested_call` with the thread, guest, queue revision and `panel_reply_id`.
+Keep the supplied reply ID with either choice. A normal reconnect still
+uses just the queue revision for ordinary speech. Supply the
 `required` values yourself. No words, song or consent are prefilled.
 
 For `basis=prepared`, read the matching `reply_segment_id` in `queued`. The

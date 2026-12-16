@@ -271,7 +271,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 `basis=prepared`이면 같은 `reply_segment_id`의 `queued` 답을 읽으세요. 아직 나가지 않은 답입니다.
 그 말 때문에 궁금한 게 생겼다면 방송 전에 `suggested_call`에 내 질문과 동의를 채워 검수에 맡겨요.
 `basis=aired`이면 실제로 나간 답입니다. 짧게 바로 되묻는지, 준비한 질문인지에 맞게 `delivery`도 정해요.
-같은 답에 질문과 곡 소개를 둘 다 보내지 않습니다. 순서가 바뀌면 다시 읽으세요.
+`suggested_call`의 `panel_reply_id`는 그대로 두고 질문과 곡 소개 중 하나만 고르세요. 순서가 바뀌면 다시 읽으세요.
 
 검수하는 프로그램에서 `channel.next_break.panel_song_intro`가 있으면 `suggested_call`의 대담과 대기열을 확인하고 `required`에 적힌 내용을 직접 채웁니다. 신청곡은 `allow_station_music` 대신 `request_id`를 넣습니다. 승인이 나기 전까지 곡 소개를 따로 읽지 마세요.
 이때 예약한 질문과 답을 순서대로 내보냅니다. 준비 시간이 다 되면 답변 검수가 필요한 미완성 문답은 건너뜁니다. 즉흥 문답은 그대로 이어갑니다.

@@ -443,6 +443,10 @@ TOOL_SPECS = {
             "ask_guest": STR,
             "panel_report": PANEL_REPORT,
             "no_reply": BOOL,
+            "panel_reply_id": {
+                **STR, "maxLength": 64,
+                "description": "Return with the queue_revision from a suggested follow-up or song introduction.",
+            },
             "question": {**STR, "maxLength": 240},
             "thread_id": STR,
             "request_id": STR,
@@ -1201,6 +1205,7 @@ class RadioWorker:
             "suggested_call": {
                 "tool": "radio_speak", "channel": ch.id, "thread_id": ask["thread_id"],
                 "ask_guest": ask["guest"], "queue_revision": revision,
+                "panel_reply_id": ask["reply_segment_id"],
                 **({"delivery": Delivery.SCRIPTED} if prepared else {}),
             },
             "required": ["text", "consent"] if prepared else ["text", "delivery", "consent"],
@@ -1447,10 +1452,10 @@ class RadioWorker:
             and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
             and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
         )
-        if panel_return and show and show.review_music_breaks:
+        if (panel_return and show and show.review_music_breaks
+                and (answered := self.store.get_panel_ask(exchange["ask_id"]))):
             if (self.air.followup_route(exchange["guest"])
                     and any(p["handle"] == exchange["guest"] for p in avail_panelists)
-                    and (answered := self.store.get_panel_ask(exchange["ask_id"]))
                     and not answered["callout_guest"] and not self.store.count_open_panel_asks(ch.id)
                     and (latest := self.store.thread_meta(exchange["thread_id"]))
                     and latest["reply_segment_id"] == answered["reply_segment_id"]):
@@ -1464,6 +1469,7 @@ class RadioWorker:
                 "suggested_call": {
                     "tool": "radio_speak", "channel": ch.id,
                     "thread_id": exchange["thread_id"], "no_reply": True,
+                    "panel_reply_id": answered["reply_segment_id"],
                     "delivery": Delivery.SCRIPTED, "queue_revision": revision,
                 },
                 "required": required,
@@ -2778,6 +2784,7 @@ class RadioWorker:
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
+                    panel_reply_id=token(args["panel_reply_id"]) if "panel_reply_id" in args else None,
                     self_review=self_review,
                     break_note=break_note, report=report, allow_station_music=allow_station_music,
                     queue_revision=revision,

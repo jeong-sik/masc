@@ -5048,6 +5048,23 @@ frequency = "FM 98.7"
         view = await self.call(actor, "radio_status", channel="main", discussion=True, **args)
         return view["channel"]["next_break"]
 
+    async def test_current_queue_revision_alone_does_not_require_an_unplayed_question(self):
+        # A manually written follow-up can arrive while the question is
+        # already playing. A reconnect also requires the current revision.
+        sent = await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib",
+                               ask_guest="guest-c", text="어떤 소리가 기억나요?")
+        ask = sent["panel_ask"]
+        reply = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"],
+                                decision="accept", consent=True, text="계단에서 발소리가 났어요.")
+        pair = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(self.store.current_segment()["id"], pair["ask_segment_id"])
+        self.assertEqual(self.store.get_segment(reply["segment"]["id"])["status"], "queued")
+        status = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        result = await self.call("host-a", "radio_speak", channel="main", consent=True,
+                                 delivery="scripted", text="그 발소리로 누군지 알았나요?", ask_guest="guest-c",
+                                 thread_id=ask["thread_id"], queue_revision=status["queue_revision"])
+        self.assertEqual(result["state"], "in_review")
+
     async def test_host_can_send_a_reviewed_followup_during_the_song_before_either_voice_airs(self):
         ask = await self.review_invitation()
         self.assertNotIn("panel_followup", await self.panel_choices())
@@ -5067,7 +5084,9 @@ frequency = "FM 98.7"
         self.assertEqual(call["ask_guest"], ask["guest"])
         self.assertEqual(call["thread_id"], ask["thread_id"])
         self.assertEqual(call["delivery"], "scripted")
-        self.assertEqual(set(call), {"channel", "ask_guest", "thread_id", "queue_revision", "delivery"})
+        self.assertEqual(call["panel_reply_id"], approved["voice_segment_id"])
+        self.assertNotIn("track_id", call)
+        self.assertNotIn("consent", call)
         words = "세 번째에도 문을 열어 주셨어요?"
         item = await self.call("host-a", tool, text=words, consent=True, **call)
         self.assertEqual(item["state"], "in_review")
@@ -5143,6 +5162,12 @@ frequency = "FM 98.7"
         song = dict(choices["panel_song_intro"]["suggested_call"],
                     track_id=self.track["id"], text="발걸음에 맞춰 {song} 듣겠습니다.",
                     break_note="계단을 오르던 발소리와 비슷한 박자.", consent=True)
+        self.assertEqual(ask["panel_reply_id"], song["panel_reply_id"])
+        for option in (ask, song):
+            wrong = {**option, "panel_reply_id": "0" * 64}
+            error = await self.call("host-a", **wrong, rejected=True)
+            self.assertEqual(error["code"], "queue_changed")
+            await self.call("host-a", **{**option, "queue_revision": ""}, rejected=True)
         for first, second in ((ask, song), (song, ask)):
             item = await self.call("host-a", **first)
             error = await self.call("host-a", **second, rejected=True)
@@ -5185,7 +5210,10 @@ frequency = "FM 98.7"
         tool = call.pop("tool")
         self.assertEqual(call["thread_id"], speech["thread_id"])
         self.assertEqual(call["ask_guest"], "guest-c")
-        self.assertEqual(set(call), {"channel", "ask_guest", "thread_id", "queue_revision"})
+        self.assertEqual(call["panel_reply_id"], cue["reply_segment_id"])
+        self.assertNotIn("delivery", call)
+        self.assertNotIn("track_id", call)
+        self.assertNotIn("consent", call)
         sent = await self.call("host-a", tool, **call, text="발소리만으로 누군지 어떻게 알았어요?",
                                delivery="ad_lib", consent=True)
         self.assertEqual(sent["panel_ask"]["thread_id"], speech["thread_id"])
@@ -5450,6 +5478,7 @@ frequency = "FM 98.7"
     async def test_panel_song_intro_requires_the_current_answer_even_in_the_same_thread(self):
         self.music_review_show()
         speech, _, _ = await self.aired_panel_pair()
+        choices = await self.panel_choices()
         self.now -= 60
         q = await self.call("host-a", "radio_speak", thread_id=speech["thread_id"], consent=True,
                             ask_guest="guest-c", text="몇 걸음이나 걸어야 했나요?", delivery="ad_lib")
@@ -5459,6 +5488,13 @@ frequency = "FM 98.7"
             self.now = self.store.current_segment()["ends_at"]
             await self.air.tick()
         self.assertIsNone(await self.panel_song_cue())
+        # Replacing the revision on an old suggestion must not transfer it to another answer.
+        current = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        for name, fields in (("panel_followup", {"delivery": "scripted"}),
+                             ("panel_song_intro", {"track_id": self.track["id"], "break_note": "발소리와 박자"})):
+            call = dict(choices[name]["suggested_call"], **fields, queue_revision=current["queue_revision"])
+            error = await self.call("host-a", **call, text="발소리 이야기로 돌아갈까요?", consent=True, rejected=True)
+            self.assertEqual(error["code"], "queue_changed")
 
     async def test_panel_song_intro_respects_the_spoken_end_time_after_a_clock_correction(self):
         self.music_review_show()

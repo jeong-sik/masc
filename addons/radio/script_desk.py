@@ -1116,7 +1116,7 @@ class ScriptDesk:
             raise Refusal("stale_self_review", "Choose a completed line from your current recent_host_lines")
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
-               *, delivery: Delivery = Delivery.SCRIPTED, guard_choice: bool = False) -> dict:
+               *, delivery: Delivery = Delivery.SCRIPTED, panel_reply_id: str | None = None) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
@@ -1124,13 +1124,14 @@ class ScriptDesk:
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
             if pending := self._matching_submission(channel, programme, author, version, now,
-                                                    panel_choice=guard_choice):
+                                                    panel_choice=panel_reply_id is not None):
                 return self._summary(pending)
             # The queue version tracks recordings. A second choice with
             # different words can still race the first draft before approval.
             station = self.air.config.station
-            if guard_choice:
-                self.air.check_panel_choice(station.channel(channel), author, copy["thread_id"], copy["ask_guest"], now)
+            if panel_reply_id is not None:
+                self.air.check_panel_choice(station.channel(channel), author, copy["thread_id"], copy["ask_guest"],
+                                            panel_reply_id, now)
             if "self_review" in copy:
                 self._check_self_review(channel, author, copy["self_review"], now)
             if track:

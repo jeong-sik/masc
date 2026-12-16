@@ -2422,23 +2422,24 @@ class AirEngine:
             return self._preparation_wired(guest)
         return binding_id("panel", guest) in self.wired_outputs or "cue" in self.wired_outputs
 
-    def check_panel_choice(self, ch: ChannelConfig, host: str, thread: str, guest: str | None, now: float):
+    def check_panel_choice(self, ch: ChannelConfig, host: str, thread: str, guest: str | None,
+                           reply_id: str, now: float):
         """Recheck a versioned choice after retry matching and before accepting new work."""
         if self.scripts.pending_host_script(ch.id, host, now):
             raise Refusal("pending_script", "Check your current draft before continuing this discussion")
-        if not guest:
-            return
         latest = self.store.thread_meta(thread)
-        if not latest or latest["guest"] != guest or not latest["reply_segment_id"]:
-            return
-        reply = self.store.get_segment(latest["reply_segment_id"])
+        ask = latest and self.store.question_for_segment(latest["ask_segment_id"])
+        if (not ask or ask["reply_segment_id"] != reply_id or ask["host"] != host or ask["channel"] != ch.id
+                or (guest and (ask["guest"] != guest or ask["callout_guest"]))):
+            raise Refusal("queue_changed", "Read the current panel exchange before replying.")
+        reply = self.store.get_segment(reply_id)
         if reply and reply["status"] == SegmentStatus.QUEUED:
-            ask = self.store.question_for_segment(latest["ask_segment_id"])
-            if (ask and self.scripts.has_review_outputs(host)
+            if (guest and self.scripts.has_review_outputs(host)
                     and any(p["handle"] == guest for p in self.preparable_panelists(ch, host, now))
                     and self.prepared_followup_ready(ch, ask, now)):
                 return
-        elif self.followup_route(guest):
+        elif ((not guest or self.followup_route(guest))
+              and self.store.completed_panel_return(ch.id, ask["id"], thread, now)):
             return
         raise Refusal("queue_changed", "Check the answer and available guests in radio_status again.")
 
@@ -4258,6 +4259,7 @@ class AirEngine:
         no_reply: bool = False,
         question: str | None = None,
         thread_id: str | None = None,
+        panel_reply_id: str | None = None,
         request_id: str | None = None,
         queue_revision: str | None = None,
         now: float | None = None,
@@ -4272,7 +4274,7 @@ class AirEngine:
                 self_review=self_review,
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
-                question=question, thread_id=thread_id, request_id=request_id,
+                question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
 
@@ -4363,6 +4365,7 @@ class AirEngine:
         no_reply: bool = False,
         question: str | None = None,
         thread_id: str | None = None,
+        panel_reply_id: str | None = None,
         request_id: str | None = None,
         now: float | None = None,
         mark_effect=None,
@@ -4404,6 +4407,12 @@ class AirEngine:
                 raise ValueError(f"'{clean_guest}' is currently hosting another channel")
             clean_prompt = spoken(question, 240) if question else words
 
+        if panel_reply_id is not None and not (
+            actor and thread_id and queue_revision and approval is None
+            and ((clean_guest and not track) or (no_reply and track))
+        ):
+            raise ValueError("Use panel_reply_id only with the suggested thread, queue revision and one choice")
+
         if thread_id is not None:
             effective_thread_id = token(thread_id)
             meta = self.store.thread_meta(effective_thread_id)
@@ -4413,6 +4422,11 @@ class AirEngine:
                 raise ValueError("thread_id belongs to a different channel")
             if actor is not None and meta["host"] != actor:
                 raise ValueError("Only the host who opened this thread may continue it")
+            if panel_reply_id is not None and (
+                meta["reply_segment_id"] != panel_reply_id or meta["state"] != AskState.ANSWERED
+                or (clean_guest and clean_guest != meta["guest"])
+            ):
+                raise Refusal("queue_changed", "Check the latest panel reply in radio_status again.")
             if not self.thread_current(effective_thread_id, ch, ts):
                 raise ValueError("The panel exchange no longer belongs to this programme")
         elif clean_guest is not None:
@@ -4438,8 +4452,6 @@ class AirEngine:
                 )
 
         check_panel_turn(st, ch, ts)
-        guard_choice = bool(queue_revision and actor and thread_id and approval is None
-                            and (clean_guest or (no_reply and track)))
         if report is not None:
             report = panel_report(report, datetime.fromtimestamp(ts, st.tz()).date())
         req_row = None
@@ -4507,7 +4519,7 @@ class AirEngine:
             elif delivery != Delivery.SCRIPTED and not report:
                 return None
             result = self.scripts.submit(actor, current.id, copy, track, at, delivery=delivery,
-                                         guard_choice=guard_choice)
+                                         panel_reply_id=panel_reply_id)
             if mark_effect is not None:
                 mark_effect()
             return result
@@ -4517,8 +4529,8 @@ class AirEngine:
 
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
-            if guard_choice:
-                self.check_panel_choice(current, actor, thread_id, clean_guest, at)
+            if panel_reply_id is not None:
+                self.check_panel_choice(current, actor, thread_id, clean_guest, panel_reply_id, at)
             if track:
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)

@@ -331,8 +331,9 @@ TOOL_SPECS = {
         "pending_request_count includes older mail awaiting a reply. next_break.request_holds_fill means a "
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
         "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
-        "minimum duration and source checks. On reserve_needed or reserve_offer read its private curation "
-        "edition and offer. Only a presenter can introduce an offer, by scripted delivery for independent review. "
+        "minimum duration and source checks. Check its private curation on reserve_needed or reserve_offer. "
+        "When returning from a guest, check curation.offer even without a separate cue. "
+        "Only a presenter can introduce an offer, by scripted delivery for independent review. "
         "Check next_break audio readiness, next_cue_at and an optional "
         "panel_song_intro for a presenter moving from an answered question to a song, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
@@ -1310,8 +1311,9 @@ class RadioWorker:
         asks = self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
         open_asks = [a for a in asks if self.air.question_live(a, now)]
         controls_queue = actor is None or actor == active_host
+        # A continuous channel keeps its guest and presenter across the hour.
         raw_callout = (
-            self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
+            self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start if ch.shows else None)
             if (controls_queue and active_host and not open_asks) else None
         )
         pending_callout = None
@@ -1355,13 +1357,16 @@ class RadioWorker:
         # An optional way to close the exchange, not a booking. A follow-up
         # or a spoken close is still the presenter's decision. Never supply
         # their consent, a listener request, a track, or the words to say.
-        if (show and show.review_music_breaks and not self.config.last_error
-                and actor and actor == active_host and exchange and exchange["host"] == actor
-                and not exchange["answer_playing"] and not (count or open_asks or pending_callout)
-                and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
-                and slot_end - now > HANDOVER_SECONDS
-                and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
-                and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)):
+        panel_return = bool(
+            not self.config.last_error
+            and actor and actor == active_host and exchange and exchange["host"] == actor
+            and not exchange["answer_playing"] and not (count or open_asks or pending_callout)
+            and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
+            and (not ch.shows or (show and slot_end - now > HANDOVER_SECONDS))
+            and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
+            and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
+        )
+        if panel_return and show and show.review_music_breaks:
             required = ["text", "track_id", "break_note", "consent"]
             request_hint = "For a listener pick, add request_id."
             if st.station_music_choice_required:
@@ -1494,7 +1499,8 @@ class RadioWorker:
             },
         }
         if controls_queue or st.is_newsroom(actor):
-            if reserve := self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True):
+            if reserve := self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True,
+                                                  panel_return=panel_return):
                 status["channel"]["music_reserve"] = reserve
         if actor and actor == active_host and (
             recent := self.air.scripts.recent_host_lines(ch, actor, now, for_author=True)

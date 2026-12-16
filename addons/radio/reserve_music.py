@@ -296,7 +296,7 @@ class MusicReserve:
                          len(reviewed) - len(free), len(free) - len(long_enough),
                          len(long_enough) - len(playable))
 
-    def status(self, air, ch, now, *, actor=None, include_desk=False):
+    def status(self, air, ch, now, *, actor=None, include_desk=False, panel_return=False):
         # A status read must never withdraw an introduction or reset preparation retries.
         plan = self._read_policy()
         if not plan or ch.id not in plan.channels or air.config.last_error:
@@ -305,7 +305,7 @@ class MusicReserve:
         day, _ = st.broadcast_day(now)
         counts = self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds)
         if include_desk and plan.curator and not counts["available"]:
-            if view := reserve_desk.view(air, ch, now, plan, actor):
+            if view := reserve_desk.view(air, ch, now, plan, actor, panel_return=panel_return):
                 counts["curation"] = view
         return counts
 

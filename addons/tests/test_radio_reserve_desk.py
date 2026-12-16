@@ -411,6 +411,122 @@ class Curation(DeskStation):
         self.assertEqual((await self.boundary())["speaker"], "station")
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
 
+    async def panel_return(self, *, callout=None, offer=None):
+        self.air.prepare_panel = True
+        q = await self.air.speak(actor="host-a", text="어떤 소리가 들렸죠?", consent=True, ask_guest="guest-c")
+        if offer:
+            await self.call("curator", "radio_newsroom", **offer)
+        reply = await self.air.panel_reply(actor="guest-c", ask_id=q["panel_ask"]["ask_id"],
+                                           decision="accept", text="파도 소리예요.", consent=True,
+                                           callout_guest=callout)
+        for part in (q["voice_segment"], reply["segment"]):
+            self.assertEqual((await self.boundary())["id"], part["id"])
+            self.assertNotIn("curation", await self.reserve_status())
+        self.assertEqual((await self.boundary())["kind"], "spot")
+        return q["panel_ask"]["thread_id"]
+
+    async def test_returning_presenter_can_read_the_offer_without_another_mic_cue(self):
+        args = await self.ask()
+        thread = await self.panel_return(offer=args)
+        self.assertNotIn("curation", await self.reserve_status("editor"))
+        self.assertIsNone(await self.reserve_status("guest-c"))
+        self.assertNotIn(args["body"], json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+        for discussion in (True, False):
+            await self.prepare()
+            view = (await self.reserve_status(discussion=discussion))["curation"]
+            self.assertFalse(view["mic_ready"])
+            self.assertEqual(view["edition"], args["edition"])
+            self.assertEqual(view["offer"]["note"], args["body"])
+            self.assertEqual(view["offer"]["recording"]["id"], args["track_id"])
+            self.assertEqual(len(self.signals()), 1)
+            self.assertIsNone(self.store.next_queued())
+        draft = await self.call("host-a", "radio_speak", channel="main", thread_id=thread, no_reply=True,
+                                text="다음 곡에서도 파도 소리를 들어 보세요. {song}", consent=True,
+                                track_id=args["track_id"], delivery="scripted")
+        self.assertNotIn("curation", await self.reserve_status())
+        self.assertIsNone(self.store.next_queued())
+        signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
+        review = dict(grant=event_id("radio", signal["binding"], signal["id"]),
+                      decision="approve", script_id=draft["script_id"], revision=1)
+        await self.call("curator", "radio_script_review", rejected=True, **review)
+        await self.call("editor", "radio_script_review", **review)
+        self.assertEqual((await self.boundary())["thread_id"], thread)
+        self.assertEqual((await self.boundary())["track_id"], args["track_id"])
+
+    async def test_return_requires_an_existing_offer_and_the_completed_answer(self):
+        args = await self.ask()
+        await self.panel_return()
+        self.assertNotIn("curation", await self.reserve_status())
+        await self.call("curator", "radio_newsroom", **args)
+        self.now -= 1
+        self.assertNotIn("curation", await self.reserve_status())
+        self.now += 1
+        self.assertIn("curation", await self.reserve_status())
+        with patch.object(self.air, "story_due", return_value=True):
+            self.assertNotIn("curation", await self.reserve_status())
+        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        self.assertNotIn("curation", await self.reserve_status())
+        self.assertEqual(len(self.signals()), 1)
+
+    async def test_panel_callout_still_has_the_floor_on_return(self):
+        self.now = _kst_ts(14)
+        self.air.wired_outputs.add("panel-host-b")
+        await self.panel_return(callout="host-b", offer=await self.ask())
+        channel = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+        self.assertEqual(channel["pending_panel_callout"]["callout_guest"], "host-b")
+        self.assertNotIn("curation", channel["music_reserve"])
+
+    async def test_a_readable_offer_does_not_revive_an_in_flight_cue(self):
+        self.station.write_text(self.station.read_text().replace(
+            'title = "All-Day Main"', 'title = "All-Day Main"\n  review_music_breaks = true'))
+        self.config.reload_strict()
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        _, cue = self.signals()
+        self.assertTrue(self.air.receipt_current(cue))
+        thread = await self.panel_return()
+        channel = (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]
+        self.assertEqual(channel["next_break"]["panel_song_intro"]["suggested_call"]["thread_id"], thread)
+        self.assertEqual(channel["music_reserve"]["curation"]["edition"], args["edition"])
+        self.assertFalse(self.air.receipt_current(cue))
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.home, 0, "radio", cue)
+            send.assert_not_awaited()
+        self.assertFalse(self.store.signal_pending(cue["id"]))
+        await self.restart()
+        await self.prepare()
+        self.assertEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
+        self.assertFalse(self.store.signal_pending(cue["id"]))
+        self.block_upload()
+        self.assertNotIn("curation", await self.reserve_status())
+
+    async def test_offer_stays_private_when_the_answer_ends_at_handover(self):
+        self.now = _kst_ts(23, 56) - 20
+        await self.panel_return(offer=await self.ask())
+        self.assertIsNotNone((await self.reserve_status("curator"))["curation"]["offer"])
+        self.assertNotIn("curation", await self.reserve_status())
+
+    async def test_continuous_presenter_keeps_the_offer_across_the_hour_on_return(self):
+        self.continuous()
+        self.now = _kst_ts(17, 56)
+        args = await self.ask()
+        await self.panel_return(offer=args)
+        self.assertEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
+        self.now = _kst_ts(18, 1)
+        await self.air.tick()
+        self.assertEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
+
+    async def test_continuous_panel_callout_beats_the_offer_after_the_hour(self):
+        self.continuous()
+        self.now = _kst_ts(17, 56)
+        self.air.wired_outputs.add("panel-host-b")
+        await self.panel_return(offer=await self.ask(), callout="host-b")
+        self.now = _kst_ts(18, 1)
+        await self.air.tick()
+        channel = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+        self.assertEqual(channel["pending_panel_callout"]["callout_guest"], "host-b")
+        self.assertNotIn("curation", channel["music_reserve"])
+
     async def test_prepare_in_private_while_a_song_and_panel_are_already_in_progress(self):
         self.air.prepare_panel = True
         other = self.store.upsert_track(track_id="ZBCDEFGHIJK", source=TrackSource.YOUTUBE,

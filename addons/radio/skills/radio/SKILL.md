@@ -18,7 +18,9 @@ Patchbay에서 `reserve_needed` 또는 `reserve_offer`를 받으면 해당 채�
   제안할 만한 곡이 있으면 `radio_newsroom(action="offer_music", channel=..., edition=...,
   track_id=..., body=...)`에 현재 판본과 선곡 이유 한 줄을 보냅니다. 이미 제안했거나
   마땅한 녹음이 없으면 여기서 마칩니다.
-- 진행자는 `reserve_offer`를 받으면 `curation.offer.recording`과 `note`를 확인하세요.
+- 진행자는 `reserve_offer`를 받거나 패널 답변이 끝나 다음 순서를 정할 때
+  `radio_status`에서 `curation.offer.recording`과 `note`가 있는지 확인하세요.
+  대담 복귀 시에는 별도 알림이 없습니다. 대화를 더 이어 가도 됩니다.
   비공개 메모는 참고 자료입니다. 내 말로 소개하고 싶은 때에만 `radio_speak`에
   `track_id`, `delivery="scripted"`, `consent=true`와 현재 방송에서 요구하는
   `break_note`, `allow_station_music`, `queue_revision` 등을 넣어 검수를 요청하세요.

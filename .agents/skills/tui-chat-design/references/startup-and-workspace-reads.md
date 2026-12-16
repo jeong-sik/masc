@@ -53,7 +53,7 @@
   주기 조회는 읽던 prefix를 초기화하지 않는다. 새 workspace/read authority는 기존
   owner를 회수하고 재확인 뒤 새 읽기를 시작한다. 이전 결과와 정리가 후속 요청을
   끝내지 않는다. 본문과 이력은 독립 job이며 이력 demand는 terminal 높이에서 온다.
-  cursor 소진(`hasNextPage: false`)은 관측한 저장 prefix의 끝이며 전체 과거 이력·Task 완료·paint 증거가 아니다.
+  cursor 소진(`problem` 없이 `hasNextPage: false`)은 관측한 저장 prefix의 끝이며 전체 과거 이력·Task 완료·paint 증거가 아니다.
 
 - Goal timeline·Task history·Keeper Calls·저장된 브라우저 이력 목록은
   `launch_workspace_json_read`에서 원래 workspace identity·endpoint·authority·read epoch를

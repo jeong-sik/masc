@@ -104,9 +104,11 @@ class PreparedReading:
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 
-def _failed_twice(newer: ReadingPlay, older: ReadingPlay) -> bool:
-    """The same piece failed twice in a row. It is passed, and counts as read."""
-    return (newer.end is ReadingEnd.FAILED and older.end is ReadingEnd.FAILED
+def body_read(newer: ReadingPlay, older: ReadingPlay | None) -> bool:
+    """A finished body, an explicit skip or a repeated failure advances the bookmark."""
+    if newer.end in READ_ENDS:
+        return True
+    return (older is not None and newer.end is ReadingEnd.FAILED and older.end is ReadingEnd.FAILED
             and (older.book_id, older.edition, older.position) == (newer.book_id, newer.edition, newer.position))
 
 
@@ -124,7 +126,7 @@ def _bookmark(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...]) -> tuple
     if (edition(book) != last.edition or position >= len(book.pieces)
             or book.pieces[position].sha256 != last.sha256):
         return index, 0, True
-    if last.end in READ_ENDS or (len(bodies) > 1 and _failed_twice(last, bodies[1])):
+    if body_read(last, bodies[1] if len(bodies) > 1 else None):
         position += 1
     if position >= len(book.pieces):
         # The next book, or this one again when it is the only one.
@@ -178,7 +180,7 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
                     # The introduction, if any, was heard before this opening. Say the opening alone.
                     return cue(ReadingRole.CHAPTER, opening)
             case ReadingRole.RESUME:
-                if heard:
+                if heard and opening is None:
                     return cue(ReadingRole.BODY)
             case _:
                 assert_never(previous.role)
@@ -196,7 +198,7 @@ def block_closed(books: tuple[Book, ...], block: tuple[ReadingPlay, ...]) -> boo
     cut off and read again counts once, when it is read; a piece passed after
     failing twice in a row counts as read, as the bookmark counts it.
     """
-    read = [b for i, b in enumerate(block) if b.end in READ_ENDS or (i > 0 and _failed_twice(b, block[i - 1]))]
+    read = [b for i, b in enumerate(block) if body_read(b, block[i - 1] if i else None)]
     if not read:
         return False
     last = read[-1]

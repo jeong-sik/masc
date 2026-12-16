@@ -77,7 +77,7 @@ from song_rotation import expand, original_history, used_in_rotation
 from panel_mix import Backchannel, PanelMix
 from reading_clock import (
     PreparedReading, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
-    SongReady, block_closed, next_cue, plan_origin, song_words,
+    SongReady, block_closed, body_read, next_cue, plan_origin, song_words,
 )
 from readings import Book, Readings
 from programme_briefs import ProgrammeBriefs
@@ -357,7 +357,7 @@ class AirEngine:
         self.music = ProgrammeMusic(config, store)
         self.breaks: StationBreaks | None = None
         # The approved reading list. Without one a reading programme airs station clips.
-        self.readings: Readings | None = None
+        self._readings: Readings | None = None
         # The last load failed or could not measure a recording; the worker
         # reads the list again every 30 seconds.
         self.readings_error = False
@@ -3410,6 +3410,19 @@ class AirEngine:
 
     # ---- Readings (RFC #59600) ----
 
+    @property
+    def readings(self) -> Readings | None:
+        return self._readings
+
+    @readings.setter
+    def readings(self, value: Readings | None) -> None:
+        # Chapter starts can change without changing a book's body or the
+        # segment on air. Recheck the boundary before hinting a song again.
+        if value != self._readings:
+            self._block_closing.clear()
+            self._song_upcoming.clear()
+        self._readings = value
+
     def _reading_books(self, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, slot_start: int,
                        key: str, now: float) -> tuple[Book, ...]:
         """The books the station reads now. None leaves the slot to station clips.
@@ -3557,6 +3570,12 @@ class AirEngine:
         mark = self._block_after.get(channel)
         block = self.store.reading_block(channel, key, mark[1] if mark and mark[0] == key else None)
         if playing is None:
+            # The bookmark spans programmes. A retry can be the first body
+            # in this block, with its first failed attempt in an earlier one.
+            if len(block) == 1 and block[0].end is ReadingEnd.FAILED:
+                recent = self.store.recent_reading_bodies(channel)
+                if len(recent) == 2 and recent[0] == block[0] and body_read(recent[0], recent[1]):
+                    return (recent[1], recent[0])
             return block
         return tuple(replace(b, end=ReadingEnd.FINISHED) if b.segment_id == playing["id"] else b for b in block)
 
@@ -3635,9 +3654,11 @@ class AirEngine:
             return
         _, after, track_id = pair
         body = self.store.get_segment(after)
+        bodies = self.store.recent_reading_bodies(channel)
         track = self.store.get_track(track_id)
         if (not body or body["channel"] != channel or body["programme_key"] != intro["programme_key"]
-                or body["status"] != SegmentStatus.FINISHED or body["ends_at"] is None
+                or body["ends_at"] is None or not bodies or bodies[0].segment_id != after
+                or not body_read(bodies[0], bodies[1] if len(bodies) > 1 else None)
                 or not track or _reading_song_credits(track) != (intro["title"], intro["text"])):
             return
         pick = SongPick(intro["programme_key"], after, body["ends_at"], track_id, intro["title"],

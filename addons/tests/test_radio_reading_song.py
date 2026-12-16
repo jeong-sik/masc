@@ -7,6 +7,7 @@ with the next chapter's opening line.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections.abc import Callable
 import hashlib
 from pathlib import Path
@@ -180,6 +181,40 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
                          (SegmentKind.TRACK, "songaaaaaa1", "station", (0, 1)))
         self.assertEqual(len(self.voice.calls), 1)
         self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu chapter 2", "D"])
+
+    def move_chapter(self, start: int):
+        air = self.station.air
+        readings = present(air.readings)
+        book, = readings.books
+        first, second = book.chapters
+        changed = replace(book, chapters=(first, replace(second, start=start)))
+        air.readings = replace(readings, books=(changed,))
+
+    async def test_a_piece_becoming_the_last_one_while_on_air_gets_its_song(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.at(kst(DAY, 0))
+        self.assertEqual([(await self.next())["text"] for _ in range(3)], ["unsu chapter 1", "A", "B"])
+        self.move_chapter(2)
+        await self.at(self.station.clock.now + 2)
+        self.assertEqual(await self.song_break(), "songaaaaaa1")
+        self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu chapter 2", "C"])
+
+    async def test_extending_a_chapter_replaces_the_intro_hint_with_the_next_body(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        air, st = self.station.air, self.station.config.station
+        last = present(self.station.store.current_segment("main"))
+        current = present(await self.at(last["ends_at"] - 5))
+        self.assertIsNotNone(air.next_station_voice(st.channel("main"), st, self.station.clock.now, current))
+        self.move_chapter(4)
+        self.assertIsNone(air.next_station_voice(st.channel("main"), st, self.station.clock.now, current))
+        current = present(await self.at(last["ends_at"] - 4))
+        hint = air.next_station_voice(st.channel("main"), st, self.station.clock.now, current)
+        body = await self.next()
+        self.assertEqual(body["text"], "D")
+        self.assertEqual(hint, (body["id"], body["audio_file"]))
+        self.assertEqual(await self.song_break(), "songaaaaaa1")
+        self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu chapter 2", "E"])
 
     async def test_only_a_song_a_presenter_finished_here_this_week_is_chosen(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19), speaker="station", fill=FillSource.STANDBY)  # Auto DJ
@@ -592,6 +627,54 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(context["last_play"]["track_id"], key)
         self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu chapter 2", "D"])
         self.assertEqual(len(self.voice.calls), 1)
+
+    async def check_restart_after_passed_body(self, intro: dict):
+        self.assertTrue(intro["text"].startswith("책을 잠시 덮고"))
+        self.assertEqual(present(await self.reboot(intro["started_at"] + 1))["id"], intro["id"])
+        self.assertEqual((await self.next())["track_id"], "songaaaaaa1")
+        self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu chapter 2", "D"])
+
+    async def test_restart_during_an_intro_after_the_operator_passed_the_last_piece(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        self.station.clock.now += 7
+        await self.station.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
+        await self.check_restart_after_passed_body(present(self.station.store.current_segment("main")))
+
+    async def test_restart_during_an_intro_after_the_last_piece_failed_twice(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        current = present(self.station.store.current_segment("main"))
+        copy = self.station.store.audio_dir / current["audio_file"]
+        audio = copy.read_bytes()
+        for _ in range(2):
+            self.assertEqual(current["text"], "C")
+            copy.unlink()
+            after = await self.at(current["started_at"] + 3)
+            _atomic_write_mp3(copy, audio)
+            current = after or present(await self.at(current["started_at"] + 4))
+        await self.check_restart_after_passed_body(current)
+
+    async def test_the_last_piece_failed_once_each_night_still_closes_its_chapter(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        # C fits once tonight, with no time for a second attempt.
+        await self.read_block(kst(DAY, 2) - 185)
+        first = present(self.station.store.current_segment("main"))
+        copy = self.station.store.audio_dir / first["audio_file"]
+        audio = copy.read_bytes()
+        copy.unlink()
+        await self.at(first["started_at"] + 10)
+        _atomic_write_mp3(copy, audio)
+        self.assertEqual(present(await self.at(kst(DAY + 1, 0)))["text"], "unsu resume")
+        second = await self.next()
+        self.assertEqual((first["text"], second["text"]), ("C", "C"))
+        self.assertNotEqual(first["programme_key"], second["programme_key"])
+        copy.unlink()
+        intro = present(await self.at(second["started_at"] + 10))
+        _atomic_write_mp3(copy, audio)
+        self.assertEqual([p.end for p in self.station.store.recent_reading_bodies("main")],
+                         [ReadingEnd.FAILED, ReadingEnd.FAILED])
+        await self.check_restart_after_passed_body(intro)
 
     async def test_restarting_after_the_intro_deadline_does_not_guess_that_it_was_heard(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))

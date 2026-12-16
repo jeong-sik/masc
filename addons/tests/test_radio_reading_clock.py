@@ -177,6 +177,13 @@ class ChapterPrefaceTest(unittest.TestCase):
         cue = self.next(body(self.b, 1, ReadingEnd.FINISHED), None)
         self.assertEqual((cue.role, cue.piece), (ReadingRole.CHAPTER, self.second))
 
+    def test_a_new_chapter_start_during_the_resume_line_still_gets_its_opening(self):
+        earlier = book("unsu", "A", "B", "C", "D", starts=(0, 3))
+        read_b = body(earlier, 1, ReadingEnd.FINISHED)
+        for end in (None, ReadingEnd.FINISHED):
+            cue = self.next(read_b, said(earlier, ReadingRole.RESUME, 2, end))
+            self.assertEqual((cue.role, cue.piece), (ReadingRole.CHAPTER, self.second))
+
     def test_a_heard_opening_line_leads_into_its_first_piece(self):
         read_b = body(self.b, 1, ReadingEnd.FINISHED)
         for end in (None, ReadingEnd.FINISHED, ReadingEnd.SKIPPED, ReadingEnd.FAILED):

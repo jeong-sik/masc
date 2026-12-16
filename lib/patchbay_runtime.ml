@@ -1053,6 +1053,10 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
         (Delivery_not_delivered Patchbay_passage.Goal_links_unread)
+  | Patchbay_engine.Withheld_delivery_unread { patch_id; cable_id; ends; envelope } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Delivery_refused (Keeper_retryable "a group member's prior delivery could not be read"))
   | Patchbay_engine.Withheld_no_member { patch_id; cable_id; ends; envelope } ->
       let reason =
         match Option.bind (group_of_jack ends.to_end) members_unread with
@@ -1369,8 +1373,8 @@ let patches_unread_detail unread =
    once per eligible Keeper. Only a durable queue read can see a turn
    that removed the pending row but has yet to publish its receipt.
    The intake transaction rechecks its own recipient under the same
-   owner lock. An unread record still counts as a miss in this pass. *)
-let took_event ~(config : Workspace.config) ~not_before
+   owner lock. An unread record may block a new recipient. *)
+let prior_delivery ~(config : Workspace.config) ~not_before
     (envelope : Patchbay_signal.trigger_envelope) =
   let base_path = config.base_path in
   (* The row a delivery of this event would write: its id and kind are what
@@ -1386,15 +1390,16 @@ let took_event ~(config : Workspace.config) ~not_before
       "patchbay_runtime: whether the keeper took the event was not read \
        keeper=%s event=%s %s: %s"
       keeper_name envelope.event_id what detail;
-    false
+    Patchbay_engine.Receipt_unread
   in
   let read keeper_name =
     match Keeper_registry_event_queue.prior_delivery_result
         ~not_before ~base_path keeper_name row with
-    | Ok seen -> seen
+    | Ok true -> Patchbay_engine.Receipt_found
+    | Ok false -> Patchbay_engine.Receipt_absent
     | Error detail -> unread ~keeper_name ~what:"delivery" detail
   in
-  let answers : (string, bool) Hashtbl.t = Hashtbl.create 4 in
+  let answers = Hashtbl.create 4 in
   fun keeper_name ->
     match Hashtbl.find_opt answers keeper_name with
     | Some answer -> answer
@@ -1556,8 +1561,8 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~eval_gate:(gate_reader ~config ~rosters ~members_unread)
           ~operator_patch_only:(fun keeper_name ->
             operator_patch_only (owner_of keeper_name))
-          ~took:
-            (took_event ~config
+          ~prior_delivery:
+            (prior_delivery ~config
                ~not_before:(Option.value happened_at ~default:now)
                envelope)
           ?goal_links envelope
@@ -1797,6 +1802,7 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
           | Patchbay_engine.Wake_keeper _
           | Patchbay_engine.Withheld_from_keeper _
           | Patchbay_engine.Withheld_goal_links_unread _
+          | Patchbay_engine.Withheld_delivery_unread _
           | Patchbay_engine.Withheld_no_member _
           | Patchbay_engine.Withheld_loop _
           | Patchbay_engine.Withheld_quorum_short _

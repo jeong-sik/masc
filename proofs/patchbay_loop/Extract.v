@@ -6,6 +6,13 @@
 From Coq Require Import ExtrOcamlBasic.
 From MascPatchbayLoop Require Import PatchbayLoopLaws.
 
+(* Group counts are nonnegative OCaml integers bounded by the
+   number of members. Malformed negative requests take no seats. *)
+Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
+  "(fun z s n -> if n <= 0 then z () else s (n - 1))".
+Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
+Extract Inlined Constant List.length => "Stdlib.List.length".
+Extract Inlined Constant Init.Nat.sub => "(fun a b -> if a <= b then 0 else a - b)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -16,4 +23,4 @@ Extraction "patchbay_loop_laws.ml"
   reached_from
   hold
   Recipients.allowed
-  Recipients.targets.
+  Recipients.targets Recipients.assign.

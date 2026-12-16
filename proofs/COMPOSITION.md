@@ -72,6 +72,7 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
+| `event_queue_transition`, `patchbay_loop` | [PatchDelivery.seats](event_queue_transition/Composition.v) | Each group seat has a receipt or a confirmed absence. If a receipt is unread and known holders cannot fill the request, [PatchDelivery.retry_iff](event_queue_transition/Composition.v) leaves the cable for retry. |
 | `patchbay_heard_at`, `patchbay_loop` | [Routing.group_authority](patchbay_loop/Composition.v) | Given the same roster, a live group target without wake authority must be unrestricted and its group must be heard. |
 | `patch_walk`, `patchbay_loop` | [ReturnPath.withheld_through_walk](patch_walk/Composition.v) | The loop reader follows a possible return through an action and a named Walk in its owning patch. The graph is an input to this check. |
 | `runtime_concurrency`, `turn_fsm` | [TurnDrain.coverage_iff](runtime_concurrency/Composition.v) | A skipped poll leaves the retained tail for the last read. The final count is the sum of per-invocation waits. A complete manifest also requires zero lost events and unmatched returns. |

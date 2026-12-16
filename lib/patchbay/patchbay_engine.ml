@@ -29,6 +29,11 @@ type loop_delivery =
     }
   | Loop_refresh of { run_id : string; installation_id : string }
 
+type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
+  | Receipt_found
+  | Receipt_absent
+  | Receipt_unread
+
 type gate_reading =
   | Gate_opens
   | Gate_shuts
@@ -78,6 +83,12 @@ type dispatched_effect =
       ends : Patchbay_signal.cable_ends;
       required : int;
       available : int;
+      envelope : Patchbay_signal.trigger_envelope;
+    }
+  | Withheld_delivery_unread of {
+      patch_id : string;
+      cable_id : string;
+      ends : Patchbay_signal.cable_ends;
       envelope : Patchbay_signal.trigger_envelope;
     }
   | Withheld_gate_unread of {
@@ -266,6 +277,7 @@ let merge_wake_effects (effects : dispatched_effect list) =
                   })
       | Withheld_from_keeper _
       | Withheld_goal_links_unread _
+      | Withheld_delivery_unread _
       | Withheld_no_member _
       | Withheld_loop _
       | Withheld_quorum_short _
@@ -316,6 +328,7 @@ let merge_wake_effects (effects : dispatched_effect list) =
             | None -> None)
       | ( Withheld_from_keeper _
         | Withheld_goal_links_unread _
+        | Withheld_delivery_unread _
         | Withheld_no_member _
         | Withheld_loop _
         | Withheld_quorum_short _
@@ -345,71 +358,9 @@ let event_index ~event_id ~size =
     0
     Agent_core_sha256.(digest_string event_id |> to_raw_string)
 
-(* The members that already took the event, in name order. Handing the event
-   to one of them adds no row: its queue names the row it has. *)
-let members_that_took ~took members =
-  List.filter_map
-    (fun (name, (_ : member_status)) -> if took name then Some name else None)
-    members
-  |> List.sort String.compare
-
-(* The member that can take one event soonest: the idle ones come first,
-   then the busy ones, then the stopped ones. In the first of these that has
-   a member, the members stand in name order and the event's id picks one.
-   Nothing is remembered between events. *)
-let soonest_member ~event_id members =
-  let named wanted =
-    List.filter_map
-      (fun (name, status) -> if wanted status then Some name else None)
-      members
-    |> List.sort String.compare
-  in
-  let idle =
-    named (function
-      | Member_idle -> true
-      | Member_busy | Member_stopped -> false)
-  in
-  let busy =
-    named (function
-      | Member_busy -> true
-      | Member_idle | Member_stopped -> false)
-  in
-  let stopped =
-    named (function
-      | Member_stopped -> true
-      | Member_idle | Member_busy -> false)
-  in
-  let pool =
-    match (idle, busy) with
-    | _ :: _, _ -> idle
-    | [], _ :: _ -> busy
-    | [], [] -> stopped
-  in
-  match pool with
-  | [] -> None
-  | _ :: _ ->
-      List.nth_opt pool (event_index ~event_id ~size:(List.length pool))
-
-(* The member a group hands one event to. A member that already took the
-   event keeps it, whatever its standing: a source that hands its row over
-   again, as an outbox does after a restart, then reaches the member it
-   reached before, and no second member is told. The row that member holds
-   is what makes it busy, so its standing alone would send the event on to
-   another. With no such member it is the one that can take the event
-   soonest. *)
-let chosen_member ~event_id ~took members =
-  match members_that_took ~took members with
-  | holder :: (_ : string list) -> Some holder
-  | [] -> soonest_member ~event_id members
-
-(* The members a quorum hands one event to: [required] of them, each once.
-   The members that already took the event come first, as in
-   [chosen_member], so an event routed again names the members it named
-   before. Then those that can take it soonest. Within one standing the
-   members stand in name order, turned by the event's id so that events
-   spread over them. Nothing is remembered between events. *)
-let quorum_members ~event_id ~took ~required members =
-  let holders = members_that_took ~took members in
+(* The event id turns the name order within each standing. Both
+   dispatch_one and quorum use the same order for unfilled seats. *)
+let ranked_members ~event_id members () =
   let standing wanted =
     let names =
       List.filter_map
@@ -424,23 +375,20 @@ let quorum_members ~event_id ~took ~required members =
         List.filteri (fun at (_ : string) -> at >= first) names
         @ List.filteri (fun at (_ : string) -> at < first) names
   in
-  let soonest_first =
-    standing (function
-      | Member_idle -> true
-      | Member_busy | Member_stopped -> false)
-    @ standing (function
-        | Member_busy -> true
-        | Member_idle | Member_stopped -> false)
-    @ standing (function
-        | Member_stopped -> true
-        | Member_idle | Member_busy -> false)
-  in
-  let others =
-    List.filter
-      (fun name -> not (List.exists (String.equal name) holders))
-      soonest_first
-  in
-  List.filteri (fun at (_ : string) -> at < required) (holders @ others)
+  standing (function
+    | Member_idle -> true
+    | Member_busy | Member_stopped -> false)
+  @ standing (function
+      | Member_busy -> true
+      | Member_idle | Member_stopped -> false)
+  @ standing (function
+      | Member_stopped -> true
+      | Member_idle | Member_busy -> false)
+
+let recipients ~event_id ~prior_delivery ~required members =
+  let names = List.map fst members |> List.sort String.compare in
+  Patchbay_loop_laws.Recipients.assign String.equal prior_delivery required names
+    (ranked_members ~event_id members)
 
 (* One request per event through one cable. A producer that emits the same
    event again, as a ledger reader does after a restart, names the request it
@@ -459,7 +407,7 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~event_id =
 
 let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(operator_patch_only = fun (_ : string) -> false)
-    ?(took = fun (_ : string) -> false)
+    ?(prior_delivery = fun (_ : string) -> Receipt_absent)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
   let can_wake (patch : Patchbay_toml.patch_doc) name =
@@ -595,20 +543,23 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
           eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
             withheld
         in
-        (* One member takes the event. When none can take a row from this
-           patch, the member the event would have gone to is named, so the
-           record says why nothing was delivered. With [exclude_actor] the
-           only member may be the one that made the event: the cable then
-           delivers nothing, as a cable into that Keeper's own inbox does. *)
+        let hand_to_group required =
+          match recipients ~event_id:env.event_id ~prior_delivery ~required eligible with
+          | Some names -> List.map wake_for names
+          | None ->
+              [ Withheld_delivery_unread
+                  { patch_id = patch.id; cable_id = cable.id;
+                    ends = Patchbay_signal.ends_of_cable cable; envelope = env } ]
+        in
         let hand_to_one () =
-          match chosen_member ~event_id:env.event_id ~took eligible with
-          | Some keeper_name -> [ wake_for keeper_name ]
-          | None -> (
-              match
-                chosen_member ~event_id:env.event_id ~took withheld_eligible
-              with
-              | Some keeper_name -> [ withheld_from keeper_name ]
-              | None -> ( match members with [] -> [ no_member ] | _ :: _ -> []))
+          match eligible with
+          | _ :: _ -> hand_to_group 1
+          | [] ->
+            (* A refusal may name a restricted member but cannot send
+               it work or wait for its queue to become readable. *)
+            (match ranked_members ~event_id:env.event_id withheld_eligible () with
+             | name :: _ -> [withheld_from name]
+             | [] -> (match members with [] -> [no_member] | _ :: _ -> []))
         in
         let is_named owner (member, (_ : member_status)) =
           String.equal member owner
@@ -649,10 +600,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                         envelope = env;
                       };
                   ]
-                else
-                  List.map wake_for
-                    (quorum_members ~event_id:env.event_id ~took ~required
-                       eligible))
+                else hand_to_group required)
         | Patchbay_first_class.In_keeper_inbox
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
@@ -1051,6 +999,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 else effect_
             | ( Withheld_from_keeper _
               | Withheld_goal_links_unread _
+              | Withheld_delivery_unread _
               | Withheld_no_member _
               | Withheld_loop _
               | Withheld_quorum_short _

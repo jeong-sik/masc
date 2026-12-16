@@ -41,11 +41,11 @@ let verdict ~producer verdict event_id : S.trigger_envelope =
     actor = Some "verifier";
   }
 
-let route ?(eval_gate = fun (_ : S.gate_condition) -> E.Gate_opens) ?took
+let route ?(eval_gate = fun (_ : S.gate_condition) -> E.Gate_opens) ?prior_delivery
     ~rosters patches envelope =
   E.step_trigger ~patches ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> None)
-    ~eval_gate ?took envelope
+    ~eval_gate ?prior_delivery envelope
 
 (* The Keepers an answer wakes, in name order, each with the cable that
    delivers to it. *)
@@ -54,7 +54,7 @@ let woken effects =
     (function
       | E.Wake_keeper { keeper_name; cable_id; _ } -> Some (keeper_name, cable_id)
       | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
-      | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
+      | E.Withheld_delivery_unread _ | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
       | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
       | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
           None)
@@ -69,7 +69,7 @@ let short_quorums effects =
       | E.Withheld_quorum_short { cable_id; required; available; _ } ->
           Some (cable_id, required, available)
       | E.Wake_keeper _ | E.Withheld_from_keeper _
-      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
       | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
           None)
@@ -80,7 +80,7 @@ let unread_gates effects =
     (function
       | E.Withheld_gate_unread { cable_id; _ } -> Some cable_id
       | E.Wake_keeper _ | E.Withheld_from_keeper _
-      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_shut _
       | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
       | E.Trigger_fusion_deliberate _ ->
@@ -93,7 +93,7 @@ let shut_gates effects =
     (function
       | E.Withheld_gate_shut { cable_id; _ } -> Some cable_id
       | E.Wake_keeper _ | E.Withheld_from_keeper _
-      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
       | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
       | E.Trigger_fusion_deliberate _ ->
@@ -106,7 +106,7 @@ let passed_on effects =
     (function
       | E.Passed_on { cable_id; _ } -> Some cable_id
       | E.Wake_keeper _ | E.Withheld_from_keeper _
-      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
       | E.Withheld_gate_shut _ | E.Trigger_addon_refresh _
       | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
@@ -232,7 +232,8 @@ let test_an_event_routed_again_names_the_members_that_took_it () =
     in
     ( first,
       woken_names
-        (route ~took ~rosters:[ later ] [ patch_doc ] (submitted "ev-kept")) )
+        (route ~prior_delivery:(fun k -> if took k then E.Receipt_found else E.Receipt_absent)
+           ~rosters:[ later ] [ patch_doc ] (submitted "ev-kept")) )
   in
   let first, second = again hand_over_patch in
   Alcotest.(check int) "dispatch_one hands the event to one member" 1
@@ -244,6 +245,41 @@ let test_an_event_routed_again_names_the_members_that_took_it () =
     (List.length first);
   Alcotest.check names "routed again, the same two are named and no third"
     first second
+
+(* Every four-member receipt vector, for one through four seats.
+   A complete set of holders needs no substitute. Otherwise an
+   unread record precludes a new assignment on this cable. *)
+let test_group_receipts () =
+  let rec vectors = function
+    | [] -> [[]]
+    | (name, _) :: rest ->
+      let tails = vectors rest in
+      List.concat_map
+        (fun evidence -> List.map (fun tail -> (name, evidence) :: tail) tails)
+        [E.Receipt_found; E.Receipt_absent; E.Receipt_unread]
+  in
+  let check (required, doc) receipts =
+    let prior_delivery name = List.assoc name receipts in
+    let effects = route ~prior_delivery ~rosters:[reviewers] [doc] (submitted "ev") in
+    let owners = List.filter_map (function
+      | name, E.Receipt_found -> Some name
+      | _, (E.Receipt_absent | E.Receipt_unread) -> None) receipts in
+    let unread = List.exists (fun (_, fact) -> fact = E.Receipt_unread) receipts in
+    if unread && List.length owners < required then
+      match effects with
+      | [E.Withheld_delivery_unread _] -> ()
+      | _ -> Alcotest.fail "the event must stay available for another pass"
+    else (
+      let chosen = woken_names effects in
+      Alcotest.(check int) "distinct members" required
+        (List.length (List.sort_uniq String.compare chosen));
+      Alcotest.(check int) "one wake per member" required (List.length chosen);
+      let held = List.filter (fun name -> prior_delivery name = E.Receipt_found) chosen in
+      Alcotest.check names "previous members come first" (List.take required owners) held)
+  in
+  let combinations = vectors reviewers.members in
+  List.iter (fun request -> List.iter (check request) combinations)
+    [1,hand_over_patch; 2,quorum_patch 2; 3,quorum_patch 3; 4,quorum_patch 4]
 
 let gated_cable_patch =
   patch ~id:"gated"
@@ -477,6 +513,7 @@ let () =
           Alcotest.test_case
             "an event routed again names the members that took it" `Quick
             test_an_event_routed_again_names_the_members_that_took_it;
+          Alcotest.test_case "group receipt combinations" `Quick test_group_receipts;
         ] );
       ( "conditions",
         [

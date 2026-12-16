@@ -13,6 +13,9 @@
       ({!Runtime_account_access.engine_keeper_admission} names it). While
       whose Keeper it is cannot be read, every Keeper is so restricted, and
       the line says the owner was not read.
+    - [Withheld_delivery_unread] -> the group cannot fill its open
+      seats safely. Record a retryable refusal for this cable and
+      leave a kept source with its producer.
     - [Withheld_goal_links_unread] -> nothing is delivered. The cable asks
       for a Goal pointer and the Goal links of the event's Task were not
       read.

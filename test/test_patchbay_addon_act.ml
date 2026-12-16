@@ -198,7 +198,7 @@ let fire config envelope =
   match List.filter_map (function
       | Patchbay_engine.Trigger_addon_act { request_id; cable_id; _ } -> Some (cable_id, request_id)
       | Patchbay_engine.Wake_keeper _ | Patchbay_engine.Withheld_from_keeper _ | Patchbay_engine.Withheld_goal_links_unread _
-      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
       | Patchbay_engine.Withheld_loop _
       | Patchbay_engine.Withheld_quorum_short _ | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _ | Patchbay_engine.Trigger_fusion_deliberate _ -> None) effects with

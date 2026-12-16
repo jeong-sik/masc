@@ -26,7 +26,7 @@
     - Building the successor function and the node list from the cables. The
       theorems ask that the node list holds every successor of its nodes. *)
 
-From Coq Require Import List Bool Lia.
+From Coq Require Import List Bool Arith Permutation Lia.
 Import ListNotations.
 
 (** * What a cable hears and what its delivery starts *)
@@ -672,4 +672,146 @@ Proof.
   destruct (enough _) eqn:Quorum; [apply Counts in Quorum; lia|reflexivity].
 Qed.
 End Members.
+(** One observation per eligible recipient. A known holder keeps its
+    place across changes in standing. If any receipt is unread, only
+    an already satisfied request can be answered. *)
+Inductive receipt := Receipt_found | Receipt_absent | Receipt_unread.
+
+Section Seats.
+Context {A : Type} (equal : A -> A -> bool) (lookup : A -> receipt).
+Hypothesis identity : forall x y, equal x y = true <-> x = y.
+
+Fixpoint survey (names : list A) : list A * bool :=
+  match names with
+  | [] => ([], false)
+  | x :: rest =>
+      let fact := lookup x in
+      let '(owners, gap) := survey rest in
+      match fact with
+      | Receipt_found => (x :: owners, gap)
+      | Receipt_absent => (owners, gap)
+      | Receipt_unread => (owners, true)
+      end
+  end.
+
+Definition found x :=
+  match lookup x with Receipt_found => true | _ => false end.
+
+Definition remaining owners ranked :=
+  filter (fun k => negb (mem A equal k owners)) ranked.
+
+(** [names] is in stable name order. [rank] returns the same names in
+    standing order, rotated by the event id within each standing. *)
+Definition assign required names (rank : unit -> list A) :=
+  let '(owners, gap) := survey names in
+  if Nat.leb required (length owners) then Some (firstn required owners)
+  else if gap then None
+  else Some (owners ++ firstn (required - length owners) (remaining owners (rank tt))).
+
+Theorem surveyed names :
+  fst (survey names) = filter found names /\
+  (snd (survey names) = true <->
+    exists x, In x names /\ lookup x = Receipt_unread).
+Proof.
+  induction names as [|x rest IH].
+  - simpl. split; [reflexivity|]. split; [discriminate|intros [k [[] _]]].
+  - cbn [survey]. destruct (survey rest) as [owners gap].
+    cbn [fst snd] in IH. destruct IH as [-> IH].
+    assert (Unread : (exists y, In y (x :: rest) /\ lookup y = Receipt_unread)
+                  <-> lookup x = Receipt_unread \/ gap = true).
+    { rewrite IH. split.
+      - intros [y [[->|Inside] G]]. auto. right. eauto.
+      - intros [Here|[y [Inside G]]]; [exists x|exists y]; simpl; auto. }
+    rewrite Unread. cbn [filter]. unfold found.
+    destruct (lookup x); simpl; intuition congruence.
+Qed.
+
+Theorem held_iff names x :
+  In x (fst (survey names)) <-> In x names /\ lookup x = Receipt_found.
+Proof.
+  rewrite (proj1 (surveyed names)), filter_In.
+  unfold found. destruct (lookup x); intuition congruence.
+Qed.
+
+Theorem wait_iff required names rank :
+  assign required names rank = None <->
+  length (fst (survey names)) < required /\
+  exists x, In x names /\ lookup x = Receipt_unread.
+Proof.
+  rewrite <- (proj2 (surveyed names)). unfold assign.
+  destruct (survey names) as [owners gap]. cbn [fst snd].
+  destruct (Nat.leb_spec0 required (length owners)), gap; intuition (congruence || lia).
+Qed.
+
+Theorem retained required names rank chosen x :
+  assign required names rank = Some chosen ->
+  length (fst (survey names)) <= required ->
+  In x names -> lookup x = Receipt_found -> In x chosen.
+Proof.
+  intros Assigned Count Member Known.
+  assert (Kept : In x (fst (survey names))) by (apply held_iff; auto).
+  unfold assign in Assigned. destruct (survey names) as [prior gap].
+  cbn [fst] in Count, Kept.
+  destruct (Nat.leb required (length prior)).
+  - rewrite firstn_all2 in Assigned by assumption. congruence.
+  - destruct gap; [discriminate|]. inversion Assigned; subst.
+    apply in_or_app. auto.
+Qed.
+
+Lemma prefix_in n (xs : list A) x : In x (firstn n xs) -> In x xs.
+Proof. intro I. rewrite <- (firstn_skipn n xs). apply in_or_app. auto. Qed.
+
+Lemma prefix_unique n (xs : list A) : NoDup xs -> NoDup (firstn n xs).
+Proof.
+  intro N. rewrite <- (firstn_skipn n xs) in N.
+  exact (NoDup_app_remove_r _ _ N).
+Qed.
+
+Theorem filled required names rank chosen :
+  NoDup names -> Permutation names (rank tt) -> required <= length names ->
+  assign required names rank = Some chosen ->
+  NoDup chosen /\ length chosen = required /\
+  forall x, In x chosen -> In x names /\ lookup x <> Receipt_unread.
+Proof.
+  intros Unique Order Enough Assigned.
+  pose proof (proj1 (surveyed names)) as Filter.
+  pose proof (held_iff names) as H.
+  pose proof (proj2 (surveyed names)) as U.
+  unfold assign in Assigned. destruct (survey names) as [owners gap].
+  cbn [fst snd] in Filter,H,U.
+  assert (ND : NoDup owners) by (rewrite Filter; now apply NoDup_filter).
+  destruct (Nat.leb_spec0 required (length owners)) as [Full|Short].
+  - inversion Assigned; subst chosen. split; [now apply prefix_unique|].
+    rewrite length_firstn. split; [lia|]. intros x X.
+    apply prefix_in, H in X. intuition congruence.
+  - destruct gap; [discriminate|]. inversion Assigned; subst chosen.
+    set (others := remaining owners (rank tt)).
+    assert (Other : forall x, In x others <-> In x names /\ ~ In x owners).
+    { intro x. unfold others, remaining. rewrite filter_In, negb_true_iff.
+      rewrite <- (mem_In A equal identity x owners).
+      assert (Equiv : In x (rank tt) <-> In x names).
+      { split; eapply Permutation_in; [symmetry|]; eauto. }
+      rewrite Equiv. destruct (mem A equal x owners); intuition congruence. }
+    assert (NoOther : NoDup others).
+    { apply NoDup_filter. eapply Permutation_NoDup; eauto. }
+    assert (Distinct : forall x, In x owners -> ~ In x others).
+    { intros x InO InS. now apply Other in InS; tauto. }
+    assert (Same : Permutation names (owners ++ others)).
+    { apply NoDup_Permutation; [assumption|now apply NoDup_app|].
+      intro x. rewrite in_app_iff, Other, H.
+      destruct (lookup x); intuition congruence. }
+    split.
+    + apply NoDup_app; [assumption|now apply prefix_unique|].
+      intros x X Y. apply prefix_in in Y. exact (Distinct x X Y).
+    + pose proof (Permutation_length Same) as Count.
+      rewrite length_app in Count. rewrite length_app, length_firstn.
+      split; [lia|]. intros x X.
+      assert (InNames : In x names).
+      { apply (Permutation_in x (Permutation_sym Same)).
+        apply in_app_iff in X. apply in_or_app.
+        destruct X as [X|X]; [left|right; apply prefix_in in X]; assumption. }
+      split; [assumption|]. intro Bad.
+      assert (false = true) by (apply U; exists x; auto). discriminate.
+Qed.
+End Seats.
 End Recipients.

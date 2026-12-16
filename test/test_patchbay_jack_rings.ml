@@ -583,7 +583,7 @@ let rung_jacks () =
               | None -> Alcotest.failf "unknown cable %s" cable_id)
           | Patchbay_engine.Withheld_from_keeper _
           | Patchbay_engine.Withheld_goal_links_unread _
-          | Patchbay_engine.Withheld_no_member _
+          | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
           | Patchbay_engine.Withheld_loop _
           | Patchbay_engine.Withheld_quorum_short _
           | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
@@ -601,7 +601,7 @@ let rung_jacks () =
           | Patchbay_engine.Wake_keeper _
           | Patchbay_engine.Withheld_from_keeper _
           | Patchbay_engine.Withheld_goal_links_unread _
-          | Patchbay_engine.Withheld_no_member _
+          | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
           | Patchbay_engine.Withheld_loop _
           | Patchbay_engine.Withheld_quorum_short _
           | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _

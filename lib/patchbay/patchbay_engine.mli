@@ -50,10 +50,12 @@ type loop_delivery =
     }
   | Loop_refresh of { run_id : string; installation_id : string }
 
-(** Every effect names its cable three ways: [patch_id], [cable_id] and
-    [ends], the two jacks the cable joined when it carried the event. An id
-    alone does not say which cable it was: an end can be moved under the same
-    id, and a removed cable's id can be given to a new one. *)
+(** The durable receipt for one Keeper and the event being routed. *)
+type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
+  | Receipt_found
+  | Receipt_absent
+  | Receipt_unread
+
 (** What a condition answers as things stand when an event is routed. *)
 type gate_reading =
   | Gate_opens
@@ -61,6 +63,10 @@ type gate_reading =
   | Gate_unread
       (** A record the condition asks about could not be read. *)
 
+(** Every effect names its cable three ways: [patch_id], [cable_id] and
+    [ends], the two jacks the cable joined when it carried the event. An id
+    alone does not say which cable it was: an end can be moved under the same
+    id, and a removed cable's id can be given to a new one. *)
 type dispatched_effect =
   | Wake_keeper of {
       keeper_name : string;
@@ -135,6 +141,14 @@ type dispatched_effect =
       ends : Patchbay_signal.cable_ends;
       required : int;
       available : int;
+      envelope : Patchbay_signal.trigger_envelope;
+    }
+  | Withheld_delivery_unread of {
+      (** Filling an open seat might send the same event to a second
+          recipient. The producer can retry when the receipt is readable. *)
+      patch_id : string;
+      cable_id : string;
+      ends : Patchbay_signal.cable_ends;
       envelope : Patchbay_signal.trigger_envelope;
     }
   | Withheld_gate_unread of {
@@ -232,7 +246,7 @@ val step_trigger :
   owner_of_subject:(subject_key:string -> string option) ->
   eval_gate:(Patchbay_signal.gate_condition -> gate_reading) ->
   ?operator_patch_only:(string -> bool) ->
-  ?took:(string -> bool) ->
+  ?prior_delivery:(string -> prior_delivery) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   dispatched_effect list
@@ -283,13 +297,12 @@ val step_trigger :
     members stand in name order, and [sha256 (event id)] modulo their number
     picks one. Events that arrive before a turn opens spread over the idle
     members, since a member with a row waiting that opens a turn is not idle.
-    [took keeper] says that [keeper] already took this event: its queue
-    holds the row, or one of its turns took it. Absent, no Keeper did. A
-    member that took the event keeps it whatever its standing has become, so
-    a producer that emits an event again, after its row made the first
-    member busy, reaches that member and tells no second one. [took] is
-    asked only of the members of a group a matching cable hands the event
-    to. [route_owner] delivers to the subject's owner when the owner is a
+    [prior_delivery keeper] checks the pending queue, transition
+    outbox, panel claim and reaction ledger for this event. The default
+    reports no prior delivery. A previously chosen member keeps its seat
+    across changes in standing. If a receipt is unread and confirmed
+    holders cannot fill the request, [Withheld_delivery_unread] leaves
+    the cable for a retry. [route_owner] delivers to the subject's owner when the owner is a
     member that takes rows from the patch, and picks as [dispatch_one] does
     when the subject has no owner in the group or [exclude_actor] left the
     owner out.

@@ -455,7 +455,7 @@ let step producer =
           (keeper_name, cable_id)
       | Patchbay_engine.Withheld_from_keeper _
       | Patchbay_engine.Withheld_goal_links_unread _
-      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
       | Patchbay_engine.Withheld_loop _
       | Patchbay_engine.Withheld_quorum_short _
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
@@ -605,7 +605,7 @@ let route_preset ?(eval_gate = fun _ -> Patchbay_engine.Gate_opens) id rosters p
 
 let wake_names effects = List.filter_map (function
   | Patchbay_engine.Wake_keeper {keeper_name; _} -> Some keeper_name
-  | Withheld_from_keeper _ | Withheld_goal_links_unread _ | Withheld_no_member _
+  | Withheld_from_keeper _ | Withheld_goal_links_unread _ | Withheld_delivery_unread _ | Withheld_no_member _
   | Withheld_loop _ | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
   | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> None) effects
 let check_wakes label names effects = Alcotest.(check (list string)) label names (wake_names effects)
@@ -670,7 +670,7 @@ let test_music_independent_tools_and_mix_task_verdict () =
       | Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _} ->
         String.equal run_id "studio" && String.equal installation_id "master-deck"
       | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
-      | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
+      | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
       | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
       | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
 
@@ -679,7 +679,7 @@ let test_music_independent_tools_and_mix_task_verdict () =
 let beyond_utilities effects = List.filter (function
   | Patchbay_engine.Passed_on _ -> false
   | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
-  | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
+  | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
   | Withheld_gate_unread _ | Withheld_gate_shut _
   | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> true) effects
 
@@ -768,7 +768,7 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
       | Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _} ->
         String.equal run_id "radio" && String.equal installation_id "radio"
       | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
-      | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
+      | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
       | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
       | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false)
       (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved)))

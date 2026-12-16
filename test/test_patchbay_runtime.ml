@@ -2626,7 +2626,8 @@ let test_group_replay stage () =
       in
       (match stage with
        | `Queued -> ()
-       | `Outbox | `Ledger ->
+       | `Unread -> restart ()
+       | `Outbox | `Ledger | `Unread_after_ledger ->
          let selection = List.hd (State.pending_selections (state ())) in
          ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path
            ~keeper_name:first ~applied_at:(t0 +. 3.) ~selection ()));
@@ -2634,17 +2635,46 @@ let test_group_replay stage () =
          Alcotest.(check int) "no pending row after the turn" 0 (List.length (holders ()));
          let outbox = State.transition_outbox (state ()) in
          Alcotest.(check int) "receipt awaits ledger publication" 1 (List.length outbox);
-         if stage = `Ledger then (
+         if stage <> `Outbox then (
            let expected_transition_id = (List.hd outbox).receipt.transition_id in
            ok (Masc.Keeper_reaction_ledger.project_event_queue_transition_outbox_result
              ~base_path ~keeper_name:first ~expected_transition_id);
            Alcotest.(check int) "the ledger now owns the receipt" 0
              (List.length (State.transition_outbox (state ())))));
+      (match stage with
+       | `Queued | `Outbox | `Ledger -> ()
+       | `Unread | `Unread_after_ledger ->
+         write_carry_patch ~config_root ~name:"independent" [task_carry_cable];
+         let path = Filename.concat
+           (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) first)
+           Queue.snapshot_filename in
+         let backup = path ^ ".saved" in
+         Unix.rename path backup;
+         Unix.mkdir path 0o700;
+         Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename backup path)
+           (fun () ->
+             let result = replay () in
+             no_second ();
+             Alcotest.(check int) "the other cable can deliver" 1
+               (List.length (queued_events ~config "gamma"));
+             Alcotest.(check bool) "this cable records a refusal" true
+               (List.exists (fun (line : Patchbay_passage.t) ->
+                    String.equal line.cable_id "c-review" &&
+                    match line.outcome with
+                    | Patchbay_passage.Refused _ -> true
+                    | Delivered _ | Already_held _ | Not_delivered _ -> false)
+                  (passage_lines ~config));
+             match result with
+             | Error (`Receiver_refused _) -> ()
+             | _ -> Alcotest.fail "the producer must keep an unread delivery"));
       Alcotest.(check bool) "a readable receipt settles the pass" true
         (Result.is_ok (replay ()));
       no_second ();
       Alcotest.(check (list string)) "the original queue membership is unchanged"
-        (match stage with `Outbox | `Ledger -> [] | `Queued -> [first]) (holders ()))
+        (match stage with
+         | `Outbox | `Ledger | `Unread_after_ledger -> []
+         | `Queued | `Unread -> [first])
+        (holders ()))
 
 (* A queue storage failure keeps the Task outbox row so the next recovery pass
    delivers it once the store is readable again. A single Keeper's shutdown
@@ -2891,6 +2921,10 @@ let () =
             `Quick (test_group_replay `Outbox)
         ; Alcotest.test_case "a published receipt holds the member across a day boundary"
             `Quick (test_group_replay `Ledger)
+        ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"
+            `Quick (test_group_replay `Unread)
+        ; Alcotest.test_case "an unread queue cannot redirect an already projected event"
+            `Quick (test_group_replay `Unread_after_ledger)
         ; Alcotest.test_case
             "a queue storage failure keeps the Task outbox row until recovered"
             `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row

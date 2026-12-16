@@ -35,3 +35,8 @@ Print Assumptions Composition.Routing.mixed_control.
 Print Assumptions walk_hearing_iff.
 Print Assumptions walk_input_iff.
 Print Assumptions walk_end_iff.
+Print Assumptions Recipients.surveyed.
+Print Assumptions Recipients.held_iff.
+Print Assumptions Recipients.wait_iff.
+Print Assumptions Recipients.retained.
+Print Assumptions Recipients.filled.

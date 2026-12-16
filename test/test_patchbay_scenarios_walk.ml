@@ -96,7 +96,7 @@ let describe = function
       Printf.sprintf "wake %s via %s (%s)" keeper_name cable_id
         (FC.wake_mode_to_string wake)
   | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
-  | E.Withheld_no_member _
+  | E.Withheld_delivery_unread _ | E.Withheld_no_member _
   | E.Withheld_loop _
   | E.Withheld_quorum_short _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
   | E.Trigger_addon_refresh _
@@ -106,7 +106,7 @@ let describe = function
 let cable_of = function
   | E.Wake_keeper { cable_id; _ } -> Some cable_id
   | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
-  | E.Withheld_no_member _
+  | E.Withheld_delivery_unread _ | E.Withheld_no_member _
   | E.Withheld_loop _
   | E.Withheld_quorum_short _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
   | E.Trigger_addon_refresh _

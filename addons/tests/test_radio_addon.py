@@ -1983,6 +1983,40 @@ id = "cinema" """))
         return await self.air.speak(actor="host-a", text="어느 악기부터 들리세요?", consent=True,
                                     ask_guest="guest-c", question="어느 악기부터 들리세요?")
 
+    async def test_solo_music_wake_keeps_unanswered_mail_visible_after_the_hold(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            'panelists = ["host-b", "guest-c"]', 'panelists = []',
+        ).replace("[station]", "[station]\nrequest_hold_seconds = 180"))
+        self.config.reload_strict()
+        self.air.prepare_panel = True
+        ch = self.config.station.channel("main")
+        old = self.store.add_listener_request(
+            channel="main", listener_name="Listener", query_text="Private mail", now=self.now - 180,
+        )
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.tick(self.now)
+        wake, = (json.loads(s["payload_json"]) for s in self.store.due_signals(self.now)
+                 if s["kind"] == SignalKind.BREAK_DUE and s["binding"] == "mic-host-a")
+        self.assertIs(wake.get("check_requests"), True)
+        self.assertIn("radio_requests", wake["tools"])
+        self.assertNotIn("prepare_panel", wake)
+        self.assertNotIn(old["id"], json.dumps(wake))
+        self.assertNotIn(old["query_text"], json.dumps(wake))
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.store.get_listener_request(old["id"]), old)
+
+    async def test_request_hint_does_not_depend_on_panel_preparation_or_cross_channels(self):
+        self.air.prepare_panel = False
+        self.store.add_listener_request(channel="cinema", listener_name="L", query_text="Private", now=self.now)
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        await self.air.tick(self.now)
+        wakes = {s["binding"]: json.loads(s["payload_json"]) for s in self.store.due_signals(self.now)
+                 if s["kind"] == SignalKind.BREAK_DUE}
+        self.assertNotIn("check_requests", wakes["mic-host-a"])
+        self.assertIs(wakes["mic-host-b"].get("check_requests"), True)
+        self.assertNotIn("prepare_panel", wakes["mic-host-b"])
+
     async def test_music_wake_keeps_old_requests_visible_without_silencing_the_next_show(self):
         self.air.prepare_panel = True
         ch = self.config.station.channel("main")
@@ -5762,14 +5796,14 @@ models = ["runtime", "eleven_flash_v2_5"]
         request = self.store.add_listener_request(channel=ch.id, listener_name="L",
                                                   query_text="Still listening", now=self.now - 89)
         await self.air.tick()
-        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now), {"check_requests": True})
+        self.assertEqual(self.air._track_cue(ch, "host-a", self.now, self.now), {"check_requests": True})
         self.assertNotEqual(self.store.current_segment(ch.id)["title"], "Campaign")
         campaign = await self.finish_current()
         self.assertEqual(campaign["title"], "Campaign")
         self.assertEqual(self.store.get_listener_request(request["id"]), request)
         self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")
         self.assertFalse(self.air.next_break(ch, self.now)["request_holds_fill"])
-        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
+        self.assertEqual(self.air._track_cue(ch, "host-a", self.now, self.now),
                          {"check_requests": True, "prepare_panel": True})
 
     async def test_request_hold_a_new_request_preempts_the_old_preview(self):
@@ -5820,7 +5854,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertEqual(self.air.next_break(ch, self.now - .01)["state"], "listener_request")
         self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")
-        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
+        self.assertEqual(self.air._track_cue(ch, "host-a", self.now, self.now),
                          {"check_requests": True, "prepare_panel": True})
         await self.air.tick()
         self.assertEqual(self.store.current_segment(ch.id)["title"], "Campaign")

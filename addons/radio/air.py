@@ -1596,17 +1596,16 @@ class AirEngine:
             tools.append("radio_search")
         return [*tools, "radio_speak"]
 
-    def _panel_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
+    def _track_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
         """Suggest independent checks. A cue never invites a guest or closes a request."""
-        if not self.prepare_panel:
-            return {}
         st = self.config.station
         show, start, end = ch.current_show(now, st.tz())
-        if not show or not show.panelists or end - cut <= HANDOVER_SECONDS:
+        if ch.shows and (not show or show.format == SlotFormat.READING or end - cut <= HANDOVER_SECONDS):
             return {}
-        cue = {}
-        if self.store.count_pending_requests(ch.id):
-            cue["check_requests"] = True
+        cue = {"check_requests": True} if self.store.count_pending_requests(ch.id) else {}
+        if not self.prepare_panel or not show or not show.panelists:
+            return cue
+        if cue.get("check_requests"):
             # The host should check old requests even when the panel can
             # prepare again. Neither cue changes the request or takes airtime.
             start = self._request_start(start, now, st.request_hold_seconds)
@@ -3089,7 +3088,7 @@ class AirEngine:
                             if show and st.standby_failover_seconds:
                                 since = self._host_silent_since[ch.id][2]
                                 self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, since))
-                    cue = self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}
+                    cue = self._track_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}
                     if not has_queued and self.story_due(ch, active_host, now):
                         cue["prepare_story"] = True
                     self.store.enqueue_signal(

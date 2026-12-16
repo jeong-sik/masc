@@ -44,7 +44,7 @@ let message_json (m : Store.chat_message) : Yojson.Safe.t =
                ; "message_id", `String reaction.reacted_message_id
                ] )
          ]
-       | Store.Conversation | Store.Passive_row -> [])
+       | Store.Conversation | Store.Fork_exchange | Store.Passive_row -> [])
     @ opt_string_field "tool_call_name" m.tool_call_name
     @ speaker_fields)
 
@@ -62,7 +62,7 @@ module String_map = Map.Make (String)
 (* A reaction row records an emoji, not something its account said. *)
 let said_something (m : Store.chat_message) =
   match m.disposition with
-  | Store.Conversation | Store.Passive_row -> true
+  | Store.Conversation | Store.Fork_exchange | Store.Passive_row -> true
   | Store.Reaction_row _ -> false
 
 (* Roster fold: one bucket per speaker_id over user lines. The most

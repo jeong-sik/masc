@@ -363,6 +363,7 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     @ (match disposition with
        | Conversation -> []
        | Passive_row -> [ ("disposition", `String "passive") ]
+       | Fork_exchange -> [ ("disposition", `String "fork_exchange") ]
        | Reaction_row reaction -> [ ("disposition", reaction_to_json reaction) ])
     @ (match passive_quote with
        | None -> []

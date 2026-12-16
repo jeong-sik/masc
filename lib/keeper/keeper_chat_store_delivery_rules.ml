@@ -112,10 +112,40 @@ let validate_delivery_slot_owner
        | Approval_continuation) -> Ok ()
 ;;
 
+module Key = Keeper_chat_delivery_identity
+
+(* A versioned chat disposition carries a journal receipt. Connector
+   attention ids are independent of the journal and keep their own rules. *)
+let fork_delivery_key ~receipt =
+  match Agent_core_sha256.consistent_of_hex_opt receipt with
+  | Some digest when String.equal (Agent_core_sha256.to_hex digest) receipt ->
+    Result.map (fun id -> Key.Connector_message id) (Key.Request_id.of_string ("fork-" ^ receipt))
+  | Some _ | None -> Error "invalid channel settlement receipt"
+;;
+
+let is_fork_provenance (p:Key.delivery_provenance) =
+  match p.delivery_key with
+  | Connector_message id ->
+    (match String.split_on_char '-' (Key.Request_id.to_string id) with
+     | ["fork"; receipt] -> Result.is_ok (fork_delivery_key ~receipt)
+     | _ -> false)
+  | Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
+  | Workspace_message _ | Autonomous_turn _ | Approval_lifecycle _ -> false
+;;
+
 let validate_delivery_fields
     ~(provenance : Keeper_chat_delivery_identity.delivery_provenance) fields =
   let open Result.Syntax in
   let* () = validate_delivery_slot_owner provenance in
+  let* () =
+    match is_fork_provenance provenance, List.assoc_opt "disposition" fields with
+    | true, Some (`String "fork_exchange") ->
+      if Key.transcript_slot_equal provenance.transcript_slot Accepted_user
+         || Key.transcript_slot_equal provenance.transcript_slot Terminal_result
+      then Ok () else Error "invalid channel exchange slot"
+    | true, _ | false, Some (`String "fork_exchange") ->
+      Error "channel exchange disposition conflicts with delivery identity"
+    | false, _ -> Ok () in
   let role_label = match List.assoc_opt "role" fields with
     | Some (`String label) -> label
     | Some _ | None -> "" in

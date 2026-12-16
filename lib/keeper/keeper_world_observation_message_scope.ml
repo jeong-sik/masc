@@ -1,10 +1,7 @@
 (** See [keeper_world_observation_message_scope.mli] for the contract. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
-open Keeper_memory_recall
-open Keeper_context_runtime
 
 let message_feed_targets (meta : keeper_meta) =
   Keeper_lane_mentions.effective_target_ids
@@ -111,7 +108,8 @@ let speaker_display (m : Keeper_chat_store.chat_message) : string =
 let is_conversation_row (m : Keeper_chat_store.chat_message) : bool =
   match m.disposition with
   | Keeper_chat_store.Conversation -> true
-  | Keeper_chat_store.Passive_row | Keeper_chat_store.Reaction_row _ -> false
+  | Keeper_chat_store.Passive_row | Keeper_chat_store.Reaction_row _
+  | Keeper_chat_store.Fork_exchange -> false
 ;;
 
 let default_recent_direct_limit = 8

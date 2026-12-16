@@ -8,6 +8,8 @@ module Chat = Keeper_chat_store
 
 let keeper = "presenter"
 let trace = "conversation"
+let message = "@presenter question"
+let mentions = Keeper_lane_mentions.mention_ids_of_content message
 let require = function Ok v -> v | Error e -> Alcotest.fail e
 let ok value = require (Result.map_error S.describe value)
 let check message value = Alcotest.(check bool) message true value
@@ -17,8 +19,8 @@ let envelope ~uid ~network ~event =
   let receiver = "200" in
   let route,continuation_channel,surface,conversation_id = match network with
     | `Slack ->
-      let team_id = Some workspace and thread_ts = Some "1.0" in
-      D.Slack {root="1.0";sender_team=team_id;app=Shared},
+      let team_id = Some workspace and thread_ts = Some event in
+      D.Slack {root=event;sender_team=team_id;app=Shared},
       require (C.slack ~team_id ~channel_id:channel ~thread_ts ~user_id:speaker ~sender_team_id:team_id),
       Surface_ref.Slack {team_id;channel_id=channel;channel_name=None;thread_ts},
       Keeper_fork_channel.slack_conversation_id ~channel_id:channel
@@ -35,8 +37,8 @@ let envelope ~uid ~network ~event =
     ~continuation_channel ~surface ~channel:(D.network address) ~channel_user_id:speaker
     ~channel_user_name:"Host" ~channel_workspace_id:workspace ~conversation_id:(Some conversation_id)
     ~external_message_id:(Some event) ~workspace_id:(Some workspace)
-    ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Needs_append |> require in
-  let make source = Keeper_fork_channel.make ~keeper ~address ~uid ~source ~message:"question" in
+    ~extra_mentions:mentions ~sender_keeper:None ~user_row_origin:Needs_append |> require in
+  let make source = Keeper_fork_channel.make ~keeper ~address ~uid ~source ~message in
   let d = require (make source) in
   (match source with
    | `Assoc ((field :: _) as fields) ->
@@ -47,11 +49,56 @@ let envelope ~uid ~network ~event =
     (Result.is_error (Keeper_fork_channel.validate ~keeper ~message:"changed" d));
   let owner_mismatch = D.make address ~uid:d.uid ~digest:"other" ~source:d.source |> require in
   check "no borrowed operation digest"
-    (Result.is_error (Keeper_fork_channel.validate ~keeper ~message:"question" owner_mismatch));
+    (Result.is_error (Keeper_fork_channel.validate ~keeper ~message owner_mismatch));
   let input : F.input =
     {keeper;trace;parent=D.audience d;route="test";persona="private instructions";
-     task=None;basis=None;subject="reply";context="question";source=Dialogue d} in
+     task=None;basis=None;subject="reply";context=message;source=Dialogue d} in
   input,d,surface,conversation_id
+;;
+
+(* All experiments here are against the first pair, in a disposable
+   transcript. Replace the file to exercise recovery from a fresh inode. *)
+let check_recovery ~base_path ~replay =
+  let file = Chat.chat_path ~base_dir:base_path ~keeper_name:keeper in
+  let read () = In_channel.with_open_bin file In_channel.input_lines in
+  let write rows =
+    let temp = file ^ ".recovered" in
+    Out_channel.with_open_bin temp (fun out ->
+      List.iter (fun raw -> output_string out raw; output_char out '\n') rows);
+    Unix.rename temp file in
+  let edit field line =
+    let fields = Yojson.Safe.from_string line |> Yojson.Safe.Util.to_assoc in
+    Yojson.Safe.to_string (`Assoc ((field,`String "changed")::List.remove_assoc field fields)) in
+  match read () with
+  | [question;answer] ->
+    List.iter (fun rows ->
+      write rows;
+      check "conflicting receipt cannot acknowledge or add rows"
+        (Result.is_error (replay ()) && read () = rows))
+      [[edit "content" question];[answer];[question;edit "content" answer];
+       [edit "conversation_id" question;answer]];
+    write [question];
+    ignore (require (replay ()));
+    check "append only the missing terminal" (List.length (read ())=2);
+    ignore (require (replay ()))
+  | _ -> Alcotest.fail "expected the first transcript pair"
+;;
+
+let check_librarian base_path =
+  let module Content = Librarian_unit_content in
+  let module Unread = Librarian_unread in
+  let stores : Content.stores = {base_path;keeper_name=keeper;session_dir=(fun ~session:_ -> base_path)} in
+  let chat_bytes = (Unix.stat (Chat.chat_path ~base_dir:base_path ~keeper_name:keeper)).st_size in
+  let through : Keeper_turn_log.mark =
+    { trace;session=trace;closed_messages=0;history_bytes=0;internal_bytes=0;chat_bytes;external_rows=0 } in
+  let range until : Librarian_unit.range = {from=0;until} in
+  let segment : Unread.segment = {record=Official_files {history=range 0;internal=range 0};
+                                 chat=range chat_bytes;external_rows=range 0} in
+  let span : Unread.span = {line=1;past_line=2;at=5.;from={through with chat_bytes=0};through;next=through;
+                            source=Announced_reset {cause=Cleared;segment};resume=None} in
+  match Content.read stores span ~take:Rest_of_unit with
+  | Ok {unit={kind=Reset {items=[];_};missing=[];_};ends=Whole} -> ()
+  | _ -> Alcotest.fail "channel transcript became general long-term context"
 ;;
 
 let exercise env sw base_path =
@@ -75,16 +122,20 @@ let exercise env sw base_path =
   let database () = ok (S.open_store ~directory) in
   let db = database () in
   let rows () = Chat.load_all_result ~base_dir:base_path ~keeper_name:keeper |> Result.get_ok in
-  let send ~network ~event ~confirmed =
+  let send ~network ~event outcome =
+    let confirmed = outcome = `Confirmed in
     let input,d,surface,conversation_id = envelope ~uid ~network ~event in
     ignore (ok (S.submit db ~now:1. input));
     let current = ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
     let answer = if confirmed then "confirmed answer" else "private unsent" in
     let draft : F.draft = {text=answer;runtime="test";input_tokens=None;output_tokens=None} in
-    let intent = ok (S.change db ~now:3. current (Begin_effect (draft, Authorized))) in
-    let result = if confirmed then S.Applied (require (D.receipt d ~answer ~posted:"202"))
-      else S.Outcome_unknown "private details" in
-    let ready = ok (S.change db ~now:4. intent result) in
+    let begin_send () = ok (S.change db ~now:3. current (Begin_effect (draft, Authorized))) in
+    let finish r action = ok (S.change db ~now:4. r action) in
+    let ready = match outcome with
+      | `Confirmed -> finish (begin_send ()) (S.Applied (require (D.receipt d ~answer ~posted:"202")))
+      | `Unknown -> finish (begin_send ()) (S.Outcome_unknown "private details")
+      | `Failed -> finish current (S.Refused "private details")
+      | `Cancelled -> finish (ok (S.request_cancel db ~now:3. current)) S.Worker_stopped in
     let receipt = Option.get (S.receipt ready) in
     let deliver = Keeper_fork_service.deliver ~base_path in
     check "a wrong receipt writes nothing" (Result.is_error (deliver ready ~receipt:"wrong"));
@@ -94,11 +145,12 @@ let exercise env sw base_path =
     let replay = Option.get (ok (S.get recovered ~keeper ~id:ready.id)) in
     ignore (require (deliver replay ~receipt));
     check "recovery between transcript commit and acknowledgement" (rows ()=prior);
+    if confirmed then check_recovery ~base_path ~replay:(fun () -> deliver replay ~receipt);
     ignore (ok (S.accept_receipt recovered ~now:5. replay receipt));
     let matching = List.filter (fun (m:Chat.chat_message) -> m.surface=Some surface) prior in
     match matching with
     | [question;response] ->
-      check "question identity" (question.role=User && question.content="question" &&
+      check "question identity" (question.role=User && question.content=message &&
         question.external_message_id=Some event && question.workspace_id=Some "123"
         && Option.exists (fun (s:Chat.speaker) -> s.speaker_authority=External &&
           s.speaker_id=Some "789") question.speaker);
@@ -107,13 +159,29 @@ let exercise env sw base_path =
       check "only confirmed answers become assistant text"
         (if confirmed then response.role=Assistant && response.content=answer
          else response.role=Request_failure && response.content<>answer);
+      let module Scope = Keeper_world_observation_message_scope in
+      check "no parent wake even after a prefix write"
+        (question.mentions=[] && question.disposition=Fork_exchange && response.disposition=Fork_exchange &&
+         Scope.pending_messages_of_messages ~targets:[keeper] [question]=[] &&
+         Scope.pending_messages_of_messages ~targets:[keeper] prior=[]);
+      check "does not supply general short-term context"
+        (Scope.recent_direct_conversation_of_messages prior=[]);
+      check "not quoted as passive Discord chatter"
+        (Keeper_passive_context.select ~succeeded:(fun _ -> assert false)
+          ~conversation_id ~trigger_message_id:"999" prior = Ok None);
+      let control = {question with disposition=Conversation;delivery_provenance=None;mentions} in
+      check "normal mentions of the same words still reach the parent"
+        (Scope.pending_messages_of_messages ~targets:[keeper] [control] <> []);
       let a = Option.get question.delivery_provenance and b = Option.get response.delivery_provenance in
       check "one pair of durable slots"
         (a.delivery_key=b.delivery_key && a.transcript_slot=Accepted_user && b.transcript_slot=Terminal_result)
     | _ -> Alcotest.fail "missing or repeated transcript pair" in
-  send ~network:`Slack ~event:"1.0" ~confirmed:true;
-  send ~network:`Discord ~event:"112" ~confirmed:false;
-  check "neither dialogue opened a parent input"
+  send ~network:`Slack ~event:"1.0" `Confirmed;
+  send ~network:`Slack ~event:"2.0" `Cancelled;
+  send ~network:`Slack ~event:"3.0" `Failed;
+  send ~network:`Discord ~event:"112" `Unknown;
+  check_librarian base_path;
+  check "no dialogue opened a parent input"
     (Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name:keeper
      |> require |> Keeper_event_queue_state.intake_ordered_selections = [])
 ;;
@@ -126,5 +194,5 @@ let test () =
 
 let () =
   Alcotest.run "channel handoff"
-    ["delivery",[Alcotest.test_case "confirmed and unknown effects" `Quick test]]
+    ["delivery",[Alcotest.test_case "settlement, partial replay and parent isolation" `Quick test]]
 ;;

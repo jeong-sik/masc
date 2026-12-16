@@ -151,7 +151,11 @@ let validate_autonomous_candidates index ~delivery_key lines =
     | _ :: _ -> Error "autonomous input binding cannot be appended under another owner"
 ;;
 
-let append_lines_once_with_added_slots ?(reject_partial_after_result = false) path ~delivery_key
+type batch_step =
+  | Committed of append_once_result * Keeper_chat_delivery_identity.transcript_slot list
+  | Check_existing of (Keeper_chat_delivery_identity.transcript_slot * string) list
+
+let append_batch ~reuse ~reject_partial_after_result path ~delivery_key
       ~result_slot lines =
   match validate_append_once_lines lines with
   | Error detail -> Error detail
@@ -198,6 +202,9 @@ let append_lines_once_with_added_slots ?(reject_partial_after_result = false) pa
                else None)
             rows
         in
+        let observed () =
+          List.filter_map (fun (slot,id,present) -> if present then Some (slot,id) else None)
+            (List.rev rows) in
         (match result_row with
          | None -> None, Error "idempotent chat append is missing its result slot"
          | Some (row_id, result_was_present)
@@ -205,6 +212,7 @@ let append_lines_once_with_added_slots ?(reject_partial_after_result = false) pa
            None,
            Error
              "assistant transcript already exists without its tool-call payload"
+         | Some _ when not (reuse observed) -> None, Ok (Check_existing (observed ()))
          | Some (row_id, _) ->
            let result =
              if additions = []
@@ -217,7 +225,7 @@ let append_lines_once_with_added_slots ?(reject_partial_after_result = false) pa
              |> String.concat ""
            in
            (if additions = [] then None else Some payload),
-           Ok (result, List.map (fun candidate -> candidate.transcript_slot) additions)))
+           Ok (Committed (result, List.map (fun candidate -> candidate.transcript_slot) additions))))
      with
      | Private_file_succeeded result -> result
      | Private_file_succeeded_with_cleanup_failure
@@ -235,6 +243,35 @@ let append_lines_once_with_added_slots ?(reject_partial_after_result = false) pa
             "%s; descriptor settlement failed: %s"
             (Fs_compat.durable_append_error_to_string error)
             (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)))
+;;
+
+let append_lines_once_with_added_slots ?(reject_partial_after_result = false) path ~delivery_key
+      ~result_slot lines =
+  match append_batch ~reuse:(fun _ -> true) ~reject_partial_after_result path ~delivery_key ~result_slot lines with
+  | Ok (Committed (result,added)) -> Ok (result,added)
+  | Ok (Check_existing _) -> Error "unexpected transcript verification"
+  | Error _ as error -> error
+;;
+
+let append_verified_once path ~delivery_key ~result_slot ~verify lines =
+  let open Result.Syntax in
+  let attempt approved =
+    let reuse observed =
+      List.equal (fun (slot,id) (known,other) ->
+        Keeper_chat_delivery_identity.transcript_slot_equal slot known && String.equal id other)
+        approved (observed ()) in
+    append_batch ~reuse ~reject_partial_after_result:true path ~delivery_key ~result_slot lines in
+  let* first = attempt [] in
+  match first with
+  | Committed (result,_) -> Ok result
+  | Check_existing rows ->
+    (* Never load the transcript recursively from within its write lock.
+       The second write rechecks every slot and row id under that lock. *)
+    let* () = verify rows in
+    let* second = attempt rows in
+    (match second with
+     | Committed (result,_) -> Ok result
+     | Check_existing _ -> Error "transcript slots changed during replay")
 ;;
 
 let append_lines_once ?reject_partial_after_result path ~delivery_key ~result_slot lines =

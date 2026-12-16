@@ -29,12 +29,12 @@ let fields raw =
   | _ | exception Yojson.Json_error _ -> None
 ;;
 
-let verify ~base_dir ~keeper_name ~still_current ~delivery_key lines existing =
+let verify ~path ~redaction ~delivery_key lines existing bytes =
   let module Captured = Keeper_chat_store_transcript_rows in
   let select (m:Chat.chat_message) =
     Option.exists (fun (p:Key.delivery_provenance) ->
       Key.delivery_key_equal delivery_key p.delivery_key) m.delivery_provenance in
-  let* rows = Keeper_chat_store_transcript_load.load_captured_result ~base_dir ~keeper_name ~select
+  let* rows = Captured.parse_transcript_captures_result ~path ~redaction ~select bytes
     |> Result.map_error (fun _ -> "cannot verify original channel exchange") in
   let matches (slot,id) (row:Captured.captured_row) =
     let candidate = List.find_opt (fun (line:Lines.append_once_line) ->
@@ -46,10 +46,10 @@ let verify ~base_dir ~keeper_name ~still_current ~delivery_key lines existing =
       | _ -> false) candidate in
   if List.compare_lengths existing rows <> 0 || not (List.for_all2 matches existing rows)
   then Error "channel exchange conflicts with its receipt"
-  else if still_current () then Ok () else Error "Keeper changed during transcript verification"
+  else Ok ()
 ;;
 
-let commit ~base_dir ~keeper_name ~still_current ~receipt
+let commit ~before_replay ~base_dir ~keeper_name ~still_current ~receipt
     (s:Keeper_chat_operation_payload.decoded_source) ~message ~response =
   (* The settlement receipt binds both slots to the exact immutable input,
      answer and external proof. Append missing lines in one durable batch. *)
@@ -79,13 +79,17 @@ let commit ~base_dir ~keeper_name ~still_current ~receipt
   if not (still_current ()) then Error "Keeper changed before transcript handoff"
   else
     let lines = [user;result] in
-    let verify = verify ~base_dir ~keeper_name ~still_current ~delivery_key lines in
-    let* _ = Lines.append_verified_once (Paths.chat_path ~base_dir ~keeper_name)
-        ~delivery_key ~result_slot:Terminal_result ~verify lines |> Lines.announce_if_appended ~base_dir ~keeper_name ~route in
+    let path = Paths.chat_path ~base_dir ~keeper_name in
+    let verify rows =
+      before_replay ();
+      verify ~path ~redaction ~delivery_key lines rows in
+    let* _ = Lines.append_verified_once path ~delivery_key ~result_slot:Terminal_result
+        ~current:still_current ~verify lines
+      |> Lines.announce_if_appended ~base_dir ~keeper_name ~route in
     Ok receipt
 ;;
 
-let deliver ~base_path (row:Store.row) ~receipt =
+let deliver ~before_replay ~base_path (row:Store.row) ~receipt =
   let keeper = row.input.keeper and message = row.input.context in
   match row.input.source,Store.receipt row,Keeper_fork_laws.settled row.phase with
   | Dialogue d, Some original, Some outcome when String.equal receipt original ->
@@ -99,11 +103,18 @@ let deliver ~base_path (row:Store.row) ~receipt =
               && Option.exists (fun uid -> String.equal d.uid (Keeper_id.Uid.to_string uid))
                    owner.meta.keeper_id)
       then Error "transcript belongs to a different Keeper"
-      else commit ~base_dir:base_path ~keeper_name:keeper ~still_current ~receipt
+      else commit ~before_replay ~base_dir:base_path ~keeper_name:keeper ~still_current ~receipt
           source ~message ~response in
     (match Keeper_shutdown_intake_fence.run_durable_intake_if_open ~base_path ~keeper_name:keeper write with
      | Intake_committed result -> result
      | Intake_shutdown_reserved op -> Error (Keeper_registry_event_queue.shutdown_reserved_detail op))
   | (Dialogue _ | Thought _ | Panel _ | Panel_delivery _),_,_ ->
     Error "channel transcript does not have an exact settlement"
+;;
+
+module For_testing = struct
+  let deliver = deliver
+end
+
+let deliver = deliver ~before_replay:ignore
 ;;

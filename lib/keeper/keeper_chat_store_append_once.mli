@@ -46,11 +46,13 @@ val append_verified_once :
   string ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   result_slot:Keeper_chat_delivery_identity.transcript_slot ->
-  verify:((Keeper_chat_delivery_identity.transcript_slot * string) list -> (unit, string) result) ->
+  current:(unit -> bool) ->
+  verify:((Keeper_chat_delivery_identity.transcript_slot * string) list -> string -> (unit, string) result) ->
   append_once_line list ->
   (append_once_result, string) result
 (** Commit with a complete new set of slots, or verify the content of
-    any existing rows before reusing them or appending the rest. *)
+    any existing rows before reusing them or appending the rest. The
+    verifier of the complete rows and [current] run under the write lock. *)
 
 val append_lines_once :
   ?reject_partial_after_result:bool ->

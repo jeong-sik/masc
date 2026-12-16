@@ -39,6 +39,7 @@
     reasons above or the transcript is purged. *)
 
 val update_indexed_transcript :
+  ?verify_rows:(string -> (unit, string) result) ->
   string ->
   ((Keeper_chat_store_provenance_index.provenance_index, string) result ->
    string option * 'a) ->
@@ -49,6 +50,11 @@ val update_indexed_transcript :
     bytes: [Error] when a row cannot be read, with the line it is on, or when
     the index file cannot be opened or written. The rows [decide] appends
     are read by the next update.
+
+    [verify_rows] requests a read from the first byte for replay. It
+    receives the complete rows on the same descriptor and under the same
+    write lock as [decide]. A failed verification gives [decide] an error.
+    The callback must not yield, reopen the file or take another lock.
 
     Updates of one path take turns in this process, as do its purges. Updates
     of other processes take turns with them through the transcript's file

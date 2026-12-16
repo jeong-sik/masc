@@ -85,7 +85,7 @@ type checked =
   ; prefix : hashed_prefix
   }
 
-let update_indexed_transcript path decide =
+let update_indexed_transcript ?verify_rows path decide =
   let entry = entry_of path in
   (* A fiber already cancelled when it asks does nothing, as the Fs update
      alone would not start. The durable lock does not look. *)
@@ -126,6 +126,9 @@ let update_indexed_transcript path decide =
       | Ok { Sidecar.sidecar = opened; remade } ->
         sidecar := Ok opened;
         Option.iter (fun reason -> note ("made again empty: " ^ reason)) remade;
+        (* A replay needs the complete original rows from this exact
+           locked file. No earlier index prefix stands in for their bytes. *)
+        if Option.is_some verify_rows then None else
         (match Sidecar.read_end opened with
          | Error detail ->
            note ("read again from the first row: " ^ detail);
@@ -203,7 +206,13 @@ let update_indexed_transcript path decide =
              (fun file ->
                 Fun.protect ~finally:close (fun () ->
                   match !sidecar with
-                  | Ok sidecar -> answer file sidecar
+                  | Ok sidecar ->
+                    (match verify_rows with
+                     | None -> answer file sidecar
+                     | Some verify ->
+                       (match verify file.Fs_compat.rows with
+                        | Error detail -> decide (Error detail)
+                        | Ok () -> answer file sidecar))
                   | Error detail ->
                     decide (Error ("keeper chat index unavailable: " ^ detail)))))
     in

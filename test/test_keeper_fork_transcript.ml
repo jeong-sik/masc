@@ -58,7 +58,7 @@ let envelope ~uid ~network ~event =
 
 (* All experiments here are against the first pair, in a disposable
    transcript. Replace the file to exercise recovery from a fresh inode. *)
-let check_recovery ~base_path ~replay =
+let check_recovery ~base_path ~replay ~replace_during_replay =
   let file = Chat.chat_path ~base_dir:base_path ~keeper_name:keeper in
   let read () = In_channel.with_open_bin file In_channel.input_lines in
   let write rows =
@@ -77,6 +77,13 @@ let check_recovery ~base_path ~replay =
         (Result.is_error (replay ()) && read () = rows))
       [[edit "content" question];[answer];[question;edit "content" answer];
        [edit "conversation_id" question;answer]];
+    List.iter (fun (original,changed) ->
+      write original;
+      let before_replay () = write changed in
+      check "same row id in a replacement file does not authorize a replay"
+        (Result.is_error (replace_during_replay ~before_replay) && read () = changed))
+      [ [question], [edit "content" question]
+      ; [question;answer], [question;edit "content" answer] ];
     write [question];
     ignore (require (replay ()));
     check "append only the missing terminal" (List.length (read ())=2);
@@ -145,7 +152,9 @@ let exercise env sw base_path =
     let replay = Option.get (ok (S.get recovered ~keeper ~id:ready.id)) in
     ignore (require (deliver replay ~receipt));
     check "recovery between transcript commit and acknowledgement" (rows ()=prior);
-    if confirmed then check_recovery ~base_path ~replay:(fun () -> deliver replay ~receipt);
+    if confirmed then check_recovery ~base_path ~replay:(fun () -> deliver replay ~receipt)
+        ~replace_during_replay:(fun ~before_replay ->
+          Keeper_fork_transcript.For_testing.deliver ~base_path ~before_replay replay ~receipt);
     ignore (ok (S.accept_receipt recovered ~now:5. replay receipt));
     let matching = List.filter (fun (m:Chat.chat_message) -> m.surface=Some surface) prior in
     match matching with

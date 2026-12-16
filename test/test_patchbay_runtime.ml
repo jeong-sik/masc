@@ -2965,6 +2965,13 @@ let test_joint_capacity kind two_files () =
   let idle = "group_has_idle:builders" in
   let cables, receivers = match kind with
     | `Dispatch -> [fire one idle], ["rev-a"]
+    | `Nested ->
+        [fire one ("not(all(not(" ^ idle ^ "),true))")], ["rev-a"]
+    | `Alternative ->
+        (* Either group can open the gate. Only the receiving group
+           works when there is just one unread declaration. *)
+        [fire one "not(all(not(group_has_idle:builders),not(group_has_idle:reviewers)))"],
+        ["builder-a"]
     | `Quorum -> [fire "group:reviewers.in.quorum:2" idle], ["rev-a";"rev-b"]
     | `Reuse -> [fire "group:builders.in.dispatch_one" ("all(" ^ idle ^ "," ^ idle ^ ")")],
                 ["builder-a"]
@@ -2984,7 +2991,7 @@ let test_joint_capacity kind two_files () =
   let pending () = Option.is_some (Patchbay_task_input.head
       (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
   let count name = List.length (queued_events ~config name) in
-  let expected = kind = `Reuse || (kind <> `Conflict && two_files) in
+  let expected = kind = `Reuse || kind = `Alternative || (kind <> `Conflict && two_files) in
   Fun.protect ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ()) (fun () ->
     List.iter (register_running ~config) ["builder-a";"rev-a"];
     with_installed_runtime ~config (fun () ->
@@ -2993,7 +3000,7 @@ let test_joint_capacity kind two_files () =
     Alcotest.(check int) "other cable delivered" 1 (count "gamma");
     List.iter (fun name -> Alcotest.(check int) "no premature delivery" 0 (count name)) receivers;
     Alcotest.(check bool) "only jointly satisfiable seats wait" expected (pending ());
-    declare "builder-a" "builders";
+    declare "builder-a" (if kind = `Alternative then "reviewers" else "builders");
     if two_files then declare "rev-a" "reviewers";
     with_installed_runtime ~config (fun () ->
       Patchbay_runtime.recover_sources ~config;
@@ -3352,6 +3359,12 @@ let () =
             `Quick (test_joint_capacity `Conflict true)
         ; Alcotest.test_case "same group idle and receiving seat with one unread file"
             `Quick (test_joint_capacity `Reuse false)
+        ; Alcotest.test_case "an equivalent nested idle test cannot double count"
+            `Quick (test_joint_capacity `Nested false)
+        ; Alcotest.test_case "two files can satisfy the nested test"
+            `Quick (test_joint_capacity `Nested true)
+        ; Alcotest.test_case "a feasible alternative keeps the original event"
+            `Quick (test_joint_capacity `Alternative false)
         ; Alcotest.test_case "a file with two names can only recover one seat"
             `Quick test_one_file_one_seat
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"

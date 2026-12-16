@@ -3,6 +3,8 @@ val negb : bool -> bool
 
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
+val eqb : bool -> bool -> bool
+
 module Nat :
  sig
  end
@@ -265,6 +267,7 @@ module Joint :
  sig
   type 'g test =
   | Other
+  | Fixed of bool
   | Idle of 'g
   | Invert of 'g test
   | Both of 'g test * 'g test
@@ -287,6 +290,17 @@ module Joint :
   val fits :
     ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> int -> 'a1 option
     -> int -> bool
+
+  val explore :
+    ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool -> 'a1
+    claims -> ('a1 claims -> bool) -> bool
+
+  val permits :
+    ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool
+
+  val essential :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> 'a1 -> 'a2 list ->
+    'a2 option
 
   val deficit : ('a1 -> bool) -> int -> int -> 'a1 list -> int
  end

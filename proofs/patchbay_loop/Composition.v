@@ -524,29 +524,45 @@ Qed.
     silently drop this source. The other checks (filter, owner and
     eligible recipient capacity) are taken as successful here. *)
 Theorem keep_assignment {G K B : Type} (same : G -> G -> bool)
-    (assign : K -> G) names needs part holds target seats
-    known condition read (why : B) rule stop pre post :
+    (assign : K -> G) names needs part (holds : G -> bool) target seats
+    (accept : option K -> bool) known condition read (why : B) rule stop pre post :
   (forall a b, same a b = true <-> a = b) ->
   J.allows holds part true ->
-  let d := J.require same part true J.empty in
-  (forall g, In g (J.yes d) -> needs g = true ->
+  (forall g, holds g = true -> needs g = true ->
      exists k, In k names /\ assign k = g) ->
   seats <= length (filter (fun k => negb (J.separate same target (assign k))) names) ->
+  accept None = true ->
+  (forall g k, target = Some g -> In k names -> assign k = g -> accept (Some k) = true) ->
   condition <> C.Filtered -> read tt <> C.Gate_shuts ->
   (known = false \/ condition = C.Needs_links \/ read tt = C.Gate_unread) ->
   let origin := group_origin H.SK_Tasks H.FK_Task_submitted true known true in
+  let check := fun d =>
+    J.fits same needs d (length names) target seats &&
+    match target with
+    | Some gid => accept (J.essential same needs d gid names)
+    | None => true
+    end in
   let pending := C.restrict (C.route origin condition read)
-    (fun _ => J.fits same needs d (length names) target seats) in
+    (fun _ => J.permits same check part) in
   P.run rule stop (pre ++ report why pending ++ post) <> P.Advance.
 Proof.
-  intros Exact Allowed d Members Count Filter Open Gap. cbv zeta.
+  intros Exact Allowed Members Count Free Owner Filter Open Gap. cbv zeta.
   rewrite C.keep_possible.
   - apply retained; try assumption.
     + destruct known; discriminate.
     + destruct Gap as [->|Other]; [left; reflexivity|right; exact Other].
-  - eapply (J.assignment_fits same Exact assign names needs d target seats holds);
-      try assumption.
-    + apply J.demand_unique; [exact Exact|constructor].
-    + eapply J.demand_sound; [exact Allowed|]. split; simpl; tauto.
+  - eapply (J.permits_keeps same Exact _ holds); [|exact Allowed].
+    intros d [Unique Consistent].
+    assert (Has : forall g, In g (J.yes d) -> needs g = true ->
+                    exists k, In k names /\ assign k = g).
+    { intros g Required. apply Members. apply (proj1 Consistent g Required). }
+    apply andb_true_iff. split.
+    + eapply (J.assignment_fits same Exact assign names needs d target seats holds); auto.
+    + destruct target as [gid|]; [|reflexivity].
+      destruct (J.essential same needs d gid names) as [k|] eqn:Forced; [|exact Free].
+      apply (Owner gid k eq_refl).
+      * unfold J.essential in Forced. destruct names as [|v [|next rest]]; try discriminate.
+        destruct (needs gid && L.mem G same gid (J.yes d)); inversion Forced. left. reflexivity.
+      * exact (J.forced_member same Exact assign names needs d gid k Has Forced).
 Qed.
 End Listening.

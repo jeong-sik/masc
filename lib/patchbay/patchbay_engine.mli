@@ -288,9 +288,12 @@ val step_trigger :
     patch without looking up any delivery receipts. Required idle
     groups on that path and missing receiving seats draw from the same
     set of declarations. One file can meet both needs in its own group.
-    A negated conjunction may leave several alternatives undecided.
-    A cable into a
-    Gate's [in.trigger] delivers nothing itself. When [eval_gate] opens the
+    A negated conjunction allows separate alternatives. When the
+    designated owner is the only possible idle member, that alternative
+    must respect its access restriction. [eval_gate] can be asked again
+    about individual conditions and must give stable answers in a pass.
+    A cable into a Gate's [in.trigger] delivers nothing itself.
+    When [eval_gate] opens the
     Gate the cable answers [Passed_on], and the same event goes on through
     the cables that leave the Gate's [out.fire] in the same patch, each with
     its own filter and gate; a Gate that is shut or unread answers as a

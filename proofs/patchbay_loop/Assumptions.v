@@ -97,3 +97,7 @@ Print Assumptions Joint.deficit_iff.
 Print Assumptions Composition.Listening.idle_seat.
 Print Assumptions Composition.Listening.impossible_gate.
 Print Assumptions Composition.Listening.keep_assignment.
+Print Assumptions Joint.extends.
+Print Assumptions Joint.explore_keeps.
+Print Assumptions Joint.permits_keeps.
+Print Assumptions Joint.forced_member.

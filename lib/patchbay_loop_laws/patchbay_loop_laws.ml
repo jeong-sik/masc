@@ -14,6 +14,11 @@ let app x =
     | a :: l1 -> a :: (app0 l1 m)
   in app0 x
 
+(** val eqb : bool -> bool -> bool **)
+
+let eqb b1 b2 =
+  if b1 then if b2 then true else false else if b2 then false else true
+
 module Nat =
  struct
  end
@@ -341,21 +346,21 @@ let continues w h same_action s exclude_actor receiver_is_actor =
 
 (** val mem : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
 
-let mem eqb =
+let mem eqb0 =
   let rec mem0 x = function
   | [] -> false
-  | y :: l' -> if eqb x y then true else mem0 x l'
+  | y :: l' -> if eqb0 x y then true else mem0 x l'
   in mem0
 
 (** val add_new :
     ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list **)
 
-let add_new eqb =
+let add_new eqb0 =
   let rec add_new0 xs seen =
     match xs with
     | [] -> ([], seen)
     | x :: xs' ->
-      if mem eqb x seen
+      if mem eqb0 x seen
       then add_new0 xs' seen
       else let (fresh, seen') = add_new0 xs' (x :: seen) in
            ((x :: fresh), seen')
@@ -365,12 +370,12 @@ let add_new eqb =
     ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 list -> 'a1
     list -> 'a1 list **)
 
-let closure eqb succ =
+let closure eqb0 succ =
   let rec closure0 fuel frontier seen =
     match fuel with
     | [] -> seen
     | _ :: fuel' ->
-      let (l, seen') = add_new eqb (flat_map succ frontier) seen in
+      let (l, seen') = add_new eqb0 (flat_map succ frontier) seen in
       (match l with
        | [] -> seen
        | x :: fresh -> closure0 fuel' (x :: fresh) seen')
@@ -379,14 +384,14 @@ let closure eqb succ =
 (** val reached_from :
     ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 -> 'a1 list **)
 
-let reached_from eqb succ nodes start =
-  closure eqb succ nodes (start :: []) (start :: [])
+let reached_from eqb0 succ nodes start =
+  closure eqb0 succ nodes (start :: []) (start :: [])
 
 (** val hold :
     ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> (unit -> 'a1 list) -> bool **)
 
-let hold eqb edge turn walk =
-  if edge then mem eqb turn (walk ()) else false
+let hold eqb0 edge turn walk =
+  if edge then mem eqb0 turn (walk ()) else false
 
 module Recipients =
  struct
@@ -772,6 +777,7 @@ module Joint =
  struct
   type 'g test =
   | Other
+  | Fixed of bool
   | Idle of 'g
   | Invert of 'g test
   | Both of 'g test * 'g test
@@ -805,6 +811,7 @@ module Joint =
     let rec require0 t truth prior =
       match t with
       | Other -> prior
+      | Fixed _ -> prior
       | Idle g ->
         if truth
         then { yes = (add same g prior.yes); no = prior.no }
@@ -833,6 +840,49 @@ module Joint =
       ((<=) missing
         ((fun a b -> if a <= b then 0 else a - b) slots
           (Stdlib.List.length (filter (separate same target0) groups))))
+
+  (** val explore :
+      ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool -> 'a1
+      claims -> ('a1 claims -> bool) -> bool **)
+
+  let explore same accepts =
+    let rec explore0 part truth d finish =
+      match part with
+      | Other -> finish d
+      | Fixed b -> if eqb b truth then finish d else false
+      | Idle g ->
+        if mem same g (if truth then d.yes else d.no)
+        then finish d
+        else let next = require same (Idle g) truth d in
+             if accepts next then finish next else false
+      | Invert t -> explore0 t (negb truth) d finish
+      | Both (a, b) ->
+        if truth
+        then explore0 a true d (fun more -> explore0 b true more finish)
+        else if explore0 a false d finish
+             then true
+             else explore0 a true d (fun more -> explore0 b false more finish)
+    in explore0
+
+  (** val permits :
+      ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool **)
+
+  let permits same accepts part =
+    let initial = require same part true empty in
+    if accepts initial
+    then explore same accepts part true initial (fun _ -> true)
+    else false
+
+  (** val essential :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> 'a1 -> 'a2 list
+      -> 'a2 option **)
+
+  let essential same needs d gid = function
+  | [] -> None
+  | k :: l ->
+    (match l with
+     | [] -> if (&&) (needs gid) (mem same gid d.yes) then Some k else None
+     | _ :: _ -> None)
 
   (** val deficit : ('a1 -> bool) -> int -> int -> 'a1 list -> int **)
 

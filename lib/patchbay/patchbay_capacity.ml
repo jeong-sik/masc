@@ -9,12 +9,13 @@ module Names = Set.Make (String)
 
 type t = {
   source : (FC.slug * string) option;
-  claims : FC.slug Joint.claims;
+  condition : FC.slug Joint.test option;
+  read : Signal.gate_condition -> Patchbay_loop_laws.Cable.gate;
   pool : Names.t Lazy.t;
   needs_file : FC.slug -> bool;
 }
 
-let start ~scan ~idle ~unread ~source =
+let start ~scan ~read ~unread ~source =
   let pool = lazy (
     let files = Names.of_list unread in
     match source with
@@ -29,46 +30,67 @@ let start ~scan ~idle ~unread ~source =
     | Some (group, _) when FC.equal_slug gid group -> false
     | None | Some _ ->
         match scan gid with
-        | Roles.Listed -> not (idle gid)
-        | Roles.Pending [] -> true
+        | Roles.Listed | Roles.Pending [] -> true
         | Roles.Pending (_ :: _) | Roles.Unlisted | Roles.Absent -> false
   in
-  { source; claims = Joint.empty; pool; needs_file }
+  { source; condition = None; read; pool; needs_file }
 
 let source t = t.source
 
-let rec test = function
-  | Signal.Gate_group_has_idle gid -> Joint.Idle gid
-  | Signal.Gate_not part -> Joint.Invert (test part)
+(* Only uncertain idle tests require files. A known reading of a
+   different predicate still matters under a negated conjunction. *)
+let observed read atom unknown =
+  match read atom with
+  | Patchbay_loop_laws.Cable.Gate_opens -> Joint.Fixed true
+  | Gate_shuts -> Joint.Fixed false
+  | Gate_unread -> unknown
+
+let rec test read = function
+  | Signal.Gate_const value -> Joint.Fixed value
+  | Signal.Gate_not part -> Joint.Invert (test read part)
+  | Signal.Gate_all [] -> Joint.Fixed true
   | Signal.Gate_all (first :: rest) ->
-      List.fold_left (fun right left -> Joint.Both (test left, right))
-        (test first) rest
-  | Signal.Gate_all [] | Signal.Gate_const _ | Signal.Gate_goal_phase_is _
-  | Signal.Gate_approval_clear -> Joint.Other
+      List.fold_left (fun right left -> Joint.Both (test read left, right))
+        (test read first) rest
+  | Signal.Gate_group_has_idle gid as atom -> observed read atom (Joint.Idle gid)
+  | (Signal.Gate_goal_phase_is _ | Signal.Gate_approval_clear) as atom ->
+      observed read atom Joint.Other
 
 let require t gate =
-  {t with claims = Joint.require FC.equal_slug (test gate) true t.claims}
-
-let fits t files target missing =
-  Joint.fits FC.equal_slug t.needs_file t.claims (Names.cardinal files) target missing
+  let next = test t.read gate in
+  let condition = match t.condition with
+    | None -> next
+    | Some prior -> Joint.Both (next, prior) in
+  {t with condition = Some condition}
 
 let direct t =
-  match t.claims.yes with
-  | [] -> true
-  | _ :: _ -> fits t (Lazy.force t.pool) None 0
+  match t.condition with
+  | None -> true
+  | Some condition ->
+      let size = lazy (Names.cardinal (Lazy.force t.pool)) in
+      Joint.permits FC.equal_slug (fun claims ->
+        Joint.fits FC.equal_slug t.needs_file claims (Lazy.force size) None 0)
+        condition
 
-let group t ~scan ~gid ~required ~eligible ~possible =
+let group ?(accept = fun _ -> true) t ~scan ~gid ~required ~eligible ~possible =
   let reserved = Roles.reserve FC.equal_slug gid t.source in
   let enough () = Roles.capacity String.equal reserved required eligible possible in
   Roles.possible scan enough &&
-  match t.claims.yes, scan with
-  | [], _ -> true
-  | _ :: _, Roles.Unlisted -> direct t
-  | _ :: _, (Roles.Absent | Roles.Listed | Roles.Pending _) ->
+  match t.condition with
+  | None -> accept None
+  | Some condition ->
       let files = Lazy.force t.pool in
+      let names = Names.elements files in
+      let size = List.length names in
       (* A member with uncertain access but a fixed group, including the
          required sender, does not consume a second file from the pool. *)
       let flexible name = Names.mem name files in
       let usable = List.filter (Roles.free String.equal reserved) possible in
-      let missing = Joint.deficit flexible required eligible usable in
-      fits t files (Some gid) missing
+      let missing = match scan with
+        | Roles.Unlisted -> 0
+        | Roles.Absent | Roles.Listed | Roles.Pending _ ->
+            Joint.deficit flexible required eligible usable in
+      Joint.permits FC.equal_slug (fun claims ->
+        Joint.fits FC.equal_slug t.needs_file claims size (Some gid) missing
+        && accept (Joint.essential FC.equal_slug t.needs_file claims gid names))
+        condition

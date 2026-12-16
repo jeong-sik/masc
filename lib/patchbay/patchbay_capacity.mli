@@ -6,12 +6,13 @@ type t
 
 val start :
   scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
-  idle:(Patchbay_first_class.slug -> bool) ->
+  read:(Patchbay_signal.gate_condition -> Patchbay_loop_laws.Cable.gate) ->
   unread:string list ->
   source:(Patchbay_first_class.slug * string) option ->
   t
 (** [unread] contains file identities of unresolved declarations.
-    [source] is the membership required to have heard the event. *)
+    [source] is the membership required to have heard the event.
+    [read] uses the same source assumption and observations as routing. *)
 
 val source : t -> (Patchbay_first_class.slug * string) option
 
@@ -22,6 +23,7 @@ val direct : t -> bool
 (** Can the idle conditions still hold, without group receiver seats? *)
 
 val group :
+  ?accept:(string option -> bool) ->
   t ->
   scan:string Patchbay_loop_laws.Roles.roster ->
   gid:Patchbay_first_class.slug ->
@@ -30,4 +32,6 @@ val group :
   possible:string list ->
   bool
 (** [eligible] counts confirmed seats, disjoint from the [possible]
-    identities. An idle member can fill a seat in that same group. *)
+    identities. An idle member can fill a seat in that same group.
+    For each alternative, [accept] checks any sole mandatory idle
+    witness in this group against the owner rule. *)

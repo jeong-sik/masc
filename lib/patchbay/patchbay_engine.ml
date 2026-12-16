@@ -533,16 +533,15 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
                 | Mod_utility _ | Mod_walk _) -> None
   in
-  let owner_target patch (cable : Patchbay_signal.cable) env gid assumed candidates seat =
+  let owner_target ~forced patch (cable : Patchbay_signal.cable) env gid assumed candidates seat =
     let must_be_member name =
       not (cable.exclude_actor && actor = Some name) &&
-      (match candidates.scan with
-       | Roles.Pending confirmed when List.mem name confirmed -> true
-       | Roles.Pending _ | Listed | Absent | Unlisted ->
-           match assumed with
-           | Some (source, sender) ->
-               Patchbay_first_class.equal_slug source gid && String.equal sender name
-           | None -> false)
+      (forced = Some name ||
+       match candidates.scan, assumed with
+       | Roles.Pending confirmed, _ when List.mem name confirmed -> true
+       | (Roles.Pending _ | Listed | Absent | Unlisted), Some (source, sender) ->
+           Patchbay_first_class.equal_slug source gid && String.equal sender name
+       | (Roles.Pending _ | Listed | Absent | Unlisted), None -> false)
     in
     Roles.owner
       (Option.map String.trim (owner_of_subject ~subject_key:env.Patchbay_signal.subject_key))
@@ -554,23 +553,24 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
       seat
   in
   let capacity source =
-    let idle gid = List.exists (fun (_, status) -> status = Member_idle)
-        (find_roster rosters gid) in
-    Capacity.start ~scan:group_scan ~idle ~unread:unread_members ~source
+    Capacity.start ~scan:group_scan ~read:(eval_gate ~assuming:source)
+      ~unread:unread_members ~source
   in
   let ordinary = capacity None in
   let possible_group path patch (cable : Patchbay_signal.cable) env gid candidates =
-    (* Even an unbounded roster cannot replace a restricted owner who
-       must be present for this group output to be heard. *)
-    let enough required =
-      Capacity.group path ~scan:candidates.scan ~gid ~required
+    (* Never replace a restricted owner who is required to hear the
+       source or open a gate in this alternative. Another alternative
+       might still work, so check the owner inside the search. *)
+    let enough ?accept required =
+      Capacity.group ?accept path ~scan:candidates.scan ~gid ~required
         ~eligible:(List.length candidates.eligible) ~possible:candidates.possible
     in
     match cable.to_jack.port with
     | In_group_route_owner ->
-        let seat = enough 1 in
-        seat && Roles.viable owner_unread seat
-          (owner_target patch cable env gid (Capacity.source path) candidates seat)
+        enough 1 ~accept:(fun forced ->
+          let target = owner_target ~forced patch cable env gid
+              (Capacity.source path) candidates true in
+          Roles.viable owner_unread true target)
     | In_group_quorum required -> enough required
     | In_group_dispatch_one | In_group_broadcast -> enough 1
     | In_keeper_inbox | In_addon_refresh | In_addon_act _
@@ -740,7 +740,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             | Patchbay_first_class.In_group_route_owner -> (
                 let seat = Capacity.group ordinary ~scan ~gid ~required:1
                     ~eligible:(List.length eligible) ~possible in
-                match owner_target patch cable env gid None candidates seat with
+                match owner_target ~forced:None patch cable env gid None candidates seat with
                 | Roles.Named owner -> [wake_for owner]
                 | Roles.Restricted owner -> [withheld_from owner]
                 | Roles.Unresolved -> [retry Membership]

@@ -1312,6 +1312,7 @@ Hypothesis exact : forall a b, same a b = true <-> a = b.
 
 Inductive test :=
 | Other
+| Fixed (value : bool)
 | Idle (group : G)
 | Invert (part : test)
 | Both (left right : test).
@@ -1323,7 +1324,7 @@ Definition add (g : G) xs := if mem G same g xs then xs else g :: xs.
     false. No obligations may be imposed merely by choosing one. *)
 Fixpoint require (t : test) (truth : bool) (prior : claims) : claims :=
   match t with
-  | Other => prior
+  | Other | Fixed _ => prior
   | Idle g => if truth then Claims (add g (yes prior)) (no prior)
               else Claims (yes prior) (add g (no prior))
   | Invert part => require part (negb truth) prior
@@ -1347,6 +1348,7 @@ Definition consistent (holds : G -> bool) d :=
 (** Non-membership predicates are intentionally unconstrained here. *)
 Inductive allows (holds : G -> bool) : test -> bool -> Prop :=
 | Other_ok : forall b, allows holds Other b
+| Fixed_ok : forall b, allows holds (Fixed b) b
 | Idle_ok : forall g, allows holds (Idle g) (holds g)
 | Invert_ok : forall t b, allows holds t b -> allows holds (Invert t) (negb b)
 | Both_ok : forall a b x y, allows holds a x -> allows holds b y ->
@@ -1359,8 +1361,9 @@ Theorem demand_sound holds t truth :
   allows holds t truth ->
   forall prior, consistent holds prior -> consistent holds (require t truth prior).
 Proof.
-  intros Allowed. induction Allowed as [b|g|t b H IH|a b x y A IH B JH];
+  intros Allowed. induction Allowed as [b|b|g|t b H IH|a b x y A IH B JH];
     intros prior S; simpl.
+  - exact S.
   - exact S.
   - destruct S as [Y N]. destruct (holds g) eqn:Value; split; simpl; auto;
       intros k InK; apply add_in in InK; destruct InK as [<-|InK]; auto.
@@ -1438,6 +1441,97 @@ Proof.
         apply filter_In. split; [exact InK|]. unfold other. rewrite E. exact Needed. }
     rewrite <- (split_count other names). apply Nat.add_le_mono; [exact Count|exact Seats].
 Qed.
+
+(** Keep alternatives of a negated conjunction separate. First try a
+    false left operand. Only its complement still needs the right one
+    to be false. A continuation never builds a list of all assignments. *)
+Section Alternatives.
+Variable accepts : claims -> bool.
+Fixpoint explore (part : test) (truth : bool) (d : claims)
+    (finish : claims -> bool) : bool :=
+  match part with
+  | Other => finish d
+  | Fixed b => if Bool.eqb b truth then finish d else false
+  | Idle g =>
+      if mem G same g (if truth then yes d else no d) then finish d
+      else let next := require (Idle g) truth d in
+           if accepts next then finish next else false
+  | Invert t => explore t (negb truth) d finish
+  | Both a b =>
+      if truth then explore a true d (fun more => explore b true more finish)
+      else if explore a false d finish then true
+           else explore a true d (fun more => explore b false more finish)
+  end.
+
+Definition permits part :=
+  let initial := require part true empty in
+  if accepts initial then explore part true initial (fun _ => true) else false.
+
+Variable holds : G -> bool.
+Definition witnessed d := NoDup (yes d) /\ consistent holds d.
+Hypothesis successful : forall d, witnessed d -> accepts d = true.
+
+Lemma extends t truth d :
+  allows holds t truth -> witnessed d -> witnessed (require t truth d).
+Proof.
+  intros Allowed [Distinct Consistent]. split.
+  - apply demand_unique; assumption.
+  - eapply demand_sound; eauto.
+Qed.
+
+Theorem explore_keeps t truth :
+  allows holds t truth ->
+  forall d finish, witnessed d ->
+    (forall next, witnessed next -> finish next = true) ->
+    explore t truth d finish = true.
+Proof.
+  intros Allowed. induction Allowed as [b|b|g|t b H IH|a b x y A IH B JH];
+    intros d finish W Done; cbn [explore].
+  - auto.
+  - destruct b; simpl; auto.
+  - destruct (mem G same g (if holds g then yes d else no d)); [auto|].
+    pose proof (extends _ _ _ (Idle_ok holds g) W) as Next.
+    rewrite successful by exact Next. auto.
+  - rewrite negb_involutive. auto.
+  - destruct x, y; cbn [andb].
+    + apply IH; auto.
+    + destruct (explore a false d finish); auto.
+    + rewrite IH; auto.
+    + rewrite IH; auto.
+Qed.
+
+Theorem permits_keeps part :
+  allows holds part true -> permits part = true.
+Proof.
+  intro Allowed. unfold permits.
+  assert (Init : witnessed (require part true empty)).
+  { apply extends; [exact Allowed|]. split; [constructor|split; simpl; tauto]. }
+  rewrite successful by exact Init. apply explore_keeps; auto.
+Qed.
+End Alternatives.
+
+(** The only possible idle member of a group must belong to it in
+    every successful assignment, even for owner-directed delivery. *)
+Definition essential {K : Type} (needs : G -> bool) d gid (files : list K) :=
+  match files with
+  | [k] => if needs gid && mem G same gid (yes d) then Some k else None
+  | _ => None
+  end.
+
+Theorem forced_member {K : Type} (assigned : K -> G) files needs d gid k :
+  (forall g, In g (yes d) -> needs g = true ->
+     exists name, In name files /\ assigned name = g) ->
+  essential needs d gid files = Some k -> assigned k = gid.
+Proof.
+  intros Supplies Forced. destruct files as [|name [|next rest]]; try discriminate.
+  cbn [essential] in Forced.
+  destruct (needs gid && mem G same gid (yes d)) eqn:Why; [|discriminate].
+  apply andb_true_iff in Why as [Needed Positive].
+  apply (mem_In G same exact) in Positive.
+  destruct (Supplies gid Positive Needed) as [x [[<-|[]] Witness]].
+  congruence.
+Qed.
+
 End Groups.
 
 (** The remaining open seats have to come from the same pool of files

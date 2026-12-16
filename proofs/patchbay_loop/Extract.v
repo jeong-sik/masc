@@ -30,4 +30,5 @@ Extraction "patchbay_loop_laws.ml"
   Roles.hidden Roles.reserve Roles.possible Roles.idle
   Roles.capacity Roles.owner Roles.viable
   Declaration.classify Declaration.absent
-  Joint.empty Joint.require Joint.fits Joint.deficit.
+  Joint.empty Joint.require Joint.fits Joint.deficit
+  Joint.permits Joint.essential.

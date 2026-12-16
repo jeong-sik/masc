@@ -4934,7 +4934,7 @@ let make_fields (type ctx)
                     delete_group_as_validation_failure reason))
     ; Schema.io_field "uploadCheckHarness"
         ~doc:
-          "Store a group check's harness bundle (a tar) in the config folder and return its digest, to put in the check's harnessSha256."
+          "Store a group check's harness bundle (a tar) in the config folder and return its digest, to put in the check's harnessSha256. The bundle comes as one line of base64 without line breaks (base64 -w0); the request body limit leaves room for a bundle of about 15 MiB."
         ~typ:(Schema.non_null check_harness_upload_typ)
         ~args:Arg.[ arg "contentBase64" ~typ:(non_null string) ]
         ~resolve:(fun info () content_base64 ->

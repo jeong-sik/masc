@@ -1356,6 +1356,17 @@ class RadioWorker:
         ):
             recap["last_exchange"] = None
         exchange = self._panel_exchange(ch, now, recap, handover)
+        # A continuous programme can wait for the presenter beyond both
+        # hourly recaps. Recover only the exchange still holding the mic.
+        if not exchange and not ch.shows and programme and actor and actor == active_host:
+            pickup = self.store.panel_pickup(ch.id, programme)
+            if pickup and pickup["started_at"] is not None:
+                _, start, end = ch.current_show(pickup["started_at"], tz)
+                held = self.store.panel_recap(ch.id, start, end, airtime_key=programme)
+                last = held["last_exchange"] if held else None
+                if (last and last["ask_id"] == pickup["ask_id"] and last["host"] == actor
+                        and self.air.thread_current(last["thread_id"], ch, now)):
+                    exchange = last
         conversation = [
             keeper_segment(s)
             for s in self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)

@@ -516,6 +516,27 @@ class Curation(DeskStation):
         await self.air.tick()
         self.assertEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
 
+    async def test_manual_pickup_keeps_the_existing_offer_after_both_hourly_recaps(self):
+        self.continuous()
+        self.now = _kst_ts(17, 59) + 33
+        args = await self.ask()
+        thread = await self.panel_return(offer=args)
+        for now in (_kst_ts(18, 0) + 1, _kst_ts(18, 59) + 59, _kst_ts(19, 0) + 1):
+            self.now = now
+            await self.air.tick()
+            self.assertEqual((await self.reserve_status("curator"))["curation"]["edition"], args["edition"])
+            view = await self.reserve_status()
+            self.assertIn("curation", view)
+            self.assertEqual(view["curation"]["offer"]["recording"]["id"], args["track_id"])
+            self.assertFalse(view["curation"]["mic_ready"])
+        channel = (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]
+        self.assertEqual(channel["panel_thread"][-1]["thread_id"], thread)
+        self.assertIsNone(channel["panel_recap"])
+        self.assertEqual(len(self.signals()), 1)
+        self.assertIsNone(self.store.next_queued())
+        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        self.assertNotIn("curation", await self.reserve_status())
+
     async def test_a_continuous_question_and_answer_can_straddle_the_hour(self):
         self.continuous()
         self.now = _kst_ts(17, 59) + 46

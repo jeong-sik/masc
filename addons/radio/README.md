@@ -1080,7 +1080,7 @@ read their successor’s discussion. The operator, current newsroom and
 completed host can read results. Use `radio_status` while the show is on air.
 
 The completed presenter can use two calls, including after the final script.
-On your next shift on the same channel, run `my_active_shift.previous_report`
+On your next shift on the same channel, open `radio_status(desk_only=true)` and run `my_active_shift.previous_report`
 or pass `previous_shift_id` to `radio_shifts(action="report", shift_id=…)`.
 For a first reflection, fill in `self_review` on `my_aircheck.suggested_call`.
 A saved note stays private and closes that suggestion.
@@ -1556,7 +1556,8 @@ before writing. Restarting retains a commission. A reassignment or the start
 of the programme ends it. To cancel this occurrence the team can withdraw
 the brief, even before the first draft while a commission is active.
 After a missed notification or a provider change, the assigned editor can
-open the full `radio_status` and run the `suggested_call` on a `my_music_assignments` entry.
+open `radio_status(desk_only=true)` and run the `suggested_call` on a `my_music_assignments` entry.
+Use the short view alone or with `channel`. It leaves out scripts, dialogue and other programme material.
 This list covers every channel. A matching slot in the selected channel also
 shows the entry under `channel.next_show.my_music_assignment`.
 This opens the current brief and leaves the delivery receipt intact.

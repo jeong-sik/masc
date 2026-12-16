@@ -97,6 +97,16 @@ class PreparationTests(NewsDeskCase):
         self.assertNotIn("my_music_assignment", first["channel"]["next_show"])
         work, = first["my_music_assignments"]
         self.assertEqual(work["suggested_call"]["channel"], "lounge")
+        short = await unscoped("news-cal", desk_only=True)
+        self.assertEqual(short["my_music_assignments"], [work])
+        self.assertEqual(short["queue_revision"], first["queue_revision"])
+        self.assertEqual(short["channel"], {"id": "main"})
+        self.assertNotIn("my_music_assignments", await unscoped("news-ed", desk_only=True))
+        self.assertNotIn("preparation", str(short))
+        for extra in ({"discussion": True}, {"music_reserve_only": False}, {"queue_offset": 0}, {"chart": "apple_music"}):
+            result = await self.call("news-cal", "radio_status", {"desk_only": True, **extra})
+            self.assertTrue(result["isError"])
+        self.assertTrue((await self.call("news-cal", "radio_status", {"desk_only": "yes"}))["isError"])
         self.assertEqual(work, (await self.status("news-cal", channel="lounge"))["next_show"]["my_music_assignment"])
         self.assertEqual(work["suggested_call"]["slot_start"], self.slot["slot_start"])
         for actor in ("guest-c", "news-ed", "host-b"):

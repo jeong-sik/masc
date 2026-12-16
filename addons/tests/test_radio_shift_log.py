@@ -203,6 +203,11 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             return answer["structuredContent"]
 
         report = view["my_active_shift"]["previous_report"]
+        short = await use({"tool": "radio_status", "desk_only": True})
+        self.assertEqual(short["my_active_shift"]["previous_report"], report)
+        self.assertEqual(short["my_active_shift"]["channel"], "cinema")
+        self.assertNotIn("next_break", str(short))
+        self.assertNotIn("last_script_edit", str(short))
         self.assertNotIn("previous_report", str(await status("editor")))
         check = (await use(report))["my_aircheck"]
         write = check["suggested_call"]

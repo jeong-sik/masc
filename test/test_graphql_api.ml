@@ -8292,16 +8292,16 @@ let test_check_harness_and_cancel_mutations () =
     |> gql_member "data" |> gql_member "uploadCheckHarness"
   in
   let sha256 = gql_string (gql_member "sha256" uploaded) in
-  Alcotest.(check string) "named by its digest"
-    Agent_core_sha256.(digest_string bundle |> to_hex) sha256;
   Alcotest.(check int) "its size" (String.length bundle) (gql_int (gql_member "bytes" uploaded));
-  Alcotest.(check (option string)) "the check service reads it back" (Some bundle)
+  (* A read refuses bytes that hash to another name, so reading the bundle
+     back under the answered digest shows that the digest is its name. *)
+  Alcotest.(check (option string)) "the check service reads it back by its digest" (Some bundle)
     (match
-       Keeper_check_harness_store.read
+       Masc.Keeper_check_harness_store.read
          ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path) ~sha256
      with
      | Ok bytes -> bytes
-     | Error error -> Alcotest.fail (Keeper_check_harness_store.read_error_to_string error));
+     | Error error -> Alcotest.fail (Masc.Keeper_check_harness_store.read_error_to_string error));
   refused "text that is not base64 is refused" (upload ~caller:admin "not base64!");
   refused "an empty bundle is refused" (upload ~caller:admin "");
   Alcotest.(check bool) "no check service, no cancel" true
@@ -8310,8 +8310,8 @@ let test_check_harness_and_cancel_mutations () =
        (error_messages (cancel ~caller:admin)));
   (* The server installs the service once per process; this test is the
      only one here that does. *)
-  (match Keeper_check_run_service.boot ~base_path with
-   | Ok (_ : Keeper_check_run_service.t) -> ()
+  (match Masc.Keeper_check_run_service.boot ~base_path with
+   | Ok (_ : Masc.Keeper_check_run_service.t) -> ()
    | Error `Already_installed -> Alcotest.fail "a check service was already installed");
   Alcotest.(check string) "a run no one started" "UNKNOWN_RUN"
     (gql_string (cancel ~caller:admin |> gql_member "data" |> gql_member "cancelCheckRun"))

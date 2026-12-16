@@ -846,6 +846,21 @@ type wiki_lint_kind =
   | Revision_log_gap
   | Revision_log_hole
 
+let wiki_lint_kind_is_informational = function
+  | Unsupported_link | Orphan_unconfirmed -> true
+  | Broken_link
+  | Broken_media_embed
+  | Broken_wiki_embed
+  | Broken_artifact_embed
+  | Invalid_embed
+  | Unsupported_embed
+  | Orphan_page
+  | Missing_sources
+  | Hearsay_only
+  | Unreadable_page
+  | Revision_log_gap
+  | Revision_log_hole -> false
+
 type wiki_lint_finding = {
   kind : wiki_lint_kind;
   subject : string;
@@ -909,10 +924,11 @@ type wiki_lint_tally = {
   orphans : int;
   broken : int;
   other : int;
+  informational : int;
 }
 
 (* Warning 9 is on here: a count added to the record and left out of this
-   pattern stops the build until it goes in one of the four. *)
+   pattern stops the build until it goes in one of the five. *)
 let[@warning "+9"] wiki_lint_tally
     {
       broken_link;
@@ -938,8 +954,9 @@ let[@warning "+9"] wiki_lint_tally
       broken_link + broken_media_embed + broken_wiki_embed
       + broken_artifact_embed + unreadable_page;
     other =
-      unsupported_link + invalid_embed + unsupported_embed + orphan_unconfirmed
-      + missing_sources + hearsay_only + revision_log_gap + revision_log_hole;
+      invalid_embed + unsupported_embed + missing_sources + hearsay_only
+      + revision_log_gap + revision_log_hole;
+    informational = unsupported_link + orphan_unconfirmed;
   }
 
 type wiki_index_lint = {

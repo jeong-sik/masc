@@ -97,6 +97,7 @@ from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
 from reserve_desk import offer_music
+import reserve_desk
 from reserve_music import reserve_loop
 from station_breaks import load_breaks
 from traffic import traffic_loop
@@ -1164,7 +1165,14 @@ class RadioWorker:
             return {"query": query, "count": len(rows), "tracks": [choices[t["id"]] for t in rows]}
 
         result = {"channel": ch_id, **response(q, first), "comparison": response(compare, second)}
-        if actor and (context := self.air.scripts.music_context(station.channel(ch_id), actor, now)):
+        ch = station.channel(ch_id)
+        if actor and (context := self.air.scripts.music_context(ch, actor, now)):
+            # Returning from a guest can make an existing offer readable
+            # before the desk may cue the mic. Use the same authorized view.
+            if reserve_desk.has_proposal(self.air, ch, actor, now):
+                channel = self._status_payload(actor, ch_id, station, 0, files=files, now=now)["channel"]
+                if offer := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
+                    context["music_offer"] = offer
             result["music_context"] = context
         return result
 
@@ -1175,8 +1183,9 @@ class RadioWorker:
                 for t in tracks}
 
     def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
-                        *, files: AutomaticFiles, discussion: bool = False) -> dict:
-        now = float(self.air.clock())
+                        *, files: AutomaticFiles, discussion: bool = False, now: float | None = None) -> dict:
+        if now is None:
+            now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
 

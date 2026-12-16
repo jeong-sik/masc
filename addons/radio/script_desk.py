@@ -593,8 +593,6 @@ class ScriptDesk:
         }
         if previous := set_aside_recording(self.store, ch.id, actor, context["recent_host_lines"]):
             context["set_aside"] = previous
-        if offer := reserve_desk.presenter_offer(self.air, ch, actor, now):
-            context["music_offer"] = offer
         return context
 
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:

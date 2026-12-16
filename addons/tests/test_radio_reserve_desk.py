@@ -90,6 +90,23 @@ class Curation(DeskStation):
                         track_id=args["track_id"], text="이어서 듣습니다. {song}")
         self.assertNotIn("music_offer", (await self.call("host-a", "radio_search", **search))["music_context"])
 
+    async def test_comparison_on_panel_return_obeys_the_same_offer_visibility_as_status(self):
+        args = await self.ask()
+        self.air.prepare_panel = True
+        question = await self.air.speak(actor="host-a", text="어떤 소리가 들렸죠?", consent=True, ask_guest="guest-c")
+        await self.call("curator", "radio_newsroom", **args)
+        reply = await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                           decision="accept", text="파도 소리예요.", consent=True)
+        for part in [question["voice_segment"], reply["segment"], None]:
+            playing = await self.boundary()
+            self.assertEqual(playing["id"] if part else playing["kind"], part["id"] if part else "spot")
+            offer = (await self.reserve_status()).get("curation", {}).get("offer")
+            result = await self.call("host-a", "radio_search", channel="main", query="파도",
+                                     compare_with="먼 바다", source="catalog")
+            self.assertEqual(result["music_context"].get("music_offer"), offer)
+        self.assertIsNone(self.store.next_queued())
+        self.assertEqual(len(self.signals()), 1)
+
     async def test_suggestion_review_first_play_and_later_reserve(self):
         args = await self.ask()
         results = await self.call("curator", "radio_search", channel="main", query="먼 바다", source="catalog")

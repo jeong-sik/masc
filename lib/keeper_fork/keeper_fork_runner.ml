@@ -185,8 +185,11 @@ let destination (r : Store.row) =
   r.input.keeper,r.input.trace,target
 ;;
 
+type handoffs = {waiting:Store.row Queue.t; mutable active:int; mutable capacity:int}
+
 type live =
-  { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
+  { handoffs : (string, handoffs) Hashtbl.t
+  ; writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
   ; delivering : unit Deliveries.t
   ; observing : (string * string, unit) Hashtbl.t
   ; capturing : (station, unit) Hashtbl.t
@@ -551,6 +554,36 @@ let reconcile t live ~absent (r : Store.row) =
   | Ready _ | Joined _ | Awaiting_snapshot | Waiting -> ()
 ;;
 
+(* A burst of completed channel replies must not allocate a fiber
+   per room. Reservations are still per destination, and the parent
+   queue never waits for a channel worker. *)
+let enqueue_transcript t ~sw ~keeper live ~slots row =
+  let capacity = Laws.handoff_capacity slots in
+  let jobs = match Hashtbl.find_opt live.handoffs keeper with
+    | Some jobs -> jobs.capacity <- capacity; jobs
+    | None ->
+      let jobs = {waiting=Queue.create ();active=0;capacity} in
+      Hashtbl.add live.handoffs keeper jobs;
+      jobs in
+  let rec worker () =
+    if jobs.active <= jobs.capacity then
+      match Queue.take_opt jobs.waiting with
+      | None -> ()
+      | Some row ->
+        protect t ~keeper (fun () ->
+          let release () = Deliveries.remove live.delivering (destination row) in
+          if Fun.protect ~finally:release (fun () -> Eio.Fiber.yield (); deliver t row)
+          then signal t);
+        worker () in
+  let finish () =
+    jobs.active <- jobs.active - 1;
+    if jobs.active=0 && Queue.is_empty jobs.waiting then Hashtbl.remove live.handoffs keeper in
+  Queue.add row jobs.waiting;
+  if jobs.active < jobs.capacity then (
+    jobs.active <- jobs.active + 1;
+    Eio.Fiber.fork ~sw (fun () -> Fun.protect ~finally:finish worker))
+;;
+
 let discover_keeper t ~sw live ~present ~traces ~unread keeper =
   let station (k,_,_) = k in
   let seen = Deliveries.copy live.delivering in
@@ -573,6 +606,7 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
     let visible (row : Store.row) =
       Option.exists (fun o -> Keeper_fork.owned ~trace:o.trace ~uid:o.uid row.input) current in
     let mine = List.filter visible rows in
+    let slots = if Option.is_some current then t.hooks.slots ~keeper else 0 in
     (* Prepared closures hold a private snapshot and the original live
        export. Never retain them on a pause or across a lifetime change. *)
     List.iter (fun (r : Store.row) ->
@@ -585,14 +619,16 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
       if can_deliver key then (
         Eio.Switch.check sw;
         Deliveries.add live.delivering key ();
-        launch_reserved t ~sw ~keeper ~release:(fun () -> Deliveries.remove live.delivering key)
-          (fun () -> deliver t r))) (Store.ready_in_order mine);
+        match r.input.source with
+        | Dialogue _ -> enqueue_transcript t ~sw ~keeper live ~slots r
+        | Thought _ | Panel_delivery _ | Panel _ ->
+          launch_reserved t ~sw ~keeper ~release:(fun () -> Deliveries.remove live.delivering key)
+            (fun () -> deliver t r))) (Store.ready_in_order mine);
     match current with
     | None -> ()
     | Some owner ->
       let trace = owner.trace in
       Hashtbl.replace traces (keeper,trace) ();
-      let slots = t.hooks.slots ~keeper in
       let window = match Hashtbl.find_opt live.windows (keeper,trace) with
         | Some w when w.owner.uid = owner.uid && w.owner.current () -> w
         | Some _ | None ->
@@ -675,14 +711,41 @@ let discover t ~sw live =
     retain (fun k _ -> Hashtbl.mem traces k) live.windows
 ;;
 
+(* The supervisor owns this table. A release during a mailbox call
+   asks for one new observation after the call, irrespective of how
+   many rooms joined in the meantime. Different Keepers never wait
+   for the same mailbox. *)
+let release_notifier ~sw ~report wake =
+  let states = Hashtbl.create 16 in
+  let get keeper = Option.value (Hashtbl.find_opt states keeper) ~default:Laws.Dormant in
+  let set keeper next = Hashtbl.replace states keeper next in
+  let rec drain keeper =
+    (match wake ~keeper with
+     | () -> ()
+     | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+     | exception exn ->
+       (try report ~keeper:(Some keeper) (Printexc.to_string exn) with _ -> ()));
+    match Laws.finish_release (get keeper) with
+    | Dormant -> ()
+    | (Notifying | Notify_again) as next -> set keeper next; drain keeper in
+  fun ~keeper ->
+    let before = get keeper in
+    set keeper (Laws.signal_release before);
+    if before = Dormant then
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        Fun.protect ~finally:(fun () -> Hashtbl.remove states keeper) (fun () -> drain keeper);
+        `Stop_daemon)
+;;
+
 let start ?(changed=fun ~keeper:_ -> ()) ?(released=fun ~keeper:_ -> ()) ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw store hooks =
+  let released = release_notifier ~sw ~report:hooks.error released in
   let t = { store; hooks; changed; released; sleep; monotonic_ns; requested = Atomic.make false; maintenance = Atomic.make 0;
             stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in
   Eio.Switch.check sw;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Eio.Switch.run ~name:"keeper-forks" (fun sw ->
-      let live = { writers = Hashtbl.create 16; delivering = Deliveries.create 16;
+      let live = { handoffs = Hashtbl.create 16; writers = Hashtbl.create 16; delivering = Deliveries.create 16;
                    observing = Hashtbl.create 16; capturing = Hashtbl.create 16;
                    querying = Hashtbl.create 16; prepared = Hashtbl.create 16;
                    deferred = Hashtbl.create 16; journal = Hashtbl.create 16; windows = Hashtbl.create 16;

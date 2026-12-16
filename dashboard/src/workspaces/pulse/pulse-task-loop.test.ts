@@ -86,6 +86,9 @@ describe('pulse/pulse-task-loop', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    // A test can leave a read that never answers; the next test's read of the
+    // same window would wait behind it.
+    resourceCache.clearAll()
     resetAuthStateForTests()
     resetRelayEnvironmentForTest()
   })
@@ -356,35 +359,40 @@ describe('pulse/pulse-task-loop', () => {
     })
   })
 
-  it('replaces a request that is out when a task change arrives, and the replaced request never draws', async () => {
+  it('keeps a request that is out when a task change arrives, draws its answer, and reads once more after it', async () => {
     let calls = 0
     let resolveInitial!: (res: Response) => void
+    let resolveAfterChange!: (res: Response) => void
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls += 1
-      if (calls === 1) {
-        return new Promise<Response>((resolve) => { resolveInitial = resolve })
-      }
-      return jsonResponse({ data: { taskLoop: { ...snapshot, approved: 19, rejected: 1 } } })
+      return new Promise<Response>((resolve) => {
+        if (calls === 1) resolveInitial = resolve
+        else resolveAfterChange = resolve
+      })
     }))
 
     const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => expect(calls).toBe(1))
 
     // A task change arrives while the first read is still out. It is not
-    // dropped: the read that started before it cannot hold the change, so it
-    // is replaced by one that starts after it.
+    // dropped, and it does not cancel that read: the read that started before
+    // it cannot hold the change, so one more read starts when it answers.
     act(() => {
       void readTaskLoopAfterChange('7d')
     })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(calls).toBe(1)
+
+    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
     await waitFor(() => {
       expect(calls).toBe(2)
-      expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+      expect(verdictsText(view.container)).toBe('승인 3 · 반려 2 (반려 40%)')
     })
 
-    // The replaced read answers late; what it carries is not drawn.
-    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-    expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+    resolveAfterChange(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 19, rejected: 1 } } }))
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+    })
     expect(calls).toBe(2)
   })
 
@@ -526,6 +534,40 @@ describe('pulse/pulse-task-loop', () => {
     }))
     return requestedWindows
   }
+
+  it('shows the chosen window once it answers even if a Task change has queued another read', async () => {
+    const months: Array<(response: Response) => void> = []
+    const requested = stubWindowReads((window) => {
+      if (window === 'WEEK') return jsonResponse({ data: { taskLoop: snapshot } })
+      return new Promise<Response>((resolve) => { months.push(resolve) })
+    })
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(verdictsText(view.container)).toContain('승인 6'))
+    view.rerender(html`<${PulseTaskLoopCard} win="30d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(months).toHaveLength(1))
+    expect(windowPill(view.container)).toBe('7d')
+
+    const displayed: Array<[string | null | undefined, string | null | undefined]> = []
+    for (const index of [0, 1, 2]) {
+      act(() => {
+        resourceCache.invalidateTopics(['task'])
+        void readTaskLoopAfterChange('30d')
+      })
+      expect(months).toHaveLength(index + 1)
+      months[index]!(jsonResponse({
+        data: { taskLoop: { ...snapshot, windowDays: 30, approved: 20 + index, rejected: 0 } },
+      }))
+      await waitFor(() => expect(months).toHaveLength(index + 2))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+      displayed.push([windowPill(view.container), verdictsText(view.container)])
+    }
+    months[3]!(jsonResponse({
+      data: { taskLoop: { ...snapshot, windowDays: 30, approved: 23, rejected: 0 } },
+    }))
+    await waitFor(() => expect(verdictsText(view.container)).toContain('승인 23'))
+    expect(requested).toEqual(['WEEK', 'MONTH', 'MONTH', 'MONTH', 'MONTH'])
+    expect(displayed).toEqual([20, 21, 22].map(count => ['30d', '승인 ' + count + ' · 반려 0 (반려 0%)']))
+  })
 
   it('reads a window again when a task change made its answer stale before it is chosen again, and never draws the stale figures meanwhile', async () => {
     let resolveSecondDay!: (res: Response) => void

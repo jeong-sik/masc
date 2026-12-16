@@ -409,7 +409,7 @@ function coalescedRead(key: string, epoch: number, refresh: (reason: FetchReason
           return
         }
         // A burst keeps the window anchored to its first pending change, so a
-        // slow read can settle before the next one replaces it.
+        // burst asks for one read, not one per change.
         timer = setTimeout(read, WORK_READ_COALESCE_MS)
       })
     },

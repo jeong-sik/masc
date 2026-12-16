@@ -465,8 +465,8 @@ export function GoalsTab(props: GoalsTabProps) {
         if (!current || relayEnvironment.check(goalsTabOperation).status !== 'missing') return
       }
       await refreshGoalList('manual')
-      // A change can start a read that replaces this one before it answers.
-      // The reread has ended once no read is out.
+      // A change while this read is out queues one more read, which starts
+      // as this one ends. The reread has ended once no read is out.
       while (current && resourceCache.isFetching(goalListKey)) await refreshGoalList('sse')
       if (current) setIncompleteStoreReread('ended')
     }

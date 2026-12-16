@@ -5,7 +5,7 @@
 // by `pulse-task-loop-reads.ts`; this module draws it through
 // `usePreloadedQuery` and nested `useFragment` data masking.
 
-import { Suspense, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import {
   RelayEnvironmentProvider,
   useFragment,
@@ -424,17 +424,21 @@ export function PulseTaskLoopCard(props: {
 }) {
   const { win, onNavigate } = props
   const epoch = sessionEpoch.value
-  const requested = useStoreRead(taskLoopReadOf(win))
+  const selected = taskLoopReadOf(win)
+  const answersAtSelection = useMemo(() => selected.answers.peek(), [selected])
+  const requested = useStoreRead(selected)
   const [shown, setShown] = useState<TimeWindow>(win)
-  // Choosing another window: the card keeps the window it was showing until
-  // the chosen one is current, so the title and the figures name the same
-  // window and an answer from an earlier visit that a change has since made
-  // stale is not swapped in as it stands. A window that is open from the start
+  // Keep the previous window while the chosen one has only a stale answer
+  // from a previous visit. Once the chosen window answers, show it even if
+  // another change has queued the next read. Continuous changes may keep
+  // that read refreshing indefinitely. A window that is open from the start
   // (`shown === win`) draws what the store holds, stale or not, while it is
   // read again, as the Goals tab does. A read of the chosen window that fails
   // ends the wait: its stale figures are drawn under its own title, with the
   // failure.
-  const settled = requested.kind !== 'reading' && !(requested.kind === 'readable' && requested.refreshing)
+  const waitingForAnswer = requested.kind === 'readable' && requested.refreshing
+    && selected.answers.value === answersAtSelection
+  const settled = requested.kind !== 'reading' && !waitingForAnswer
   if (settled && shown !== win) setShown(win)
   const showing = settled || shown === win ? win : shown
   const read = taskLoopReadOf(showing)

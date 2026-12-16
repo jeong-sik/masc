@@ -10,7 +10,8 @@
  *   so the cache sees where it ends. `resourceCache` holds no data of the
  *   read: under the key it records that the store was answered, when, and
  *   whether a change has made that answer stale. The TTL, joining a read that
- *   is out, topic invalidation and replacing an invalidated read are its rules.
+ *   is out, topic invalidation and the one read that waits behind a read a
+ *   change made stale are its rules.
  * - This module is the one owner of a query reference. It lets the reference
  *   go when the session epoch moves on.
  * - A view asks `useStoreRead` what it can show. The answer comes from the
@@ -87,11 +88,11 @@ export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
   readonly preparation: ReadonlySignal<StoreReadPreparation<Q>>
   /**
    * Reads for `reason`. `resourceCache` decides whether that joins a read
-   * that is out, keeps the answer it has, or starts a read; `manual` always
-   * starts one and replaces the read that is out.
+   * that is out, waits for it, keeps the answer it has, or starts a read;
+   * `manual` always starts one and replaces the read that is out.
    */
   refresh(reason: FetchReason): Promise<Observed<StoreReadReceipt>>
-  /** A change has made the answer stale: the next read is not kept by the TTL, and one that is out is replaced. */
+  /** A change has made the answer stale: the next read is not kept by the TTL, and one asked for while a read is out starts when that read ends. */
   invalidate(): void
 }
 

@@ -1175,28 +1175,31 @@ describe('WorkflowsTab DOM integration', () => {
     expect(q('lanes-keepers-reading')).toBeNull()
   })
 
-  it('still says it is reading the Keepers when an event reads them again before they answered', async () => {
+  it('still says it is reading the Keepers when an event asks for them again before they answered', async () => {
     const send = captureObserverFrames()
     const turns = heldBack()
     stubServer({ keepers: () => [rosterRow('idle-one')], turns: () => turns.passed.then(() => turnsAnswer([])) })
     await mount()
     await waitFor(() => expect(q('lanes-keepers-reading')).not.toBeNull())
 
-    // A Keeper's turn changes. The list reads the roster and the turns again in place of the reads still out,
-    // and the load those reads belonged to ends with nothing answered. The pause gives that load time to end.
+    // A Keeper's turn changes while the turns are still out. The read of the turns the change asks for waits for
+    // the one that is out, and the list still says it reads. The pause gives the change time to be read.
     const turnReads = graphqlReads('KeepersApiTurnsQuery')
     await send('keeper_turn_changed', { keeper_name: 'idle-one' })
-    await waitFor(() => expect(graphqlReads('KeepersApiTurnsQuery')).toBeGreaterThan(turnReads), { timeout: 4000 })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
     })
+    expect(graphqlReads('KeepersApiTurnsQuery')).toBe(turnReads)
     expect(keeperCount()).toBe('실행 … / 전체 1')
     expect(q('lanes-keepers-reading')).not.toBeNull()
 
     await act(async () => {
       turns.open()
     })
-    await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
+    await waitFor(() => {
+      expect(graphqlReads('KeepersApiTurnsQuery')).toBe(turnReads + 1)
+      expect(q('lanes-keepers-quiet')).not.toBeNull()
+    }, { timeout: 4000 })
     expect(q('lanes-keepers-reading')).toBeNull()
   })
 

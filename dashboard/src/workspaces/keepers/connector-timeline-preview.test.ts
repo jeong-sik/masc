@@ -107,6 +107,22 @@ describe('Timeline output provenance', () => {
     scope.abort()
   })
 
+  it.each(['{}', '{ }', '[]', 'null', '""'])('says a complete successful answer %s is empty instead of boxing it', async content => {
+    vi.stubGlobal('fetch', () => Promise.resolve(page(content)))
+    const view = openRow(null, 'first', 'slack_add_reaction')
+    expect((await view.findByText(/빈 응답/)).textContent).toBe(`빈 응답 ${JSON.stringify(JSON.parse(content))}`)
+    expect(view.queryByText('결과 원문')).toBeNull()
+    expect(view.queryByRole('region', { name: '구조화 결과 미리보기' })).toBeNull()
+  })
+
+  it.each([['a string that only looks empty', '"{}"', false], ['an empty answer recorded as an error', '{}', true]])(
+    'keeps the box for %s', async (_name, content, isError) => {
+      vi.stubGlobal('fetch', async () => Response.json({ ...await page(content).json(), is_error: isError }))
+      const view = openRow(null, 'first', 'slack_add_reaction')
+      await view.findByText('결과 원문')
+      expect(view.queryByText(/빈 응답/)).toBeNull()
+    })
+
   it.each(['pending', 'unavailable'])('keeps the masked log preview while %s and replaces it after retry', async state => {
     const read = vi.fn().mockResolvedValueOnce(Response.json({ ...id, state }))
       .mockResolvedValueOnce(page('{"number":73,"title":"Ready for review","state":"open"}'))
@@ -222,5 +238,12 @@ describe('Timeline output provenance', () => {
     fireEvent.click(view.getByText(/호출 기록 미리보기/))
     expect((await view.findByTestId('tool-call-inspector-output')).textContent).toContain('log only')
     expect(read).not.toHaveBeenCalled()
+  })
+
+  it('keeps an empty log with no execution identity as a log preview', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    const view = openRow('{}', '', 'slack_add_reaction')
+    expect(view.getByText(/호출 기록 미리보기/)).toBeTruthy()
+    expect(view.queryByText(/빈 응답/)).toBeNull()
   })
 })

@@ -89,9 +89,10 @@ let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~first_message 
      that head; only the walk of the assignment itself goes on into the spare
      lane, so only that walk may put a spare candidate first. *)
   let spill =
-    if String.equal runtime_id (runtime_id_of_meta meta)
-    then Runtime.spill_of_keeper ~keeper_name:meta.name
-    else Runtime.Own_assignment_only
+    match runtime_route_of_keeper_name meta.name with
+    | Some route when String.equal runtime_id route ->
+      Runtime.spill_of_keeper ~keeper_name:meta.name
+    | Some _ | None -> Runtime.Own_assignment_only
   in
   match Keeper_turn_driver.assignment_walk_order ~now ~walk ~spill runtime_id with
   | Error (Keeper_turn_driver.Assignment_missing | Keeper_turn_driver.Catalog_unavailable _)

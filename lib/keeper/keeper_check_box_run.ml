@@ -26,12 +26,16 @@ let run_id_of_string value =
 
 let run_id_to_string id = id
 
+(* A UUIDv7 is 36 characters of lowercase hex and '-', starting with a hex
+   digit, so it is a run id as minted. *)
+let fresh_run_id () = Random_id.uuid_v7 ()
+
 type step =
   | Prepare
   | Upload_harness
   | Upload_deliverable
 
-type outcome =
+type 'stop outcome =
   | Exited of
       { status : Unix.process_status
       ; stdout : string
@@ -46,16 +50,18 @@ type outcome =
       ; reason : string
       }
   | Command_unreached of string
+  | Stopped of 'stop
+  | Raised of string
 
 type cleanup =
   | Removed
   | Nothing_made
   | Left of string
 
-type report =
+type 'stop report =
   { runner : string
   ; run_root : string
-  ; outcome : outcome
+  ; outcome : 'stop outcome
   ; cleanup : cleanup
   }
 
@@ -113,7 +119,23 @@ let command_outcome (outcome : Masc_exec.Sandbox_target.run_outcome) =
   | Transport_failed { failure = Lane_unavailable; reason; _ } -> Command_unreached reason
 ;;
 
-let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliverable () =
+type place =
+  { host : string
+  ; user : string
+  ; port : int
+  ; run_root : string
+  }
+
+type box =
+  { runner : string
+  ; timeout_sec : int
+  ; remote : Keeper_sandbox_remote.check_box
+  ; root : string
+  ; dir : string
+  ; place : place
+  }
+
+let admit ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec () =
   let open Result.Syntax in
   let* () = if timeout_sec >= 1 then Ok () else Error (Timeout_invalid timeout_sec) in
   let* endpoint =
@@ -124,26 +146,84 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
     Exec_ssh_endpoint.validate_destination ~host:endpoint.host ~user:endpoint.user
     |> Result.map_error (fun detail -> Destination_invalid detail)
   in
-  let box =
+  let remote =
     Keeper_sandbox_remote.of_check_box ~base_path
       (Keeper_sandbox_ssh.openssh_configuration ?ssh_bin ~base_path ~endpoint ())
   in
   let root =
-    Keeper_remote_path.normalize_remote (Keeper_sandbox_remote.check_box_remote_root box)
+    Keeper_remote_path.normalize_remote (Keeper_sandbox_remote.check_box_remote_root remote)
   in
   let dir = join root checks_dir in
-  let run_root = join dir run_id in
-  let runner_at ?deadline request_root =
-    Keeper_sandbox_remote.check_box_runner ?deadline ~request_root
-      ~timeout_sec:(Float.of_int timeout_sec) box
+  (* [Exec_ssh_endpoint.same_account] reads a host without its case. *)
+  let place =
+    { host = String.lowercase_ascii endpoint.host
+    ; user = endpoint.user
+    ; port = endpoint.port
+    ; run_root = join dir run_id
+    }
   in
+  Ok { runner; timeout_sec; remote; root; dir; place }
+;;
+
+let place (box : box) = box.place
+
+let runner_at ?deadline (box : box) request_root =
+  Keeper_sandbox_remote.check_box_runner ?deadline ~request_root
+    ~timeout_sec:(Float.of_int box.timeout_sec) box.remote
+;;
+
+(* The removal can follow a cancellation, so it has a deadline of its own:
+   [timeout_sec] and the box's dispatch overhead in all, including the wait
+   for one of the endpoint's session slots. The command can leave a
+   subfolder it made unwritable, so permissions are opened before [rm]. A
+   runner may raise; the removal reports that rather than replacing the
+   run's own result. *)
+let remove_folder (box : box) =
+  let deadline =
+    Monotonic_deadline.after
+      ~seconds:
+        (Float.of_int box.timeout_sec
+         +. Keeper_sandbox_remote.check_box_dispatch_overhead_sec box.remote)
+  in
+  let cleanup =
+    match runner_at ~deadline box box.root with
+    | Error reason -> Left reason
+    | Ok at_root ->
+      (match
+         send at_root
+           [ "sh"
+           ; "-c"
+           ; "chmod -R u+rwX -- \"$1\" 2>/dev/null; rm -rf -- \"$1\""
+           ; "sh"
+           ; box.place.run_root
+           ]
+       with
+       | Ran { status; stderr; _ } ->
+         (match status with
+          | Unix.WEXITED 0 -> Removed
+          | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+            Left (status_text status ^ ": " ^ String.trim stderr))
+       | Transport_failed { reason; _ } -> Left reason
+       | exception exn -> Left ("check_run_cleanup_raised: " ^ Printexc.to_string exn))
+  in
+  (match cleanup with
+   | Removed | Nothing_made -> ()
+   | Left _ ->
+     (* A removal the caller's cancellation ended says nothing about the
+        folder, so the cancellation goes on instead. Under
+        [Eio.Cancel.protect] this does nothing. *)
+     Eio.Fiber.check ());
+  cleanup
+;;
+
+let run_on ?stop (box : box) ~argv ~harness ~deliverable =
   (* Whether the run's folder may be there. It starts true: a [prepare]
      interrupted after its request left may have made it, including a
      signal after mkdir succeeded. A normal nonzero exit means mkdir
      failed, for example because another run's folder was there. *)
   let may_have_made = ref true in
   let prepare () =
-    match runner_at root with
+    match runner_at box box.root with
     | Error reason ->
       may_have_made := false;
       Error (Box_failed { step = Prepare; reason })
@@ -152,7 +232,13 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
          there is not this run's to fill. *)
       let outcome =
         send at_root
-          [ "sh"; "-c"; "mkdir -p -- \"$1\" && mkdir -- \"$2\""; "sh"; dir; run_root ]
+          [ "sh"
+          ; "-c"
+          ; "mkdir -p -- \"$1\" && mkdir -- \"$2\""
+          ; "sh"
+          ; box.dir
+          ; box.place.run_root
+          ]
       in
       (match outcome with
        | Ran { status; _ } ->
@@ -163,7 +249,7 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
       box_step ~step:Prepare outcome
   in
   let in_run_folder () =
-    match runner_at run_root with
+    match runner_at box box.place.run_root with
     | Error reason -> Box_failed { step = Prepare; reason }
     | Ok in_run ->
       let upload step name bytes =
@@ -177,47 +263,36 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
           | Error outcome -> outcome
           | Ok () -> command_outcome (send in_run argv)))
   in
-  let work () =
+  let box_work () =
     match prepare () with
     | Error outcome -> outcome
     | Ok () -> in_run_folder ()
   in
-  (* The removal runs even after a cancellation, so it has a deadline of its
-     own: [timeout_sec] and the box's dispatch overhead in all, including the
-     wait for one of the endpoint's session slots. The command can leave a subfolder it made unwritable,
-     so permissions are opened before [rm]. A runner may raise; the removal
-     reports that rather than replacing the run's own result. *)
-  let remove () =
-    let deadline =
-      Monotonic_deadline.after
-        ~seconds:
-          (Float.of_int timeout_sec
-           +. Keeper_sandbox_remote.check_box_dispatch_overhead_sec box)
-    in
-    match runner_at ~deadline root with
-    | Error reason -> Left reason
-    | Ok at_root ->
-      (match
-         send at_root
-           [ "sh"
-           ; "-c"
-           ; "chmod -R u+rwX -- \"$1\" 2>/dev/null; rm -rf -- \"$1\""
-           ; "sh"
-           ; run_root
-           ]
-       with
-       | Ran { status; stderr; _ } ->
-         (match status with
-          | Unix.WEXITED 0 -> Removed
-          | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-            Left (status_text status ^ ": " ^ String.trim stderr))
-       | Transport_failed { reason; _ } -> Left reason
-       | exception exn -> Left ("check_run_cleanup_raised: " ^ Printexc.to_string exn))
+  (* A stop cancels the box work, whose requests end their remote commands,
+     and the run goes on to its removal. When the work and the stop both
+     finish, the work's result is the run's. *)
+  let work () =
+    match stop with
+    | None -> box_work ()
+    | Some stop ->
+      Eio.Fiber.first
+        ~combine:(fun first second ->
+          match first with
+          | Stopped _ -> second
+          | Exited _ | Timed_out _ | Box_failed _ | Command_unreached _ | Raised _ -> first)
+        box_work
+        (fun () -> Stopped (Eio.Promise.await stop))
   in
-  let cleanup () = if !may_have_made then Eio.Cancel.protect remove else Nothing_made in
+  let cleanup () =
+    if !may_have_made then Eio.Cancel.protect (fun () -> remove_folder box) else Nothing_made
+  in
+  let report outcome =
+    ({ runner = box.runner; run_root = box.place.run_root; outcome; cleanup = cleanup () }
+     : _ report)
+  in
   match work () with
-  | outcome -> Ok { runner; run_root; outcome; cleanup = cleanup () }
-  | exception exn ->
+  | outcome -> report outcome
+  | exception (Eio.Cancel.Cancelled _ as exn) ->
     (* Cancellation reaches here as an exception. The removal runs protected
        from it, and the exception goes on. Its result has no report to ride
        in, so a folder left behind is logged. *)
@@ -225,7 +300,20 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
     (match cleanup () with
      | Removed | Nothing_made -> ()
      | Left detail ->
-       Log.Keeper.warn "check_run_cleanup_failed: runner %s left %s: %s" runner run_root
-         detail);
+       Log.Keeper.warn "check_run_cleanup_failed: runner %s left %s: %s" box.runner
+         box.place.run_root detail);
     Printexc.raise_with_backtrace exn backtrace
+  | exception exn ->
+    (* masc itself raised, so the command's result is unknown. The run still
+       removes its folder and says what was raised. *)
+    let detail = Printexc.to_string exn in
+    Log.Keeper.error "check_run_raised: runner %s run %s: %s" box.runner
+      box.place.run_root detail;
+    report (Raised detail)
+;;
+
+let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliverable () =
+  Result.map
+    (fun box -> run_on box ~argv ~harness ~deliverable)
+    (admit ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ())
 ;;

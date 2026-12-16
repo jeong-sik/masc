@@ -488,9 +488,22 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         | Error why -> failed why
         | Ok policy -> if not (Keeper_fork_policy.is_empty policy) then start ()
   in
+  (* A group check the previous server was running is read back as
+     interrupted. Its folder on the checker box is removed in the background,
+     since a box may be slow or gone. *)
+  let start_check_runs () =
+    match Keeper_check_run_service.boot ~base_path:config.Workspace.base_path with
+    | Ok service ->
+      Eio.Fiber.fork ~sw (fun () ->
+        Server_bootstrap_loops_fiber.run_steps
+          ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
+          [ "check_run_sweep", fun () -> Keeper_check_run_service.sweep service ])
+    | Error `Already_installed ->
+      Log.Server.warn "check run service was already installed; no sweep at this start"
+  in
   Server_bootstrap_loops_fiber.run_steps
     ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
-    ["keeper_forks", reconcile_forks];
+    ["keeper_forks", reconcile_forks; "check_runs", start_check_runs];
   Lane_addon_runtime.start_configuration_service ~config ~sw ~clock;
   Lane_addon_runtime.start_fleet_service ~config ~sw ~clock;
   (* A receipt left open by the previous server names a request no worker of

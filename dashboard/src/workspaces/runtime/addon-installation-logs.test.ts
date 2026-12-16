@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { err, ok } from '../../lib/result'
+import type { TimelineEntry } from '../infra/types'
+import { AddonInstallationLogs } from './addon-installation-logs'
+
+const readLogsSnapshot = vi.hoisted(() => vi.fn())
+vi.mock('../infra/logs-read', () => ({ readLogsSnapshot }))
+
+function row(seq: number, level: TimelineEntry['level'], message: string): TimelineEntry {
+  return {
+    id: `log:${seq}`,
+    kind: 'LOG',
+    seq,
+    tsUnix: 1_797_388_000 + seq,
+    level,
+    source: 'structured',
+    module: 'LaneAddon',
+    keeper: null,
+    message,
+    details: {},
+  }
+}
+
+/** jsdom queues the `toggle` event itself when `open` changes, as a browser does; one change, one event. */
+async function setOpen(container: HTMLElement, open: boolean): Promise<void> {
+  const details = container.querySelector<HTMLDetailsElement>('[data-testid="addon-installation-logs"]')!
+  await act(async () => {
+    details.open = open
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+beforeEach(() => {
+  readLogsSnapshot.mockReset()
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('AddonInstallationLogs', () => {
+  it('reads nothing while collapsed', () => {
+    render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    expect(readLogsSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('reads the installation once on open and lists the rows in the order the server sent', async () => {
+    readLogsSnapshot.mockResolvedValue(ok([row(9, 'WARN', 'newest line'), row(8, 'INFO', 'older line')]))
+    const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(container, true)
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
+    expect(readLogsSnapshot.mock.calls[0]![0]).toEqual({ limit: 200, installation: 'radio' })
+    const items = [...container.querySelectorAll('[data-testid="addon-installation-logs-rows"] li')]
+    expect(items.map((li) => li.textContent)).toEqual([
+      expect.stringContaining('newest line'),
+      expect.stringContaining('older line'),
+    ])
+    expect(container.querySelector('summary')!.textContent).toContain('(2)')
+  })
+
+  it('shows a read failure and tries again when the card is opened again', async () => {
+    readLogsSnapshot.mockResolvedValueOnce(err({ kind: 'http', status: 500, code: 'x', message: '서버가 읽지 못했습니다', retryable: false }))
+    const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(container, true)
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="addon-installation-logs-error"]')!.textContent).toContain('서버가 읽지 못했습니다')
+
+    readLogsSnapshot.mockResolvedValueOnce(ok([row(1, 'ERROR', 'worker stopped')]))
+    await setOpen(container, false)
+    await setOpen(container, true)
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('worker stopped')
+  })
+
+  it('reads again each time it is opened and on 새로고침, keeping the old rows until the new ones arrive', async () => {
+    readLogsSnapshot.mockResolvedValueOnce(ok([row(1, 'INFO', 'first read')]))
+    const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(container, true)
+    expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('first read')
+
+    await setOpen(container, false)
+    readLogsSnapshot.mockResolvedValueOnce(ok([row(2, 'INFO', 'second read')]))
+    await setOpen(container, true)
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('second read')
+
+    let finish: (value: ReturnType<typeof ok>) => void = () => {}
+    readLogsSnapshot.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const refresh = container.querySelector<HTMLButtonElement>('[data-testid="addon-installation-logs-refresh"]')!
+    await act(async () => { refresh.click() })
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(3)
+    expect(refresh.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('second read')
+    await act(async () => { finish(ok([row(3, 'INFO', 'third read')])) })
+    expect(refresh.disabled).toBe(false)
+    expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('third read')
+  })
+
+  it('says so when the installation has no rows', async () => {
+    readLogsSnapshot.mockResolvedValue(ok([]))
+    const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(container, true)
+    expect(container.querySelector('[data-testid="addon-installation-logs-empty"]')).not.toBeNull()
+  })
+})

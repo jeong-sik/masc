@@ -90,6 +90,7 @@ import {
   type SubscriptionConfig,
 } from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import { PlayInvitesPanel } from './play-invites-panel'
@@ -1471,6 +1472,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
           key=${`schedules:${epoch}:${selectedModule.installationId}`}
           installationId=${selectedModule.installationId}
           canAdmin=${canAdminAddons}
+        />
+      `}
+
+      ${canAdminAddons && selectedModule !== null && selectedModule.installationId !== null && html`
+        <${AddonInstallationLogs}
+          key=${`logs:${epoch}:${selectedModule.installationId}`}
+          installationId=${selectedModule.installationId}
         />
       `}
 

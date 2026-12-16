@@ -58,7 +58,8 @@
 [data-tone="warn"].pb-group-check-run-status,
 [data-tone="warn"].pb-group-check-field,
 [data-tone="warn"].pb-group-check-note { color: var(--pb-ochre); }
-[data-tone="err"].pb-group-check-run-status { color: var(--pb-orange); }
+[data-tone="err"].pb-group-check-run-status,
+[data-tone="err"].pb-group-check-run-request { color: var(--pb-orange); }
 [data-tone="muted"].pb-group-check-run-status { color: var(--pb-muted); }
 
 .pb-group-check-run-request {

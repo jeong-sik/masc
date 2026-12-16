@@ -237,6 +237,7 @@ const patchbayRelayGroupFragment = graphql`
       __typename
       ... on PatchbayCheckRunsListing {
         unreadableRows
+        endVerified
         runs {
           id
           check
@@ -858,7 +859,12 @@ function mapCheckRun(run: RelayCheckRun): PatchbayCheckRun {
 function mapCheckRuns(runs: RelayCheckRuns): PatchbayCheckRuns {
   switch (runs.__typename) {
     case 'PatchbayCheckRunsListing':
-      return { kind: 'listing', runs: runs.runs.map(mapCheckRun), unreadableRows: runs.unreadableRows }
+      return {
+        kind: 'listing',
+        runs: runs.runs.map(mapCheckRun),
+        unreadableRows: runs.unreadableRows,
+        endVerified: runs.endVerified,
+      }
     case 'PatchbayCheckRunsUnavailable':
       return { kind: 'unavailable', reason: runs.reason }
     default:

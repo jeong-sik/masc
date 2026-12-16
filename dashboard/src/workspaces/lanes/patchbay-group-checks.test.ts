@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { ok } from '../../lib/result'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import { GROUP_CHECKS_TEXT, PatchbayGroupChecks, type PatchbayGroupChecksProps } from './patchbay-group-checks'
-import type { PatchbayCheckRun, PatchbayGroupCheck } from './patchbay-model'
+import type { PatchbayCheckRun, PatchbayCheckRuns, PatchbayGroupCheck } from './patchbay-model'
+import type { CancelCheckRunOutcome } from './patchbay-relay'
 
 const NOW = 1_700_000_600
 
@@ -18,6 +20,10 @@ const READY: PatchbayGroupCheck = {
 }
 
 const AS_SHIPPED: PatchbayGroupCheck = { ...READY, name: 'links', runner: null, harnessSha256: null, timeoutSec: null }
+
+function listing(runs: readonly PatchbayCheckRun[]): PatchbayCheckRuns {
+  return { kind: 'listing', runs, unreadableRows: 0, endVerified: true }
+}
 
 function run(id: string, status: PatchbayCheckRun['status']): PatchbayCheckRun {
   return {
@@ -50,7 +56,7 @@ describe('PatchbayGroupChecks', () => {
     const full: PatchbayGroupChecksProps = {
       groupTitle: 'Page desk',
       checks: [READY],
-      runs: { kind: 'listing', runs: [], unreadableRows: 0 },
+      runs: listing([]),
       nowSec: NOW,
       cancel: null,
       ...props,
@@ -89,6 +95,7 @@ describe('PatchbayGroupChecks', () => {
       runs: {
         kind: 'listing',
         unreadableRows: 2,
+        endVerified: false,
         runs: [
           run('live', { kind: 'running', stopRequestedBy: null }),
           run('stopping', { kind: 'running', stopRequestedBy: 'KEEPER' }),
@@ -98,38 +105,72 @@ describe('PatchbayGroupChecks', () => {
       },
     })
     expect(text('pb-group-check-run-live')).toBe('page keeper-a · task-7 도는 중 · 3분 전 시작')
-    expect(text('pb-group-check-run-stopping')).toBe('page keeper-a · task-7 멈추는 중 · Keeper 요청')
+    expect(text('pb-group-check-run-stopping')).toBe('page keeper-a · task-7 끊는 중 · Keeper 요청 · 3분 전 시작')
     expect(text('pb-group-check-run-failed')).toBe('page keeper-a · task-7 실패 · render 1분 전')
     expect(text('pb-group-check-run-cut')).toBe('page keeper-a · task-7 판정 아님 · 끝이 기록되지 않음 30초 전')
     expect(container.querySelector('[data-testid="pb-group-check-runs-unreadable"]')?.textContent?.trim())
       .toBe('검사 기록 2줄을 읽지 못했습니다. 그 줄의 실행은 목록에 없습니다.')
+    expect(container.querySelector('[data-testid="pb-group-check-runs-end-unverified"]')?.textContent?.trim())
+      .toBe(GROUP_CHECKS_TEXT.endUnverified)
     expect(container.querySelector('button')).toBeNull()
   })
 
   it('lets the operator stop a running run and keeps the request on screen until the server shows it', async () => {
-    const cancel = vi.fn(async (_runId: string) => ok('stop_requested' as const))
+    let answer: (outcome: CancelCheckRunOutcome) => void = () => {}
+    const cancel = vi.fn((_runId: string) => new Promise<Result<CancelCheckRunOutcome, ApiError>>((resolve) => {
+      answer = (outcome) => resolve(ok(outcome))
+    }))
     const live = run('live', { kind: 'running', stopRequestedBy: null })
-    const show = await mount({ cancel, runs: { kind: 'listing', unreadableRows: 0, runs: [live] } })
+    const show = await mount({ cancel, runs: listing([live]) })
     const stop = container.querySelector<HTMLButtonElement>('[data-testid="pb-group-check-run-stop-live"]')
-    expect(stop).not.toBeNull()
+    expect(stop?.getAttribute('aria-label')).toBe('Page desk의 page 검사 끊기 · keeper-a · task-7')
+    expect(container.querySelector('[data-testid="pb-group-check-run-request-live"]')?.textContent).toBe('')
     await act(async () => {
       fireEvent.click(stop!)
     })
     expect(cancel).toHaveBeenCalledWith('live')
     expect(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')).toBeNull()
-    expect(text('pb-group-check-run-live')).toContain(GROUP_CHECKS_TEXT.stopSent)
+    expect(container.querySelector('[data-testid="pb-group-check-run-request-live"]')?.textContent)
+      .toBe(GROUP_CHECKS_TEXT.stopping)
+    await act(async () => {
+      answer('stop_requested')
+    })
+    expect(container.querySelector('[data-testid="pb-group-check-run-request-live"]')?.textContent)
+      .toBe(GROUP_CHECKS_TEXT.stopSent)
 
-    await show({ cancel, runs: { kind: 'listing', unreadableRows: 0, runs: [{ ...live, status: { kind: 'running', stopRequestedBy: 'OPERATOR' } }] } })
-    expect(text('pb-group-check-run-live')).toBe('page keeper-a · task-7 멈추는 중 · 운영자 요청')
+    await show({ cancel, runs: listing([{ ...live, status: { kind: 'running', stopRequestedBy: 'OPERATOR' } }]) })
+    expect(text('pb-group-check-run-live')).toBe('page keeper-a · task-7 끊는 중 · 운영자 요청 · 3분 전 시작')
   })
 
-  it('says when the run had already ended, and offers the stop again while the card still shows it running', async () => {
+  it('says when the run had already ended and does not offer the stop again', async () => {
     const cancel = vi.fn(async (_runId: string) => ok('already_ended' as const))
-    await mount({ cancel, runs: { kind: 'listing', unreadableRows: 0, runs: [run('live', { kind: 'running', stopRequestedBy: null })] } })
+    await mount({ cancel, runs: listing([run('live', { kind: 'running', stopRequestedBy: null })]) })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')!)
     })
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(GROUP_CHECKS_TEXT.alreadyEnded)
+    expect(container.querySelector('[data-testid="pb-group-check-run-request-live"]')?.textContent)
+      .toBe(GROUP_CHECKS_TEXT.alreadyEnded)
+    expect(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')).toBeNull()
+  })
+
+  it('offers the stop again when the request did not reach the server', async () => {
+    const offline: ApiError = { kind: 'network', status: null, code: null, message: 'offline', retryable: true }
+    const cancel = vi.fn<(runId: string) => Promise<Result<CancelCheckRunOutcome, ApiError>>>()
+      .mockImplementationOnce(async () => err(offline))
+      .mockImplementationOnce(async () => {
+        throw new Error('transport threw')
+      })
+    await mount({ cancel, runs: listing([run('live', { kind: 'running', stopRequestedBy: null })]) })
+    const note = () => container.querySelector('[data-testid="pb-group-check-run-request-live"]')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')!)
+    })
+    expect(note()?.textContent).toBe('끊지 못했습니다: offline')
+    expect(note()?.getAttribute('data-tone')).toBe('err')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')!)
+    })
+    expect(note()?.textContent).toBe('끊지 못했습니다: transport threw')
     expect(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')).not.toBeNull()
   })
 

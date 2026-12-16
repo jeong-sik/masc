@@ -2400,7 +2400,7 @@ describe('PatchbayRack DOM integration', () => {
                 argv: ['sh', 'harness/check.sh'],
                 steps: ['render'],
               }],
-              checkRuns: { kind: 'listing', runs: [live], unreadableRows: 0 },
+              checkRuns: { kind: 'listing', runs: [live], unreadableRows: 0, endVerified: true },
             }
           : g),
       }
@@ -7095,6 +7095,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   checkRuns: {
                     __typename: 'PatchbayCheckRunsListing',
                     unreadableRows: 1,
+                    endVerified: false,
                     runs: [
                       {
                         id: 'run-live',
@@ -7362,8 +7363,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       steps: ['render'],
     }])
     const checkRuns = res.value.groups[0]?.checkRuns
-    expect(checkRuns?.kind === 'listing' ? [checkRuns.unreadableRows, checkRuns.runs.map((r) => [r.id, r.status])] : checkRuns)
-      .toEqual([1, [
+    expect(checkRuns?.kind === 'listing'
+      ? [checkRuns.unreadableRows, checkRuns.endVerified, checkRuns.runs.map((r) => [r.id, r.status])]
+      : checkRuns)
+      .toEqual([1, false, [
         ['run-live', { kind: 'running', stopRequestedBy: 'OPERATOR' }],
         ['run-ended', {
           kind: 'ended',
@@ -7456,6 +7459,27 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (!res.ok) return
     expect(sentVariables).toEqual([{ id: 'patch-1', toml: '[patch]\nname="x"\n', createOnly: true }])
     expect(res.value).toEqual({ kind: 'already_exists', id: 'patch-1' })
+  })
+
+  it('sends Mutation.cancelCheckRun with the run id and fails closed on an answer it does not know', async () => {
+    const answers = ['STOP_REQUESTED', 'ALREADY_ENDED', 'UNKNOWN_RUN', 'PAUSED']
+    const sentVariables: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+      if (typeof body === 'object' && body !== null && 'variables' in body) sentVariables.push(body.variables)
+      return new Response(
+        JSON.stringify({ data: { cancelCheckRun: answers[sentVariables.length - 1] } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const read = async () => {
+      const res = await defaultPatchbayTransport.cancelCheckRun!('run-1')
+      return res.ok ? res.value : res.error.kind
+    }
+    expect([await read(), await read(), await read(), await read()])
+      .toEqual(['stop_requested', 'already_ended', 'unknown_run', 'decode'])
+    expect(sentVariables).toEqual(answers.map(() => ({ runId: 'run-1' })))
   })
 
   it('sends Mutation.setKeeperGroup via POST /graphql and decodes SetKeeperGroupResult closed union', async () => {

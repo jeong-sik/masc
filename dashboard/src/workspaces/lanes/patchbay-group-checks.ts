@@ -32,14 +32,15 @@ const HARNESS_SHOWN_CHARS = 12
 export const GROUP_CHECKS_TEXT = {
   region: '검사',
   runnerUnset: '상자 미지정',
-  harnessUnset: '하네스 없음',
+  harnessUnset: '하네스 미지정',
   timeoutUnset: '한도 미지정',
   unsetNote: '빠진 칸을 채우기 전에는 이 검사가 시작되지 않습니다.',
-  noRuns: '아직 돈 검사가 없습니다.',
+  noRuns: '아직 실행한 검사가 없습니다.',
   unavailable: '이 서버는 검사 실행을 읽지 못합니다.',
-  stop: '멈추기',
-  stopping: '멈추는 중…',
-  stopSent: '멈춤을 요청했습니다.',
+  endUnverified: '검사 기록의 끝을 확인하지 못했습니다. 가장 최근 실행이 목록에 없을 수 있습니다.',
+  stop: '끊기',
+  stopping: '끊기 요청을 보내는 중입니다.',
+  stopSent: '끊기를 요청했습니다.',
   alreadyEnded: '이미 끝난 실행입니다.',
   unknownRun: '이 서버가 모르는 실행입니다.',
 } as const
@@ -79,9 +80,9 @@ function runningText(stopRequestedBy: PatchbayCheckRunCanceller | null, started:
     case null:
       return [`도는 중 · ${started} 시작`, 'info']
     case 'OPERATOR':
-      return ['멈추는 중 · 운영자 요청', 'warn']
+      return [`끊는 중 · 운영자 요청 · ${started} 시작`, 'warn']
     case 'KEEPER':
-      return ['멈추는 중 · Keeper 요청', 'warn']
+      return [`끊는 중 · Keeper 요청 · ${started} 시작`, 'warn']
   }
 }
 
@@ -101,18 +102,35 @@ export function unreadableRowsText(rows: number): string {
 }
 
 function cancelFailedText(message: string): string {
-  return `멈추지 못했습니다: ${message}`
+  return `끊지 못했습니다: ${message}`
 }
 
 function seconds(n: number): string {
   return n % 60 === 0 ? `${n / 60}분` : `${n}초`
 }
 
-/** A stop request this reader sent, until the server's read of the run shows it. */
+/** A stop request this reader sent, until the server's read of the run shows it. A request that did not
+ *  reach the server can be sent again. The server's other answers say this run cannot be stopped, so a
+ *  second request would get the same answer. */
 type StopRequest =
   | { readonly phase: 'sending' }
   | { readonly phase: 'sent' }
-  | { readonly phase: 'refused'; readonly note: string }
+  | { readonly phase: 'answered'; readonly note: string }
+  | { readonly phase: 'failed'; readonly note: string }
+
+function requestNote(request: StopRequest | undefined): string {
+  if (request === undefined) return ''
+  switch (request.phase) {
+    case 'sending':
+      return GROUP_CHECKS_TEXT.stopping
+    case 'sent':
+      return GROUP_CHECKS_TEXT.stopSent
+    case 'answered':
+      return request.note
+    case 'failed':
+      return request.note
+  }
+}
 
 export interface PatchbayGroupChecksProps {
   readonly groupTitle: string
@@ -132,23 +150,31 @@ export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
     const cancel = props.cancel
     if (cancel === null) return
     setRequest(runId, { phase: 'sending' })
-    void cancel(runId).then((res) => {
-      if (!res.ok) {
-        setRequest(runId, { phase: 'refused', note: cancelFailedText(res.error.message) })
-        return
-      }
-      switch (res.value) {
-        case 'stop_requested':
-          setRequest(runId, { phase: 'sent' })
+    void cancel(runId).then(
+      (res) => {
+        if (!res.ok) {
+          setRequest(runId, { phase: 'failed', note: cancelFailedText(res.error.message) })
           return
-        case 'already_ended':
-          setRequest(runId, { phase: 'refused', note: GROUP_CHECKS_TEXT.alreadyEnded })
-          return
-        case 'unknown_run':
-          setRequest(runId, { phase: 'refused', note: GROUP_CHECKS_TEXT.unknownRun })
-          return
-      }
-    })
+        }
+        switch (res.value) {
+          case 'stop_requested':
+            setRequest(runId, { phase: 'sent' })
+            return
+          case 'already_ended':
+            setRequest(runId, { phase: 'answered', note: GROUP_CHECKS_TEXT.alreadyEnded })
+            return
+          case 'unknown_run':
+            setRequest(runId, { phase: 'answered', note: GROUP_CHECKS_TEXT.unknownRun })
+            return
+        }
+      },
+      (error: unknown) => {
+        setRequest(runId, {
+          phase: 'failed',
+          note: cancelFailedText(error instanceof Error ? error.message : String(error)),
+        })
+      },
+    )
   }
 
   const definitions = props.checks.map((check) => {
@@ -192,6 +218,11 @@ export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
       case 'listing': {
         const listing = props.runs
         return html`
+          ${!listing.endVerified && html`
+            <p className="pb-group-checks-note" role="status" data-testid="pb-group-check-runs-end-unverified">
+              ${GROUP_CHECKS_TEXT.endUnverified}
+            </p>
+          `}
           ${listing.unreadableRows > 0 && html`
             <p className="pb-group-checks-note" role="status" data-testid="pb-group-check-runs-unreadable">
               ${unreadableRowsText(listing.unreadableRows)}
@@ -207,6 +238,7 @@ export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
                   const stoppable = props.cancel !== null
                     && run.status.kind === 'running'
                     && run.status.stopRequestedBy === null
+                  const sendsAgain = request === undefined || request.phase === 'failed'
                   const title = run.status.kind === 'ended'
                     ? run.status.sentence
                     : `${run.artifacts.join(', ')} · 한도 ${seconds(run.timeoutSec)}`
@@ -218,25 +250,24 @@ export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
                       ${run.status.kind === 'ended' && html`
                         <span className="pb-group-check-run-at">${formatRelativeTimeKo(run.status.endedAt, props.nowSec)}</span>
                       `}
-                      ${stoppable && (request === undefined || request.phase === 'refused') && html`
+                      ${stoppable && sendsAgain && html`
                         <button
                           type="button"
                           className="pb-btn pb-btn--sm"
                           data-testid=${`pb-group-check-run-stop-${run.id}`}
-                          aria-label=${`${props.groupTitle}의 ${run.check} 검사 멈추기`}
+                          aria-label=${`${props.groupTitle}의 ${run.check} 검사 끊기 · ${run.keeper} · ${run.task}`}
                           onClick=${() => stop(run.id)}
                         >
                           ${GROUP_CHECKS_TEXT.stop}
                         </button>
                       `}
-                      ${stoppable && request?.phase === 'sending' && html`
-                        <span className="pb-group-check-run-request" role="status">${GROUP_CHECKS_TEXT.stopping}</span>
-                      `}
-                      ${stoppable && request?.phase === 'sent' && html`
-                        <span className="pb-group-check-run-request" role="status">${GROUP_CHECKS_TEXT.stopSent}</span>
-                      `}
-                      ${stoppable && request?.phase === 'refused' && html`
-                        <span className="pb-group-check-run-request" role="alert">${request.note}</span>
+                      ${stoppable && html`
+                        <span
+                          className="pb-group-check-run-request"
+                          role="status"
+                          data-testid=${`pb-group-check-run-request-${run.id}`}
+                          data-tone=${request?.phase === 'failed' ? 'err' : undefined}
+                        >${requestNote(request)}</span>
                       `}
                     </li>
                   `

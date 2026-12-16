@@ -819,7 +819,7 @@ function relayGroup(id: string, members: readonly (readonly [string, 'IDLE' | 'B
     members: members.map(([name, status]) => ({ name, status })),
     outJacks: [],
     checks: [],
-    checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, runs: [] },
+    checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, endVerified: true, runs: [] },
   }
 }
 
@@ -1784,7 +1784,7 @@ describe('WorkflowsTab DOM integration', () => {
               members: [{ name: 'k-rack', status: 'IDLE' }],
               outJacks: [],
               checks: [],
-              checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, runs: [] },
+              checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, endVerified: true, runs: [] },
             }],
             configuredKeeperNames: ['k-rack'],
           })

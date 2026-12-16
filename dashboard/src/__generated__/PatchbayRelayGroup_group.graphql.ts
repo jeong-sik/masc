@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e9e90f970c50c00b2f0381c048c2926a>>
+ * @generated SignedSource<<7f541b3d976e1f5e2e3510c67702232b>>
  * @lightSyntaxTransform
  */
 
@@ -15,6 +15,7 @@ import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayGroup_group$data = {
   readonly checkRuns: {
     readonly __typename: "PatchbayCheckRunsListing";
+    readonly endVerified: boolean;
     readonly runs: ReadonlyArray<{
       readonly artifacts: ReadonlyArray<string>;
       readonly check: string;
@@ -82,6 +83,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayGroup_group"
 };
 
-(node as any).hash = "4345b9f56c917f76c8091ffa34ecac2b";
+(node as any).hash = "547d7d264385b3bf998bdb054f06bb7c";
 
 export default node;

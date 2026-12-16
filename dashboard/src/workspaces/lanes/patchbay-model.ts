@@ -120,9 +120,15 @@ export interface PatchbayCheckRun {
 }
 
 /** A group's runs as the server read them: every running run and the last ended run of each check, newest
- *  first. A server without a check service says so instead of listing no runs. */
+ *  first. A server without a check service says so instead of listing no runs. `endVerified` is false when
+ *  the server's startup could not confirm the record's last line, so the newest run may be missing. */
 export type PatchbayCheckRuns =
-  | { readonly kind: 'listing'; readonly runs: readonly PatchbayCheckRun[]; readonly unreadableRows: number }
+  | {
+    readonly kind: 'listing'
+    readonly runs: readonly PatchbayCheckRun[]
+    readonly unreadableRows: number
+    readonly endVerified: boolean
+  }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 export interface PatchbayGroup {

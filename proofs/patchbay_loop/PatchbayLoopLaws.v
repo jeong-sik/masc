@@ -1482,29 +1482,58 @@ Proof.
     rewrite <- (split_count other names). apply Nat.add_le_mono; [exact Count|exact Seats].
 Qed.
 
-(** Keep alternatives of a negated conjunction separate. First try a
-    false left operand. Only its complement still needs the right one
-    to be false. A continuation never builds a list of all assignments. *)
+(** Evaluate each operand once for a given assignment. Only a fresh
+    observation can split the search. A false left operand skips the
+    right one. If a later gate fails, resume at a fresh choice rather
+    than asking the same subtree for the opposite result. *)
 Section Alternatives.
 Variable accepts : claims -> bool.
-Fixpoint explore (part : test) (truth : bool) (d : claims)
-    (finish : claims -> bool) : bool :=
+Fixpoint explore (part : test) (d : claims)
+    (finish : bool -> claims -> bool) : bool :=
   match part with
-  | Fixed b => if Bool.eqb b truth then finish d else false
+  | Fixed b => finish b d
   | Atom g =>
-      if mem G same g (if truth then yes d else no d) then finish d
-      else let next := require (Atom g) truth d in
-           if accepts next then finish next else false
-  | Invert t => explore t (negb truth) d finish
+      if mem G same g (yes d) then finish true d
+      else if mem G same g (no d) then finish false d
+      else
+        let branch := fun answer =>
+          let next := require (Atom g) answer d in
+          if accepts next then finish answer next else false in
+        if branch false then true else branch true
+  | Invert t => explore t d (fun result more => finish (negb result) more)
   | Both a b =>
-      if truth then explore a true d (fun more => explore b true more finish)
-      else if explore a false d finish then true
-           else explore a true d (fun more => explore b false more finish)
+      explore a d (fun result more =>
+        if result then explore b more finish else finish false more)
   end.
 
 Definition permits part :=
   let initial := require part true empty in
-  if accepts initial then explore part true initial (fun _ => true) else false.
+  if accepts initial then explore part initial (fun result _ => result) else false.
+
+Fixpoint settled (d : claims) (part : test) : Prop :=
+  match part with
+  | Fixed _ => True
+  | Atom g => In g (yes d) \/ In g (no d)
+  | Invert t => settled d t
+  | Both a b => settled d a /\ settled d b
+  end.
+
+Theorem settled_once holds part d :
+  consistent holds d -> settled d part ->
+  forall finish, explore part d finish = finish (value holds part) d.
+Proof.
+  intros [Y N]. induction part as [v|g|part IH|a IH b JH]; intros Known finish;
+    cbn [explore value].
+  - reflexivity.
+  - destruct (mem G same g (yes d)) eqn:E.
+    + apply (mem_In G same exact) in E. rewrite (Y g E). reflexivity.
+    + destruct Known as [Already|Absent].
+      * exfalso. exact (mem_not_In G same exact g _ E Already).
+      * rewrite (N g Absent), (proj2 (mem_In G same exact g _) Absent). reflexivity.
+  - rewrite IH by exact Known. reflexivity.
+  - destruct Known as [A B]. rewrite IH by exact A.
+    destruct (value holds a); [apply JH; exact B|reflexivity].
+Qed.
 
 Variable holds : G -> bool.
 Definition witnessed d := NoDup (yes d) /\ consistent holds d.
@@ -1521,21 +1550,24 @@ Qed.
 Theorem explore_keeps t truth :
   allows holds t truth ->
   forall d finish, witnessed d ->
-    (forall next, witnessed next -> finish next = true) ->
-    explore t truth d finish = true.
+    (forall next, witnessed next -> finish truth next = true) ->
+    explore t d finish = true.
 Proof.
-  intros Allowed. induction Allowed as [b|g|t b H IH|a b x y A IH B JH];
-    intros d finish W Done; cbn [explore].
-  - destruct b; simpl; auto.
-  - destruct (mem G same g (if holds g then yes d else no d)); [auto|].
-    pose proof (extends _ _ _ (Atom_ok holds g) W) as Next.
-    rewrite successful by exact Next. auto.
-  - rewrite negb_involutive. auto.
-  - destruct x, y; cbn [andb].
-    + apply IH; auto.
-    + destruct (explore a false d finish); auto.
-    + rewrite IH; auto.
-    + rewrite IH; auto.
+  intro Allowed. apply allows_iff in Allowed. subst truth.
+  induction t as [v|g|t IH|a IH b JH]; intros d finish W Done;
+    cbn [explore value] in *.
+  - auto.
+  - destruct (mem G same g (yes d)) eqn:Y.
+    + apply (mem_In G same exact) in Y. rewrite (proj1 (proj2 W) g Y) in Done. auto.
+    + destruct (mem G same g (no d)) eqn:N.
+      * apply (mem_In G same exact) in N. rewrite (proj2 (proj2 W) g N) in Done. auto.
+      * pose proof (extends _ _ _ (Atom_ok holds g) W) as Next.
+        pose proof (successful _ Next) as Accepted. specialize (Done _ Next).
+        destruct (holds g); rewrite Accepted, Done; [|reflexivity].
+        destruct (accepts (require (Atom g) false d)); [destruct (finish false _)|]; reflexivity.
+  - apply IH; auto.
+  - apply IH; [exact W|]. intros next Seen.
+    destruct (value holds a); cbn [andb] in Done; auto.
 Qed.
 
 Theorem permits_keeps part :
@@ -1544,7 +1576,7 @@ Proof.
   intro Allowed. unfold permits.
   assert (Init : witnessed (require part true empty)).
   { apply extends; [exact Allowed|]. split; [constructor|split; simpl; tauto]. }
-  rewrite successful by exact Init. apply explore_keeps; auto.
+  rewrite successful by exact Init. eapply explore_keeps; eauto.
 Qed.
 End Alternatives.
 

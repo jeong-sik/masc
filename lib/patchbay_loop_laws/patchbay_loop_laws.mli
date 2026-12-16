@@ -3,8 +3,6 @@ val negb : bool -> bool
 
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
-val eqb : bool -> bool -> bool
-
 module Nat :
  sig
  end
@@ -295,8 +293,8 @@ module Joint :
   val coherent : ('a1 -> 'a1 -> bool) -> 'a1 claims -> bool
 
   val explore :
-    ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool -> 'a1
-    claims -> ('a1 claims -> bool) -> bool
+    ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> 'a1 claims ->
+    (bool -> 'a1 claims -> bool) -> bool
 
   val permits :
     ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool

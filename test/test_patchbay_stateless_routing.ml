@@ -831,6 +831,21 @@ let test_gate_observations () =
     check both z;
     check (S.Gate_not both) z) terms) terms) terms
 
+(* A known false observation in a nested formula cannot fork another
+   assignment. A feasibility callback must never see it as true. *)
+let test_joint_fixed_reading () =
+  let module J = Patchbay_loop_laws.Joint in
+  let name = "approval_clear" in
+  let same = J.Atom name in
+  let opposite t = J.Invert (J.Both (t,J.Fixed true)) in
+  let accepts (d : string J.claims) =
+    if List.mem name d.yes then
+      Alcotest.fail "a fixed negative observation was proposed again as positive";
+    List.mem name d.no in
+  let gate = J.Both (J.Invert same, opposite (opposite same)) in
+  Alcotest.(check bool) "no reading meets both requirements" false
+    (J.permits String.equal accepts gate)
+
 let test_unknown_utility_inputs () =
   let route ~actor ~branch ~outer =
     let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
@@ -1014,6 +1029,7 @@ let () =
           Alcotest.test_case "the gate can require a restricted owner" `Quick test_idle_owner;
           Alcotest.test_case "idle alternatives match concrete assignments" `Quick test_gate_alternatives;
           Alcotest.test_case "approval and phase readings agree across a path" `Quick test_gate_observations;
+          Alcotest.test_case "a fixed observation does not branch again" `Quick test_joint_fixed_reading;
           Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;

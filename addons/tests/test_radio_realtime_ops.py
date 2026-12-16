@@ -5234,19 +5234,27 @@ async function run() {
     assert.strictEqual(delays.size, 0);
   }
 
-  const overlap = pending.length;
-  cue("segment_start");
-  cue("station_buffer");
-  pending[overlap].reply("Voice after next");
-  await turn();
-  ctx.RadioPlayer.ended({ finishedVoiceId: "Voice after next" });
-  assert.ok(!pending[overlap + 1].signal.aborted, "keep the other read of the same cut");
-  pending[overlap + 2].reply("End of break");
-  await turn();
-  assert.ok(pending[overlap + 1].signal.aborted);
-  pending[overlap + 1].reply("stale");
-  await turn();
-  assert.strictEqual(els.get("np-title").textContent, "End of break");
+  // Either response can also arrive immediately before the local end.
+  for (const result of ["first", "second", "503"]) {
+    const i = pending.length;
+    const previous = els.get("np-title").textContent;
+    const next = result === "503" ? "End of break" : "Next after " + result;
+    cue("segment_start");
+    cue("station_buffer");
+    const faster = result === "first" ? i : i + 1;
+    const slower = faster === i ? i + 1 : i;
+    if (result === "503") pending[faster].fail();
+    else pending[faster].reply(previous);
+    await turn();
+    ctx.RadioPlayer.ended({ finishedVoiceId: previous });
+    assert.ok(!pending[slower].signal.aborted, "keep the other read of the same cut");
+    pending[i + 2].reply(next);
+    await turn();
+    assert.ok(pending[slower].signal.aborted);
+    pending[slower].reply("stale");
+    await turn();
+    assert.strictEqual(els.get("np-title").textContent, next);
+  }
 
   // Only a matching voice with a fresh station cut can reuse the read.
   for (const [reason, event] of [

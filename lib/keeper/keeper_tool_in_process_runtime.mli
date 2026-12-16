@@ -40,6 +40,11 @@ val network_read_call_summary : network_read_replay -> string option
     and the replay engine both state it through this function. [None] when
     the leaf's argument is absent, not a string, or blank. *)
 
+val network_read_gate_input : network_read_replay -> Yojson.Safe.t
+(** The Gate envelope a network_read call submits:
+    [{"capability": "web_search" | "web_fetch", "input": <args>}].
+    {!network_read_replay_of_gate_input} reads it back to the same value. *)
+
 type connector_post_replay = Keeper_connector_post_replay.connector_post_replay =
   | Replay_native_post of
       { input : Yojson.Safe.t; route : Keeper_native_origin_reply.t; content : string }

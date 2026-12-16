@@ -377,6 +377,11 @@ let network_read_call_summary replay =
   | Replay_web_fetch args -> leaf_string_argument "url" args
 ;;
 
+let network_read_gate_input = function
+  | Replay_web_search args -> `Assoc [ "capability", `String "web_search"; "input", args ]
+  | Replay_web_fetch args -> `Assoc [ "capability", `String "web_fetch"; "input", args ]
+;;
+
 let handle_web_search_with_outcome
       ~config
       ~(meta : keeper_meta)
@@ -386,7 +391,7 @@ let handle_web_search_with_outcome
       ~args
       ()
   =
-  let input = `Assoc [ "capability", `String "web_search"; "input", args ] in
+  let replay = Replay_web_search args in
   with_external_gate_execution
     ~config
     ~meta
@@ -394,8 +399,8 @@ let handle_web_search_with_outcome
     ?gate_context
     ?gate_grant
     ~operation:network_read_gate_operation
-    ~input
-    ~call_summary:(network_read_call_summary (Replay_web_search args))
+    ~input:(network_read_gate_input replay)
+    ~call_summary:(network_read_call_summary replay)
   @@ fun () ->
   let tool_name = "masc_web_search" in
   let start_time = Tool_timing.start () in
@@ -420,7 +425,7 @@ let handle_web_fetch_with_outcome
       ~args
       ()
   =
-  let input = `Assoc [ "capability", `String "web_fetch"; "input", args ] in
+  let replay = Replay_web_fetch args in
   with_external_gate_execution
     ~config
     ~meta
@@ -428,8 +433,8 @@ let handle_web_fetch_with_outcome
     ?gate_context
     ?gate_grant
     ~operation:network_read_gate_operation
-    ~input
-    ~call_summary:(network_read_call_summary (Replay_web_fetch args))
+    ~input:(network_read_gate_input replay)
+    ~call_summary:(network_read_call_summary replay)
   @@ fun () ->
   Tool_misc_web_fetch.handle
     ~base_path:config.Workspace_utils.base_path

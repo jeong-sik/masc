@@ -51,8 +51,9 @@ val adapter_loop :
     - [Run_finished]: an answer or a status is written over the draft (or
       posted when there is none) with the trail appended. Only the text is
       split at Discord's limit; the trail block stays whole in one message.
-      Standalone links, images, code and Mermaid blocks in the answer become
-      embeds. With no answer the draft is deleted.
+      The first failed part stops the answer, including later overflow
+      messages and embeds derived from that text. With no answer the draft
+      is deleted.
     - [Event_error]: the draft becomes the error notice, or one is posted.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.

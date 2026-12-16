@@ -22,54 +22,22 @@ let pp_error = Discord_rest_client.pp_error
 let send_message ?clock ~token ~channel_id ?reply_to_message_id ~content () =
   let content = Observability_redact.redact_text content in
   let limit = Discord_rest_client.message_content_limit in
-  let len = String.length content in
-  if len = 0 then Ok ()
-  else if len <= limit then
-    match
-      Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+  let rec send rest =
+    if String.equal rest "" then Ok ()
+    else
+      let chunk, remaining =
+        Discord_rest_client.split_at_codepoint rest ~limit
+      in
+      match Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
         Discord_rest_client.send_message ?clock ~token ~channel_id
-          ?reply_to_message_id ~content ())
-    with
-    | Ok _msg_id -> Ok ()
-    | Error err ->
-        let err_str = Format.asprintf "%a" Discord_rest_client.pp_error err in
-        Log.Keeper.warn
-          "keeper_chat_discord: send_message failed: %s" err_str;
-        Error err
-  else
-    let rec send_chunks first_error rest =
-      if String.length rest = 0 then
-        match first_error with
-        | None -> Ok ()
-        | Some err -> Error err
-      else
-        (* Split on a codepoint boundary: Discord measures the limit in
-           Unicode scalar values, and a mid-codepoint byte cut produces
-           invalid UTF-8 that Discord rejects with a 400. *)
-        let chunk, remaining =
-          Discord_rest_client.split_at_codepoint rest ~limit
-        in
-        (match
-           Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
-             Discord_rest_client.send_message ?clock ~token ~channel_id
-               ?reply_to_message_id ~content:chunk ())
-         with
-         | Ok _msg_id -> send_chunks first_error remaining
-         | Error err ->
-             let err_str = Format.asprintf "%a" Discord_rest_client.pp_error err in
-             Log.Keeper.warn
-               "keeper_chat_discord: send_message chunk failed: %s" err_str;
-             (* Preserve the existing best-effort overflow behavior, but return
-                the first failure after all remaining chunks are attempted so
-                the terminal delivery receipt cannot claim success. *)
-             let first_error =
-               match first_error with
-               | None -> Some err
-               | Some _ -> first_error
-             in
-             send_chunks first_error remaining)
-    in
-    send_chunks None content
+          ?reply_to_message_id ~content:chunk ()) with
+      | Ok _ -> send remaining
+      | Error err ->
+          Log.Keeper.warn "keeper_chat_discord: send_message failed: %s"
+            (Format.asprintf "%a" Discord_rest_client.pp_error err);
+          Error err
+  in
+  send content
 
 (* Truncate to Discord message limit for PATCH edits, with redaction.
    Cuts on a codepoint boundary so the PATCH body stays valid UTF-8. *)
@@ -493,11 +461,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
         let delivered_messages text = final_messages ~text ~trail in
         let deliver messages =
-          let send_rest rest =
-            List.fold_left
-              (fun result content ->
-                combine_delivery_results result (send_reply ~content))
-              (Ok ()) rest
+          let rec send_rest = function
+            | [] -> Ok ()
+            | content :: rest ->
+                Result.bind (send_reply ~content) (fun () -> send_rest rest)
           in
           match message, messages with
           | _, [] -> Ok ()
@@ -521,14 +488,14 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                       (Format.asprintf "%a" Discord_rest_client.pp_error err);
                     Error err
               in
-              combine_delivery_results head_result (send_rest rest)
+              Result.bind head_result (fun () -> send_rest rest)
           | Created mid, head :: rest ->
               (* Bound first: OCaml evaluates arguments right to left, and
                  the rest must not reach the channel before its head. *)
               let head_result =
                 finally_write (fun () -> edit_message ~message_id:mid ~content:head)
               in
-              combine_delivery_results head_result (send_rest rest)
+              Result.bind head_result (fun () -> send_rest rest)
         in
         let final_result, reply_text, visible =
           match Keeper_chat_reply_draft.final draft with
@@ -564,8 +531,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         if visible then on_visible_reply final_result
         else if !sent_rich then on_visible_reply !rich_delivery;
         (match reply_text with
-         | Some text
-           when Option.is_none reply_to_message_id || Result.is_ok final_result ->
+         | Some text when Result.is_ok final_result ->
              List.iter send_rich_embed (rich_embeds_of_text text)
          | Some _ | None -> ());
         Keeper_chat_events.reader_gone events

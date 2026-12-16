@@ -191,11 +191,10 @@ val same_route : t -> t -> bool
 (** [same_conversation a b] is [true] when two channels identify the same
     connector conversation for stimulus-batching purposes: same
     channel/thread location, regardless of which specific message a reply
-    would target. This is deliberately looser than {!same_route}: Discord's
-    [reply_to_message_id] and Slack's [thread_ts] are stamped per inbound
-    message at the ambient producer, so two pending messages from the same
-    conversation almost never share a {!same_route} value. Two [Unrouted]
-    values are never the same conversation, matching {!same_route}. *)
+    would target. A Slack thread belongs to its workspace, channel and
+    DM binding. A message outside the thread stays outside. Discord's
+    [reply_to_message_id] is per message within a channel. Different authors
+    can share a conversation. [Unrouted] never matches. *)
 val same_conversation : t -> t -> bool
 
 (** [to_yojson t] serializes to a tagged object [{ "kind": <tag>; ... }]. *)

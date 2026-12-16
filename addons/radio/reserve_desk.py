@@ -48,6 +48,12 @@ def _edition(air, ch, host, now, plan):
                     plan.curator, plan.min_seconds)
 
 
+def _window(st, ch, now):
+    show, _, end = ch.current_show(now, st.tz())
+    day, midnight = st.broadcast_day(now)
+    return show, day, min(end, midnight) if ch.shows else midnight
+
+
 def _assignment(air, ch, now, plan, *, empty=False):
     st = air.config.station
     if (not plan or not plan.curator or ch.id not in plan.channels or not ch.enabled
@@ -56,7 +62,7 @@ def _assignment(air, ch, now, plan, *, empty=False):
         return None
     desk = desk_binding(air, plan.curator)
     host, shift, _, _ = air.effective_host(ch, now, st.tz())
-    show, _, end = ch.current_show(now, st.tz())
+    show, day, deadline = _window(st, ch, now)
     if (not desk or not host or host == plan.curator or not air._presenter_on_air(ch, host, shift)
             or (ch.shows and (not show or show.format == SlotFormat.READING))
             or not air.scripts.has_review_outputs(host)):
@@ -75,9 +81,8 @@ def _assignment(air, ch, now, plan, *, empty=False):
             or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, air._programme_key(ch, now))
             or air.story_due(ch, host, now)):
         return None
-    day, midnight = st.broadcast_day(now)
     assignment = Assignment(_edition(air, ch, host, now, plan), ch.id, host, plan.curator, desk, mic,
-                            playing["ends_at"], min(end, midnight) if ch.shows else midnight, plan.min_seconds)
+                            playing["ends_at"], deadline, plan.min_seconds)
     if not assignment.fits(plan.min_seconds):
         return None
     if not empty and air.reserve.inventory(air, ch.id, now, day, plan.min_seconds).available:
@@ -194,4 +199,7 @@ def origin(air, ch, host, track, now):
     if (any(track[key] != value for key, value in offer["recording"].items())
             or not air.reserve._playable(air, [track["id"]])):
         raise ValueError("The offered recording has changed")
-    return {"edition": edition, "curator": plan.curator}
+    # The same presenter can stay on the microphone across midnight.
+    # Keep this offer's original broadcast-day boundary through review.
+    _, _, deadline = _window(air.config.station, ch, now)
+    return {"edition": edition, "curator": plan.curator, "deadline": deadline}

@@ -1335,8 +1335,11 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
-        if pending and "music_offer" in copy and not self.air.reserve._playable(self.air, [copy["track_id"]]):
-            return "recording_changed"
+        if "music_offer" in copy:
+            if not self.air.reserve._playable(self.air, [copy["track_id"]]):
+                return "recording_changed"
+            if pending and not self._fits_offer(copy, now, None):
+                return "intro_too_late"
         if pending and copy["track_id"] and self.played_recently(row["channel"], copy["track_id"], now):
             return self._repeat_reason()
         if pending and copy.get("previous_segment_id"):
@@ -1363,6 +1366,14 @@ class ScriptDesk:
         finish = now + voice["duration"]
         return deadline is None or (finish + AIR_TICK_SECONDS < deadline
                                     and finish + requested_seconds <= deadline)
+
+    @staticmethod
+    def _fits_offer(copy: dict, start: float, intro: float | None) -> bool:
+        # At the second cut the introduction has aired. Even a late tick
+        # must leave room for the entire recording before the original end.
+        if intro is not None:
+            start += intro + AIR_TICK_SECONDS
+        return start + copy["recording"]["seconds"] <= copy["music_offer"]["deadline"]
 
     def needs_previous_song(self, segment_id: str) -> bool:
         """Only a reviewed back announcement must immediately follow the last song."""
@@ -1397,13 +1408,20 @@ class ScriptDesk:
         request = json.loads(row["copy_json"]).get("request_id")
         return bool(request and self._request_pending(request))
 
-    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False) -> str | None:
+    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False,
+                      projected_segment: str | None = None) -> str | None:
         """Validate the pending pair without resolving the air queue recursively."""
         if row["state"] != State.QUEUED:
             return "withdrawn"
         copy = json.loads(row["copy_json"])
         if reason := self._stale_reason(row, copy, now):
             return reason
+        if "music_offer" in copy:
+            # A projection of the song itself has already charged the introduction.
+            intro = (row["duration"] if row["started_at"] is None
+                     and projected_segment != row["track_segment_id"] else None)
+            if not self._fits_offer(copy, start_at, intro):
+                return "intro_too_late"
         if row["started_at"] is not None:
             return None
         if row["voice_status"] != SegmentStatus.QUEUED:
@@ -1442,6 +1460,7 @@ class ScriptDesk:
         row = self._queued(segment_id)
         return row is None or self._queue_reason(
             row, now, start_at=now if start_at is None else start_at,
+            projected_segment=segment_id if start_at is not None else None,
         ) is None
 
     def _cancel_pair(self, row, reason: str, now: float):
@@ -1683,6 +1702,9 @@ class ScriptDesk:
             raise ValueError("The programme, recording or approved copy changed")
         if "newsroom" in copy and not self._news_item(copy["newsroom"], row["script_id"]):
             raise ValueError("This newsroom item is already closed")
+        if "music_offer" in copy and not self._fits_offer(
+                copy, self._next_start(row["channel"], now), voice["duration"]):
+            raise ValueError("The introduction and offered recording cannot finish before handover")
         if (track or copy.get("ask_guest")) and not self._fits_intro(row, voice, now):
             raise ValueError("There is no room for the introduction and handoff in this programme.")
         if copy["request_id"]:

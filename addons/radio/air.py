@@ -4441,7 +4441,7 @@ class AirEngine:
                 **({"excerpt_id": excerpt_id} if excerpt_id is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
-            if actor and track and not request_id:
+            if actor and track:
                 if proposal := reserve_desk.origin(self, current, actor, track, at):
                     if delivery != Delivery.SCRIPTED:
                         raise ValueError("An offered recording requires a scripted introduction and independent review")

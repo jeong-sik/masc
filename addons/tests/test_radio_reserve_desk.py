@@ -116,6 +116,114 @@ class Curation(ReserveStation):
         self.assertEqual((await self.boundary())["speaker"], "station")
         self.assertEqual((await self.boundary())["track_id"], args["track_id"])
 
+    async def queue_suggestion(self, *, with_message=False, rejected=False):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        intro = {"channel": "main", "consent": True, "text": "함께 들어요. {song}", "track_id": args["track_id"]}
+        if with_message:
+            message = self.store.add_listener_request(listener_name="L", query_text="안녕하세요", now=self.now)
+            intro["request_id"] = message["id"]
+            await self.call("host-a", "radio_speak", delivery="ad_lib", rejected=True, **intro)
+        draft = await self.call("host-a", "radio_speak", delivery="scripted", **intro)
+        signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
+        review = {"grant": event_id("radio", signal["binding"], signal["id"]),
+                  "decision": "approve", "script_id": draft["script_id"], "revision": 1}
+        if with_message:
+            await self.call("curator", "radio_script_review", rejected=True, **review)
+        await self.call("editor", "radio_script_review", rejected=rejected, **review)
+        return self.store.queued_segments()
+
+    def block_upload(self):
+        self.station.write_text(self.station.read_text().replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1))
+        self.config.reload_strict()
+
+    async def test_adding_a_listener_message_keeps_independent_review_and_the_pending_request(self):
+        intro, song = await self.queue_suggestion(with_message=True)
+        self.block_upload()
+        await self.boundary()
+        for item in (intro, song):
+            self.assertEqual(self.store.get_segment(item["id"])["status"], "cancelled")
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+
+    async def test_source_withdrawal_after_approval_cancels_the_pair_before_the_intro(self):
+        intro, song = await self.queue_suggestion()
+        other = await self.air.speak(actor="host-a", text="다음 소식도 들어 보세요.", consent=True)
+        self.block_upload()
+        self.assertEqual((await self.boundary())["id"], other["voice_segment"]["id"])
+        for item in (intro, song):
+            self.assertEqual(self.store.get_segment(item["id"])["status"], "cancelled")
+
+    async def test_source_withdrawal_during_intro_cancels_only_the_unheard_song(self):
+        intro, song = await self.queue_suggestion()
+        self.assertEqual((await self.boundary())["id"], intro["id"])
+        self.block_upload()
+        await self.boundary()
+        self.assertEqual(self.store.get_segment(intro["id"])["status"], "finished")
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+
+    async def test_approval_checks_rendered_intro_and_song_against_next_cut(self):
+        self.now = _kst_ts(23, 56) + 6
+        self.assertFalse(await self.queue_suggestion(rejected=True))
+
+    async def test_approved_pair_holds_its_whole_interval_for_following_speech(self):
+        self.now = _kst_ts(23, 56)
+        intro, song = await self.queue_suggestion()
+        await self.call("host-a", "radio_speak", channel="main", text="다음 소식입니다.",
+                        consent=True, delivery="ad_lib", rejected=True)
+        self.assertEqual((await self.boundary())["id"], intro["id"])
+        self.assertEqual((await self.boundary())["id"], song["id"])
+
+    async def test_late_cut_never_announces_an_offer_that_cannot_finish(self):
+        self.station.write_text(self.station.read_text().replace("end_hour = 24", "end_hour = 18", 1))
+        self.config.reload_strict()
+        self.now = _kst_ts(17, 56)
+        intro, song = await self.queue_suggestion()
+        self.now += 15
+        await self.air.tick()
+        for item in (intro, song):
+            self.assertEqual(self.store.get_segment(item["id"])["status"], "cancelled")
+
+    async def test_late_tick_after_intro_does_not_truncate_an_offered_song(self):
+        self.now = _kst_ts(23, 56)
+        intro, song = await self.queue_suggestion()
+        self.assertEqual((await self.boundary())["id"], intro["id"])
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(intro["id"])["status"], "finished")
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+
+    def continuous(self):
+        self.station.write_text(self.station.read_text().split("[[channels.shows]]", 1)[0])
+        self.config.reload_strict()
+
+    async def test_continuous_station_keeps_an_offered_song_across_the_hour(self):
+        self.continuous()
+        self.now = _kst_ts(17, 56)
+        intro, song = await self.queue_suggestion()
+        self.now += 15
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], intro["id"])
+        self.assertEqual((await self.boundary())["id"], song["id"])
+
+    async def test_continuous_station_protects_the_end_of_the_broadcast_day(self):
+        self.continuous()
+        self.now = _kst_ts(23, 56)
+        intro, song = await self.queue_suggestion()
+        self.now += 15
+        await self.air.tick()
+        for item in (intro, song):
+            self.assertEqual(self.store.get_segment(item["id"])["status"], "cancelled")
+
+    async def test_yesterdays_offer_cannot_keep_the_continuous_channel_in_review(self):
+        self.continuous()
+        self.now = _kst_ts(23, 56) + 6
+        self.assertFalse(await self.queue_suggestion(rejected=True))
+        self.now += 240
+        await self.air.tick()
+        self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+
     async def test_one_delivery_per_role_survives_bumpers_and_restart(self):
         args = await self.ask()
         for _ in range(3):
@@ -213,9 +321,7 @@ class Curation(ReserveStation):
         self.store.upsert_track(track_id=args["track_id"], source=TrackSource.YOUTUBE,
                                 artist="하늘", title=self.track["title"], seconds=self.track["seconds"])
         self.assertTrue(self.air.receipt_current(offer))
-        self.station.write_text(self.station.read_text().replace(
-            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1))
-        self.config.reload_strict()
+        self.block_upload()
         with patch("worker.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", offer)
             send.assert_not_awaited()
@@ -254,9 +360,7 @@ class Curation(ReserveStation):
         draft = await self.call("host-a", "radio_speak", delivery="scripted", channel="main", consent=True,
                                 text="이어서 {song}", track_id=args["track_id"])
         signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
-        self.station.write_text(self.station.read_text().replace(
-            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1))
-        self.config.reload_strict()
+        self.block_upload()
         await self.call("editor", "radio_script_review", rejected=True, decision="approve", revision=1,
                         grant=event_id("radio", signal["binding"], signal["id"]), script_id=draft["script_id"])
         self.assertIsNone(self.store.next_queued())

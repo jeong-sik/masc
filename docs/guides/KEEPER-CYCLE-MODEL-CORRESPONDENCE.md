@@ -56,6 +56,55 @@ exercise these effects with the default 30-minute base and monotonic
 completion times. [The RFC](../rfc/RFC-keeper-reaction-and-queue.md) describes
 follow-up work in section 4.3 and idle intervals in section 4.4.
 
+## What happens when a turn ends?
+
+[Keeper_heartbeat_loop](../../lib/keeper/keeper_heartbeat_loop.ml) classifies
+the cycle result once for the batch, continuation and final report. The extracted `Exit.batch` selects which inputs
+the turn may acknowledge. `Exit.continuation` determines how to record
+the outcome of an approval handed to that turn. `Exit.finish` reads the
+queue error flag after all attempts. An error reports a crashed cycle
+and suppresses the success announcement. The error does not roll back a receipt
+that was already committed.
+
+| Exit | Inputs eligible for ACK | Approval continuation | Cycle without a queue error |
+| --- | --- | --- | --- |
+| Completed | All | Record | Successful with announcement |
+| Checkpoint | Delivered attention | Record | Successful |
+| Roll-over or input required | None | Keep | Successful |
+| Failed | None | Record failure if the provider answered, otherwise keep | Failed |
+| Rested | None | Keep | Rested |
+| Skipped, cancelled or absent | None | Keep | Without turn |
+
+An eligible input still needs its own terminal. In particular, an
+approval needs its own successful continuation projection. A failure
+after the provider answered can settle the continuation without
+granting authority to remove a queue entry.
+
+[Service.provider_service](../../proofs/keeper_cycle/Composition.v)
+connects a served schedule to admission, provider return and the tool
+events observed for that turn. The accepted event stream starts with
+zero outstanding calls. The keys distinguish invocations and must cover
+every observed event. A missing return leaves the projected audit at
+`Awaiting_tool_result` even when the product turn completed and the
+schedule was served. `Service.outstanding_control` gives this history.
+At zero outstanding calls, a dropped event or an unmatched return can
+still leave coverage incomplete. `Service.balanced_provider_service`
+covers the corresponding phase plan for balanced tool rounds.
+
+The provider projection assumes a stop reason preserved through
+finalization, including installed input waits. The adapter supplies
+the observations of that turn, the revalidated selections in order,
+the results for each entry and the queue failure flag. Writing audit
+rows is best effort. The theorem describes the selected transitions
+and leaves their persistence and announcement delivery to the adapter.
+
+`Service.service_iff` includes roll-over, phase-gate cancellation,
+skipped turns and failures. A missing registry entry is a failure.
+Operator interruption bypasses the normal report and uses
+`Cadence.Interrupted`, which confers no schedule service.
+`Service.checkpoint_control` exhibits a successful checkpoint that
+releases the queue after withdrawal while leaving the schedule unserved.
+
 ## What proves schedule service?
 
 Dispatch revalidates the admitted sources. A selection withdrawn before

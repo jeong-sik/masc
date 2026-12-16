@@ -636,3 +636,124 @@ Theorem dropped_observation_mutant :
   R.settled (R.summarize missed) = false.
 Proof. repeat split; reflexivity. Qed.
 End Checkpoint.
+
+(** A cycle can make progress without completing the work it saw.
+    Classify the turn once, before attempting any queue writes. A queue
+    failure changes the final status but cannot undo a committed receipt.
+    Retain only the data needed by the two downstream effects. *)
+Module Exit.
+Inductive outcome (Meta Route : Type) :=
+| Completed (meta : Meta)
+| Checkpointed
+| Rolled_over
+| Input_required
+| Failed (route : Route)
+| Rested
+| Without_turn.
+Arguments Completed {Meta Route} _.
+Arguments Checkpointed {Meta Route}.
+Arguments Rolled_over {Meta Route}.
+Arguments Input_required {Meta Route}.
+Arguments Failed {Meta Route} _.
+Arguments Rested {Meta Route}.
+Arguments Without_turn {Meta Route}.
+
+Inductive disposition :=
+| Batch_ack_completed
+| Batch_ack_attention_only
+| Batch_no_action.
+
+Inductive settlement (Route : Type) :=
+| Recorded
+| After_answer (failure : Route)
+| Pending.
+Arguments Recorded {Route}.
+Arguments After_answer {Route} _.
+Arguments Pending {Route}.
+
+Inductive report (Meta : Type) :=
+| Success (announcement : option Meta)
+| Failure
+| Rest
+| Inactive
+| Queue_failure.
+Arguments Success {Meta} _.
+Arguments Failure {Meta}.
+Arguments Rest {Meta}.
+Arguments Inactive {Meta}.
+Arguments Queue_failure {Meta}.
+
+Definition records d :=
+  match d with
+  | Batch_ack_completed | Batch_ack_attention_only => true
+  | Batch_no_action => false
+  end.
+
+Section Result.
+Context {Meta Route : Type}.
+
+Definition batch (x : outcome Meta Route) :=
+  match x with
+  | Completed _ => Batch_ack_completed
+  | Checkpointed => Batch_ack_attention_only
+  | Rolled_over | Input_required | Failed _ | Rested | Without_turn => Batch_no_action
+  end.
+
+Definition continuation (observed : Route -> bool) (x : outcome Meta Route) : settlement Route :=
+  match x with
+  | Failed r => if observed r then After_answer r else Pending
+  | _ => if records (batch x) then Recorded else Pending
+  end.
+
+Definition finish (x : outcome Meta Route) (queue_failed : bool) : report Meta :=
+  if queue_failed then Queue_failure else
+  match x with
+  | Completed meta => Success (Some meta)
+  | Checkpointed | Rolled_over | Input_required => Success None
+  | Failed _ => Failure
+  | Rested => Rest
+  | Without_turn => Inactive
+  end.
+
+Definition status (r : report Meta) :=
+  match r with
+  | Success _ => Cadence.Succeeded
+  | Failure => Cadence.Failed
+  | Rest => Cadence.Rested
+  | Inactive => Cadence.Without_turn
+  | Queue_failure => Cadence.Crashed
+  end.
+
+Theorem authority (observed : Route -> bool) (x : outcome Meta Route) :
+  (batch x = Batch_ack_completed <-> exists m, x = Completed m) /\
+  (batch x = Batch_ack_attention_only <-> x = Checkpointed) /\
+  (records (batch x) = true <-> continuation observed x = Recorded).
+Proof.
+  destruct x; cbn; try (split; [split; [discriminate|intros [? H]; discriminate]|]);
+    try (intuition discriminate).
+  - split; [split; [eauto|auto]|intuition discriminate].
+  - destruct (observed route); intuition discriminate.
+Qed.
+
+Theorem failure_receipt (observed : Route -> bool) x r :
+  continuation observed x = After_answer r <->
+  x = Failed r /\ observed r = true /\ batch x = Batch_no_action.
+Proof.
+  destruct x; cbn; try (intuition discriminate).
+  destruct (observed route) eqn:E; intuition congruence.
+Qed.
+
+Theorem announced x failed m :
+  finish x failed = Success (Some m) <-> x = Completed m /\ failed = false.
+Proof. destruct x,failed; cbn; intuition congruence. Qed.
+
+Theorem progressed x failed :
+  status (finish x failed) = Cadence.Succeeded <->
+  failed = false /\
+    ((exists m, x = Completed m) \/ x = Checkpointed \/ x = Rolled_over \/ x = Input_required).
+Proof.
+  rewrite <- (proj1 (authority (fun _ => false) x)).
+  destruct x, failed; cbn; intuition discriminate.
+Qed.
+End Result.
+End Exit.

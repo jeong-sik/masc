@@ -11,6 +11,7 @@ module Cycle = Keeper_heartbeat_loop_cycle
 module Cadence = Keeper_cycle_laws.Cadence
 module Receipt = Keeper_cycle_laws.Receipt
 module Checkpoint = Keeper_cycle_laws.Checkpoint
+module Turn_exit = Keeper_cycle_laws.Exit
 
 (* Presence/identity sync extracted to
    [Keeper_heartbeat_loop_presence] (godfile decomp). *)
@@ -822,7 +823,7 @@ let due_schedule_service_of_batch ~cycle_status batch =
    untouched; otherwise one runtime failure can terminally discard an
    arbitrary batch of unrelated Board, Schedule, Task, or
    completion-authority facts. *)
-type batch_disposition =
+type batch_disposition = Turn_exit.disposition =
   | Batch_ack_completed
   | Batch_ack_attention_only
   | Batch_no_action
@@ -894,58 +895,26 @@ let settle_checkpoint_batch ~base_path ~keeper_name ~record_failure ~complete se
   settle_turn_batch ~complete:finish selections
 ;;
 
-let batch_disposition_of_cycle_outcome
-      (cycle_outcome : Keeper_heartbeat_loop_cycle.cycle_outcome option)
-  : batch_disposition
-  =
-  match cycle_outcome with
-  | Some (Cycle.Completed _) ->
-    (* A completed turn projected every admitted row and chose its actions
-       with them in view; that is what the queue delivered and what the ack
-       records. Whether the keeper answered is not the queue's question. The
-       message itself stays in the external-attention store. *)
-    Batch_ack_completed
-  | Some (Cycle.Checkpointed _) ->
-    (* The admitted batch is an attention layer, not the continuation store.
-       A checkpoint is produced after at least one model round ran with the
-       admitted attention projected and a newer durable source arrived. On
-       the agent-core lane the checkpoint preserves canonical turn state,
-       while provider-specific dynamic context can remain request-only (in
-       particular on OpenAI-compatible requests). On an official-client lane
-       a session replacement can lose prior context. This delivery ACK is not
-       a guarantee that observation text survives in resumed model input.
-       Retaining the batch replays the same attention into the
-       continuation. For a HITL resolution the cost was a full turn per wake:
-       the intake admitted one resolution per turn and the resumed turn ended
-       on the same deferred call, so a spent grant at the queue head was
-       re-delivered on every cycle and the resolutions behind it never
-       reached the model (edgar.a.poe, 2026-09-02, eight turns on one
-       Execute; docs/audits/keeper-fleet-waiting-audit-20260902.md §13.4 in
-       #32479). The ACK below still requires the HITL continuation receipt,
-       so an unconsumed grant is retained. Connector attention, messages,
-       producer/decision outcomes and scheduled work remain pending until a
-       completed turn; transiently observing an answer is not a durable
-       consumer handoff. A scheduled occurrence is work, not an attention
-       delivery: its checkpoint cannot certify completion. *)
-    Batch_ack_attention_only
-  | Some
-      ( Cycle.Failed _
-      | Cycle.Rested _
-      (* The turn that takes the work up receives the whole batch again,
-         attention included (RFC turn-rolls-over-when-one-turn-overflows-the-window,
-         R6). *)
-      | Cycle.Rolled_over _
-      | Cycle.Input_required _
-      | Cycle.Cancelled _
-      | Cycle.Skipped _ )
-  | None ->
-    Batch_no_action
+(* Preserve the distinction between a durable checkpoint and roll-over.
+   The reaction ledger can report both as checkpointed. Only the first
+   permits an attention ACK, which is still subject to the individual
+   continuation receipt (#32479). The next turn needs the whole batch on
+   roll-over. A checkpoint says nothing about whether provider-specific
+   request text survives a resume. *)
+let turn_exit :
+    Cycle.cycle_outcome option ->
+    (keeper_meta, Keeper_runtime_failure_route.route) Turn_exit.outcome = function
+  | Some (Cycle.Completed { meta }) -> Completed meta
+  | Some (Cycle.Checkpointed _) -> Checkpointed
+  | Some (Cycle.Rolled_over _) -> Rolled_over
+  | Some (Cycle.Input_required _) -> Input_required
+  | Some (Cycle.Failed { failure; _ }) -> Failed failure.route
+  | Some (Cycle.Rested _) -> Rested
+  | Some (Cycle.Cancelled _ | Cycle.Skipped _) | None -> Without_turn
 ;;
 
-let batch_disposition_records_continuation = function
-  | Batch_ack_completed | Batch_ack_attention_only -> true
-  | Batch_no_action -> false
-;;
+let batch_disposition_of_cycle_outcome outcome = Turn_exit.batch (turn_exit outcome)
+let batch_disposition_records_continuation = Turn_exit.records
 
 type continuation_settlement =
   | Continuation_settled_recorded
@@ -962,37 +931,24 @@ type continuation_settlement =
    failure before any answer leaves the continuation unsettled so the
    evidence reaches a fresh turn. The queue disposition of a failed turn is
    unchanged: [Batch_no_action]. *)
-let continuation_settlement_of_cycle_outcome
-      (cycle_outcome : Keeper_heartbeat_loop_cycle.cycle_outcome option)
-  : continuation_settlement
-  =
-  match cycle_outcome with
-  | Some (Cycle.Failed { failure; meta = _ }) ->
-    if
-      Keeper_runtime_failure_route.response_observed
-        failure.Keeper_unified_turn.route
-    then Continuation_settled_failed { route = failure.Keeper_unified_turn.route }
-    else Continuation_unsettled
-  | Some (Cycle.Rested _) ->
-    (* The provider refused the request that carried the evidence, so the
-       model never saw it; a fresh turn after the rest carries it again. *)
-    Continuation_unsettled
-  | Some (Cycle.Rolled_over _) ->
-    (* The turn that takes the work up carries the evidence again and
-       settles it when it ends. *)
-    Continuation_unsettled
-  | Some
-      ( Cycle.Completed _
-      | Cycle.Checkpointed _
-      | Cycle.Input_required _
-      | Cycle.Cancelled _
-      | Cycle.Skipped _ )
-  | None ->
-    if
-      batch_disposition_records_continuation
-        (batch_disposition_of_cycle_outcome cycle_outcome)
-    then Continuation_settled_recorded
-    else Continuation_unsettled
+let continuation_settlement exit =
+  match Turn_exit.continuation Keeper_runtime_failure_route.response_observed exit with
+  | Recorded -> Continuation_settled_recorded
+  | After_answer route -> Continuation_settled_failed { route }
+  | Pending -> Continuation_unsettled
+;;
+
+let continuation_settlement_of_cycle_outcome outcome =
+  continuation_settlement (turn_exit outcome)
+;;
+
+let cycle_report exit ~queue_failed =
+  match Turn_exit.finish exit queue_failed with
+  | Success announcement -> Turn_cycle_turn_succeeded, announcement
+  | Failure -> Turn_cycle_turn_failed, None
+  | Rest -> Turn_cycle_rested, None
+  | Inactive -> Turn_cycle_without_turn, None
+  | Queue_failure -> Turn_cycle_crashed, None
 ;;
 
 let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~stimuli ~peek =
@@ -1016,13 +972,13 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
   | _ :: _ -> Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions
 ;;
 
-let settle_hitl_continuations ~base_path ~keeper_name ~cycle_outcome ~resolutions =
+let settle_hitl_continuations ~base_path ~keeper_name ~exit ~resolutions =
   let project_each write = List.map (fun resolution ->
     let result = try write resolution with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Error (Printexc.to_string exn) in
     resolution, result) resolutions in
-  match continuation_settlement_of_cycle_outcome cycle_outcome with
+  match continuation_settlement exit with
   | Continuation_unsettled -> []
   | Continuation_settled_recorded ->
     project_each (fun resolution -> Keeper_approval_queue.ensure_settled_continuation_chat_projection
@@ -1760,12 +1716,10 @@ let run_keepalive_unified_turn
           ~selection
         |> record_terminal_selection_result ~label:"turn completion" ~selection
       in
-      let disposition =
-        batch_disposition_of_cycle_outcome !cycle_outcome_ref
-      in
+      let exit = turn_exit !cycle_outcome_ref in
       let projections = settle_hitl_continuations
         ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name
-        ~cycle_outcome:!cycle_outcome_ref ~resolutions:!hitl_resolutions_for_cycle in
+        ~exit ~resolutions:!hitl_resolutions_for_cycle in
       List.iter (fun ((resolution : Keeper_event_queue.hitl_resolution), result) ->
         match result with
         | Ok Keeper_approval_queue.Continuation_projection_recorded
@@ -1788,7 +1742,7 @@ let run_keepalive_unified_turn
           then terminalize_completed_selection ~selection
           else None
         in
-        match disposition with
+        match Turn_exit.batch exit with
         | Batch_ack_completed -> settle_turn_batch ~complete selections
         | Batch_ack_attention_only ->
           settle_checkpoint_batch
@@ -1798,23 +1752,11 @@ let run_keepalive_unified_turn
         | Batch_no_action ->
           settle_turn_batch ~complete:(fun _ -> None) selections
       in
-      let cycle_status =
-        if !event_queue_failed
-        then Turn_cycle_crashed
-        else
-          match !cycle_outcome_ref with
-          | Some (Cycle.Rested _) -> Turn_cycle_rested
-          | Some (Cycle.Completed { meta }) ->
-            Keeper_turn_broadcast.succeeded
-              ~keeper_name:meta.name ~elapsed_ms:meta.runtime.usage.last_latency_ms;
-            Turn_cycle_turn_succeeded
-          | Some (Cycle.Checkpointed _ | Cycle.Rolled_over _ | Cycle.Input_required _) ->
-            Turn_cycle_turn_succeeded
-          | Some (Cycle.Failed _) -> Turn_cycle_turn_failed
-          (* The phase gate ended the cycle before a turn ran. *)
-          | Some (Cycle.Cancelled _ | Cycle.Skipped _)
-          | None -> Turn_cycle_without_turn
-      in
+      let cycle_status, announcement = cycle_report exit ~queue_failed:!event_queue_failed in
+      Option.iter (fun (meta : keeper_meta) ->
+        Keeper_turn_broadcast.succeeded
+          ~keeper_name:meta.name ~elapsed_ms:meta.runtime.usage.last_latency_ms)
+        announcement;
       { meta = meta_after_cycle
       ; cycle_status
       ; stimuli_acked = batch_settled batch
@@ -2455,7 +2397,10 @@ let run_heartbeat_loop
 
 module For_testing = struct
   let select_hitl_resolutions = select_hitl_resolutions
-  let settle_hitl_continuations = settle_hitl_continuations
+  let cycle_report ~queue_failed outcome = cycle_report (turn_exit outcome) ~queue_failed
+  let settle_hitl_continuations ~base_path ~keeper_name ~cycle_outcome ~resolutions =
+    settle_hitl_continuations ~base_path ~keeper_name ~exit:(turn_exit cycle_outcome) ~resolutions
+  ;;
   let hitl_selection_has_recorded_continuation = hitl_selection_has_recorded_continuation
 
   let record_replay_owned_turn_started_reactions =

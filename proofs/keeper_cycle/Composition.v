@@ -4,6 +4,8 @@
 From Coq Require Import Bool List.
 From MascKeeperHeartbeat Require KeeperHeartbeatLaws.
 From MascKeeperCycle Require KeeperCycleLaws.
+From MascKeeperStateMachine Require KeeperStateMachineLaws.
+From MascTurnPhase Require Composition.
 Import ListNotations.
 Module H := KeeperHeartbeatLaws.
 Module K := KeeperCycleLaws.
@@ -235,3 +237,225 @@ Proof.
     by (apply R.delivered_iff; auto).
   unfold outcome. rewrite D. repeat split; reflexivity.
 Qed.
+
+(** Queue disposition and the final cycle report share one outcome.
+    Each admitted member carries its own observed result. A missing
+    continuation or failed terminal write is represented by Retained.
+    A schedule is always preserved through a checkpoint. *)
+Module Service.
+Module X := K.Exit.
+Module A := K.Checkpoint.
+Inductive family := Schedule | Work | Attention.
+Record member := Member {
+  source : family;
+  withdrawn : bool;
+  attempted : R.terminal
+}.
+
+Definition policy f :=
+  match f with
+  | Schedule | Work => A.Preserve_and_rotate
+  | Attention => A.Attention_delivered
+  end.
+Definition scheduled m := match source m with Schedule => true | _ => false end.
+Definition settle d m :=
+  match d with
+  | X.Batch_ack_completed => attempted m
+  | X.Batch_ack_attention_only =>
+      A.terminal (policy (source m)) (withdrawn m) (attempted m)
+  | X.Batch_no_action => R.Retained
+  end.
+
+Section Cycle.
+Context {Meta Route : Type}.
+Definition terminals (x : X.outcome Meta Route) rows :=
+  map (settle (X.batch x)) rows.
+Definition served x failed rows :=
+  C.served (X.status (X.finish x failed))
+    (R.complete (R.summarize (terminals x rows))) (existsb scheduled rows).
+
+Lemma due_completed (x : X.outcome Meta Route) m :
+  scheduled m = true -> settle (X.batch x) m = R.Confirmed ->
+  exists meta, x = X.Completed meta.
+Proof.
+  destruct m as [[] [] t], x; cbn; intros; try discriminate; eauto.
+Qed.
+
+Theorem service_iff x failed rows :
+  served x failed rows = true <->
+  (exists meta, x = X.Completed meta) /\ failed = false /\
+  (exists m, In m rows /\ scheduled m = true) /\
+  (forall m, In m rows -> attempted m = R.Confirmed).
+Proof.
+  unfold served, terminals. rewrite R.service_iff, existsb_exists.
+  split.
+  - intros [Success [_ [All [m [I Due]]]]].
+    destruct (due_completed x m Due (All _ (in_map _ _ _ I))) as [meta ->].
+    destruct failed; [discriminate|]. split; [eauto|].
+    split; [reflexivity|]. split; [eauto|].
+    intros n J. exact (All _ (in_map _ _ _ J)).
+  - intros [[meta ->] [-> [[m [I Due]] Each]]].
+    split; [reflexivity|]. split.
+    + intro Empty. pose proof (in_map (settle (X.batch (@X.Completed Meta Route meta))) rows m I)
+        as Seen. rewrite Empty in Seen. contradiction.
+    + split; [|eauto]. intros t J. apply in_map_iff in J as [n [<- H]]. exact (Each n H).
+Qed.
+
+Theorem announcement_iff x failed rows :
+  served x failed rows = true <->
+  (exists m, X.finish x failed = X.Success (Some m)) /\
+  (exists m, In m rows /\ scheduled m = true) /\
+  (forall m, In m rows -> attempted m = R.Confirmed).
+Proof.
+  rewrite service_iff. split.
+  - intros [[m E] [Ok Rest]]. split; [exists m; now apply X.announced|exact Rest].
+  - intros [[m Announce] Rest]. apply X.announced in Announce as [E Ok].
+    split; [now exists m|now split].
+Qed.
+End Cycle.
+
+Module D := MascTurnPhase.Composition.Provider.
+Module S := KeeperStateMachineLaws.
+Module G := MascTurnPhase.Composition.G.
+Module F := MascTurnPhase.Composition.F.
+
+(** Runtime_agent.Completed, a typed checkpoint, and the two paths to
+    input wait after installation. Roll-over and failure are covered by
+    service_iff. An operator interruption exits the loop separately. *)
+Definition result plan r : X.outcome unit unit :=
+  match plan with
+  | S.Phase_executable S.Running =>
+    match r with
+    | D.Answer => X.Completed tt
+    | D.Checkpoint => X.Checkpointed
+    | D.AwaitInput | D.InputError => X.Input_required
+    end
+  | S.Registry_phase_missing => X.Failed tt
+  | S.Supervisor_stopped | S.Phase_not_executable _ | S.Phase_executable _ => X.Without_turn
+  end.
+
+Lemma completion plan r :
+  (exists m, result plan r = X.Completed m) <->
+  plan = S.Phase_executable S.Running /\ D.deferred r = false.
+Proof.
+  split.
+  - intros [[] E]. destruct plan as [| |p|p]; try discriminate.
+    destruct p,r; cbn in *; try discriminate; auto.
+  - intros [-> E]. destruct r; try discriminate. now exists tt.
+Qed.
+
+(** [D.audit] constructs a balanced tool trace. Use [service_audit] below
+    for the events actually received by the projection. *)
+Theorem balanced_provider_service {Entry : Type} stopped phase (lookup : unit -> option Entry)
+    intervals r failed rows :
+  let plan := S.plan_turn S.can_execute_turn stopped phase lookup in
+  served (result plan r) failed rows = true <->
+  G.follows F.init_composite (D.audit plan intervals r) (D.outcome r) /\
+  D.observed D.idle (D.entering :: D.installed :: D.executing :: D.observations intervals) /\
+  D.deferred r = false /\ failed = false /\
+  (exists m, In m rows /\ scheduled m = true) /\
+  (forall m, In m rows -> attempted m = R.Confirmed).
+Proof.
+  cbv zeta. rewrite service_iff, completion, S.plan_from_one_entry,
+    (D.dispatch_iff stopped phase lookup).
+  destruct (D.close_running intervals r) as [_ [Obs _]]. tauto.
+Qed.
+
+
+Module Pairs := MascTurnPhase.Composition.Pairing.
+Module N := MascTurnPhase.Composition.Drain.
+Module Tail := MascTurnPhase.Composition.Settlement.
+Module B := F.ToolBus.
+
+Definition emitted n rows :=
+  if B.waiting n then rows else rows ++ D.audit_tail [] D.Answer.
+Definition last n := if B.waiting n then N.live n else D.done.
+
+(** The pure projection, assuming the gate and tool observations were
+    recorded. A served schedule does not imply a complete audit. *)
+Theorem service_audit plan r failed batch events :
+  served (result plan r) failed batch = true ->
+  let '(n, rows) := N.drain 0 events in
+  let trace :=
+    G.transitions plan ++ (F.Act_runtime_routed, D.waiting) ::
+      (F.Act_provider_responded, D.streaming) :: emitted n rows in
+  G.follows F.init_composite trace (last n) /\
+  (last n = D.done <-> n = 0) /\
+  (n <> 0 -> ~ G.follows (last n) (D.audit_tail [] D.Answer) D.done).
+Proof.
+  rewrite service_iff, completion. intros [[-> Answered] _].
+  pose proof (Tail.success_or_prefix events) as History.
+  destruct (N.drain 0 events) as [n rows].
+  destruct n; cbv zeta; destruct History as [Prefix Ended].
+  - split; [simpl; intuition|]. split; [split; reflexivity|tauto].
+  - split; [simpl; intuition|]. split; [split; discriminate|]. exact (fun _ => Ended).
+Qed.
+
+(** The call keys in [keys] need only cover the observed stream, and
+    start with no outstanding calls. A return with a different key
+    cannot discharge an obligation. Rejected orphan returns and drops
+    affect coverage independently of the ending phase. *)
+Theorem provider_service {Entry Key : Type}
+    stopped phase (lookup : unit -> option Entry) r failed batch
+    (same : forall x y : Key, {x = y} + {x <> y}) keys items lost orphan :
+  NoDup keys -> Forall (fun item => In (fst item) keys) items ->
+  let plan := S.plan_turn S.can_execute_turn stopped phase lookup in
+  served (result plan r) failed batch = true ->
+  let '(remaining, accepted) := Pairs.route same (fun _ => 0) items in
+  let '(pending, rows) := N.drain 0 accepted in
+  let trace :=
+    G.transitions plan ++ (F.Act_runtime_routed, D.waiting) ::
+      (F.Act_provider_responded, D.streaming) :: emitted pending rows in
+  (exists e, lookup tt = Some e /\ stopped e = false /\ phase e = S.Running) /\
+  r = D.Answer /\ pending = Pairs.total keys remaining /\
+  G.follows F.init_composite trace (last pending) /\
+  (last pending = D.done <-> Pairs.total keys remaining = 0) /\
+  (B.complete (B.view pending lost orphan) = true <->
+     last pending = D.done /\ lost = 0 /\ orphan = false).
+Proof.
+  intros Unique All plan Served.
+  pose proof (Pairs.conserved same keys (fun _ => 0) items Unique All) as Count.
+  assert (Zero : Pairs.total keys (fun _ => 0) = 0).
+  { clear. induction keys as [|k ks IH]; simpl; auto. }
+  rewrite Zero in Count.
+  destruct (Pairs.route same (fun _ => 0) items) as [remaining accepted].
+  pose proof (service_audit _ _ _ _ accepted Served) as Trace.
+  destruct (N.drain 0 accepted) as [n rows]. simpl in Count.
+  destruct Trace as [Follows [Done _]].
+  rewrite service_iff, completion in Served.
+  destruct Served as [[Plan Answer] _].
+  unfold plan in Plan. apply S.plan_from_one_entry in Plan as [_ Owner].
+  cbv zeta. split; [exact Owner|]. split; [destruct r; simpl in *; congruence|].
+  split; [exact Count|]. split; [exact Follows|].
+  rewrite <- Count, Done. split; [reflexivity|].
+  destruct n,lost,orphan; cbn; intuition discriminate.
+Qed.
+
+Theorem missing_entry {Entry : Type} stopped phase (lookup : unit -> option Entry) r rows :
+  lookup tt = None ->
+  let p := S.plan_turn S.can_execute_turn stopped phase lookup in
+  let x := result p r in
+  G.finish p = G.missing /\ X.status (X.finish x false) = C.Failed /\
+  served x false rows = false.
+Proof. intro Missing. unfold S.plan_turn. rewrite Missing. repeat split; reflexivity. Qed.
+
+Theorem operator_interrupt complete due :
+  C.served C.Interrupted complete due = false.
+Proof. reflexivity. Qed.
+
+Theorem outstanding_control :
+  let x := result (S.Phase_executable S.Running) D.Answer in
+  let '(n, rows) := N.drain 0 [B.Called] in
+  served x false [Member Schedule false R.Confirmed] = true /\
+  n = 1 /\ last n = D.tool /\ emitted n rows = rows /\
+  ~ G.follows (last n) (D.audit_tail [] D.Answer) D.done.
+Proof. cbn. intuition discriminate. Qed.
+
+Theorem checkpoint_control :
+  let x := @X.Checkpointed unit unit in
+  let rows := [Member Attention false R.Confirmed; Member Schedule true R.Confirmed] in
+  X.status (X.finish x false) = C.Succeeded /\
+  R.settled (R.summarize (terminals x rows)) = true /\
+  existsb scheduled rows = true /\ served x false rows = false.
+Proof. repeat split; reflexivity. Qed.
+End Service.

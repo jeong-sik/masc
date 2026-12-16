@@ -405,3 +405,76 @@ module Checkpoint =
     then Attempt_ack
     else if withdrawn then Release_withdrawn else Keep_pending
  end
+
+module Exit =
+ struct
+  type ('meta, 'route) outcome =
+  | Completed of 'meta
+  | Checkpointed
+  | Rolled_over
+  | Input_required
+  | Failed of 'route
+  | Rested
+  | Without_turn
+
+  type disposition =
+  | Batch_ack_completed
+  | Batch_ack_attention_only
+  | Batch_no_action
+
+  type 'route settlement =
+  | Recorded
+  | After_answer of 'route
+  | Pending
+
+  type 'meta report =
+  | Success of 'meta option
+  | Failure
+  | Rest
+  | Inactive
+  | Queue_failure
+
+  (** val records : disposition -> bool **)
+
+  let records = function
+  | Batch_ack_completed -> true
+  | Batch_ack_attention_only -> true
+  | Batch_no_action -> false
+
+  (** val batch : ('a1, 'a2) outcome -> disposition **)
+
+  let batch = function
+  | Completed _ -> Batch_ack_completed
+  | Checkpointed -> Batch_ack_attention_only
+  | Rolled_over -> Batch_no_action
+  | Input_required -> Batch_no_action
+  | Failed _ -> Batch_no_action
+  | Rested -> Batch_no_action
+  | Without_turn -> Batch_no_action
+
+  (** val continuation :
+      ('a2 -> bool) -> ('a1, 'a2) outcome -> 'a2 settlement **)
+
+  let continuation observed x = match x with
+  | Completed _ -> if records (batch x) then Recorded else Pending
+  | Checkpointed -> if records (batch x) then Recorded else Pending
+  | Rolled_over -> if records (batch x) then Recorded else Pending
+  | Input_required -> if records (batch x) then Recorded else Pending
+  | Failed r -> if observed r then After_answer r else Pending
+  | Rested -> if records (batch x) then Recorded else Pending
+  | Without_turn -> if records (batch x) then Recorded else Pending
+
+  (** val finish : ('a1, 'a2) outcome -> bool -> 'a1 report **)
+
+  let finish x = function
+  | true -> Queue_failure
+  | false ->
+    (match x with
+     | Completed meta -> Success (Some meta)
+     | Checkpointed -> Success None
+     | Rolled_over -> Success None
+     | Input_required -> Success None
+     | Failed _ -> Failure
+     | Rested -> Rest
+     | Without_turn -> Inactive)
+ end

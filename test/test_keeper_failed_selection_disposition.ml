@@ -609,11 +609,45 @@ let test_a_rolled_over_turn_leaves_its_batch_to_the_next_turn () =
   check int "the rollover does not inspect the Event Queue" 0 !pending_calls
 ;;
 
+let test_exit_controls_batch_and_announcement () =
+  let meta = test_meta () in
+  let sample label outcome disposition status announce =
+    let actual = Loop.batch_disposition_of_cycle_outcome outcome in
+    check bool (label ^ " disposition") true (actual = disposition);
+    let reported, broadcast = Loop.For_testing.cycle_report ~queue_failed:false outcome in
+    check bool (label ^ " cycle") true (reported = status);
+    check (option string) (label ^ " announcement")
+      (if announce then Some meta.name else None)
+      (Option.map (fun (m : Masc.Keeper_meta_contract.keeper_meta) -> m.name) broadcast);
+    let failed, broadcast = Loop.For_testing.cycle_report ~queue_failed:true outcome in
+    check bool (label ^ " queue error") true (failed = Loop.Turn_cycle_crashed);
+    check bool (label ^ " no success broadcast") true (Option.is_none broadcast)
+  in
+  let open Loop in
+  sample "completed" (Some (Cycle.Completed { meta })) Batch_ack_completed
+    Turn_cycle_turn_succeeded true;
+  sample "checkpoint" (Some (Cycle.Checkpointed { meta })) Batch_ack_attention_only
+    Turn_cycle_turn_succeeded false;
+  sample "roll over" (Some (Cycle.Rolled_over { meta })) Batch_no_action
+    Turn_cycle_turn_succeeded false;
+  sample "input wait" (Some (Cycle.Input_required meta)) Batch_no_action
+    Turn_cycle_turn_succeeded false;
+  sample "rested" (Some (rested_outcome meta)) Batch_no_action Turn_cycle_rested false;
+  sample "skipped" (Some (Cycle.Skipped meta)) Batch_no_action Turn_cycle_without_turn false;
+  sample "cancelled" (Some (Cycle.Cancelled meta)) Batch_no_action Turn_cycle_without_turn false;
+  sample "absent" None Batch_no_action Turn_cycle_without_turn false;
+  List.iter (fun (label, route) ->
+    sample label (Some (failed_outcome route)) Batch_no_action Turn_cycle_turn_failed false)
+    (observed_failure_routes @ unobserved_failure_routes)
+;;
+
 let () =
   run
     "keeper_failed_selection_disposition"
     [ ( "failed turn preserves admitted input"
-      , [ test_case
+      , [ test_case "the same exit determines batch and announcement" `Quick
+            test_exit_controls_batch_and_announcement
+        ; test_case
             "every runtime failure route leaves the batch pending"
             `Quick
             test_every_failure_route_preserves_batch

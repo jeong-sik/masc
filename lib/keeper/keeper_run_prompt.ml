@@ -215,7 +215,8 @@ let ends_with_tool_results (messages : Agent_core.Types.message list) =
    yet (39 of 108 turns on 2026-08-25). [injected_this_turn] is the half the
    history does not carry. *)
 let is_later_round_of_this_turn ~injected_this_turn messages =
-  injected_this_turn && ends_with_tool_results messages
+  let position = if injected_this_turn then Keeper_fork_laws.After_response else Before_response in
+  Keeper_fork_laws.tool_followup position (ends_with_tool_results messages)
 ;;
 
 

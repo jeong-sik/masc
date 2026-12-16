@@ -246,6 +246,23 @@ let prepare_request_dynamic_context
   dynamic_context, emit_metrics
 ;;
 
+(* Prompt assembly may run more than once before a model accepts any
+   input. Only an observed response establishes a tool follow-up. *)
+module Request_round = struct
+  module Laws = Keeper_fork_laws
+  let start () = ref Laws.Before_response
+
+  let observe position event = position := Laws.observe_round !position event
+  let received position = observe position Received
+  let restored position = observe position Restored
+
+  let post_tool position messages =
+    observe position Preparing;
+    Keeper_run_prompt.is_later_round_of_this_turn
+      ~injected_this_turn:(!position = Laws.After_response) messages
+  ;;
+end
+
 let assemble_hooks
       ?preview
       ?observation_token
@@ -570,6 +587,7 @@ let assemble_hooks
                 ()))
         ()
     in
+    let position = Request_round.start () in
     let before_turn_hook : Agent_core.Hooks.hooks =
       { Agent_core.Hooks.empty with
         after_turn =
@@ -577,11 +595,14 @@ let assemble_hooks
             (fun event ->
               match event with
               | Agent_core.Hooks.AfterTurn _ ->
+                Request_round.received position;
                 Keeper_arrived_stimuli.confirm arrived_tracker;
                 Keeper_waiting_operations.confirm waiting_tracker;
                 Agent_core.Hooks.Continue
+              | Agent_core.Hooks.AfterRestoredTurn _ ->
+                Request_round.restored position;
+                Agent_core.Hooks.Continue
               | Agent_core.Hooks.BeforeTurn _
-              | AfterRestoredTurn _
               | BeforeTurnParams _
               | PreToolUse _
               | PostToolUse _
@@ -653,23 +674,10 @@ let assemble_hooks
                    used a tool, and gating on it suppressed the world state on
                    the first round of ordinary turns (live: one keeper's turn 15,
                    2026-08-24 08:08Z). *)
-                let post_tool_round =
-                  (* [ends_with_tool_results] answers a question about the
-                     replayed history, not about this turn. A keeper whose
-                     previous turn ended on a tool result — the ordinary way a
-                     turn ends — starts its next one with exactly that shape,
-                     so the world state was filtered out of the first round of
-                     every such turn: 39 of 108 turns on 2026-08-25, the same
-                     keeper carrying it on some turns and not others.
-
-                     The accumulator is built once per keeper turn and its
-                     block list is empty until this turn's first assembly, so
-                     it says the part the history cannot: whether anything has
-                     been injected yet on this turn. *)
-                  Keeper_run_prompt.is_later_round_of_this_turn
-                    ~injected_this_turn:(acc.prompt_blocks <> [])
-                    messages
-                in
+                (* The accumulator already contains a frame when a provider
+                   refuses its first input. Re-preparing that same attempt
+                   still needs the current world, even on a Tool tail. *)
+                let post_tool_round = Request_round.post_tool position messages in
                 record_block
                   Prompt_block_id.Temporal_summary
                   (Masc_context_injector.render_temporal_summary shared_context);

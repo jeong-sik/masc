@@ -339,6 +339,19 @@ class StationBreaks:
         choices = [c for c in valid if c.filename not in recent] or valid
         return preferred if preferred in choices else secrets.choice(choices)
 
+    def chapter_ad(self, channel: str, now: float, tz, *, fits: Callable[[StationClip], bool],
+                   order: Callable[[str, list[str]], dict[str, None]]) -> StationClip | None:
+        """The ad that has waited longest here, whatever its minute (RFC #60115 §3.1).
+
+        One that never aired comes first, in reel order. `order` lists the files
+        that aired, longest ago first, on the hour or between chapters alike.
+        """
+        ads = [c for c in self.eligible(channel, now, tz) if c.rotation.kind == "ad" and fits(c)]
+        if not ads:
+            return None
+        aired = {name: turn for turn, name in enumerate(order(channel, [c.filename for c in ads]))}
+        return min(ads, key=lambda c: aired.get(c.filename, -1))
+
     def missed_opening(self, report: StationClip, *, channel: str, now: float, tz, remaining: float | None,
                        last_slot: float | None, recent_timed: dict[str, float]) -> TimedOpening | None:
         """Return the next opening a report would miss. The normal rotation still picks each clip."""

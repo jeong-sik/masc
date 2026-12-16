@@ -185,6 +185,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.at(OPEN + QUIET))
 
     async def test_the_presenter_takes_over_at_the_end_of_the_piece(self):
+        self.presenter_song()
         piece = await self.first_piece()
         self.assertEqual(piece["text"], "A")
         await self.at(piece["started_at"] + 10)
@@ -195,8 +196,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((voice["speaker"], voice["text"]), ("host-a", BACK))
         play = present(self.station.store.reading_play(piece["id"]))
         self.assertIs(play.end, ReadingEnd.FINISHED)
-        # The presenter ended the block: five quiet minutes later the next chapter opens.
-        self.assertEqual(self.station.store.reading_block("main", present(voice["programme_key"]), None), ())
+        # The presenter took the chapter's break: five quiet minutes later the next chapter opens, without a song.
         self.assertIsNone(await self.at(voice["ends_at"] + QUIET - 1))
         self.assertEqual([self.text(await self.at(voice["ends_at"] + QUIET)), self.text(await self.next())],
                          ["unsu chapter 2", "B"])

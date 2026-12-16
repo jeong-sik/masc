@@ -23,10 +23,10 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
         sys.path.insert(0, p)
 
 from models import ControlCommand, FillSource, SegmentKind, SegmentStatus, TrackSource  # noqa: E402
-from reading_clock import ReadingEnd, ReadingPlay, block_closed  # noqa: E402
-from readings import Readings, load_readings_document  # noqa: E402
+from reading_clock import ReadingEnd, ReadingPlay, ReadingRole, chapter_end  # noqa: E402
+from readings import Book, Readings, load_readings_document  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
-from test_radio_reading_clock import body, book, present  # noqa: E402
+from test_radio_reading_clock import body, book, present, said  # noqa: E402
 from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
 from voice import _atomic_write_mp3  # noqa: E402
 
@@ -40,40 +40,44 @@ INTRO = 8.0
 FINISHED = ReadingEnd.FINISHED
 
 
-def plays(*played: ReadingPlay) -> tuple[ReadingPlay, ...]:
-    return played
+class ChapterEndTest(unittest.TestCase):
+    def ends(self, b: Book, *bodies: ReadingPlay, latest: ReadingPlay | None = None) -> bool:
+        """Whether these bodies, oldest first, end a chapter."""
+        newest = tuple(reversed(bodies))
+        return chapter_end((b,), newest, latest or (newest[0] if newest else None)) is not None
 
-
-class BlockClosedTest(unittest.TestCase):
-    def test_the_last_piece_of_a_chapter_closes_the_block(self):
+    def test_the_last_piece_of_a_chapter_ends_it(self):
         b = book("unsu", "A", "B", "C", "D", starts=(0, 2))
-        self.assertFalse(block_closed((b,), plays(body(b, 0, FINISHED))))
-        self.assertTrue(block_closed((b,), plays(body(b, 0, FINISHED), body(b, 1, FINISHED))))
-        # A cut piece is not read; the piece read before it decides.
-        self.assertFalse(block_closed((b,), plays(body(b, 0, FINISHED), body(b, 1, ReadingEnd.CUT))))
-        self.assertTrue(block_closed((b,), plays(body(b, 1, ReadingEnd.CUT), body(b, 1, ReadingEnd.SKIPPED))))
-        # However long the chapter, its middle does not close the block.
+        self.assertFalse(self.ends(b, body(b, 0, FINISHED)))
+        self.assertTrue(self.ends(b, body(b, 0, FINISHED), body(b, 1, FINISHED)))
+        self.assertFalse(self.ends(b, body(b, 0, FINISHED), body(b, 1, ReadingEnd.CUT)))
+        self.assertTrue(self.ends(b, body(b, 1, ReadingEnd.CUT), body(b, 1, ReadingEnd.SKIPPED)))
+        # However long the chapter, its middle does not end it.
         long = book("long", "A", "B", "C", seconds=3600)
-        self.assertFalse(block_closed((long,), plays(body(long, 0, FINISHED), body(long, 1, FINISHED))))
+        self.assertFalse(self.ends(long, body(long, 0, FINISHED), body(long, 1, FINISHED)))
 
-    def test_the_last_piece_of_a_book_closes_the_block(self):
+    def test_the_last_piece_of_a_book_ends_its_last_chapter(self):
         b = book("unsu", "A", "B")
-        self.assertTrue(block_closed((b,), plays(body(b, 1, FINISHED))))
-        self.assertFalse(block_closed((b,), plays(body(b, 1, ReadingEnd.CUT))))
-        self.assertFalse(block_closed((b,), ()))
+        self.assertTrue(self.ends(b, body(b, 1, FINISHED)))
+        self.assertFalse(self.ends(b))
 
-    def test_a_chapters_last_piece_passed_after_failing_twice_closes_the_block(self):
+    def test_a_chapters_last_piece_passed_after_failing_twice_ends_it(self):
         b = book("unsu", "A", "B", "C", starts=(0, 2))
         failed = body(b, 1, ReadingEnd.FAILED)
-        self.assertFalse(block_closed((b,), plays(body(b, 0, FINISHED), failed)))
-        self.assertTrue(block_closed((b,), plays(body(b, 0, FINISHED), failed, failed)))
+        self.assertFalse(self.ends(b, body(b, 0, FINISHED), failed))
+        self.assertTrue(self.ends(b, failed, failed))
         # Two failures of different pieces pass neither.
-        self.assertFalse(block_closed((b,), plays(body(b, 0, ReadingEnd.FAILED), failed)))
+        self.assertFalse(self.ends(b, body(b, 0, ReadingEnd.FAILED), failed))
 
-    def test_a_piece_of_another_edition_does_not_close_the_block(self):
+    def test_a_piece_of_another_edition_does_not_end_a_chapter(self):
         b = book("unsu", "A", "B", "C", starts=(0, 2))
-        stale = body(b, 1, FINISHED, ed="old")
-        self.assertFalse(block_closed((b,), plays(stale)))
+        self.assertFalse(self.ends(b, body(b, 1, FINISHED, ed="old")))
+
+    def test_the_next_chapters_opening_line_closes_the_break(self):
+        b = book("unsu", "A", "B", "C", starts=(0, 2))
+        last, opening = body(b, 1, FINISHED), said(b, ReadingRole.CHAPTER, 2, ReadingEnd.CUT)
+        self.assertNotEqual(last.segment_id, opening.segment_id)
+        self.assertFalse(self.ends(b, last, latest=opening))
 
 
 class SongVoice:
@@ -93,12 +97,14 @@ class SongVoice:
         return name, INTRO
 
 
-class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
+class ReadingSongCase(unittest.IsolatedAsyncioTestCase):
+    """A reading programme with one book in two chapters. Shared with the chapter-break tests."""
+
     async def asyncSetUp(self):
         await self.open(kst(DAY, 0))
 
-    async def open(self, now: float):
-        self.station = Station(self, "reading", now)
+    async def open(self, now: float, night_format: str | None = "reading"):
+        self.station = Station(self, night_format, now)
         self.voice = SongVoice(self.station.store.audio_dir)
         self.station.air.voice = self.voice
         self.measurements: dict[str, float] = {}
@@ -169,6 +175,35 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
             aired.append((await self.next())["text"])
         return aired
 
+    async def reboot(self, when: float):
+        from air import AirEngine
+        from models import LiveConfig
+        from store import RadioStore
+
+        station = self.station
+        await station.air.shutdown()
+        station.store.close()
+        station.store = RadioStore(station.state_dir)
+        self.addCleanup(station.store.close)
+        station.config = LiveConfig(station.data_dir)
+        station.clock.now = when
+        air = AirEngine(station.store, station.config, self.voice, clock=station.clock)
+        air.readings, air.breaks = station.air.readings, station.air.breaks
+        station.air = air
+        # As the worker boots: the signal is known before what was playing is judged.
+        await air.music.refresh()
+        air.reconcile_on_boot()
+        return await self.at(when)
+
+    def exclude_reading_video(self, video: str):
+        settings = self.station.data_dir / "station.toml"
+        settings.write_text(settings.read_text().replace(
+            "[station]", f'[station]\nunavailable_youtube_embeds = ["{video}"]', 1,
+        ))
+        self.station.config.reload_strict()
+
+
+class ReadingSongAirTest(ReadingSongCase):
     async def test_after_a_block_the_station_introduces_a_presenters_song_and_reads_on(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19), title="Night Song")
         self.assertEqual(await self.read_block(kst(DAY, 0)), ["unsu intro", "unsu chapter 1", "A", "B", "C"])
@@ -274,7 +309,7 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         clips = [StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
                  StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
                  StationClip("Sponsor", "Sponsor message", "station-ad.mp3", 12, None,
-                             Rotation("ad", start=kst(DAY, 0), end=kst(DAY, 23), minute=6))]
+                             Rotation("campaign", start=kst(DAY, 0), end=kst(DAY, 23), minute=6))]
         for clip in clips:
             (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
         self.station.air.breaks = StationBreaks(self.station.store.audio_dir, clips)
@@ -493,7 +528,7 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         clips = [StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
                  StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
                  StationClip("Sponsor", "Sponsor message", "station-ad.mp3", 12, None,
-                             Rotation("ad", start=kst(DAY, 0), end=kst(DAY, 23), minute=5))]
+                             Rotation("campaign", start=kst(DAY, 0), end=kst(DAY, 23), minute=5))]
         for clip in clips:
             (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
         air.breaks = StationBreaks(self.station.store.audio_dir, clips)
@@ -527,13 +562,6 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         hint = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
         intro = await self.next()
         self.assertEqual(hint, (intro["id"], intro["audio_file"]))
-
-    def exclude_reading_video(self, video: str):
-        settings = self.station.data_dir / "station.toml"
-        settings.write_text(settings.read_text().replace(
-            "[station]", f'[station]\nunavailable_youtube_embeds = ["{video}"]', 1,
-        ))
-        self.station.config.reload_strict()
 
     async def test_reading_skips_a_rejected_embed_and_introduces_another_recording(self):
         self.aired("songaaaaaa1", kst(DAY - 3, 19))
@@ -584,24 +612,6 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         spot = await self.next()
         self.assertEqual((spot["title"], hint), ("Sponsor", (spot["id"], spot["audio_file"])))
         self.assertEqual(await self.song_break(), "songaaaaaa1")
-
-    async def reboot(self, when: float):
-        from air import AirEngine
-        from models import LiveConfig
-        from store import RadioStore
-
-        station = self.station
-        await station.air.shutdown()
-        station.store.close()
-        station.store = RadioStore(station.state_dir)
-        self.addCleanup(station.store.close)
-        station.config = LiveConfig(station.data_dir)
-        station.clock.now = when
-        air = AirEngine(station.store, station.config, self.voice, clock=station.clock)
-        air.readings = station.air.readings
-        station.air = air
-        air.reconcile_on_boot()
-        return await self.at(when)
 
     async def test_restarting_during_the_intro_keeps_only_the_announced_recording(self):
         # Two recordings share the same credits. The older one was reserved.

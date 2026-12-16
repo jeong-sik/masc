@@ -267,9 +267,10 @@ class PreparationTests(NewsDeskCase):
             "broadcast_month": "2026-12", "archive_month": "2006-12", "years_ago": 20,
         })
         song = {"artist": "여울", "title": "한 소절", "publisher": "주간 싱글",
-                "url": "https://chart.example/2006/12/03", "date": "2006-12-03", "fact": "첫 진입"}
+                "url": "https://chart.example/2006/12/03", "date": "2006-12-03", "fact": "12월 3–9일 싱글 첫 진입"}
         notes = {"archive_chart": dict(song, market="영국", period="weekly", rank=19),
                  "archive_album_chart": dict(song, title="한밤", publisher="주간 음반", market="영국",
+                                             fact="12월 3–9일 주간 음반 순위",
                                              period="weekly", rank=4, url="https://chart.example/albums/20061203"),
                  "review": dict(song, publisher="음악지", url="https://press.example/list",
                                 date="2006-12-15", fact="한 필자가 연말에 고른 곡"),
@@ -310,9 +311,10 @@ class PreparationTests(NewsDeskCase):
         empty = await self.read()
         album = dict(artist="여울", title="여울", publisher="월간 음반 차트",
                      url="https://chart.example/albums/200612", date="2006-12",
-                     fact="동명 음반", market="한국", period="monthly", rank=21)
+                     fact="2006년 12월 월간 음반 순위", market="한국", period="monthly", rank=21)
         notes = {"archive_album_chart": album,
-                 "album_chart": dict(album, date="2026-11", rank=8, url="https://chart.example/albums/202611")}
+                 "album_chart": dict(album, date="2026-11", rank=8, fact="2026년 11월 월간 음반 순위",
+                                     url="https://chart.example/albums/202611")}
         saved = await self.write(empty["brief_revision"], music_sources=notes)
         self.assertEqual((await self.read())["preparation"]["music_research"]["sources"], notes)
         wrong = {"archive_album_chart": dict(album, date="2006-11")}

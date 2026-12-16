@@ -81,6 +81,21 @@ export default tseslint.config(
       ],
     },
   },
+  // The shell (app.ts, shell/) sits outside the screen WorkspaceHost keeps on display, so it may read the address of the moment.
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/app.ts', 'src/shell/**', 'src/routes/**', 'src/**/*.test.{ts,tsx}', 'src/test-support/**'],
+    languageOptions: {
+      parser: tseslint.parser,
+    },
+    rules: {
+      'no-restricted-properties': ['error', {
+        object: 'currentRoute',
+        property: 'value',
+        message: 'A screen draws from WorkspaceViewProps.route, so a screen kept on display during a move keeps its own address. A handler that needs the address of the moment reads currentRoute.peek().',
+      }],
+    },
+  },
   {
     files: TARGET_FILES,
     linterOptions: {

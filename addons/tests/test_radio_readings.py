@@ -25,12 +25,16 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
         sys.path.insert(0, str(p))
 
 from readings import (  # noqa: E402
+    CHAPTER_ORDINALS,
+    MAX_CHAPTERS,
     PIECE_TEXT_HIGH_CHARS,
     RefusalReason,
     Translation,
     copyright_ended,
     load_readings,
     load_readings_document,
+    paragraph_ends,
+    split_chapters,
     split_pieces,
 )
 from spot_mix import Measured  # noqa: E402
@@ -72,12 +76,16 @@ class ReadingsLibraryTest(unittest.TestCase):
             "intro": self.recording(f"{book_id} 소개"),
             "resume": self.recording(f"{book_id} 이어서"),
             "pieces": [self.recording(f"{book_id} 조각 {i}") for i in range(3)],
+            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} 첫째 장", 4.0)}],
         }
         row.update(overrides)
         return row
 
+    def chapters(self, *starts: int) -> list[dict]:
+        return [{"start": s, "opening": self.recording(f"장 {i} ({s})", 4.0)} for i, s in enumerate(starts)]
+
     def load(self, *books: dict):
-        return load_readings_document({"version": 1, "books": list(books)}, self.data_dir, self.audio_dir,
+        return load_readings_document({"version": 2, "books": list(books)}, self.data_dir, self.audio_dir,
                                       year=YEAR, measurements=self.measurements)
 
     def reasons(self, *books: dict) -> list[RefusalReason]:
@@ -88,7 +96,7 @@ class ReadingsLibraryTest(unittest.TestCase):
         self.assertEqual(result.refused, ())
         (book,) = result.books
         self.assertEqual([p.text for p in book.pieces], [f"unsu-joeun-nal 조각 {i}" for i in range(3)])
-        self.assertEqual(len(result.library), 5)
+        self.assertEqual(len(result.library), 6)
         for name in result.library:
             self.assertTrue(name.startswith("reading-"))
             self.assertTrue((self.audio_dir / name).is_file())
@@ -198,15 +206,44 @@ class ReadingsLibraryTest(unittest.TestCase):
         self.assertEqual([b.id for b in result.books], ["same"])
         self.assertEqual([r.reason for r in result.refused], [RefusalReason.DUPLICATE_BOOK])
 
+    def test_a_chapter_opening_is_one_of_the_books_recordings(self):
+        (book,) = self.load(self.book(chapters=self.chapters(0, 2))).books
+        self.assertEqual([c.start for c in book.chapters], [0, 2])
+        self.assertEqual([c.opening.text for c in book.chapters], ["장 0 (0)", "장 1 (2)"])
+        self.assertLessEqual({c.opening.filename for c in book.chapters}, {p.filename for p in book.recordings()})
+
+    def test_chapters_start_at_the_first_piece_and_move_forward_within_the_book(self):
+        cases = {
+            "no chapter": [],
+            "a later first chapter": self.chapters(1),
+            "a repeated start": self.chapters(0, 0),
+            "a start that goes back": self.chapters(0, 2, 1),
+            "a start past the last piece": self.chapters(0, 3),
+            "a start that is not a whole number": [{"start": True, "opening": self.recording("장")}],
+            "no opening": [{"start": 0}],
+            "more chapters than ordinals": [{"start": i, "opening": self.recording(f"장 {i}")}
+                                            for i in range(MAX_CHAPTERS + 1)],
+        }
+        for case, chapters in cases.items():
+            with self.subTest(case=case):
+                result = self.load(self.book("bad", chapters=chapters), self.book("good"))
+                self.assertEqual([b.id for b in result.books], ["good"])
+                self.assertEqual([r.reason for r in result.refused], [RefusalReason.INVALID_ENTRY])
+
+    def test_a_missing_opening_master_refuses_its_book(self):
+        row = self.book()
+        (self.data_dir / "readings" / f"{row['chapters'][0]['opening']['sha256']}.mp3").unlink()
+        self.assertEqual(self.reasons(row), [RefusalReason.AUDIO_MISMATCH])
+
     def test_a_malformed_index_is_a_load_error(self):
-        for doc in ({"version": 2, "books": []}, {"version": True, "books": []}, {"version": 1}, []):
+        for doc in ({"version": 1, "books": []}, {"version": True, "books": []}, {"version": 2}, []):
             with self.subTest(doc=doc), self.assertRaises(ValueError):
                 load_readings_document(doc, self.data_dir, self.audio_dir, year=YEAR)
 
     def test_no_index_means_no_library(self):
         self.assertIsNone(load_readings(self.data_dir, self.audio_dir, year=YEAR))
         index = self.data_dir / "readings.json"
-        index.write_text(json.dumps({"version": 1, "books": [self.book()]}))
+        index.write_text(json.dumps({"version": 2, "books": [self.book()]}))
         index.chmod(0o600)
         loaded = load_readings(self.data_dir, self.audio_dir, year=YEAR, measurements=self.measurements)
         assert loaded is not None
@@ -237,6 +274,66 @@ class SplitPiecesTest(unittest.TestCase):
         self.assertEqual(split_pieces(f"{body} {tail}"), (f"{body} {tail}",))
         long_body = "가" * (PIECE_TEXT_HIGH_CHARS - 1) + "."
         self.assertEqual(split_pieces(f"{long_body} {tail}"), (long_body, tail))
+
+
+# The recordings of 2026-12-16: each piece's length, and whether it ends a paragraph.
+RECORDED = {
+    "unsu": ((113.09, 114.9, 114.97, 114.2, 119.03, 114.66, 108.79, 112.67, 107.38, 112.04, 110.86, 113.78, 117.75,
+              28.04), "10000000000001"),
+    "nalgae": ((113.85, 111.39, 116.08, 116.38, 114.69, 112.41, 110.86, 114.69, 114.06, 114.48, 115.04, 114.69,
+                114.55, 115.2, 116.29, 115.18, 114.92, 106.7, 113.0, 104.08, 111.9, 115.53, 114.97, 113.92, 114.62,
+                116.57, 115.11, 111.28, 85.95), "00010010100010000000100010001"),
+    "bombom": ((111.14, 115.27, 116.92, 114.55, 115.25, 114.83, 116.15, 116.22, 117.57, 116.73, 115.78, 115.94,
+                114.69, 59.8, 61.73, 40.88), "1011011000010011"),
+    "memil": ((115.9, 118.17, 108.21, 118.89, 115.11, 111.62, 116.85, 117.71, 110.93, 114.41, 69.56), "10000110001"),
+}
+
+
+class ChapterSplitTest(unittest.TestCase):
+    def split(self, seconds, flags: str, target: float = 480.0) -> tuple[int, ...]:
+        return split_chapters(seconds, [f == "1" for f in flags], target)
+
+    def test_the_recordings_of_2026_12_16_split_as_the_rfc_table_shows(self):
+        # RFC: reading in chapters, 2.1. Minutes per chapter, and boundaries that end a paragraph.
+        expected = {
+            "unsu": ([7.6, 7.6, 9.8], 0),
+            "nalgae": ([7.6, 9.4, 7.6, 7.7, 7.3, 7.7, 7.1], 5),
+            "bombom": ([7.6, 5.8, 9.7, 4.6], 3),
+            "memil": ([7.7, 5.7, 6.9], 1),
+        }
+        for book, (seconds, flags) in RECORDED.items():
+            with self.subTest(book=book):
+                starts = self.split(seconds, flags)
+                minutes = [round(sum(seconds[a:z]) / 60, 1) for a, z in zip(starts, (*starts[1:], len(seconds)))]
+                self.assertEqual((minutes, sum(flags[s - 1] == "1" for s in starts[1:])), expected[book])
+
+    def test_off_a_paragraph_end_the_boundary_moves_one_piece_to_the_closer_paragraph_end(self):
+        # After the third piece is closest. The second and fourth end paragraphs; the second is closer.
+        self.assertEqual(self.split((100, 100, 100, 120, 100, 100), "010101", 300), (0, 2, 4))
+        # Equally close: the later one.
+        self.assertEqual(self.split((100,) * 6, "010101", 300), (0, 4))
+        # No paragraph end a piece away: the closest boundary stays.
+        self.assertEqual(self.split((100,) * 7, "0000001", 300), (0, 3))
+
+    def test_a_short_remainder_stays_with_the_chapter_before_it(self):
+        self.assertEqual(self.split((100, 100, 100, 100), "1111", 300), (0,))
+        self.assertEqual(self.split((100, 100, 100, 100, 100), "11111", 300), (0, 3))
+
+    def test_a_book_shorter_than_a_chapter_is_one_chapter(self):
+        self.assertEqual(self.split((60,), "1", 480), (0,))
+
+    def test_every_piece_needs_a_length_and_a_paragraph_flag(self):
+        for seconds, flags, target in (((), "", 480), ((60, 60), "1", 480), ((60,), "1", 0)):
+            with self.subTest(seconds=seconds, flags=flags, target=target), self.assertRaises(ValueError):
+                self.split(seconds, flags, target)
+
+    def test_a_piece_ends_a_paragraph_only_where_a_blank_line_follows(self):
+        text = "첫 문장. 둘째 문장.\n\n  셋째\n문장.\n \n넷째 문장."
+        pieces = split_pieces(text, low=1, high=6)
+        self.assertEqual(pieces, ("첫 문장.", "둘째 문장.", "셋째 문장.", "넷째 문장."))
+        self.assertEqual(paragraph_ends(text, pieces), (False, True, True, True))
+        with self.assertRaises(ValueError):
+            paragraph_ends(text, pieces[1:])
 
 
 def _fake_take(_self, _speaker: str, words: str, dest: Path, _language: str) -> bool:
@@ -316,8 +413,13 @@ class PrepareScriptTest(unittest.TestCase):
         row.update(overrides)
         return row
 
-    def characters(self, row: dict) -> int:
-        return len(row["intro"]) + len(row["resume"]) + len((self.root / row["text_file"]).read_text(encoding="utf-8"))
+    def opening(self, row: dict, number: int = 1) -> str:
+        return f"{row['author']}의 「{row['title']}」, {CHAPTER_ORDINALS[number - 1]} 장입니다."
+
+    def characters(self, row: dict, openings: int = 2) -> int:
+        """What a first run counts. A written piece can become two recorded ones, so two chapters."""
+        return (len(row["intro"]) + len(row["resume"]) + len((self.root / row["text_file"]).read_text(encoding="utf-8"))
+                + sum(len(self.opening(row, n)) for n in range(1, openings + 1)))
 
     def staged(self) -> dict:
         return json.loads((self.root / "readings.next.json").read_text())
@@ -356,9 +458,11 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertEqual(takes, 0)
         output, takes = self.run_plan(rows, "--max-characters", str(needed))
         self.assertNotIn("exit:", output)
-        self.assertEqual(takes, 4)
+        # Both books are 현진건's 「책」: their first chapters open with the same take.
+        self.assertEqual(takes, 5)
         first, second = self.staged()["books"]
         self.assertEqual(first["resume"], second["resume"])
+        self.assertEqual(first["chapters"], second["chapters"])
 
     def test_resume_counts_only_missing_parts_of_a_cached_long_take(self):
         row = self.row()
@@ -366,14 +470,15 @@ class PrepareScriptTest(unittest.TestCase):
         with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
             partial, _ = self.run_plan(row, "--max-characters", str(self.characters(row)))
             self.assertIn("would pass --max-characters", partial)
-            # The two identical sections share one take. The tail needs its own.
-            needed = 347 + 4
+            # The two identical sections share one take. The tail needs its own. Until the
+            # pieces are recorded, the chapters are not known: two openings are counted.
+            needed = 347 + 4 + len(self.opening(row, 1)) + len(self.opening(row, 2))
             dry, calls = self.run_plan(row, "--max-characters", str(needed), "--dry-run")
             self.assertIn(f"Total new characters: {needed} ", dry)
             self.assertEqual(calls, 0)
             complete, calls = self.run_plan(row, "--max-characters", str(needed))
             self.assertNotIn("exit:", complete)
-            self.assertEqual(calls, 2)
+            self.assertEqual(calls, 3)
             self.assertEqual(len(self.staged()["books"][0]["pieces"]), 3)
 
     def test_a_dry_run_counts_characters_without_recording(self):
@@ -387,12 +492,14 @@ class PrepareScriptTest(unittest.TestCase):
         row = self.row()
         output, takes = self.run_plan(row, "--max-characters", str(self.characters(row)))
         self.assertNotIn("exit:", output)
-        self.assertEqual(takes, 3)
+        self.assertEqual(takes, 4)
         self.assertFalse((self.root / "readings.json").exists())
         with patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(_fake_length(*a, **k))):
             result = load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR)
         self.assertEqual(result.refused, ())
-        self.assertEqual([p.text for p in result.books[0].pieces], ["첫 문장이다. 둘째 문장이다."])
+        (book,) = result.books
+        self.assertEqual([p.text for p in book.pieces], ["첫 문장이다. 둘째 문장이다."])
+        self.assertEqual([(c.start, c.opening.text) for c in book.chapters], [(0, "현진건의 「책」, 첫째 장입니다.")])
 
     def test_a_bom_or_decomposed_text_is_read_as_the_words_it_shows(self):
         # 601 composed characters make one piece; decomposed, each syllable counts twice.
@@ -431,7 +538,7 @@ class PrepareScriptTest(unittest.TestCase):
         row = self.row()
         output, billed = self.run_plan(row, "--max-characters", str(self.characters(row)), *self.local_voice())
         self.assertNotIn("exit:", output)
-        self.assertEqual((billed, self.local.call_count), (0, 3))
+        self.assertEqual((billed, self.local.call_count), (0, 4))
         self.assertEqual({(c.kwargs["timeout_seconds"], c.kwargs["encode_timeout_seconds"])
                           for c in self.local.call_args_list},
                          {(self.script.SUPERTONIC_TAKE_TIMEOUT_SECONDS,
@@ -465,12 +572,61 @@ class PrepareScriptTest(unittest.TestCase):
                 self.assertIn("Supertonic cannot read □ in book (book.txt).", output)
                 self.assertEqual((billed, self.local.call_count), (0, 0))
 
-    def test_the_check_reads_every_intro_resume_and_piece(self):
+    def test_the_check_reads_every_intro_resume_piece_and_possible_chapter_opening(self):
         row = self.row()
         self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
         texts = self.check.call_args.args[1]
         self.assertEqual(texts[:2], [row["intro"], row["resume"]])
-        self.assertEqual("".join(texts[2:]).replace(" ", ""), "첫문장이다.둘째문장이다.")
+        self.assertEqual(texts[-MAX_CHAPTERS:], [self.opening(row, n) for n in range(1, MAX_CHAPTERS + 1)])
+        self.assertEqual("".join(texts[2:-MAX_CHAPTERS]).replace(" ", ""), "첫문장이다.둘째문장이다.")
+
+    def test_a_refused_character_in_the_title_names_the_chapter_openings(self):
+        output, billed = self.run_plan(self.row(title="책 □"), "--max-characters", "100000",
+                                       *self.local_voice(), refused=("□",))
+        self.assertIn("Supertonic cannot read □ in book (chapter openings).", output)
+        self.assertEqual((billed, self.local.call_count), (0, 0))
+
+    def write_paragraphs(self, count: int):
+        """`count` paragraphs of 500 characters: one piece each, read for 62.5 seconds."""
+        self.write_text("book.txt", "\n\n".join(f"{'가' * 497}{i:02d}." for i in range(count)))
+
+    def test_chapters_follow_the_recorded_lengths_and_each_opens_with_its_ordinal(self):
+        self.write_paragraphs(4)
+        output, _ = self.run_plan(self.row(), "--max-characters", "100000", "--chapter-seconds", "125")
+        self.assertIn("book: recorded 4 pieces in 2 chapters", output)
+        (book,) = self.staged()["books"]
+        self.assertEqual([(c["start"], c["opening"]["text"]) for c in book["chapters"]],
+                         [(0, "현진건의 「책」, 첫째 장입니다."), (2, "현진건의 「책」, 둘째 장입니다.")])
+        with patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(_fake_length(*a, **k))):
+            self.assertEqual(load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR).refused,
+                             ())
+
+    def test_once_every_piece_is_recorded_only_the_openings_it_needs_are_counted(self):
+        self.write_paragraphs(4)
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000", "--chapter-seconds", "125")
+        output, takes = self.run_plan(row, "--max-characters", "100000", "--chapter-seconds", "62.5", "--dry-run")
+        new = len(self.opening(row, 3)) + len(self.opening(row, 4))
+        self.assertIn(f"book: 4 pieces in 4 chapters, {new} new characters", output)
+        self.assertEqual(takes, 0)
+
+    def test_more_chapters_than_ordinals_stops_before_staging_and_before_billing_a_rerun(self):
+        self.write_paragraphs(MAX_CHAPTERS + 1)
+        args = ("--max-characters", "100000", "--chapter-seconds", "62.5")
+        output, takes = self.run_plan(self.row(), *args)
+        self.assertIn(f"book: {MAX_CHAPTERS + 1} chapters; a book has at most {MAX_CHAPTERS}.", output)
+        self.assertEqual(takes, MAX_CHAPTERS + 3)
+        self.assertFalse((self.root / "readings.next.json").exists())
+        output, takes = self.run_plan(self.row(), *args)
+        self.assertIn("Run again with a longer --chapter-seconds", output)
+        self.assertEqual(takes, 0)
+
+    def test_a_chapter_needs_a_positive_length(self):
+        for value in ("0", "-1", "inf", "nan"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()):
+                output, takes = self.run_plan(self.row(), "--max-characters", "100000", "--chapter-seconds", value)
+                self.assertIn("exit: 2", output)
+                self.assertEqual(takes, 0)
 
     def test_a_refused_character_in_the_intro_names_the_intro(self):
         output, billed = self.run_plan(self.row(intro="오늘의 책 □입니다."), "--max-characters", "100000",
@@ -502,7 +658,7 @@ class PrepareScriptTest(unittest.TestCase):
         output, _ = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(),
                                   engines=iter(("supertonic 1.3.1", "supertonic 1.4.0")))
         self.assertIn("changed during this run. Nothing was published.", output)
-        self.assertEqual(self.local.call_count, 3)
+        self.assertEqual(self.local.call_count, 4)
         self.assertFalse((self.root / "readings.next.json").exists())
 
     def test_reverting_a_model_after_a_failed_run_does_not_publish_mixed_voices(self):
@@ -567,7 +723,8 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertIn("exit:", output)
         output, _ = self.run_plan(row, *args)
         self.assertNotIn("exit:", output)
-        self.assertEqual(self.local.call_count, 2)
+        # The resume line, the piece and the chapter opening; the intro was kept.
+        self.assertEqual(self.local.call_count, 3)
         self.assertEqual(self.run_plan(row, "--max-characters", "0", *args[2:])[1], 0)
         self.assertEqual(self.local.call_count, 0)
 
@@ -601,7 +758,7 @@ class PrepareScriptTest(unittest.TestCase):
     def test_a_local_run_needs_no_elevenlabs_key(self):
         output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(), key=None)
         self.assertNotIn("exit:", output)
-        self.assertEqual((billed, self.local.call_count), (0, 3))
+        self.assertEqual((billed, self.local.call_count), (0, 4))
 
     def test_a_preset_the_model_lacks_stops_before_any_recording(self):
         output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice("M9"))
@@ -640,9 +797,9 @@ class PrepareScriptTest(unittest.TestCase):
             output, takes = self.run_plan(self.row(), "--max-characters", "100000")
         self.assertNotIn("exit:", output)
         self.assertEqual([p["text"] for p in self.staged()["books"][0]["pieces"]], [first, second])
-        self.assertEqual(takes, 5)
+        self.assertEqual(takes, 6)
         # The long take is kept for reruns but never becomes a master.
-        self.assertEqual(len(list((self.root / "readings").glob("*.mp3"))), 4)
+        self.assertEqual(len(list((self.root / "readings").glob("*.mp3"))), 5)
 
     def test_a_take_exactly_as_long_as_the_window_is_kept_whole(self):
         self.write_text("book.txt", "가나다 " * 119 + "가나다.")
@@ -650,7 +807,7 @@ class PrepareScriptTest(unittest.TestCase):
         with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
             output, takes = self.run_plan(self.row(), "--max-characters", "100000")
         self.assertNotIn("exit:", output)
-        self.assertEqual(takes, 3)
+        self.assertEqual(takes, 4)
 
     def test_a_recording_the_loader_refuses_is_not_staged(self):
         output, _ = self.run_plan(self.row(), "--max-characters", "100000", loader_length=lambda *_: 1.0)

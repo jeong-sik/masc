@@ -10,6 +10,10 @@ One engine reads every text of a run: the ElevenLabs station voice, or a
 local Supertonic preset chosen with --supertonic-voice. A failed take stops
 the run instead of switching engines, so a book is never read in two voices.
 
+Once a book's pieces are recorded, their lengths cut it into chapters of about
+--chapter-seconds, ending at a paragraph where one is a piece away. Each
+chapter then gets its own opening line, "<author>의 「<title>」, 첫째 장입니다.".
+
 The result is written to readings.next.json: every approved book from
 readings.json, with a planned book of the same id replacing it in place and
 new books added at the end. An operator listens to it and replaces
@@ -41,9 +45,9 @@ from models import (
     MAX_CONFIG_BYTES, DialogueModel, StationConfig, VoiceRoute, directory, identity, read_private_file, spoken,
 )
 from readings import (
-    INDEX_NAME, MASTERS_DIR, NOTICE_TEXT_MAX_CHARS, PIECE_MAX_SECONDS, PIECE_TEXT_MAX_CHARS,
-    READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, RefusalReason, check_names, check_rights,
-    load_readings_document, split_pieces,
+    CHAPTER_ORDINALS, INDEX_NAME, MASTERS_DIR, MAX_CHAPTERS, NOTICE_TEXT_MAX_CHARS, PIECE_MAX_SECONDS,
+    PIECE_TEXT_MAX_CHARS, READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, RefusalReason, check_names,
+    check_rights, load_readings_document, paragraph_ends, split_chapters, split_pieces,
 )
 from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, STDERR_TAIL_CHARS, VoiceSynthesizer, _atomic_write_mp3
@@ -64,6 +68,8 @@ SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS = 300.0
 SUPERTONIC_CHECK_TIMEOUT_SECONDS = 300.0
 # Enough of a failed text to find it in the source file.
 FAILED_TEXT_PREVIEW_CHARS = 40
+# The operator chose chapters of about eight minutes (2026-12-16).
+DEFAULT_CHAPTER_SECONDS = 480.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,9 +163,18 @@ class PlannedBook:
     intro: str
     resume: str
     pieces: tuple[str, ...]
+    ends_paragraph: tuple[bool, ...]
+    # One opening for each ordinal. How many chapters a book has is known only
+    # once its pieces are recorded and measured.
+    openings: tuple[str, ...]
 
     def texts(self) -> tuple[str, ...]:
-        return (self.intro, self.resume, *self.pieces)
+        return (self.intro, self.resume, *self.pieces, *self.openings)
+
+    def likely_openings(self) -> tuple[str, ...]:
+        """The openings to count before the pieces are measured. A written piece records as
+        one piece, or two when its take is too long to prefetch; a chapter holds at least one."""
+        return self.openings[:2 * len(self.pieces)]
 
 
 def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str, ...]]:
@@ -246,7 +261,7 @@ def where_refused(books: list[PlannedBook], refused: tuple[str, ...]) -> list[st
         return any(c in t for t in texts for c in refused)
     return [f"{b.row['id']} ({part})" for b in books
             for part, found in (("intro", holds(b.intro)), ("resume", holds(b.resume)),
-                                (b.row["text_file"], holds(*b.pieces)))
+                                (b.row["text_file"], holds(*b.pieces)), ("chapter openings", holds(*b.openings)))
             if found]
 
 
@@ -302,13 +317,18 @@ def publish(path: Path, value: dict, *, before_replace: Callable[[], None]):
         Path(temp).unlink(missing_ok=True)
 
 
+def too_many_chapters(book: PlannedBook, count: int) -> str:
+    return (f"{book.row['id']}: {count} chapters; a book has at most {MAX_CHAPTERS}. "
+            "Run again with a longer --chapter-seconds: finished takes are kept.")
+
+
 def plan_book(row: object, base: Path, year: int) -> PlannedBook:
     """Everything the loader would refuse, found before a character is billed."""
     if not isinstance(row, dict) or set(row) != PLAN_KEYS:
         raise SystemExit(f"Each plan entry needs exactly: {', '.join(sorted(PLAN_KEYS))}")
     try:
         check_rights(row, year)
-        check_names(row)
+        _, title, author = check_names(row)
     except BookRefused as exc:
         raise SystemExit(f"{row.get('id')}: {exc}") from None
     # A BOM or a decomposed (NFD) file would otherwise change what spoken() and the packing see.
@@ -316,12 +336,15 @@ def plan_book(row: object, base: Path, year: int) -> PlannedBook:
     try:
         intro = spoken(row["intro"], NOTICE_TEXT_MAX_CHARS)
         resume = spoken(row["resume"], NOTICE_TEXT_MAX_CHARS)
-        pieces = tuple(spoken(p, PIECE_TEXT_MAX_CHARS) for p in split_pieces(text))
+        written = split_pieces(text)
+        pieces = tuple(spoken(p, PIECE_TEXT_MAX_CHARS) for p in written)
+        openings = tuple(spoken(f"{author}의 「{title}」, {ordinal} 장입니다.", NOTICE_TEXT_MAX_CHARS)
+                         for ordinal in CHAPTER_ORDINALS)
     except ValueError as exc:
         raise SystemExit(f"{row['id']}: {exc}") from None
     if not pieces:
         raise SystemExit(f"{row['id']}: the text file is empty")
-    return PlannedBook(row, intro, resume, pieces)
+    return PlannedBook(row, intro, resume, pieces, paragraph_ends(text, written), openings)
 
 
 def approved_books(root: Path, previous: bytes | None, year: int, ffmpeg: str) -> list[dict]:
@@ -350,8 +373,12 @@ def main():
                         help="Read with this local Supertonic preset instead of the ElevenLabs station voice")
     parser.add_argument("--voice-python", help="Python with Supertonic installed (with --supertonic-voice)")
     parser.add_argument("--voice-model-dir", type=Path, help="Supertonic model directory (with --supertonic-voice)")
+    parser.add_argument("--chapter-seconds", type=float, default=DEFAULT_CHAPTER_SECONDS,
+                        help="About how long one chapter reads (default %(default)s)")
     parser.add_argument("--dry-run", action="store_true", help="Check the plan and count characters only")
     args = parser.parse_args()
+    if not 0 < args.chapter_seconds < math.inf:
+        parser.error("--chapter-seconds must be a positive number of seconds")
     local = (args.voice_python, args.voice_model_dir)
     if args.supertonic_voice is None:
         if any(local):
@@ -444,11 +471,43 @@ def main():
         _, parts = measured_take(take, text, ffmpeg)
         return sum(new_characters(part) for part in parts)
 
+    def recorded_lengths(text: str, end: bool) -> list[tuple[float, bool]] | None:
+        """What record() would stage for a text from takes already made, or None if one is missing."""
+        take = takes.path(text)
+        if not take.is_file():
+            return None
+        seconds, halves = measured_take(take, text, ffmpeg)
+        if not halves:
+            return [(seconds, end)]
+        parts: list[tuple[float, bool]] = []
+        for i, half in enumerate(halves):
+            got = recorded_lengths(half, end and i == len(halves) - 1)
+            if got is None:
+                return None
+            parts += got
+        return parts
+
+    def known_openings(book: PlannedBook) -> tuple[str, ...] | None:
+        """The openings this run records when every piece is already recorded; None until then."""
+        lengths: list[tuple[float, bool]] = []
+        for text, end in zip(book.pieces, book.ends_paragraph, strict=True):
+            got = recorded_lengths(text, end)
+            if got is None:
+                return None
+            lengths += got
+        starts = split_chapters([s for s, _ in lengths], [e for _, e in lengths], args.chapter_seconds)
+        if len(starts) > MAX_CHAPTERS:
+            raise SystemExit(too_many_chapters(book, len(starts)))
+        return book.openings[:len(starts)]
+
     needed = 0
     for book in books:
-        new = sum(new_characters(t) for t in book.texts())
+        known = known_openings(book)
+        openings = book.likely_openings() if known is None else known
+        new = sum(new_characters(t) for t in (book.intro, book.resume, *book.pieces, *openings))
         needed += new
-        print(f"{book.row['id']}: {len(book.pieces)} pieces, {new} new characters", flush=True)
+        chapters = f"up to {len(openings)}" if known is None else str(len(openings))
+        print(f"{book.row['id']}: {len(book.pieces)} pieces in {chapters} chapters, {new} new characters", flush=True)
     print(f"Total new characters: {needed} (limit {args.max_characters})", flush=True)
     if needed > args.max_characters:
         raise SystemExit("Raise --max-characters or record fewer books")
@@ -466,10 +525,26 @@ def main():
             intro, resume = one(book.intro), one(book.resume)
             if len(intro) != 1 or len(resume) != 1:
                 raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
+            pieces: list[dict] = []
+            ends: list[bool] = []
+            for text, end in zip(book.pieces, book.ends_paragraph, strict=True):
+                recorded = one(text)
+                pieces += recorded
+                # Only the second half of a cut take ends where its text did.
+                ends += [False] * (len(recorded) - 1) + [end]
+            starts = split_chapters([p["seconds"] for p in pieces], ends, args.chapter_seconds)
+            if len(starts) > MAX_CHAPTERS:
+                raise SystemExit(too_many_chapters(book, len(starts)))
+            chapters = []
+            for start, text in zip(starts, book.openings):
+                opening = one(text)
+                if len(opening) != 1:
+                    raise SystemExit(f"{book.row['id']}: shorten the chapter opening")
+                chapters.append({"start": start, "opening": opening[0]})
             entry = {k: book.row[k] for k in BOOK_FIELDS}
-            entry.update(intro=intro[0], resume=resume[0], pieces=[p for t in book.pieces for p in one(t)])
+            entry.update(intro=intro[0], resume=resume[0], pieces=pieces, chapters=chapters)
             entries[entry["id"]] = entry
-            print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
+            print(f"{entry['id']}: recorded {len(pieces)} pieces in {len(chapters)} chapters", flush=True)
 
         merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
         candidate = {"version": READINGS_VERSION, "books": merged}

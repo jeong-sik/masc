@@ -102,8 +102,9 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
             "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
             "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
             "pieces": [self.recording(text, seconds) for text, seconds in pieces],
+            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter", 4)}],
         } for book_id, pieces in books]
-        return load_readings_document({"version": 1, "books": rows}, self.station.data_dir,
+        return load_readings_document({"version": 2, "books": rows}, self.station.data_dir,
                                       self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
 
     def aired(self, track_id: str, at: float, *, seconds: int = 200, speaker: str = "host-a",

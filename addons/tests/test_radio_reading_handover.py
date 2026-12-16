@@ -42,11 +42,12 @@ class ReadingHandoverTest(unittest.IsolatedAsyncioTestCase):
         self.schedule(LATE_TALK)
         (self.station.data_dir / "readings").mkdir(mode=0o700)
         self.measurements: dict[str, float] = {}
-        self.station.air.readings = load_readings_document({"version": 1, "books": [{
+        self.station.air.readings = load_readings_document({"version": 2, "books": [{
             "id": book_id, "title": book_id.title(), "author": "Hyeon Jin-geon", "author_died": 1943,
             "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
             "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
             "pieces": [self.recording(piece, seconds)],
+            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter", 4)}],
         } for book_id, piece, seconds in (("unsu", "A", 60), ("kaeul", "B", 70))]},
             self.station.data_dir, self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
 
